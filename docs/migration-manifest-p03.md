@@ -4,7 +4,7 @@
 - Created on the P03 branch from the P02 draft branch.
 - Application status: local disposable databases only. No remote or Staging database was migrated.
 - Backfill: none. All tables are new and no existing row changes shape.
-- Rollback: drop the seven new `channel_*` tables and the eight new `channel_*` enum types. No existing table or column is altered.
+- Rollback: drop the six new `channel_*` tables and the nine new `channel_*` enum types. No existing table or column is altered.
 
 ## New enums
 
