@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores } from "@/db/schema";
 import { AppError, requirePlatformAdmin, type Principal } from "../identity";
-import { findOperation, lockOperation, recordOperation } from "./operation-key";
+import { findOperation, lockOperation, recordOperation } from "../operations";
 import { assertOperationKey, assertStoreName } from "./validation";
 
 export type CreatedStore = {

@@ -10,7 +10,7 @@ import {
   requirePlatformAdmin,
   type Principal,
 } from "../identity";
-import { findOperation, lockOperation, recordOperation } from "./operation-key";
+import { findOperation, lockOperation, recordOperation } from "../operations";
 import {
   assertInvitationTtlHours,
   assertMemberRole,

@@ -1,0 +1,167 @@
+import { eq } from "drizzle-orm";
+import type { Database } from "@/db/types";
+import { stores } from "@/db/schema";
+import {
+  AppError,
+  assertUuid,
+  requireMerchantWorkspaceAccess,
+  type Principal,
+} from "../identity";
+import {
+  attachStoreCover,
+  detachStoreCover,
+} from "../media";
+import { findOperation, lockOperation, recordOperation } from "../operations";
+import {
+  assertRevision,
+  assertStoreCurrency,
+  assertStoreGreeting,
+  assertStoreLocale,
+  assertStorefrontName,
+  assertSupportPhone,
+} from "./validation";
+
+export type UpdatedStoreSettings = {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  greetingAr: string;
+  greetingEn: string;
+  supportPhone: string;
+  defaultLocale: "ar" | "en";
+  currency: "EGP";
+  coverMediaId: string | null;
+  settingsRevision: number;
+  replayed: boolean;
+};
+
+type CoverInput = { kind: "keep" } | { kind: "clear" } | { kind: "set"; mediaId: string };
+
+function parseCover(value: unknown): CoverInput {
+  if (value === undefined) return { kind: "keep" };
+  if (value === null || value === "") return { kind: "clear" };
+  return { kind: "set", mediaId: assertUuid(value, "coverMediaId") };
+}
+
+export async function updateStoreSettings(
+  db: Database,
+  actor: Principal | null,
+  input: {
+    storeId: unknown;
+    nameAr: unknown;
+    nameEn: unknown;
+    greetingAr: unknown;
+    greetingEn: unknown;
+    supportPhone: unknown;
+    defaultLocale: unknown;
+    currency: unknown;
+    coverMediaId?: unknown;
+    expectedRevision: unknown;
+    operationKey: unknown;
+    now?: Date;
+  },
+): Promise<UpdatedStoreSettings> {
+  const storeId = assertUuid(input.storeId, "storeId");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const nameAr = assertStorefrontName(input.nameAr, "nameAr");
+  const nameEn = assertStorefrontName(input.nameEn, "nameEn");
+  const greetingAr = assertStoreGreeting(input.greetingAr, "greetingAr");
+  const greetingEn = assertStoreGreeting(input.greetingEn, "greetingEn");
+  const supportPhone = assertSupportPhone(input.supportPhone);
+  const defaultLocale = assertStoreLocale(input.defaultLocale);
+  const currency = assertStoreCurrency(input.currency);
+  const expectedRevision = assertRevision(input.expectedRevision);
+  const operationKey = assertUuid(input.operationKey, "operationKey");
+  const cover = parseCover(input.coverMediaId);
+  const operation = `store.settings:${access.storeId}`;
+  const now = input.now ?? new Date();
+
+  return db.transaction(async (tx) => {
+    await lockOperation(tx, actor!.userId, operation, operationKey);
+    const existing = await findOperation(tx, actor!.userId, operation, operationKey);
+    if (existing) {
+      const [row] = await tx
+        .select({
+          id: stores.id,
+          nameAr: stores.nameAr,
+          nameEn: stores.nameEn,
+          greetingAr: stores.greetingAr,
+          greetingEn: stores.greetingEn,
+          supportPhone: stores.supportPhone,
+          defaultLocale: stores.defaultLocale,
+          currency: stores.currency,
+          coverMediaId: stores.coverMediaId,
+          settingsRevision: stores.settingsRevision,
+        })
+        .from(stores)
+        .where(eq(stores.id, access.storeId))
+        .limit(1);
+      if (!row) throw new AppError("conflict", 409);
+      return { ...row, replayed: true };
+    }
+
+    const [current] = await tx
+      .select({ coverMediaId: stores.coverMediaId, settingsRevision: stores.settingsRevision })
+      .from(stores)
+      .where(eq(stores.id, access.storeId))
+      .for("update")
+      .limit(1);
+    if (!current) throw new AppError("not_found", 404);
+    if (current.settingsRevision !== expectedRevision) {
+      throw new AppError("stale_revision", 409);
+    }
+
+    let coverMediaId = current.coverMediaId;
+    if (cover.kind === "set") {
+      await attachStoreCover(tx, { storeId: access.storeId, mediaId: cover.mediaId, now });
+      if (current.coverMediaId && current.coverMediaId !== cover.mediaId) {
+        await detachStoreCover(tx, { storeId: access.storeId, mediaId: current.coverMediaId });
+      }
+      coverMediaId = cover.mediaId;
+    } else if (cover.kind === "clear") {
+      if (current.coverMediaId) {
+        await detachStoreCover(tx, { storeId: access.storeId, mediaId: current.coverMediaId });
+      }
+      coverMediaId = null;
+    }
+
+    const [updated] = await tx
+      .update(stores)
+      .set({
+        nameAr,
+        nameEn,
+        greetingAr,
+        greetingEn,
+        supportPhone,
+        defaultLocale,
+        currency,
+        coverMediaId,
+        settingsRevision: current.settingsRevision + 1,
+        updatedAt: now,
+      })
+      .where(eq(stores.id, access.storeId))
+      .returning({
+        id: stores.id,
+        nameAr: stores.nameAr,
+        nameEn: stores.nameEn,
+        greetingAr: stores.greetingAr,
+        greetingEn: stores.greetingEn,
+        supportPhone: stores.supportPhone,
+        defaultLocale: stores.defaultLocale,
+        currency: stores.currency,
+        coverMediaId: stores.coverMediaId,
+        settingsRevision: stores.settingsRevision,
+      });
+
+    await recordOperation(
+      tx,
+      actor!.userId,
+      operation,
+      operationKey,
+      { storeId: updated.id, settingsRevision: updated.settingsRevision },
+      now,
+    );
+
+    return { ...updated, replayed: false };
+  });
+}

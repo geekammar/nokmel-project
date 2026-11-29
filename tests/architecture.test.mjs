@@ -57,3 +57,38 @@ test("commerce stays independent from entry points, channels and agents", () => 
     }
   }
 });
+
+const commerceModules = [
+  "catalog",
+  "identity",
+  "inventory",
+  "media",
+  "operations",
+  "stores",
+];
+
+test("commerce modules expose public entry points and keep providers behind media", () => {
+  for (const moduleName of commerceModules) {
+    assert.ok(
+      readdirSync(new URL(`modules/${moduleName}/`, root)).includes("index.ts"),
+      `${moduleName} must expose index.ts`,
+    );
+  }
+
+  const files = readdirSync(root, { recursive: true }).filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  for (const file of files) {
+    for (const target of dependencies(file)) {
+      assert.doesNotMatch(
+        target,
+        /^(@vercel\/blob|@aws-sdk\/|@google-cloud\/storage|minio)(\/|$)/,
+        `${file} must use the media storage contract instead of a provider SDK`,
+      );
+      if (target.startsWith("modules/")) {
+        const targetModule = moduleName(target);
+        if (targetModule !== moduleName(file)) {
+          assert.match(target, /^modules\/[a-z-]+(\/index)?$/, file);
+        }
+      }
+    }
+  }
+});

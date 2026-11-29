@@ -67,3 +67,70 @@ export function decodeStoreCursor(value: unknown): StoreCursor | undefined {
     throw new AppError("invalid_input", 400, { field: "cursor" });
   }
 }
+
+export const STORE_GREETING_MAX_LENGTH = 280;
+export const SHIPPING_ZONE_NAME_MAX_LENGTH = 80;
+export const SHIPPING_FEE_MAX_MINOR = 1_000_000;
+
+export type StoreLocaleValue = "ar" | "en";
+export type StoreCurrencyValue = "EGP";
+
+export function assertStorefrontName(value: unknown, field: "nameAr" | "nameEn"): string {
+  return assertBoundedText(value, field, 1, STORE_NAME_MAX_LENGTH);
+}
+
+export function assertStoreGreeting(value: unknown, field: "greetingAr" | "greetingEn"): string {
+  return assertBoundedText(value, field, 1, STORE_GREETING_MAX_LENGTH);
+}
+
+export function assertSupportPhone(value: unknown): string {
+  const input = assertBoundedText(value, "supportPhone", 7, 20);
+  if (!/^\+?[0-9][0-9 -]*$/.test(input)) {
+    throw new AppError("invalid_input", 400, { field: "supportPhone" });
+  }
+  const digits = input.replaceAll(/[^0-9]/g, "");
+  if (digits.length < 7 || digits.length > 15) {
+    throw new AppError("invalid_input", 400, { field: "supportPhone" });
+  }
+  return input.startsWith("+") ? `+${digits}` : digits;
+}
+
+export function assertStoreLocale(value: unknown): StoreLocaleValue {
+  if (value !== "ar" && value !== "en") {
+    throw new AppError("invalid_input", 400, { field: "defaultLocale" });
+  }
+  return value;
+}
+
+export function assertStoreCurrency(value: unknown): StoreCurrencyValue {
+  if (value !== "EGP") {
+    throw new AppError("invalid_input", 400, { field: "currency" });
+  }
+  return value;
+}
+
+export function assertShippingZoneName(value: unknown, field: "nameAr" | "nameEn"): string {
+  return assertBoundedText(value, field, 1, SHIPPING_ZONE_NAME_MAX_LENGTH);
+}
+
+export function assertShippingFeeMinor(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > SHIPPING_FEE_MAX_MINOR) {
+    throw new AppError("invalid_input", 400, { field: "feeMinor" });
+  }
+  return parsed;
+}
+
+export function assertRevision(value: unknown, field = "expectedRevision"): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 2_147_483_647) {
+    throw new AppError("invalid_input", 400, { field });
+  }
+  return parsed;
+}
+
+export function assertOptionalBoolean(value: unknown, field: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new AppError("invalid_input", 400, { field });
+  return value;
+}

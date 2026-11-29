@@ -1,0 +1,221 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { ApiClientError, postJson } from "./api";
+import { errorMessage } from "./error-message";
+import { MediaUploadField } from "./media-upload";
+import type { CatalogCopy } from "@/i18n/catalog";
+
+type Settings = {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  greetingAr: string;
+  greetingEn: string;
+  supportPhone: string;
+  defaultLocale: "ar" | "en";
+  currency: "EGP";
+  coverMediaId: string | null;
+  settingsRevision: number;
+  status: "draft" | "active" | "suspended";
+};
+
+type SaveResponse = {
+  settings: {
+    settingsRevision: number;
+    coverMediaId: string | null;
+  };
+};
+
+export function StoreSettingsForm({
+  storeId,
+  settings,
+  csrf,
+  copy,
+  common,
+  labels,
+  errors,
+  disabled,
+}: {
+  storeId: string;
+  settings: Settings;
+  csrf: string;
+  copy: CatalogCopy["setup"];
+  common: CatalogCopy["common"];
+  labels: CatalogCopy["labels"];
+  errors: Record<string, string>;
+  disabled: boolean;
+}) {
+  const router = useRouter();
+  const [nameAr, setNameAr] = useState(settings.nameAr);
+  const [nameEn, setNameEn] = useState(settings.nameEn);
+  const [greetingAr, setGreetingAr] = useState(settings.greetingAr);
+  const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
+  const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
+  const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
+  const [coverMediaId, setCoverMediaId] = useState<string | null>(settings.coverMediaId);
+  const [revision, setRevision] = useState(settings.settingsRevision);
+  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setPending(true);
+    setError(null);
+    setFieldError(null);
+    setStatus(null);
+    try {
+      const result = await postJson<SaveResponse>(
+        `/api/stores/${storeId}/settings`,
+        {
+          nameAr,
+          nameEn,
+          greetingAr,
+          greetingEn,
+          supportPhone,
+          defaultLocale,
+          currency: "EGP",
+          coverMediaId,
+          expectedRevision: revision,
+          operationKey,
+        },
+        { csrf },
+      );
+      setRevision(result.settings.settingsRevision);
+      setCoverMediaId(result.settings.coverMediaId);
+      setOperationKey(crypto.randomUUID());
+      setStatus(copy.saved);
+      router.refresh();
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="form-card" onSubmit={submit} noValidate>
+      <h2>{copy.title}</h2>
+      <p className="muted">{copy.description}</p>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="store-name-ar">{copy.nameAr}</label>
+          <input
+            id="store-name-ar"
+            lang="ar"
+            dir="rtl"
+            maxLength={80}
+            required
+            value={nameAr}
+            onChange={(event) => setNameAr(event.target.value)}
+            aria-invalid={fieldError === "nameAr" || undefined}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="store-name-en">{copy.nameEn}</label>
+          <input
+            id="store-name-en"
+            lang="en"
+            dir="ltr"
+            maxLength={80}
+            required
+            value={nameEn}
+            onChange={(event) => setNameEn(event.target.value)}
+            aria-invalid={fieldError === "nameEn" || undefined}
+          />
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="store-greeting-ar">{copy.greetingAr}</label>
+          <textarea
+            id="store-greeting-ar"
+            lang="ar"
+            dir="rtl"
+            maxLength={280}
+            rows={3}
+            required
+            value={greetingAr}
+            onChange={(event) => setGreetingAr(event.target.value)}
+            aria-invalid={fieldError === "greetingAr" || undefined}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="store-greeting-en">{copy.greetingEn}</label>
+          <textarea
+            id="store-greeting-en"
+            lang="en"
+            dir="ltr"
+            maxLength={280}
+            rows={3}
+            required
+            value={greetingEn}
+            onChange={(event) => setGreetingEn(event.target.value)}
+            aria-invalid={fieldError === "greetingEn" || undefined}
+          />
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="store-support">{copy.supportPhone}</label>
+          <input
+            id="store-support"
+            type="tel"
+            inputMode="tel"
+            dir="ltr"
+            maxLength={20}
+            required
+            value={supportPhone}
+            onChange={(event) => setSupportPhone(event.target.value)}
+            aria-invalid={fieldError === "supportPhone" || undefined}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="store-locale">{copy.defaultLocale}</label>
+          <select
+            id="store-locale"
+            value={defaultLocale}
+            onChange={(event) => setDefaultLocale(event.target.value as "ar" | "en")}
+          >
+            <option value="ar">{labels.locale.ar}</option>
+            <option value="en">{labels.locale.en}</option>
+          </select>
+        </div>
+      </div>
+      <div className="field">
+        <span className="field-label">{copy.currency}</span>
+        <p className="readonly-value">{common.currency} (EGP)</p>
+      </div>
+      <MediaUploadField
+        storeId={storeId}
+        kind="store_cover"
+        currentMediaId={coverMediaId}
+        onUploaded={setCoverMediaId}
+        copy={common}
+        errors={errors}
+        csrf={csrf}
+        label={copy.cover}
+        hint={copy.coverHint}
+        disabled={disabled || pending}
+      />
+      {coverMediaId ? (
+        <button className="button button-secondary" type="button" onClick={() => setCoverMediaId(null)} disabled={disabled || pending}>
+          {common.remove}
+        </button>
+      ) : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {status ? <p className="form-success" role="status">{status}</p> : null}
+      <button className="button" type="submit" disabled={disabled || pending}>
+        {pending ? common.saving : copy.save}
+      </button>
+      <p className="form-note">{copy.previewNote}</p>
+      {settings.status === "draft" ? <p className="form-notice">{copy.draftNotice}</p> : null}
+    </form>
+  );
+}

@@ -15,7 +15,12 @@ export {
   type IssuedSession,
   type Principal,
 } from "./sessions";
-export { requirePlatformAdmin, requireMerchantAccess, type MerchantAccess } from "./authorization";
+export {
+  requirePlatformAdmin,
+  requireMerchantAccess,
+  requireMerchantWorkspaceAccess,
+  type MerchantAccess,
+} from "./authorization";
 export {
   takeThrottleSlot,
   resetThrottle,

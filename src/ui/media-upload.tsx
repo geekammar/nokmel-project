@@ -1,0 +1,117 @@
+"use client";
+
+import { useState, type ChangeEvent } from "react";
+import { postJson } from "./api";
+import { errorMessage } from "./error-message";
+import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES } from "@/shared/media";
+import type { CatalogCopy } from "@/i18n/catalog";
+
+type UploadResult = {
+  media: { id: string; visibility: "private" | "public" };
+};
+
+export function MediaUploadField({
+  storeId,
+  kind,
+  currentMediaId,
+  onUploaded,
+  copy,
+  errors,
+  csrf,
+  label,
+  hint,
+  disabled = false,
+}: {
+  storeId: string;
+  kind: "store_cover" | "product_image";
+  currentMediaId: string | null;
+  onUploaded: (mediaId: string) => void;
+  copy: CatalogCopy["common"];
+  errors: Record<string, string>;
+  csrf: string;
+  label: string;
+  hint: string;
+  disabled?: boolean;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setStatus(null);
+    if (file.size === 0 || file.size > MEDIA_MAX_BYTES) {
+      setError(errorMessage(errors, "media_invalid"));
+      event.target.value = "";
+      return;
+    }
+    if (!MEDIA_CONTENT_TYPES.includes(file.type as (typeof MEDIA_CONTENT_TYPES)[number])) {
+      setError(errorMessage(errors, "media_invalid"));
+      event.target.value = "";
+      return;
+    }
+    setPending(true);
+    try {
+      const dataBase64 = await toBase64(file);
+      const result = await postJson<UploadResult>(
+        `/api/stores/${storeId}/media`,
+        {
+          kind,
+          filename: file.name,
+          contentType: file.type,
+          dataBase64,
+          operationKey: crypto.randomUUID(),
+        },
+        { csrf },
+      );
+      onUploaded(result.media.id);
+      setStatus(copy.saved);
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    } finally {
+      setPending(false);
+      event.target.value = "";
+    }
+  }
+
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      {currentMediaId ? (
+        <img className="media-preview" src={`/api/media/${currentMediaId}`} alt="" />
+      ) : null}
+      <label className={`button button-secondary upload-button${disabled || pending ? " is-disabled" : ""}`}>
+        {pending ? copy.uploading : copy.upload}
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={upload}
+          disabled={disabled || pending}
+          className="visually-hidden"
+        />
+      </label>
+      <p className="form-note">{pending ? copy.uploading : hint}</p>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {status ? <p className="form-success" role="status">{status}</p> : null}
+    </div>
+  );
+}
+
+function toBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("file_read_failed"));
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      if (comma < 0) {
+        reject(new Error("file_read_failed"));
+        return;
+      }
+      resolve(result.slice(comma + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
