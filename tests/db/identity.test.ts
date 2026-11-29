@@ -433,3 +433,16 @@ test("login throttling blocks repeated failures and resets after success", async
     ).rejects.toMatchObject({ code: "invalid_credentials" });
   }
 });
+
+test("login account throttling holds across different client addresses", async () => {
+  const email = "account-throttle@example.com";
+  await bootstrapAdmin(email);
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    await expect(
+      signIn(db, { email, password: WRONG_PASSWORD, ipHash: `client-${attempt}` }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+  }
+  await expect(
+    signIn(db, { email, password: PASSWORD, ipHash: "new-client" }),
+  ).rejects.toMatchObject({ code: "rate_limited" });
+});
