@@ -34,6 +34,7 @@ afterAll(() => {
 
 const product: BuyerCatalogItem = {
   id: "11111111-1111-4111-8111-111111111111",
+  skuId: "44444444-4444-4444-8444-444444444444",
   slug: "tea",
   name: "Tea",
   description: "Fresh tea",
@@ -55,6 +56,24 @@ describe("channel input validation", () => {
       { action: "category" as const, revision: 12, id: product.category.id },
       { action: "product" as const, revision: 12, id: product.id },
       { action: "next" as const, revision: 12 },
+      { action: "cart" as const, revision: 12 },
+      { action: "orders" as const, revision: 12 },
+      { action: "receipt_home" as const, revision: 12 },
+      { action: "receipt_orders" as const, revision: 12 },
+      { action: "add_to_cart" as const, revision: 12, id: product.id },
+      { action: "qty" as const, revision: 12, id: product.skuId, quantity: 2 },
+      {
+        action: "checkout_edit" as const,
+        revision: 12,
+        field: "address" as const,
+      },
+      { action: "zone" as const, revision: 12, id: product.category.id },
+      {
+        action: "confirm_cod" as const,
+        revision: 12,
+        key: "A".repeat(24),
+        version: 3,
+      },
     ];
     for (const callback of callbacks) {
       const encoded = encodeChannelCallback(callback);
@@ -63,6 +82,7 @@ describe("channel input validation", () => {
     }
     expect(decodeChannelCallback("h:12:extra")).toBeNull();
     expect(decodeChannelCallback("x:12")).toBeNull();
+    expect(decodeChannelCallback(`f:12:${"A".repeat(23)}:2`)).toBeNull();
     expect(decodeChannelCallback("x".repeat(65))).toBeNull();
   });
 
@@ -154,7 +174,7 @@ describe("channel-owned renderers", () => {
     expect(results.keyboard.flat().some((button) => button.text === "التالي")).toBe(true);
 
     const photo = renderChannelView(
-      { kind: "product", product },
+      { kind: "product", product, cartQuantity: 0 },
       { locale: "en", revision: 5, appOrigin: "https://nokmel.test" },
     );
     expect(photo.kind).toBe("photo");

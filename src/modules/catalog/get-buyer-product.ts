@@ -15,6 +15,7 @@ export async function getBuyerProduct(
   const [row] = await db
     .select({
       id: products.id,
+      skuId: productSkus.id,
       slug: products.slug,
       nameAr: products.nameAr,
       nameEn: products.nameEn,
@@ -53,6 +54,7 @@ export async function getBuyerProduct(
   const media = await getPublicProductMediaMap(db, storeId, [row.id]);
   return {
     id: row.id,
+    skuId: row.skuId,
     slug: row.slug,
     name: input.locale === "ar" ? row.nameAr : row.nameEn,
     description: input.locale === "ar" ? row.descriptionAr : row.descriptionEn,

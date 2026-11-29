@@ -1,4 +1,5 @@
 import type { BuyerCatalogItem } from "../catalog";
+import type { BuyerOrder } from "../checkout";
 import type { TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
 import { channelBotCopy, formatChannelPrice } from "./copy";
@@ -7,6 +8,11 @@ import { encodeChannelCallback, type ChannelCallback } from "./validation";
 export type RenderedChannelView =
   | { kind: "text"; text: string; keyboard: TelegramKeyboard }
   | { kind: "photo"; photoUrl: string; caption: string; keyboard: TelegramKeyboard };
+
+export type RenderedReceipt = {
+  text: string;
+  keyboard: TelegramKeyboard;
+};
 
 function truncate(value: string, maximum: number): string {
   if (value.length <= maximum) return value;
@@ -22,9 +28,10 @@ function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
   return [
     [
       button(copy.home, { action: "home", revision }),
+      button(copy.myOrders, { action: "orders", revision }),
       button(copy.search, { action: "search", revision }),
-      button(copy.language, { action: "locale", revision, locale: locale === "ar" ? "en" : "ar" }),
     ],
+    [button(copy.language, { action: "locale", revision, locale: locale === "ar" ? "en" : "ar" })],
   ];
 }
 
@@ -32,6 +39,28 @@ function itemLine(item: BuyerCatalogItem, locale: "ar" | "en"): string {
   const copy = channelBotCopy[locale];
   const stock = item.inStock ? copy.inStock : copy.outOfStock;
   return `• ${item.name} — ${formatChannelPrice(item.priceMinor, locale)} (${stock})`;
+}
+
+function summaryLines(
+  subtotalMinor: number,
+  shippingFeeMinor: number,
+  totalMinor: number,
+  locale: "ar" | "en",
+): string[] {
+  const copy = channelBotCopy[locale];
+  return [
+    `${copy.subtotal}: ${formatChannelPrice(subtotalMinor, locale)}`,
+    `${copy.shipping}: ${formatChannelPrice(shippingFeeMinor, locale)}`,
+    `${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
+  ];
+}
+
+function orderStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+  const copy = channelBotCopy[locale];
+  if (order.paymentMethod === "cod" && order.paymentStatus === "cod_pending") {
+    return copy.codPending;
+  }
+  return order.fulfillmentStatus;
 }
 
 export function renderChannelView(
@@ -88,11 +117,197 @@ export function renderChannelView(
     };
   }
 
+  if (view.kind === "cart") {
+    if (view.items.length === 0) {
+      return {
+        kind: "text",
+        text: `${copy.cartTitle}\n\n${copy.cartEmpty}`,
+        keyboard: [
+          [button(copy.browse, { action: "browse", revision: input.revision })],
+          ...commonRows(input.locale, input.revision),
+        ],
+      };
+    }
+    const lines = [copy.cartTitle, ""];
+    for (const item of view.items) {
+      lines.push(
+        `• ${item.name} × ${item.quantity} — ${formatChannelPrice(item.lineTotalMinor, input.locale)}`,
+      );
+    }
+    lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, input.locale)}`);
+    const keyboard: TelegramKeyboard = view.items.flatMap((item) => [
+      [button(item.name, { action: "product", revision: input.revision, id: item.productId })],
+      [
+        button("−", {
+          action: "qty",
+          revision: input.revision,
+          id: item.skuId,
+          quantity: Math.max(0, item.quantity - 1),
+        }),
+        button("+", {
+          action: "qty",
+          revision: input.revision,
+          id: item.skuId,
+          quantity: Math.min(99, item.quantity + 1),
+        }),
+        button(copy.remove, {
+          action: "remove_item",
+          revision: input.revision,
+          id: item.skuId,
+        }),
+      ],
+    ]);
+    keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
+    keyboard.push([button(copy.browse, { action: "browse", revision: input.revision })]);
+    keyboard.push(...commonRows(input.locale, input.revision));
+    return {
+      kind: "text",
+      text: truncate(lines.join("\n"), 3_800),
+      keyboard,
+    };
+  }
+
+  if (view.kind === "checkout") {
+    if (view.step === "name" || view.step === "phone" || view.step === "address") {
+      const prompt =
+        view.step === "name"
+          ? copy.enterName
+          : view.step === "phone"
+            ? copy.enterPhone
+            : copy.enterAddress;
+      const current =
+        view.step === "name"
+          ? view.customerName
+          : view.step === "phone"
+            ? view.customerPhone
+            : view.addressText;
+      return {
+        kind: "text",
+        text: `${copy.checkoutTitle}\n\n${prompt}${current ? `\n\n${current}` : ""}`,
+        keyboard: [
+          [
+            button(copy.back, { action: "back", revision: input.revision }),
+            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(copy.home, { action: "home", revision: input.revision }),
+          ],
+        ],
+      };
+    }
+    if (view.step === "zone") {
+      const lines = [copy.checkoutTitle, "", copy.chooseZone];
+      if (view.zones.length === 0) lines.push("", copy.noZones);
+      const keyboard: TelegramKeyboard = view.zones.map((zone) => [
+        button(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`, {
+          action: "zone",
+          revision: input.revision,
+          id: zone.id,
+        }),
+      ]);
+      keyboard.push([
+        button(copy.back, { action: "back", revision: input.revision }),
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ]);
+      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    }
+
+    if (!view.quote) {
+      return {
+        kind: "text",
+        text: `${copy.checkoutTitle}\n\n${copy.checkoutStale}`,
+        keyboard: [
+          [
+            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(copy.home, { action: "home", revision: input.revision }),
+          ],
+        ],
+      };
+    }
+    const quote = view.quote;
+    const lines = [copy.reviewTitle, ""];
+    for (const line of quote.lines) {
+      lines.push(
+        `• ${line.name} × ${line.quantity} — ${formatChannelPrice(line.lineTotalMinor, input.locale)}`,
+      );
+    }
+    lines.push("", ...summaryLines(quote.subtotalMinor, quote.shippingFeeMinor, quote.totalMinor, input.locale));
+    lines.push("", copy.codPending);
+    lines.push(
+      "",
+      `${copy.nameLabel}: ${quote.customerName}`,
+      `${copy.phoneLabel}: ${quote.customerPhone}`,
+      `${copy.addressLabel}: ${quote.addressText}`,
+      `${copy.zoneLabel}: ${quote.zoneName}`,
+    );
+    const keyboard: TelegramKeyboard = [
+      [
+        button(copy.editName, { action: "checkout_edit", revision: input.revision, field: "name" }),
+        button(copy.editPhone, { action: "checkout_edit", revision: input.revision, field: "phone" }),
+      ],
+      [
+        button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
+        button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" }),
+      ],
+      [
+        button(copy.confirmCod, {
+          action: "confirm_cod",
+          revision: input.revision,
+          key: quote.checkoutKey,
+          version: quote.version,
+        }),
+      ],
+      [
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ],
+    ];
+    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
+  if (view.kind === "orders") {
+    const lines = [copy.ordersTitle, ""];
+    if (view.items.length === 0) lines.push(copy.noOrders);
+    for (const order of view.items) {
+      lines.push(
+        `• ${copy.orderNumberLabel}: ${order.orderNumber} — ${formatChannelPrice(order.totalMinor, input.locale)}`,
+        `  ${copy.orderStatusLabel}: ${orderStatus(order, input.locale)}`,
+      );
+    }
+    const keyboard: TelegramKeyboard = [];
+    const navigation: ReturnType<typeof button>[] = [];
+    if (view.hasPrevious) {
+      navigation.push(
+        button(copy.previous, { action: "orders_previous", revision: input.revision }),
+      );
+    }
+    if (view.hasNext) {
+      navigation.push(button(copy.next, { action: "orders_next", revision: input.revision }));
+    }
+    if (navigation.length > 0) keyboard.push(navigation);
+    keyboard.push(...commonRows(input.locale, input.revision));
+    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
   const product = view.product;
   const lines = [product.name, "", product.category.name];
   if (product.description) lines.push("", product.description);
   lines.push("", formatChannelPrice(product.priceMinor, input.locale), product.inStock ? copy.inStock : copy.outOfStock);
+  const cartRow =
+    view.cartQuantity > 0
+      ? [
+          button(copy.inCart(view.cartQuantity), { action: "cart", revision: input.revision }),
+          button(copy.cart, { action: "cart", revision: input.revision }),
+        ]
+      : [
+          button(copy.addToCart, {
+            action: "add_to_cart",
+            revision: input.revision,
+            id: product.id,
+          }),
+          button(copy.cart, { action: "cart", revision: input.revision }),
+        ];
   const keyboard: TelegramKeyboard = [
+    cartRow,
     [
       button(copy.askSeller, { action: "ask_seller", revision: input.revision }),
       button(copy.back, { action: "back", revision: input.revision }),
@@ -109,4 +324,25 @@ export function renderChannelView(
     };
   }
   return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+}
+
+export function renderReceipt(
+  order: BuyerOrder,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const status = orderStatus(order, input.locale);
+  return {
+    text: `${copy.receiptTitle}\n\n${copy.receiptBody(
+      order.orderNumber,
+      formatChannelPrice(order.totalMinor, input.locale),
+      status,
+    )}`,
+    keyboard: [
+      [
+        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(copy.home, { action: "receipt_home", revision: input.revision }),
+      ],
+    ],
+  };
 }

@@ -10,13 +10,23 @@ import {
 } from "@/db/schema";
 import { getPublicStorefront } from "../stores";
 import { getBuyerProduct } from "../catalog";
+import { getBuyerOrder } from "../checkout";
+import {
+  loadOrderReceiptIntent,
+  markIntentFailed,
+  markIntentSent,
+} from "../notifications";
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
 import { MAX_UPDATE_ATTEMPTS } from "./notices";
-import { renderChannelView, type RenderedChannelView } from "./render-telegram";
+import {
+  renderChannelView,
+  renderReceipt,
+  type RenderedChannelView,
+} from "./render-telegram";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 
 export type DeliveryOutcome = "processed" | "retry" | "abandoned";
@@ -168,7 +178,15 @@ async function deliverView(
   const prefix =
     notice === "product_unavailable" || unavailableProduct
       ? `${copy.productUnavailable}\n\n`
-      : "";
+      : notice === "checkout_invalid"
+        ? `${copy.checkoutInvalid}\n\n`
+        : notice === "checkout_stale"
+          ? `${copy.checkoutStale}\n\n`
+          : notice === "checkout_out_of_stock"
+            ? `${copy.checkoutOutOfStock}\n\n`
+            : notice === "checkout_unavailable"
+              ? `${copy.checkoutUnavailable}\n\n`
+              : "";
   const payload: RenderedChannelView =
     rendered.kind === "photo"
       ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
@@ -352,6 +370,54 @@ async function deliverInquiry(
   await deliverView(db, provider, connection, update, "none", appOrigin, now);
 }
 
+async function deliverOrderConfirmed(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  session: ChannelBuyerSession,
+  appOrigin: string,
+  now: Date,
+): Promise<void> {
+  if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
+  const orderId = session.lastOrderId;
+  if (!orderId) throw new Error("Confirmed order was not recorded on the buyer session.");
+  const order = await getBuyerOrder(
+    db,
+    { buyerId: session.buyerId, storeId: connection.storeId },
+    orderId,
+  );
+  if (!order) throw new Error("Confirmed order was not found.");
+  const intent = await loadOrderReceiptIntent(db, connection.storeId, order.id);
+  if (!intent) throw new Error("Receipt intent was not found.");
+  const token = botTokenFor(connection);
+  if (intent.status !== "sent") {
+    const receipt = renderReceipt(order, {
+      locale: session.locale,
+      revision: session.navigationRevision,
+    });
+    try {
+      const sent = await provider.sendMessage({
+        token,
+        chatId: update.telegramChatId,
+        text: receipt.text,
+        keyboard: receipt.keyboard,
+      });
+      await markIntentSent(db, intent.id, { deliveryMessageId: sent.messageId, now });
+    } catch (error) {
+      if (error instanceof TelegramProviderError) {
+        await markIntentFailed(db, intent.id, {
+          status: error.code === "ambiguous" ? "unknown" : "failed",
+          errorCode: error.code,
+          now,
+        });
+      }
+      throw error;
+    }
+  }
+  await deliverView(db, provider, connection, update, "none", appOrigin, now);
+}
+
 export async function deliverUpdate(
   db: Database,
   input: {
@@ -412,6 +478,15 @@ export async function deliverUpdate(
         chatId: update.telegramChatId,
         text,
       });
+      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    if (notice === "order_confirmed") {
+      if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
+      const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
+      if (!session) throw new Error("Buyer session was not found.");
+      await deliverOrderConfirmed(db, provider, connection, update, session, input.appOrigin, now);
       await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
       return "processed";
     }

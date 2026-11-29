@@ -13,6 +13,7 @@ import {
 
 export type BuyerCatalogItem = {
   id: string;
+  skuId: string;
   slug: string;
   name: string;
   description: string;
@@ -58,6 +59,7 @@ export async function getBuyerCatalog(
   const rows = await db
     .select({
       id: products.id,
+      skuId: productSkus.id,
       slug: products.slug,
       nameAr: products.nameAr,
       nameEn: products.nameEn,
@@ -118,6 +120,7 @@ export async function getBuyerCatalog(
   );
   const items = page.map((row) => ({
     id: row.id,
+    skuId: row.skuId,
     slug: row.slug,
     name: input.locale === "ar" ? row.nameAr : row.nameEn,
     description: input.locale === "ar" ? row.descriptionAr : row.descriptionEn,

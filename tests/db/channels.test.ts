@@ -9,6 +9,9 @@ import {
   channelInquiries,
   channelLinkAttempts,
   channelUpdates,
+  inventoryReservations,
+  notificationIntents,
+  orders,
 } from "../../src/db/schema";
 import {
   authenticateSession,
@@ -25,6 +28,7 @@ import { uploadMedia } from "../../src/modules/media";
 import {
   acceptInvitation,
   createDraftStore,
+  createShippingZone,
   issueInvitation,
   updateStoreSettings,
 } from "../../src/modules/stores";
@@ -129,6 +133,11 @@ type FixtureState = {
 class FixtureProvider implements TelegramProvider {
   readonly state: FixtureState;
   private readonly bots: Map<string, TelegramBotIdentity>;
+  guard?: () => void;
+
+  private checkGuard(): void {
+    this.guard?.();
+  }
 
   constructor(bots: Map<string, TelegramBotIdentity>, state?: FixtureState) {
     this.bots = bots;
@@ -170,6 +179,7 @@ class FixtureProvider implements TelegramProvider {
   }
 
   async getMe(input: { token: string }): Promise<TelegramBotIdentity> {
+    this.checkGuard();
     this.state.calls.push({ method: "getMe" });
     this.maybeFail("getMe");
     const bot = this.bots.get(input.token);
@@ -178,10 +188,12 @@ class FixtureProvider implements TelegramProvider {
   }
 
   async getWebhookUrl(input: { token: string }): Promise<string> {
+    this.checkGuard();
     return this.state.webhooks.findLast((hook) => hook.token === input.token)?.url ?? "";
   }
 
   async setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void> {
+    this.checkGuard();
     this.state.calls.push({ method: "setWebhook" });
     this.maybeFail("setWebhook");
     this.state.webhooks.push(input);
@@ -193,6 +205,7 @@ class FixtureProvider implements TelegramProvider {
     text: string;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }> {
+    this.checkGuard();
     this.state.calls.push({ method: "sendMessage", chatId: input.chatId, text: input.text });
     this.maybeFail("sendMessage");
     const id = this.state.nextMessageId++;
@@ -214,6 +227,7 @@ class FixtureProvider implements TelegramProvider {
     text: string;
     keyboard?: TelegramKeyboard;
   }): Promise<void> {
+    this.checkGuard();
     this.state.calls.push({
       method: "editMessageText",
       chatId: input.chatId,
@@ -234,6 +248,7 @@ class FixtureProvider implements TelegramProvider {
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }> {
+    this.checkGuard();
     this.state.calls.push({
       method: "sendPhoto",
       chatId: input.chatId,
@@ -260,6 +275,7 @@ class FixtureProvider implements TelegramProvider {
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<void> {
+    this.checkGuard();
     this.state.calls.push({
       method: "editMessageMedia",
       chatId: input.chatId,
@@ -275,6 +291,7 @@ class FixtureProvider implements TelegramProvider {
   }
 
   async deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void> {
+    this.checkGuard();
     this.state.calls.push({
       method: "deleteMessage",
       chatId: input.chatId,
@@ -291,6 +308,7 @@ class FixtureProvider implements TelegramProvider {
     callbackQueryId: string;
     text?: string;
   }): Promise<void> {
+    this.checkGuard();
     this.state.calls.push({ method: "answerCallbackQuery", text: input.text });
     this.maybeFail("answerCallbackQuery");
   }
@@ -1355,4 +1373,299 @@ test("does not replace an existing external bot webhook", async () => {
   await expect(startLink(tenant.merchant, tenant.storeId, TOKEN_A, provider))
     .rejects.toMatchObject({ code: "channel_webhook_conflict" });
   expect(provider.calls("setWebhook")).toHaveLength(0);
+});
+
+async function checkoutTenant(
+  admin: Principal,
+  provider: FixtureProvider,
+  input: { priceMinor?: number; onHand?: number } = {},
+) {
+  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const category = await addCategory(tenant.merchant, tenant.storeId, "tea", "شاي", "Tea");
+  const product = await addProduct(tenant.merchant, tenant.storeId, category.id, {
+    slug: "classic-tea",
+    nameAr: "شاي كلاسيك",
+    nameEn: "Classic tea",
+    priceMinor: input.priceMinor ?? 12_500,
+    onHand: input.onHand ?? 1,
+  });
+  const zone = await createShippingZone(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 2_500,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  return { ...tenant, category, product, zone };
+}
+
+async function sendText(
+  tenant: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  from: string,
+  text: string,
+) {
+  return webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: nextUpdateId(), from, text }),
+    provider,
+  );
+}
+
+async function clickButton(
+  tenant: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  from: string,
+  messageId: number,
+  predicate: (text: string) => boolean,
+) {
+  const data = callbackButton(provider, messageId, predicate);
+  return webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({ updateId: nextUpdateId(), from, messageId, data }),
+    provider,
+  );
+}
+
+async function checkoutToReview(
+  tenant: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  buyerId: string,
+) {
+  expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
+  expect(await sendText(tenant, provider, buyerId, "/browse")).toBe("processed");
+  let buyer = await buyerSession(tenant.connectionId, buyerId);
+  let active = buyer.session.activeMessageId!;
+  expect(
+    await clickButton(tenant, provider, buyerId, active, (text) => text === "Classic tea"),
+  ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  active = buyer.session.activeMessageId!;
+  expect(
+    await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to cart"),
+  ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  active = buyer.session.activeMessageId!;
+  expect(
+    await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout"),
+  ).toBe("processed");
+  expect(await sendText(tenant, provider, buyerId, "Buyer One")).toBe("processed");
+  expect(await sendText(tenant, provider, buyerId, "+201000000001")).toBe("processed");
+  expect(
+    await sendText(tenant, provider, buyerId, "12 Nile Street, Cairo"),
+  ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  active = buyer.session.activeMessageId!;
+  expect(
+    await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
+  ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  active = buyer.session.activeMessageId!;
+  const review = provider.message(active);
+  expect(review?.text).toContain("Review your order before confirming");
+  const confirmData = callbackButton(provider, active, (text) => text.includes("Confirm order"));
+  return {
+    buyerId: buyer.buyer.id,
+    reviewMessageId: active,
+    confirmData,
+  };
+}
+
+function orderMessages(provider: FixtureProvider, chatId: string, orderNumber: string) {
+  return [...provider.state.messages.values()].filter(
+    (message) =>
+      message.chatId === chatId &&
+      !message.deleted &&
+      message.text?.includes(orderNumber) === true,
+  );
+}
+
+test("places one COD order from Telegram with a durable receipt, replay and Home", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const checkout = await checkoutToReview(tenant, provider, "500001");
+
+  const originalTransaction = db.transaction.bind(db);
+  let activeTransactions = 0;
+  db.transaction = (async (fn: Parameters<typeof db.transaction>[0], config?: Parameters<typeof db.transaction>[1]) => {
+    return originalTransaction(
+      async (tx) => {
+        activeTransactions += 1;
+        try {
+          return await fn(tx);
+        } finally {
+          activeTransactions -= 1;
+        }
+      },
+      config,
+    );
+  }) as typeof db.transaction;
+  provider.guard = () => {
+    if (activeTransactions > 0) throw new Error("provider call inside transaction");
+  };
+
+  const confirmUpdate = nextUpdateId();
+  const confirmRaw = callbackQuery({
+    updateId: confirmUpdate,
+    from: "500001",
+    messageId: checkout.reviewMessageId,
+    data: checkout.confirmData,
+  });
+  let outcome: string;
+  try {
+    outcome = await webhook(tenant.connectionId, tenant.secret, confirmRaw, provider);
+  } finally {
+    db.transaction = originalTransaction as typeof db.transaction;
+    provider.guard = undefined;
+  }
+  expect(outcome).toBe("processed");
+  expect(activeTransactions).toBe(0);
+
+  const storedOrders = await db
+    .select()
+    .from(orders)
+    .where(
+      and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, checkout.buyerId)),
+    );
+  expect(storedOrders).toHaveLength(1);
+  const order = storedOrders[0];
+  expect(order.orderNumber).toMatch(/^NK-\d{6,}$/);
+  expect(order.paymentStatus).toBe("cod_pending");
+  expect(order.fulfillmentStatus).toBe("pending");
+
+  const reservations = await db
+    .select()
+    .from(inventoryReservations)
+    .where(eq(inventoryReservations.orderId, order.id));
+  expect(reservations).toHaveLength(1);
+  expect(reservations[0]?.status).toBe("active");
+
+  const intents = await db
+    .select()
+    .from(notificationIntents)
+    .where(eq(notificationIntents.orderId, order.id));
+  expect(intents).toHaveLength(1);
+  expect(intents[0]?.status).toBe("sent");
+  expect(intents[0]?.deliveryMessageId).toBeTruthy();
+
+  const receipts = orderMessages(provider, "500001", order.orderNumber);
+  expect(receipts).toHaveLength(1);
+  expect(receipts[0]?.keyboard?.flat().map((button) => button.text)).toContain("View my orders");
+  expect(receipts[0]?.keyboard?.flat().map((button) => button.text)).toContain("Home");
+
+  const afterConfirm = await buyerSession(tenant.connectionId, "500001");
+  expect(afterConfirm.session.view).toBe("home");
+  const homeMessage = provider.message(afterConfirm.session.activeMessageId!);
+  expect(homeMessage?.text).toContain("Welcome from A");
+  expect(homeMessage?.keyboard?.flat().some((button) => button.callbackData === checkout.confirmData)).toBe(false);
+
+  const receiptId = receipts[0]!.id;
+  expect(
+    await clickButton(tenant, provider, "500001", receiptId, (text) => text === "View my orders"),
+  ).toBe("processed");
+  const ordersSession = await buyerSession(tenant.connectionId, "500001");
+  expect(ordersSession.session.view).toBe("orders");
+  const ordersMessage = provider.message(ordersSession.session.activeMessageId!);
+  expect(ordersMessage?.text).toContain(order.orderNumber);
+  expect(ordersMessage?.text).toContain("Cash on delivery — pending");
+
+  expect(
+    await clickButton(tenant, provider, "500001", receiptId, (text) => text === "Home"),
+  ).toBe("processed");
+  const homeAgain = await buyerSession(tenant.connectionId, "500001");
+  expect(homeAgain.session.view).toBe("home");
+
+  const replay = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: "500001",
+      messageId: checkout.reviewMessageId,
+      data: checkout.confirmData,
+    }),
+    provider,
+  );
+  expect(replay).toBe("processed");
+  const ordersAfterReplay = await db
+    .select()
+    .from(orders)
+    .where(
+      and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, checkout.buyerId)),
+    );
+  expect(ordersAfterReplay).toHaveLength(1);
+  expect(ordersAfterReplay[0]?.orderNumber).toBe(order.orderNumber);
+  expect(orderMessages(provider, "500001", order.orderNumber)).toHaveLength(1);
+
+  expect(await sendText(tenant, provider, "500002", "/start")).toBe("processed");
+  const wrongBuyer = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: "500002",
+      messageId: checkout.reviewMessageId,
+      data: checkout.confirmData,
+    }),
+    provider,
+  );
+  expect(wrongBuyer).toBe("processed");
+  const wrongBuyerSession = await buyerSession(tenant.connectionId, "500002");
+  expect(wrongBuyerSession.session.view).toBe("home");
+  const wrongBuyerOrders = await db
+    .select()
+    .from(orders)
+    .where(
+      and(
+        eq(orders.storeId, tenant.storeId),
+        eq(orders.buyerId, wrongBuyerSession.buyer.id),
+      ),
+    );
+  expect(wrongBuyerOrders).toHaveLength(0);
+});
+
+test("keeps the committed order when the receipt send fails and recovers on retry", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const checkout = await checkoutToReview(tenant, provider, "500001");
+  provider.queueFailure("sendMessage", "provider_rejected");
+  const updateId = nextUpdateId();
+  const confirmRaw = callbackQuery({
+    updateId,
+    from: "500001",
+    messageId: checkout.reviewMessageId,
+    data: checkout.confirmData,
+  });
+  expect(await webhook(tenant.connectionId, tenant.secret, confirmRaw, provider)).toBe("retry");
+
+  const [committed] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, checkout.buyerId)));
+  expect(committed).toBeTruthy();
+  const [failedIntent] = await db
+    .select()
+    .from(notificationIntents)
+    .where(eq(notificationIntents.orderId, committed.id));
+  expect(failedIntent.status).toBe("failed");
+  expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(0);
+
+  expect(await webhook(tenant.connectionId, tenant.secret, confirmRaw, provider)).toBe("processed");
+  const ordersAfterRetry = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, checkout.buyerId)));
+  expect(ordersAfterRetry).toHaveLength(1);
+  expect(ordersAfterRetry[0]?.orderNumber).toBe(committed.orderNumber);
+  const [sentIntent] = await db
+    .select()
+    .from(notificationIntents)
+    .where(eq(notificationIntents.orderId, committed.id));
+  expect(sentIntent.status).toBe("sent");
+  expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(1);
 });

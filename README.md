@@ -42,6 +42,16 @@ Set `CHANNEL_SECRET_KEY` (32 bytes) and keep `TELEGRAM_LINKING_APPROVED=false` u
 
 The webhook is `POST /api/channels/telegram/:connectionId/webhook`. It verifies the Telegram secret header before parsing a bounded body, accepts private chats only and deduplicates every `update_id` per connection. The P03 database tests use deterministic provider fixtures and a disposable PostgreSQL. No order, payment, notification-bot or Meta adapter is part of P03.
 
+## Transactional COD checkout
+
+P04 adds a server cart and one exact COD review inside the Telegram storefront. The buyer adds published products, edits quantities, enters a validated name, phone and address, chooses an enabled shipping zone and confirms once. Preparing a review snapshots the product names, SKU codes, unit prices, quantities, zone, fee and totals into a quote with a distinct checkout key. Confirmation locks the quote, cart, products, SKUs, zone and inventory rows, rejects stale prices or fees, reserves stock by deterministic SKU locks, and writes the order, COD pending state, order lines and receipt intent in one transaction.
+
+The checkout key is separate from the Telegram update ID. Replaying a lost confirmation returns the same order and order number. My Orders is bounded, cursor-paginated and scoped to the buyer and store. The Telegram receipt is durable and sent after the business transaction; a failed send never rolls back the order and the update retry recovers it. The temporary review keyboard is replaced when the storefront returns Home.
+
+The checkout use case is independent of Telegram. `tests/db/checkout.test.ts` creates and confirms quotes with internal buyer actors against disposable PostgreSQL, including last-unit contention, stale price/fee, replay, wrong buyer, rollback and bounded My Orders. `tests/db/channels.test.ts` separately asserts the Telegram action mapping, receipt and replay behavior.
+
+Apply migrations only through the explicit `db:migrate` command. P04 migration application is local and CI-disposable only; no remote database was migrated. P04 is stacked on the P03 draft branch and is not self-approved.
+
 ## Verify
 
 ```sh

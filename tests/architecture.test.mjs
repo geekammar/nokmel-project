@@ -63,9 +63,11 @@ test("commerce stays independent from entry points, channels and agents", () => 
 
 const commerceModules = [
   "catalog",
+  "checkout",
   "identity",
   "inventory",
   "media",
+  "notifications",
   "operations",
   "stores",
 ];

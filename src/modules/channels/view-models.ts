@@ -1,4 +1,5 @@
 import type { BuyerCatalogItem } from "../catalog";
+import type { BuyerOrder, CheckoutStepValue } from "../checkout";
 
 export type ChannelNavigationAction = "home" | "back";
 
@@ -21,9 +22,79 @@ export type ChannelResultsView = {
 export type ChannelProductView = {
   kind: "product";
   product: BuyerCatalogItem;
+  cartQuantity: number;
 };
 
-export type ChannelView = ChannelHomeView | ChannelResultsView | ChannelProductView;
+export type ChannelCartItemView = {
+  skuId: string;
+  productId: string;
+  name: string;
+  unitPriceMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+};
+
+export type ChannelCartView = {
+  kind: "cart";
+  items: ChannelCartItemView[];
+  subtotalMinor: number;
+  currency: "EGP";
+};
+
+export type ChannelQuoteLineView = {
+  skuId: string;
+  name: string;
+  unitPriceMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+};
+
+export type ChannelQuoteView = {
+  id: string;
+  version: number;
+  checkoutKey: string;
+  customerName: string;
+  customerPhone: string;
+  addressText: string;
+  zoneName: string;
+  shippingFeeMinor: number;
+  subtotalMinor: number;
+  totalMinor: number;
+  currency: "EGP";
+  lines: ChannelQuoteLineView[];
+};
+
+export type ChannelCheckoutView = {
+  kind: "checkout";
+  step: CheckoutStepValue;
+  items: ChannelCartItemView[];
+  subtotalMinor: number;
+  shippingFeeMinor: number;
+  totalMinor: number;
+  currency: "EGP";
+  customerName: string | null;
+  customerPhone: string | null;
+  addressText: string | null;
+  zoneId: string | null;
+  zoneName: string | null;
+  zones: { id: string; name: string; feeMinor: number }[];
+  quote: ChannelQuoteView | null;
+};
+
+export type ChannelOrdersView = {
+  kind: "orders";
+  items: BuyerOrder[];
+  hasPrevious: boolean;
+  hasNext: boolean;
+};
+
+export type ChannelView =
+  | ChannelHomeView
+  | ChannelResultsView
+  | ChannelProductView
+  | ChannelCartView
+  | ChannelCheckoutView
+  | ChannelOrdersView;
 
 export type ChannelViewNavigation = {
   home: ChannelNavigationAction;

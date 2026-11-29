@@ -14,6 +14,11 @@ export const channelNotices = [
   "ask_seller_delivery",
   "invalid_input",
   "product_unavailable",
+  "checkout_invalid",
+  "checkout_stale",
+  "checkout_out_of_stock",
+  "checkout_unavailable",
+  "order_confirmed",
 ] as const;
 
 export type ChannelNotice = (typeof channelNotices)[number];

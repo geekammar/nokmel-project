@@ -33,6 +33,48 @@ export type ChannelBotCopy = {
   }) => string;
   buyerWithoutUsername: string;
   categories: string;
+  cart: string;
+  cartTitle: string;
+  cartEmpty: string;
+  addToCart: string;
+  inCart: (count: number) => string;
+  remove: string;
+  subtotal: string;
+  shipping: string;
+  total: string;
+  checkout: string;
+  continueShopping: string;
+  checkoutTitle: string;
+  enterName: string;
+  enterPhone: string;
+  enterAddress: string;
+  chooseZone: string;
+  editName: string;
+  editPhone: string;
+  editAddress: string;
+  changeZone: string;
+  confirmCod: string;
+  codPending: string;
+  reviewTitle: string;
+  nameLabel: string;
+  phoneLabel: string;
+  addressLabel: string;
+  zoneLabel: string;
+  noZones: string;
+  checkoutInvalid: string;
+  checkoutStale: string;
+  checkoutOutOfStock: string;
+  checkoutUnavailable: string;
+  checkoutIncomplete: string;
+  orderConfirmed: string;
+  myOrders: string;
+  ordersTitle: string;
+  noOrders: string;
+  orderNumberLabel: string;
+  orderStatusLabel: string;
+  receiptTitle: string;
+  receiptBody: (orderNumber: string, total: string, status: string) => string;
+  viewOrders: string;
 };
 
 const ar: ChannelBotCopy = {
@@ -66,6 +108,49 @@ const ar: ChannelBotCopy = {
     `سؤال جديد من عميل\n${product}\n${price}\nالعميل: ${buyer}\n\n${question}`,
   buyerWithoutUsername: "بدون اسم مستخدم",
   categories: "الأقسام",
+  cart: "السلة",
+  cartTitle: "سلة الطلب",
+  cartEmpty: "سلتك فارغة. تصفح المنتجات وأضف ما تريد.",
+  addToCart: "أضف إلى السلة",
+  inCart: (count) => `في السلة (${count})`,
+  remove: "إزالة",
+  subtotal: "المجموع الفرعي",
+  shipping: "الشحن",
+  total: "الإجمالي",
+  checkout: "متابعة الطلب",
+  continueShopping: "تابع التصفح",
+  checkoutTitle: "إتمام الطلب",
+  enterName: "أرسل الاسم الكامل للطلب.",
+  enterPhone: "أرسل رقم الهاتف للتواصل.",
+  enterAddress: "أرسل عنوان التوصيل بالتفصيل.",
+  chooseZone: "اختر منطقة الشحن.",
+  editName: "تعديل الاسم",
+  editPhone: "تعديل الهاتف",
+  editAddress: "تعديل العنوان",
+  changeZone: "تغيير المنطقة",
+  confirmCod: "تأكيد الطلب — الدفع عند الاستلام",
+  codPending: "الدفع عند الاستلام — قيد التأكيد",
+  reviewTitle: "راجع طلبك قبل التأكيد",
+  nameLabel: "الاسم",
+  phoneLabel: "الهاتف",
+  addressLabel: "العنوان",
+  zoneLabel: "منطقة الشحن",
+  noZones: "لا توجد مناطق شحن متاحة الآن. تواصل مع المتجر.",
+  checkoutInvalid: "القيمة غير صالحة. أرسلها مرة أخرى.",
+  checkoutStale: "تغيّر السعر أو الشحن أو الطلب. راجع السلة ثم أعد الطلب.",
+  checkoutOutOfStock: "نفدت الكمية المطلوبة. راجع السلة.",
+  checkoutUnavailable: "أحد عناصر الطلب لم يعد متاحًا. راجع السلة.",
+  checkoutIncomplete: "أكمل بيانات الطلب أولًا.",
+  orderConfirmed: "تم تأكيد طلبك.",
+  myOrders: "طلباتي",
+  ordersTitle: "طلباتي",
+  noOrders: "لا توجد طلبات بعد.",
+  orderNumberLabel: "رقم الطلب",
+  orderStatusLabel: "الحالة",
+  receiptTitle: "تم استلام طلبك",
+  receiptBody: (orderNumber, total, status) =>
+    `رقم الطلب: ${orderNumber}\nالإجمالي: ${total}\nالحالة: ${status}\n\nاحتفظ بهذه الرسالة لطلبك.`,
+  viewOrders: "عرض طلباتي",
 };
 
 const en: ChannelBotCopy = {
@@ -99,6 +184,49 @@ const en: ChannelBotCopy = {
     `New customer question\n${product}\n${price}\nCustomer: ${buyer}\n\n${question}`,
   buyerWithoutUsername: "no username",
   categories: "Categories",
+  cart: "Cart",
+  cartTitle: "Your cart",
+  cartEmpty: "Your cart is empty. Browse products and add what you want.",
+  addToCart: "Add to cart",
+  inCart: (count) => `In cart (${count})`,
+  remove: "Remove",
+  subtotal: "Subtotal",
+  shipping: "Shipping",
+  total: "Total",
+  checkout: "Continue to checkout",
+  continueShopping: "Continue shopping",
+  checkoutTitle: "Checkout",
+  enterName: "Send the full name for this order.",
+  enterPhone: "Send the contact phone number.",
+  enterAddress: "Send the full delivery address.",
+  chooseZone: "Choose a shipping zone.",
+  editName: "Edit name",
+  editPhone: "Edit phone",
+  editAddress: "Edit address",
+  changeZone: "Change zone",
+  confirmCod: "Confirm order — cash on delivery",
+  codPending: "Cash on delivery — pending",
+  reviewTitle: "Review your order before confirming",
+  nameLabel: "Name",
+  phoneLabel: "Phone",
+  addressLabel: "Address",
+  zoneLabel: "Shipping zone",
+  noZones: "No shipping zones are available now. Contact the store.",
+  checkoutInvalid: "That value is invalid. Send it again.",
+  checkoutStale: "The price, shipping or order changed. Review your cart and order again.",
+  checkoutOutOfStock: "The requested quantity is no longer available. Review your cart.",
+  checkoutUnavailable: "An item in this order is no longer available. Review your cart.",
+  checkoutIncomplete: "Complete the order details first.",
+  orderConfirmed: "Your order is confirmed.",
+  myOrders: "My orders",
+  ordersTitle: "My orders",
+  noOrders: "No orders yet.",
+  orderNumberLabel: "Order number",
+  orderStatusLabel: "Status",
+  receiptTitle: "We received your order",
+  receiptBody: (orderNumber, total, status) =>
+    `Order number: ${orderNumber}\nTotal: ${total}\nStatus: ${status}\n\nKeep this message with your order.`,
+  viewOrders: "View my orders",
 };
 
 export const channelBotCopy: Record<"ar" | "en", ChannelBotCopy> = { ar, en };

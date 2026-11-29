@@ -135,6 +135,11 @@ function patchValues(patch: SessionPatch): SessionPatch {
     inputState: patch.inputState,
     pendingProductId: patch.pendingProductId,
     navigationRevision: patch.navigationRevision,
+    checkoutStep: patch.checkoutStep,
+    checkoutQuoteId: patch.checkoutQuoteId,
+    checkoutInputUpdateId: patch.checkoutInputUpdateId,
+    lastOrderId: patch.lastOrderId,
+    ordersCursorStack: patch.ordersCursorStack,
   };
 }
 
@@ -252,6 +257,7 @@ export async function handleTelegramWebhook(
               locale: resolved.session.locale,
               session: resolved.session,
               callback,
+              now,
             });
           }
         } else if (update.message?.mediaKind) {

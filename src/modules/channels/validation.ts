@@ -5,6 +5,7 @@ export const BOT_TOKEN_MAX_LENGTH = 200;
 export const SELLER_QUESTION_MAX_LENGTH = 500;
 export const WEBHOOK_BODY_MAX_BYTES = 64 * 1_024;
 export const CALLBACK_DATA_MAX_LENGTH = 64;
+const CHECKOUT_KEY_PATTERN = /^[A-Za-z0-9_-]{24}$/;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -130,10 +131,32 @@ export function assertUuidValue(value: unknown, field: string): string {
   return value.toLowerCase();
 }
 
+export type CheckoutEditField = "name" | "phone" | "address" | "zone";
+
 export type ChannelCallback =
-  | { action: "home" | "browse" | "search" | "next" | "previous" | "back" | "ask_seller"; revision: number }
+  | {
+      action:
+        | "home"
+        | "browse"
+        | "search"
+        | "next"
+        | "previous"
+        | "back"
+        | "ask_seller"
+        | "cart"
+        | "checkout_start"
+        | "orders"
+        | "orders_next"
+        | "orders_previous"
+        | "receipt_home"
+        | "receipt_orders";
+      revision: number;
+    }
   | { action: "locale"; revision: number; locale: "ar" | "en" }
-  | { action: "category" | "product"; revision: number; id: string };
+  | { action: "category" | "product" | "add_to_cart" | "remove_item" | "zone"; revision: number; id: string }
+  | { action: "qty"; revision: number; id: string; quantity: number }
+  | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
+  | { action: "confirm_cod"; revision: number; key: string; version: number };
 
 const CALLBACK_ACTIONS = {
   h: "home",
@@ -143,6 +166,20 @@ const CALLBACK_ACTIONS = {
   v: "previous",
   k: "back",
   a: "ask_seller",
+  g: "cart",
+  o: "checkout_start",
+  m: "orders",
+  w: "orders_next",
+  y: "orders_previous",
+  j: "receipt_home",
+  u: "receipt_orders",
+} as const;
+
+const EDIT_FIELDS = {
+  n: "name",
+  p: "phone",
+  a: "address",
+  z: "zone",
 } as const;
 
 export function encodeChannelCallback(callback: ChannelCallback): string {
@@ -152,6 +189,26 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
   if (callback.action === "category" || callback.action === "product") {
     const prefix = callback.action === "category" ? "c" : "p";
     return `${prefix}:${callback.revision}:${callback.id}`;
+  }
+  if (callback.action === "add_to_cart") {
+    return `t:${callback.revision}:${callback.id}`;
+  }
+  if (callback.action === "remove_item") {
+    return `r:${callback.revision}:${callback.id}`;
+  }
+  if (callback.action === "zone") {
+    return `z:${callback.revision}:${callback.id}`;
+  }
+  if (callback.action === "qty") {
+    return `q:${callback.revision}:${callback.id}:${callback.quantity}`;
+  }
+  if (callback.action === "checkout_edit") {
+    const code = Object.entries(EDIT_FIELDS).find(([, field]) => field === callback.field)?.[0];
+    if (!code) throw new AppError("invalid_input", 400, { field: "callback" });
+    return `e:${callback.revision}:${code}`;
+  }
+  if (callback.action === "confirm_cod") {
+    return `f:${callback.revision}:${callback.key}:${callback.version}`;
   }
   const prefix = Object.entries(CALLBACK_ACTIONS).find(([, action]) => action === callback.action)?.[0];
   if (!prefix) throw new AppError("invalid_input", 400, { field: "callback" });
@@ -163,18 +220,42 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
     typeof value !== "string" ||
     value.length === 0 ||
     value.length > CALLBACK_DATA_MAX_LENGTH ||
-    !/^[a-z]+:[0-9]+(?::[A-Za-z0-9_-]+)?$/.test(value)
+    !/^[a-z]+:[0-9]+(?::[A-Za-z0-9_-]+){0,2}$/.test(value)
   ) {
     return null;
   }
-  const [prefix, revisionValue, argument] = value.split(":");
+  const [prefix, revisionValue, argument, extra] = value.split(":");
   const revision = Number(revisionValue);
   if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1_000_000_000) return null;
-  if (prefix === "l" && (argument === "ar" || argument === "en")) {
+  if (prefix === "l" && (argument === "ar" || argument === "en") && extra === undefined) {
     return { action: "locale", revision, locale: argument };
   }
-  if ((prefix === "c" || prefix === "p") && isUuid(argument)) {
+  if ((prefix === "c" || prefix === "p") && isUuid(argument) && extra === undefined) {
     return { action: prefix === "c" ? "category" : "product", revision, id: argument.toLowerCase() };
+  }
+  if (
+    (prefix === "t" || prefix === "r" || prefix === "z") &&
+    isUuid(argument) &&
+    extra === undefined
+  ) {
+    const action = prefix === "t" ? "add_to_cart" : prefix === "r" ? "remove_item" : "zone";
+    return { action, revision, id: argument.toLowerCase() };
+  }
+  if (prefix === "q" && isUuid(argument) && extra !== undefined) {
+    const quantity = Number(extra);
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 99) return null;
+    return { action: "qty", revision, id: argument.toLowerCase(), quantity };
+  }
+  if (prefix === "e" && argument && extra === undefined) {
+    const field = EDIT_FIELDS[argument as keyof typeof EDIT_FIELDS];
+    if (!field) return null;
+    return { action: "checkout_edit", revision, field };
+  }
+  if (prefix === "f" && argument && extra !== undefined) {
+    if (!CHECKOUT_KEY_PATTERN.test(argument)) return null;
+    const version = Number(extra);
+    if (!Number.isSafeInteger(version) || version < 1 || version > 2_000_000_000) return null;
+    return { action: "confirm_cod", revision, key: argument, version };
   }
   const action = CALLBACK_ACTIONS[prefix as keyof typeof CALLBACK_ACTIONS];
   if (!action || argument !== undefined) return null;

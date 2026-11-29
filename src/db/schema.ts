@@ -48,10 +48,44 @@ export const channelUpdateStatus = pgEnum("channel_update_status", [
   "failed",
   "abandoned",
 ]);
-export const channelView = pgEnum("channel_view", ["home", "results", "product"]);
-export const channelInputState = pgEnum("channel_input_state", ["none", "search", "ask_seller"]);
+export const channelView = pgEnum("channel_view", [
+  "home",
+  "results",
+  "product",
+  "cart",
+  "checkout",
+  "orders",
+]);
+export const channelInputState = pgEnum("channel_input_state", [
+  "none",
+  "search",
+  "ask_seller",
+  "checkout",
+]);
 export const channelMessageKind = pgEnum("channel_message_kind", ["text", "photo"]);
 export const channelInquiryStatus = pgEnum("channel_inquiry_status", [
+  "pending",
+  "sent",
+  "unknown",
+  "failed",
+]);
+export const checkoutCartStatus = pgEnum("checkout_cart_status", ["open", "converted"]);
+export const checkoutQuoteStatus = pgEnum("checkout_quote_status", [
+  "pending",
+  "confirmed",
+  "superseded",
+]);
+export const checkoutPaymentMethod = pgEnum("checkout_payment_method", ["cod"]);
+export const checkoutPaymentStatus = pgEnum("checkout_payment_status", ["cod_pending"]);
+export const checkoutFulfillmentStatus = pgEnum("checkout_fulfillment_status", ["pending"]);
+export const checkoutStep = pgEnum("checkout_step", ["name", "phone", "address", "zone", "review"]);
+export const inventoryReservationStatus = pgEnum("inventory_reservation_status", [
+  "active",
+  "consumed",
+  "released",
+]);
+export const notificationIntentKind = pgEnum("notification_intent_kind", ["order_receipt"]);
+export const notificationIntentStatus = pgEnum("notification_intent_status", [
   "pending",
   "sent",
   "unknown",
@@ -487,6 +521,11 @@ export const channelBuyerSessions = pgTable(
     activeMessageId: integer("active_message_id"),
     activeMessageKind: channelMessageKind("active_message_kind"),
     promptMessageId: integer("prompt_message_id"),
+    checkoutStep: checkoutStep("checkout_step"),
+    checkoutQuoteId: uuid("checkout_quote_id"),
+    checkoutInputUpdateId: bigint("checkout_input_update_id", { mode: "number" }),
+    lastOrderId: uuid("last_order_id"),
+    ordersCursorStack: jsonb("orders_cursor_stack").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -568,6 +607,298 @@ export const channelInquiries = pgTable(
   ],
 );
 
+export type CheckoutQuoteLineSnapshot = {
+  skuId: string;
+  productId: string;
+  skuCode: string;
+  nameAr: string;
+  nameEn: string;
+  unitPriceMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+};
+
+export const checkoutCarts = pgTable(
+  "checkout_carts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    buyerId: uuid("buyer_id").notNull(),
+    status: checkoutCartStatus("status").notNull().default("open"),
+    revision: integer("revision").notNull().default(0),
+    customerName: text("customer_name"),
+    customerPhone: text("customer_phone"),
+    addressText: text("address_text"),
+    zoneId: uuid("zone_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    convertedAt: timestamp("converted_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("checkout_carts_store_id_unique").on(table.storeId, table.id),
+    uniqueIndex("checkout_carts_open_buyer_unique")
+      .on(table.storeId, table.buyerId)
+      .where(sql`${table.status} = 'open'`),
+    index("checkout_carts_store_buyer_idx").on(table.storeId, table.buyerId, table.updatedAt),
+    check("checkout_carts_revision_nonnegative", sql`${table.revision} >= 0`),
+    foreignKey({
+      name: "checkout_carts_zone_store_fk",
+      columns: [table.zoneId, table.storeId],
+      foreignColumns: [storeShippingZones.id, storeShippingZones.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const checkoutCartItems = pgTable(
+  "checkout_cart_items",
+  {
+    cartId: uuid("cart_id").notNull(),
+    storeId: uuid("store_id").notNull(),
+    skuId: uuid("sku_id").notNull(),
+    quantity: integer("quantity").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.cartId, table.skuId] }),
+    check("checkout_cart_items_quantity_range", sql`${table.quantity} > 0 and ${table.quantity} <= 99`),
+    foreignKey({
+      name: "checkout_cart_items_cart_store_fk",
+      columns: [table.cartId, table.storeId],
+      foreignColumns: [checkoutCarts.id, checkoutCarts.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "checkout_cart_items_sku_store_fk",
+      columns: [table.skuId, table.storeId],
+      foreignColumns: [productSkus.id, productSkus.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const checkoutQuotes = pgTable(
+  "checkout_quotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    buyerId: uuid("buyer_id").notNull(),
+    cartId: uuid("cart_id").notNull(),
+    cartRevision: integer("cart_revision").notNull(),
+    version: integer("version").notNull(),
+    status: checkoutQuoteStatus("status").notNull().default("pending"),
+    checkoutKey: text("checkout_key").notNull(),
+    customerName: text("customer_name").notNull(),
+    customerPhone: text("customer_phone").notNull(),
+    addressText: text("address_text").notNull(),
+    zoneId: uuid("zone_id").notNull(),
+    zoneNameAr: text("zone_name_ar").notNull(),
+    zoneNameEn: text("zone_name_en").notNull(),
+    shippingFeeMinor: integer("shipping_fee_minor").notNull(),
+    subtotalMinor: integer("subtotal_minor").notNull(),
+    totalMinor: integer("total_minor").notNull(),
+    currency: storeCurrency("currency").notNull().default("EGP"),
+    lines: jsonb("lines").$type<CheckoutQuoteLineSnapshot[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    orderId: uuid("order_id"),
+  },
+  (table) => [
+    unique("checkout_quotes_store_id_unique").on(table.storeId, table.id),
+    unique("checkout_quotes_cart_version_unique").on(table.cartId, table.version),
+    uniqueIndex("checkout_quotes_store_key_unique").on(table.storeId, table.checkoutKey),
+    index("checkout_quotes_cart_status_idx").on(table.cartId, table.status),
+    check("checkout_quotes_version_positive", sql`${table.version} > 0`),
+    check("checkout_quotes_cart_revision_nonnegative", sql`${table.cartRevision} >= 0`),
+    check("checkout_quotes_shipping_nonnegative", sql`${table.shippingFeeMinor} >= 0`),
+    check("checkout_quotes_subtotal_nonnegative", sql`${table.subtotalMinor} >= 0`),
+    check("checkout_quotes_total_nonnegative", sql`${table.totalMinor} >= 0`),
+    foreignKey({
+      name: "checkout_quotes_cart_store_fk",
+      columns: [table.cartId, table.storeId],
+      foreignColumns: [checkoutCarts.id, checkoutCarts.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "checkout_quotes_zone_store_fk",
+      columns: [table.zoneId, table.storeId],
+      foreignColumns: [storeShippingZones.id, storeShippingZones.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const orderNumberCounters = pgTable(
+  "order_number_counters",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    lastNumber: integer("last_number").notNull().default(1000),
+  },
+  (table) => [check("order_number_counters_positive", sql`${table.lastNumber} >= 1000`)],
+);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    buyerId: uuid("buyer_id").notNull(),
+    orderNumber: text("order_number").notNull(),
+    paymentMethod: checkoutPaymentMethod("payment_method").notNull().default("cod"),
+    paymentStatus: checkoutPaymentStatus("payment_status").notNull().default("cod_pending"),
+    fulfillmentStatus: checkoutFulfillmentStatus("fulfillment_status").notNull().default("pending"),
+    customerName: text("customer_name").notNull(),
+    customerPhone: text("customer_phone").notNull(),
+    addressText: text("address_text").notNull(),
+    zoneId: uuid("zone_id").notNull(),
+    zoneNameAr: text("zone_name_ar").notNull(),
+    zoneNameEn: text("zone_name_en").notNull(),
+    shippingFeeMinor: integer("shipping_fee_minor").notNull(),
+    subtotalMinor: integer("subtotal_minor").notNull(),
+    totalMinor: integer("total_minor").notNull(),
+    currency: storeCurrency("currency").notNull().default("EGP"),
+    quoteId: uuid("quote_id").notNull(),
+    quoteVersion: integer("quote_version").notNull(),
+    checkoutKey: text("checkout_key").notNull(),
+    revision: integer("revision").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("orders_store_id_unique").on(table.storeId, table.id),
+    uniqueIndex("orders_store_number_unique").on(table.storeId, table.orderNumber),
+    uniqueIndex("orders_buyer_checkout_key_unique").on(
+      table.storeId,
+      table.buyerId,
+      table.checkoutKey,
+    ),
+    index("orders_buyer_created_idx").on(table.storeId, table.buyerId, table.createdAt, table.id),
+    check("orders_shipping_nonnegative", sql`${table.shippingFeeMinor} >= 0`),
+    check("orders_subtotal_nonnegative", sql`${table.subtotalMinor} >= 0`),
+    check("orders_total_nonnegative", sql`${table.totalMinor} >= 0`),
+    check("orders_quote_version_positive", sql`${table.quoteVersion} > 0`),
+    check("orders_revision_nonnegative", sql`${table.revision} >= 0`),
+    foreignKey({
+      name: "orders_store_id_stores_id_fk",
+      columns: [table.storeId],
+      foreignColumns: [stores.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "orders_quote_store_fk",
+      columns: [table.quoteId, table.storeId],
+      foreignColumns: [checkoutQuotes.id, checkoutQuotes.storeId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "orders_zone_store_fk",
+      columns: [table.zoneId, table.storeId],
+      foreignColumns: [storeShippingZones.id, storeShippingZones.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const orderLines = pgTable(
+  "order_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    skuId: uuid("sku_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    skuCode: text("sku_code").notNull(),
+    nameAr: text("name_ar").notNull(),
+    nameEn: text("name_en").notNull(),
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    quantity: integer("quantity").notNull(),
+    lineTotalMinor: integer("line_total_minor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("order_lines_order_sku_unique").on(table.orderId, table.skuId),
+    check("order_lines_unit_price_nonnegative", sql`${table.unitPriceMinor} >= 0`),
+    check("order_lines_quantity_positive", sql`${table.quantity} > 0`),
+    check("order_lines_total_nonnegative", sql`${table.lineTotalMinor} >= 0`),
+    foreignKey({
+      name: "order_lines_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "order_lines_sku_store_fk",
+      columns: [table.skuId, table.storeId],
+      foreignColumns: [productSkus.id, productSkus.storeId],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "order_lines_product_store_fk",
+      columns: [table.productId, table.storeId],
+      foreignColumns: [products.id, products.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const inventoryReservations = pgTable(
+  "inventory_reservations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    skuId: uuid("sku_id").notNull(),
+    quantity: integer("quantity").notNull(),
+    status: inventoryReservationStatus("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    terminalAt: timestamp("terminal_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("inventory_reservations_order_sku_unique").on(table.orderId, table.skuId),
+    index("inventory_reservations_store_sku_status_idx").on(
+      table.storeId,
+      table.skuId,
+      table.status,
+    ),
+    check("inventory_reservations_quantity_positive", sql`${table.quantity} > 0`),
+    foreignKey({
+      name: "inventory_reservations_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "inventory_reservations_sku_store_fk",
+      columns: [table.skuId, table.storeId],
+      foreignColumns: [productSkus.id, productSkus.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const notificationIntents = pgTable(
+  "notification_intents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    buyerId: uuid("buyer_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    kind: notificationIntentKind("kind").notNull().default("order_receipt"),
+    status: notificationIntentStatus("status").notNull().default("pending"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    lastErrorCode: text("last_error_code"),
+    deliveryMessageId: integer("delivery_message_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("notification_intents_order_kind_unique").on(table.orderId, table.kind),
+    index("notification_intents_status_created_idx").on(table.status, table.createdAt),
+    check("notification_intents_attempts_nonnegative", sql`${table.attempts} >= 0`),
+    foreignKey({
+      name: "notification_intents_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Store = typeof stores.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
@@ -585,3 +916,10 @@ export type ChannelBuyer = typeof channelBuyers.$inferSelect;
 export type ChannelBuyerSession = typeof channelBuyerSessions.$inferSelect;
 export type ChannelUpdate = typeof channelUpdates.$inferSelect;
 export type ChannelInquiry = typeof channelInquiries.$inferSelect;
+export type CheckoutCart = typeof checkoutCarts.$inferSelect;
+export type CheckoutCartItem = typeof checkoutCartItems.$inferSelect;
+export type CheckoutQuote = typeof checkoutQuotes.$inferSelect;
+export type Order = typeof orders.$inferSelect;
+export type OrderLine = typeof orderLines.$inferSelect;
+export type InventoryReservation = typeof inventoryReservations.$inferSelect;
+export type NotificationIntent = typeof notificationIntents.$inferSelect;

@@ -5,3 +5,9 @@ export {
   setOnHand,
   type StockRow,
 } from "./lock-stock";
+export {
+  listOrderReservations,
+  reserveOrderStock,
+  sumActiveReservations,
+  type ReservationItem,
+} from "./reservations";

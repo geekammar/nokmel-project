@@ -89,3 +89,10 @@ export function cursorStackOf(session: ChannelBuyerSession): string[] {
   if (!Array.isArray(session.cursorStack)) return [];
   return session.cursorStack.filter((value): value is string => typeof value === "string").slice(-20);
 }
+
+export function ordersCursorStackOf(session: ChannelBuyerSession): string[] {
+  if (!Array.isArray(session.ordersCursorStack)) return [];
+  return session.ordersCursorStack
+    .filter((value): value is string => typeof value === "string")
+    .slice(-20);
+}
