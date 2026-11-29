@@ -20,6 +20,13 @@ import {
   issueInvitation,
   updateStoreSettings,
 } from "../src/modules/stores";
+import {
+  addProductToCart,
+  confirmCheckout,
+  prepareCheckoutQuote,
+  setCartZone,
+  updateCartField,
+} from "../src/modules/checkout";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const coverPng = readFileSync("tests/fixtures/catalog-cover.png").toString("base64");
@@ -112,18 +119,55 @@ async function main() {
     operationKey: randomUUID(),
   });
 
-  for (const [merchant, storeId] of [
-    [merchantA, storeA.store.id],
-    [merchantB, storeB.store.id],
-  ] as const) {
-    await createShippingZone(db, merchant, {
-      storeId,
-      nameAr: "القاهرة",
-      nameEn: "Cairo",
-      feeMinor: 3500,
-      operationKey: randomUUID(),
-    });
-  }
+  const zoneA = await createShippingZone(db, merchantA, {
+    storeId: storeA.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+  await createShippingZone(db, merchantB, {
+    storeId: storeB.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+
+  const orderProduct = await createProduct(db, merchantA, {
+    storeId: storeA.store.id,
+    categoryId: categoryA.id,
+    slug: "order-fixture-tea",
+    nameAr: "شاي طلب تجريبي",
+    nameEn: "Order fixture tea",
+    descriptionAr: "منتج لاختبار الطلبات",
+    descriptionEn: "Product for order acceptance",
+    priceMinor: 10000,
+    onHand: 10,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchantA, {
+    storeId: storeA.store.id,
+    productId: orderProduct.id,
+    expectedRevision: orderProduct.revision,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeA.store.id}`);
+
+  const buyer = { buyerId: randomUUID(), storeId: storeA.store.id };
+  await addProductToCart(db, buyer, { productId: orderProduct.id });
+  await updateCartField(db, buyer, { field: "customerName", value: "Order Buyer" });
+  await updateCartField(db, buyer, { field: "customerPhone", value: "+201000000003" });
+  await updateCartField(db, buyer, {
+    field: "addressText",
+    value: "10 Nile Street, Cairo",
+  });
+  await setCartZone(db, buyer, { zoneId: zoneA.id });
+  const quote = await prepareCheckoutQuote(db, buyer);
+  const seededOrder = await confirmCheckout(db, buyer, {
+    checkoutKey: quote.checkoutKey,
+    expectedVersion: quote.version,
+  });
 
   const productMedia = await uploadMedia(db, merchantB, {
     storeId: storeB.store.id,
@@ -157,6 +201,7 @@ async function main() {
     JSON.stringify({
       stores: { a: storeA.store.id, b: storeB.store.id },
       categories: { a: categoryA.id, b: categoryB.id },
+      orders: { a: seededOrder.order.id },
       seeded: true,
     }) + "\n",
   );

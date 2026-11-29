@@ -41,6 +41,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "memberships",
       "notification_intents",
       "operation_keys",
+      "order_events",
       "order_lines",
       "order_number_counters",
       "orders",
@@ -55,7 +56,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(4);
+    expect(Number(before[0].count)).toBe(5);
   } finally {
     await firstConnection.close();
   }
@@ -67,7 +68,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(4);
+    expect(Number(after[0].count)).toBe(5);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );

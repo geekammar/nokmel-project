@@ -1,0 +1,435 @@
+import type { Locale } from "./locale";
+
+type FulfillmentStatus =
+  | "pending"
+  | "accepted"
+  | "preparing"
+  | "shipped"
+  | "delivered"
+  | "collected"
+  | "delivery_failed"
+  | "cancelled"
+  | "returned";
+type PaymentStatus = "cod_pending" | "cod_collected" | "cod_cancelled";
+type NextAction = "accept" | "prepare" | "ship" | "retry_delivery" | "deliver" | "collect" | null;
+type NextReason =
+  | "awaiting_acceptance"
+  | "awaiting_preparation"
+  | "awaiting_shipment"
+  | "delivery_in_progress"
+  | "delivery_failed"
+  | "cod_pending"
+  | "completed"
+  | "cancelled"
+  | "returned";
+type Source = "merchant_dashboard" | "merchant_tool";
+
+export type OrdersCopy = {
+  common: {
+    title: string;
+    description: string;
+    backToStore: string;
+    backToOrders: string;
+    needsAttention: string;
+    noNeedsAttention: string;
+    allOrders: string;
+    empty: string;
+    next: string;
+    previous: string;
+    openOrder: string;
+    orderNumber: string;
+    customer: string;
+    placedAt: string;
+    total: string;
+    nextStep: string;
+    viewDetails: string;
+    loading: string;
+    status: string;
+    payment: string;
+    phone: string;
+    address: string;
+    zone: string;
+    carrier: string;
+    tracking: string;
+    notSet: string;
+    items: string;
+    quantity: string;
+    lineTotal: string;
+    subtotal: string;
+    shipping: string;
+    revision: string;
+    audit: string;
+    noEvents: string;
+    actor: string;
+    source: string;
+    command: string;
+    timestamp: string;
+    note: string;
+    addressBefore: string;
+    addressAfter: string;
+    readOnly: string;
+    orderUnavailable: string;
+    returnedStockNotice: string;
+  };
+  labels: {
+    fulfillment: Record<FulfillmentStatus, string>;
+    payment: Record<PaymentStatus, string>;
+    source: Record<Source, string>;
+    command: Record<
+      | "accept"
+      | "prepare"
+      | "ship"
+      | "deliver"
+      | "collect"
+      | "cancel"
+      | "correct_address"
+      | "fail_delivery"
+      | "cod_follow_up"
+      | "return_stock",
+      string
+    >;
+  };
+  next: {
+    actions: Record<Exclude<NextAction, null>, string>;
+    reasons: Record<NextReason, string>;
+    none: string;
+  };
+  actions: {
+    accept: string;
+    prepare: string;
+    ship: string;
+    shipNow: string;
+    deliver: string;
+    collect: string;
+    retryDelivery: string;
+    saving: string;
+    cancelTitle: string;
+    cancel: string;
+    cancelHint: string;
+    correctAddressTitle: string;
+    correctAddress: string;
+    saveAddress: string;
+    addressHint: string;
+    failDeliveryTitle: string;
+    failDelivery: string;
+    failDeliveryHint: string;
+    codFollowUpTitle: string;
+    codFollowUp: string;
+    codFollowUpHint: string;
+    returnStockTitle: string;
+    returnStock: string;
+    returnStockHint: string;
+    carrier: string;
+    carrierPlaceholder: string;
+    tracking: string;
+    trackingPlaceholder: string;
+    reason: string;
+    note: string;
+    optional: string;
+    openForm: string;
+    closeForm: string;
+  };
+  notices: {
+    success: string;
+    stale: string;
+    readOnly: string;
+    cancelReleasesStock: string;
+    returnRequiresPhysicalStock: string;
+  };
+};
+
+const ar: OrdersCopy = {
+  common: {
+    title: "الطلبات",
+    description: "راجع الطلبات الواردة، وحدّد خطوة واحدة تالية لكل طلب. تُحدَّث الحالة من بيانات الطلب الأصلية.",
+    backToStore: "العودة إلى المتجر",
+    backToOrders: "العودة إلى الطلبات",
+    needsAttention: "يحتاج انتباهك",
+    noNeedsAttention: "لا توجد طلبات تحتاج انتباهك الآن.",
+    allOrders: "كل الطلبات",
+    empty: "لا توجد طلبات بعد.",
+    next: "التالي",
+    previous: "السابق",
+    openOrder: "فتح الطلب",
+    orderNumber: "رقم الطلب",
+    customer: "العميل",
+    placedAt: "تاريخ الطلب",
+    total: "الإجمالي",
+    nextStep: "الخطوة التالية",
+    viewDetails: "تفاصيل الطلب",
+    loading: "جارٍ التحديث…",
+    status: "حالة التنفيذ",
+    payment: "حالة الدفع عند الاستلام",
+    phone: "الهاتف",
+    address: "العنوان",
+    zone: "منطقة الشحن",
+    carrier: "شركة التوصيل",
+    tracking: "رقم التتبع",
+    notSet: "غير محدد",
+    items: "المنتجات",
+    quantity: "الكمية",
+    lineTotal: "إجمالي البند",
+    subtotal: "المجموع الفرعي",
+    shipping: "الشحن",
+    revision: "إصدار الطلب",
+    audit: "سجل الإجراءات",
+    noEvents: "لا توجد إجراءات مسجلة بعد.",
+    actor: "المنفّذ",
+    source: "المصدر",
+    command: "الإجراء",
+    timestamp: "الوقت",
+    note: "الملاحظة",
+    addressBefore: "العنوان قبل التصحيح",
+    addressAfter: "العنوان بعد التصحيح",
+    readOnly: "المتجر موقوف. يمكنك مراجعة الطلبات فقط.",
+    orderUnavailable: "الطلب غير متاح.",
+    returnedStockNotice: "أُعيد المخزون لهذا الطلب بعد إرجاع فعلي.",
+  },
+  labels: {
+    fulfillment: {
+      pending: "بانتظار القبول",
+      accepted: "مقبول",
+      preparing: "قيد التجهيز",
+      shipped: "تم الشحن",
+      delivered: "تم التوصيل",
+      collected: "تم تحصيل COD",
+      delivery_failed: "فشل التوصيل",
+      cancelled: "ملغى",
+      returned: "أُعيد المخزون",
+    },
+    payment: {
+      cod_pending: "COD بانتظار التحصيل",
+      cod_collected: "تم تحصيل COD",
+      cod_cancelled: "COD ملغى",
+    },
+    source: {
+      merchant_dashboard: "لوحة التاجر",
+      merchant_tool: "أداة مصرح بها",
+    },
+    command: {
+      accept: "قبول الطلب",
+      prepare: "بدء التجهيز",
+      ship: "شحن",
+      deliver: "تأكيد التوصيل",
+      collect: "تحصيل COD",
+      cancel: "إلغاء قبل الشحن",
+      correct_address: "تصحيح العنوان",
+      fail_delivery: "تسجيل فشل التوصيل",
+      cod_follow_up: "متابعة COD",
+      return_stock: "إعادة مخزون مُرتجع",
+    },
+  },
+  next: {
+    actions: {
+      accept: "اقبل الطلب",
+      prepare: "ابدأ التجهيز",
+      ship: "اشحن الطلب",
+      retry_delivery: "أعد محاولة التوصيل",
+      deliver: "أكّد التوصيل",
+      collect: "حصّل COD",
+    },
+    reasons: {
+      awaiting_acceptance: "الطلب جديد ويحتاج قرار القبول.",
+      awaiting_preparation: "تم قبول الطلب وينتظر بدء التجهيز.",
+      awaiting_shipment: "التجهيز جارٍ وينتظر الشحن.",
+      delivery_in_progress: "الطلب مع شركة التوصيل وينتظر تأكيد التوصيل.",
+      delivery_failed: "فشلت محاولة التوصيل ويحتاج الطلب محاولة جديدة.",
+      cod_pending: "تم التوصيل ولم يُحصَّل COD بعد.",
+      completed: "اكتمل الطلب وتحصيل COD.",
+      cancelled: "أُلغي الطلب قبل الشحن وأُفرج عن الحجز.",
+      returned: "أُعيد المخزون بعد إرجاع فعلي.",
+    },
+    none: "لا توجد خطوة مطلوبة.",
+  },
+  actions: {
+    accept: "قبول الطلب",
+    prepare: "بدء التجهيز",
+    ship: "شحن الطلب",
+    shipNow: "تأكيد الشحن",
+    deliver: "تأكيد التوصيل",
+    collect: "تأكيد تحصيل COD",
+    retryDelivery: "إعادة محاولة التوصيل",
+    saving: "جارٍ الحفظ…",
+    cancelTitle: "إلغاء قبل الشحن",
+    cancel: "إلغاء الطلب",
+    cancelHint: "يلزم سبب. الإلغاء قبل الشحن يفرج عن الحجز فقط ولا يزيد المخزون.",
+    correctAddressTitle: "تصحيح العنوان",
+    correctAddress: "تصحيح العنوان",
+    saveAddress: "حفظ العنوان",
+    addressHint: "تصحيح العنوان مسموح قبل الشحن فقط، ويُسجَّل قبل/بعد في السجل.",
+    failDeliveryTitle: "تسجيل فشل التوصيل",
+    failDelivery: "تسجيل الفشل",
+    failDeliveryHint: "يلزم سبب. يبقى الحجز مستهلكًا والمخزون مخفضًا حتى إجراء إرجاع فعلي.",
+    codFollowUpTitle: "متابعة COD",
+    codFollowUp: "حفظ المتابعة",
+    codFollowUpHint: "سجّل ملاحظة متابعة للطلب الذي لم يُحصَّل COD بعد.",
+    returnStockTitle: "إعادة مخزون مُرتجع",
+    returnStock: "تأكيد الإرجاع الفعلي",
+    returnStockHint: "استخدم هذا فقط بعد استلام المنتجات فعليًا. يعيد المخزون مرة واحدة ويغلق الطلب كمرتجع.",
+    carrier: "شركة التوصيل (اختياري)",
+    carrierPlaceholder: "مثال: أرامكس",
+    tracking: "رقم التتبع (اختياري)",
+    trackingPlaceholder: "رقم بوليصة الشحن",
+    reason: "السبب",
+    note: "ملاحظة",
+    optional: "اختياري",
+    openForm: "فتح",
+    closeForm: "إغلاق",
+  },
+  notices: {
+    success: "تم تنفيذ الإجراء وتحديث الطلب.",
+    stale: "تغيّر الطلب من نافذة أخرى. أعد تحميل الصفحة قبل المحاولة.",
+    readOnly: "الطلبات للقراءة فقط لأن المتجر موقوف.",
+    cancelReleasesStock: "الإلغاء قبل الشحن يفرج عن الحجز دون تغيير المخزون.",
+    returnRequiresPhysicalStock: "لا يُعاد المخزون إلا بإجراء إرجاع فعلي منفصل.",
+  },
+};
+
+const en: OrdersCopy = {
+  common: {
+    title: "Orders",
+    description: "Review incoming orders and act on one next step per order. Status is derived from canonical order data.",
+    backToStore: "Back to store",
+    backToOrders: "Back to orders",
+    needsAttention: "Needs attention",
+    noNeedsAttention: "No orders need attention right now.",
+    allOrders: "All orders",
+    empty: "No orders yet.",
+    next: "Next",
+    previous: "Previous",
+    openOrder: "Open order",
+    orderNumber: "Order number",
+    customer: "Customer",
+    placedAt: "Placed",
+    total: "Total",
+    nextStep: "Next step",
+    viewDetails: "Order details",
+    loading: "Updating…",
+    status: "Fulfillment status",
+    payment: "COD status",
+    phone: "Phone",
+    address: "Address",
+    zone: "Shipping zone",
+    carrier: "Carrier",
+    tracking: "Tracking",
+    notSet: "Not set",
+    items: "Items",
+    quantity: "Quantity",
+    lineTotal: "Line total",
+    subtotal: "Subtotal",
+    shipping: "Shipping",
+    revision: "Order revision",
+    audit: "Action audit",
+    noEvents: "No actions recorded yet.",
+    actor: "Actor",
+    source: "Source",
+    command: "Command",
+    timestamp: "Time",
+    note: "Note",
+    addressBefore: "Address before correction",
+    addressAfter: "Address after correction",
+    readOnly: "The store is suspended. Orders are read only.",
+    orderUnavailable: "The order is unavailable.",
+    returnedStockNotice: "Stock was returned after an explicit physical return.",
+  },
+  labels: {
+    fulfillment: {
+      pending: "Awaiting acceptance",
+      accepted: "Accepted",
+      preparing: "Preparing",
+      shipped: "Shipped",
+      delivered: "Delivered",
+      collected: "COD collected",
+      delivery_failed: "Delivery failed",
+      cancelled: "Cancelled",
+      returned: "Stock returned",
+    },
+    payment: {
+      cod_pending: "COD pending",
+      cod_collected: "COD collected",
+      cod_cancelled: "COD cancelled",
+    },
+    source: {
+      merchant_dashboard: "Merchant dashboard",
+      merchant_tool: "Authorized tool",
+    },
+    command: {
+      accept: "Accept order",
+      prepare: "Start preparing",
+      ship: "Ship",
+      deliver: "Confirm delivery",
+      collect: "Collect COD",
+      cancel: "Pre-shipment cancel",
+      correct_address: "Correct address",
+      fail_delivery: "Record failed delivery",
+      cod_follow_up: "COD follow-up",
+      return_stock: "Restock physical return",
+    },
+  },
+  next: {
+    actions: {
+      accept: "Accept the order",
+      prepare: "Start preparing",
+      ship: "Ship the order",
+      retry_delivery: "Retry delivery",
+      deliver: "Confirm delivery",
+      collect: "Collect COD",
+    },
+    reasons: {
+      awaiting_acceptance: "The order is new and needs an acceptance decision.",
+      awaiting_preparation: "The order was accepted and is waiting to be prepared.",
+      awaiting_shipment: "Preparing is in progress and the order is waiting to ship.",
+      delivery_in_progress: "The order is with the carrier and needs delivery confirmation.",
+      delivery_failed: "The delivery attempt failed and the order needs another attempt.",
+      cod_pending: "The order was delivered and COD has not been collected yet.",
+      completed: "The order is complete and COD was collected.",
+      cancelled: "The order was cancelled before shipping and its reservation was released.",
+      returned: "Stock was returned after an explicit physical return.",
+    },
+    none: "No action is required.",
+  },
+  actions: {
+    accept: "Accept order",
+    prepare: "Start preparing",
+    ship: "Ship order",
+    shipNow: "Confirm shipment",
+    deliver: "Confirm delivery",
+    collect: "Confirm COD collected",
+    retryDelivery: "Retry delivery",
+    saving: "Saving…",
+    cancelTitle: "Cancel before shipping",
+    cancel: "Cancel order",
+    cancelHint: "A reason is required. Pre-shipment cancellation releases the reservation only and does not restock.",
+    correctAddressTitle: "Correct address",
+    correctAddress: "Correct address",
+    saveAddress: "Save address",
+    addressHint: "Address corrections are allowed before shipping only and record before/after in the audit.",
+    failDeliveryTitle: "Record failed delivery",
+    failDelivery: "Record failure",
+    failDeliveryHint: "A reason is required. The reservation stays consumed and stock stays reduced until an explicit return.",
+    codFollowUpTitle: "COD follow-up",
+    codFollowUp: "Save follow-up",
+    codFollowUpHint: "Record a follow-up note for an order whose COD is still pending.",
+    returnStockTitle: "Restock physical return",
+    returnStock: "Confirm physical return",
+    returnStockHint: "Use only after the products were physically received. Restocks once and closes the order as returned.",
+    carrier: "Carrier (optional)",
+    carrierPlaceholder: "For example, Aramex",
+    tracking: "Tracking number (optional)",
+    trackingPlaceholder: "Shipment tracking reference",
+    reason: "Reason",
+    note: "Note",
+    optional: "optional",
+    openForm: "Open",
+    closeForm: "Close",
+  },
+  notices: {
+    success: "The action was applied and the order was updated.",
+    stale: "The order changed in another window. Reload before trying again.",
+    readOnly: "Orders are read only because the store is suspended.",
+    cancelReleasesStock: "Pre-shipment cancellation releases the reservation without changing stock.",
+    returnRequiresPhysicalStock: "Stock is restored only through the separate physical-return action.",
+  },
+};
+
+export const ordersCopy: Record<Locale, OrdersCopy> = { ar, en };

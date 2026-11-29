@@ -29,6 +29,13 @@
       "when": 1795992800047,
       "tag": "0003_flowery_madame_masque",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795993441260,
+      "tag": "0004_daily_george_stacy",
+      "breakpoints": true
     }
   ]
 }

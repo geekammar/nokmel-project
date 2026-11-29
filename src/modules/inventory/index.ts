@@ -6,8 +6,11 @@ export {
   type StockRow,
 } from "./lock-stock";
 export {
+  consumeOrderReservations,
   listOrderReservations,
+  releaseOrderReservations,
   reserveOrderStock,
+  restockReturnedOrder,
   sumActiveReservations,
   type ReservationItem,
 } from "./reservations";

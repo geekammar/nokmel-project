@@ -69,6 +69,7 @@ const commerceModules = [
   "media",
   "notifications",
   "operations",
+  "orders",
   "stores",
 ];
 

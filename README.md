@@ -52,6 +52,16 @@ The checkout use case is independent of Telegram. `tests/db/checkout.test.ts` cr
 
 Apply migrations only through the explicit `db:migrate` command. P04 migration application is local and CI-disposable only; no remote database was migrated. P04 is stacked on the P03 draft branch and is not self-approved.
 
+## Merchant order operations
+
+P05 adds a merchant Orders list and detail page at `/[locale]/app/stores/[storeId]/orders`. The list is cursor-paginated and shows one derived next action with a reason. Needs Attention is derived from canonical state rather than a stored flag. Store-scoped reads allow a suspended store to review existing orders; writes require an active store and active membership.
+
+The central fulfillment rules accept, prepare, ship, deliver, collect and cancel before shipment. A pre-shipment cancellation requires a reason and releases the order reservation exactly once without changing on-hand stock. Shipment consumes the reservation and reduces on-hand stock in one transaction under deterministic SKU locks; retrying a failed delivery does not reduce stock again. A failed delivery and COD follow-up are recorded separately. Restocking happens only through an explicit physical-return action. Address corrections are allowed before shipping and record before/after values in `order_events`.
+
+Every command takes the trusted merchant principal and store, a typed command, an operation key and the expected order revision. The route at `POST /api/stores/:storeId/orders/:orderId/commands` is a thin adapter over `executeOrderCommand`; a future tool boundary can call the same use case with source `merchant_tool` without the UI or Telegram. `order_events` stores the initiating actor, source, command, resulting revision and minimal result without raw customer transcripts or provider credentials. Notification destinations remain outside merchant identity and order rows.
+
+The P05 database tests run an end-to-end COD order from checkout through accept, prepare, address correction, ship, deliver and collect, plus cancellation, ship/cancel races, replayed shipment, unauthorized and cross-store access, stable totals, physical returns and bounded pages. The phone-sized Arabic/English browser acceptance runs in the seeded catalog project. Migration `drizzle/0004_daily_george_stacy.sql` is applied locally and in CI only; no remote database was migrated. P05 is stacked on the unmerged P04 draft branch and is not self-approved.
+
 ## Verify
 
 ```sh

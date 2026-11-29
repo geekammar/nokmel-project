@@ -13,6 +13,7 @@ import {
   type StoreSettings,
 } from "@/modules/stores";
 import { channelCopy } from "@/i18n/channel";
+import { ordersCopy } from "@/i18n/orders";
 import { getTelegramChannelStatus } from "@/modules/channels";
 import { CategoryManager } from "@/ui/category-manager";
 import { formatMoneyMinor } from "@/ui/money";
@@ -62,6 +63,7 @@ export default async function StoreWorkspacePage({
 
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
+  const orders = ordersCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
 
@@ -85,6 +87,9 @@ export default async function StoreWorkspacePage({
             </p>
           </div>
           <div className="top-actions">
+            <Link className="button" href={`/${locale}/app/stores/${storeId}/orders`}>
+              {orders.common.title}
+            </Link>
             <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
               {copy.common.preview}
             </Link>

@@ -9,8 +9,8 @@ test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for catal
 async function waitForHydration(page: Page) {
   await page.waitForLoadState("networkidle");
   await page.waitForFunction(() => {
-    const form = document.querySelector("form");
-    return Boolean(form && Object.keys(form).some((key) => key.startsWith("__reactProps$")));
+    const root = document.querySelector("form, .order-actions");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
 
@@ -119,4 +119,48 @@ test("merchant reviews the Telegram channel panel at phone width", async ({ page
 
   mkdirSync("docs/evidence/p03", { recursive: true });
   await page.screenshot({ path: "docs/evidence/p03/merchant-channel-panel-ar.png", fullPage: true });
+});
+
+test("merchant fulfills a COD order on a phone in English and Arabic", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test");
+  await openStore(page, "Store A");
+  await page.getByRole("link", { name: "Orders" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
+  const attention = page.locator('section[aria-labelledby="attention-title"] .order-card');
+  await expect(attention).toHaveCount(1);
+  await expect(attention).toContainText("Awaiting acceptance");
+  await expectPhoneWidth(page);
+
+  await attention.getByRole("link", { name: "Open order" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders\/[0-9a-f-]+$/);
+  const storeId = new URL(page.url()).pathname.split("/")[4];
+  await waitForHydration(page);
+  await expect(page.locator(".order-next strong")).toHaveText("Accept the order");
+  await page.getByRole("button", { name: "Accept the order" }).click();
+  await expect(page.locator(".order-next strong")).toHaveText("Start preparing");
+  await page.getByRole("button", { name: "Start preparing" }).click();
+  await expect(page.locator(".order-next strong")).toHaveText("Ship the order");
+  await page.getByLabel("Carrier (optional)").fill("Aramex");
+  await page.getByLabel("Tracking number (optional)").fill("E2E-TRACK-1");
+  await page.getByRole("button", { name: "Confirm shipment" }).click();
+  await expect(page.locator(".order-next strong")).toHaveText("Confirm delivery");
+  await expect(page.locator(".badge-order-shipped")).toHaveText("Shipped");
+  await page.getByRole("button", { name: "Confirm delivery" }).click();
+  await expect(page.locator(".order-next strong")).toHaveText("Collect COD");
+  await page.getByRole("button", { name: "Collect COD" }).click();
+  await expect(page.locator(".badge-order-collected")).toHaveText("COD collected");
+  await expect(page.locator(".order-next strong")).toHaveText("No action is required.");
+  await expectPhoneWidth(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/orders`);
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.getByRole("heading", { level: 1, name: "الطلبات" })).toBeVisible();
+  await expect(page.locator(".order-card")).toContainText("تم تحصيل COD");
+  await expect(page.locator(".order-card")).toContainText("اكتمل الطلب وتحصيل COD");
+  await expectPhoneWidth(page);
+
+  mkdirSync("docs/evidence/p05", { recursive: true });
+  await page.screenshot({ path: "docs/evidence/p05/merchant-orders-ar.png", fullPage: true });
 });

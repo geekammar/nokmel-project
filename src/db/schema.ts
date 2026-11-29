@@ -76,9 +76,39 @@ export const checkoutQuoteStatus = pgEnum("checkout_quote_status", [
   "superseded",
 ]);
 export const checkoutPaymentMethod = pgEnum("checkout_payment_method", ["cod"]);
-export const checkoutPaymentStatus = pgEnum("checkout_payment_status", ["cod_pending"]);
-export const checkoutFulfillmentStatus = pgEnum("checkout_fulfillment_status", ["pending"]);
+export const checkoutPaymentStatus = pgEnum("checkout_payment_status", [
+  "cod_pending",
+  "cod_collected",
+  "cod_cancelled",
+]);
+export const checkoutFulfillmentStatus = pgEnum("checkout_fulfillment_status", [
+  "pending",
+  "accepted",
+  "preparing",
+  "shipped",
+  "delivered",
+  "collected",
+  "delivery_failed",
+  "cancelled",
+  "returned",
+]);
 export const checkoutStep = pgEnum("checkout_step", ["name", "phone", "address", "zone", "review"]);
+export const orderCommand = pgEnum("order_command", [
+  "accept",
+  "prepare",
+  "ship",
+  "deliver",
+  "collect",
+  "cancel",
+  "correct_address",
+  "fail_delivery",
+  "cod_follow_up",
+  "return_stock",
+]);
+export const orderOperationSource = pgEnum("order_operation_source", [
+  "merchant_dashboard",
+  "merchant_tool",
+]);
 export const inventoryReservationStatus = pgEnum("inventory_reservation_status", [
   "active",
   "consumed",
@@ -762,6 +792,18 @@ export const orders = pgTable(
     quoteVersion: integer("quote_version").notNull(),
     checkoutKey: text("checkout_key").notNull(),
     revision: integer("revision").notNull().default(0),
+    carrier: text("carrier"),
+    trackingNumber: text("tracking_number"),
+    cancellationReason: text("cancellation_reason"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    collectedAt: timestamp("collected_at", { withTimezone: true }),
+    deliveryFailedAt: timestamp("delivery_failed_at", { withTimezone: true }),
+    deliveryFailureReason: text("delivery_failure_reason"),
+    codFollowUpAt: timestamp("cod_follow_up_at", { withTimezone: true }),
+    codFollowUpNote: text("cod_follow_up_note"),
+    stockReturnedAt: timestamp("stock_returned_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -774,6 +816,13 @@ export const orders = pgTable(
       table.checkoutKey,
     ),
     index("orders_buyer_created_idx").on(table.storeId, table.buyerId, table.createdAt, table.id),
+    index("orders_store_created_idx").on(table.storeId, table.createdAt, table.id),
+    index("orders_store_fulfillment_created_idx").on(
+      table.storeId,
+      table.fulfillmentStatus,
+      table.createdAt,
+      table.id,
+    ),
     check("orders_shipping_nonnegative", sql`${table.shippingFeeMinor} >= 0`),
     check("orders_subtotal_nonnegative", sql`${table.subtotalMinor} >= 0`),
     check("orders_total_nonnegative", sql`${table.totalMinor} >= 0`),
@@ -794,6 +843,45 @@ export const orders = pgTable(
       columns: [table.zoneId, table.storeId],
       foreignColumns: [storeShippingZones.id, storeShippingZones.storeId],
     }).onDelete("restrict"),
+  ],
+);
+
+export const orderEvents = pgTable(
+  "order_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    actorUserId: uuid("actor_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    source: orderOperationSource("source").notNull(),
+    command: orderCommand("command").notNull(),
+    fromFulfillmentStatus: checkoutFulfillmentStatus("from_fulfillment_status").notNull(),
+    toFulfillmentStatus: checkoutFulfillmentStatus("to_fulfillment_status").notNull(),
+    fromPaymentStatus: checkoutPaymentStatus("from_payment_status").notNull(),
+    toPaymentStatus: checkoutPaymentStatus("to_payment_status").notNull(),
+    orderRevision: integer("order_revision").notNull(),
+    note: text("note"),
+    addressBefore: text("address_before"),
+    addressAfter: text("address_after"),
+    result: jsonb("result").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("order_events_order_revision_unique").on(table.orderId, table.orderRevision),
+    index("order_events_store_order_created_idx").on(
+      table.storeId,
+      table.orderId,
+      table.createdAt,
+      table.id,
+    ),
+    check("order_events_revision_positive", sql`${table.orderRevision} > 0`),
+    foreignKey({
+      name: "order_events_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
   ],
 );
 
@@ -921,5 +1009,6 @@ export type CheckoutCartItem = typeof checkoutCartItems.$inferSelect;
 export type CheckoutQuote = typeof checkoutQuotes.$inferSelect;
 export type Order = typeof orders.$inferSelect;
 export type OrderLine = typeof orderLines.$inferSelect;
+export type OrderEvent = typeof orderEvents.$inferSelect;
 export type InventoryReservation = typeof inventoryReservations.$inferSelect;
 export type NotificationIntent = typeof notificationIntents.$inferSelect;
