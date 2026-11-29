@@ -12,9 +12,14 @@ export default async function WelcomePage({ params }: PageProps<"/[locale]">) {
     <div className="shell">
       <header className="topbar">
         <span className="brand">{copy.brand}</span>
-        <Link className="locale-link" href={locale === "ar" ? "/en" : "/ar"} lang={locale === "ar" ? "en" : "ar"}>
-          {locale === "ar" ? "English" : "العربية"}
-        </Link>
+        <nav className="top-actions" aria-label="Account">
+          <Link className="locale-link" href={locale === "ar" ? "/en" : "/ar"} lang={locale === "ar" ? "en" : "ar"}>
+            {locale === "ar" ? "English" : "العربية"}
+          </Link>
+          <Link className="button button-secondary" href={`/${locale}/login`}>
+            {copy.signIn}
+          </Link>
+        </nav>
       </header>
       <main className="hero">
         <div className="intro">

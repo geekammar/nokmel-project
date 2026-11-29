@@ -1,0 +1,58 @@
+import { eq } from "drizzle-orm";
+import type { Database } from "@/db/types";
+import { invitations, stores, users } from "@/db/schema";
+import { AppError, assertOpaqueToken, hashToken } from "../identity";
+
+export type InvitationInspection = {
+  invitationId: string;
+  storeId: string;
+  storeName: string;
+  email: string;
+  role: "owner" | "member";
+  expiresAt: Date;
+  accountExists: boolean;
+};
+
+export async function inspectInvitation(
+  db: Database,
+  rawToken: unknown,
+  now = new Date(),
+): Promise<InvitationInspection> {
+  const token = assertOpaqueToken(rawToken, "token");
+  const [row] = await db
+    .select({
+      id: invitations.id,
+      storeId: invitations.storeId,
+      storeName: stores.name,
+      email: invitations.email,
+      role: invitations.role,
+      expiresAt: invitations.expiresAt,
+      acceptedAt: invitations.acceptedAt,
+      revokedAt: invitations.revokedAt,
+    })
+    .from(invitations)
+    .innerJoin(stores, eq(stores.id, invitations.storeId))
+    .where(eq(invitations.tokenHash, hashToken(token)))
+    .limit(1);
+
+  if (!row) throw new AppError("invitation_invalid", 404);
+  if (row.revokedAt) throw new AppError("invitation_revoked", 410);
+  if (row.acceptedAt) throw new AppError("invitation_used", 409);
+  if (row.expiresAt.getTime() <= now.getTime()) throw new AppError("invitation_expired", 410);
+
+  const [account] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, row.email))
+    .limit(1);
+
+  return {
+    invitationId: row.id,
+    storeId: row.storeId,
+    storeName: row.storeName,
+    email: row.email,
+    role: row.role,
+    expiresAt: row.expiresAt,
+    accountExists: Boolean(account),
+  };
+}

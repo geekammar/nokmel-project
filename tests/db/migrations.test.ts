@@ -1,0 +1,57 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { migrateDatabase } from "../../src/db/migrate";
+import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
+
+let disposable: DisposableDatabase;
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("migrations");
+});
+
+afterAll(async () => {
+  await disposable.drop();
+});
+
+test("migrations create the identity schema once on a clean database", async () => {
+  const firstConnection = openDatabase(disposable.url);
+  try {
+    const tables = await firstConnection.db.execute<{ table_name: string }>(sql`
+      select table_name from information_schema.tables
+      where table_schema = 'public' and table_type = 'BASE TABLE'
+      order by table_name
+    `);
+    expect(Array.from(tables).map((row) => row.table_name)).toEqual([
+      "auth_throttles",
+      "invitations",
+      "memberships",
+      "operation_keys",
+      "sessions",
+      "stores",
+      "users",
+    ]);
+
+    const before = await firstConnection.db.execute<{ count: number }>(
+      sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
+    );
+    expect(Number(before[0].count)).toBe(1);
+  } finally {
+    await firstConnection.close();
+  }
+
+  await migrateDatabase(disposable.url, new URL("../../drizzle", import.meta.url).pathname);
+
+  const connection = openDatabase(disposable.url);
+  try {
+    const after = await connection.db.execute<{ count: number }>(
+      sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
+    );
+    expect(Number(after[0].count)).toBe(1);
+    const rows = await connection.db.execute<{ count: number }>(
+      sql`select count(*)::int as count from users`,
+    );
+    expect(Number(rows[0].count)).toBe(0);
+  } finally {
+    await connection.close();
+  }
+});

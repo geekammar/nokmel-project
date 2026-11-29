@@ -1,0 +1,55 @@
+import Link from "next/link";
+import { LocaleSwitchLink } from "./locale-switch-link";
+import { LogoutButton } from "./logout-button";
+
+export function PageHeader({
+  locale,
+  path,
+  copy,
+  errors,
+  csrf,
+  isAdmin,
+}: {
+  locale: "ar" | "en";
+  path: string;
+  copy: {
+    brand: string;
+    language: string;
+    signOut: string;
+    adminConsole: string;
+    merchantHome: string;
+  };
+  errors?: Record<string, string>;
+  csrf?: string;
+  isAdmin?: boolean;
+}) {
+  const other = locale === "ar" ? "en" : "ar";
+  return (
+    <header className="topbar page-topbar">
+      <Link className="brand" href={`/${locale}`}>
+        {copy.brand}
+      </Link>
+      <nav className="top-actions" aria-label="Account">
+        {csrf ? (
+          <>
+            {isAdmin ? (
+              <Link className="text-link" href={`/${locale}/admin`}>
+                {copy.adminConsole}
+              </Link>
+            ) : null}
+            <Link className="text-link" href={`/${locale}/app`}>
+              {copy.merchantHome}
+            </Link>
+            <LogoutButton
+              locale={locale}
+              csrf={csrf}
+              label={copy.signOut}
+              errors={errors ?? { internal: copy.signOut }}
+            />
+          </>
+        ) : null}
+        <LocaleSwitchLink href={`/${other}${path}`} lang={other} label={copy.language} />
+      </nav>
+    </header>
+  );
+}

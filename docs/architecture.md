@@ -20,7 +20,7 @@ flowchart TD
   Dispatcher --> Messages["Buyer receipts and merchant alerts"]
 ```
 
-A modular Next.js application and one PostgreSQL database are sufficient for the pilot. Use TypeScript, Drizzle and one postgres-js adapter. The CI database is disposable. Remote runtime uses a pooled TLS connection. A future explicit migration workflow uses a direct, separately authorized connection.
+A modular Next.js application and one PostgreSQL database are sufficient for the pilot. Use TypeScript, Drizzle and one postgres-js adapter. The CI database is disposable. Remote runtime uses a pooled TLS connection. An explicit migration workflow uses a direct, separately authorized connection and is never run by the application at runtime.
 
 ## Code and data boundaries
 
@@ -41,6 +41,20 @@ Tenant-owned rows carry a required store ID. Use composite foreign keys and stor
 The checkout command takes a trusted actor, store, operation key and expected quote revision. The transaction locks authoritative stock rows in a deterministic order, reads active reservations, verifies totals, and writes the order, reserved units and delivery intent together. Cart edits do not reserve stock. Shipment consumes the reservation, pre-shipment cancellation releases it, and both are audited. Orders store immutable price and currency snapshots in integer minor units. Payment verification, fulfillment, and order acceptance have distinct state.
 
 A provider call occurs after the DB transaction. Delivery uses bounded lease/claim, generation or fencing and recorded attempts. An uncertain external send is recorded as unknown; retries cannot be treated as exactly-once delivery. The authoritative result remains available in My Orders and the dashboard.
+
+## P01 identity contract
+
+Implemented in `src/modules/identity` and `src/modules/stores`; UI and route handlers consume only their public entry points.
+
+- A principal is the authenticated internal user: user ID, email, platform-admin flag, session ID, CSRF token hash and session expiry. It is rebuilt from the hashed opaque session and the active user row on every request.
+- Platform-admin checks are server-owned. Merchant access re-reads the membership and store on every authorized use. Reads allow active membership on a draft, active or suspended store. Writes require active membership and an active store; draft is `store_inactive` and suspended is `store_suspended`.
+- Merchant identity lives in `users`. It has no chat identifier. External chat recipients will be separate channel records when a channel arrives; no channel, agent or message record exists in P01.
+- Invitations are store-scoped, email-bound, single use, revocable and expire in 1–168 hours. Only a SHA-256 token hash is stored. The browser receives the raw token in a URL fragment, never in a server request path, and the login form removes it from the address bar after reading it.
+- Sessions are 32-byte opaque tokens stored as SHA-256 hashes with an absolute lifetime bounded to 1–720 hours. CSRF uses a hashed session token plus a double-submit cookie; unsafe public forms also require a same-origin check and a pre-auth double-submit token.
+- Account disable is transactional: the user becomes disabled and all sessions are revoked. The next request cannot authenticate. Membership revocation is rechecked before merchant writes.
+- Store creation and invitation issuance require a client operation key and replay the recorded result without recording raw invitation tokens.
+
+Open decisions for the owner and reviewer: P01 stops at draft-store onboarding, so store activation and suspension are not exposed as UI actions; membership revocation is enforced by the authorization contract but has no P01 admin screen. Existing accounts join an additional store by proving their current password. Rate limiting keys off the forwarded client address, so the deployment must trust and sanitize that header.
 
 ## Future agent contract
 
