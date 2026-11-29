@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
+import Link from "next/link";
 import { isLocale } from "@/i18n/locale";
+import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listStoresForMerchant } from "@/modules/stores";
 import { PageHeader } from "@/ui/page-header";
@@ -15,6 +17,7 @@ export default async function MerchantAppPage({ params }: PageProps<"/[locale]/a
   const csrf = await pageCsrfToken(locale);
   const stores = await listStoresForMerchant(database(), principal);
   const copy = identityCopy[locale];
+  const catalog = catalogCopy[locale];
 
   return (
     <div className="shell auth-shell">
@@ -49,9 +52,12 @@ export default async function MerchantAppPage({ params }: PageProps<"/[locale]/a
                 <p className="muted">
                   {copy.app.role}: {copy.labels.role[store.role]}
                 </p>
-                {store.status === "active" ? null : (
+                {store.status === "suspended" ? (
                   <p className="badge badge-readonly">{copy.app.readOnly}</p>
-                )}
+                ) : null}
+                <Link className="button button-secondary" href={`/${locale}/app/stores/${store.id}`}>
+                  {catalog.common.open}
+                </Link>
               </li>
             ))}
           </ul>

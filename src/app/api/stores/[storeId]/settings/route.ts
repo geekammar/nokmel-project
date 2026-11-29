@@ -1,0 +1,32 @@
+import type { NextRequest } from "next/server";
+import { apiError, apiJson } from "@/http/api-response";
+import { merchantRequest } from "@/http/merchant-request";
+import { readJsonObject } from "@/http/request";
+import { updateStoreSettings } from "@/modules/stores";
+
+export async function POST(
+  request: NextRequest,
+  context: RouteContext<"/api/stores/[storeId]/settings">,
+) {
+  try {
+    const { storeId } = await context.params;
+    const { db, principal } = await merchantRequest(request, storeId, "write");
+    const body = await readJsonObject(request);
+    const settings = await updateStoreSettings(db, principal, {
+      storeId,
+      nameAr: body.nameAr,
+      nameEn: body.nameEn,
+      greetingAr: body.greetingAr,
+      greetingEn: body.greetingEn,
+      supportPhone: body.supportPhone,
+      defaultLocale: body.defaultLocale,
+      currency: body.currency,
+      coverMediaId: body.coverMediaId,
+      expectedRevision: body.expectedRevision,
+      operationKey: body.operationKey,
+    });
+    return apiJson({ settings });
+  } catch (error) {
+    return apiError(error);
+  }
+}

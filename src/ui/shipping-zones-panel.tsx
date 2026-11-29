@@ -1,0 +1,325 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { ApiClientError, postJson } from "./api";
+import { errorMessage } from "./error-message";
+import { moneyInputValue, parseMoneyInput } from "./money";
+import type { CatalogCopy } from "@/i18n/catalog";
+
+type Zone = {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  feeMinor: number;
+  enabled: boolean;
+  revision: number;
+};
+
+export function ShippingZonesPanel({
+  storeId,
+  zones,
+  csrf,
+  copy,
+  common,
+  labels,
+  errors,
+  disabled,
+}: {
+  storeId: string;
+  zones: Zone[];
+  csrf: string;
+  copy: CatalogCopy["zones"];
+  common: CatalogCopy["common"];
+  labels: CatalogCopy["labels"];
+  errors: Record<string, string>;
+  disabled: boolean;
+}) {
+  return (
+    <section className="panel" aria-labelledby="zones-title">
+      <h2 id="zones-title">{copy.title}</h2>
+      <p className="muted">{copy.description}</p>
+      {zones.length === 0 ? <p className="muted">{copy.noZones}</p> : (
+        <ul className="entity-list">
+          {zones.map((zone) => (
+            <ZoneRow
+              key={zone.id}
+              zone={zone}
+              storeId={storeId}
+              csrf={csrf}
+              copy={copy}
+              common={common}
+              labels={labels}
+              errors={errors}
+              disabled={disabled}
+            />
+          ))}
+        </ul>
+      )}
+      {disabled ? null : (
+        <AddZoneForm
+          storeId={storeId}
+          csrf={csrf}
+          copy={copy}
+          common={common}
+          labels={labels}
+          errors={errors}
+        />
+      )}
+      <p className="form-note">{copy.disabledNote}</p>
+    </section>
+  );
+}
+
+function ZoneRow({
+  zone,
+  storeId,
+  csrf,
+  copy,
+  common,
+  labels,
+  errors,
+  disabled,
+}: {
+  zone: Zone;
+  storeId: string;
+  csrf: string;
+  copy: CatalogCopy["zones"];
+  common: CatalogCopy["common"];
+  labels: CatalogCopy["labels"];
+  errors: Record<string, string>;
+  disabled: boolean;
+}) {
+  const router = useRouter();
+  const [nameAr, setNameAr] = useState(zone.nameAr);
+  const [nameEn, setNameEn] = useState(zone.nameEn);
+  const [fee, setFee] = useState(moneyInputValue(zone.feeMinor));
+  const [enabled, setEnabled] = useState(zone.enabled);
+  const [revision, setRevision] = useState(zone.revision);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    const feeMinor = parseMoneyInput(fee);
+    if (feeMinor === null) {
+      setError(errorMessage(errors, "invalid_input"));
+      return;
+    }
+    setPending(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const result = await postJson<{ zone: { revision: number } }>(
+        `/api/stores/${storeId}/zones/${zone.id}`,
+        {
+          nameAr,
+          nameEn,
+          feeMinor,
+          enabled,
+          expectedRevision: revision,
+          operationKey: crypto.randomUUID(),
+        },
+        { csrf },
+      );
+      setRevision(result.zone.revision);
+      setStatus(copy.saved);
+      router.refresh();
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <li>
+      <form className="zone-row" onSubmit={save} noValidate>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor={`zone-ar-${zone.id}`}>{copy.nameAr}</label>
+            <input
+              id={`zone-ar-${zone.id}`}
+              lang="ar"
+              dir="rtl"
+              maxLength={80}
+              required
+              value={nameAr}
+              onChange={(event) => setNameAr(event.target.value)}
+              disabled={disabled || pending}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={`zone-en-${zone.id}`}>{copy.nameEn}</label>
+            <input
+              id={`zone-en-${zone.id}`}
+              lang="en"
+              dir="ltr"
+              maxLength={80}
+              required
+              value={nameEn}
+              onChange={(event) => setNameEn(event.target.value)}
+              disabled={disabled || pending}
+            />
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor={`zone-fee-${zone.id}`}>{copy.fee}</label>
+            <input
+              id={`zone-fee-${zone.id}`}
+              inputMode="decimal"
+              dir="ltr"
+              required
+              value={fee}
+              onChange={(event) => setFee(event.target.value)}
+              disabled={disabled || pending}
+            />
+          </div>
+          <label className="check-field" htmlFor={`zone-enabled-${zone.id}`}>
+            <input
+              id={`zone-enabled-${zone.id}`}
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+              disabled={disabled || pending}
+            />
+            {copy.enabled}
+          </label>
+        </div>
+        <div className="inline-action">
+          <span className={`badge ${enabled ? "badge-active" : ""}`}>
+            {enabled ? labels.enabled : labels.disabled}
+          </span>
+          {disabled ? null : (
+            <button className="button button-small button-secondary" type="submit" disabled={pending}>
+              {pending ? common.saving : copy.saveZone}
+            </button>
+          )}
+          {error ? <span className="inline-error" role="alert">{error}</span> : null}
+          {status ? <span className="inline-status" role="status">{status}</span> : null}
+        </div>
+      </form>
+    </li>
+  );
+}
+
+function AddZoneForm({
+  storeId,
+  csrf,
+  copy,
+  common,
+  labels,
+  errors,
+}: {
+  storeId: string;
+  csrf: string;
+  copy: CatalogCopy["zones"];
+  common: CatalogCopy["common"];
+  labels: CatalogCopy["labels"];
+  errors: Record<string, string>;
+}) {
+  const router = useRouter();
+  const [nameAr, setNameAr] = useState("");
+  const [nameEn, setNameEn] = useState("");
+  const [fee, setFee] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const feeMinor = parseMoneyInput(fee);
+    if (feeMinor === null) {
+      setError(errorMessage(errors, "invalid_input"));
+      setFieldError("feeMinor");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    setFieldError(null);
+    try {
+      await postJson(
+        `/api/stores/${storeId}/zones`,
+        { nameAr, nameEn, feeMinor, enabled, operationKey },
+        { csrf },
+      );
+      setNameAr("");
+      setNameEn("");
+      setFee("");
+      setEnabled(true);
+      setOperationKey(crypto.randomUUID());
+      router.refresh();
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="subform" onSubmit={submit} noValidate>
+      <h3>{copy.addTitle}</h3>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="new-zone-ar">{copy.nameAr}</label>
+          <input
+            id="new-zone-ar"
+            lang="ar"
+            dir="rtl"
+            maxLength={80}
+            required
+            value={nameAr}
+            onChange={(event) => setNameAr(event.target.value)}
+            aria-invalid={fieldError === "nameAr" || undefined}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-zone-en">{copy.nameEn}</label>
+          <input
+            id="new-zone-en"
+            lang="en"
+            dir="ltr"
+            maxLength={80}
+            required
+            value={nameEn}
+            onChange={(event) => setNameEn(event.target.value)}
+            aria-invalid={fieldError === "nameEn" || undefined}
+          />
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="new-zone-fee">{copy.fee}</label>
+          <input
+            id="new-zone-fee"
+            inputMode="decimal"
+            dir="ltr"
+            required
+            value={fee}
+            onChange={(event) => setFee(event.target.value)}
+            aria-invalid={fieldError === "feeMinor" || undefined}
+          />
+        </div>
+        <label className="check-field" htmlFor="new-zone-enabled">
+          <input
+            id="new-zone-enabled"
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
+          {labels.enabled}
+        </label>
+      </div>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <button className="button button-small" type="submit" disabled={pending}>
+        {pending ? common.adding : copy.add}
+      </button>
+    </form>
+  );
+}

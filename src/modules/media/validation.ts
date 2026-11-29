@@ -1,0 +1,80 @@
+import { AppError, assertBoundedText, assertUuid } from "../identity";
+import {
+  MEDIA_BASE64_MAX_LENGTH,
+  MEDIA_MAX_BYTES,
+  type MediaContentType,
+} from "@/shared/media";
+
+export { MEDIA_BASE64_MAX_LENGTH, MEDIA_MAX_BYTES };
+export type { MediaContentType };
+export type MediaKindValue = "store_cover" | "product_image";
+
+export function assertMediaKind(value: unknown): MediaKindValue {
+  if (value !== "store_cover" && value !== "product_image") {
+    throw new AppError("invalid_input", 400, { field: "kind" });
+  }
+  return value;
+}
+
+export function assertMediaId(value: unknown, field = "mediaId"): string {
+  return assertUuid(value, field);
+}
+
+export function assertMediaUpload(input: {
+  contentType: unknown;
+  filename: unknown;
+  dataBase64: unknown;
+}): { bytes: Buffer; contentType: MediaContentType; originalName: string } {
+  if (typeof input.dataBase64 !== "string" || input.dataBase64.length > MEDIA_BASE64_MAX_LENGTH) {
+    throw new AppError("media_invalid", 400, { field: "file" });
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(input.dataBase64) || input.dataBase64.length % 4 !== 0) {
+    throw new AppError("media_invalid", 400, { field: "file" });
+  }
+  const bytes = Buffer.from(input.dataBase64, "base64");
+  if (bytes.length === 0 || bytes.length > MEDIA_MAX_BYTES) {
+    throw new AppError("media_invalid", 400, { field: "file" });
+  }
+
+  const detected = detectContentType(bytes);
+  if (!detected || input.contentType !== detected) {
+    throw new AppError("media_invalid", 400, { field: "file" });
+  }
+
+  const originalName = assertBoundedText(input.filename, "filename", 1, 120);
+  return { bytes, contentType: detected, originalName };
+}
+
+export function detectContentType(bytes: Buffer): MediaContentType | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export function mediaUploadsEnabled(): boolean {
+  return (
+    process.env.MEDIA_UPLOAD_MODE === "database-staging" &&
+    process.env.MEDIA_STAGING_APPROVED === "true"
+  );
+}

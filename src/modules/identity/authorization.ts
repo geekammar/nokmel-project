@@ -18,11 +18,10 @@ export function requirePlatformAdmin(principal: Principal | null): Principal {
   return principal;
 }
 
-export async function requireMerchantAccess(
+async function loadMerchantAccess(
   db: Database,
   principal: Principal | null,
   storeId: string,
-  mode: "read" | "write",
 ): Promise<MerchantAccess> {
   if (!principal) throw new AppError("forbidden", 403);
 
@@ -41,12 +40,6 @@ export async function requireMerchantAccess(
 
   if (!row) throw new AppError("forbidden", 403);
   if (row.membershipStatus !== "active") throw new AppError("membership_revoked", 403);
-  if (mode === "write" && row.storeStatus === "suspended") {
-    throw new AppError("store_suspended", 403);
-  }
-  if (mode === "write" && row.storeStatus === "draft") {
-    throw new AppError("store_inactive", 409);
-  }
 
   return {
     membershipId: row.membershipId,
@@ -54,4 +47,33 @@ export async function requireMerchantAccess(
     storeId: row.storeId,
     storeStatus: row.storeStatus,
   };
+}
+
+export async function requireMerchantAccess(
+  db: Database,
+  principal: Principal | null,
+  storeId: string,
+  mode: "read" | "write",
+): Promise<MerchantAccess> {
+  const access = await loadMerchantAccess(db, principal, storeId);
+  if (mode === "write" && access.storeStatus === "suspended") {
+    throw new AppError("store_suspended", 403);
+  }
+  if (mode === "write" && access.storeStatus === "draft") {
+    throw new AppError("store_inactive", 409);
+  }
+  return access;
+}
+
+export async function requireMerchantWorkspaceAccess(
+  db: Database,
+  principal: Principal | null,
+  storeId: string,
+  mode: "read" | "write",
+): Promise<MerchantAccess> {
+  const access = await loadMerchantAccess(db, principal, storeId);
+  if (mode === "write" && access.storeStatus === "suspended") {
+    throw new AppError("store_suspended", 403);
+  }
+  return access;
 }

@@ -17,6 +17,12 @@ Open http://localhost:3000. Arabic is the default and English is at /en. The wel
 
 P01 adds invited merchant onboarding. There is no public signup. A platform admin creates a draft store, issues a single-use invitation and shares the generated link. Invitation tokens live in the URL fragment, are hashed at rest and expire within seven days. Sessions are opaque, hashed at rest, revocable and set in secure cookies in production.
 
+## Merchant setup and catalog
+
+P02 adds bilingual store setup, a store cover, support phone, EGP pilot currency, flat categories, pilot shipping zones and fees, and product drafts with one default SKU and on-hand stock. Products publish, archive and edit through revision checks. The merchant preview is at `/[locale]/app/stores/[storeId]/preview` and uses the same published-product projection intended for buyers. Channel credentials are not part of store presentation data.
+
+Product images remain private until the product is published. Store covers become public only when explicitly attached. Upload activation is gated by `MEDIA_UPLOAD_MODE=database-staging` and `MEDIA_STAGING_APPROVED=true`; the database-backed staging provider is not approved for live use. No checkout or channel write is part of P02.
+
 Apply migrations, then bootstrap the first platform admin once:
 
 ```sh
@@ -39,6 +45,16 @@ pnpm audit
 ```
 
 Point TEST_DATABASE_URL at a disposable PostgreSQL 18 instance on loopback and run pnpm test:db. The database tests create and drop isolated databases on that server, including a clean migration run. GitHub Actions starts an isolated database for this check.
+
+The mobile catalog browser test uses a separately seeded disposable database. Create an empty database, apply migrations, seed the two tenants, then run the catalog project:
+
+```sh
+DATABASE_MIGRATION_URL=postgresql://.../nokmel_e2e pnpm db:migrate
+E2E_DATABASE_URL=postgresql://.../nokmel_e2e pnpm e2e:seed
+E2E_DATABASE_URL=postgresql://.../nokmel_e2e pnpm test:browser:catalog
+```
+
+The script refuses a non-empty database. Screenshots land in `docs/evidence/p02/`.
 
 DATABASE_URL is reserved for a pooled runtime connection with a least-privilege role and verified TLS. Use the direct DATABASE_MIGRATION_URL only for the explicit migration and bootstrap commands. Set APP_ORIGIN to the public origin so invite links and origin checks use the deployed host.
 

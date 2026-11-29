@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["@node-rs/argon2"],
+  devIndicators: process.env.NOKMEL_E2E === "1" ? false : undefined,
   async headers() {
     return [
       {

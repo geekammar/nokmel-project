@@ -51,3 +51,39 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:db
+
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nokmel_ci
+          POSTGRES_PASSWORD: nokmel_ci
+          POSTGRES_DB: nokmel_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nokmel_ci -d nokmel_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_e2e
+      DATABASE_MIGRATION_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - run: pnpm e2e:seed
+        env:
+          MEDIA_UPLOAD_MODE: database-staging
+          MEDIA_STAGING_APPROVED: "true"
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser:catalog

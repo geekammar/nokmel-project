@@ -28,7 +28,9 @@ A modular Next.js application and one PostgreSQL database are sufficient for the
 | --- | --- |
 | app and ui | Validate entry input, establish caller scope, invoke use cases and display results. UI accepts presentation data. |
 | identity and stores | Sessions, memberships, invitations, tenant ownership, settings and store authorization. |
+| operations | Actor-scoped operation keys and replay records for idempotent writes. |
 | catalog and inventory | Product publication, SKU and prices, stock on hand and reservations. |
+| media | Store-scoped media metadata, byte/type validation, visibility and the object-store contract. |
 | checkout and orders | Prepare and confirm a quote, persist historical snapshots, enforce state transitions. |
 | payments and fulfillment | Authoritative payment and fulfillment rules. Each owns its state and authorized transitions. |
 | channels | Verify provider requests, resolve channel binding, parse input, render and send. Telegram alone owns message editing and navigation. |
@@ -63,3 +65,27 @@ A transcript or incoming order message becomes data for an agent. The agent can 
 ## UX and brand
 
 Deep Sapphire v2.0 tokens are shared across the bilingual welcome and future dashboard. Arabic uses RTL and IBM Plex Sans Arabic; English uses LTR and Geist. Theme follows system preferences. Telegram uses shop imagery and native controls. One logical active navigation message per chat and persistent order/payment receipts coexist. Home and Back preserve appropriate context, close temporary input controls and never cause a second business write. The P00 header uses a text wordmark until the official asset is cleared for public redistribution.
+
+## P02 merchant catalog, media and inventory contract
+
+Implemented in `src/modules/stores`, `src/modules/catalog`, `src/modules/inventory`, `src/modules/media` and `src/modules/operations`. P02 adds `requireMerchantWorkspaceAccess`, used only by store setup, shipping-zone, category, product, inventory and media operations. It requires an active membership and rejects a suspended store. A draft store may be configured and its products published into the merchant preview; public channel availability still requires the separately reviewed store activation and a channel connection. P01's stricter `requireMerchantAccess` remains in place for its existing writes. The draft-store write extension is an owner/reviewer decision recorded in the phase report.
+
+- Store presentation is explicit: Arabic and English name, greeting, support phone, default locale, EGP pilot currency and an optional store cover. There is no channel credential, token or provider secret in store presentation data.
+- Categories are flat and store-scoped. Product and category slugs are unique per store, not globally. A disabled category remains editable but its products are excluded from the buyer projection.
+- Every product has one default SKU and one `inventory.on_hand` row. Product edits, publish and archive take an expected product revision. Stale writes return `stale_revision`; archived products cannot be edited but may be explicitly published again.
+- The buyer projection (`getBuyerCatalog`) includes only published products in enabled categories with a public product image. The merchant preview calls the same projection and adds merchant-authorized store settings and enabled shipping zones. A draft or archived product cannot enter the projection.
+- All P02 writes use an actor-scoped operation key and a database transaction. Inventory updates take the SKU stock row lock. Stock locks are acquired in ascending SKU UUID order; P04 must reuse this contract for multi-SKU orders.
+- Product media is uploaded private and store-scoped. Byte signatures and declared content types are validated; SVG and mismatched types are rejected. A product image becomes public only inside the publish transaction, is demoted on archive or replacement, and is read through an authorization check for private media. A store cover becomes public only when explicitly attached to store presentation. Upload activation requires both `MEDIA_UPLOAD_MODE=database-staging` and `MEDIA_STAGING_APPROVED=true`; the database-backed staging provider is not approved for live use, so live uploads remain disabled until the owner/reviewer approves a provider.
+- The storage contract is an object-store interface behind the media module. The P02 adapter stores bytes in `media_blobs`; a future approved object-store adapter must preserve the same store-scoped metadata and visibility rules.
+
+## Inventory reservation contract (specified now, rows in P04)
+
+- `inventory.on_hand` is physical units in stock. It is not reduced when a cart or quote is prepared.
+- A reservation row is order-owned and store-scoped: reservation ID, store ID, order ID, SKU ID, quantity, status (`active`, `consumed`, `released`), creation time, optional expiry, and terminal timestamp. It has a composite store/SKU foreign key and uniqueness on `(order_id, sku_id)`.
+- The first writer is the P04 order-confirmation transaction. It locks every affected SKU row in ascending UUID order, sums active reservations, verifies `on_hand - active reservations >= requested`, and inserts reservation rows with the order, COD state and receipt intent in one transaction.
+- Shipment consumes a reservation by marking it consumed and reducing `on_hand` in the same transaction. Pre-shipment cancellation marks it released without changing `on_hand`. A physically returned restock is a separate explicit action. Replaying an order operation key returns the same order and does not duplicate reservations.
+- P02 does not create reservation rows or add checkout behavior.
+
+## P02 open decisions
+
+Store activation and suspension UI remain outside P02. The staging media provider is not approved for live uploads. The pilot currency is EGP only. Product archive is reversible only through an explicit publish action; editing an archived product requires publishing it first. The public channel still needs the P03 storefront binding before a buyer can reach the projection.

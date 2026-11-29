@@ -20,6 +20,12 @@ export const errorCodes = [
   "last_admin",
   "cannot_disable_self",
   "conflict",
+  "stale_revision",
+  "slug_taken",
+  "category_disabled",
+  "product_archived",
+  "media_invalid",
+  "upload_disabled",
   "internal",
 ] as const;
 

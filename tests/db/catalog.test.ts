@@ -1,0 +1,639 @@
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import type { Database } from "../../src/db/types";
+import { inventory, mediaAssets } from "../../src/db/schema";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  type Principal,
+} from "../../src/modules/identity";
+import {
+  archiveProduct,
+  createCategory,
+  createProduct,
+  getBuyerCatalog,
+  listMerchantProducts,
+  publishProduct,
+  updateCategory,
+  updateProduct,
+} from "../../src/modules/catalog";
+import {
+  lockStockForSkus,
+} from "../../src/modules/inventory";
+import {
+  readMediaForViewer,
+  uploadMedia,
+} from "../../src/modules/media";
+import {
+  acceptInvitation,
+  createDraftStore,
+  createShippingZone,
+  getStoreSettings,
+  issueInvitation,
+  listEnabledShippingZones,
+  listShippingZones,
+  updateShippingZone,
+  updateStoreSettings,
+} from "../../src/modules/stores";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+
+const PASSWORD = "correct horse battery staple";
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+).toString("base64");
+
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+const previousMode = process.env.MEDIA_UPLOAD_MODE;
+const previousApproval = process.env.MEDIA_STAGING_APPROVED;
+
+beforeAll(async () => {
+  process.env.MEDIA_UPLOAD_MODE = "database-staging";
+  process.env.MEDIA_STAGING_APPROVED = "true";
+  disposable = await createDisposableDatabase("catalog");
+  const connection = openDatabase(disposable.url);
+  db = connection.db;
+  close = connection.close;
+});
+
+afterAll(async () => {
+  process.env.MEDIA_UPLOAD_MODE = previousMode;
+  process.env.MEDIA_STAGING_APPROVED = previousApproval;
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+});
+
+function principalFor(user: { id: string; email: string; isPlatformAdmin: boolean }): Principal {
+  return {
+    userId: user.id,
+    email: user.email,
+    isPlatformAdmin: user.isPlatformAdmin,
+    sessionId: randomUUID(),
+    csrfTokenHash: "0".repeat(64),
+    sessionExpiresAt: new Date(Date.now() + 60_000),
+  };
+}
+
+async function adminPrincipal() {
+  const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  return principalFor({ ...user, isPlatformAdmin: true });
+}
+
+async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {
+  const invitation = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role: "owner",
+    ttlHours: 72,
+    operationKey: randomUUID(),
+  });
+  if (!invitation.token) throw new Error("Expected a fresh invitation.");
+  const accepted = await acceptInvitation(db, { token: invitation.token, password: PASSWORD });
+  const principal = await authenticateSession(db, accepted.session.sessionToken);
+  if (!principal) throw new Error("Expected an authenticated merchant.");
+  return principal;
+}
+
+async function setupStore(
+  merchant: Principal,
+  storeId: string,
+  suffix: string,
+  coverMediaId: string | null = null,
+) {
+  return updateStoreSettings(db, merchant, {
+    storeId,
+    nameAr: `متجر ${suffix}`,
+    nameEn: `Store ${suffix}`,
+    greetingAr: `مرحبًا من ${suffix}`,
+    greetingEn: `Welcome from ${suffix}`,
+    supportPhone: "+201000000001",
+    defaultLocale: "ar",
+    currency: "EGP",
+    coverMediaId,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+}
+
+async function categoryFor(merchant: Principal, storeId: string) {
+  return createCategory(db, merchant, {
+    storeId,
+    slug: "tea",
+    nameAr: "شاي",
+    nameEn: "Tea",
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+}
+
+async function productFor(
+  merchant: Principal,
+  storeId: string,
+  categoryId: string,
+  slug = "classic-tea",
+  imageMediaId: string | null = null,
+) {
+  return createProduct(db, merchant, {
+    storeId,
+    categoryId,
+    slug,
+    nameAr: "شاي كلاسيك",
+    nameEn: "Classic tea",
+    descriptionAr: "وصف",
+    descriptionEn: "Description",
+    priceMinor: 12500,
+    onHand: 4,
+    imageMediaId,
+    operationKey: randomUUID(),
+  });
+}
+
+async function twoTenants() {
+  const admin = await adminPrincipal();
+  const storeA = await createDraftStore(db, admin, { name: "A", operationKey: randomUUID() });
+  const storeB = await createDraftStore(db, admin, { name: "B", operationKey: randomUUID() });
+  const merchantA = await merchantFor(admin, storeA.store.id, "a@example.com");
+  const merchantB = await merchantFor(admin, storeB.store.id, "b@example.com");
+  await setupStore(merchantA, storeA.store.id, "A");
+  await setupStore(merchantB, storeB.store.id, "B");
+  const categoryA = await categoryFor(merchantA, storeA.store.id);
+  const categoryB = await categoryFor(merchantB, storeB.store.id);
+  return { admin, storeA: storeA.store.id, storeB: storeB.store.id, merchantA, merchantB, categoryA, categoryB };
+}
+
+test("same product slugs are scoped per store and drafts never enter the buyer projection", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryA, categoryB } = await twoTenants();
+  const publishedA = await productFor(merchantA, storeA, categoryA.id);
+  const draftA = await productFor(merchantA, storeA, categoryA.id, "draft-tea");
+  const publishedB = await productFor(merchantB, storeB, categoryB.id);
+
+  expect(publishedA.slug).toBe(publishedB.slug);
+  expect(publishedA.id).not.toBe(publishedB.id);
+  await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: publishedA.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchantB, {
+    storeId: storeB,
+    productId: publishedB.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+
+  const catalogA = await getBuyerCatalog(db, storeA, { locale: "en" });
+  const catalogB = await getBuyerCatalog(db, storeB, { locale: "ar" });
+  expect(catalogA.items.map((item) => item.id)).toEqual([publishedA.id]);
+  expect(catalogB.items.map((item) => item.id)).toEqual([publishedB.id]);
+  expect(catalogA.items[0]?.name).toBe("Classic tea");
+  expect(catalogB.items[0]?.name).toBe("شاي كلاسيك");
+  expect(catalogA.items.some((item) => item.id === draftA.id)).toBe(false);
+});
+
+test("disabled categories hide published products until re-enabled", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const product = await productFor(merchantA, storeA, categoryA.id);
+  await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: product.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  expect((await getBuyerCatalog(db, storeA, { locale: "en" })).items).toHaveLength(1);
+
+  await updateCategory(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: categoryA.slug,
+    nameAr: categoryA.nameAr,
+    nameEn: categoryA.nameEn,
+    enabled: false,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  expect((await getBuyerCatalog(db, storeA, { locale: "en" })).items).toHaveLength(0);
+
+  await updateCategory(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: categoryA.slug,
+    nameAr: categoryA.nameAr,
+    nameEn: categoryA.nameEn,
+    enabled: true,
+    expectedRevision: 1,
+    operationKey: randomUUID(),
+  });
+  expect((await getBuyerCatalog(db, storeA, { locale: "en" })).items).toHaveLength(1);
+});
+
+test("foreign stores, categories and private media are denied", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryA } = await twoTenants();
+  const product = await productFor(merchantA, storeA, categoryA.id);
+  const media = await uploadMedia(db, merchantA, {
+    storeId: storeA,
+    kind: "product_image",
+    contentType: "image/png",
+    filename: "product.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+
+  await expect(
+    updateProduct(db, merchantB, {
+      storeId: storeA,
+      productId: product.id,
+      categoryId: categoryA.id,
+      slug: product.slug,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
+      descriptionAr: product.descriptionAr,
+      descriptionEn: product.descriptionEn,
+      priceMinor: 1,
+      onHand: 1,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+
+  await expect(
+    createProduct(db, merchantB, {
+      storeId: storeB,
+      categoryId: categoryA.id,
+      slug: "foreign-category",
+      nameAr: "شاي",
+      nameEn: "Tea",
+      priceMinor: 100,
+      onHand: 1,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", field: "categoryId" });
+
+  await expect(
+    updateStoreSettings(db, merchantB, {
+      storeId: storeA,
+      nameAr: "x",
+      nameEn: "x",
+      greetingAr: "x",
+      greetingEn: "x",
+      supportPhone: "+201000000001",
+      defaultLocale: "ar",
+      currency: "EGP",
+      expectedRevision: 1,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+
+  await expect(readMediaForViewer(db, null, media.id)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(readMediaForViewer(db, merchantB, media.id)).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("stale revisions and invalid price, slug and stock are rejected", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const product = await productFor(merchantA, storeA, categoryA.id);
+
+  const updated = await updateProduct(db, merchantA, {
+    storeId: storeA,
+    productId: product.id,
+    categoryId: categoryA.id,
+    slug: product.slug,
+    nameAr: "شاي محدث",
+    nameEn: "Updated tea",
+    descriptionAr: product.descriptionAr,
+    descriptionEn: product.descriptionEn,
+    priceMinor: 15000,
+    onHand: 9,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  expect(updated.revision).toBe(1);
+  expect(updated.priceMinor).toBe(15000);
+  expect(updated.onHand).toBe(9);
+
+  await expect(
+    updateProduct(db, merchantA, {
+      storeId: storeA,
+      productId: product.id,
+      categoryId: categoryA.id,
+      slug: product.slug,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
+      priceMinor: 16000,
+      onHand: 9,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "stale_revision" });
+
+  for (const bad of [
+    { priceMinor: -1, onHand: 1, slug: "fine-slug" },
+    { priceMinor: 100, onHand: -1, slug: "fine-slug" },
+    { priceMinor: 100, onHand: 1, slug: "Bad Slug" },
+  ]) {
+    await expect(
+      updateProduct(db, merchantA, {
+        storeId: storeA,
+        productId: product.id,
+        categoryId: categoryA.id,
+        slug: bad.slug,
+        nameAr: product.nameAr,
+        nameEn: product.nameEn,
+        priceMinor: bad.priceMinor,
+        onHand: bad.onHand,
+        expectedRevision: 1,
+        operationKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  }
+
+  await expect(
+    updateStoreSettings(db, merchantA, {
+      storeId: storeA,
+      nameAr: "متجر أ",
+      nameEn: "Store A",
+      greetingAr: "مرحبًا",
+      greetingEn: "Welcome",
+      supportPhone: "+201000000001",
+      defaultLocale: "ar",
+      currency: "EGP",
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "stale_revision" });
+});
+
+test("product media is private before publish, public after publish and private after archive", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const media = await uploadMedia(db, merchantA, {
+    storeId: storeA,
+    kind: "product_image",
+    contentType: "image/png",
+    filename: "product.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+  const product = await productFor(merchantA, storeA, categoryA.id, "media-tea", media.id);
+
+  await expect(readMediaForViewer(db, null, media.id)).rejects.toMatchObject({ code: "forbidden" });
+  const [beforePublish] = await db.select().from(mediaAssets).where(eq(mediaAssets.id, media.id));
+  expect(beforePublish.visibility).toBe("private");
+
+  await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: product.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const publishedMedia = await readMediaForViewer(db, null, media.id);
+  expect(publishedMedia.visibility).toBe("public");
+  expect(publishedMedia.bytes.equals(Buffer.from(PNG, "base64"))).toBe(true);
+
+  await archiveProduct(db, merchantA, {
+    storeId: storeA,
+    productId: product.id,
+    expectedRevision: 1,
+    operationKey: randomUUID(),
+  });
+  await expect(readMediaForViewer(db, null, media.id)).rejects.toMatchObject({ code: "forbidden" });
+  expect((await readMediaForViewer(db, merchantA, media.id)).visibility).toBe("private");
+
+  await expect(
+    uploadMedia(db, merchantA, {
+      storeId: storeA,
+      kind: "product_image",
+      contentType: "image/jpeg",
+      filename: "fake.jpg",
+      dataBase64: PNG,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "media_invalid" });
+});
+
+test("write retries replay the same product rows", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const createKey = randomUUID();
+  const first = await createProduct(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: "retry-tea",
+    nameAr: "شاي",
+    nameEn: "Tea",
+    priceMinor: 1000,
+    onHand: 2,
+    operationKey: createKey,
+  });
+  const replay = await createProduct(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: "retry-tea",
+    nameAr: "شاي",
+    nameEn: "Tea",
+    priceMinor: 1000,
+    onHand: 2,
+    operationKey: createKey,
+  });
+  expect(replay.replayed).toBe(true);
+  expect(replay.id).toBe(first.id);
+
+  const publishKey = randomUUID();
+  const published = await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: first.id,
+    expectedRevision: 0,
+    operationKey: publishKey,
+  });
+  const publishReplay = await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: first.id,
+    expectedRevision: 0,
+    operationKey: publishKey,
+  });
+  expect(publishReplay.replayed).toBe(true);
+  expect(publishReplay.revision).toBe(published.revision);
+});
+
+test("inventory on_hand uses canonical stock locks", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const product = await productFor(merchantA, storeA, categoryA.id);
+  await updateProduct(db, merchantA, {
+    storeId: storeA,
+    productId: product.id,
+    categoryId: categoryA.id,
+    slug: product.slug,
+    nameAr: product.nameAr,
+    nameEn: product.nameEn,
+    priceMinor: product.priceMinor,
+    onHand: 7,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+
+  const [row] = await db.select().from(inventory).where(eq(inventory.skuId, product.skuId));
+  expect(row.onHand).toBe(7);
+  await db.transaction(async (tx) => {
+    const locked = await lockStockForSkus(tx, storeA, [product.skuId]);
+    expect(locked[0]?.onHand).toBe(7);
+  });
+
+  await expect(
+    updateProduct(db, merchantA, {
+      storeId: storeA,
+      productId: product.id,
+      categoryId: categoryA.id,
+      slug: product.slug,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
+      priceMinor: product.priceMinor,
+      onHand: -1,
+      expectedRevision: 1,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", field: "onHand" });
+});
+
+test("shipping zones retain AR/EN names, fees and revisions and hide when disabled", async () => {
+  const { storeA, merchantB, merchantA } = await twoTenants();
+  const zone = await createShippingZone(db, merchantA, {
+    storeId: storeA,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+  const updated = await updateShippingZone(db, merchantA, {
+    storeId: storeA,
+    zoneId: zone.id,
+    nameAr: "القاهرة الكبرى",
+    nameEn: "Greater Cairo",
+    feeMinor: 4500,
+    enabled: false,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  expect(updated.feeMinor).toBe(4500);
+  expect(updated.enabled).toBe(false);
+  expect(await listEnabledShippingZones(db, storeA)).toHaveLength(0);
+  expect(await listShippingZones(db, merchantA, storeA)).toHaveLength(1);
+
+  await expect(
+    updateShippingZone(db, merchantA, {
+      storeId: storeA,
+      zoneId: zone.id,
+      nameAr: "x",
+      nameEn: "x",
+      feeMinor: 1,
+      enabled: true,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "stale_revision" });
+
+  await expect(
+    updateShippingZone(db, merchantB, {
+      storeId: storeA,
+      zoneId: zone.id,
+      nameAr: "x",
+      nameEn: "x",
+      feeMinor: 1,
+      enabled: true,
+      expectedRevision: 1,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("product lists and buyer projections are bounded by cursors", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const first = await productFor(merchantA, storeA, categoryA.id, "tea-one");
+  await productFor(merchantA, storeA, categoryA.id, "tea-two");
+  await productFor(merchantA, storeA, categoryA.id, "tea-three");
+
+  const firstPage = await listMerchantProducts(db, merchantA, storeA, { limit: 2 });
+  expect(firstPage.items).toHaveLength(2);
+  expect(firstPage.nextCursor).toBeTruthy();
+  const secondPage = await listMerchantProducts(db, merchantA, storeA, {
+    limit: 2,
+    cursor: firstPage.nextCursor,
+  });
+  expect(secondPage.items).toHaveLength(1);
+  expect(new Set([...firstPage.items, ...secondPage.items].map((item) => item.id)).size).toBe(3);
+
+  await publishProduct(db, merchantA, {
+    storeId: storeA,
+    productId: first.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const buyerPage = await getBuyerCatalog(db, storeA, { locale: "en", limit: 1 });
+  expect(buyerPage.items).toHaveLength(1);
+  expect(buyerPage.nextCursor).toBeNull();
+});
+
+test("store cover and presentation fields stay store-scoped", async () => {
+  const { storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const cover = await uploadMedia(db, merchantA, {
+    storeId: storeA,
+    kind: "store_cover",
+    contentType: "image/png",
+    filename: "cover.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+  const updated = await updateStoreSettings(db, merchantA, {
+    storeId: storeA,
+    nameAr: "متجر أ",
+    nameEn: "Store A",
+    greetingAr: "أهلًا",
+    greetingEn: "Welcome",
+    supportPhone: "+201000000001",
+    defaultLocale: "en",
+    currency: "EGP",
+    coverMediaId: cover.id,
+    expectedRevision: 1,
+    operationKey: randomUUID(),
+  });
+  expect(updated.settingsRevision).toBe(2);
+  expect(updated.coverMediaId).toBe(cover.id);
+  const { settings } = await getStoreSettings(db, merchantA, storeA);
+  expect(settings.nameAr).toBe("متجر أ");
+  expect(settings.nameEn).toBe("Store A");
+  expect(settings.defaultLocale).toBe("en");
+  expect(settings.currency).toBe("EGP");
+  expect((await readMediaForViewer(db, null, cover.id)).visibility).toBe("public");
+
+  const foreignCover = await uploadMedia(db, merchantB, {
+    storeId: storeB,
+    kind: "store_cover",
+    contentType: "image/png",
+    filename: "foreign-cover.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+  await expect(
+    updateStoreSettings(db, merchantA, {
+      storeId: storeA,
+      nameAr: "متجر أ",
+      nameEn: "Store A",
+      greetingAr: "أهلًا",
+      greetingEn: "Welcome",
+      supportPhone: "+201000000001",
+      defaultLocale: "en",
+      currency: "EGP",
+      coverMediaId: foreignCover.id,
+      expectedRevision: 2,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", field: "coverMediaId" });
+});
