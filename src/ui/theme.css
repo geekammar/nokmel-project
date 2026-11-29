@@ -174,3 +174,12 @@ a.entity-title:hover { text-decoration: underline; }
 @media (min-width: 64rem) {
   .workspace-grid { grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 1fr); }
 }
+.channel-panel { gap: 1rem; }
+.channel-panel h3 { margin: 0; font-size: 1rem; }
+.channel-state { display: grid; gap: .85rem; justify-items: start; }
+.channel-state p { margin: 0; }
+.channel-state .button { text-decoration: none; }
+@media (max-width: 35.99rem) {
+  .channel-state { inline-size: 100%; }
+  .channel-state .button { inline-size: 100%; }
+}

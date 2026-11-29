@@ -1,0 +1,44 @@
+import { eq } from "drizzle-orm";
+import type { Executor } from "@/db/types";
+import { stores } from "@/db/schema";
+import { AppError, assertUuid } from "../identity";
+
+export type PublicStorefront = {
+  id: string;
+  name: string;
+  nameAr: string;
+  nameEn: string;
+  greetingAr: string;
+  greetingEn: string;
+  supportPhone: string;
+  defaultLocale: "ar" | "en";
+  currency: "EGP";
+  coverMediaId: string | null;
+  status: "draft" | "active" | "suspended";
+};
+
+export async function getPublicStorefront(
+  db: Executor,
+  storeIdValue: unknown,
+): Promise<PublicStorefront> {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  const [row] = await db
+    .select({
+      id: stores.id,
+      name: stores.name,
+      nameAr: stores.nameAr,
+      nameEn: stores.nameEn,
+      greetingAr: stores.greetingAr,
+      greetingEn: stores.greetingEn,
+      supportPhone: stores.supportPhone,
+      defaultLocale: stores.defaultLocale,
+      currency: stores.currency,
+      coverMediaId: stores.coverMediaId,
+      status: stores.status,
+    })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .limit(1);
+  if (!row) throw new AppError("not_found", 404);
+  return row;
+}

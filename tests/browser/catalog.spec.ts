@@ -100,3 +100,23 @@ test("the second tenant publishes separately in Arabic on a phone", async ({ pag
   mkdirSync("docs/evidence/p02", { recursive: true });
   await page.screenshot({ path: "docs/evidence/p02/tenant-b-published-ar.png", fullPage: true });
 });
+
+
+test("merchant reviews the Telegram channel panel at phone width", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test");
+  await openStore(page, "Store A");
+  await expect(page.getByRole("heading", { level: 2, name: "Telegram store bot" })).toBeVisible();
+  await expect(page.getByText("Bot linking is disabled in this environment.")).toBeVisible();
+  await expectPhoneWidth(page);
+
+  const storeId = new URL(page.url()).pathname.split("/")[4];
+  await page.goto(`/ar/app/stores/${storeId}`);
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expectPhoneWidth(page);
+
+  mkdirSync("docs/evidence/p03", { recursive: true });
+  await page.screenshot({ path: "docs/evidence/p03/merchant-channel-panel-ar.png", fullPage: true });
+});

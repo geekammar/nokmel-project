@@ -1,0 +1,68 @@
+export type TelegramInlineButton = {
+  text: string;
+  callbackData?: string;
+  url?: string;
+};
+
+export type TelegramKeyboard = TelegramInlineButton[][];
+
+export type TelegramBotIdentity = {
+  id: string;
+  username: string;
+};
+
+export type TelegramProviderErrorCode =
+  | "provider_rejected"
+  | "provider_unavailable"
+  | "ambiguous"
+  | "message_not_found"
+  | "message_not_modified";
+
+export class TelegramProviderError extends Error {
+  readonly code: TelegramProviderErrorCode;
+
+  constructor(code: TelegramProviderErrorCode) {
+    super(code);
+    this.name = "TelegramProviderError";
+    this.code = code;
+  }
+}
+
+export type TelegramProvider = {
+  getMe(input: { token: string }): Promise<TelegramBotIdentity>;
+  setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void>;
+  sendMessage(input: {
+    token: string;
+    chatId: string;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editMessageText(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void>;
+  sendPhoto(input: {
+    token: string;
+    chatId: string;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editMessageMedia(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void>;
+  deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void>;
+  answerCallbackQuery(input: {
+    token: string;
+    callbackQueryId: string;
+    text?: string;
+  }): Promise<void>;
+};

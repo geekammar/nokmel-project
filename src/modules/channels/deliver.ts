@@ -1,0 +1,459 @@
+import { and, eq } from "drizzle-orm";
+import type { Database } from "@/db/types";
+import {
+  channelBuyerSessions,
+  channelInquiries,
+  channelUpdates,
+  type ChannelBuyerSession,
+  type ChannelConnection,
+  type ChannelUpdate,
+} from "@/db/schema";
+import { getPublicStorefront } from "../stores";
+import { getBuyerProduct } from "../catalog";
+import { botTokenFor } from "./connections";
+import { loadBuyerSession } from "./buyer-session";
+import { channelBotCopy, formatChannelPrice } from "./copy";
+import { loadChannelView } from "./load-view";
+import type { ChannelNotice } from "./notices";
+import { MAX_UPDATE_ATTEMPTS } from "./notices";
+import { renderChannelView, type RenderedChannelView } from "./render-telegram";
+import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
+
+export type DeliveryOutcome = "processed" | "retry" | "abandoned";
+
+async function markUpdate(
+  db: Database,
+  connectionId: string,
+  updateId: number,
+  status: "processed" | "failed" | "abandoned",
+  errorCode?: string,
+  now = new Date(),
+): Promise<void> {
+  await db
+    .update(channelUpdates)
+    .set({
+      status,
+      leaseUntil: null,
+      lastErrorCode: errorCode ?? null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(channelUpdates.connectionId, connectionId),
+        eq(channelUpdates.updateId, updateId),
+      ),
+    );
+}
+
+async function sessionPatch(
+  db: Database,
+  session: ChannelBuyerSession,
+  patch: Partial<{
+    view: "home" | "results" | "product";
+    productId: string | null;
+    navigationRevision: number;
+    activeMessageId: number | null;
+    activeMessageKind: "text" | "photo" | null;
+    promptMessageId: number | null;
+  }>,
+  now: Date,
+): Promise<void> {
+  await db
+    .update(channelBuyerSessions)
+    .set({ ...patch, updatedAt: now })
+    .where(
+      and(
+        eq(channelBuyerSessions.buyerId, session.buyerId),
+        eq(channelBuyerSessions.storeId, session.storeId),
+      ),
+    );
+}
+
+async function deleteMessageQuietly(
+  provider: TelegramProvider,
+  input: { token: string; chatId: string; messageId: number },
+): Promise<void> {
+  try {
+    await provider.deleteMessage(input);
+  } catch {
+    // A missing or unreachable prompt must not block the active navigation message.
+  }
+}
+
+async function deliverPrompt(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  session: ChannelBuyerSession,
+  notice: ChannelNotice,
+  now: Date,
+): Promise<void> {
+  const token = botTokenFor(connection);
+  const copy = channelBotCopy[session.locale];
+  const text = notice === "search_prompt" ? copy.searchPrompt : copy.sellerPrompt;
+  if (session.promptMessageId) {
+    try {
+      await provider.editMessageText({
+        token,
+        chatId: update.telegramChatId,
+        messageId: session.promptMessageId,
+        text,
+      });
+      return;
+    } catch (error) {
+      if (error instanceof TelegramProviderError) {
+        if (error.code === "message_not_modified") return;
+        if (error.code !== "message_not_found") throw error;
+      } else {
+        throw error;
+      }
+    }
+  }
+  const sent = await provider.sendMessage({
+    token,
+    chatId: update.telegramChatId,
+    text,
+  });
+  await sessionPatch(db, session, { promptMessageId: sent.messageId }, now);
+}
+
+async function deliverView(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  notice: ChannelNotice,
+  appOrigin: string,
+  now: Date,
+): Promise<void> {
+  if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
+  let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
+  if (!session) throw new Error("Buyer session was not found.");
+  const storefront = await getPublicStorefront(db, connection.storeId);
+  const copy = channelBotCopy[session.locale];
+  if (storefront.status !== "active") {
+    await provider.sendMessage({
+      token: botTokenFor(connection),
+      chatId: update.telegramChatId,
+      text: copy.storeUnavailable,
+    });
+    return;
+  }
+
+  let loaded = await loadChannelView(db, storefront, session);
+  const unavailableProduct = loaded.unavailableProduct;
+  if (loaded.unavailableProduct) {
+    const nextRevision = session.navigationRevision + 1;
+    await sessionPatch(
+      db,
+      session,
+      { view: "home", productId: null, navigationRevision: nextRevision },
+      now,
+    );
+    session = {
+      ...session,
+      view: "home",
+      productId: null,
+      navigationRevision: nextRevision,
+    };
+    loaded = await loadChannelView(db, storefront, session);
+  }
+
+  const rendered = renderChannelView(loaded.view, {
+    locale: session.locale,
+    revision: session.navigationRevision,
+    appOrigin,
+  });
+  const prefix =
+    notice === "product_unavailable" || unavailableProduct
+      ? `${copy.productUnavailable}\n\n`
+      : "";
+  const payload: RenderedChannelView =
+    rendered.kind === "photo"
+      ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
+      : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
+
+  const token = botTokenFor(connection);
+  let activeMessageId = session.activeMessageId;
+  const sameKind = activeMessageId !== null && session.activeMessageKind === payload.kind;
+  if (sameKind && activeMessageId) {
+    try {
+      if (payload.kind === "photo") {
+        await provider.editMessageMedia({
+          token,
+          chatId: update.telegramChatId,
+          messageId: activeMessageId,
+          photoUrl: payload.photoUrl,
+          caption: payload.caption,
+          keyboard: payload.keyboard,
+        });
+      } else {
+        await provider.editMessageText({
+          token,
+          chatId: update.telegramChatId,
+          messageId: activeMessageId,
+          text: payload.text,
+          keyboard: payload.keyboard,
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof TelegramProviderError)) throw error;
+      if (error.code === "message_not_modified") {
+        // The active message already shows this view.
+      } else if (error.code === "message_not_found") {
+        activeMessageId = null;
+      } else {
+        throw error;
+      }
+    }
+  } else if (activeMessageId) {
+    await provider.deleteMessage({
+      token,
+      chatId: update.telegramChatId,
+      messageId: activeMessageId,
+    }).catch((error) => {
+      if (error instanceof TelegramProviderError && error.code === "message_not_found") return;
+      throw error;
+    });
+    activeMessageId = null;
+  }
+
+  if (!activeMessageId) {
+    if (payload.kind === "photo") {
+      const sent = await provider.sendPhoto({
+        token,
+        chatId: update.telegramChatId,
+        photoUrl: payload.photoUrl,
+        caption: payload.caption,
+        keyboard: payload.keyboard,
+      });
+      activeMessageId = sent.messageId;
+    } else {
+      const sent = await provider.sendMessage({
+        token,
+        chatId: update.telegramChatId,
+        text: payload.text,
+        keyboard: payload.keyboard,
+      });
+      activeMessageId = sent.messageId;
+    }
+  }
+
+  if (session.promptMessageId && session.inputState === "none") {
+    await deleteMessageQuietly(provider, {
+      token,
+      chatId: update.telegramChatId,
+      messageId: session.promptMessageId,
+    });
+  }
+  await sessionPatch(
+    db,
+    session,
+    {
+      activeMessageId,
+      activeMessageKind: payload.kind,
+      ...(session.promptMessageId && session.inputState === "none" ? { promptMessageId: null } : {}),
+    },
+    now,
+  );
+}
+
+async function deliverInquiry(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  appOrigin: string,
+  now: Date,
+): Promise<void> {
+  const [inquiry] = await db
+    .select()
+    .from(channelInquiries)
+    .where(
+      and(
+        eq(channelInquiries.connectionId, connection.id),
+        eq(channelInquiries.sourceUpdateId, update.updateId),
+      ),
+    )
+    .limit(1);
+  if (!inquiry) throw new Error("Inquiry was not found.");
+  const session = await loadBuyerSession(db, inquiry.buyerId, connection.storeId);
+  if (!session) throw new Error("Buyer session was not found.");
+  const copy = channelBotCopy[session.locale];
+  const token = botTokenFor(connection);
+  let status = inquiry.status;
+
+  if ((status === "pending" || status === "failed") && connection.linkedTelegramChatId) {
+    const product = await getBuyerProduct(db, connection.storeId, {
+      locale: session.locale,
+      productId: inquiry.productId,
+    });
+    try {
+      const sent = await provider.sendMessage({
+        token,
+        chatId: connection.linkedTelegramChatId,
+        text: copy.inquiryMessage({
+          product: inquiry.productName,
+          price: product ? formatChannelPrice(product.priceMinor, session.locale) : "",
+          buyer: inquiry.buyerUsername
+            ? `@${inquiry.buyerUsername}`
+            : copy.buyerWithoutUsername,
+          question: inquiry.question,
+        }),
+      });
+      status = "sent";
+      await db
+        .update(channelInquiries)
+        .set({
+          status: "sent",
+          providerMessageId: sent.messageId,
+          deliveredAt: now,
+        })
+        .where(eq(channelInquiries.id, inquiry.id));
+    } catch (error) {
+      if (error instanceof TelegramProviderError) {
+        status = error.code === "ambiguous" ? "unknown" : "failed";
+        await db
+          .update(channelInquiries)
+          .set({ status })
+          .where(eq(channelInquiries.id, inquiry.id));
+      } else {
+        throw error;
+      }
+    }
+  } else if (status === "pending" && !connection.linkedTelegramChatId) {
+    status = "failed";
+    await db
+      .update(channelInquiries)
+      .set({ status: "failed" })
+      .where(eq(channelInquiries.id, inquiry.id));
+  }
+
+  const acknowledgement =
+    status === "sent"
+      ? copy.sellerAck
+      : status === "unknown"
+        ? copy.sellerUnknown
+        : copy.sellerFailed;
+  await provider.sendMessage({
+    token,
+    chatId: update.telegramChatId,
+    text: acknowledgement,
+  });
+  if (session.promptMessageId) {
+    await deleteMessageQuietly(provider, {
+      token,
+      chatId: update.telegramChatId,
+      messageId: session.promptMessageId,
+    });
+    await sessionPatch(db, session, { promptMessageId: null }, now);
+  }
+  await deliverView(db, provider, connection, update, "none", appOrigin, now);
+}
+
+export async function deliverUpdate(
+  db: Database,
+  input: {
+    connection: ChannelConnection;
+    update: ChannelUpdate;
+    provider: TelegramProvider;
+    appOrigin: string;
+    now?: Date;
+  },
+): Promise<DeliveryOutcome> {
+  const now = input.now ?? new Date();
+  const { connection, update, provider } = input;
+  const notice = (update.notice as ChannelNotice) || "none";
+  try {
+    const storefront = await getPublicStorefront(db, connection.storeId);
+    const buyerSession = update.buyerId
+      ? await loadBuyerSession(db, update.buyerId, connection.storeId)
+      : null;
+    const copy = channelBotCopy[buyerSession?.locale ?? storefront.defaultLocale];
+    const token = botTokenFor(connection);
+
+    if (update.callbackQueryId) {
+      try {
+        await provider.answerCallbackQuery({
+          token,
+          callbackQueryId: update.callbackQueryId,
+          ...(notice === "stale_menu" ? { text: copy.staleMenu } : {}),
+        });
+      } catch {
+        // Answering the callback is a UI convenience; the durable message state still applies.
+      }
+    }
+
+    if (notice === "stale_menu") {
+      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    if (
+      notice === "link_waiting" ||
+      notice === "link_expired" ||
+      notice === "link_ambiguous" ||
+      notice === "store_unavailable" ||
+      notice === "invalid_input"
+    ) {
+      const text =
+        notice === "link_waiting"
+          ? copy.linkWaiting
+          : notice === "link_expired"
+            ? copy.linkExpired
+            : notice === "link_ambiguous"
+              ? copy.linkAmbiguous
+              : notice === "store_unavailable"
+                ? copy.storeUnavailable
+                : copy.invalidInput;
+      await provider.sendMessage({
+        token,
+        chatId: update.telegramChatId,
+        text,
+      });
+      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    if (notice === "search_prompt" || notice === "seller_prompt") {
+      if (!update.buyerId) throw new Error("Buyer is required for a prompt.");
+      const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
+      if (!session) throw new Error("Buyer session was not found.");
+      await deliverPrompt(db, provider, connection, update, session, notice, now);
+      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    if (notice === "ask_seller_delivery") {
+      await deliverInquiry(db, provider, connection, update, input.appOrigin, now);
+      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    await deliverView(
+      db,
+      provider,
+      connection,
+      update,
+      notice,
+      input.appOrigin,
+      now,
+    );
+    await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+    return "processed";
+  } catch (error) {
+    const errorCode =
+      error instanceof TelegramProviderError ? error.code : "internal";
+    const abandoned = update.attempts >= MAX_UPDATE_ATTEMPTS;
+    await markUpdate(
+      db,
+      connection.id,
+      update.updateId,
+      abandoned ? "abandoned" : "failed",
+      errorCode,
+      now,
+    );
+    return abandoned ? "abandoned" : "retry";
+  }
+}

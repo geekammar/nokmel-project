@@ -32,6 +32,16 @@ BOOTSTRAP_ADMIN_EMAIL=admin@example.com pnpm admin:bootstrap < /secure/path/pass
 
 The bootstrap command refuses to run after a platform admin exists. Pass the password on stdin or in BOOTSTRAP_ADMIN_PASSWORD; the script never prints it.
 
+## Managed Telegram store bot
+
+P03 adds a provider-bound Telegram connection per store. A merchant enters a BotFather token, the server verifies the bot with `getMe` and sets a secret webhook. The bot deep link carries a short attempt token. A private Telegram start records a candidate only; the connection stays inactive until the authenticated merchant confirms once. The confirmation transaction rechecks expiry, ambiguity, bot identity and the exact attempt.
+
+Buyer browse uses the same published-product projection as the merchant preview: categories, search, cursor pagination, product images, Arabic/English switching, Home/Back and a private Ask Seller question forwarded to the linked merchant chat. Store browse requires an active store. Store activation is still an owner/reviewer decision outside this phase.
+
+Set `CHANNEL_SECRET_KEY` (32 bytes) and keep `TELEGRAM_LINKING_APPROVED=false` until Staging fixtures are approved. Without approval the dashboard shows a disabled notice and the start route returns `linking_disabled`; no live Telegram call is made by CI or tests. `APP_ORIGIN` must be the public HTTPS origin because Telegram fetches public product images from `/api/media/:id`.
+
+The webhook is `POST /api/channels/telegram/:connectionId/webhook`. It verifies the Telegram secret header before parsing a bounded body, accepts private chats only and deduplicates every `update_id` per connection. The P03 database tests use deterministic provider fixtures and a disposable PostgreSQL. No order, payment, notification-bot or Meta adapter is part of P03.
+
 ## Verify
 
 ```sh

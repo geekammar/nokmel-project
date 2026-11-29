@@ -26,6 +26,16 @@ export const errorCodes = [
   "product_archived",
   "media_invalid",
   "upload_disabled",
+  "channel_already_connected",
+  "channel_link_expired",
+  "channel_link_pending",
+  "channel_link_ambiguous",
+  "channel_bot_taken",
+  "channel_provider_error",
+  "channel_provider_config",
+  "linking_disabled",
+  "webhook_unauthorized",
+  "webhook_invalid",
   "internal",
 ] as const;
 

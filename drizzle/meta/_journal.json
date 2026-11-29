@@ -15,6 +15,13 @@
       "when": 1795986519119,
       "tag": "0001_tearful_puff_adder",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795988646918,
+      "tag": "0002_lazy_thunderbolt_ross",
+      "breakpoints": true
     }
   ]
 }

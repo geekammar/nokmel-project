@@ -1,9 +1,10 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
+import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products } from "@/db/schema";
 import { assertUuid } from "../identity";
 import { getPublicProductMediaMap } from "../media";
 import {
+  assertBuyerSearchQuery,
   decodeCatalogCursor,
   encodeCatalogCursor,
   parseCatalogLimit,
@@ -26,14 +27,33 @@ export type BuyerCatalog = {
   nextCursor: string | null;
 };
 
+function likePattern(query: string): string {
+  return `%${query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+}
+
 export async function getBuyerCatalog(
-  db: Database,
+  db: Executor,
   storeIdValue: unknown,
-  input: { locale: "ar" | "en"; limit?: unknown; cursor?: unknown },
+  input: {
+    locale: "ar" | "en";
+    limit?: unknown;
+    cursor?: unknown;
+    categoryId?: unknown;
+    query?: unknown;
+  },
 ): Promise<BuyerCatalog> {
   const storeId = assertUuid(storeIdValue, "storeId");
   const limit = parseCatalogLimit(input.limit);
   const cursor = decodeCatalogCursor(input.cursor);
+  const categoryId =
+    input.categoryId === undefined || input.categoryId === null || input.categoryId === ""
+      ? undefined
+      : assertUuid(input.categoryId, "categoryId");
+  const query =
+    input.query === undefined || input.query === null || input.query === ""
+      ? undefined
+      : assertBuyerSearchQuery(input.query);
+  const pattern = query ? likePattern(query) : undefined;
 
   const rows = await db
     .select({
@@ -69,6 +89,15 @@ export async function getBuyerCatalog(
         eq(products.storeId, storeId),
         eq(products.status, "published"),
         eq(categories.enabled, true),
+        categoryId ? eq(products.categoryId, categoryId) : undefined,
+        pattern
+          ? or(
+              ilike(products.nameAr, pattern),
+              ilike(products.nameEn, pattern),
+              ilike(products.descriptionAr, pattern),
+              ilike(products.descriptionEn, pattern),
+            )
+          : undefined,
         cursor
           ? or(
               lt(products.createdAt, cursor.createdAt),

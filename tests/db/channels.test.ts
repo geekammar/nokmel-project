@@ -1,0 +1,1339 @@
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import type { Database } from "../../src/db/types";
+import {
+  channelBuyers,
+  channelBuyerSessions,
+  channelInquiries,
+  channelLinkAttempts,
+  channelUpdates,
+} from "../../src/db/schema";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  type Principal,
+} from "../../src/modules/identity";
+import {
+  createCategory,
+  createProduct,
+  getBuyerCatalog,
+  publishProduct,
+} from "../../src/modules/catalog";
+import { uploadMedia } from "../../src/modules/media";
+import {
+  acceptInvitation,
+  createDraftStore,
+  issueInvitation,
+  updateStoreSettings,
+} from "../../src/modules/stores";
+import {
+  confirmTelegramBotLink,
+  getTelegramChannelStatus,
+  handleTelegramWebhook,
+  startTelegramBotLink,
+  TelegramProviderError,
+  type TelegramBotIdentity,
+  type TelegramKeyboard,
+  type TelegramProvider,
+} from "../../src/modules/channels";
+import {
+  loadConnection,
+  webhookSecretFor,
+} from "../../src/modules/channels/connections";
+import { closeDatabase } from "../../src/db/client";
+import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
+import { POST as startRoute } from "../../src/app/api/stores/[storeId]/channel/telegram/link/route";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+
+const PASSWORD = "correct horse battery staple";
+const ORIGIN = "https://nokmel.test";
+const PREVIOUS_KEY = process.env.CHANNEL_SECRET_KEY;
+const PREVIOUS_MODE = process.env.MEDIA_UPLOAD_MODE;
+const PREVIOUS_APPROVAL = process.env.MEDIA_STAGING_APPROVED;
+const PREVIOUS_ORIGIN = process.env.APP_ORIGIN;
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+).toString("base64");
+const TOKEN_A = "10001:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const TOKEN_B = "10002:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const BOT_A: TelegramBotIdentity = { id: "900001", username: "nokmel_store_a_bot" };
+const BOT_B: TelegramBotIdentity = { id: "900002", username: "nokmel_store_b_bot" };
+
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+let updateSequence = 10_000;
+
+beforeAll(async () => {
+  process.env.CHANNEL_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
+  process.env.MEDIA_UPLOAD_MODE = "database-staging";
+  process.env.MEDIA_STAGING_APPROVED = "true";
+  process.env.APP_ORIGIN = ORIGIN;
+  disposable = await createDisposableDatabase("channels");
+  process.env.DATABASE_URL = disposable.url;
+  const connection = openDatabase(disposable.url);
+  db = connection.db;
+  close = connection.close;
+});
+
+afterAll(async () => {
+  process.env.CHANNEL_SECRET_KEY = PREVIOUS_KEY;
+  process.env.MEDIA_UPLOAD_MODE = PREVIOUS_MODE;
+  process.env.MEDIA_STAGING_APPROVED = PREVIOUS_APPROVAL;
+  if (PREVIOUS_ORIGIN === undefined) delete process.env.APP_ORIGIN;
+  else process.env.APP_ORIGIN = PREVIOUS_ORIGIN;
+  delete process.env.DATABASE_URL;
+  await closeDatabase();
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+  updateSequence = 10_000;
+});
+
+type FixtureMessage = {
+  id: number;
+  chatId: string;
+  text: string | null;
+  photoUrl: string | null;
+  keyboard: TelegramKeyboard | undefined;
+  deleted: boolean;
+};
+
+type FixtureCall = {
+  method: string;
+  chatId?: string;
+  text?: string;
+  messageId?: number;
+  callbackData?: string;
+};
+
+type FixtureState = {
+  messages: Map<number, FixtureMessage>;
+  calls: FixtureCall[];
+  webhooks: { url: string; secretToken: string }[];
+  nextMessageId: number;
+  failures: { method: string; code: ConstructorParameters<typeof TelegramProviderError>[0] }[];
+};
+
+class FixtureProvider implements TelegramProvider {
+  readonly state: FixtureState;
+  private readonly bots: Map<string, TelegramBotIdentity>;
+
+  constructor(bots: Map<string, TelegramBotIdentity>, state?: FixtureState) {
+    this.bots = bots;
+    this.state =
+      state ??
+      {
+        messages: new Map(),
+        calls: [],
+        webhooks: [],
+        nextMessageId: 1_000,
+        failures: [],
+      };
+  }
+
+  private maybeFail(method: string): void {
+    const index = this.state.failures.findIndex((failure) => failure.method === method);
+    if (index >= 0) {
+      const [failure] = this.state.failures.splice(index, 1);
+      throw new TelegramProviderError(failure.code);
+    }
+  }
+
+  queueFailure(method: string, code: ConstructorParameters<typeof TelegramProviderError>[0]): void {
+    this.state.failures.push({ method, code });
+  }
+
+  calls(method: string): FixtureCall[] {
+    return this.state.calls.filter((call) => call.method === method);
+  }
+
+  message(messageId: number): FixtureMessage | undefined {
+    return this.state.messages.get(messageId);
+  }
+
+  lastMessageFor(chatId: string): FixtureMessage | undefined {
+    return [...this.state.messages.values()]
+      .filter((message) => message.chatId === chatId && !message.deleted)
+      .sort((left, right) => right.id - left.id)[0];
+  }
+
+  async getMe(input: { token: string }): Promise<TelegramBotIdentity> {
+    this.state.calls.push({ method: "getMe" });
+    this.maybeFail("getMe");
+    const bot = this.bots.get(input.token);
+    if (!bot) throw new TelegramProviderError("provider_rejected");
+    return bot;
+  }
+
+  async setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void> {
+    this.state.calls.push({ method: "setWebhook" });
+    this.maybeFail("setWebhook");
+    this.state.webhooks.push({ url: input.url, secretToken: input.secretToken });
+  }
+
+  async sendMessage(input: {
+    token: string;
+    chatId: string;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }> {
+    this.state.calls.push({ method: "sendMessage", chatId: input.chatId, text: input.text });
+    this.maybeFail("sendMessage");
+    const id = this.state.nextMessageId++;
+    this.state.messages.set(id, {
+      id,
+      chatId: input.chatId,
+      text: input.text,
+      photoUrl: null,
+      keyboard: input.keyboard,
+      deleted: false,
+    });
+    return { messageId: id };
+  }
+
+  async editMessageText(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void> {
+    this.state.calls.push({
+      method: "editMessageText",
+      chatId: input.chatId,
+      messageId: input.messageId,
+      text: input.text,
+    });
+    this.maybeFail("editMessageText");
+    const message = this.state.messages.get(input.messageId);
+    if (!message || message.deleted) throw new TelegramProviderError("message_not_found");
+    message.text = input.text;
+    message.keyboard = input.keyboard;
+  }
+
+  async sendPhoto(input: {
+    token: string;
+    chatId: string;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }> {
+    this.state.calls.push({
+      method: "sendPhoto",
+      chatId: input.chatId,
+      text: input.caption,
+    });
+    this.maybeFail("sendPhoto");
+    const id = this.state.nextMessageId++;
+    this.state.messages.set(id, {
+      id,
+      chatId: input.chatId,
+      text: input.caption,
+      photoUrl: input.photoUrl,
+      keyboard: input.keyboard,
+      deleted: false,
+    });
+    return { messageId: id };
+  }
+
+  async editMessageMedia(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void> {
+    this.state.calls.push({
+      method: "editMessageMedia",
+      chatId: input.chatId,
+      messageId: input.messageId,
+      text: input.caption,
+    });
+    this.maybeFail("editMessageMedia");
+    const message = this.state.messages.get(input.messageId);
+    if (!message || message.deleted) throw new TelegramProviderError("message_not_found");
+    message.photoUrl = input.photoUrl;
+    message.text = input.caption;
+    message.keyboard = input.keyboard;
+  }
+
+  async deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void> {
+    this.state.calls.push({
+      method: "deleteMessage",
+      chatId: input.chatId,
+      messageId: input.messageId,
+    });
+    this.maybeFail("deleteMessage");
+    const message = this.state.messages.get(input.messageId);
+    if (!message || message.deleted) throw new TelegramProviderError("message_not_found");
+    message.deleted = true;
+  }
+
+  async answerCallbackQuery(input: {
+    token: string;
+    callbackQueryId: string;
+    text?: string;
+  }): Promise<void> {
+    this.state.calls.push({ method: "answerCallbackQuery", text: input.text });
+    this.maybeFail("answerCallbackQuery");
+  }
+}
+
+function principalFor(user: { id: string; email: string; isPlatformAdmin: boolean }): Principal {
+  return {
+    userId: user.id,
+    email: user.email,
+    isPlatformAdmin: user.isPlatformAdmin,
+    sessionId: randomUUID(),
+    csrfTokenHash: "0".repeat(64),
+    sessionExpiresAt: new Date(Date.now() + 60_000),
+  };
+}
+
+async function adminPrincipal(): Promise<Principal> {
+  const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  return principalFor({ ...user, isPlatformAdmin: true });
+}
+
+async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {
+  const invitation = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role: "owner",
+    ttlHours: 72,
+    operationKey: randomUUID(),
+  });
+  if (!invitation.token) throw new Error("Expected a fresh invitation.");
+  const accepted = await acceptInvitation(db, { token: invitation.token, password: PASSWORD });
+  const principal = await authenticateSession(db, accepted.session.sessionToken);
+  if (!principal) throw new Error("Expected an authenticated merchant.");
+  return principal;
+}
+
+async function createTenant(admin: Principal, suffix: string) {
+  const store = await createDraftStore(db, admin, {
+    name: `Store ${suffix}`,
+    operationKey: randomUUID(),
+  });
+  const merchant = await merchantFor(admin, store.store.id, `merchant-${suffix}@example.com`);
+  await updateStoreSettings(db, merchant, {
+    storeId: store.store.id,
+    nameAr: `متجر ${suffix}`,
+    nameEn: `Store ${suffix}`,
+    greetingAr: `مرحبًا من ${suffix}`,
+    greetingEn: `Welcome from ${suffix}`,
+    supportPhone: "+201000000001",
+    defaultLocale: "en",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${store.store.id}`);
+  return { storeId: store.store.id, merchant };
+}
+
+async function addCategory(
+  merchant: Principal,
+  storeId: string,
+  slug: string,
+  nameAr: string,
+  nameEn: string,
+) {
+  return createCategory(db, merchant, {
+    storeId,
+    slug,
+    nameAr,
+    nameEn,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+}
+
+async function addProduct(
+  merchant: Principal,
+  storeId: string,
+  categoryId: string,
+  input: {
+    slug: string;
+    nameAr: string;
+    nameEn: string;
+    descriptionAr?: string;
+    descriptionEn?: string;
+    priceMinor?: number;
+    onHand?: number;
+    imageMediaId?: string | null;
+  },
+) {
+  const product = await createProduct(db, merchant, {
+    storeId,
+    categoryId,
+    slug: input.slug,
+    nameAr: input.nameAr,
+    nameEn: input.nameEn,
+    descriptionAr: input.descriptionAr ?? "وصف",
+    descriptionEn: input.descriptionEn ?? "Description",
+    priceMinor: input.priceMinor ?? 12_500,
+    onHand: input.onHand ?? 4,
+    imageMediaId: input.imageMediaId ?? null,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchant, {
+    storeId,
+    productId: product.id,
+    expectedRevision: product.revision,
+    operationKey: randomUUID(),
+  });
+  return product;
+}
+
+function nextUpdateId(): number {
+  updateSequence += 1;
+  return updateSequence;
+}
+
+function privateMessage(input: {
+  updateId: number;
+  from: string;
+  username?: string;
+  firstName?: string;
+  chatId?: string;
+  chatType?: "private" | "group";
+  text?: string;
+  media?: boolean;
+}): string {
+  return JSON.stringify({
+    update_id: input.updateId,
+    message: {
+      message_id: input.updateId,
+      date: 1_700_000_000,
+      chat: { id: Number(input.chatId ?? input.from), type: input.chatType ?? "private" },
+      from: {
+        id: Number(input.from),
+        is_bot: false,
+        username: input.username ?? "buyer_one",
+        first_name: input.firstName ?? "Buyer",
+      },
+      ...(input.text !== undefined ? { text: input.text } : {}),
+      ...(input.media ? { photo: [{ file_id: "fixture-photo" }] } : {}),
+    },
+  });
+}
+
+function callbackQuery(input: {
+  updateId: number;
+  from: string;
+  username?: string;
+  messageId: number;
+  data: string;
+  chatType?: "private" | "group";
+}): string {
+  return JSON.stringify({
+    update_id: input.updateId,
+    callback_query: {
+      id: `callback-${input.updateId}`,
+      from: {
+        id: Number(input.from),
+        is_bot: false,
+        username: input.username ?? "buyer_one",
+        first_name: "Buyer",
+      },
+      message: {
+        message_id: input.messageId,
+        date: 1_700_000_000,
+        chat: { id: Number(input.from), type: input.chatType ?? "private" },
+      },
+      data: input.data,
+    },
+  });
+}
+
+
+async function webhook(
+  connectionId: string,
+  secret: string,
+  rawBody: string,
+  provider: TelegramProvider,
+  now?: Date,
+) {
+  return handleTelegramWebhook(db, {
+    connectionId,
+    secretHeader: secret,
+    rawBody,
+    provider,
+    appOrigin: ORIGIN,
+    now,
+  });
+}
+
+async function startLink(
+  merchant: Principal,
+  storeId: string,
+  token: string,
+  provider: TelegramProvider,
+  now?: Date,
+) {
+  return startTelegramBotLink(db, merchant, {
+    storeId,
+    botToken: token,
+    operationKey: randomUUID(),
+    appOrigin: ORIGIN,
+    provider,
+    now,
+  });
+}
+
+async function activeTenant(
+  admin: Principal,
+  suffix: string,
+  token: string,
+  bot: TelegramBotIdentity,
+  provider: FixtureProvider,
+  sellerTelegramId = "700001",
+) {
+  const tenant = await createTenant(admin, suffix);
+  const started = await startLink(tenant.merchant, tenant.storeId, token, provider);
+  const connection = await loadConnection(db, started.connectionId);
+  if (!connection) throw new Error("Connection was not found.");
+  const secret = webhookSecretFor(connection);
+  const startToken = new URL(started.deepLink ?? "").searchParams.get("start");
+  if (!startToken) throw new Error("Expected a start token.");
+  const candidateUpdate = nextUpdateId();
+  const outcome = await webhook(
+    connection.id,
+    secret,
+    privateMessage({
+      updateId: candidateUpdate,
+      from: sellerTelegramId,
+      username: `seller_${suffix.toLowerCase()}`,
+      firstName: `Seller ${suffix}`,
+      text: `/start ${startToken}`,
+    }),
+    provider,
+  );
+  expect(outcome).toBe("processed");
+  const confirmed = await confirmTelegramBotLink(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    connectionId: connection.id,
+    attemptId: started.attemptId,
+    operationKey: randomUUID(),
+  });
+  expect(confirmed.status.connection?.status).toBe("active");
+  return { ...tenant, connectionId: connection.id, secret, started };
+}
+
+async function buyerSession(connectionId: string, providerUserId = "500001") {
+  const [buyer] = await db
+    .select()
+    .from(channelBuyers)
+    .where(
+      and(
+        eq(channelBuyers.connectionId, connectionId),
+        eq(channelBuyers.providerUserId, providerUserId),
+      ),
+    );
+  if (!buyer) throw new Error("Buyer was not found.");
+  const [session] = await db
+    .select()
+    .from(channelBuyerSessions)
+    .where(eq(channelBuyerSessions.buyerId, buyer.id));
+  if (!session) throw new Error("Session was not found.");
+  return { buyer, session };
+}
+
+function callbackButton(
+  provider: FixtureProvider,
+  messageId: number,
+  predicate: (text: string) => boolean,
+): string {
+  const message = provider.message(messageId);
+  if (!message?.keyboard) throw new Error("Expected a keyboard.");
+  const button = message.keyboard.flat().find((item) => predicate(item.text));
+  if (!button?.callbackData) throw new Error("Expected a callback button.");
+  return button.callbackData;
+}
+
+test("links exactly once after a verified Telegram start and merchant confirmation", async () => {
+  const admin = await adminPrincipal();
+  const tenant = await createTenant(admin, "A");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const started = await startLink(tenant.merchant, tenant.storeId, TOKEN_A, provider);
+  expect(started.deepLink).toContain(BOT_A.username);
+  expect(provider.calls("getMe")).toHaveLength(1);
+  expect(provider.calls("setWebhook")).toHaveLength(1);
+
+  const connection = await loadConnection(db, started.connectionId);
+  if (!connection) throw new Error("Expected connection.");
+  expect(connection.status).toBe("linking");
+  const secret = webhookSecretFor(connection);
+  const startToken = new URL(started.deepLink ?? "").searchParams.get("start");
+  if (!startToken) throw new Error("Expected a start token.");
+
+  const candidate = await webhook(
+    connection.id,
+    secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: "700001",
+      username: "seller_one",
+      text: `/start ${startToken}`,
+    }),
+    provider,
+  );
+  expect(candidate).toBe("processed");
+  const afterCandidate = await loadConnection(db, connection.id);
+  expect(afterCandidate?.status).toBe("linking");
+  const [attempt] = await db
+    .select()
+    .from(channelLinkAttempts)
+    .where(eq(channelLinkAttempts.id, started.attemptId));
+  expect(attempt.state).toBe("candidate_recorded");
+  expect(attempt.candidateTelegramUserId).toBe("700001");
+
+  const buyerBeforeConfirm = await webhook(
+    connection.id,
+    secret,
+    privateMessage({ updateId: nextUpdateId(), from: "500001", text: "/start" }),
+    provider,
+  );
+  expect(buyerBeforeConfirm).toBe("ignored");
+  expect(
+    await db.select().from(channelBuyers).where(eq(channelBuyers.connectionId, connection.id)),
+  ).toHaveLength(0);
+
+  const confirmed = await confirmTelegramBotLink(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    connectionId: connection.id,
+    attemptId: started.attemptId,
+    operationKey: randomUUID(),
+  });
+  expect(confirmed.status.connection?.status).toBe("active");
+  expect(confirmed.status.connection?.linkedTelegramUsername).toBe("seller_one");
+  const activatedAt = confirmed.status.connection?.activatedAt;
+
+  const replayed = await confirmTelegramBotLink(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    connectionId: connection.id,
+    attemptId: started.attemptId,
+    operationKey: randomUUID(),
+  });
+  expect(replayed.replayed).toBe(true);
+  expect(replayed.status.connection?.activatedAt?.getTime()).toBe(activatedAt?.getTime());
+
+  const status = await getTelegramChannelStatus(db, tenant.merchant, tenant.storeId);
+  expect(status.connection?.status).toBe("active");
+  expect(status.attempt?.state).toBe("confirmed");
+  expect(status.attempt?.deepLink).toBeNull();
+});
+
+test("recovers a provider success followed by a database failure on retry", async () => {
+  const admin = await adminPrincipal();
+  const tenant = await createTenant(admin, "A");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  await db.execute(sql`create table p03_fail_once (id int primary key, remaining int not null)`);
+  await db.execute(sql`insert into p03_fail_once values (1, 1)`);
+  await db.execute(sql`
+    create function p03_fail_connection_update() returns trigger language plpgsql as $$
+    begin
+      if new.provider_bot_id is not null and old.provider_bot_id is null then
+        if (select remaining from p03_fail_once where id = 1) > 0 then
+          update p03_fail_once set remaining = remaining - 1 where id = 1;
+          raise exception 'forced p03 database failure';
+        end if;
+      end if;
+      return new;
+    end $$;
+  `);
+  await db.execute(sql`
+    create trigger p03_fail_connection_update before update on channel_connections
+    for each row execute function p03_fail_connection_update();
+  `);
+  const operationKey = randomUUID();
+  try {
+    await expect(
+      startTelegramBotLink(db, tenant.merchant, {
+        storeId: tenant.storeId,
+        botToken: TOKEN_A,
+        operationKey,
+        appOrigin: ORIGIN,
+        provider,
+      }),
+    ).rejects.toBeTruthy();
+  } finally {
+    await db.execute(sql`drop trigger p03_fail_connection_update on channel_connections`);
+    await db.execute(sql`drop function p03_fail_connection_update()`);
+    await db.execute(sql`drop table p03_fail_once`);
+  }
+
+  const [afterFailure] = await db.select().from(channelLinkAttempts);
+  expect(afterFailure.state).toBe("awaiting_telegram");
+  const [connectionAfterFailure] = await db.select().from(channelLinkAttempts);
+  expect(connectionAfterFailure).toBeTruthy();
+  const failedConnection = await loadConnection(db, afterFailure.connectionId);
+  expect(failedConnection?.providerVerifiedAt).toBeNull();
+
+  const recovered = await startTelegramBotLink(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    botToken: TOKEN_A,
+    operationKey,
+    appOrigin: ORIGIN,
+    provider,
+  });
+  expect(recovered.replayed).toBe(true);
+  expect(provider.calls("getMe")).toHaveLength(2);
+  expect(provider.calls("setWebhook")).toHaveLength(2);
+  const recoveredConnection = await loadConnection(db, recovered.connectionId);
+  expect(recoveredConnection?.providerVerifiedAt).not.toBeNull();
+  const attempts = await db.select().from(channelLinkAttempts);
+  expect(attempts).toHaveLength(1);
+});
+
+test("rejects expired and ambiguous link attempts inside the write", async () => {
+  const admin = await adminPrincipal();
+  const tenant = await createTenant(admin, "A");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const startedAt = new Date("2026-11-29T10:00:00Z");
+  const started = await startLink(
+    tenant.merchant,
+    tenant.storeId,
+    TOKEN_A,
+    provider,
+    startedAt,
+  );
+  const connection = await loadConnection(db, started.connectionId);
+  if (!connection) throw new Error("Expected connection.");
+  const secret = webhookSecretFor(connection);
+  const startToken = new URL(started.deepLink ?? "").searchParams.get("start");
+  if (!startToken) throw new Error("Expected a start token.");
+
+  const expiredOutcome = await webhook(
+    connection.id,
+    secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: "700001",
+      text: `/start ${startToken}`,
+    }),
+    provider,
+    new Date(startedAt.getTime() + 11 * 60 * 1_000),
+  );
+  expect(expiredOutcome).toBe("processed");
+  const [expiredAttempt] = await db
+    .select()
+    .from(channelLinkAttempts)
+    .where(eq(channelLinkAttempts.id, started.attemptId));
+  expect(expiredAttempt.state).toBe("expired");
+  await expect(
+    confirmTelegramBotLink(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      connectionId: connection.id,
+      attemptId: started.attemptId,
+      operationKey: randomUUID(),
+      now: new Date(startedAt.getTime() + 11 * 60 * 1_000),
+    }),
+  ).rejects.toMatchObject({ code: "channel_link_expired" });
+
+  const second = await startLink(tenant.merchant, tenant.storeId, TOKEN_A, provider);
+  const secondConnection = await loadConnection(db, second.connectionId);
+  if (!secondConnection) throw new Error("Expected connection.");
+  const secondSecret = webhookSecretFor(secondConnection);
+  const secondToken = new URL(second.deepLink ?? "").searchParams.get("start");
+  if (!secondToken) throw new Error("Expected a start token.");
+  await webhook(
+    secondConnection.id,
+    secondSecret,
+    privateMessage({ updateId: nextUpdateId(), from: "700001", text: `/start ${secondToken}` }),
+    provider,
+  );
+  const ambiguousOutcome = await webhook(
+    secondConnection.id,
+    secondSecret,
+    privateMessage({ updateId: nextUpdateId(), from: "700002", text: `/start ${secondToken}` }),
+    provider,
+  );
+  expect(ambiguousOutcome).toBe("processed");
+  const [ambiguousAttempt] = await db
+    .select()
+    .from(channelLinkAttempts)
+    .where(eq(channelLinkAttempts.id, second.attemptId));
+  expect(ambiguousAttempt.state).toBe("ambiguous");
+  await expect(
+    confirmTelegramBotLink(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      connectionId: secondConnection.id,
+      attemptId: second.attemptId,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "channel_link_ambiguous" });
+  const finalConnection = await loadConnection(db, secondConnection.id);
+  expect(finalConnection?.status).toBe("linking");
+});
+
+test("isolates two merchants and rejects wrong secrets, bots and non-private chats", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(
+    new Map([
+      [TOKEN_A, BOT_A],
+      [TOKEN_B, BOT_B],
+    ]),
+  );
+  const tenantA = await createTenant(admin, "A");
+  const tenantB = await createTenant(admin, "B");
+  const startedA = await startLink(tenantA.merchant, tenantA.storeId, TOKEN_A, provider);
+  const connectionA = await loadConnection(db, startedA.connectionId);
+  if (!connectionA) throw new Error("Expected connection A.");
+  const secretA = webhookSecretFor(connectionA);
+  const tokenA = new URL(startedA.deepLink ?? "").searchParams.get("start");
+  if (!tokenA) throw new Error("Expected a start token.");
+
+  await expect(
+    webhook(
+      connectionA.id,
+      "wrong-secret",
+      "{not-json",
+      provider,
+    ),
+  ).rejects.toMatchObject({ code: "webhook_unauthorized" });
+  expect(provider.calls("sendMessage")).toHaveLength(0);
+
+  const groupOutcome = await webhook(
+    connectionA.id,
+    secretA,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: "700001",
+      chatType: "group",
+      text: `/start ${tokenA}`,
+    }),
+    provider,
+  );
+  expect(groupOutcome).toBe("ignored");
+  expect(await db.select().from(channelLinkAttempts)).toHaveLength(1);
+
+  const startedB = await startLink(tenantB.merchant, tenantB.storeId, TOKEN_B, provider);
+  const connectionB = await loadConnection(db, startedB.connectionId);
+  if (!connectionB) throw new Error("Expected connection B.");
+  const secretB = webhookSecretFor(connectionB);
+  const crossBotOutcome = await webhook(
+    connectionB.id,
+    secretB,
+    privateMessage({ updateId: nextUpdateId(), from: "700002", text: `/start ${tokenA}` }),
+    provider,
+  );
+  expect(crossBotOutcome).toBe("ignored");
+  const [attemptB] = await db
+    .select()
+    .from(channelLinkAttempts)
+    .where(eq(channelLinkAttempts.id, startedB.attemptId));
+  expect(attemptB.state).toBe("awaiting_telegram");
+
+  const webhooksBefore = provider.state.webhooks.length;
+  await expect(
+    startLink(tenantB.merchant, tenantB.storeId, TOKEN_A, provider),
+  ).rejects.toMatchObject({ code: "channel_bot_taken" });
+  expect(provider.state.webhooks).toHaveLength(webhooksBefore);
+
+  await expect(
+    confirmTelegramBotLink(db, tenantA.merchant, {
+      storeId: tenantB.storeId,
+      connectionId: connectionB.id,
+      attemptId: startedB.attemptId,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("browses categories, searches, paginates, switches locale and reconciles messages", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const tea = await addCategory(tenant.merchant, tenant.storeId, "tea", "شاي", "Tea");
+  const other = await addCategory(tenant.merchant, tenant.storeId, "other", "أخرى", "Other");
+  for (let index = 1; index <= 7; index += 1) {
+    await addProduct(tenant.merchant, tenant.storeId, tea.id, {
+      slug: `tea-${index}`,
+      nameAr: `شاي ${index}`,
+      nameEn: `Tea ${index}`,
+      descriptionEn: index === 1 ? "Alpha blend" : `Tea number ${index}`,
+    });
+  }
+  const media = await uploadMedia(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    kind: "product_image",
+    contentType: "image/png",
+    filename: "tea.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+  const imageProduct = await addProduct(tenant.merchant, tenant.storeId, tea.id, {
+    slug: "tea-photo",
+    nameAr: "شاي بصورة",
+    nameEn: "Photo tea",
+    imageMediaId: media.id,
+    priceMinor: 15_000,
+  });
+  await addProduct(tenant.merchant, tenant.storeId, other.id, {
+    slug: "other-one",
+    nameAr: "منتج آخر",
+    nameEn: "Other product",
+  });
+
+  const buyerId = "500001";
+  const home = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      username: "buyer_one",
+      text: "/start",
+    }),
+    provider,
+  );
+  expect(home).toBe("processed");
+  const { buyer, session: homeSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(buyer.username).toBe("buyer_one");
+  expect(homeSession.view).toBe("home");
+  const homeMessage = provider.message(homeSession.activeMessageId!);
+  expect(homeMessage?.text).toContain("Store A");
+  expect(homeMessage?.text).toContain("Tea");
+
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      username: "buyer_renamed",
+      text: "/browse",
+    }),
+    provider,
+  );
+  const buyerRows = await db
+    .select()
+    .from(channelBuyers)
+    .where(eq(channelBuyers.connectionId, tenant.connectionId));
+  expect(buyerRows).toHaveLength(1);
+  expect(buyerRows[0].username).toBe("buyer_renamed");
+
+  const { session: browseSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(browseSession.view).toBe("results");
+  const firstPage = provider.message(browseSession.activeMessageId!);
+  expect(firstPage?.text).toContain("Other product");
+  const nextData = callbackButton(provider, browseSession.activeMessageId!, (text) => text === "Next");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: browseSession.activeMessageId!,
+      data: nextData,
+    }),
+    provider,
+  );
+  const { session: secondPageSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(secondPageSession.cursorStack).toHaveLength(1);
+  expect(provider.message(secondPageSession.activeMessageId!)?.text).toContain("Tea 1");
+  const previousData = callbackButton(
+    provider,
+    secondPageSession.activeMessageId!,
+    (text) => text === "Previous",
+  );
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: secondPageSession.activeMessageId!,
+      data: previousData,
+    }),
+    provider,
+  );
+  const { session: firstPageAgain } = await buyerSession(tenant.connectionId, buyerId);
+  expect(firstPageAgain.cursorStack).toHaveLength(0);
+
+  const categoryData = callbackButton(
+    provider,
+    firstPageAgain.activeMessageId!,
+    (text) => text === "Home",
+  );
+  expect(categoryData).toContain("h:");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: firstPageAgain.activeMessageId!,
+      data: categoryData,
+    }),
+    provider,
+  );
+  const { session: afterHome } = await buyerSession(tenant.connectionId, buyerId);
+  expect(afterHome.view).toBe("home");
+  const teaData = callbackButton(provider, afterHome.activeMessageId!, (text) => text === "Tea");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: afterHome.activeMessageId!,
+      data: teaData,
+    }),
+    provider,
+  );
+  const { session: teaSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(teaSession.view).toBe("results");
+  expect(teaSession.categoryId).toBe(tea.id);
+  const teaMessage = provider.message(teaSession.activeMessageId!);
+  expect(teaMessage?.text).toContain("Tea");
+
+  const searchData = callbackButton(provider, teaSession.activeMessageId!, (text) => text === "Search");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: teaSession.activeMessageId!,
+      data: searchData,
+    }),
+    provider,
+  );
+  const { session: promptSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(promptSession.inputState).toBe("search");
+  const promptId = promptSession.promptMessageId;
+  expect(promptId).toBeTruthy();
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: nextUpdateId(), from: buyerId, text: "Alpha" }),
+    provider,
+  );
+  const { session: searchSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(searchSession.view).toBe("results");
+  expect(searchSession.searchQuery).toBe("Alpha");
+  expect(provider.message(promptId!)?.deleted).toBe(true);
+  const searchMessage = provider.message(searchSession.activeMessageId!);
+  expect(searchMessage?.text).toContain("Tea 1");
+  expect(searchMessage?.text).not.toContain("Other product");
+
+  const languageData = callbackButton(
+    provider,
+    searchSession.activeMessageId!,
+    (text) => text === "العربية",
+  );
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: searchSession.activeMessageId!,
+      data: languageData,
+    }),
+    provider,
+  );
+  const { session: arabicSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(arabicSession.locale).toBe("ar");
+  expect(provider.message(arabicSession.activeMessageId!)?.text).toContain("نتائج البحث");
+
+  const searchDataAr = callbackButton(
+    provider,
+    arabicSession.activeMessageId!,
+    (text) => text === "بحث",
+  );
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: arabicSession.activeMessageId!,
+      data: searchDataAr,
+    }),
+    provider,
+  );
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: nextUpdateId(), from: buyerId, text: "Photo" }),
+    provider,
+  );
+  const { session: photoSearch } = await buyerSession(tenant.connectionId, buyerId);
+  const imageData = callbackButton(
+    provider,
+    photoSearch.activeMessageId!,
+    (text) => text.includes("بصورة"),
+  );
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: photoSearch.activeMessageId!,
+      data: imageData,
+    }),
+    provider,
+  );
+  const { session: productSession } = await buyerSession(tenant.connectionId, buyerId);
+  const productMessage = provider.message(productSession.activeMessageId!);
+  if (!productMessage) throw new Error("Expected product message.");
+  expect(productSession.view).toBe("product");
+  expect(productMessage.photoUrl).toContain(`/api/media/${media.id}`);
+  expect(productMessage.text).toContain("شاي بصورة");
+  const askData = callbackButton(provider, productMessage.id, (text) => text === "اسأل البائع");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: productMessage.id,
+      data: askData,
+    }),
+    provider,
+  );
+  const { session: askSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(askSession.inputState).toBe("ask_seller");
+  const askPromptId = askSession.promptMessageId;
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: nextUpdateId(), from: buyerId, media: true }),
+    provider,
+  );
+  expect(await db.select().from(channelInquiries)).toHaveLength(0);
+  expect(provider.lastMessageFor(buyerId)?.text).toContain("أرسل سؤالك");
+
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      username: "buyer_renamed",
+      text: "Is this tea available today?",
+    }),
+    provider,
+  );
+  const [inquiry] = await db.select().from(channelInquiries);
+  expect(inquiry.status).toBe("sent");
+  expect(inquiry.question).toBe("Is this tea available today?");
+  expect(inquiry.buyerUsername).toBe("buyer_renamed");
+  const sellerMessage = provider.lastMessageFor("700001");
+  expect(sellerMessage?.text).toContain("سؤال جديد من عميل");
+  expect(sellerMessage?.text).toContain("شاي بصورة");
+  expect(sellerMessage?.text).toContain("@buyer_renamed");
+  expect(provider.lastMessageFor(buyerId)?.text).toContain("أرسلنا سؤالك");
+  expect(provider.message(askPromptId!)?.deleted).toBe(true);
+
+  const backData = callbackButton(provider, productMessage.id, (text) => text === "رجوع");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: productMessage.id,
+      data: backData,
+    }),
+    provider,
+  );
+  const { session: backSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(backSession.view).toBe("results");
+
+  const staleId = productMessage.id;
+  const beforeStale = await buyerSession(tenant.connectionId, buyerId);
+  const staleData = callbackButton(provider, staleId, (text) => text === "الرئيسية");
+  const staleOutcome = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: staleId,
+      data: staleData,
+    }),
+    provider,
+  );
+  expect(staleOutcome).toBe("processed");
+  const { session: afterStale } = await buyerSession(tenant.connectionId, buyerId);
+  expect(afterStale.navigationRevision).toBe(beforeStale.session.navigationRevision);
+  expect(provider.calls("answerCallbackQuery").at(-1)?.text).toContain("تم تحديث");
+
+  const activeBeforeDelete = afterStale.activeMessageId!;
+  const deletedMessage = provider.message(activeBeforeDelete);
+  if (!deletedMessage) throw new Error("Expected active message.");
+  deletedMessage.deleted = true;
+  const deleteTestData = callbackButton(provider, activeBeforeDelete, (text) => text === "الرئيسية");
+  await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    callbackQuery({
+      updateId: nextUpdateId(),
+      from: buyerId,
+      messageId: activeBeforeDelete,
+      data: deleteTestData,
+    }),
+    provider,
+  );
+  const { session: afterDelete } = await buyerSession(tenant.connectionId, buyerId);
+  expect(afterDelete.activeMessageId).not.toBe(activeBeforeDelete);
+
+  provider.queueFailure("editMessageText", "ambiguous");
+  const retryUpdate = nextUpdateId();
+  const ambiguous = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: retryUpdate, from: buyerId, text: "/browse" }),
+    provider,
+  );
+  expect(ambiguous).toBe("retry");
+  const [failedUpdate] = await db
+    .select()
+    .from(channelUpdates)
+    .where(
+      and(
+        eq(channelUpdates.connectionId, tenant.connectionId),
+        eq(channelUpdates.updateId, retryUpdate),
+      ),
+    );
+  expect(failedUpdate.status).toBe("failed");
+  const restarted = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]), provider.state);
+  const retried = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: retryUpdate, from: buyerId, text: "/browse" }),
+    restarted,
+  );
+  expect(retried).toBe("processed");
+  const [processedUpdate] = await db
+    .select()
+    .from(channelUpdates)
+    .where(
+      and(
+        eq(channelUpdates.connectionId, tenant.connectionId),
+        eq(channelUpdates.updateId, retryUpdate),
+      ),
+    );
+  expect(processedUpdate.status).toBe("processed");
+  expect(processedUpdate.attempts).toBe(2);
+
+  const common = await getBuyerCatalog(db, tenant.storeId, { locale: "en", limit: 50 });
+  expect(common.items.map((item) => item.id)).toContain(imageProduct.id);
+});
+
+test("persists dedupe and private-chat filtering across handler restarts", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const updateId = nextUpdateId();
+  const raw = privateMessage({
+    updateId,
+    from: "500001",
+    username: "buyer_one",
+    text: "/start",
+  });
+  expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("processed");
+  const sentBeforeDuplicate = provider.calls("sendMessage").length;
+  const restart = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]), provider.state);
+  expect(await webhook(tenant.connectionId, tenant.secret, raw, restart)).toBe("duplicate");
+  expect(provider.calls("sendMessage")).toHaveLength(sentBeforeDuplicate);
+
+  const group = await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({
+      updateId: nextUpdateId(),
+      from: "500001",
+      chatType: "group",
+      text: "/browse",
+    }),
+    restart,
+  );
+  expect(group).toBe("ignored");
+  expect(provider.calls("sendMessage")).toHaveLength(sentBeforeDuplicate);
+});
+
+
+test("webhook and link routes enforce the secret, body bound and approval gate", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const url = `http://localhost/api/channels/telegram/${tenant.connectionId}/webhook`;
+  const wrongSecret = await webhookRoute(
+    new NextRequest(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": "wrong-secret",
+      },
+      body: "{not-json",
+    }),
+    { params: Promise.resolve({ connectionId: tenant.connectionId }) },
+  );
+  expect(wrongSecret.status).toBe(401);
+  expect(await wrongSecret.json()).toEqual({ error: { code: "webhook_unauthorized" } });
+
+  const malformed = await webhookRoute(
+    new NextRequest(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": tenant.secret,
+      },
+      body: "{not-json",
+    }),
+    { params: Promise.resolve({ connectionId: tenant.connectionId }) },
+  );
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toEqual({ error: { code: "webhook_invalid" } });
+
+  const oversized = await webhookRoute(
+    new NextRequest(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": tenant.secret,
+      },
+      body: "x".repeat(64 * 1_024 + 10),
+    }),
+    { params: Promise.resolve({ connectionId: tenant.connectionId }) },
+  );
+  expect(oversized.status).toBe(400);
+
+  const previous = process.env.TELEGRAM_LINKING_APPROVED;
+  delete process.env.TELEGRAM_LINKING_APPROVED;
+  try {
+    const disabled = await startRoute(
+      new NextRequest(`http://localhost/api/stores/${tenant.storeId}/channel/telegram/link`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({ botToken: TOKEN_A, operationKey: randomUUID() }),
+      }),
+      { params: Promise.resolve({ storeId: tenant.storeId }) },
+    );
+    expect(disabled.status).toBe(503);
+    expect(await disabled.json()).toEqual({ error: { code: "linking_disabled" } });
+  } finally {
+    if (previous === undefined) delete process.env.TELEGRAM_LINKING_APPROVED;
+    else process.env.TELEGRAM_LINKING_APPROVED = previous;
+  }
+});

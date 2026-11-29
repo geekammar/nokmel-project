@@ -45,6 +45,31 @@ export function clientIpHash(request: NextRequest): string {
   return hashToken(`client-ip\u0000${address}`);
 }
 
+export async function readBoundedBody(
+  request: NextRequest,
+  maxBytes: number,
+): Promise<Buffer> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new AppError("invalid_input", 400);
+  }
+  const reader = request.body?.getReader();
+  if (!reader) throw new AppError("invalid_input", 400);
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      throw new AppError("invalid_input", 400);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+}
+
 export async function readJsonObject(
   request: NextRequest,
   maxBytes = 16_384,

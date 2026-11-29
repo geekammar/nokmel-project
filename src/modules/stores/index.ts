@@ -31,6 +31,7 @@ export {
 } from "./list-stores";
 export { getStoreForAdmin, type AdminStoreDetail } from "./get-store";
 export { getStoreSettings, type StoreSettings } from "./get-store-settings";
+export { getPublicStorefront, type PublicStorefront } from "./get-public-storefront";
 export { updateStoreSettings, type UpdatedStoreSettings } from "./update-store-settings";
 export { listStoreMemberships, type StoreMember } from "./list-memberships";
 export { issueInvitation, type IssuedInvitation, type InvitationStatus } from "./issue-invitation";

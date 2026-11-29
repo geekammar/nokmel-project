@@ -12,6 +12,8 @@ import {
   type ShippingZone,
   type StoreSettings,
 } from "@/modules/stores";
+import { channelCopy } from "@/i18n/channel";
+import { getTelegramChannelStatus } from "@/modules/channels";
 import { CategoryManager } from "@/ui/category-manager";
 import { formatMoneyMinor } from "@/ui/money";
 import { PageHeader } from "@/ui/page-header";
@@ -19,6 +21,7 @@ import { ProductCreateForm } from "@/ui/product-create-form";
 import { ProductList } from "@/ui/product-list";
 import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
+import { TelegramChannelPanel } from "@/ui/telegram-channel-panel";
 import { pageCsrfToken, requireUserPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -39,14 +42,16 @@ export default async function StoreWorkspacePage({
   let zones: ShippingZone[];
   let categories;
   let products;
+  let channelStatus;
   try {
     const result = await getStoreSettings(db, principal, storeId);
     settings = result.settings;
     storeStatus = result.access.storeStatus;
-    [zones, categories, products] = await Promise.all([
+    [zones, categories, products, channelStatus] = await Promise.all([
       listShippingZones(db, principal, storeId),
       listCategories(db, principal, storeId),
       listMerchantProducts(db, principal, storeId, { limit: 20, cursor: productCursor }),
+      getTelegramChannelStatus(db, principal, storeId),
     ]);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -58,6 +63,7 @@ export default async function StoreWorkspacePage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const readOnly = storeStatus === "suspended";
+  const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
 
   return (
     <div className="shell auth-shell">
@@ -84,6 +90,17 @@ export default async function StoreWorkspacePage({
             </Link>
           </div>
         </div>
+
+        <TelegramChannelPanel
+          storeId={storeId}
+          locale={locale}
+          status={channelStatus}
+          csrf={csrf}
+          copy={channelCopy[locale]}
+          errors={identity.errors}
+          approved={telegramApproved}
+          disabled={readOnly}
+        />
 
         {readOnly ? (
           <SuspendedSummary
