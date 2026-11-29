@@ -252,6 +252,10 @@ export async function startTelegramBotLink(
         )
         .limit(1);
       if (other) throw new AppError("channel_bot_taken", 409);
+      const previousUrl = await input.provider.getWebhookUrl({ token });
+      if (previousUrl && previousUrl !== currentConnection.webhookUrl) {
+        throw new AppError("channel_webhook_conflict", 409);
+      }
       await input.provider.setWebhook({
         token,
         url: currentConnection.webhookUrl,

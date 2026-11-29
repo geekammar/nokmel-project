@@ -31,6 +31,7 @@ export const errorCodes = [
   "channel_link_pending",
   "channel_link_ambiguous",
   "channel_bot_taken",
+  "channel_webhook_conflict",
   "channel_provider_error",
   "channel_provider_config",
   "linking_disabled",

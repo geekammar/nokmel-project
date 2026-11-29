@@ -130,6 +130,13 @@ export function createTelegramProvider(): TelegramProvider {
         throw new TelegramProviderError("provider_rejected");
       }
     },
+    async getWebhookUrl(input) {
+      const result = await call(input.token, "getWebhookInfo", {});
+      if (!result || typeof result !== "object" || !("url" in result) || typeof result.url !== "string") {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      return result.url;
+    },
     async setWebhook(input) {
       const result = await call(input.token, "setWebhook", {
         url: input.url,

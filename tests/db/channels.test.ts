@@ -121,7 +121,7 @@ type FixtureCall = {
 type FixtureState = {
   messages: Map<number, FixtureMessage>;
   calls: FixtureCall[];
-  webhooks: { url: string; secretToken: string }[];
+  webhooks: { token: string; url: string; secretToken: string }[];
   nextMessageId: number;
   failures: { method: string; code: ConstructorParameters<typeof TelegramProviderError>[0] }[];
 };
@@ -177,10 +177,14 @@ class FixtureProvider implements TelegramProvider {
     return bot;
   }
 
+  async getWebhookUrl(input: { token: string }): Promise<string> {
+    return this.state.webhooks.findLast((hook) => hook.token === input.token)?.url ?? "";
+  }
+
   async setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void> {
     this.state.calls.push({ method: "setWebhook" });
     this.maybeFail("setWebhook");
-    this.state.webhooks.push({ url: input.url, secretToken: input.secretToken });
+    this.state.webhooks.push(input);
   }
 
   async sendMessage(input: {
@@ -1336,4 +1340,19 @@ test("webhook and link routes enforce the secret, body bound and approval gate",
     if (previous === undefined) delete process.env.TELEGRAM_LINKING_APPROVED;
     else process.env.TELEGRAM_LINKING_APPROVED = previous;
   }
+});
+
+test("does not replace an existing external bot webhook", async () => {
+  const admin = await adminPrincipal();
+  const tenant = await createTenant(admin, "external");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  provider.state.webhooks.push({
+    token: TOKEN_A,
+    url: "https://external.example/webhook",
+    secretToken: "fixture",
+  });
+
+  await expect(startLink(tenant.merchant, tenant.storeId, TOKEN_A, provider))
+    .rejects.toMatchObject({ code: "channel_webhook_conflict" });
+  expect(provider.calls("setWebhook")).toHaveLength(0);
 });

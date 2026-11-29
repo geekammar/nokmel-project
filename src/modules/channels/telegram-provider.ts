@@ -30,6 +30,7 @@ export class TelegramProviderError extends Error {
 
 export type TelegramProvider = {
   getMe(input: { token: string }): Promise<TelegramBotIdentity>;
+  getWebhookUrl(input: { token: string }): Promise<string>;
   setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void>;
   sendMessage(input: {
     token: string;
