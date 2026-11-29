@@ -1,0 +1,28 @@
+export { AppError, errorCodes, type ErrorCode } from "./errors";
+export { normalizeEmail, assertPassword, assertBoundedText, assertUuid } from "./validation";
+export { hashPassword, verifyPassword } from "./password";
+export {
+  generateOpaqueToken,
+  hashToken,
+  assertOpaqueToken,
+  equalToken,
+} from "./tokens";
+export {
+  issueSession,
+  authenticateSession,
+  revokeSession,
+  sessionTtlSeconds,
+  type IssuedSession,
+  type Principal,
+} from "./sessions";
+export { requirePlatformAdmin, requireMerchantAccess, type MerchantAccess } from "./authorization";
+export {
+  takeThrottleSlot,
+  resetThrottle,
+  throttleKey,
+  LOGIN_THROTTLE,
+  INVITATION_THROTTLE,
+} from "./throttle";
+export { signIn, type SignInResult } from "./sign-in";
+export { bootstrapFirstAdmin } from "./bootstrap-admin";
+export { disableUserAccount } from "./disable-user";

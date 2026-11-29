@@ -1,0 +1,33 @@
+import "server-only";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { database } from "@/db/client";
+import { authenticateSession, type Principal } from "@/modules/identity";
+import { CSRF_COOKIE, SESSION_COOKIE } from "@/shared/cookies";
+
+export async function optionalPageSession(): Promise<Principal | null> {
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  return authenticateSession(database(), token);
+}
+
+export async function requireUserPage(locale: string): Promise<Principal> {
+  const principal = await optionalPageSession();
+  if (!principal) redirect(`/${locale}/login`);
+  return principal;
+}
+
+export async function requireAdminPage(locale: string): Promise<Principal> {
+  const principal = await optionalPageSession();
+  if (!principal) redirect(`/${locale}/login`);
+  if (!principal.isPlatformAdmin) redirect(`/${locale}/app`);
+  return principal;
+}
+
+export async function pageCsrfToken(locale: string): Promise<string> {
+  const jar = await cookies();
+  const token = jar.get(CSRF_COOKIE)?.value;
+  if (!token) redirect(`/${locale}/login`);
+  return token;
+}

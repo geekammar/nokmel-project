@@ -1,0 +1,26 @@
+export const errorCodes = [
+  "invalid_input",
+  "invalid_credentials",
+  "account_disabled",
+  "forbidden",
+  "csrf_rejected",
+  "origin_rejected",
+  "rate_limited",
+  "invitation_invalid",
+  "invitation_expired",
+  "invitation_revoked",
+  "invitation_used",
+  "membership_exists",
+  "store_inactive",
+  "store_suspended",
+  "membership_revoked",
+  "not_found",
+  "admin_exists",
+  "email_taken",
+  "last_admin",
+  "cannot_disable_self",
+  "conflict",
+  "internal",
+] as const;
+
+export type ErrorCode = (typeof errorCodes)[number];

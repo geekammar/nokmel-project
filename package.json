@@ -15,11 +15,15 @@
     "test": "vitest run tests/unit",
     "test:db": "vitest run tests/db",
     "test:browser": "playwright test",
-    "audit": "pnpm audit"
+    "audit": "pnpm audit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "admin:bootstrap": "tsx scripts/bootstrap-admin.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource/ibm-plex-sans-arabic": "5.3.0",
+    "@node-rs/argon2": "2.2.2",
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",
     "postgres": "4.1.1",
@@ -32,8 +36,10 @@
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "0.31.11",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.4.6",
+    "tsx": "4.23.15",
     "typescript": "^5.9.3",
     "vitest": "5.1.2"
   }

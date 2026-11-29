@@ -1,0 +1,171 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { postJson, readCookie } from "./api";
+import { errorMessage } from "./error-message";
+import { PREAUTH_COOKIE } from "@/shared/cookies";
+import type { IdentityCopy } from "@/i18n/identity";
+
+type Inspection = {
+  storeName: string;
+  email: string;
+  expiresAt: string;
+  accountExists: boolean;
+};
+
+export function AcceptInviteForm({
+  locale,
+  copy,
+  errors,
+}: {
+  locale: "ar" | "en";
+  copy: IdentityCopy["invite"];
+  errors: IdentityCopy["errors"];
+}) {
+  const tokenRef = useRef<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [state, setState] = useState<"checking" | "ready" | "error">("checking");
+  const [error, setError] = useState<string>(copy.missingToken);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pending, setPending] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (tokenRef.current === null) {
+      const fragment = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : "";
+      tokenRef.current = /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : "";
+    }
+    const fragment = tokenRef.current;
+
+    async function lookup() {
+      await Promise.resolve();
+      if (cancelled) return;
+      if (!fragment) {
+        setState("error");
+        setError(copy.missingToken);
+        return;
+      }
+      setToken(fragment);
+      const csrf = readCookie(PREAUTH_COOKIE) ?? "";
+      try {
+        const result = await postJson<Inspection>("/api/invitations/lookup", { token: fragment }, { csrf });
+        if (cancelled) return;
+        setInspection(result);
+        setState("ready");
+      } catch (caught) {
+        if (cancelled) return;
+        setState("error");
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
+    }
+
+    void lookup();
+    return () => {
+      cancelled = true;
+    };
+  }, [copy.missingToken, errors]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !inspection) return;
+    if (!inspection.accountExists && password !== confirmPassword) {
+      setSubmitError(copy.passwordMismatch);
+      return;
+    }
+    setPending(true);
+    setSubmitError(null);
+    try {
+      const csrf = readCookie(PREAUTH_COOKIE) ?? "";
+      const result = await postJson<{ redirectTo: string }>(
+        "/api/invitations/accept",
+        { token, password, locale },
+        { csrf },
+      );
+      window.location.replace(result.redirectTo);
+    } catch (caught) {
+      setSubmitError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      setPending(false);
+    }
+  }
+
+  if (state === "checking") {
+    return <p className="status-panel">{copy.checking}</p>;
+  }
+  if (state === "error") {
+    return (
+      <div className="status-panel">
+        <p className="form-error" role="alert">{error}</p>
+      </div>
+    );
+  }
+
+  const formattedExpiry = inspection
+    ? new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(inspection.expiresAt))
+    : "";
+
+  return (
+    <form className="form-card" onSubmit={submit} noValidate>
+      {inspection ? (
+        <dl className="detail-list">
+          <div>
+            <dt>{copy.store}</dt>
+            <dd>{inspection.storeName}</dd>
+          </div>
+          <div>
+            <dt>{copy.email}</dt>
+            <dd dir="ltr">{inspection.email}</dd>
+          </div>
+          <div>
+            <dt>{copy.expires}</dt>
+            <dd>{formattedExpiry}</dd>
+          </div>
+        </dl>
+      ) : null}
+      <div className="field">
+        <label htmlFor="invite-password">
+          {inspection?.accountExists ? copy.existingPassword : copy.newPassword}
+        </label>
+        <input
+          id="invite-password"
+          name="password"
+          type="password"
+          autoComplete={inspection?.accountExists ? "current-password" : "new-password"}
+          minLength={12}
+          maxLength={256}
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </div>
+      {inspection?.accountExists ? null : (
+        <div className="field">
+          <label htmlFor="invite-confirm">{copy.confirmPassword}</label>
+          <input
+            id="invite-confirm"
+            name="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            minLength={12}
+            maxLength={256}
+            required
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+          />
+        </div>
+      )}
+      {submitError ? <p className="form-error" role="alert">{submitError}</p> : null}
+      <button className="button" type="submit" disabled={pending}>
+        {pending ? copy.accepting : copy.accept}
+      </button>
+    </form>
+  );
+}

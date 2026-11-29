@@ -1,0 +1,435 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { invitations, memberships, sessions, stores, users } from "../../src/db/schema";
+import type { Database } from "../../src/db/types";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  disableUserAccount,
+  hashToken,
+  requireMerchantAccess,
+  requirePlatformAdmin,
+  revokeSession,
+  signIn,
+  type Principal,
+} from "../../src/modules/identity";
+import {
+  acceptInvitation,
+  createDraftStore,
+  inspectInvitation,
+  issueInvitation,
+  listStoresForAdmin,
+  listStoresForMerchant,
+  revokeInvitation,
+} from "../../src/modules/stores";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+
+const PASSWORD = "correct horse battery staple";
+const WRONG_PASSWORD = "wrong horse battery staple";
+
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("identity");
+  const connection = openDatabase(disposable.url);
+  db = connection.db;
+  close = connection.close;
+});
+
+afterAll(async () => {
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+});
+
+function principalFor(user: {
+  id: string;
+  email: string;
+  isPlatformAdmin: boolean;
+}): Principal {
+  return {
+    userId: user.id,
+    email: user.email,
+    isPlatformAdmin: user.isPlatformAdmin,
+    sessionId: randomUUID(),
+    csrfTokenHash: "0".repeat(64),
+    sessionExpiresAt: new Date(Date.now() + 60_000),
+  };
+}
+
+async function bootstrapAdmin(email = "admin@example.com") {
+  const user = await bootstrapFirstAdmin(db, { email, password: PASSWORD });
+  return principalFor({ ...user, isPlatformAdmin: true });
+}
+
+async function createStore(admin: Principal, name = "Demo Store") {
+  return createDraftStore(db, admin, { name, operationKey: randomUUID() });
+}
+
+async function invite(
+  admin: Principal,
+  storeId: string,
+  email: string,
+  role: "owner" | "member" = "owner",
+  now?: Date,
+) {
+  const result = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role,
+    ttlHours: 72,
+    operationKey: randomUUID(),
+    now,
+  });
+  if (!result.token) throw new Error("Expected a fresh invitation token.");
+  return { ...result, token: result.token };
+}
+
+test("bootstrap creates exactly one platform admin with Argon2id credentials", async () => {
+  const admin = await bootstrapFirstAdmin(db, { email: "  Admin@Example.COM ", password: PASSWORD });
+  expect(admin.email).toBe("admin@example.com");
+
+  const [row] = await db.select().from(users).where(eq(users.id, admin.id));
+  expect(row.isPlatformAdmin).toBe(true);
+  expect(row.passwordHash.startsWith("$argon2id$")).toBe(true);
+  expect(row.passwordHash).not.toContain(PASSWORD);
+
+  await expect(
+    bootstrapFirstAdmin(db, { email: "second@example.com", password: PASSWORD }),
+  ).rejects.toMatchObject({ code: "admin_exists" });
+});
+
+test("sessions are opaque, hashed at rest, revocable and expire", async () => {
+  const admin = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  await expect(
+    signIn(db, { email: admin.email, password: WRONG_PASSWORD, ipHash: "ip-a" }),
+  ).rejects.toMatchObject({ code: "invalid_credentials" });
+
+  const signed = await signIn(db, { email: admin.email, password: PASSWORD, ipHash: "ip-b" });
+  const [row] = await db.select().from(sessions).where(eq(sessions.id, signed.session.sessionId));
+  expect(row.tokenHash).toBe(hashToken(signed.session.sessionToken));
+  expect(row.tokenHash).not.toBe(signed.session.sessionToken);
+  expect(row.csrfTokenHash).not.toBe(signed.session.csrfToken);
+
+  const principal = await authenticateSession(db, signed.session.sessionToken);
+  expect(principal?.userId).toBe(admin.id);
+  expect(principal?.isPlatformAdmin).toBe(true);
+
+  const future = new Date(Date.now() + 1000 * 60 * 60 * 24 * 365);
+  expect(await authenticateSession(db, signed.session.sessionToken, future)).toBeNull();
+
+  await revokeSession(db, principal!.sessionId);
+  expect(await authenticateSession(db, signed.session.sessionToken)).toBeNull();
+});
+
+test("invitations are bounded, single use and hashed at rest", async () => {
+  const admin = await bootstrapAdmin();
+  const store = await createStore(admin);
+  const issued = await invite(admin, store.store.id, "merchant@example.com");
+
+  expect(issued.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const [row] = await db.select().from(invitations).where(eq(invitations.id, issued.invitation.id));
+  expect(row.tokenHash).toBe(hashToken(issued.token));
+  expect(row.tokenHash).not.toBe(issued.token);
+  expect(row.email).toBe("merchant@example.com");
+
+  await expect(
+    issueInvitation(db, admin, {
+      storeId: store.store.id,
+      email: "merchant@example.com",
+      role: "owner",
+      ttlHours: 999,
+      operationKey: randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input" });
+
+  const inspection = await inspectInvitation(db, issued.token);
+  expect(inspection.storeName).toBe("Demo Store");
+  expect(inspection.accountExists).toBe(false);
+
+  const accepted = await acceptInvitation(db, { token: issued.token, password: PASSWORD });
+  expect(accepted.newAccount).toBe(true);
+  expect(accepted.role).toBe("owner");
+  expect(accepted.user.email).toBe("merchant@example.com");
+  const [userRow] = await db.select().from(users).where(eq(users.id, accepted.user.id));
+  expect(userRow.passwordHash.startsWith("$argon2id$")).toBe(true);
+
+  const [membership] = await db
+    .select()
+    .from(memberships)
+    .where(eq(memberships.userId, accepted.user.id));
+  expect(membership.status).toBe("active");
+  expect(membership.role).toBe("owner");
+
+  await expect(
+    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
+  ).rejects.toMatchObject({ code: "invitation_used" });
+  await expect(inspectInvitation(db, issued.token)).rejects.toMatchObject({
+    code: "invitation_used",
+  });
+});
+
+test("expired and revoked invitations cannot be consumed", async () => {
+  const admin = await bootstrapAdmin();
+  const store = await createStore(admin);
+  const start = new Date("2026-11-01T10:00:00Z");
+  const expired = await invite(admin, store.store.id, "late@example.com", "owner", start);
+  const afterExpiry = new Date(start.getTime() + 73 * 60 * 60 * 1000);
+
+  await expect(
+    acceptInvitation(db, { token: expired.token, password: PASSWORD, now: afterExpiry }),
+  ).rejects.toMatchObject({ code: "invitation_expired" });
+  await expect(inspectInvitation(db, expired.token, afterExpiry)).rejects.toMatchObject({
+    code: "invitation_expired",
+  });
+
+  const revoked = await invite(admin, store.store.id, "revoked@example.com");
+  await revokeInvitation(db, admin, revoked.invitation.id);
+  await expect(
+    acceptInvitation(db, { token: revoked.token, password: PASSWORD }),
+  ).rejects.toMatchObject({ code: "invitation_revoked" });
+});
+
+test("two concurrent accepts produce exactly one account and membership", async () => {
+  const admin = await bootstrapAdmin();
+  const store = await createStore(admin);
+  const issued = await invite(admin, store.store.id, "race@example.com");
+
+  const results = await Promise.allSettled([
+    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
+    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
+  ]);
+  const fulfilled = results.filter((result) => result.status === "fulfilled");
+  const rejected = results.filter((result) => result.status === "rejected");
+  expect(fulfilled).toHaveLength(1);
+  expect(rejected).toHaveLength(1);
+  expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: "invitation_used" });
+
+  const userRows = await db.select().from(users).where(eq(users.email, "race@example.com"));
+  const membershipRows = await db
+    .select()
+    .from(memberships)
+    .where(eq(memberships.storeId, store.store.id));
+  expect(userRows).toHaveLength(1);
+  expect(membershipRows).toHaveLength(1);
+});
+
+test("merchant authorization enforces role, membership, store state and tenant scope", async () => {
+  const admin = await bootstrapAdmin();
+  const storeA = await createStore(admin, "Store A");
+  const storeB = await createStore(admin, "Store B");
+  const inviteA = await invite(admin, storeA.store.id, "owner-a@example.com");
+  const inviteB = await invite(admin, storeB.store.id, "owner-b@example.com", "member");
+  const acceptedA = await acceptInvitation(db, { token: inviteA.token, password: PASSWORD });
+  const acceptedB = await acceptInvitation(db, { token: inviteB.token, password: PASSWORD });
+  const principalA = await authenticateSession(db, acceptedA.session.sessionToken);
+  const principalB = await authenticateSession(db, acceptedB.session.sessionToken);
+
+  await expect(requireMerchantAccess(db, principalA, storeA.store.id, "write")).rejects.toMatchObject({
+    code: "store_inactive",
+  });
+  await expect(requireMerchantAccess(db, principalA, storeB.store.id, "read")).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  await expect(requireMerchantAccess(db, principalB, storeB.store.id, "write")).rejects.toMatchObject({
+    code: "store_inactive",
+  });
+  await expect(
+    Promise.resolve().then(() => requirePlatformAdmin(principalB)),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  await expect(
+    createDraftStore(db, principalB, { name: "Nope", operationKey: randomUUID() }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA.store.id));
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeB.store.id));
+  expect((await requireMerchantAccess(db, principalA, storeA.store.id, "write")).role).toBe("owner");
+  expect((await requireMerchantAccess(db, principalB, storeB.store.id, "read")).storeStatus).toBe(
+    "suspended",
+  );
+  await expect(requireMerchantAccess(db, principalB, storeB.store.id, "write")).rejects.toMatchObject({
+    code: "store_suspended",
+  });
+
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeA.store.id));
+  await expect(requireMerchantAccess(db, principalA, storeA.store.id, "read")).resolves.toMatchObject({
+    storeStatus: "suspended",
+  });
+  await expect(requireMerchantAccess(db, principalA, storeA.store.id, "write")).rejects.toMatchObject({
+    code: "store_suspended",
+  });
+
+  await db
+    .update(memberships)
+    .set({ status: "revoked", revokedAt: new Date() })
+    .where(eq(memberships.userId, acceptedA.user.id));
+  await expect(requireMerchantAccess(db, principalA, storeA.store.id, "read")).rejects.toMatchObject({
+    code: "membership_revoked",
+  });
+
+  const merchantStores = await listStoresForMerchant(db, principalB);
+  expect(merchantStores.map((store) => store.id)).toEqual([storeB.store.id]);
+});
+
+test("disabling an account revokes its sessions before the next request", async () => {
+  const admin = await bootstrapAdmin();
+  const store = await createStore(admin);
+  const issued = await invite(admin, store.store.id, "disable@example.com");
+  const accepted = await acceptInvitation(db, { token: issued.token, password: PASSWORD });
+  expect(await authenticateSession(db, accepted.session.sessionToken)).not.toBeNull();
+
+  await disableUserAccount(db, admin, accepted.user.id);
+
+  expect(await authenticateSession(db, accepted.session.sessionToken)).toBeNull();
+  await expect(
+    signIn(db, { email: "disable@example.com", password: PASSWORD, ipHash: "disable-ip" }),
+  ).rejects.toMatchObject({ code: "account_disabled" });
+  await expect(disableUserAccount(db, admin, admin.userId)).rejects.toMatchObject({
+    code: "cannot_disable_self",
+  });
+});
+
+test("write operations replay safely with an operation key", async () => {
+  const admin = await bootstrapAdmin();
+  const operationKey = randomUUID();
+  const first = await createDraftStore(db, admin, { name: "Replay Store", operationKey });
+  const second = await createDraftStore(db, admin, { name: "Replay Store", operationKey });
+  expect(second.replayed).toBe(true);
+  expect(second.store.id).toBe(first.store.id);
+  const storeCount = await db.select({ count: sql<number>`count(*)::int` }).from(stores);
+  expect(storeCount[0].count).toBe(1);
+
+  const inviteKey = randomUUID();
+  const firstInvite = await issueInvitation(db, admin, {
+    storeId: first.store.id,
+    email: "replay@example.com",
+    role: "owner",
+    operationKey: inviteKey,
+  });
+  const secondInvite = await issueInvitation(db, admin, {
+    storeId: first.store.id,
+    email: "replay@example.com",
+    role: "owner",
+    operationKey: inviteKey,
+  });
+  expect(firstInvite.token).not.toBeNull();
+  expect(secondInvite.token).toBeNull();
+  expect(secondInvite.replayed).toBe(true);
+  expect(secondInvite.invitation.id).toBe(firstInvite.invitation.id);
+  const inviteCount = await db.select({ count: sql<number>`count(*)::int` }).from(invitations);
+  expect(inviteCount[0].count).toBe(1);
+});
+
+test("admin store listing is paginated and clamped", async () => {
+  const admin = await bootstrapAdmin();
+  for (let index = 0; index < 55; index += 1) {
+    await createDraftStore(db, admin, {
+      name: `Store ${index.toString().padStart(2, "0")}`,
+      operationKey: randomUUID(),
+    });
+  }
+
+  const first = await listStoresForAdmin(db, admin, { limit: 500 });
+  expect(first.items).toHaveLength(50);
+  expect(first.nextCursor).not.toBeNull();
+
+  const second = await listStoresForAdmin(db, admin, {
+    limit: 50,
+    cursor: first.nextCursor ?? undefined,
+  });
+  expect(second.items).toHaveLength(5);
+  expect(second.nextCursor).toBeNull();
+  const ids = new Set([...first.items, ...second.items].map((store) => store.id));
+  expect(ids.size).toBe(55);
+
+  const defaultPage = await listStoresForAdmin(db, admin, { limit: "invalid" });
+  expect(defaultPage.items).toHaveLength(20);
+  await expect(listStoresForAdmin(db, admin, { cursor: "not-a-cursor" })).rejects.toMatchObject({
+    code: "invalid_input",
+  });
+});
+
+test("existing accounts join another store only with their current password", async () => {
+  const admin = await bootstrapAdmin();
+  const storeA = await createStore(admin, "Store A");
+  const storeB = await createStore(admin, "Store B");
+  const firstInvite = await invite(admin, storeA.store.id, "multi@example.com");
+  const first = await acceptInvitation(db, { token: firstInvite.token, password: PASSWORD });
+
+  const secondInvite = await invite(admin, storeB.store.id, "multi@example.com", "member");
+  const inspection = await inspectInvitation(db, secondInvite.token);
+  expect(inspection.accountExists).toBe(true);
+
+  await expect(
+    acceptInvitation(db, { token: secondInvite.token, password: WRONG_PASSWORD }),
+  ).rejects.toMatchObject({ code: "invalid_credentials" });
+  const [stillPending] = await db
+    .select()
+    .from(invitations)
+    .where(eq(invitations.id, secondInvite.invitation.id));
+  expect(stillPending.acceptedAt).toBeNull();
+
+  const second = await acceptInvitation(db, { token: secondInvite.token, password: PASSWORD });
+  expect(second.newAccount).toBe(false);
+  expect(second.user.id).toBe(first.user.id);
+  expect(second.role).toBe("member");
+
+  const merchant = await authenticateSession(db, second.session.sessionToken);
+  const storesForMerchant = await listStoresForMerchant(db, merchant);
+  expect(storesForMerchant).toHaveLength(2);
+  const userCount = await db.select({ count: sql<number>`count(*)::int` }).from(users);
+  expect(userCount[0].count).toBe(2);
+});
+
+test("a duplicate membership rolls back without consuming the invitation", async () => {
+  const admin = await bootstrapAdmin();
+  const store = await createStore(admin);
+  const first = await invite(admin, store.store.id, "duplicate@example.com");
+  const accepted = await acceptInvitation(db, { token: first.token, password: PASSWORD });
+
+  const duplicate = await invite(admin, store.store.id, "duplicate@example.com", "member");
+  await expect(
+    acceptInvitation(db, { token: duplicate.token, password: PASSWORD }),
+  ).rejects.toMatchObject({ code: "membership_exists" });
+
+  const [invitation] = await db
+    .select()
+    .from(invitations)
+    .where(eq(invitations.id, duplicate.invitation.id));
+  expect(invitation.acceptedAt).toBeNull();
+  const membershipsForUser = await db
+    .select()
+    .from(memberships)
+    .where(eq(memberships.userId, accepted.user.id));
+  expect(membershipsForUser).toHaveLength(1);
+});
+
+test("login throttling blocks repeated failures and resets after success", async () => {
+  await bootstrapAdmin("throttle@example.com");
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await expect(
+      signIn(db, { email: "throttle@example.com", password: WRONG_PASSWORD, ipHash: "throttle-ip" }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+  }
+  await expect(
+    signIn(db, { email: "throttle@example.com", password: PASSWORD, ipHash: "throttle-ip" }),
+  ).rejects.toMatchObject({ code: "rate_limited" });
+
+  await signIn(db, { email: "throttle@example.com", password: PASSWORD, ipHash: "other-ip" });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await expect(
+      signIn(db, { email: "throttle@example.com", password: WRONG_PASSWORD, ipHash: "other-ip" }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+  }
+});

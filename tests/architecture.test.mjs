@@ -16,15 +16,37 @@ function dependencies(path) {
   });
 }
 
+function moduleName(path) {
+  return path.split("/")[1];
+}
+
 test("commerce stays independent from entry points, channels and agents", () => {
   const files = readdirSync(root, { recursive: true }).filter((file) => /\.[cm]?[jt]sx?$/.test(file));
   for (const file of files) {
     for (const target of dependencies(file)) {
       if (file.startsWith("modules/")) {
         assert.doesNotMatch(target, /^(app|ui|channels|agents|next|react|react-dom|openai|ai|grammy|telegraf|whatsapp-web\.js)(\/|$)|^@ai-sdk\//, file);
+        if (!file.startsWith("modules/identity/")) {
+          assert.doesNotMatch(target, /^@node-rs\/argon2(\/|$)/, file);
+        }
+        if (target.startsWith("modules/")) {
+          const own = moduleName(file);
+          const targetModule = moduleName(target);
+          if (targetModule !== own) {
+            assert.match(target, new RegExp(`^modules/${targetModule}(/index)?$`), file);
+          }
+        }
+      } else if (target.startsWith("modules/")) {
+        assert.match(target, /^modules\/[a-z-]+(\/index)?$/, file);
+      }
+      if (target.startsWith("@node-rs/argon2") && !file.startsWith("modules/identity/")) {
+        assert.fail(`${file} may only hash credentials through the identity module`);
       }
       if (file.startsWith("ui/") || file.startsWith("i18n/")) {
         assert.doesNotMatch(target, /^(db|modules|channels|agents|drizzle-orm|postgres)(\/|$)/, file);
+      }
+      if (file.startsWith("shared/")) {
+        assert.doesNotMatch(target, /^(db|modules|app|ui|channels|agents|next|react|react-dom)(\/|$)/, file);
       }
       if (!file.startsWith("db/")) {
         assert.doesNotMatch(target, /^(drizzle-orm\/postgres-js|postgres)(\/|$)/, file);

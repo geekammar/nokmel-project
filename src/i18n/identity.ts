@@ -1,0 +1,371 @@
+import type { Locale } from "./locale";
+import type { ErrorCode } from "@/shared/error-codes";
+
+type StoreStatus = "draft" | "active" | "suspended";
+type MemberRole = "owner" | "member";
+type InvitationStatus = "pending" | "expired" | "used" | "revoked";
+
+export type IdentityCopy = {
+  common: {
+    brand: string;
+    language: string;
+    signIn: string;
+    signOut: string;
+    adminConsole: string;
+    merchantHome: string;
+    loading: string;
+    copy: string;
+    copied: string;
+    copyFailed: string;
+  };
+  login: {
+    title: string;
+    description: string;
+    email: string;
+    password: string;
+    submit: string;
+    submitting: string;
+    invitationOnly: string;
+  };
+  app: {
+    title: string;
+    description: string;
+    stores: string;
+    emptyTitle: string;
+    emptyBody: string;
+    readOnly: string;
+    role: string;
+  };
+  admin: {
+    title: string;
+    description: string;
+    stores: string;
+    emptyStores: string;
+    createTitle: string;
+    storeName: string;
+    create: string;
+    creating: string;
+    view: string;
+    next: string;
+    previous: string;
+    storeTitle: string;
+    status: string;
+    invitations: string;
+    noInvitations: string;
+    inviteTitle: string;
+    inviteEmail: string;
+    inviteRole: string;
+    inviteTtl: string;
+    sendInvite: string;
+    sending: string;
+    linkTitle: string;
+    linkWarning: string;
+    revoke: string;
+    revoking: string;
+    members: string;
+    noMembers: string;
+    disable: string;
+    disabling: string;
+    disabled: string;
+    replayed: string;
+    created: string;
+    confirmRevoke: string;
+    confirmDisable: string;
+  };
+  invite: {
+    title: string;
+    description: string;
+    missingToken: string;
+    checking: string;
+    invalid: string;
+    store: string;
+    email: string;
+    expires: string;
+    newPassword: string;
+    existingPassword: string;
+    confirmPassword: string;
+    accept: string;
+    accepting: string;
+    passwordMismatch: string;
+  };
+  labels: {
+    storeStatus: Record<StoreStatus, string>;
+    role: Record<MemberRole, string>;
+    invitationStatus: Record<InvitationStatus, string>;
+    membershipStatus: Record<"active" | "revoked", string>;
+    ttl: Record<"24" | "72" | "168", string>;
+  };
+  errors: Record<ErrorCode, string>;
+};
+
+const ar: IdentityCopy = {
+  common: {
+    brand: "نكمل",
+    language: "English",
+    signIn: "تسجيل الدخول",
+    signOut: "تسجيل الخروج",
+    adminConsole: "لوحة المنصة",
+    merchantHome: "لوحة التاجر",
+    loading: "جارٍ التحميل…",
+    copy: "نسخ",
+    copied: "تم النسخ",
+    copyFailed: "تعذر النسخ",
+  },
+  login: {
+    title: "دخول الفريق",
+    description: "الدخول متاح للفريق المدعو فقط. لا يوجد تسجيل عام.",
+    email: "البريد الإلكتروني",
+    password: "كلمة المرور",
+    submit: "تسجيل الدخول",
+    submitting: "جارٍ تسجيل الدخول…",
+    invitationOnly: "لست مدعوًا؟ تواصل مع مدير المنصة.",
+  },
+  app: {
+    title: "متاجرك",
+    description: "هذه المساحة تعرض المتاجر المرتبطة بحسابك وصلاحياتك الحالية.",
+    stores: "المتاجر",
+    emptyTitle: "لا يوجد متجر مرتبط بعد",
+    emptyBody: "سيظهر متجرك هنا بعد قبول الدعوة من مدير المنصة.",
+    readOnly: "قراءة فقط",
+    role: "الدور",
+  },
+  admin: {
+    title: "لوحة المنصة",
+    description: "إنشاء مسودة متجر وإدارة دعوات التاجر.",
+    stores: "المتاجر",
+    emptyStores: "لا توجد متاجر بعد.",
+    createTitle: "مسودة متجر جديدة",
+    storeName: "اسم المتجر",
+    create: "إنشاء مسودة",
+    creating: "جارٍ الإنشاء…",
+    view: "فتح",
+    next: "التالي",
+    previous: "السابق",
+    storeTitle: "تفاصيل المتجر",
+    status: "الحالة",
+    invitations: "الدعوات",
+    noInvitations: "لا توجد دعوات.",
+    inviteTitle: "دعوة تاجر",
+    inviteEmail: "بريد التاجر",
+    inviteRole: "الدور",
+    inviteTtl: "صلاحية الدعوة",
+    sendInvite: "إنشاء دعوة",
+    sending: "جارٍ إنشاء الدعوة…",
+    linkTitle: "رابط الدعوة",
+    linkWarning: "يظهر هذا الرابط مرة واحدة فقط. شاركه مع التاجر مباشرة، ثم ألغِ الدعوة لإصدار رابط جديد.",
+    revoke: "إلغاء",
+    revoking: "جارٍ الإلغاء…",
+    members: "الأعضاء",
+    noMembers: "لا يوجد أعضاء بعد.",
+    disable: "تعطيل الحساب",
+    disabling: "جارٍ التعطيل…",
+    disabled: "معطّل",
+    replayed: "سبق إنشاء هذه الدعوة. ألغِها ثم أنشئ دعوة جديدة للحصول على رابط.",
+    created: "أُنشئت مسودة المتجر.",
+    confirmRevoke: "هل تريد إلغاء هذه الدعوة؟",
+    confirmDisable: "هل تريد تعطيل هذا الحساب وإبطال جلساته؟",
+  },
+  invite: {
+    title: "قبول الدعوة",
+    description: "أنشئ حسابك أو استخدم كلمة المرور الحالية للانضمام إلى المتجر.",
+    missingToken: "رابط الدعوة غير مكتمل. اطلب رابطًا جديدًا من مدير المنصة.",
+    checking: "جارٍ التحقق من الدعوة…",
+    invalid: "هذا الرابط غير صالح.",
+    store: "المتجر",
+    email: "البريد الإلكتروني",
+    expires: "تنتهي الدعوة",
+    newPassword: "كلمة مرور جديدة",
+    existingPassword: "كلمة المرور الحالية",
+    confirmPassword: "تأكيد كلمة المرور",
+    accept: "قبول الدعوة",
+    accepting: "جارٍ قبول الدعوة…",
+    passwordMismatch: "كلمتا المرور غير متطابقتين.",
+  },
+  labels: {
+    storeStatus: {
+      draft: "مسودة",
+      active: "نشط",
+      suspended: "موقوف",
+    },
+    role: {
+      owner: "مالك",
+      member: "عضو",
+    },
+    invitationStatus: {
+      pending: "بانتظار القبول",
+      expired: "منتهية",
+      used: "مقبولة",
+      revoked: "ملغاة",
+    },
+    membershipStatus: {
+      active: "نشط",
+      revoked: "ملغى",
+    },
+    ttl: {
+      "24": "24 ساعة",
+      "72": "3 أيام",
+      "168": "7 أيام",
+    },
+  },
+  errors: {
+    invalid_input: "بعض الحقول غير صالحة. راجعها ثم أعد المحاولة.",
+    invalid_credentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+    account_disabled: "هذا الحساب معطّل.",
+    forbidden: "ليست لديك صلاحية لهذا الإجراء.",
+    csrf_rejected: "انتهت صلاحية النموذج. أعد تحميل الصفحة.",
+    origin_rejected: "تعذر التحقق من مصدر الطلب. أعد تحميل الصفحة.",
+    rate_limited: "محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.",
+    invitation_invalid: "رابط الدعوة غير صالح.",
+    invitation_expired: "انتهت صلاحية الدعوة. اطلب دعوة جديدة.",
+    invitation_revoked: "أُلغيت هذه الدعوة.",
+    invitation_used: "استُخدمت هذه الدعوة بالفعل.",
+    membership_exists: "هذا الحساب عضو في المتجر بالفعل.",
+    store_inactive: "المتجر غير نشط بعد.",
+    store_suspended: "المتجر موقوف ويمكن القراءة فقط.",
+    membership_revoked: "ألغيت صلاحيتك على هذا المتجر.",
+    not_found: "العنصر المطلوب غير موجود.",
+    admin_exists: "يوجد مدير منصة بالفعل.",
+    email_taken: "هذا البريد مستخدم بالفعل.",
+    last_admin: "لا يمكن تعطيل آخر مدير منصة.",
+    cannot_disable_self: "لا يمكنك تعطيل حسابك بنفسك.",
+    conflict: "حدث تعارض. أعد المحاولة.",
+    internal: "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+  },
+};
+
+const en: IdentityCopy = {
+  common: {
+    brand: "Nokmel",
+    language: "العربية",
+    signIn: "Sign in",
+    signOut: "Sign out",
+    adminConsole: "Admin console",
+    merchantHome: "Merchant dashboard",
+    loading: "Loading…",
+    copy: "Copy",
+    copied: "Copied",
+    copyFailed: "Could not copy",
+  },
+  login: {
+    title: "Team sign in",
+    description: "Access is limited to invited team members. Public signup is closed.",
+    email: "Email",
+    password: "Password",
+    submit: "Sign in",
+    submitting: "Signing in…",
+    invitationOnly: "Not invited? Contact the platform admin.",
+  },
+  app: {
+    title: "Your stores",
+    description: "This dashboard shows the stores linked to your account and your current access.",
+    stores: "Stores",
+    emptyTitle: "No store linked yet",
+    emptyBody: "Your store will appear here after you accept the platform admin invitation.",
+    readOnly: "Read only",
+    role: "Role",
+  },
+  admin: {
+    title: "Platform admin",
+    description: "Create draft stores and manage merchant invitations.",
+    stores: "Stores",
+    emptyStores: "No stores yet.",
+    createTitle: "New draft store",
+    storeName: "Store name",
+    create: "Create draft",
+    creating: "Creating…",
+    view: "Open",
+    next: "Next",
+    previous: "Previous",
+    storeTitle: "Store details",
+    status: "Status",
+    invitations: "Invitations",
+    noInvitations: "No invitations yet.",
+    inviteTitle: "Invite a merchant",
+    inviteEmail: "Merchant email",
+    inviteRole: "Role",
+    inviteTtl: "Invitation validity",
+    sendInvite: "Create invitation",
+    sending: "Creating invitation…",
+    linkTitle: "Invitation link",
+    linkWarning: "This link is shown once. Share it directly with the merchant. Revoke it to issue a new link.",
+    revoke: "Revoke",
+    revoking: "Revoking…",
+    members: "Members",
+    noMembers: "No members yet.",
+    disable: "Disable account",
+    disabling: "Disabling…",
+    disabled: "Disabled",
+    replayed: "This invitation was created earlier. Revoke it and create a new invitation to get a fresh link.",
+    created: "Draft store created.",
+    confirmRevoke: "Revoke this invitation?",
+    confirmDisable: "Disable this account and revoke its sessions?",
+  },
+  invite: {
+    title: "Accept invitation",
+    description: "Create your account or use your existing password to join the store.",
+    missingToken: "The invitation link is incomplete. Ask the platform admin for a new link.",
+    checking: "Checking invitation…",
+    invalid: "This link is not valid.",
+    store: "Store",
+    email: "Email",
+    expires: "Invitation expires",
+    newPassword: "New password",
+    existingPassword: "Current password",
+    confirmPassword: "Confirm password",
+    accept: "Accept invitation",
+    accepting: "Accepting invitation…",
+    passwordMismatch: "Passwords do not match.",
+  },
+  labels: {
+    storeStatus: {
+      draft: "Draft",
+      active: "Active",
+      suspended: "Suspended",
+    },
+    role: {
+      owner: "Owner",
+      member: "Member",
+    },
+    invitationStatus: {
+      pending: "Awaiting acceptance",
+      expired: "Expired",
+      used: "Accepted",
+      revoked: "Revoked",
+    },
+    membershipStatus: {
+      active: "Active",
+      revoked: "Revoked",
+    },
+    ttl: {
+      "24": "24 hours",
+      "72": "3 days",
+      "168": "7 days",
+    },
+  },
+  errors: {
+    invalid_input: "Some fields are invalid. Review them and try again.",
+    invalid_credentials: "The email or password is incorrect.",
+    account_disabled: "This account is disabled.",
+    forbidden: "You do not have permission for this action.",
+    csrf_rejected: "The form expired. Reload the page.",
+    origin_rejected: "The request origin could not be verified. Reload the page.",
+    rate_limited: "Too many attempts. Wait a moment and try again.",
+    invitation_invalid: "This invitation link is not valid.",
+    invitation_expired: "This invitation expired. Ask for a new invitation.",
+    invitation_revoked: "This invitation was revoked.",
+    invitation_used: "This invitation was already used.",
+    membership_exists: "This account already belongs to the store.",
+    store_inactive: "The store is not active yet.",
+    store_suspended: "The store is suspended and read only.",
+    membership_revoked: "Your access to this store was revoked.",
+    not_found: "The requested item was not found.",
+    admin_exists: "A platform admin already exists.",
+    email_taken: "This email is already in use.",
+    last_admin: "The last platform admin cannot be disabled.",
+    cannot_disable_self: "You cannot disable your own account.",
+    conflict: "A conflict occurred. Try again.",
+    internal: "An unexpected error occurred. Try again later.",
+  },
+};
+
+export const identityCopy: Record<Locale, IdentityCopy> = { ar, en };
