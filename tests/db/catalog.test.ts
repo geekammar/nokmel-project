@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import type { Database } from "../../src/db/types";
-import { inventory, mediaAssets } from "../../src/db/schema";
+import { inventory, mediaAssets, stores } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -396,6 +396,9 @@ test("product media is private before publish, public after publish and private 
     expectedRevision: 0,
     operationKey: randomUUID(),
   });
+  await expect(readMediaForViewer(db, null, media.id)).rejects.toMatchObject({ code: "forbidden" });
+  expect((await readMediaForViewer(db, merchantA, media.id)).bytes).toEqual(Buffer.from(PNG, "base64"));
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA));
   const publishedMedia = await readMediaForViewer(db, null, media.id);
   expect(publishedMedia.visibility).toBe("public");
   expect(publishedMedia.bytes.equals(Buffer.from(PNG, "base64"))).toBe(true);
@@ -611,7 +614,12 @@ test("store cover and presentation fields stay store-scoped", async () => {
   expect(settings.nameEn).toBe("Store A");
   expect(settings.defaultLocale).toBe("en");
   expect(settings.currency).toBe("EGP");
+  await expect(readMediaForViewer(db, null, cover.id)).rejects.toMatchObject({ code: "forbidden" });
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA));
   expect((await readMediaForViewer(db, null, cover.id)).visibility).toBe("public");
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeA));
+  await expect(readMediaForViewer(db, null, cover.id)).rejects.toMatchObject({ code: "forbidden" });
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA));
 
   const foreignCover = await uploadMedia(db, merchantB, {
     storeId: storeB,

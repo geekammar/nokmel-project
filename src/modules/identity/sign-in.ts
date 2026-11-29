@@ -25,6 +25,12 @@ export async function signIn(
     throw new AppError("rate_limited", 429, { retryAfterSeconds: slot.retryAfterSeconds });
   }
 
+  const accountKey = throttleKey("login-account", email);
+  const accountSlot = await takeThrottleSlot(db, accountKey, { ...LOGIN_THROTTLE, maxAttempts: 16 }, now);
+  if (!accountSlot.allowed) {
+    throw new AppError("rate_limited", 429, { retryAfterSeconds: accountSlot.retryAfterSeconds });
+  }
+
   const [user] = await db
     .select({
       id: users.id,
@@ -56,6 +62,7 @@ export async function signIn(
     if (!current || current.status !== "active") throw new AppError("account_disabled", 403);
     const issued = await issueSession(tx, user.id, now);
     await resetThrottle(tx, key, now);
+    await resetThrottle(tx, accountKey, now);
     return issued;
   });
 
