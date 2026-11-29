@@ -8,6 +8,12 @@ Work in geekammar/nokmel-project. Use deepseek/deepseek-flash when available. Re
 
 Whole-slice criteria: concrete implementation using a real entry point, Arabic/English and phone-sized UI where applicable, scoped reads and writes, server-owned permission checks, explicit transaction boundaries, idempotent retries for writes, bounded pagination, stable errors, no raw credentials or sensitive evidence in logs. Add focused required tests against real disposable PostgreSQL and deterministic provider fixtures. New business files follow a single responsibility. Extend the architecture import check as new packages and modules appear. Do not add speculative Meta/AI/voice code for the MVP. No fake buttons or success states. Use the existing commands and return exact HEAD, CI links, migrations, test evidence, manual acceptance pending, and limitations. Update delivery status without self-approving. Stop at the selected slice.
 
+## Google Drive report required for every phase
+
+Before handing off, write a concise Markdown report named nokmel-<phase>-<short-head>.md. Include the outcome (PASS, PARTIAL or BLOCKED), phase, full base and final HEAD, Draft PR and CI links, behavior implemented, verification commands and results, migration impact and application status, outstanding manual acceptance, and decisions needed. Exclude secrets, tokens and customer data. Report partial and blocked work too.
+
+Upload to the existing Nokmel Agent Handoff folder (https://drive.google.com/drive/folders/1r9TU89yg10qLDqRqrtmT3vTqmXlbs1z7) using the configured Agent Handoff CLI or rclone gdrive remote. Resolve the folder by ID. Verify the uploaded file matches the local report by checksum or byte-for-byte readback, and obtain its direct file link. Use the folder's existing access permissions. If upload or verification fails, retry through a configured route, keep the local report and state the exact blocker instead of reporting an unverified link. End with the verified Drive report URL, Draft PR URL if opened, final HEAD and outcome. On reruns with a different HEAD, upload a report labeled with that HEAD.
+
 ## Phase prompts
 
 ### P01 — Tenant identity and invite onboarding
