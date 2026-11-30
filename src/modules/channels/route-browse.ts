@@ -182,14 +182,26 @@ async function resumeShopping(executor: Executor, session: ChannelBuyerSession):
     : null;
   const missingCategory = session.categoryId !== null && category === null;
   const patch = resultsPatch(session, missingCategory ? { categoryId: null, cursorStack: [] } : {});
-  if (!session.productId) return { patch, notice: "none" };
+  if (session.productId) {
+    const product = await getBuyerProduct(executor, session.storeId, {
+      locale: session.locale,
+      productId: session.productId,
+    });
+    if (product) return { patch: { ...patch, view: "product", productId: product.id }, notice: "none" };
+  }
 
-  const product = await getBuyerProduct(executor, session.storeId, {
-    locale: session.locale,
-    productId: session.productId,
-  });
-  if (!product) return { patch, notice: "product_unavailable" };
-  return { patch: { ...patch, view: "product", productId: product.id }, notice: "none" };
+  if (patch.cursorStack.length > 0) {
+    const page = await getBuyerCatalog(executor, session.storeId, {
+      categoryId: patch.categoryId,
+      locale: session.locale,
+      query: patch.searchQuery,
+      offersOnly: patch.offersOnly,
+      cursor: patch.cursorStack.at(-1),
+      limit: CHANNEL_PAGE_LIMIT,
+    });
+    if (page.items.length === 0) patch.cursorStack = [];
+  }
+  return { patch, notice: session.productId ? "product_unavailable" : "none" };
 }
 
 function checkoutPatch(
@@ -528,18 +540,7 @@ export async function routeCallback(
     }
     case "back": {
       if (session.view === "product") {
-        return {
-          patch: patchOf(session, {
-            view: "results",
-            productId: null,
-            inputState: "none",
-            pendingProductId: null,
-            checkoutStep: null,
-            checkoutQuoteId: null,
-            navigationRevision: nextRevision,
-          }),
-          notice: "none",
-        };
+        return resumeShopping(executor, { ...session, productId: null });
       }
       if (session.view === "cart") return resumeShopping(executor, session);
       if (session.view === "checkout") {
