@@ -943,7 +943,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(homeSession.view).toBe("home");
   const homeMessage = provider.message(homeSession.activeMessageId!);
   expect(homeMessage?.text).toContain("Store A");
-  expect(homeMessage?.text).toContain("Tea");
+  expect(homeMessage?.keyboard?.flat().map((button) => button.text)).toContain("Tea");
 
   await webhook(
     tenant.connectionId,
