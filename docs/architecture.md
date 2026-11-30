@@ -188,7 +188,7 @@ Implemented in `src/modules/notifications` for the transport-neutral outbox, dis
 
 P07 open decisions and limitations:
 
-- P07 is stacked on the unmerged P06 draft head because it needs P03–P06. The P03–P07 merge order is an owner/reviewer decision.
+- P07 is stacked on the unmerged P06 draft head because it needs P03–P06. The updated phase prompt says P07 onward must build from reviewed main after P03–P06 land and must not extend the current draft stack without explicit review. This phase is therefore blocked from merge until the owner explicitly accepts the stacked approach; the P03–P07 merge order remains an owner/reviewer decision.
 - The exact Vercel plan and cron cadence were not verified in this environment. Do not enable the scheduler approval flag, cron configuration or live notification bot until the owner confirms the plan, cadence and `CRON_SECRET` storage. No live Staging bot was linked and no real merchant Telegram message was sent from a fresh Staging order.
 - Rotation pauses merchant alerts until the new private chat is confirmed. A failed rotation leaves the bot linking with its target retired; the merchant must complete or retry the setup. There is no UI to recover unknown buyer receipts; My Orders remains the authoritative buyer surface.
 - The merchant notification bot is notification-only. It ignores non-proof input after activation, has no command surface and cannot change an order.

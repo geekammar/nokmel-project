@@ -1,7 +1,7 @@
 # P07 migration manifest
 
 - Migration: `drizzle/0006_natural_dakota_north.sql`
-- Created on the P07 branch from the P06 draft head `71c5f2d257cf5f281c5e044e8a1999a4a649ae92`. P06 is based on P05 `52bb48976265ad24bc4e861872b30c2202525237`, P04 `e30912f25209add5a93ad3e3a32c586337572e8c`, P03 `7be5fad25fed3a318184d65d927520561e7ad5bb` and reviewed main `b7179de2e63a5b61162fe692a68a3a866f1ed099`.
+- Created on the P07 branch from the P06 draft head `71c5f2d257cf5f281c5e044e8a1999a4a649ae92`, then merged forward onto the updated P06 draft head `2f65fbd6527aa352ac0677c71af09bbcf6301b2f` after the receipt-recovery and deadline fixes. P06 is based on P05 `52bb48976265ad24bc4e861872b30c2202525237`, P04 `e30912f25209add5a93ad3e3a32c586337572e8c`, P03 `7be5fad25fed3a318184d65d927520561e7ad5bb` and reviewed main `b7179de2e63a5b61162fe692a68a3a866f1ed099`.
 - Application status: local disposable databases and CI only. No remote, Staging or Production database was migrated.
 - Backfill: none for the new tables. The five added `notification_intents` columns are nullable or defaulted; existing `next_attempt_at` values receive `now()`. Existing `sent` and `unknown` intents are preserved as terminal and are never selected for automatic replay. Existing `pending` intents become eligible for the bounded dispatcher. Existing `failed` intents may retry.
 - Cutover: the channel post-commit receipt path and the scheduler call the same claim and lease-token functions in `src/modules/notifications`. There is no second direct send. A migration replay is not needed for buyer intent state because the existing `notification_intents` rows remain the single owner table.
