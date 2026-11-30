@@ -101,7 +101,8 @@ export type ChannelView =
   | ChannelProductView
   | ChannelCartView
   | ChannelCheckoutView
-  | ChannelOrdersView;
+  | ChannelOrdersView
+  | { kind: "order_detail"; order: BuyerOrder };
 
 export type ChannelViewNavigation = {
   home: ChannelNavigationAction;

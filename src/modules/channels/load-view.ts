@@ -10,6 +10,7 @@ import {
 } from "../catalog";
 import {
   getBuyerCart,
+  getBuyerOrder,
   getCartItemQuantity,
   getQuoteForBuyer,
   listBuyerOrders,
@@ -192,6 +193,10 @@ export async function loadChannelView(
   }
 
   if (session.view === "orders") {
+    if (session.lastOrderId) {
+      const order = await getBuyerOrder(executor, actor, session.lastOrderId);
+      if (order) return { view: { kind: "order_detail", order }, unavailableProduct: false };
+    }
     const stack = ordersCursorStackOf(session);
     const page = await listBuyerOrders(executor, actor, {
       limit: 5,

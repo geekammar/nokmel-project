@@ -157,7 +157,7 @@ export type ChannelCallback =
   | { action: "qty"; revision: number; id: string; quantity: number }
   | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
   | { action: "payment_method"; revision: number; method: "cod" | "manual_wallet" }
-  | { action: "pay_start"; revision: number; id: string }
+  | { action: "pay_start" | "order_detail" | "receipt_order"; revision: number; id: string }
   | { action: "confirm_cod"; revision: number; key: string; version: number };
 
 const CALLBACK_ACTIONS = {
@@ -213,6 +213,9 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
   if (callback.action === "payment_method") {
     return `d:${callback.revision}:${callback.method === "cod" ? "c" : "w"}`;
   }
+  if (callback.action === "order_detail" || callback.action === "receipt_order") {
+    return `${callback.action === "order_detail" ? "od" : "ro"}:${callback.revision}:${callback.id}`;
+  }
   if (callback.action === "pay_start") {
     return `x:${callback.revision}:${callback.id}`;
   }
@@ -266,6 +269,9 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
       revision,
       method: argument === "c" ? "cod" : "manual_wallet",
     };
+  }
+  if ((prefix === "od" || prefix === "ro") && isUuid(argument) && extra === undefined) {
+    return { action: prefix === "od" ? "order_detail" : "receipt_order", revision, id: argument.toLowerCase() };
   }
   if (prefix === "x" && isUuid(argument) && extra === undefined) {
     return { action: "pay_start", revision, id: argument.toLowerCase() };

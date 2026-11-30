@@ -1600,6 +1600,33 @@ test("places one COD order from Telegram with a durable receipt, replay and Home
   expect(homeMessage?.keyboard?.flat().some((button) => button.callbackData === checkout.confirmData)).toBe(false);
 
   const receiptId = receipts[0]!.id;
+  const trackAction = callbackButton(provider, receiptId, (text) => text === "Track order");
+  expect(
+    await clickButton(tenant, provider, "500001", receiptId, (text) => text === "Track order"),
+  ).toBe("processed");
+  const details = await buyerSession(tenant.connectionId, "500001");
+  const detailsMessageId = details.session.activeMessageId!;
+  expect(provider.message(detailsMessageId)?.text).toContain("Order placed");
+  expect(provider.message(detailsMessageId)?.text).toContain("Cash on delivery — pending");
+
+  await db.update(orders).set({ fulfillmentStatus: "shipped" }).where(eq(orders.id, order.id));
+  expect(
+    await clickButton(tenant, provider, "500001", detailsMessageId, (text) => text === "Refresh status"),
+  ).toBe("processed");
+  const refreshed = await buyerSession(tenant.connectionId, "500001");
+  expect(provider.message(refreshed.session.activeMessageId!)?.text).toContain("Shipped");
+
+  expect(await sendText(tenant, provider, "500002", "/start")).toBe("processed");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: "500002",
+    messageId: receiptId,
+    data: trackAction,
+  }), provider)).toBe("processed");
+  const other = await buyerSession(tenant.connectionId, "500002");
+  expect(other.session.lastOrderId).toBeNull();
+  expect(provider.message(other.session.activeMessageId!)?.text).not.toContain(order.orderNumber);
+
   expect(
     await clickButton(tenant, provider, "500001", receiptId, (text) => text === "View my orders"),
   ).toBe("processed");

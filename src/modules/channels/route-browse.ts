@@ -15,6 +15,7 @@ import {
   addProductToCartTx,
   confirmCheckoutTx,
   getBuyerCart,
+  getBuyerOrder,
   listBuyerOrders,
   nextCheckoutStep,
   prepareCheckoutQuoteTx,
@@ -198,6 +199,7 @@ function ordersPatch(
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
     ...NO_PAYMENT,
+    lastOrderId: null,
     ordersCursorStack: cursorStack.slice(-20),
     navigationRevision: session.navigationRevision + 1,
   });
@@ -366,6 +368,21 @@ export async function routeCallback(
       if (failure) return failure;
       throw error;
     }
+  }
+  if (callback.action === "receipt_order" || callback.action === "order_detail") {
+    if (callback.action === "order_detail" &&
+        (session.view !== "orders" || callback.revision !== session.navigationRevision)) {
+      return { patch: {}, notice: "stale_menu" };
+    }
+    const order = await getBuyerOrder(executor, actor, callback.id);
+    if (!order) return { patch: {}, notice: "stale_menu" };
+    return {
+      patch: {
+        ...ordersPatch(session, callback.action === "order_detail" ? ordersCursorStackOf(session) : []),
+        lastOrderId: order.id,
+      },
+      notice: "none",
+    };
   }
   if (callback.action === "receipt_home") {
     return { patch: homePatch(session), notice: "none" };
@@ -630,7 +647,7 @@ export async function routeCallback(
       return { patch: checkoutPatch(session, step, null), notice: "none" };
     }
     case "orders":
-      return { patch: ordersPatch(session, []), notice: "none" };
+      return { patch: ordersPatch(session, session.view === "orders" ? ordersCursorStackOf(session) : []), notice: "none" };
     case "orders_next": {
       if (session.view !== "orders") return { patch: {}, notice: "stale_menu" };
       const stack = ordersCursorStackOf(session);

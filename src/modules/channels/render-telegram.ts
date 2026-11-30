@@ -56,11 +56,24 @@ function summaryLines(
   ];
 }
 
-function orderStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+const fulfillmentLabels = {
+  pending: ["تم تسجيل الطلب", "Order placed"],
+  accepted: ["قبله التاجر", "Accepted by merchant"],
+  preparing: ["قيد التجهيز", "Preparing"],
+  shipped: ["تم الشحن", "Shipped"],
+  delivered: ["تم التسليم", "Delivered"],
+  collected: ["تم التسليم", "Delivered"],
+  delivery_failed: ["تعذّر التسليم", "Delivery failed"],
+  cancelled: ["ملغي", "Cancelled"],
+  returned: ["مرتجع", "Returned"],
+} satisfies Record<BuyerOrder["fulfillmentStatus"], readonly [string, string]>;
+
+function fulfillmentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+  return fulfillmentLabels[order.fulfillmentStatus][locale === "ar" ? 0 : 1];
+}
+
+function paymentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
   const copy = channelBotCopy[locale];
-  if (order.paymentMethod === "cod" && order.paymentStatus === "cod_pending") {
-    return copy.codPending;
-  }
   switch (order.paymentStatus) {
     case "wallet_awaiting_proof":
       return copy.walletAwaitingProof;
@@ -76,8 +89,12 @@ function orderStatus(order: BuyerOrder, locale: "ar" | "en"): string {
       return copy.walletCancelled;
     case "wallet_refund_due":
       return copy.walletRefundDue;
-    default:
-      return order.fulfillmentStatus;
+    case "cod_collected":
+      return locale === "ar" ? "تم التحصيل" : "Payment collected";
+    case "cod_cancelled":
+      return locale === "ar" ? "أُلغي التحصيل" : "Collection cancelled";
+    case "cod_pending":
+      return copy.codPending;
   }
 }
 
@@ -346,16 +363,45 @@ export function renderChannelView(
     return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
   }
 
+  if (view.kind === "order_detail") {
+    const { order } = view;
+    const ar = input.locale === "ar";
+    const lines = [
+      `${copy.orderNumberLabel}: ${order.orderNumber}`,
+      `${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)}`,
+      `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, input.locale)}`,
+      `${copy.total}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+    ];
+    if (order.carrier) lines.push(`${ar ? "شركة الشحن" : "Carrier"}: ${order.carrier}`);
+    if (order.trackingNumber) lines.push(`${ar ? "رقم التتبع" : "Tracking number"}: ${order.trackingNumber}`);
+    return {
+      kind: "text",
+      text: lines.join("\n"),
+      keyboard: [
+        [button(ar ? "تحديث الحالة" : "Refresh status", { action: "order_detail", revision: input.revision, id: order.id })],
+        [
+          button(copy.myOrders, { action: "orders", revision: input.revision }),
+          button(copy.home, { action: "home", revision: input.revision }),
+        ],
+      ],
+    };
+  }
+
   if (view.kind === "orders") {
     const lines = [copy.ordersTitle, ""];
     if (view.items.length === 0) lines.push(copy.noOrders);
     for (const order of view.items) {
       lines.push(
         `• ${copy.orderNumberLabel}: ${order.orderNumber} — ${formatChannelPrice(order.totalMinor, input.locale)}`,
-        `  ${copy.orderStatusLabel}: ${orderStatus(order, input.locale)}`,
+        `  ${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)} · ${paymentStatus(order, input.locale)}`,
       );
     }
-    const keyboard: TelegramKeyboard = [];
+    const keyboard: TelegramKeyboard = view.items.map((order) => [
+      button(
+        `${input.locale === "ar" ? "متابعة" : "Track"} ${order.orderNumber}`,
+        { action: "order_detail", revision: input.revision, id: order.id },
+      ),
+    ]);
     const navigation: ReturnType<typeof button>[] = [];
     if (view.hasPrevious) {
       navigation.push(
@@ -493,7 +539,7 @@ export function renderReceipt(
   input: { locale: "ar" | "en"; revision: number },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
-  const status = orderStatus(order, input.locale);
+  const status = paymentStatus(order, input.locale);
   return {
     text: `${copy.receiptTitle}\n\n${copy.receiptBody(
       order.orderNumber,
@@ -501,6 +547,9 @@ export function renderReceipt(
       status,
     )}`,
     keyboard: [
+      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
+        action: "receipt_order", revision: input.revision, id: order.id,
+      })],
       [
         button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
