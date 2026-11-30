@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
   categories,
@@ -110,6 +110,7 @@ export async function confirmCheckoutTx(
     .select({ status: stores.status })
     .from(stores)
     .where(eq(stores.id, actor.storeId))
+    .for("share")
     .limit(1);
   if (!store || store.status !== "active") throw new AppError("store_inactive", 409);
 
@@ -193,7 +194,9 @@ export async function confirmCheckoutTx(
         eq(categories.storeId, actor.storeId),
         inArray(categories.id, categoryIds),
       ),
-    );
+    )
+    .orderBy(asc(categories.id))
+    .for("share");
   const categoryEnabled = new Map(categoryRows.map((row) => [row.id, row.enabled]));
 
   const quotedLines: CheckoutQuoteLineSnapshot[] = Array.isArray(quote.lines) ? quote.lines : [];
