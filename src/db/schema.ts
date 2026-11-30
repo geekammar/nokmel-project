@@ -52,6 +52,7 @@ export const channelView = pgEnum("channel_view", [
   "home",
   "results",
   "product",
+  "quantity",
   "cart",
   "checkout",
   "orders",
@@ -62,7 +63,7 @@ export const channelInputState = pgEnum("channel_input_state", [
   "ask_seller",
   "checkout",
 ]);
-export const channelMessageKind = pgEnum("channel_message_kind", ["text", "photo"]);
+export const channelMessageKind = pgEnum("channel_message_kind", ["text", "photo", "widget"]);
 export const channelInquiryStatus = pgEnum("channel_inquiry_status", [
   "pending",
   "sent",

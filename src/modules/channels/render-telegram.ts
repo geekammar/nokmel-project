@@ -113,7 +113,7 @@ function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
 
 export function renderChannelView(
   view: ChannelView,
-  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null },
+  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean },
 ): RenderedChannelView {
   const copy = channelBotCopy[input.locale];
   const cartLabel = "cartCount" in view && view.cartCount > 0
@@ -488,6 +488,11 @@ export function renderChannelView(
     }
     keyboard.unshift(selector);
   }
+  if (product.inStock && input.quantityWidgetEnabled) {
+    keyboard.unshift([button(input.locale === "ar" ? "اختيار الكمية" : "Choose quantity", {
+      action: "quantity", revision: input.revision,
+    })]);
+  }
   if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
     const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
     const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
@@ -610,4 +615,12 @@ export function renderReceipt(
       ],
     ],
   };
+}
+
+export function renderQuantityNavigation(cartCount: number, locale: "ar" | "en", revision: number): TelegramKeyboard {
+  const copy = channelBotCopy[locale];
+  return [
+    [button(copy.back, { action: "quantity_back", revision }),
+      button(cartCount ? `${copy.cart} (${cartCount})` : copy.cart, { action: "cart", revision })],
+  ];
 }

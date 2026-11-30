@@ -50,7 +50,7 @@ import {
 } from "./telegram-update";
 
 export type SessionPatch = {
-  view: "home" | "results" | "product" | "cart" | "checkout" | "orders";
+  view: "home" | "results" | "product" | "quantity" | "cart" | "checkout" | "orders";
   locale: "ar" | "en";
   categoryId: string | null;
   searchQuery: string | null;
@@ -71,7 +71,7 @@ export type SessionPatch = {
   ordersCursorStack: string[];
 };
 
-type RouteResult = {
+export type RouteResult = {
   patch: Partial<SessionPatch>;
   notice: ChannelNotice;
   inquiryCreated?: boolean;
@@ -579,6 +579,15 @@ export async function routeCallback(
         : { patch: {}, notice: "stale_menu" };
     case "cart":
       return { patch: cartPatch(session), notice: "none" };
+    case "quantity":
+      if (session.view !== "product" || !session.productId || session.simpleView ||
+          process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED !== "true") {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      return { patch: { view: "quantity", navigationRevision: nextRevision }, notice: "none" };
+    case "quantity_back":
+      if (session.view !== "quantity") return { patch: {}, notice: "stale_menu" };
+      return { patch: { view: "product", navigationRevision: nextRevision }, notice: "none" };
     case "qty": {
       if (session.view !== "cart") {
         if (session.view !== "product" || !session.productId) return { patch: {}, notice: "stale_menu" };
@@ -736,7 +745,7 @@ export async function routeText(
       return { patch: { ...resultsPatch(session), view: "product", productId: product.id }, notice: "none" };
     }
     if (/^\/simple(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
-      return { patch: { simpleView: true, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
+      return { patch: { simpleView: true, view: session.view === "quantity" ? "product" : session.view, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
     }
     if (/^\/rich(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
       return { patch: { simpleView: false, navigationRevision: session.navigationRevision + 1 }, notice: "none" };

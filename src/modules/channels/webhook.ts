@@ -18,6 +18,7 @@ import {
   type ChannelNotice,
 } from "./notices";
 import { routeCallback, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
+import { routeQuantityRequest } from "./route-quantity";
 import { verifyChannelSecret } from "./secret-box";
 import type { TelegramProvider } from "./telegram-provider";
 import { parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
@@ -196,15 +197,16 @@ export async function handleTelegramWebhook(
   }
 
   const update = parseTelegramUpdate(input.rawBody);
-  if (!update.message && !update.callbackQuery) return "ignored";
-  const sender = update.message?.from ?? update.callbackQuery?.from;
-  const chat = update.message?.chat ?? update.callbackQuery?.chat;
+  if (!update.message && !update.callbackQuery && !update.widgetQuery) return "ignored";
+  const sender = update.message?.from ?? update.callbackQuery?.from ?? update.widgetQuery?.from;
+  const chat = update.message?.chat ?? update.callbackQuery?.chat ?? update.widgetQuery?.chat;
   if (!sender || !chat || sender.isBot || chat.type !== "private" || chat.id !== sender.id) {
     return "ignored";
   }
   assertTelegramProviderUserId(sender.id, "from");
 
   const kind: "link" | "browse" = connection.status === "linking" ? "link" : "browse";
+  if (update.widgetQuery && kind !== "browse") return "ignored";
   const decision = await db.transaction(async (tx) => {
     const claimed = await claimUpdate(tx, {
       connection,
@@ -256,7 +258,9 @@ export async function handleTelegramWebhook(
         );
         buyerId = resolved.buyer.id;
         let result;
-        if (update.callbackQuery) {
+        if (update.widgetQuery) {
+          result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now);
+        } else if (update.callbackQuery) {
           const callback = routeCallbackData(update.callbackQuery.data);
           if (!callback) {
             result = { patch: {}, notice: "invalid_input" as const };
@@ -336,6 +340,7 @@ export async function handleTelegramWebhook(
   const outcome: DeliveryOutcome = await deliverUpdate(db, {
     connection,
     update: row as ChannelUpdate,
+    widgetQueryId: update.widgetQuery?.id,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     provider: input.provider,
     appOrigin: input.appOrigin,

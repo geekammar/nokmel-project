@@ -71,6 +71,13 @@
       "when": 1796039322069,
       "tag": "0009_clever_mikhail_rasputin",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796039651486,
+      "tag": "0010_unique_penance",
+      "breakpoints": true
     }
   ]
 }

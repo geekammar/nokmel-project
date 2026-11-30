@@ -260,6 +260,7 @@ export async function startTelegramBotLink(
         token,
         url: currentConnection.webhookUrl,
         secretToken: webhookSecret,
+        allowWidgetQueries: process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true",
       });
     } catch (error) {
       if (error instanceof AppError) throw error;

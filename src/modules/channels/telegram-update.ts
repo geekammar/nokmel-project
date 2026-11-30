@@ -41,6 +41,7 @@ export type TelegramUpdate = {
   updateId: number;
   message: TelegramMessage | null;
   callbackQuery: TelegramCallbackQuery | null;
+  widgetQuery?: TelegramCallbackQuery;
 };
 
 function objectOf(value: unknown): Record<string, unknown> | null {
@@ -167,6 +168,27 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
     };
   }
 
+  const widget = objectOf(update.widget_query);
+  if (widget && !message && !callbackQuery) {
+    const from = senderOf(widget.from);
+    const chat = chatOf(widget.chat);
+    if (!from || !chat || widget.widget_id || typeof widget.id !== "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(widget.id)) {
+      return { updateId, message: null, callbackQuery: null };
+    }
+    return {
+      updateId,
+      message: null,
+      callbackQuery: null,
+      widgetQuery: {
+        id: widget.id,
+        from,
+        chat,
+        messageId: assertTelegramMessageId(widget.message_id),
+        data: typeof widget.data === "string" && Buffer.byteLength(widget.data) <= 64 ? widget.data : null,
+      },
+    };
+  }
   if (!message && !callbackQuery) {
     return { updateId, message: null, callbackQuery: null };
   }

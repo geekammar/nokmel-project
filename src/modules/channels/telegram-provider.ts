@@ -14,6 +14,7 @@ export type TelegramBotIdentity = {
 export type TelegramProviderErrorCode =
   | "provider_rejected"
   | "rich_rejected"
+  | "widget_rejected"
   | "provider_unavailable"
   | "ambiguous"
   | "message_not_found"
@@ -39,7 +40,7 @@ export class TelegramProviderError extends Error {
 export type TelegramProvider = {
   getMe(input: { token: string }): Promise<TelegramBotIdentity>;
   getWebhookUrl(input: { token: string }): Promise<string>;
-  setWebhook(input: { token: string; url: string; secretToken: string }): Promise<void>;
+  setWebhook(input: { token: string; url: string; secretToken: string; allowWidgetQueries?: boolean }): Promise<void>;
   sendMessage(input: {
     token: string;
     chatId: string;
@@ -65,6 +66,17 @@ export type TelegramProvider = {
     messageId: number;
     html: string;
     keyboard: TelegramKeyboard;
+  }): Promise<void>;
+  sendQuantityWidget?(input: {
+    token: string;
+    chatId: string;
+    html: string;
+    keyboard: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  answerQuantityWidget?(input: {
+    token: string;
+    queryId: string;
+    result: "ok" | "unavailable";
   }): Promise<void>;
   sendPhoto(input: {
     token: string;

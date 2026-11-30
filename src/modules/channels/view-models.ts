@@ -28,6 +28,7 @@ export type ChannelProductView = {
   kind: "product";
   product: BuyerCatalogItem;
   cartQuantity: number;
+  selectingQuantity?: boolean;
   cartCount: number;
 };
 

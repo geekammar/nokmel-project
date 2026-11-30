@@ -51,9 +51,9 @@ export async function loadChannelView(
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
   const actor = { buyerId: session.buyerId, storeId: storefront.id };
-  const requestedProduct = session.view === "product";
+  const requestedProduct = session.view === "product" || session.view === "quantity";
 
-  if (session.view === "product" && session.productId) {
+  if (requestedProduct && session.productId) {
     const product = await getBuyerProduct(executor, storefront.id, {
       locale: session.locale,
       productId: session.productId,
@@ -62,7 +62,7 @@ export async function loadChannelView(
       const cart = await getBuyerCart(executor, actor);
       const quantity = cart.items.find((item) => item.skuId === product.skuId)?.quantity ?? 0;
       return {
-        view: { kind: "product", product, cartQuantity: quantity, cartCount: countCartUnits(cart) },
+        view: { kind: "product", product, cartQuantity: quantity, selectingQuantity: session.view === "quantity", cartCount: countCartUnits(cart) },
         unavailableProduct: false,
       };
     }

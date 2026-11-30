@@ -119,6 +119,7 @@ async function call(
     if (method === "sendRichMessage" || (method === "editMessageText" && payload.rich_message)) {
       throw new TelegramProviderError("rich_rejected");
     }
+    if (method === "sendWidget") throw new TelegramProviderError("widget_rejected");
     throw new TelegramProviderError("provider_rejected");
   }
   return body.result;
@@ -152,7 +153,7 @@ export function createTelegramProvider(): TelegramProvider {
       const result = await call(input.token, "setWebhook", {
         url: input.url,
         secret_token: input.secretToken,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: input.allowWidgetQueries ? ["message", "callback_query", "widget_query"] : ["message", "callback_query"],
         drop_pending_updates: false,
       });
       if (result !== true) throw new TelegramProviderError("provider_rejected");
@@ -190,6 +191,18 @@ export function createTelegramProvider(): TelegramProvider {
         rich_message: { html: input.html },
         reply_markup: keyboardPayload(input.keyboard),
       });
+    },
+    async sendQuantityWidget(input) {
+      const result = await call(input.token, "sendWidget", {
+        chat_id: input.chatId,
+        html: input.html,
+        allow_queries: true,
+        reply_markup: keyboardPayload(input.keyboard),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async answerQuantityWidget(input) {
+      await call(input.token, "answerWidgetQuery", { widget_query_id: input.queryId, data: input.result });
     },
     async sendPhoto(input) {
       const result = await call(input.token, "sendPhoto", {

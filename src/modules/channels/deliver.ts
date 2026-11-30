@@ -25,12 +25,14 @@ import {
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
+import { renderQuantityWidget } from "./quantity-widget";
 import { renderRichView } from "./render-rich";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
 import { MAX_UPDATE_ATTEMPTS } from "./notices";
 import {
   renderChannelView,
+  renderQuantityNavigation,
   renderPaymentAcknowledgement,
   renderWalletInstructions,
   type RenderedChannelView,
@@ -74,7 +76,7 @@ async function sessionPatch(
     navigationRevision: number;
     simpleView: boolean;
     activeMessageId: number | null;
-    activeMessageKind: "text" | "photo" | null;
+    activeMessageKind: ChannelBuyerSession["activeMessageKind"];
     promptMessageId: number | null;
     paymentOrderId: string | null;
     paymentStep: "sender_phone" | "proof" | null;
@@ -201,11 +203,15 @@ async function deliverView(
     loaded = await loadChannelView(db, storefront, session, contact?.username);
   }
 
+  const quantityWidgetEnabled = !session.simpleView &&
+    process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" &&
+    !!provider.sendQuantityWidget && !!provider.answerQuantityWidget;
   const rendered = renderChannelView(loaded.view, {
     locale: session.locale,
     revision: session.navigationRevision,
     appOrigin,
     botUsername: connection.botUsername,
+    quantityWidgetEnabled,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct
@@ -227,20 +233,26 @@ async function deliverView(
       : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
 
   const view = loaded.view;
+  const showWidget = quantityWidgetEnabled && view.kind === "product" &&
+    view.selectingQuantity && view.product.inStock;
+  if (!showWidget && session.view === "quantity") {
+    await sessionPatch(db, session, { view: "product" }, now);
+    return deliverView(db, provider, connection, update, notice, appOrigin, now);
+  }
   const richEligible = view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
   const richHtml = richEligible && !session.simpleView && !prefix && process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true"
     && provider.sendRichMessage && provider.editRichMessage
     ? renderRichView(rendered, session.locale)
     : undefined;
-  const displayKind = richHtml ? "text" : payload.kind;
+  const displayKind = showWidget ? "widget" : richHtml ? "text" : payload.kind;
   const fallBackToSimpleView = async () => {
-    await sessionPatch(db, session, { simpleView: true }, now);
+    await sessionPatch(db, session, { simpleView: true, ...(session.view === "quantity" ? { view: "product" } : {}) }, now);
     await deliverView(db, provider, connection, update, notice, appOrigin, now);
   };
 
   const token = botTokenFor(connection);
   let activeMessageId = session.activeMessageId;
-  const sameKind = activeMessageId !== null && session.activeMessageKind === displayKind;
+  const sameKind = activeMessageId !== null && !showWidget && session.activeMessageKind === displayKind;
   if (sameKind && activeMessageId) {
     try {
       if (richHtml && provider.editRichMessage) {
@@ -291,7 +303,22 @@ async function deliverView(
   }
 
   if (!activeMessageId) {
-    if (richHtml && provider.sendRichMessage) {
+    if (showWidget && view.kind === "product" && provider.sendQuantityWidget) {
+      try {
+        const sent = await provider.sendQuantityWidget({
+          token,
+          chatId: update.telegramChatId,
+          html: renderQuantityWidget(view.product, session.locale, session.navigationRevision, view.cartQuantity),
+          keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
+        });
+        activeMessageId = sent.messageId;
+      } catch (error) {
+        if (error instanceof TelegramProviderError && error.code === "widget_rejected") {
+          return fallBackToSimpleView();
+        }
+        throw error;
+      }
+    } else if (richHtml && provider.sendRichMessage) {
       try {
         const sent = await provider.sendRichMessage({
           token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard,
@@ -709,6 +736,7 @@ export async function deliverUpdate(
     connection: ChannelConnection;
     update: ChannelUpdate;
     checkoutKey?: string;
+    widgetQueryId?: string;
     provider: TelegramProvider;
     appOrigin: string;
     now?: Date;
@@ -725,6 +753,21 @@ export async function deliverUpdate(
     const copy = channelBotCopy[buyerSession?.locale ?? storefront.defaultLocale];
     const token = botTokenFor(connection);
 
+    if (input.widgetQueryId) {
+      try {
+        await provider.answerQuantityWidget?.({
+          token,
+          queryId: input.widgetQueryId,
+          result: notice === "none" ? "ok" : "unavailable",
+        });
+      } catch {
+        // The committed cart and updated product card remain the source of truth.
+      }
+      if (notice !== "none") {
+        await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+        return "processed";
+      }
+    }
     if (update.callbackQueryId) {
       try {
         await provider.answerCallbackQuery({
