@@ -130,6 +130,12 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
   await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
 
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
+  expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    chatId: "42",
+    keyboard: [[{ text: "العودة إلى نكمل", url: `${dashboard}/ar/app/stores/${f.store.id}#channel-title` }]],
+  }));
+
   const other = await fixture();
   await expect(provisionManagedBot(db, {
     ...other.request("storefront"), attemptId: a!.id, managerProvider: f.managerProvider, provider: f.provider,

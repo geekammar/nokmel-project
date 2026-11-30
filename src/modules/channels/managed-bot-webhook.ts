@@ -12,7 +12,7 @@ import {
   verifyChannelSecret,
 } from "./secret-box";
 import { TelegramProviderError, type TelegramManagerProvider, type TelegramProvider } from "./telegram-provider";
-import { assertWebhookSecretHeader } from "./validation";
+import { assertAppOrigin, assertWebhookSecretHeader } from "./validation";
 
 export async function handleManagedBotWebhook(db: Database, input: {
   purpose: ManagedBotPurpose;
@@ -117,14 +117,17 @@ export async function handleManagedBotWebhook(db: Database, input: {
   }
 
   if (event.type === "created") {
-    await db.transaction(async (tx) => {
-      const [attempt] = await tx.select().from(managedBotAttempts).where(and(
+    const destination = await db.transaction(async (tx) => {
+      const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
+        .from(managedBotAttempts)
+        .innerJoin(stores, eq(stores.id, managedBotAttempts.storeId)).where(and(
         scope,
         gt(managedBotAttempts.expiresAt, now),
         eq(managedBotAttempts.telegramUserId, event.userId),
         eq(managedBotAttempts.suggestedUsername, event.username),
         isNull(managedBotAttempts.childBotId),
-      )).for("update").limit(1);
+      )).for("update", { of: managedBotAttempts }).limit(1);
+      const attempt = result?.attempt;
       if (!attempt || event.botId === manager.botId ||
           !(await activeManagedOwner(tx, attempt.storeId, attempt.ownerId))) return;
       // The generated username disambiguates concurrent requests from the same
@@ -132,9 +135,30 @@ export async function handleManagedBotWebhook(db: Database, input: {
       await tx.update(managedBotAttempts).set({
         childBotId: event.botId, challengeCiphertext: null,
       }).where(eq(managedBotAttempts.id, attempt.id));
+      return { storeId: attempt.storeId, locale: result.locale };
     }).catch((error: unknown) => {
       if (!isUniqueViolation(error)) throw error;
     });
+    if (destination) {
+      const anchor = input.purpose === "storefront" ? "channel-title" : "notifications-title";
+      const ar = destination.locale === "ar";
+      try {
+        const origin = assertAppOrigin(process.env.APP_ORIGIN);
+        await input.provider.sendMessage({
+          token: manager.token,
+          chatId: event.userId,
+          text: ar ? "تم إنشاء البوت. ارجع إلى نكمل لإكمال الربط." : "Bot created. Return to Nokmel to finish linking.",
+          keyboard: [[{
+            text: ar ? "العودة إلى نكمل" : "Back to Nokmel",
+            url: `${origin}/${destination.locale}/app/stores/${destination.storeId}#${anchor}`,
+          }]],
+        });
+      } catch (error) {
+        if (!(error instanceof TelegramProviderError) && !(error instanceof AppError)) throw error;
+        // The creation record is committed and remains resumable in the dashboard.
+        console.warn("Managed bot return link could not be sent.");
+      }
+    }
     return;
   }
 
