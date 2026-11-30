@@ -203,6 +203,7 @@ async function deliverView(
     locale: session.locale,
     revision: session.navigationRevision,
     appOrigin,
+    botUsername: connection.botUsername,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct

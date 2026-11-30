@@ -112,13 +112,15 @@ function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
 
 export function renderChannelView(
   view: ChannelView,
-  input: { locale: "ar" | "en"; revision: number; appOrigin: string },
+  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null },
 ): RenderedChannelView {
   const copy = channelBotCopy[input.locale];
+  const cartLabel = "cartCount" in view && view.cartCount > 0
+    ? `${copy.cart} (${view.cartCount})`
+    : copy.cart;
   if (view.kind === "home") {
     const lines = [view.storeName];
     if (view.greeting) lines.push("", view.greeting);
-    const cartLabel = view.cartCount > 0 ? `${copy.cart} (${view.cartCount})` : copy.cart;
     const keyboard: TelegramKeyboard = [
       [button(copy.browse, { action: "browse", revision: input.revision })],
       [button(cartLabel, { action: "cart", revision: input.revision })],
@@ -177,6 +179,7 @@ export function renderChannelView(
       navigation.push(button(copy.next, { action: "next", revision: input.revision }));
     }
     if (navigation.length > 0) keyboard.push(navigation);
+    keyboard.push([button(cartLabel, { action: "cart", revision: input.revision })]);
     keyboard.push(...commonRows(input.locale, input.revision));
     return {
       kind: "text",
@@ -446,28 +449,31 @@ export function renderChannelView(
   const lines = [product.name, "", product.category.name];
   if (product.description) lines.push("", product.description);
   lines.push("", formatChannelPrice(product.priceMinor, input.locale), productAvailability(product, input.locale));
-  const cartRow =
-    view.cartQuantity > 0
-      ? [
-          button(copy.inCart(view.cartQuantity), { action: "cart", revision: input.revision }),
-          button(copy.cart, { action: "cart", revision: input.revision }),
-        ]
-      : [
-          button(copy.addToCart, {
-            action: "add_to_cart",
-            revision: input.revision,
-            id: product.id,
-          }),
-          button(copy.cart, { action: "cart", revision: input.revision }),
-        ];
+  if (view.cartQuantity > 0) lines.push(copy.inCart(view.cartQuantity));
+  const cartRow = [button(cartLabel, { action: "cart", revision: input.revision })];
+  if (product.inStock && view.cartQuantity === 0) {
+    cartRow.unshift(button(copy.addToCart, {
+      action: "add_to_cart",
+      revision: input.revision,
+      id: product.id,
+    }));
+  }
   const keyboard: TelegramKeyboard = [
-    product.inStock ? cartRow : [button(copy.cart, { action: "cart", revision: input.revision })],
+    cartRow,
     [
       button(copy.askSeller, { action: "ask_seller", revision: input.revision }),
       button(copy.back, { action: "back", revision: input.revision }),
     ],
     ...commonRows(input.locale, input.revision),
   ];
+  if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
+    const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
+    const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
+    keyboard.splice(2, 0, [{
+      text: input.locale === "ar" ? "مشاركة المنتج" : "Share product",
+      url: `https://t.me/share/url?${shareQuery}`,
+    }]);
+  }
   if (product.imageMediaId) {
     const photoUrl = `${input.appOrigin}/api/media/${product.imageMediaId}`;
     return {

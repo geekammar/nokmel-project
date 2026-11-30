@@ -11,7 +11,6 @@ import {
 import {
   getBuyerCart,
   getBuyerOrder,
-  getCartItemQuantity,
   getQuoteForBuyer,
   listBuyerOrders,
   nextCheckoutStep,
@@ -28,6 +27,10 @@ export type LoadedChannelView = {
   view: ChannelView;
   unavailableProduct: boolean;
 };
+
+function countCartUnits(cart: BuyerCart): number {
+  return cart.items.reduce((count, item) => count + item.quantity, 0);
+}
 
 function cartItems(cart: BuyerCart, locale: "ar" | "en") {
   return cart.items.map((item) => ({
@@ -56,11 +59,10 @@ export async function loadChannelView(
       productId: session.productId,
     });
     if (product) {
-      const quantity = product.skuId
-        ? await getCartItemQuantity(executor, actor, product.skuId)
-        : 0;
+      const cart = await getBuyerCart(executor, actor);
+      const quantity = cart.items.find((item) => item.skuId === product.skuId)?.quantity ?? 0;
       return {
-        view: { kind: "product", product, cartQuantity: quantity },
+        view: { kind: "product", product, cartQuantity: quantity, cartCount: countCartUnits(cart) },
         unavailableProduct: false,
       };
     }
@@ -68,14 +70,17 @@ export async function loadChannelView(
 
   if (session.view === "results") {
     const stack = cursorStackOf(session);
-    const page = await getBuyerCatalog(executor, storefront.id, {
-      locale: session.locale,
-      categoryId: session.categoryId,
-      query: session.searchQuery,
-      offersOnly: session.offersOnly,
-      cursor: stack.at(-1),
-      limit: CHANNEL_PAGE_LIMIT,
-    });
+    const [page, cart] = await Promise.all([
+      getBuyerCatalog(executor, storefront.id, {
+        locale: session.locale,
+        categoryId: session.categoryId,
+        query: session.searchQuery,
+        offersOnly: session.offersOnly,
+        cursor: stack.at(-1),
+        limit: CHANNEL_PAGE_LIMIT,
+      }),
+      getBuyerCart(executor, actor),
+    ]);
     let title = session.offersOnly ? (session.locale === "ar" ? "العروض" : "Offers") : copy.browse;
     if (session.searchQuery) {
       title = copy.searchResults(session.searchQuery);
@@ -89,6 +94,7 @@ export async function loadChannelView(
     return {
       view: {
         kind: "results",
+        cartCount: countCartUnits(cart),
         title,
         items: page.items,
         hasPrevious: stack.length > 0,
@@ -232,7 +238,7 @@ export async function loadChannelView(
           : storefront.nameEn || storefront.name,
       greeting: session.locale === "ar" ? storefront.greetingAr : storefront.greetingEn,
       coverMediaId: storefront.coverMediaId,
-      cartCount: cart.items.reduce((count, item) => count + item.quantity, 0),
+      cartCount: countCartUnits(cart),
       hiddenEntries: storefront.hiddenStorefrontEntries,
       hasOffers: Boolean(offers?.items.length),
       contactUsername: contactUsername ?? null,

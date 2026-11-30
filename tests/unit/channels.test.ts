@@ -188,6 +188,7 @@ describe("channel-owned renderers", () => {
     const results = renderChannelView(
       {
         kind: "results",
+        cartCount: 4,
         title: "Products",
         items: [product],
         hasPrevious: false,
@@ -201,12 +202,18 @@ describe("channel-owned renderers", () => {
     }
     expect(results.keyboard.flat().some((button) => button.text === "التالي")).toBe(true);
 
+    expect(results.keyboard.flat().find((button) => button.callbackData === "g:4")?.text).toContain("(4)");
+
     const photo = renderChannelView(
-      { kind: "product", product, cartQuantity: 0 },
-      { locale: "en", revision: 5, appOrigin: "https://nokmel.test" },
+      { kind: "product", product, cartQuantity: 0, cartCount: 4 },
+      { locale: "en", revision: 5, appOrigin: "https://nokmel.test", botUsername: "ShopExampleBot" },
     );
     expect(photo.kind).toBe("photo");
     if (photo.kind === "photo") {
+      const share = photo.keyboard.flat().find((button) => button.text === "Share product");
+      expect(share?.url && new URL(share.url).searchParams.get("url")).toBe(
+        `https://t.me/ShopExampleBot?start=p_${product.id}`,
+      );
       expect(photo.photoUrl).toBe(`https://nokmel.test/api/media/${product.imageMediaId}`);
       expect(photo.keyboard.flat().some((button) => button.text === "Ask seller")).toBe(true);
     }

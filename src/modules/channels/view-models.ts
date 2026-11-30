@@ -17,6 +17,7 @@ export type ChannelHomeView = {
 
 export type ChannelResultsView = {
   kind: "results";
+  cartCount: number;
   title: string;
   items: BuyerCatalogItem[];
   hasPrevious: boolean;
@@ -27,6 +28,7 @@ export type ChannelProductView = {
   kind: "product";
   product: BuyerCatalogItem;
   cartQuantity: number;
+  cartCount: number;
 };
 
 export type ChannelCartItemView = {
