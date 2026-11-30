@@ -231,6 +231,7 @@ export const stores = pgTable(
     greetingAr: text("greeting_ar").notNull().default(""),
     greetingEn: text("greeting_en").notNull().default(""),
     supportPhone: text("support_phone").notNull().default(""),
+    hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
     currency: storeCurrency("currency").notNull().default("EGP"),
     coverMediaId: uuid("cover_media_id"),

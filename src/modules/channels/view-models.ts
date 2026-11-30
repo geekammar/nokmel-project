@@ -8,6 +8,8 @@ export type ChannelHomeView = {
   storeName: string;
   greeting: string;
   coverMediaId: string | null;
+  cartCount: number;
+  hiddenEntries: string[];
   categories: { id: string; name: string }[];
 };
 

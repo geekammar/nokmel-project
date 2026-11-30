@@ -213,10 +213,13 @@ export async function loadChannelView(
     };
   }
 
-  const categories = await listBuyerCategories(executor, storefront.id, {
-    locale: session.locale,
-    limit: 8,
-  });
+  const [categories, cart] = await Promise.all([
+    storefront.hiddenStorefrontEntries.includes("categories") ? [] : listBuyerCategories(executor, storefront.id, {
+      locale: session.locale,
+      limit: 8,
+    }),
+    getBuyerCart(executor, actor),
+  ]);
   return {
     view: {
       kind: "home",
@@ -226,6 +229,8 @@ export async function loadChannelView(
           : storefront.nameEn || storefront.name,
       greeting: session.locale === "ar" ? storefront.greetingAr : storefront.greetingEn,
       coverMediaId: storefront.coverMediaId,
+      cartCount: cart.items.reduce((count, item) => count + item.quantity, 0),
+      hiddenEntries: storefront.hiddenStorefrontEntries,
       categories: categories.map((category) => ({ id: category.id, name: category.name })),
     },
     unavailableProduct: requestedProduct,

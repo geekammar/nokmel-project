@@ -1,5 +1,6 @@
 "use client";
 
+import { storefrontMenuLabels, type StorefrontMenuEntry } from "@/shared/storefront-menu";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
@@ -14,6 +15,7 @@ type Settings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -29,6 +31,7 @@ type SaveResponse = {
 };
 
 export function StoreSettingsForm({
+  locale,
   storeId,
   settings,
   csrf,
@@ -40,6 +43,7 @@ export function StoreSettingsForm({
 }: {
   storeId: string;
   settings: Settings;
+  locale: "ar" | "en";
   csrf: string;
   copy: CatalogCopy["setup"];
   common: CatalogCopy["common"];
@@ -52,6 +56,7 @@ export function StoreSettingsForm({
   const [nameEn, setNameEn] = useState(settings.nameEn);
   const [greetingAr, setGreetingAr] = useState(settings.greetingAr);
   const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
+  const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
   const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
   const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
   const [coverMediaId, setCoverMediaId] = useState<string | null>(settings.coverMediaId);
@@ -78,6 +83,7 @@ export function StoreSettingsForm({
           greetingAr,
           greetingEn,
           supportPhone,
+          hiddenStorefrontEntries: hiddenEntries,
           defaultLocale,
           currency: "EGP",
           coverMediaId,
@@ -192,6 +198,25 @@ export function StoreSettingsForm({
         <span className="field-label">{copy.currency}</span>
         <p className="readonly-value">{common.currency} (EGP)</p>
       </div>
+      <fieldset className="storefront-menu-settings" disabled={disabled || pending}>
+        <legend>{locale === "ar" ? "أزرار الرئيسية في Telegram" : "Telegram home menu"}</legend>
+        <p className="form-note">
+          {locale === "ar" ? "عرض المنتجات والسلة يظهران دائمًا." : "All products and Cart are always visible."}
+        </p>
+        {(Object.keys(storefrontMenuLabels) as StorefrontMenuEntry[]).map((entry) => (
+          <label key={entry} className="storefront-menu-option">
+            <input
+              type="checkbox"
+              checked={!hiddenEntries.includes(entry)}
+              onChange={(event) => {
+                const visible = event.target.checked;
+                setHiddenEntries((previous) => visible ? previous.filter((item) => item !== entry) : [...previous, entry]);
+              }}
+            />
+            {storefrontMenuLabels[entry][locale === "ar" ? 0 : 1]}
+          </label>
+        ))}
+      </fieldset>
       <MediaUploadField
         storeId={storeId}
         kind="store_cover"

@@ -144,6 +144,7 @@ export default async function StoreWorkspacePage({
           <div className="workspace-grid">
             <div className="workspace-stack">
               <StoreSettingsForm
+                locale={locale}
                 storeId={storeId}
                 settings={settings}
                 csrf={csrf}

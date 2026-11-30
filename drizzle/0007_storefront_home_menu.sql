@@ -1,0 +1,1 @@
+ALTER TABLE "stores" ADD COLUMN "hidden_storefront_entries" text[] DEFAULT ARRAY[]::text[] NOT NULL;

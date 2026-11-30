@@ -17,6 +17,7 @@ export type StoreSettings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -41,6 +42,7 @@ export async function getStoreSettings(
       greetingAr: stores.greetingAr,
       greetingEn: stores.greetingEn,
       supportPhone: stores.supportPhone,
+      hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,

@@ -113,24 +113,38 @@ export function renderChannelView(
   if (view.kind === "home") {
     const lines = [view.storeName];
     if (view.greeting) lines.push("", view.greeting);
-    if (view.categories.length > 0) {
-      lines.push("", copy.categories, ...view.categories.map((category) => `• ${category.name}`));
-    }
-    lines.push("", copy.browse);
-    const keyboard: TelegramKeyboard = [];
+    const cartLabel = view.cartCount > 0 ? `${copy.cart} (${view.cartCount})` : copy.cart;
+    const keyboard: TelegramKeyboard = [
+      [button(copy.browse, { action: "browse", revision: input.revision })],
+      [button(cartLabel, { action: "cart", revision: input.revision })],
+    ];
     const categoryButtons = view.categories.map((category) =>
       button(category.name, { action: "category", revision: input.revision, id: category.id }),
     );
-    for (let index = 0; index < categoryButtons.length; index += 2) {
-      keyboard.push(categoryButtons.slice(index, index + 2));
+    if (!view.hiddenEntries.includes("categories") && categoryButtons.length > 0) {
+      lines.push("", copy.categories);
+      for (let index = 0; index < categoryButtons.length; index += 2) {
+        keyboard.push(categoryButtons.slice(index, index + 2));
+      }
     }
-    keyboard.push([button(copy.browse, { action: "browse", revision: input.revision })]);
-    keyboard.push(...commonRows(input.locale, input.revision));
-    return {
-      kind: "text",
-      text: truncate(lines.join("\n"), 3_800),
-      keyboard,
-    };
+    const options = [
+      { key: "orders", item: button(copy.myOrders, { action: "orders", revision: input.revision }) },
+      { key: "search", item: button(copy.search, { action: "search", revision: input.revision }) },
+      { key: "locale", item: button(copy.language, {
+        action: "locale", revision: input.revision, locale: input.locale === "ar" ? "en" : "ar",
+      }) },
+    ].filter(({ key }) => !view.hiddenEntries.includes(key));
+    for (let index = 0; index < options.length; index += 2) {
+      keyboard.push(options.slice(index, index + 2).map(({ item }) => item));
+    }
+    return view.coverMediaId
+      ? {
+          kind: "photo",
+          photoUrl: `${input.appOrigin}/api/media/${view.coverMediaId}`,
+          caption: truncate(lines.join("\n"), 1_000),
+          keyboard,
+        }
+      : { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
   }
 
   if (view.kind === "results") {
@@ -435,7 +449,7 @@ export function renderChannelView(
           button(copy.cart, { action: "cart", revision: input.revision }),
         ];
   const keyboard: TelegramKeyboard = [
-    cartRow,
+    product.inStock ? cartRow : [button(copy.cart, { action: "cart", revision: input.revision })],
     [
       button(copy.askSeller, { action: "ask_seller", revision: input.revision }),
       button(copy.back, { action: "back", revision: input.revision }),

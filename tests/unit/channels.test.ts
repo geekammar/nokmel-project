@@ -172,12 +172,18 @@ describe("channel-owned renderers", () => {
         storeName: "Store",
         greeting: "Welcome",
         coverMediaId: null,
+        cartCount: 3,
+        hiddenEntries: ["search"],
         categories: [{ id: product.category.id, name: "Drinks" }],
       },
       { locale: "en", revision: 3, appOrigin: "https://nokmel.test" },
     );
     expect(home.kind).toBe("text");
-    expect(home.keyboard.flat().map((button) => button.text)).toContain("All products");
+    expect(home.keyboard[0]?.map((button) => button.text)).toEqual(["All products"]);
+    expect(home.keyboard[1]?.[0]?.callbackData).toBe("g:3");
+    expect(home.keyboard[1]?.[0]?.text).toContain("(3)");
+    expect(home.keyboard.flat().some((button) => button.callbackData === "s:3")).toBe(false);
+    expect(home.keyboard.every((row) => row.length > 0)).toBe(true);
 
     const results = renderChannelView(
       {

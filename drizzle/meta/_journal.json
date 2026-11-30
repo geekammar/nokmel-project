@@ -50,6 +50,13 @@
       "when": 1795999192278,
       "tag": "0006_natural_dakota_north",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796036371958,
+      "tag": "0007_storefront_home_menu",
+      "breakpoints": true
     }
   ]
 }
