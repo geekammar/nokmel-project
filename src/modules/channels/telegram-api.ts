@@ -1,10 +1,11 @@
 import {
   TelegramProviderError,
+  type TelegramManagerProvider,
   type TelegramBotIdentity,
   type TelegramKeyboard,
   type TelegramProvider,
 } from "./telegram-provider";
-import { assertTelegramProviderUserId, assertTelegramUsername } from "./validation";
+import { assertBotToken, assertTelegramProviderUserId, assertTelegramUsername } from "./validation";
 
 const API_ORIGIN = "https://api.telegram.org";
 const RESPONSE_MAX_BYTES = 64 * 1_024;
@@ -283,6 +284,49 @@ export function createTelegramProvider(): TelegramProvider {
         callback_query_id: input.callbackQueryId,
         ...(input.text ? { text: input.text } : {}),
       });
+    },
+  };
+}
+
+export function createTelegramManagerProvider(): TelegramManagerProvider {
+  return {
+    async setManagerWebhook({ token, url, secretToken }) {
+      const result = await call(token, "setWebhook", {
+        url,
+        secret_token: secretToken,
+        allowed_updates: ["message", "managed_bot"],
+        drop_pending_updates: false,
+      });
+      if (result !== true) throw new TelegramProviderError("provider_rejected");
+    },
+    async requestManagedBot({ token, chatId, text, label, requestId, suggestedName, suggestedUsername }) {
+      const result = await call(token, "sendMessage", {
+        chat_id: chatId,
+        text,
+        reply_markup: {
+          keyboard: [[{
+            text: label,
+            request_managed_bot: {
+              request_id: requestId,
+              suggested_name: suggestedName,
+              suggested_username: suggestedUsername,
+            },
+          }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        },
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async getManagedBotToken({ token, botId }) {
+      const id = Number(assertTelegramProviderUserId(botId, "botId"));
+      if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
+      const result = await call(token, "getManagedBotToken", { user_id: id });
+      try {
+        return assertBotToken(result);
+      } catch {
+        throw new TelegramProviderError("provider_rejected");
+      }
     },
   };
 }

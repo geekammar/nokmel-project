@@ -101,3 +101,17 @@ export type TelegramProvider = {
     text?: string;
   }): Promise<void>;
 };
+
+export type TelegramManagerProvider = {
+  setManagerWebhook(input: { token: string; url: string; secretToken: string }): Promise<void>;
+  requestManagedBot(input: {
+    token: string;
+    chatId: string;
+    text: string;
+    label: string;
+    requestId: number;
+    suggestedName: string;
+    suggestedUsername: string;
+  }): Promise<{ messageId: number }>;
+  getManagedBotToken(input: { token: string; botId: string }): Promise<string>;
+};
