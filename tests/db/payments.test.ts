@@ -672,6 +672,24 @@ test("expiry cancels once, releases stock and a late proof stays a financial exc
   expect(afterReview.payment.exceptionOpen).toBe(false);
 });
 
+test("classifies proof at the deadline as late even before the expiry job runs", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "a");
+  const placed = await placeWalletOrder(setup);
+  const submitted = await submitReference(placed.actor, placed.order.id, {
+    senderPhone: "01100000005",
+    reference: "VF-DEADLINE-01",
+    now: placed.order.paymentExpiresAt!,
+  });
+
+  expect(submitted.late).toBe(true);
+  expect(submitted.order.paymentStatus).toBe("wallet_expired");
+  expect(submitted.order.fulfillmentStatus).toBe("cancelled");
+  expect(await reservationStatuses(placed.order.id)).toEqual(["released"]);
+  expect(await expireManualPayments(db, { now: placed.order.paymentExpiresAt! }))
+    .toEqual({ examined: 0, expired: 0 });
+});
+
 test("review and expiry race has exactly one winner", async () => {
   const admin = await adminPrincipal();
   const setup = await createStoreSetup(admin, "a");

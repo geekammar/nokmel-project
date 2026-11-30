@@ -1664,12 +1664,13 @@ test("places one COD order from Telegram with a durable receipt, replay and Home
   expect(wrongBuyerOrders).toHaveLength(0);
 });
 
-test("keeps the committed order when the receipt send fails and recovers on retry", async () => {
+test.each(["provider_rejected", "ambiguous"] as const)(
+  "keeps the committed order and handles receipt retry after %s", async (failure) => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
   const tenant = await checkoutTenant(admin, provider);
   const checkout = await checkoutToReview(tenant, provider, "500001");
-  provider.queueFailure("sendMessage", "provider_rejected");
+  provider.queueFailure("sendMessage", failure);
   const updateId = nextUpdateId();
   const confirmRaw = callbackQuery({
     updateId,
@@ -1688,9 +1689,11 @@ test("keeps the committed order when the receipt send fails and recovers on retr
     .select()
     .from(notificationIntents)
     .where(eq(notificationIntents.orderId, committed.id));
-  expect(failedIntent.status).toBe("failed");
+  expect(failedIntent.status).toBe(failure === "ambiguous" ? "unknown" : "failed");
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(0);
 
+  await db.update(channelBuyerSessions).set({ lastOrderId: null })
+    .where(eq(channelBuyerSessions.buyerId, checkout.buyerId));
   expect(await webhook(tenant.connectionId, tenant.secret, confirmRaw, provider)).toBe("processed");
   const ordersAfterRetry = await db
     .select()
@@ -1702,8 +1705,8 @@ test("keeps the committed order when the receipt send fails and recovers on retr
     .select()
     .from(notificationIntents)
     .where(eq(notificationIntents.orderId, committed.id));
-  expect(sentIntent.status).toBe("sent");
-  expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(1);
+  expect(sentIntent.status).toBe(failure === "ambiguous" ? "unknown" : "sent");
+  expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(failure === "ambiguous" ? 0 : 1);
 });
 
 
