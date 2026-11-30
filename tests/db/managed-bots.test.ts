@@ -1,0 +1,210 @@
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { channelConnections, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
+import type { Database } from "@/db/types";
+import {
+  confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
+  getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
+  managedBotAttempt, provisionManagedBot, TelegramProviderError, testNotificationBot, type TelegramProvider,
+} from "@/modules/channels";
+import type { Principal } from "@/modules/identity";
+import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
+import type { TelegramManagerProvider } from "@/modules/channels/telegram-provider";
+import { decryptChannelSecret } from "@/modules/channels/secret-box";
+import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
+
+const dashboard = "https://dashboard.example.test";
+const ingress = "https://telegram.example.test";
+const secrets = { storefront: "S".repeat(43), merchant: "M".repeat(43) };
+const managers = { storefront: `10001:${"A".repeat(35)}`, merchant: `10002:${"B".repeat(35)}` };
+const tokenFor = (id: number, letter = "C") => `${id}:${letter.repeat(35)}`;
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+let updateId = 0;
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("managed_bots");
+  ({ db, close } = openDatabase(disposable.url));
+});
+afterAll(async () => {
+  await close?.();
+  await disposable?.drop();
+});
+beforeEach(() => {
+  vi.stubEnv("APP_ORIGIN", dashboard);
+  vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", ingress);
+  vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", managers.storefront);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", managers.merchant);
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", secrets.storefront);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", secrets.merchant);
+  vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+});
+afterEach(() => vi.unstubAllEnvs());
+
+async function user(): Promise<Principal> {
+  const email = `${randomUUID()}@example.test`;
+  const [row] = await db.insert(users).values({ email, passwordHash: "fixture" }).returning();
+  return { userId: row.id, email, isPlatformAdmin: false, sessionId: randomUUID(),
+    csrfTokenHash: "fixture", sessionExpiresAt: new Date(Date.now() + 3_600_000) };
+}
+
+async function fixture() {
+  const owner = await user();
+  const member = await user();
+  const [store] = await db.insert(stores).values({ name: "Managed QA", createdBy: owner.userId }).returning();
+  await db.insert(memberships).values([
+    { storeId: store.id, userId: owner.userId, role: "owner" },
+    { storeId: store.id, userId: member.userId, role: "member" },
+  ]);
+
+  const botNames = new Map<string, string>();
+  const webhookUrls = new Map<string, string>();
+  const provider = {
+    ...createTelegramProvider(),
+    getMe: vi.fn<TelegramProvider["getMe"]>(async ({ token }) => ({
+      id: token.split(":")[0], username: botNames.get(token.split(":")[0]) ?? "fixture_bot",
+    })),
+    getWebhookUrl: vi.fn<TelegramProvider["getWebhookUrl"]>(async ({ token }) => webhookUrls.get(token) ?? ""),
+    setWebhook: vi.fn<TelegramProvider["setWebhook"]>(async ({ token, url }) => {
+      webhookUrls.set(token, url);
+    }),
+    sendMessage: vi.fn<TelegramProvider["sendMessage"]>(async () => ({ messageId: 101 })),
+  };
+  const managerProvider = {
+    setManagerWebhook: vi.fn(async () => undefined),
+    requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
+    getManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId))),
+  };
+  const event = (purpose: ManagedBotPurpose, payload: object, options?: { secret?: string; now?: Date }) => handleManagedBotWebhook(db, {
+    purpose, managerProvider, provider, secretHeader: options?.secret ?? secrets[purpose],
+    rawBody: Buffer.from(JSON.stringify({ update_id: ++updateId, ...payload })), now: options?.now,
+  });
+  const request = (purpose: ManagedBotPurpose) => ({ storeId: store.id, owner, purpose });
+  return { owner, member, store, botNames, provider, managerProvider, event, request };
+}
+
+function message<Fields extends object>(userId: number, fields: Fields, type = "private") {
+  return { message_id: ++updateId, chat: { type, id: userId },
+    from: { id: userId, is_bot: false, first_name: "Owner", username: "owner_tg" }, ...fields };
+}
+
+function challenge(link: string | null) {
+  return new URL(link!).searchParams.get("start")!;
+}
+
+test("correlates authenticated manager creation and rejects wrong roles, users, purposes and expired attempts", async () => {
+  const f = await fixture();
+  const req = f.request("storefront");
+  await expect(managedBotAttempt(db, { ...req, owner: f.member, start: true })).rejects.toMatchObject({ status: 403 });
+  const [a, b] = await Promise.all([
+    managedBotAttempt(db, { ...req, start: true }),
+    managedBotAttempt(db, { ...req, start: true }),
+  ]);
+  expect(a?.id).toBe(b?.id);
+  expect(a?.managerLink).toMatch(/^https:\/\/t\.me\/Nokmelxyz_bot\?start=/);
+  const start = { update_id: 500, message: message(42, { text: `/start ${challenge(a!.managerLink)}` }) };
+  await expect(f.event("storefront", start, { secret: secrets.merchant })).rejects.toMatchObject({ status: 401 });
+  await f.event("merchant", start);
+  await f.event("storefront", { message: { ...start.message, chat: { id: 42, type: "group" } } });
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  await f.event("storefront", start);
+  await f.event("storefront", start);
+  await f.event("storefront", { message: message(99, { text: start.message.text }) });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+
+  const username = f.managerProvider.requestManagedBot.mock.calls[0][0].suggestedUsername;
+  const bot = { id: 41001, is_bot: true, username };
+  await f.event("storefront", { message: message(99, { managed_bot_created: { bot } }) });
+  await f.event("merchant", { message: message(42, { managed_bot_created: { bot } }) });
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot: { ...bot, username: "changed_name_bot" } } }) });
+  await f.event("storefront", { managed_bot: { user: start.message.from, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) }, { now: a!.expiresAt });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+
+  const other = await fixture();
+  await expect(provisionManagedBot(db, {
+    ...other.request("storefront"), attemptId: a!.id, managerProvider: f.managerProvider, provider: f.provider,
+  })).rejects.toMatchObject({ status: 404 });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+});
+
+test("provisions two encrypted child bots, resumes failed installation and handles rotation and ownership changes", async () => {
+  const f = await fixture();
+  for (const [purpose, botId] of [["storefront", 42001], ["merchant", 42002]] as const) {
+    const req = f.request(purpose);
+    const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+    await f.event(purpose, { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+    const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+    f.botNames.set(String(botId), username);
+    await f.event(purpose, { message: message(42, { managed_bot_created: { bot: { id: botId, is_bot: true, username } } }) });
+    const input = { ...req, attemptId: attempt.id, provider: f.provider, managerProvider: f.managerProvider };
+    f.provider.setWebhook.mockRejectedValueOnce(new TelegramProviderError("provider_unavailable"));
+    await expect(provisionManagedBot(db, input)).rejects.toMatchObject({ status: 502 });
+    await provisionManagedBot(db, input);
+    const installed = f.provider.setWebhook.mock.lastCall![0];
+    expect(installed.url).toMatch(new RegExp(`^${ingress}/api/channels/`));
+    const count = f.provider.setWebhook.mock.calls.length;
+    await provisionManagedBot(db, input);
+    expect(f.provider.setWebhook).toHaveBeenCalledTimes(count);
+
+    const storefront = purpose === "storefront";
+    const status = storefront ? await getTelegramChannelStatus(db, f.owner, req.storeId)
+      : await getNotificationBotStatus(db, f.owner, req.storeId);
+    const id = ("connection" in status ? status.connection : status.bot)!.id;
+    const childProof = (sender: number) => ({
+      secretHeader: installed.secretToken, rawBody: Buffer.from(JSON.stringify({
+        update_id: ++updateId, message: message(sender, { text: `/start ${challenge(status.attempt!.deepLink)}` }),
+      })),
+    });
+    const childEvent = (sender: number) => storefront
+      ? handleTelegramWebhook(db, { ...childProof(sender), connectionId: id, provider: f.provider, appOrigin: dashboard })
+      : handleNotificationBotWebhook(db, { ...childProof(sender), botId: id });
+    const confirm = (actor: Principal) => {
+      const input = { storeId: req.storeId, attemptId: status.attempt!.id, operationKey: randomUUID() };
+      return storefront
+        ? confirmTelegramBotLink(db, actor, { ...input, connectionId: id })
+        : confirmNotificationBotLink(db, actor, { ...input, botId: id });
+    };
+    await childEvent(99);
+    await expect(confirm(f.owner)).rejects.toMatchObject({ code: storefront ? "channel_link_pending" : "notification_bot_link_pending" });
+    await childEvent(42);
+    await expect(confirm(f.member)).rejects.toMatchObject({ status: 403 });
+    await confirm(f.owner);
+    await expect(managedBotAttempt(db, { ...req, start: true })).rejects.toMatchObject({ status: 409 });
+
+    const table = storefront ? channelConnections : notificationBots;
+    const [current] = await db.select().from(table).where(eq(table.id, id));
+    expect(current).toMatchObject({ status: "active", providerBotId: String(botId), linkedTelegramUserId: "42" });
+    expect(current.botTokenCiphertext).not.toContain(tokenFor(botId));
+    expect(decryptChannelSecret(current.botTokenCiphertext)).toEqual(tokenFor(botId));
+  }
+
+  const notification = (userId: number) => ({ managed_bot: {
+    user: { id: userId, is_bot: false }, bot: { id: 42002, is_bot: true },
+  } });
+  const before = f.provider.setWebhook.mock.calls.length;
+  f.managerProvider.getManagedBotToken.mockResolvedValue(tokenFor(42002, "D"));
+  await f.event("merchant", notification(42));
+  await f.event("merchant", notification(42));
+  expect(f.provider.setWebhook).toHaveBeenCalledTimes(before + 1);
+  await expect(testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.provider,
+  })).resolves.toMatchObject({ status: "sent" });
+  expect(f.provider.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ token: tokenFor(42002, "D"), chatId: "42" }));
+
+  await f.event("merchant", notification(99));
+  await f.event("merchant", notification(42));
+  const [target] = await db.select().from(notificationTargets).where(eq(notificationTargets.storeId, f.store.id));
+  expect(target.active).toBe(false);
+  expect((await getNotificationBotStatus(db, f.owner, f.store.id)).bot?.status).toBe("revoked");
+  expect((await getTelegramChannelStatus(db, f.owner, f.store.id)).connection?.status).toBe("active");
+});

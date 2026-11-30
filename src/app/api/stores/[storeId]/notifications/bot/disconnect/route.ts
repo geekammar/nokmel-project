@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
-import { disconnectNotificationBot } from "@/modules/channels";
+import { AppError } from "@/modules/identity";
+import { disconnectNotificationBot, managedBotsEnabled } from "@/modules/channels";
 
 export async function POST(
   request: NextRequest,
@@ -10,7 +11,8 @@ export async function POST(
 ) {
   try {
     const { storeId } = await context.params;
-    const { db, principal } = await merchantRequest(request, storeId, "write");
+    const { db, principal, access } = await merchantRequest(request, storeId, "write");
+    if (managedBotsEnabled() && access.role !== "owner") throw new AppError("forbidden", 403);
     const body = await readJsonObject(request);
     const result = await disconnectNotificationBot(db, principal, {
       storeId,

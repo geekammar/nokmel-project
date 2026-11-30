@@ -1,0 +1,66 @@
+import { AppError } from "../identity";
+import { parseStartCommand } from "./telegram-update";
+import { assertTelegramUsername, WEBHOOK_BODY_MAX_BYTES } from "./validation";
+
+function objectOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function telegramId(value: unknown): string | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? String(value)
+    : null;
+}
+
+function usernameOf(value: unknown) {
+  try {
+    return assertTelegramUsername(value);
+  } catch {
+    return null;
+  }
+}
+
+export function parseManagedBotUpdate(body: Buffer) {
+  if (body.byteLength > WEBHOOK_BODY_MAX_BYTES) throw new AppError("webhook_invalid", 400);
+  let update;
+  try {
+    update = objectOf(JSON.parse(body.toString("utf8")));
+  } catch {
+    throw new AppError("webhook_invalid", 400);
+  }
+  const updateId = update?.update_id;
+  if (!update || typeof updateId !== "number" || !Number.isSafeInteger(updateId) || updateId < 0) {
+    throw new AppError("webhook_invalid", 400);
+  }
+  const managed = objectOf(update.managed_bot);
+  if (managed) {
+    const user = objectOf(managed.user);
+    const bot = objectOf(managed.bot);
+    const userId = telegramId(user?.id);
+    const botId = telegramId(bot?.id);
+    return userId && botId && user?.is_bot === false && bot?.is_bot === true
+      ? { type: "updated" as const, userId, botId, username: usernameOf(bot?.username) }
+      : null;
+  }
+  const message = objectOf(update.message);
+  const chat = objectOf(message?.chat);
+  const from = objectOf(message?.from);
+  const userId = telegramId(from?.id);
+  if (!message || !userId || from?.is_bot !== false || chat?.type !== "private" ||
+      telegramId(chat.id) !== userId) return null;
+
+  const bot = objectOf(objectOf(message.managed_bot_created)?.bot);
+  if (bot) {
+    const botId = telegramId(bot.id);
+    const username = usernameOf(bot.username);
+    return botId && bot.is_bot === true && username
+      ? { type: "created" as const, userId, botId, username }
+      : null;
+  }
+  const challenge = typeof message.text === "string" && parseStartCommand(message.text)?.token;
+  return challenge
+    ? { type: "start" as const, userId, challenge, username: usernameOf(from.username), updateId: String(updateId) }
+    : null;
+}

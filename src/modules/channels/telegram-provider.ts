@@ -7,6 +7,7 @@ export type TelegramInlineButton = {
 export type TelegramKeyboard = TelegramInlineButton[][];
 
 export type TelegramBotIdentity = {
+  canManageBots?: boolean;
   id: string;
   username: string;
 };

@@ -51,6 +51,9 @@ export async function recordLinkCandidate(
     .for("update")
     .limit(1);
   if (!attempt) return { notice: "none", processed: true };
+  if (attempt.expectedTelegramUserId && attempt.expectedTelegramUserId !== telegramUserId) {
+    return { notice: "none", processed: true };
+  }
 
   if (
     attempt.state === "confirmed" ||

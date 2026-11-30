@@ -1,5 +1,6 @@
 "use client";
 
+import { ManagedBotPanel } from "./managed-bot-panel";
 import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
@@ -48,6 +49,8 @@ export function TelegramChannelPanel({
   errors,
   approved,
   disabled,
+  managed,
+  owner,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -57,6 +60,8 @@ export function TelegramChannelPanel({
   errors: Record<string, string>;
   approved: boolean;
   disabled: boolean;
+  managed: boolean;
+  owner: boolean;
 }) {
   const [status, setStatus] = useState(initialStatus);
   const [botToken, setBotToken] = useState("");
@@ -185,6 +190,9 @@ export function TelegramChannelPanel({
         <p className="form-notice">{copy.disabledNotice}</p>
       ) : (
         <>
+          {managed && approved && owner && !polling ? (
+            <ManagedBotPanel storeId={storeId} purpose="storefront" csrf={csrf} locale={locale} errors={errors} />
+          ) : null}
           {attempt ? (
             <div className="channel-state">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
@@ -232,9 +240,7 @@ export function TelegramChannelPanel({
                   {copy.expires}: <span dir="ltr">{expires}</span>
                 </p>
               ) : null}
-              {attempt.state === "expired" ||
-              attempt.state === "ambiguous" ||
-              attempt.state === "superseded" ? (
+              {!managed && ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
                 <button className="button button-secondary" type="button" onClick={resetAttempt}>
                   {copy.newAttempt}
                 </button>
@@ -242,7 +248,7 @@ export function TelegramChannelPanel({
             </div>
           ) : null}
 
-          {!attempt || ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
+          {!managed && (!attempt || ["expired", "ambiguous", "superseded"].includes(attempt.state)) ? (
             <form className="form-card form-card-flat" onSubmit={startLink} noValidate>
               <h3>{copy.setupTitle}</h3>
               <div className="field">

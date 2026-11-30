@@ -14,7 +14,7 @@ import {
 } from "@/modules/stores";
 import { channelCopy } from "@/i18n/channel";
 import { ordersCopy } from "@/i18n/orders";
-import { getTelegramChannelStatus } from "@/modules/channels";
+import { getTelegramChannelStatus, managedBotsEnabled } from "@/modules/channels";
 import { getManualWalletSettings } from "@/modules/payments";
 import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import { notificationsCopy } from "@/i18n/notifications";
@@ -45,6 +45,7 @@ export default async function StoreWorkspacePage({
   const db = database();
 
   let settings: StoreSettings;
+  let isStoreOwner: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   let zones: ShippingZone[];
   let categories;
@@ -55,6 +56,7 @@ export default async function StoreWorkspacePage({
   try {
     const result = await getStoreSettings(db, principal, storeId);
     settings = result.settings;
+    isStoreOwner = result.access.role === "owner";
     storeStatus = result.access.storeStatus;
     [zones, categories, products, channelStatus, wallet, notifications] = await Promise.all([
       listShippingZones(db, principal, storeId),
@@ -116,6 +118,8 @@ export default async function StoreWorkspacePage({
           csrf={csrf}
           copy={channelCopy[locale]}
           errors={identity.errors}
+          managed={managedBotsEnabled()}
+          owner={isStoreOwner}
           approved={telegramApproved}
           disabled={readOnly}
         />
@@ -127,6 +131,8 @@ export default async function StoreWorkspacePage({
           csrf={csrf}
           copy={notificationsText}
           errors={identity.errors}
+          managed={managedBotsEnabled()}
+          owner={isStoreOwner}
           approved={notificationBotApproved}
           disabled={readOnly}
         />

@@ -92,6 +92,10 @@ NOTIFICATION_SCHEDULER_APPROVED=true APP_ORIGIN=https://... DATABASE_URL=postgre
 
 Do not set `TELEGRAM_NOTIFICATION_BOT_APPROVED` or `NOTIFICATION_SCHEDULER_APPROVED` until an approved Staging notification bot exists and the exact Vercel plan and cron cadence are verified. No live Staging bot was linked and no real Staging merchant message was sent in this phase. `tests/db/notifications.test.ts` covers bot setup and proof, test, rotation, disconnect, cross-store scope, transactional order alerts, failed-alert isolation, concurrent and crashed dispatch, ambiguous sends, 429 retry-after, recovery, buyer receipt ownership, late financial exceptions, expiry/verification races and scheduler expiry. Migration `drizzle/0006_natural_dakota_north.sql` is applied locally and in CI only; no remote database was migrated. P07 is stacked on the unmerged P06 draft head and is not self-approved. The updated P07-onward gate requires explicit owner review before extending the draft stack; this draft is submitted for that decision.
 
+## Telegram Managed Bots
+
+With the Staging Managed Bots gate enabled, a store owner can create a storefront bot and a separate merchant notification bot from the workspace. The owner approves creation and proves the private chat in Telegram. Nokmel retrieves the child tokens through the two managers. See the [Staging setup and acceptance runbook](docs/staging-managed-bots.md).
+
 ## Verify
 
 ```sh

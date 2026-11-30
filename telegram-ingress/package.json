@@ -1,0 +1,6 @@
+{
+  "name": "nokmel-telegram-ingress",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" }
+}

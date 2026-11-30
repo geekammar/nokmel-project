@@ -5,6 +5,8 @@ import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
   createTelegramProvider,
+  managedBotsEnabled,
+  telegramWebhookOrigin,
   getNotificationBotStatus,
   rotateNotificationBot,
   startNotificationBotLink,
@@ -15,6 +17,7 @@ export async function POST(
   context: RouteContext<"/api/stores/[storeId]/notifications/bot/setup">,
 ) {
   try {
+    if (managedBotsEnabled()) throw new AppError("linking_disabled", 503);
     if (process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED !== "true") {
       throw new AppError("notification_bot_disabled", 503);
     }
@@ -26,7 +29,7 @@ export async function POST(
       storeId,
       botToken: body.botToken,
       operationKey: body.operationKey,
-      appOrigin: process.env.APP_ORIGIN,
+      appOrigin: telegramWebhookOrigin(),
       provider,
     };
     const started =

@@ -5,6 +5,8 @@ import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
   createTelegramProvider,
+  managedBotsEnabled,
+  telegramWebhookOrigin,
   getTelegramChannelStatus,
   startTelegramBotLink,
 } from "@/modules/channels";
@@ -14,6 +16,7 @@ export async function POST(
   context: RouteContext<"/api/stores/[storeId]/channel/telegram/link">,
 ) {
   try {
+    if (managedBotsEnabled()) throw new AppError("linking_disabled", 503);
     if (process.env.TELEGRAM_LINKING_APPROVED !== "true") {
       throw new AppError("linking_disabled", 503);
     }
@@ -24,7 +27,7 @@ export async function POST(
       storeId,
       botToken: body.botToken,
       operationKey: body.operationKey,
-      appOrigin: process.env.APP_ORIGIN,
+      appOrigin: telegramWebhookOrigin(),
       provider: createTelegramProvider(),
     });
     const status = await getTelegramChannelStatus(db, principal, storeId);

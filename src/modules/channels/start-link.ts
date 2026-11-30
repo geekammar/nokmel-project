@@ -1,9 +1,11 @@
+import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import {
   channelConnections,
   channelLinkAttempts,
+  managedBotAttempts,
   type ChannelConnection,
   type ChannelLinkAttempt,
 } from "@/db/schema";
@@ -61,6 +63,7 @@ export async function startTelegramBotLink(
     appOrigin: unknown;
     provider: TelegramProvider;
     now?: Date;
+    managedProvisioningId?: string;
   },
 ): Promise<StartedTelegramLink> {
   const storeId = assertUuid(input.storeId, "storeId");
@@ -77,7 +80,14 @@ export async function startTelegramBotLink(
     replayed: boolean;
   };
 
+  const managedInput = input.managedProvisioningId && {
+    id: input.managedProvisioningId, storeId, ownerId: actor!.userId, purpose: "storefront" as const, now,
+  };
   const prepared = await db.transaction(async (tx): Promise<Prepared> => {
+    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
+    if (managed && managed.botId !== botToken.split(":")[0]) {
+      throw new AppError("channel_provider_error", 502);
+    }
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
@@ -189,6 +199,8 @@ export async function startTelegramBotLink(
         secretHash: hashChannelSecret(attemptSecret),
         secretCiphertext: encryptChannelSecret(attemptSecret),
         state: "awaiting_telegram",
+        managedProvisioningId: input.managedProvisioningId,
+        expectedTelegramUserId: managed?.telegramUserId,
         expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
         createdAt: now,
         updatedAt: now,
@@ -235,11 +247,14 @@ export async function startTelegramBotLink(
   let currentAttempt = prepared.attempt;
 
   if (!currentConnection.providerVerifiedAt) {
-    const token = decryptChannelSecret(currentConnection.botTokenCiphertext);
+    const token = managedInput ? botToken : decryptChannelSecret(currentConnection.botTokenCiphertext);
     const webhookSecret = decryptChannelSecret(currentConnection.webhookSecretCiphertext);
     let bot: { id: string; username: string };
     try {
       bot = await input.provider.getMe({ token });
+      if (input.managedProvisioningId && bot.id !== botToken.split(":")[0]) {
+        throw new AppError("channel_provider_error", 502);
+      }
       const [other] = await db
         .select({ id: channelConnections.id })
         .from(channelConnections)
@@ -273,16 +288,17 @@ export async function startTelegramBotLink(
     try {
       let expired = false;
       await db.transaction(async (tx) => {
-        const [attempt] = await tx
-          .select()
-          .from(channelLinkAttempts)
-          .where(eq(channelLinkAttempts.id, currentAttempt.id))
-          .for("update")
-          .limit(1);
+        if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
         const [connection] = await tx
           .select()
           .from(channelConnections)
           .where(eq(channelConnections.id, currentConnection.id))
+          .for("update")
+          .limit(1);
+        const [attempt] = await tx
+          .select()
+          .from(channelLinkAttempts)
+          .where(eq(channelLinkAttempts.id, currentAttempt.id))
           .for("update")
           .limit(1);
         if (!attempt || !connection) throw new AppError("conflict", 409);
@@ -316,9 +332,14 @@ export async function startTelegramBotLink(
             providerBotId: bot.id,
             botUsername: bot.username,
             providerVerifiedAt: now,
+            ...(managedInput ? { botTokenCiphertext: encryptChannelSecret(token) } : {}),
             updatedAt: now,
           })
           .where(eq(channelConnections.id, connection.id));
+        if (managedInput) {
+          await tx.update(managedBotAttempts).set({ provisionedAt: now })
+            .where(eq(managedBotAttempts.id, managedInput.id));
+        }
       });
       if (expired) throw new AppError("channel_link_expired", 409);
     } catch (error) {

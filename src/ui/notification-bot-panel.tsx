@@ -1,5 +1,6 @@
 "use client";
 
+import { ManagedBotPanel } from "./managed-bot-panel";
 import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
@@ -74,6 +75,8 @@ export function NotificationBotPanel({
   errors,
   approved,
   disabled,
+  managed,
+  owner,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -83,6 +86,8 @@ export function NotificationBotPanel({
   errors: Record<string, string>;
   approved: boolean;
   disabled: boolean;
+  managed: boolean;
+  owner: boolean;
 }) {
   const [overview, setOverview] = useState(initialOverview);
   const [token, setToken] = useState("");
@@ -334,6 +339,9 @@ export function NotificationBotPanel({
         <p className="form-notice">{approved ? copy.readOnly : copy.disabledNotice}</p>
       ) : (
         <>
+          {managed && approved && owner && !active && !polling ? (
+            <ManagedBotPanel storeId={storeId} purpose="merchant" csrf={csrf} locale={locale} errors={errors} />
+          ) : null}
           {attempt ? (
             <div className="channel-state">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
@@ -394,26 +402,26 @@ export function NotificationBotPanel({
               >
                 {pending === "test" ? copy.testing : copy.test}
               </button>
-              <button
+              {!managed ? <button
                 className="button button-secondary"
                 type="button"
                 onClick={() => setRotateOpen((value) => !value)}
                 disabled={pending !== null}
               >
                 {copy.rotateTitle}
-              </button>
-              <button
+              </button> : null}
+              {(!managed || owner) ? <button
                 className="button button-secondary"
                 type="button"
                 onClick={disconnect}
                 disabled={pending !== null}
               >
                 {pending === "disconnect" ? copy.disconnecting : copy.disconnect}
-              </button>
+              </button> : null}
             </div>
           ) : null}
 
-          {active && rotateOpen ? (
+          {!managed && active && rotateOpen ? (
             <form className="form-card form-card-flat" onSubmit={(event) => startSetup(event, true)} noValidate>
               <h3>{copy.rotateTitle}</h3>
               <p className="muted">{copy.rotateHint}</p>
@@ -440,7 +448,7 @@ export function NotificationBotPanel({
             </form>
           ) : null}
 
-          {!active && !attempt ? (
+          {!managed && !active && !attempt ? (
             <form className="form-card form-card-flat" onSubmit={(event) => startSetup(event, false)} noValidate>
               <h3>{copy.setupTitle}</h3>
               <div className="field">
@@ -467,7 +475,7 @@ export function NotificationBotPanel({
             </form>
           ) : null}
 
-          {!active &&
+          {!managed && !active &&
           attempt &&
           ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
             <form className="form-card form-card-flat" onSubmit={(event) => startSetup(event, false)} noValidate>

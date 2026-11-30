@@ -133,12 +133,12 @@ export function createTelegramProvider(): TelegramProvider {
       if (!result || typeof result !== "object" || Array.isArray(result)) {
         throw new TelegramProviderError("provider_rejected");
       }
-      const raw = result as { id?: unknown; username?: unknown };
+      const raw = result as { id?: unknown; username?: unknown; can_manage_bots?: unknown };
       try {
         const id = assertTelegramProviderUserId(String(raw.id ?? ""), "botId");
         const username = assertTelegramUsername(raw.username);
         if (!username) throw new TelegramProviderError("provider_rejected");
-        return { id, username } satisfies TelegramBotIdentity;
+        return { id, username, ...(raw.can_manage_bots === true ? { canManageBots: true } : {}) } satisfies TelegramBotIdentity;
       } catch {
         throw new TelegramProviderError("provider_rejected");
       }
@@ -295,6 +295,7 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
         url,
         secret_token: secretToken,
         allowed_updates: ["message", "managed_bot"],
+        max_connections: 1,
         drop_pending_updates: false,
       });
       if (result !== true) throw new TelegramProviderError("provider_rejected");

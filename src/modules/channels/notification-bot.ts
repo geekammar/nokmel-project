@@ -1,8 +1,10 @@
+import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
   channelConnections,
+  managedBotAttempts,
   notificationBotAttempts,
   notificationBots,
   stores,
@@ -271,6 +273,7 @@ export async function startNotificationBotLink(
     provider: TelegramProvider;
     rotate?: boolean;
     now?: Date;
+    managedProvisioningId?: string;
   },
 ): Promise<StartedNotificationBot> {
   const storeId = assertUuid(input.storeId, "storeId");
@@ -288,7 +291,14 @@ export async function startNotificationBotLink(
     replayed: boolean;
   };
 
+  const managedInput = input.managedProvisioningId && {
+    id: input.managedProvisioningId, storeId, ownerId: actor!.userId, purpose: "merchant" as const, now,
+  };
   const prepared = await db.transaction(async (tx): Promise<Prepared> => {
+    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
+    if (managed && managed.botId !== botToken.split(":")[0]) {
+      throw new AppError("channel_provider_error", 502);
+    }
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existingOperation = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existingOperation) {
@@ -416,6 +426,8 @@ export async function startNotificationBotLink(
         secretHash: hashChannelSecret(attemptSecret),
         secretCiphertext: encryptChannelSecret(attemptSecret),
         state: "awaiting_telegram",
+        managedProvisioningId: input.managedProvisioningId,
+        expectedTelegramUserId: managed?.telegramUserId,
         expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
         createdAt: now,
         updatedAt: now,
@@ -460,11 +472,14 @@ export async function startNotificationBotLink(
   let currentAttempt = prepared.attempt;
 
   if (!currentBot.providerVerifiedAt) {
-    const token = notificationBotToken(currentBot);
+    const token = managedInput ? botToken : notificationBotToken(currentBot);
     const webhookSecret = notificationBotWebhookSecret(currentBot);
     let providerBot: { id: string; username: string };
     try {
       providerBot = await input.provider.getMe({ token });
+      if (input.managedProvisioningId && providerBot.id !== botToken.split(":")[0]) {
+        throw new AppError("channel_provider_error", 502);
+      }
       await assertProviderBotUnused(db, {
         botId: currentBot.id,
         providerBotId: providerBot.id,
@@ -488,16 +503,17 @@ export async function startNotificationBotLink(
 
     try {
       await db.transaction(async (tx) => {
-        const [attempt] = await tx
-          .select()
-          .from(notificationBotAttempts)
-          .where(eq(notificationBotAttempts.id, currentAttempt.id))
-          .for("update")
-          .limit(1);
+        if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
         const [bot] = await tx
           .select()
           .from(notificationBots)
           .where(eq(notificationBots.id, currentBot.id))
+          .for("update")
+          .limit(1);
+        const [attempt] = await tx
+          .select()
+          .from(notificationBotAttempts)
+          .where(eq(notificationBotAttempts.id, currentAttempt.id))
           .for("update")
           .limit(1);
         if (!attempt || !bot) throw new AppError("conflict", 409);
@@ -522,9 +538,14 @@ export async function startNotificationBotLink(
             providerBotId: providerBot.id,
             botUsername: providerBot.username,
             providerVerifiedAt: now,
+            ...(managedInput ? { botTokenCiphertext: encryptChannelSecret(token) } : {}),
             updatedAt: now,
           })
           .where(eq(notificationBots.id, bot.id));
+        if (managedInput) {
+          await tx.update(managedBotAttempts).set({ provisionedAt: now })
+            .where(eq(managedBotAttempts.id, managedInput.id));
+        }
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw new AppError("notification_bot_taken", 409);
@@ -629,6 +650,7 @@ export async function confirmNotificationBotLink(
       .limit(1);
     if (!attempt) throw new AppError("not_found", 404);
 
+    await assertManagedConfirmation(tx, attempt.managedProvisioningId, storeId, actor!.userId);
     if (attempt.state === "confirmed") {
       return { replayed: true as const, expired: false as const };
     }

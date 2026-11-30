@@ -120,6 +120,9 @@ export async function handleNotificationBotWebhook(
       .for("update")
       .limit(1);
     if (!attempt) return "ignored";
+    if (attempt.expectedTelegramUserId && attempt.expectedTelegramUserId !== candidate.telegramUserId) {
+      return "ignored";
+    }
 
     if (attempt.state === "confirmed" || attempt.state === "superseded") {
       return "ignored";

@@ -540,6 +540,37 @@ export const mediaBlobs = pgTable(
   ],
 );
 
+export const managedBotAttempts = pgTable(
+  "managed_bot_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    purpose: text("purpose").$type<"storefront" | "merchant">().notNull(),
+    managerBotId: text("manager_bot_id").notNull(),
+    suggestedUsername: text("suggested_username").notNull(),
+    challengeHash: text("challenge_hash").notNull(),
+    challengeCiphertext: text("challenge_ciphertext"),
+    telegramUserId: text("telegram_user_id"),
+    telegramUsername: text("telegram_username"),
+    childBotId: text("child_bot_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    managerStartUpdateId: text("manager_start_update_id"),
+    provisionedAt: timestamp("provisioned_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (table) => [
+    check("managed_bot_attempts_purpose", sql`${table.purpose} in ('storefront', 'merchant')`),
+    uniqueIndex("managed_bot_attempts_username_unique").on(table.suggestedUsername),
+    uniqueIndex("managed_bot_attempts_challenge_unique").on(table.challengeHash),
+    uniqueIndex("managed_bot_attempts_child_unique").on(table.childBotId),
+    index("managed_bot_attempts_store_purpose_idx").on(table.storeId, table.purpose, table.createdAt),
+  ],
+);
+
+export type ManagedBotAttempt = typeof managedBotAttempts.$inferSelect;
+
 export const channelConnections = pgTable(
   "channel_connections",
   {
@@ -584,6 +615,8 @@ export const channelLinkAttempts = pgTable(
     secretCiphertext: text("secret_ciphertext"),
     state: channelLinkState("state").notNull().default("awaiting_telegram"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    managedProvisioningId: uuid("managed_provisioning_id").references(() => managedBotAttempts.id),
+    expectedTelegramUserId: text("expected_telegram_user_id"),
     candidateTelegramUserId: text("candidate_telegram_user_id"),
     candidateChatId: text("candidate_chat_id"),
     candidateUsername: text("candidate_username"),
@@ -1174,6 +1207,8 @@ export const notificationBotAttempts = pgTable(
     secretCiphertext: text("secret_ciphertext"),
     state: notificationBotAttemptState("state").notNull().default("awaiting_telegram"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    managedProvisioningId: uuid("managed_provisioning_id").references(() => managedBotAttempts.id),
+    expectedTelegramUserId: text("expected_telegram_user_id"),
     candidateTelegramUserId: text("candidate_telegram_user_id"),
     candidateChatId: text("candidate_chat_id"),
     candidateUsername: text("candidate_username"),
