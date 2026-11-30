@@ -1692,6 +1692,8 @@ test.each(["provider_rejected", "ambiguous"] as const)(
   expect(failedIntent.status).toBe(failure === "ambiguous" ? "unknown" : "failed");
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(0);
 
+  await db.update(channelBuyerSessions).set({ lastOrderId: null })
+    .where(eq(channelBuyerSessions.buyerId, checkout.buyerId));
   expect(await webhook(tenant.connectionId, tenant.secret, confirmRaw, provider)).toBe("processed");
   const ordersAfterRetry = await db
     .select()

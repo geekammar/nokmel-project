@@ -10,7 +10,7 @@ import {
 } from "@/db/schema";
 import { getPublicStorefront } from "../stores";
 import { getBuyerProduct } from "../catalog";
-import { getBuyerOrder } from "../checkout";
+import { getBuyerOrder, loadOrderByCheckoutKey } from "../checkout";
 import { detectContentType } from "../media";
 import {
   loadOrderReceiptIntent,
@@ -390,16 +390,16 @@ async function deliverOrderConfirmed(
   connection: ChannelConnection,
   update: ChannelUpdate,
   session: ChannelBuyerSession,
+  checkoutKey: string | undefined,
   appOrigin: string,
   now: Date,
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
-  const orderId = session.lastOrderId;
-  if (!orderId) throw new Error("Confirmed order was not recorded on the buyer session.");
-  const order = await getBuyerOrder(
+  if (!checkoutKey) throw new Error("Checkout identity is required for receipt delivery.");
+  const order = await loadOrderByCheckoutKey(
     db,
     { buyerId: session.buyerId, storeId: connection.storeId },
-    orderId,
+    checkoutKey,
   );
   if (!order) throw new Error("Confirmed order was not found.");
   const intent = await loadOrderReceiptIntent(db, connection.storeId, order.id);
@@ -687,6 +687,7 @@ export async function deliverUpdate(
   input: {
     connection: ChannelConnection;
     update: ChannelUpdate;
+    checkoutKey?: string;
     provider: TelegramProvider;
     appOrigin: string;
     now?: Date;
@@ -750,7 +751,7 @@ export async function deliverUpdate(
       if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
       const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
       if (!session) throw new Error("Buyer session was not found.");
-      await deliverOrderConfirmed(db, provider, connection, update, session, input.appOrigin, now);
+      await deliverOrderConfirmed(db, provider, connection, update, session, input.checkoutKey, input.appOrigin, now);
       await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
       return "processed";
     }
