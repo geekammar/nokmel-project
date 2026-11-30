@@ -138,6 +138,7 @@ export type ChannelCallback =
       action:
         | "home"
         | "browse"
+        | "offers"
         | "search"
         | "next"
         | "previous"
@@ -163,6 +164,7 @@ export type ChannelCallback =
 const CALLBACK_ACTIONS = {
   h: "home",
   b: "browse",
+  of: "offers",
   s: "search",
   n: "next",
   v: "previous",

@@ -20,6 +20,7 @@ import {
   createProduct,
   publishProduct,
   updateProduct,
+  getBuyerCatalog,
 } from "../../src/modules/catalog";
 import {
   acceptInvitation,
@@ -300,6 +301,36 @@ test("rejects a stale price before writing an order", async () => {
       expectedVersion: quote.version,
     }),
   ).rejects.toMatchObject({ code: "checkout_stale" });
+  expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
+});
+
+test("features a product at its current price and blocks an old quote after pausing sale", async () => {
+  const setup = await setupStore();
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup);
+  const { product } = setup;
+  async function saveSaleSettings(revision: number, saleEnabled: boolean) {
+    return updateProduct(db, setup.merchant, {
+      ...product,
+      storeId: setup.storeId,
+      productId: product.id,
+      saleEnabled,
+      featuredOffer: true,
+      expectedRevision: revision,
+      operationKey: randomUUID(),
+    });
+  }
+  const featured = await saveSaleSettings(product.revision, true);
+  const offers = await getBuyerCatalog(db, setup.storeId, { locale: "en", offersOnly: true });
+  expect(offers.items).toMatchObject([{ id: product.id, priceMinor: product.priceMinor }]);
+
+  const paused = await saveSaleSettings(featured.revision, false);
+  expect(paused.onHand).toBe(product.onHand);
+  expect((await getBuyerCatalog(db, setup.storeId, { locale: "en", offersOnly: true })).items).toEqual([]);
+  await expect(addProductToCart(db, buyer(setup.storeId), { productId: product.id }))
+    .rejects.toMatchObject({ code: "cart_unavailable" });
+  await expect(confirmCheckout(db, actor, { checkoutKey: quote.checkoutKey, expectedVersion: quote.version }))
+    .rejects.toMatchObject({ code: "cart_unavailable" });
   expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
 });
 

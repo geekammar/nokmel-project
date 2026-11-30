@@ -27,6 +27,7 @@ export async function getBuyerProduct(
       categoryNameEn: categories.nameEn,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
+      saleEnabled: products.saleEnabled,
     })
     .from(products)
     .innerJoin(
@@ -64,7 +65,8 @@ export async function getBuyerProduct(
       name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
     },
     priceMinor: row.priceMinor,
-    inStock: row.onHand > 0,
+    inStock: row.saleEnabled && row.onHand > 0,
+    saleEnabled: row.saleEnabled,
     imageMediaId: media.get(row.id)?.id ?? null,
   };
 }

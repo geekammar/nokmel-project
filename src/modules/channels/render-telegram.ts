@@ -36,9 +36,14 @@ function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
   ];
 }
 
-function itemLine(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
   const copy = channelBotCopy[locale];
-  const stock = item.inStock ? copy.inStock : copy.outOfStock;
+  if (item.saleEnabled === false) return locale === "ar" ? "البيع متوقف مؤقتًا" : "Sale temporarily paused";
+  return item.inStock ? copy.inStock : copy.outOfStock;
+}
+
+function itemLine(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+  const stock = productAvailability(item, locale);
   return `• ${item.name} — ${formatChannelPrice(item.priceMinor, locale)} (${stock})`;
 }
 
@@ -118,6 +123,9 @@ export function renderChannelView(
       [button(copy.browse, { action: "browse", revision: input.revision })],
       [button(cartLabel, { action: "cart", revision: input.revision })],
     ];
+    if (view.hasOffers && !view.hiddenEntries.includes("offers")) {
+      keyboard.push([button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision: input.revision })]);
+    }
     const categoryButtons = view.categories.map((category) =>
       button(category.name, { action: "category", revision: input.revision, id: category.id }),
     );
@@ -134,6 +142,10 @@ export function renderChannelView(
         action: "locale", revision: input.revision, locale: input.locale === "ar" ? "en" : "ar",
       }) },
     ].filter(({ key }) => !view.hiddenEntries.includes(key));
+    if (view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername) &&
+        !view.hiddenEntries.includes("contact")) {
+      keyboard.push([{ text: input.locale === "ar" ? "تواصل معنا" : "Contact us", url: `https://t.me/${view.contactUsername}` }]);
+    }
     for (let index = 0; index < options.length; index += 2) {
       keyboard.push(options.slice(index, index + 2).map(({ item }) => item));
     }
@@ -433,7 +445,7 @@ export function renderChannelView(
   const product = view.product;
   const lines = [product.name, "", product.category.name];
   if (product.description) lines.push("", product.description);
-  lines.push("", formatChannelPrice(product.priceMinor, input.locale), product.inStock ? copy.inStock : copy.outOfStock);
+  lines.push("", formatChannelPrice(product.priceMinor, input.locale), productAvailability(product, input.locale));
   const cartRow =
     view.cartQuantity > 0
       ? [

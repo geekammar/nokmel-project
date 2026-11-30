@@ -37,6 +37,7 @@ export type CartItemView = {
   lineTotalMinor: number;
   onHand: number;
   categoryEnabled: boolean;
+  saleEnabled: boolean;
   productStatus: "draft" | "published" | "archived";
 };
 
@@ -121,6 +122,7 @@ export async function loadCartItems(
       onHand: inventory.onHand,
       categoryEnabled: categories.enabled,
       productStatus: products.status,
+      saleEnabled: products.saleEnabled,
       actualProductId: products.id,
     })
     .from(checkoutCartItems)
@@ -158,6 +160,7 @@ export async function loadCartItems(
     onHand: row.onHand,
     categoryEnabled: row.categoryEnabled,
     productStatus: row.productStatus,
+    saleEnabled: row.saleEnabled,
   }));
 }
 
@@ -204,6 +207,7 @@ async function assertSellableSku(tx: Executor, storeId: string, skuId: string): 
   const [row] = await tx
     .select({
       productStatus: products.status,
+      saleEnabled: products.saleEnabled,
       categoryEnabled: categories.enabled,
     })
     .from(productSkus)
@@ -217,7 +221,7 @@ async function assertSellableSku(tx: Executor, storeId: string, skuId: string): 
     )
     .where(and(eq(productSkus.storeId, storeId), eq(productSkus.id, skuId)))
     .limit(1);
-  if (!row || row.productStatus !== "published" || !row.categoryEnabled) {
+  if (!row || row.productStatus !== "published" || !row.categoryEnabled || !row.saleEnabled) {
     throw new AppError("cart_unavailable", 409);
   }
 }

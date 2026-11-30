@@ -41,7 +41,7 @@ export async function prepareCheckoutQuoteTx(
   if (items.length === 0) throw new AppError("cart_empty", 409);
 
   for (const item of items) {
-    if (item.productStatus !== "published" || !item.categoryEnabled) {
+    if (item.productStatus !== "published" || !item.categoryEnabled || !item.saleEnabled) {
       throw new AppError("cart_unavailable", 409);
     }
   }

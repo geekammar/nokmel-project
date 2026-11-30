@@ -9,6 +9,8 @@ export type ChannelHomeView = {
   greeting: string;
   coverMediaId: string | null;
   cartCount: number;
+  hasOffers?: boolean;
+  contactUsername?: string | null;
   hiddenEntries: string[];
   categories: { id: string; name: string }[];
 };

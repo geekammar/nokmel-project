@@ -20,6 +20,7 @@ export type BuyerCatalogItem = {
   category: { id: string; slug: string; name: string };
   priceMinor: number;
   inStock: boolean;
+  saleEnabled?: boolean;
   imageMediaId: string | null;
 };
 
@@ -41,6 +42,7 @@ export async function getBuyerCatalog(
     cursor?: unknown;
     categoryId?: unknown;
     query?: unknown;
+    offersOnly?: boolean;
   },
 ): Promise<BuyerCatalog> {
   const storeId = assertUuid(storeIdValue, "storeId");
@@ -71,6 +73,7 @@ export async function getBuyerCatalog(
       categoryNameEn: categories.nameEn,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
+      saleEnabled: products.saleEnabled,
       createdAt: products.createdAt,
     })
     .from(products)
@@ -91,6 +94,7 @@ export async function getBuyerCatalog(
         eq(products.storeId, storeId),
         eq(products.status, "published"),
         eq(categories.enabled, true),
+        input.offersOnly ? and(eq(products.featuredOffer, true), eq(products.saleEnabled, true)) : undefined,
         categoryId ? eq(products.categoryId, categoryId) : undefined,
         pattern
           ? or(
@@ -130,7 +134,8 @@ export async function getBuyerCatalog(
       name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
     },
     priceMinor: row.priceMinor,
-    inStock: row.onHand > 0,
+    inStock: row.saleEnabled && row.onHand > 0,
+    saleEnabled: row.saleEnabled,
     imageMediaId: media.get(row.id)?.id ?? null,
   }));
   const last = page.at(-1);

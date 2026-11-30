@@ -1,4 +1,6 @@
 export const storefrontMenuLabels = {
+  contact: ["تواصل معنا", "Contact us"],
+  offers: ["العروض", "Offers"],
   categories: ["الأقسام", "Categories"],
   locale: ["اللغة", "Language"],
   orders: ["طلباتي", "My orders"],

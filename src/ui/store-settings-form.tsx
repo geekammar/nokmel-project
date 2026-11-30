@@ -15,6 +15,7 @@ type Settings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
@@ -56,6 +57,7 @@ export function StoreSettingsForm({
   const [nameEn, setNameEn] = useState(settings.nameEn);
   const [greetingAr, setGreetingAr] = useState(settings.greetingAr);
   const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
+  const [inquiryRecipient, setInquiryRecipient] = useState(settings.inquiryRecipient);
   const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
   const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
   const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
@@ -83,6 +85,7 @@ export function StoreSettingsForm({
           greetingAr,
           greetingEn,
           supportPhone,
+          inquiryRecipient,
           hiddenStorefrontEntries: hiddenEntries,
           defaultLocale,
           currency: "EGP",
@@ -217,6 +220,15 @@ export function StoreSettingsForm({
           </label>
         ))}
       </fieldset>
+      <div className="field">
+        <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات" : "Product inquiry recipient"}</label>
+        <select id="inquiry-recipient" value={inquiryRecipient} disabled={disabled || pending}
+          onChange={(event) => setInquiryRecipient(event.target.value === "notification" ? "notification" : "storefront")}>
+          <option value="storefront">{locale === "ar" ? "الحساب المرتبط ببوت المتجر" : "Account linked to the storefront bot"}</option>
+          <option value="notification">{locale === "ar" ? "الحساب المرتبط ببوت الإشعارات" : "Account linked to the notification bot"}</option>
+        </select>
+        <p className="form-note">{locale === "ar" ? "اربط حساب المستلم بالبوت المحدد قبل استقبال الاستفسارات." : "Link the recipient account to the selected bot before receiving inquiries."}</p>
+      </div>
       <MediaUploadField
         storeId={storeId}
         kind="store_cover"

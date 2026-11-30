@@ -131,6 +131,7 @@ function patchValues(patch: SessionPatch): SessionPatch {
     locale: patch.locale,
     categoryId: patch.categoryId,
     searchQuery: patch.searchQuery,
+    offersOnly: patch.offersOnly,
     cursorStack: patch.cursorStack,
     productId: patch.productId,
     inputState: patch.inputState,

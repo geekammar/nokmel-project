@@ -19,6 +19,7 @@ export async function POST(
       greetingAr: body.greetingAr,
       greetingEn: body.greetingEn,
       supportPhone: body.supportPhone,
+      inquiryRecipient: body.inquiryRecipient,
       hiddenStorefrontEntries: body.hiddenStorefrontEntries,
       defaultLocale: body.defaultLocale,
       currency: body.currency,

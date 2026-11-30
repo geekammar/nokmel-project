@@ -57,6 +57,13 @@
       "when": 1796036371958,
       "tag": "0007_storefront_home_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796037033140,
+      "tag": "0008_storefront_offer_sale_and_support",
+      "breakpoints": true
     }
   ]
 }

@@ -44,6 +44,7 @@ export async function loadChannelView(
   executor: Executor,
   storefront: PublicStorefront,
   session: ChannelBuyerSession,
+  contactUsername?: string | null,
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
   const actor = { buyerId: session.buyerId, storeId: storefront.id };
@@ -71,10 +72,11 @@ export async function loadChannelView(
       locale: session.locale,
       categoryId: session.categoryId,
       query: session.searchQuery,
+      offersOnly: session.offersOnly,
       cursor: stack.at(-1),
       limit: CHANNEL_PAGE_LIMIT,
     });
-    let title = copy.browse;
+    let title = session.offersOnly ? (session.locale === "ar" ? "العروض" : "Offers") : copy.browse;
     if (session.searchQuery) {
       title = copy.searchResults(session.searchQuery);
     } else if (session.categoryId) {
@@ -213,12 +215,13 @@ export async function loadChannelView(
     };
   }
 
-  const [categories, cart] = await Promise.all([
+  const [categories, cart, offers] = await Promise.all([
     storefront.hiddenStorefrontEntries.includes("categories") ? [] : listBuyerCategories(executor, storefront.id, {
       locale: session.locale,
       limit: 8,
     }),
     getBuyerCart(executor, actor),
+    storefront.hiddenStorefrontEntries.includes("offers") ? null : getBuyerCatalog(executor, storefront.id, { locale: session.locale, limit: 1, offersOnly: true }),
   ]);
   return {
     view: {
@@ -231,6 +234,8 @@ export async function loadChannelView(
       coverMediaId: storefront.coverMediaId,
       cartCount: cart.items.reduce((count, item) => count + item.quantity, 0),
       hiddenEntries: storefront.hiddenStorefrontEntries,
+      hasOffers: Boolean(offers?.items.length),
+      contactUsername: contactUsername ?? null,
       categories: categories.map((category) => ({ id: category.id, name: category.name })),
     },
     unavailableProduct: requestedProduct,

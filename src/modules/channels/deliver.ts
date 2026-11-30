@@ -34,6 +34,7 @@ import {
   renderWalletInstructions,
   type RenderedChannelView,
 } from "./render-telegram";
+import { loadNotificationBot, notificationBotToken } from "./notification-bot";
 import { createNotificationTransport } from "./notification-transport";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 
@@ -139,6 +140,20 @@ async function deliverPrompt(
   await sessionPatch(db, session, { promptMessageId: sent.messageId }, now);
 }
 
+async function inquiryDestination(
+  db: Database,
+  connection: ChannelConnection,
+  mode: "storefront" | "notification",
+) {
+  if (mode === "notification") {
+    const bot = await loadNotificationBot(db, connection.storeId);
+    if (bot?.status !== "active" || !bot.linkedTelegramChatId) return null;
+    return { chatId: bot.linkedTelegramChatId, username: bot.linkedTelegramUsername, token: () => notificationBotToken(bot) };
+  }
+  if (!connection.linkedTelegramChatId) return null;
+  return { chatId: connection.linkedTelegramChatId, username: connection.linkedTelegramUsername, token: () => botTokenFor(connection) };
+}
+
 async function deliverView(
   db: Database,
   provider: TelegramProvider,
@@ -162,7 +177,10 @@ async function deliverView(
     return;
   }
 
-  let loaded = await loadChannelView(db, storefront, session);
+  const contact = session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")
+    ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
+    : null;
+  let loaded = await loadChannelView(db, storefront, session, contact?.username);
   const unavailableProduct = loaded.unavailableProduct;
   if (loaded.unavailableProduct) {
     const nextRevision = session.navigationRevision + 1;
@@ -178,7 +196,7 @@ async function deliverView(
       productId: null,
       navigationRevision: nextRevision,
     };
-    loaded = await loadChannelView(db, storefront, session);
+    loaded = await loadChannelView(db, storefront, session, contact?.username);
   }
 
   const rendered = renderChannelView(loaded.view, {
@@ -315,15 +333,18 @@ async function deliverInquiry(
   const token = botTokenFor(connection);
   let status = inquiry.status;
 
-  if ((status === "pending" || status === "failed") && connection.linkedTelegramChatId) {
+  const storefront = await getPublicStorefront(db, connection.storeId);
+  const recipient = await inquiryDestination(db, connection, storefront.inquiryRecipient);
+  if ((status === "pending" || status === "failed") && recipient) {
     const product = await getBuyerProduct(db, connection.storeId, {
       locale: session.locale,
       productId: inquiry.productId,
     });
+    const productLink = connection.botUsername ? `https://t.me/${connection.botUsername}?start=p_${inquiry.productId}` : "";
     try {
       const sent = await provider.sendMessage({
-        token,
-        chatId: connection.linkedTelegramChatId,
+        token: recipient.token(),
+        chatId: recipient.chatId,
         text: copy.inquiryMessage({
           product: inquiry.productName,
           price: product ? formatChannelPrice(product.priceMinor, session.locale) : "",
@@ -331,7 +352,7 @@ async function deliverInquiry(
             ? `@${inquiry.buyerUsername}`
             : copy.buyerWithoutUsername,
           question: inquiry.question,
-        }),
+        }) + (productLink ? `\n\n${productLink}` : ""),
       });
       status = "sent";
       await db
@@ -353,7 +374,7 @@ async function deliverInquiry(
         throw error;
       }
     }
-  } else if (status === "pending" && !connection.linkedTelegramChatId) {
+  } else if (status === "pending" && !recipient) {
     status = "failed";
     await db
       .update(channelInquiries)

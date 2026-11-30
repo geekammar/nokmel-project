@@ -34,6 +34,7 @@ import {
 } from "../payments";
 import {
   assertSellerQuestion,
+  isUuid,
   decodeChannelCallback,
   type ChannelCallback,
 } from "./validation";
@@ -53,6 +54,7 @@ export type SessionPatch = {
   locale: "ar" | "en";
   categoryId: string | null;
   searchQuery: string | null;
+  offersOnly: boolean;
   cursorStack: string[];
   productId: string | null;
   inputState: "none" | "search" | "ask_seller" | "checkout";
@@ -90,6 +92,7 @@ function patchOf(
     locale: session.locale,
     categoryId: session.categoryId,
     searchQuery: session.searchQuery,
+    offersOnly: session.offersOnly,
     cursorStack: cursorStackOf(session),
     productId: session.productId,
     inputState: session.inputState,
@@ -119,6 +122,7 @@ const NO_PAYMENT = {
 function homePatch(session: ChannelBuyerSession): SessionPatch {
   return patchOf(session, {
     view: "home",
+    offersOnly: false,
     categoryId: null,
     searchQuery: null,
     cursorStack: [],
@@ -212,6 +216,7 @@ function confirmedPatch(
 ): SessionPatch {
   return patchOf(session, {
     view: "home",
+    offersOnly: false,
     categoryId: null,
     searchQuery: null,
     cursorStack: [],
@@ -399,9 +404,11 @@ export async function routeCallback(
   switch (callback.action) {
     case "home":
       return { patch: homePatch(session), notice: "none" };
+    case "offers":
     case "browse":
       return {
         patch: resultsPatch(session, {
+          offersOnly: callback.action === "offers",
           categoryId: null,
           searchQuery: null,
           cursorStack: [],
@@ -435,6 +442,7 @@ export async function routeCallback(
       if (!category) return { patch: {}, notice: "stale_menu" };
       return {
         patch: resultsPatch(session, {
+          offersOnly: false,
           categoryId: category.id,
           searchQuery: null,
           cursorStack: [],
@@ -468,6 +476,7 @@ export async function routeCallback(
         locale: input.locale,
         categoryId: session.categoryId,
         query: session.searchQuery,
+        offersOnly: session.offersOnly,
         cursor: stack.at(-1),
         limit: CHANNEL_PAGE_LIMIT,
       });
@@ -701,6 +710,12 @@ export async function routeText(
   const actor = actorOf(session);
 
   if (isCommand(text)) {
+    const productId = /^\/start(?:@[A-Za-z0-9_]+)?\s+p_([0-9a-f-]+)\s*$/i.exec(text.trim())?.[1];
+    if (isUuid(productId)) {
+      const product = await getBuyerProduct(executor, input.storeId, { locale: session.locale, productId });
+      if (!product) return { patch: homePatch(session), notice: "product_unavailable" };
+      return { patch: { ...homePatch(session), view: "product", productId: product.id }, notice: "none" };
+    }
     const start = parseStartCommand(text);
     if (start) return { patch: homePatch(session), notice: "none" };
     if (/^\/home(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
@@ -709,6 +724,7 @@ export async function routeText(
     if (/^\/browse(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
       return {
         patch: resultsPatch(session, {
+          offersOnly: false,
           categoryId: null,
           searchQuery: null,
           cursorStack: [],
@@ -851,6 +867,7 @@ export async function routeText(
       return {
         patch: resultsPatch(session, {
           categoryId: null,
+          offersOnly: false,
           searchQuery: query,
           cursorStack: [],
         }),

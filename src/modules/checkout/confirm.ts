@@ -53,7 +53,7 @@ async function lockProducts(
 ) {
   const rows = new Map<
     string,
-    { id: string; categoryId: string; status: "draft" | "published" | "archived"; nameAr: string; nameEn: string }
+    { id: string; categoryId: string; status: "draft" | "published" | "archived"; nameAr: string; nameEn: string; saleEnabled: boolean }
   >();
   for (const productId of [...new Set(productIds)].sort()) {
     const [row] = await tx
@@ -61,6 +61,7 @@ async function lockProducts(
         id: products.id,
         categoryId: products.categoryId,
         status: products.status,
+        saleEnabled: products.saleEnabled,
         nameAr: products.nameAr,
         nameEn: products.nameEn,
       })
@@ -220,7 +221,7 @@ export async function confirmCheckoutTx(
     const sku = skuRows.get(item.skuId);
     const line = quotedLines.find((candidate) => candidate.skuId === item.skuId);
     if (!product || !sku || !line) throw new AppError("checkout_stale", 409);
-    if (product.status !== "published" || !categoryEnabled.get(product.categoryId)) {
+    if (product.status !== "published" || !product.saleEnabled || !categoryEnabled.get(product.categoryId)) {
       throw new AppError("cart_unavailable", 409);
     }
     if (sku.productId !== product.id || line.productId !== product.id) {

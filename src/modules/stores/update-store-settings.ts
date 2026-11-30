@@ -29,6 +29,7 @@ export type UpdatedStoreSettings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
@@ -55,6 +56,7 @@ export async function updateStoreSettings(
     greetingAr: unknown;
     greetingEn: unknown;
     supportPhone: unknown;
+    inquiryRecipient?: unknown;
     hiddenStorefrontEntries?: unknown;
     defaultLocale: unknown;
     currency: unknown;
@@ -71,8 +73,12 @@ export async function updateStoreSettings(
   const greetingAr = assertStoreGreeting(input.greetingAr, "greetingAr");
   const greetingEn = assertStoreGreeting(input.greetingEn, "greetingEn");
   const supportPhone = assertSupportPhone(input.supportPhone);
+  const { inquiryRecipient } = input;
+  if (inquiryRecipient !== undefined && inquiryRecipient !== "storefront" && inquiryRecipient !== "notification") {
+    throw new AppError("invalid_input", 400, { field: "inquiryRecipient" });
+  }
   const entries = input.hiddenStorefrontEntries;
-  if (entries !== undefined && (!Array.isArray(entries) || entries.length > 4 || !entries.every(isStorefrontMenuEntry))) {
+  if (entries !== undefined && (!Array.isArray(entries) || entries.length > 6 || !entries.every(isStorefrontMenuEntry))) {
     throw new AppError("invalid_input", 400, { field: "hiddenStorefrontEntries" });
   }
   const defaultLocale = assertStoreLocale(input.defaultLocale);
@@ -95,6 +101,7 @@ export async function updateStoreSettings(
           greetingAr: stores.greetingAr,
           greetingEn: stores.greetingEn,
           supportPhone: stores.supportPhone,
+          inquiryRecipient: stores.inquiryRecipient,
           hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
           defaultLocale: stores.defaultLocale,
           currency: stores.currency,
@@ -141,6 +148,7 @@ export async function updateStoreSettings(
         greetingAr,
         greetingEn,
         supportPhone,
+        inquiryRecipient,
         hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
         defaultLocale,
         currency,
@@ -156,6 +164,7 @@ export async function updateStoreSettings(
         greetingAr: stores.greetingAr,
         greetingEn: stores.greetingEn,
         supportPhone: stores.supportPhone,
+        inquiryRecipient: stores.inquiryRecipient,
         hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
         defaultLocale: stores.defaultLocale,
         currency: stores.currency,
