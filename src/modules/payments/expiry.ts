@@ -14,7 +14,7 @@ export type ExpiredManualPayments = {
 
 export async function expireManualPaymentsTx(
   tx: Executor,
-  input: { now?: Date; limit?: unknown },
+  input: { now?: Date; limit?: unknown; order?: Pick<typeof orders.$inferSelect, "storeId" | "id"> },
 ): Promise<ExpiredManualPayments> {
   const now = input.now ?? new Date();
   const limit = parsePaymentExpiryLimit(input.limit);
@@ -23,6 +23,7 @@ export async function expireManualPaymentsTx(
     .from(orders)
     .where(
       and(
+        input.order ? and(eq(orders.storeId, input.order.storeId), eq(orders.id, input.order.id)) : undefined,
         eq(orders.paymentMethod, "manual_wallet"),
         inArray(orders.paymentStatus, ["wallet_awaiting_proof", "wallet_under_review"]),
         lte(orders.paymentExpiresAt, now),

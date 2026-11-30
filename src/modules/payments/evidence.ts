@@ -19,6 +19,7 @@ import {
   type PaymentAttemptMode,
 } from "./attempts";
 import { databasePaymentEvidenceStore } from "./database-evidence-store";
+import { expireManualPaymentsTx } from "./expiry";
 import { assertManualPaymentCanStart } from "./state";
 import {
   MANUAL_PAYMENT_EVIDENCE_MAX_BYTES,
@@ -116,7 +117,12 @@ export async function submitManualPaymentEvidenceTx(
     return { order, evidence: existing, late: existing.late, replayed: true };
   }
 
-  const order = await lockPaymentOrder(tx, actor, input.orderId);
+  let order = await lockPaymentOrder(tx, actor, input.orderId);
+  if (order.paymentStatus === "wallet_awaiting_proof" &&
+      order.paymentExpiresAt && order.paymentExpiresAt <= now) {
+    await expireManualPaymentsTx(tx, { now, limit: 1, order });
+    order = await lockPaymentOrder(tx, actor, order.id);
+  }
   const mode: PaymentAttemptMode = assertManualPaymentCanStart(order);
   const opened = await openManualPaymentAttemptTx(tx, actor, {
     orderId: input.orderId,

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import type { Database, Executor } from "@/db/types";
 import { memberships, stores } from "@/db/schema";
 import { AppError } from "./errors";
 import type { Principal } from "./sessions";
@@ -19,13 +19,14 @@ export function requirePlatformAdmin(principal: Principal | null): Principal {
 }
 
 async function loadMerchantAccess(
-  db: Database,
+  db: Executor,
   principal: Principal | null,
   storeId: string,
+  lock = false,
 ): Promise<MerchantAccess> {
   if (!principal) throw new AppError("forbidden", 403);
 
-  const [row] = await db
+  const query = db
     .select({
       membershipId: memberships.id,
       membershipStatus: memberships.status,
@@ -37,6 +38,7 @@ async function loadMerchantAccess(
     .innerJoin(stores, eq(stores.id, memberships.storeId))
     .where(and(eq(memberships.userId, principal.userId), eq(memberships.storeId, storeId)))
     .limit(1);
+  const [row] = await (lock ? query.for("share") : query);
 
   if (!row) throw new AppError("forbidden", 403);
   if (row.membershipStatus !== "active") throw new AppError("membership_revoked", 403);
@@ -50,12 +52,13 @@ async function loadMerchantAccess(
 }
 
 export async function requireMerchantAccess(
-  db: Database,
+  db: Executor,
   principal: Principal | null,
   storeId: string,
   mode: "read" | "write",
+  options?: { lock: true },
 ): Promise<MerchantAccess> {
-  const access = await loadMerchantAccess(db, principal, storeId);
+  const access = await loadMerchantAccess(db, principal, storeId, options?.lock);
   if (mode === "write" && access.storeStatus === "suspended") {
     throw new AppError("store_suspended", 403);
   }

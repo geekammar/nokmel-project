@@ -122,16 +122,16 @@ export async function executeOrderCommand(
   input: ExecuteOrderCommandInput,
 ): Promise<ExecutedOrderCommand> {
   const storeId = assertUuid(input.storeId, "storeId");
-  const access = await requireMerchantAccess(db, actor, storeId, "write");
   const orderId = assertOrderId(input.orderId);
   const source = assertOperationSource(input.source);
   const operationKey = assertOrderOperationKey(input.operationKey);
   const expectedVersion = assertOrderRevision(input.expectedVersion);
   const command = parseCommand(input);
   const now = input.now ?? new Date();
-  const operation = `orders.${command.type}:${access.storeId}:${orderId}`;
+  const operation = `orders.${command.type}:${storeId}:${orderId}`;
 
   return db.transaction(async (tx) => {
+    const access = await requireMerchantAccess(tx, actor, storeId, "write", { lock: true });
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {

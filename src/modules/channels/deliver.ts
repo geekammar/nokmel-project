@@ -405,7 +405,7 @@ async function deliverOrderConfirmed(
   const intent = await loadOrderReceiptIntent(db, connection.storeId, order.id);
   if (!intent) throw new Error("Receipt intent was not found.");
   const token = botTokenFor(connection);
-  if (intent.status !== "sent") {
+  if (intent.status === "pending" || intent.status === "failed") {
     const receipt = renderReceipt(order, {
       locale: session.locale,
       revision: session.navigationRevision,
@@ -436,7 +436,7 @@ async function deliverOrderConfirmed(
       order.id,
     );
     if (!instructionsIntent) throw new Error("Wallet instruction intent was not found.");
-    if (instructionsIntent.status !== "sent") {
+    if (instructionsIntent.status === "pending" || instructionsIntent.status === "failed") {
       const instructions = renderWalletInstructions(order, {
         locale: session.locale,
         revision: session.navigationRevision,
