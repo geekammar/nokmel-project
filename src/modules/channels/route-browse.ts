@@ -60,6 +60,7 @@ export type SessionPatch = {
   inputState: "none" | "search" | "ask_seller" | "checkout";
   pendingProductId: string | null;
   navigationRevision: number;
+  simpleView: boolean;
   checkoutStep: CheckoutStepValue | null;
   checkoutQuoteId: string | null;
   checkoutInputUpdateId: number | null;
@@ -98,6 +99,7 @@ function patchOf(
     inputState: session.inputState,
     pendingProductId: session.pendingProductId,
     navigationRevision: session.navigationRevision,
+    simpleView: session.simpleView,
     checkoutStep: session.checkoutStep,
     checkoutQuoteId: session.checkoutQuoteId,
     checkoutInputUpdateId: session.checkoutInputUpdateId,
@@ -169,6 +171,25 @@ function cartPatch(session: ChannelBuyerSession): SessionPatch {
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
   });
+}
+
+async function resumeShopping(executor: Executor, session: ChannelBuyerSession): Promise<RouteResult> {
+  const category = session.categoryId
+    ? await getBuyerCategory(executor, session.storeId, {
+        locale: session.locale,
+        categoryId: session.categoryId,
+      })
+    : null;
+  const missingCategory = session.categoryId !== null && category === null;
+  const patch = resultsPatch(session, missingCategory ? { categoryId: null, cursorStack: [] } : {});
+  if (!session.productId) return { patch, notice: "none" };
+
+  const product = await getBuyerProduct(executor, session.storeId, {
+    locale: session.locale,
+    productId: session.productId,
+  });
+  if (!product) return { patch, notice: "product_unavailable" };
+  return { patch: { ...patch, view: "product", productId: product.id }, notice: "none" };
 }
 
 function checkoutPatch(
@@ -520,21 +541,7 @@ export async function routeCallback(
           notice: "none",
         };
       }
-      if (session.view === "cart") {
-        return session.productId
-          ? {
-              patch: patchOf(session, {
-                view: "product",
-                inputState: "none",
-                pendingProductId: null,
-                checkoutStep: null,
-                checkoutQuoteId: null,
-                navigationRevision: nextRevision,
-              }),
-              notice: "none",
-            }
-          : { patch: homePatch(session), notice: "none" };
-      }
+      if (session.view === "cart") return resumeShopping(executor, session);
       if (session.view === "checkout") {
         return { patch: cartPatch(session), notice: "none" };
       }
@@ -566,16 +573,27 @@ export async function routeCallback(
         throw error;
       }
     }
+    case "resume":
+      return session.view === "cart"
+        ? resumeShopping(executor, session)
+        : { patch: {}, notice: "stale_menu" };
     case "cart":
       return { patch: cartPatch(session), notice: "none" };
     case "qty": {
-      if (session.view !== "cart") return { patch: {}, notice: "stale_menu" };
+      if (session.view !== "cart") {
+        if (session.view !== "product" || !session.productId) return { patch: {}, notice: "stale_menu" };
+        const product = await getBuyerProduct(executor, session.storeId, {
+          locale: session.locale,
+          productId: session.productId,
+        });
+        if (product?.skuId !== callback.id) return { patch: {}, notice: "stale_menu" };
+      }
       try {
         await setCartItemQuantityTx(executor, actor, {
           skuId: callback.id,
           quantity: callback.quantity,
         });
-        return { patch: cartPatch(session), notice: "none" };
+        return { patch: { navigationRevision: nextRevision }, notice: "none" };
       } catch (error) {
         const failure = checkoutFailure(error, session);
         if (failure) return failure;
@@ -710,11 +728,21 @@ export async function routeText(
   const actor = actorOf(session);
 
   if (isCommand(text)) {
-    const productId = /^\/start(?:@[A-Za-z0-9_]+)?\s+p_([0-9a-f-]+)\s*$/i.exec(text.trim())?.[1];
-    if (isUuid(productId)) {
+    const productId = /^\/start(?:@[A-Za-z0-9_]+)?\s+p_(\S*)\s*$/i.exec(text.trim())?.[1];
+    if (productId !== undefined) {
+      if (!isUuid(productId)) return { patch: homePatch(session), notice: "product_unavailable" };
       const product = await getBuyerProduct(executor, input.storeId, { locale: session.locale, productId });
       if (!product) return { patch: homePatch(session), notice: "product_unavailable" };
-      return { patch: { ...homePatch(session), view: "product", productId: product.id }, notice: "none" };
+      return { patch: { ...resultsPatch(session), view: "product", productId: product.id }, notice: "none" };
+    }
+    if (/^\/simple(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
+      return { patch: { simpleView: true, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
+    }
+    if (/^\/rich(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
+      return { patch: { simpleView: false, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
+    }
+    if (/^\/menu(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
+      return { patch: { ...homePatch(session), simpleView: true }, notice: "none" };
     }
     const start = parseStartCommand(text);
     if (start) return { patch: homePatch(session), notice: "none" };

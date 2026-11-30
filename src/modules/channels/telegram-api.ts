@@ -116,6 +116,9 @@ async function call(
         typeof retryAfter === "number" ? retryAfter : undefined,
       );
     }
+    if (method === "sendRichMessage" || (method === "editMessageText" && payload.rich_message)) {
+      throw new TelegramProviderError("rich_rejected");
+    }
     throw new TelegramProviderError("provider_rejected");
   }
   return body.result;
@@ -170,6 +173,22 @@ export function createTelegramProvider(): TelegramProvider {
         text: input.text,
         disable_web_page_preview: true,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
+      });
+    },
+    async sendRichMessage(input) {
+      const result = await call(input.token, "sendRichMessage", {
+        chat_id: input.chatId,
+        rich_message: { html: input.html },
+        reply_markup: keyboardPayload(input.keyboard),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async editRichMessage(input) {
+      await call(input.token, "editMessageText", {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+        rich_message: { html: input.html },
+        reply_markup: keyboardPayload(input.keyboard),
       });
     },
     async sendPhoto(input) {

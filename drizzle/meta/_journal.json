@@ -64,6 +64,13 @@
       "when": 1796037033140,
       "tag": "0008_storefront_offer_sale_and_support",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796039322069,
+      "tag": "0009_clever_mikhail_rasputin",
+      "breakpoints": true
     }
   ]
 }

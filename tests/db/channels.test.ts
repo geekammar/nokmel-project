@@ -982,9 +982,36 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   const { session: secondPageSession } = await buyerSession(tenant.connectionId, buyerId);
   expect(secondPageSession.cursorStack).toHaveLength(1);
   expect(provider.message(secondPageSession.activeMessageId!)?.text).toContain("Tea 1");
+  const cartData = callbackButton(provider, secondPageSession.activeMessageId!, (text) => text === "Cart");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: buyerId,
+    messageId: secondPageSession.activeMessageId!,
+    data: cartData,
+  }), provider)).toBe("processed");
+  const { session: cartSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(cartSession.view).toBe("cart");
+  const resumeData = callbackButton(provider, cartSession.activeMessageId!, (text) => text === "Continue shopping");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: buyerId,
+    messageId: cartSession.activeMessageId!,
+    data: resumeData,
+  }), provider)).toBe("processed");
+  expect(await webhook(tenant.connectionId, tenant.secret, privateMessage({
+    updateId: nextUpdateId(),
+    from: buyerId,
+    text: "/simple",
+  }), provider)).toBe("processed");
+  const { session: resumedSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(resumedSession.view).toBe("results");
+  expect(resumedSession.cursorStack).toEqual(secondPageSession.cursorStack);
+  expect(resumedSession.simpleView).toBe(true);
+  expect(provider.message(resumedSession.activeMessageId!)?.text).toContain("Tea 1");
+
   const previousData = callbackButton(
     provider,
-    secondPageSession.activeMessageId!,
+    resumedSession.activeMessageId!,
     (text) => text === "Previous",
   );
   await webhook(
@@ -993,7 +1020,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
     callbackQuery({
       updateId: nextUpdateId(),
       from: buyerId,
-      messageId: secondPageSession.activeMessageId!,
+      messageId: resumedSession.activeMessageId!,
       data: previousData,
     }),
     provider,

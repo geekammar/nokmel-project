@@ -25,6 +25,7 @@ import {
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
+import { renderRichView } from "./render-rich";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
 import { MAX_UPDATE_ATTEMPTS } from "./notices";
@@ -71,6 +72,7 @@ async function sessionPatch(
     view: "home" | "results" | "product";
     productId: string | null;
     navigationRevision: number;
+    simpleView: boolean;
     activeMessageId: number | null;
     activeMessageKind: "text" | "photo" | null;
     promptMessageId: number | null;
@@ -224,12 +226,29 @@ async function deliverView(
       ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
       : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
 
+  const view = loaded.view;
+  const richEligible = view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
+  const richHtml = richEligible && !session.simpleView && !prefix && process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true"
+    && provider.sendRichMessage && provider.editRichMessage
+    ? renderRichView(rendered, session.locale)
+    : undefined;
+  const displayKind = richHtml ? "text" : payload.kind;
+  const fallBackToSimpleView = async () => {
+    await sessionPatch(db, session, { simpleView: true }, now);
+    await deliverView(db, provider, connection, update, notice, appOrigin, now);
+  };
+
   const token = botTokenFor(connection);
   let activeMessageId = session.activeMessageId;
-  const sameKind = activeMessageId !== null && session.activeMessageKind === payload.kind;
+  const sameKind = activeMessageId !== null && session.activeMessageKind === displayKind;
   if (sameKind && activeMessageId) {
     try {
-      if (payload.kind === "photo") {
+      if (richHtml && provider.editRichMessage) {
+        await provider.editRichMessage({
+          token, chatId: update.telegramChatId, messageId: activeMessageId,
+          html: richHtml, keyboard: payload.keyboard,
+        });
+      } else if (payload.kind === "photo") {
         await provider.editMessageMedia({
           token,
           chatId: update.telegramChatId,
@@ -251,6 +270,8 @@ async function deliverView(
       if (!(error instanceof TelegramProviderError)) throw error;
       if (error.code === "message_not_modified") {
         // The active message already shows this view.
+      } else if (error.code === "rich_rejected") {
+        return fallBackToSimpleView();
       } else if (error.code === "message_not_found") {
         activeMessageId = null;
       } else {
@@ -270,7 +291,19 @@ async function deliverView(
   }
 
   if (!activeMessageId) {
-    if (payload.kind === "photo") {
+    if (richHtml && provider.sendRichMessage) {
+      try {
+        const sent = await provider.sendRichMessage({
+          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard,
+        });
+        activeMessageId = sent.messageId;
+      } catch (error) {
+        if (error instanceof TelegramProviderError && error.code === "rich_rejected") {
+          return fallBackToSimpleView();
+        }
+        throw error;
+      }
+    } else if (payload.kind === "photo") {
       const sent = await provider.sendPhoto({
         token,
         chatId: update.telegramChatId,
@@ -302,7 +335,7 @@ async function deliverView(
     session,
     {
       activeMessageId,
-      activeMessageKind: payload.kind,
+      activeMessageKind: displayKind,
       ...(session.promptMessageId && session.inputState === "none" ? { promptMessageId: null } : {}),
     },
     now,

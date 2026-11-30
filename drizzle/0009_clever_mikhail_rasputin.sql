@@ -1,0 +1,1 @@
+ALTER TABLE "channel_buyer_sessions" ADD COLUMN "simple_view" boolean DEFAULT false NOT NULL;

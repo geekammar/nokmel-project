@@ -13,6 +13,7 @@ export type TelegramBotIdentity = {
 
 export type TelegramProviderErrorCode =
   | "provider_rejected"
+  | "rich_rejected"
   | "provider_unavailable"
   | "ambiguous"
   | "message_not_found"
@@ -51,6 +52,19 @@ export type TelegramProvider = {
     messageId: number;
     text: string;
     keyboard?: TelegramKeyboard;
+  }): Promise<void>;
+  sendRichMessage?(input: {
+    token: string;
+    chatId: string;
+    html: string;
+    keyboard: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editRichMessage?(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    html: string;
+    keyboard: TelegramKeyboard;
   }): Promise<void>;
   sendPhoto(input: {
     token: string;

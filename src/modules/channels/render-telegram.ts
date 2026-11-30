@@ -3,6 +3,7 @@ import type { BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
 import type { TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
+import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
 
@@ -189,17 +190,22 @@ export function renderChannelView(
   }
 
   if (view.kind === "cart") {
+    const resume = button(input.locale === "ar" ? "متابعة التسوق" : "Continue shopping", {
+      action: "resume",
+      revision: input.revision,
+    });
     if (view.items.length === 0) {
       return {
         kind: "text",
         text: `${copy.cartTitle}\n\n${copy.cartEmpty}`,
         keyboard: [
-          [button(copy.browse, { action: "browse", revision: input.revision })],
+          [resume],
           ...commonRows(input.locale, input.revision),
         ],
       };
     }
-    const lines = [copy.cartTitle, ""];
+    const pieces = view.items.reduce((total, item) => total + item.quantity, 0);
+    const lines = [`${copy.cartTitle} (${pieces})`, ""];
     for (const item of view.items) {
       lines.push(
         `• ${item.name} × ${item.quantity} — ${formatChannelPrice(item.lineTotalMinor, input.locale)}`,
@@ -229,7 +235,7 @@ export function renderChannelView(
       ],
     ]);
     keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
-    keyboard.push([button(copy.browse, { action: "browse", revision: input.revision })]);
+    keyboard.push([resume]);
     keyboard.push(...commonRows(input.locale, input.revision));
     return {
       kind: "text",
@@ -401,6 +407,8 @@ export function renderChannelView(
       `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, input.locale)}`,
       `${copy.total}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
     ];
+    lines.push("", ...renderOrderProgress(order, input.locale));
+    lines.push(`${ar ? "آخر تحديث" : "Last updated"}: ${formatPaymentDate(order.updatedAt, input.locale)}`);
     if (order.carrier) lines.push(`${ar ? "شركة الشحن" : "Carrier"}: ${order.carrier}`);
     if (order.trackingNumber) lines.push(`${ar ? "رقم التتبع" : "Tracking number"}: ${order.trackingNumber}`);
     return {
@@ -466,10 +474,24 @@ export function renderChannelView(
     ],
     ...commonRows(input.locale, input.revision),
   ];
+  if (product.inStock && product.skuId && view.cartQuantity > 0) {
+    const selector = [];
+    if (view.cartQuantity > 1) {
+      selector.push(button("−", {
+        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity - 1,
+      }));
+    }
+    if (view.cartQuantity < 99) {
+      selector.push(button("+", {
+        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity + 1,
+      }));
+    }
+    keyboard.unshift(selector);
+  }
   if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
     const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
     const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
-    keyboard.splice(2, 0, [{
+    keyboard.splice(keyboard.length - 2, 0, [{
       text: input.locale === "ar" ? "مشاركة المنتج" : "Share product",
       url: `https://t.me/share/url?${shareQuery}`,
     }]);

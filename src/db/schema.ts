@@ -653,6 +653,7 @@ export const channelBuyerSessions = pgTable(
     productId: uuid("product_id"),
     inputState: channelInputState("input_state").notNull().default("none"),
     pendingProductId: uuid("pending_product_id"),
+    simpleView: boolean("simple_view").notNull().default(false),
     navigationRevision: integer("navigation_revision").notNull().default(0),
     activeMessageId: integer("active_message_id"),
     activeMessageKind: channelMessageKind("active_message_kind"),
