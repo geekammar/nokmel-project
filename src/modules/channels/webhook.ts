@@ -24,6 +24,7 @@ import { parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
 import {
   assertTelegramProviderUserId,
   assertWebhookSecretHeader,
+  decodeChannelCallback,
   WEBHOOK_BODY_MAX_BYTES,
 } from "./validation";
 import { loadConnection } from "./connections";
@@ -306,9 +307,11 @@ export async function handleTelegramWebhook(
   if (!row) throw new AppError("internal", 500);
   if (row.status === "processed") return "duplicate";
   if (row.status === "abandoned") return "abandoned";
+  const callback = decodeChannelCallback(update.callbackQuery?.data);
   const outcome: DeliveryOutcome = await deliverUpdate(db, {
     connection,
     update: row as ChannelUpdate,
+    checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     provider: input.provider,
     appOrigin: input.appOrigin,
     now,
