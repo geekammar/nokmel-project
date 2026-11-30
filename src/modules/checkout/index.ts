@@ -29,6 +29,8 @@ export {
   nextCheckoutStep,
   setCartItemQuantity,
   setCartItemQuantityTx,
+  setCartPaymentMethod,
+  setCartPaymentMethodTx,
   setCartZone,
   setCartZoneTx,
   updateCartField,

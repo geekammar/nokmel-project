@@ -10,6 +10,7 @@ import {
   channelLinkAttempts,
   channelUpdates,
   inventoryReservations,
+  manualPaymentEvidence,
   notificationIntents,
   orders,
 } from "../../src/db/schema";
@@ -46,6 +47,7 @@ import {
   loadConnection,
   webhookSecretFor,
 } from "../../src/modules/channels/connections";
+import { updateManualWalletSettings } from "../../src/modules/payments";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
 import { POST as startRoute } from "../../src/app/api/stores/[storeId]/channel/telegram/link/route";
@@ -288,6 +290,17 @@ class FixtureProvider implements TelegramProvider {
     message.photoUrl = input.photoUrl;
     message.text = input.caption;
     message.keyboard = input.keyboard;
+  }
+
+  async downloadFile(input: { token: string; fileId: string }): Promise<Buffer> {
+    this.checkGuard();
+    if (!input.fileId) throw new TelegramProviderError("provider_rejected");
+    this.state.calls.push({ method: "downloadFile" });
+    this.maybeFail("downloadFile");
+    return Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
   }
 
   async deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void> {
@@ -1378,9 +1391,22 @@ test("does not replace an existing external bot webhook", async () => {
 async function checkoutTenant(
   admin: Principal,
   provider: FixtureProvider,
-  input: { priceMinor?: number; onHand?: number } = {},
+  input: { priceMinor?: number; onHand?: number; wallet?: boolean } = {},
 ) {
   const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  if (input.wallet) {
+    await updateManualWalletSettings(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      enabled: true,
+      recipientName: "Nokmel Wallet",
+      recipientPhone: "01000000000",
+      instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+      instructionsEn: "Send the amount, then submit proof here.",
+      expiryHours: 24,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    });
+  }
   const category = await addCategory(tenant.merchant, tenant.storeId, "tea", "شاي", "Tea");
   const product = await addProduct(tenant.merchant, tenant.storeId, category.id, {
     slug: "classic-tea",
@@ -1434,6 +1460,7 @@ async function checkoutToReview(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
   buyerId: string,
+  input: { wallet?: boolean } = {},
 ) {
   expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
   expect(await sendText(tenant, provider, buyerId, "/browse")).toBe("processed");
@@ -1464,6 +1491,15 @@ async function checkoutToReview(
   ).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
+  if (input.wallet) {
+    expect(
+      await clickButton(tenant, provider, buyerId, active, (text) =>
+        text.includes("Vodafone Cash"),
+      ),
+    ).toBe("processed");
+    buyer = await buyerSession(tenant.connectionId, buyerId);
+    active = buyer.session.activeMessageId!;
+  }
   const review = provider.message(active);
   expect(review?.text).toContain("Review your order before confirming");
   const confirmData = callbackButton(provider, active, (text) => text.includes("Confirm order"));
@@ -1668,4 +1704,131 @@ test("keeps the committed order when the receipt send fails and recovers on retr
     .where(eq(notificationIntents.orderId, committed.id));
   expect(sentIntent.status).toBe("sent");
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(1);
+});
+
+
+test("handles both wallet proof paths, private screenshots and an interrupted resume", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { wallet: true, onHand: 5 });
+  const first = await checkoutToReview(tenant, provider, "500001", { wallet: true });
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: "500001",
+    messageId: first.reviewMessageId,
+    data: first.confirmData,
+  }), provider)).toBe("processed");
+
+  const [walletOrder] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, first.buyerId)));
+  expect(walletOrder.paymentMethod).toBe("manual_wallet");
+  expect(walletOrder.paymentStatus).toBe("wallet_awaiting_proof");
+  expect(walletOrder.paymentRecipientPhone).toBe("01000000000");
+
+  const instructions = orderMessages(provider, "500001", walletOrder.orderNumber).find((message) =>
+    message.keyboard?.flat().some((button) => button.text === "Send transfer proof"),
+  );
+  expect(instructions).toBeTruthy();
+  expect(instructions?.text).toContain("Vodafone Cash transfer instructions");
+  expect(instructions?.text).toContain("EGP");
+  expect(instructions?.text).toContain("Nokmel Wallet");
+  expect(instructions?.text).toContain("01000000000");
+
+  const sessionAfterConfirm = await buyerSession(tenant.connectionId, "500001");
+  expect(sessionAfterConfirm.session.paymentOrderId).toBe(walletOrder.id);
+  expect(sessionAfterConfirm.session.paymentStep).toBe("sender_phone");
+
+  expect(await sendText(tenant, provider, "500001", "01100000007")).toBe("processed");
+  let buyer = await buyerSession(tenant.connectionId, "500001");
+  expect(buyer.session.paymentStep).toBe("proof");
+  const proofPrompt = [...provider.state.messages.values()]
+    .filter((message) => message.chatId === "500001" && !message.deleted)
+    .find((message) => message.text?.includes("Send the transfer reference"));
+  expect(proofPrompt).toBeTruthy();
+
+  expect(await sendText(tenant, provider, "500001", "VF-REF-500001")).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, "500001");
+  expect(buyer.session.paymentStep).toBeNull();
+  expect(buyer.session.paymentOrderId).toBeNull();
+  const ack = [...provider.state.messages.values()].find(
+    (message) =>
+      message.chatId === "500001" &&
+      !message.deleted &&
+      message.text?.includes("Transfer proof received") &&
+      message.text?.includes(walletOrder.orderNumber),
+  );
+  expect(ack).toBeTruthy();
+  expect(ack?.keyboard?.flat().map((button) => button.text)).toContain("Return");
+  expect(ack?.text).toContain("not verified until the store approves it");
+  const [referenced] = await db
+    .select()
+    .from(manualPaymentEvidence)
+    .where(eq(manualPaymentEvidence.orderId, walletOrder.id));
+  expect(referenced.kind).toBe("reference");
+  expect(referenced.referenceText).toBe("VF-REF-500001");
+  expect(referenced.senderPhone).toBe("01100000007");
+
+  expect(
+    await clickButton(tenant, provider, "500001", ack!.id, (text) => text === "Return"),
+  ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, "500001");
+  expect(buyer.session.view).toBe("home");
+
+  const second = await checkoutToReview(tenant, provider, "500002", { wallet: true });
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: "500002",
+    messageId: second.reviewMessageId,
+    data: second.confirmData,
+  }), provider)).toBe("processed");
+  const [secondOrder] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, second.buyerId)));
+  const secondInstructions = orderMessages(provider, "500002", secondOrder.orderNumber).find((message) =>
+    message.keyboard?.flat().some((button) => button.text === "Send transfer proof"),
+  );
+  expect(secondInstructions).toBeTruthy();
+
+  expect(await sendText(tenant, provider, "500002", "01100000008")).toBe("processed");
+  expect(await sendText(tenant, provider, "500002", "/start")).toBe("processed");
+  expect(await clickButton(tenant, provider, "500002", secondInstructions!.id, (text) =>
+    text === "Send transfer proof",
+  )).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, "500002");
+  expect(buyer.session.paymentOrderId).toBe(secondOrder.id);
+  expect(buyer.session.paymentStep).toBe("proof");
+
+  const proofUpdate = nextUpdateId();
+  expect(await webhook(
+    tenant.connectionId,
+    tenant.secret,
+    privateMessage({ updateId: proofUpdate, from: "500002", media: true }),
+    provider,
+  )).toBe("processed");
+  const [shot] = await db
+    .select()
+    .from(manualPaymentEvidence)
+    .where(eq(manualPaymentEvidence.orderId, secondOrder.id));
+  expect(shot.kind).toBe("screenshot");
+  expect(shot.senderPhone).toBe("01100000008");
+  expect(shot.byteSize).toBeGreaterThan(0);
+  const [storedSecond] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, secondOrder.id));
+  expect(storedSecond.paymentStatus).toBe("wallet_under_review");
+  expect(storedSecond.revision).toBe(secondOrder.revision + 1);
+  const shotAck = [...provider.state.messages.values()].find(
+    (message) =>
+      message.chatId === "500002" &&
+      !message.deleted &&
+      message.text?.includes("Transfer proof received") &&
+      message.text?.includes(secondOrder.orderNumber),
+  );
+  expect(shotAck?.keyboard?.flat().map((button) => button.text)).toContain("Return");
+  buyer = await buyerSession(tenant.connectionId, "500002");
+  expect(buyer.session.paymentStep).toBeNull();
 });

@@ -13,6 +13,10 @@ import {
 import { AppError, assertUuid } from "../identity";
 import { assertBuyerActor, type BuyerActor } from "./actor";
 import {
+  assertPaymentMethod,
+  getManualWalletSettingsForCheckout,
+} from "../payments";
+import {
   CART_MAX_ITEMS,
   assertAddressText,
   assertCartItemSku,
@@ -409,10 +413,42 @@ export async function setCartZone(
   await db.transaction(async (tx) => setCartZoneTx(tx, actor, input));
 }
 
-export function nextCheckoutStep(cart: CheckoutCart): CheckoutStepValue {
+export async function setCartPaymentMethodTx(
+  tx: Executor,
+  actorInput: unknown,
+  input: { paymentMethod: unknown; now?: Date },
+): Promise<void> {
+  const actor = assertBuyerActor(actorInput);
+  const paymentMethod = assertPaymentMethod(input.paymentMethod);
+  const now = input.now ?? new Date();
+  if (paymentMethod === "manual_wallet") {
+    const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
+    if (!wallet.enabled) throw new AppError("payment_method_unavailable", 409);
+  }
+  const cart = await ensureOpenCartTx(tx, actor, now);
+  if (cart.paymentMethod === paymentMethod) return;
+  await tx
+    .update(checkoutCarts)
+    .set({ paymentMethod, revision: cart.revision + 1, updatedAt: now })
+    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
+}
+
+export async function setCartPaymentMethod(
+  db: Database,
+  actor: unknown,
+  input: { paymentMethod: unknown; now?: Date },
+): Promise<void> {
+  await db.transaction(async (tx) => setCartPaymentMethodTx(tx, actor, input));
+}
+
+export function nextCheckoutStep(
+  cart: CheckoutCart,
+  options: { walletEnabled?: boolean } = {},
+): CheckoutStepValue {
   if (!cart.customerName) return "name";
   if (!cart.customerPhone) return "phone";
   if (!cart.addressText) return "address";
   if (!cart.zoneId) return "zone";
+  if (options.walletEnabled && !cart.paymentMethod) return "payment";
   return "review";
 }

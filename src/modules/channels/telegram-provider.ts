@@ -61,6 +61,7 @@ export type TelegramProvider = {
     keyboard?: TelegramKeyboard;
   }): Promise<void>;
   deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void>;
+  downloadFile(input: { token: string; fileId: string }): Promise<Buffer>;
   answerCallbackQuery(input: {
     token: string;
     callbackQueryId: string;

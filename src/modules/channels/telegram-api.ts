@@ -8,6 +8,7 @@ import { assertTelegramProviderUserId, assertTelegramUsername } from "./validati
 
 const API_ORIGIN = "https://api.telegram.org";
 const RESPONSE_MAX_BYTES = 64 * 1_024;
+const FILE_MAX_BYTES = 4_000_000;
 const REQUEST_TIMEOUT_MS = 8_000;
 
 type TelegramResponse = {
@@ -190,6 +191,53 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         message_id: input.messageId,
       });
+    },
+    async downloadFile(input) {
+      const result = await call(input.token, "getFile", { file_id: input.fileId });
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      const filePath = (result as { file_path?: unknown }).file_path;
+      if (
+        typeof filePath !== "string" ||
+        filePath.length === 0 ||
+        filePath.length > 300 ||
+        filePath.includes("..") ||
+        !/^[A-Za-z0-9_./-]+$/.test(filePath)
+      ) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      let response: Response;
+      try {
+        response = await fetch(`${API_ORIGIN}/file/bot${input.token}/${filePath}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch {
+        throw new TelegramProviderError("ambiguous");
+      }
+      if (!response.ok) {
+        throw new TelegramProviderError(
+          response.status >= 500 ? "provider_unavailable" : "provider_rejected",
+        );
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw new TelegramProviderError("provider_rejected");
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > FILE_MAX_BYTES) {
+          await reader.cancel();
+          throw new TelegramProviderError("provider_rejected");
+        }
+        chunks.push(value);
+      }
+      if (received === 0) throw new TelegramProviderError("provider_rejected");
+      return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
     },
     async answerCallbackQuery(input) {
       await call(input.token, "answerCallbackQuery", {

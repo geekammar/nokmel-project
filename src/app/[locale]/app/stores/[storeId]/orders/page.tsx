@@ -4,6 +4,7 @@ import { database } from "@/db/client";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
 import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
+import { paymentsCopy, type PaymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import {
   listMerchantOrders,
@@ -52,6 +53,7 @@ export default async function MerchantOrdersPage({
 
   const copy = ordersCopy[locale];
   const identity = identityCopy[locale];
+  const payments = paymentsCopy[locale];
   const readOnly = storeStatus === "suspended";
 
   return (
@@ -92,6 +94,7 @@ export default async function MerchantOrdersPage({
                   storeId={storeId}
                   order={order}
                   copy={copy}
+                  payments={payments}
                 />
               ))}
             </ul>
@@ -121,6 +124,7 @@ export default async function MerchantOrdersPage({
                   storeId={storeId}
                   order={order}
                   copy={copy}
+                  payments={payments}
                 />
               ))}
             </ul>
@@ -146,11 +150,13 @@ function OrderCard({
   storeId,
   order,
   copy,
+  payments,
 }: {
   locale: "ar" | "en";
   storeId: string;
   order: MerchantOrderListItem;
   copy: OrdersCopy;
+  payments: PaymentsCopy;
 }) {
   const placedAt = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
     dateStyle: "medium",
@@ -169,6 +175,10 @@ function OrderCard({
           <span className={`badge badge-order-${order.fulfillmentStatus}`}>
             {copy.labels.fulfillment[order.fulfillmentStatus]}
           </span>
+          <span className="badge">{payments.labels.status[order.paymentStatus]}</span>
+          {order.paymentException ? (
+            <span className="badge badge-readonly">{payments.review.exceptionOpen}</span>
+          ) : null}
         </div>
         <p className="muted" dir="auto">
           {order.customerName} · {placedAt}

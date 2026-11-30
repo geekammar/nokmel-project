@@ -75,11 +75,21 @@ export const checkoutQuoteStatus = pgEnum("checkout_quote_status", [
   "confirmed",
   "superseded",
 ]);
-export const checkoutPaymentMethod = pgEnum("checkout_payment_method", ["cod"]);
+export const checkoutPaymentMethod = pgEnum("checkout_payment_method", [
+  "cod",
+  "manual_wallet",
+]);
 export const checkoutPaymentStatus = pgEnum("checkout_payment_status", [
   "cod_pending",
   "cod_collected",
   "cod_cancelled",
+  "wallet_awaiting_proof",
+  "wallet_under_review",
+  "wallet_verified",
+  "wallet_rejected",
+  "wallet_expired",
+  "wallet_cancelled",
+  "wallet_refund_due",
 ]);
 export const checkoutFulfillmentStatus = pgEnum("checkout_fulfillment_status", [
   "pending",
@@ -92,7 +102,14 @@ export const checkoutFulfillmentStatus = pgEnum("checkout_fulfillment_status", [
   "cancelled",
   "returned",
 ]);
-export const checkoutStep = pgEnum("checkout_step", ["name", "phone", "address", "zone", "review"]);
+export const checkoutStep = pgEnum("checkout_step", [
+  "name",
+  "phone",
+  "address",
+  "zone",
+  "payment",
+  "review",
+]);
 export const orderCommand = pgEnum("order_command", [
   "accept",
   "prepare",
@@ -114,7 +131,38 @@ export const inventoryReservationStatus = pgEnum("inventory_reservation_status",
   "consumed",
   "released",
 ]);
-export const notificationIntentKind = pgEnum("notification_intent_kind", ["order_receipt"]);
+export const notificationIntentKind = pgEnum("notification_intent_kind", [
+  "order_receipt",
+  "wallet_instructions",
+]);
+export const manualPaymentAttemptState = pgEnum("manual_payment_attempt_state", [
+  "sender_phone",
+  "proof",
+  "submitted",
+]);
+export const manualPaymentEvidenceKind = pgEnum("manual_payment_evidence_kind", [
+  "reference",
+  "screenshot",
+]);
+export const manualPaymentReviewDecision = pgEnum("manual_payment_review_decision", [
+  "verified",
+  "rejected",
+]);
+export const manualPaymentEventSource = pgEnum("manual_payment_event_source", [
+  "buyer",
+  "merchant_dashboard",
+  "merchant_tool",
+  "system",
+]);
+export const manualPaymentEventAction = pgEnum("manual_payment_event_action", [
+  "submitted",
+  "verified",
+  "rejected",
+  "expired",
+  "late_submitted",
+  "late_verified",
+  "late_rejected",
+]);
 export const notificationIntentStatus = pgEnum("notification_intent_status", [
   "pending",
   "sent",
@@ -277,6 +325,28 @@ export const storeShippingZones = pgTable(
     index("store_shipping_zones_store_idx").on(table.storeId, table.createdAt, table.id),
     check("store_shipping_zones_fee_nonnegative", sql`${table.feeMinor} >= 0`),
     check("store_shipping_zones_revision_nonnegative", sql`${table.revision} >= 0`),
+  ],
+);
+
+export const manualWalletSettings = pgTable(
+  "manual_wallet_settings",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    recipientName: text("recipient_name").notNull().default(""),
+    recipientPhone: text("recipient_phone").notNull().default(""),
+    instructionsAr: text("instructions_ar").notNull().default(""),
+    instructionsEn: text("instructions_en").notNull().default(""),
+    expiryHours: integer("expiry_hours").notNull().default(24),
+    revision: integer("revision").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("manual_wallet_settings_expiry_range", sql`${table.expiryHours} between 1 and 168`),
+    check("manual_wallet_settings_revision_nonnegative", sql`${table.revision} >= 0`),
   ],
 );
 
@@ -554,6 +624,9 @@ export const channelBuyerSessions = pgTable(
     checkoutStep: checkoutStep("checkout_step"),
     checkoutQuoteId: uuid("checkout_quote_id"),
     checkoutInputUpdateId: bigint("checkout_input_update_id", { mode: "number" }),
+    paymentOrderId: uuid("payment_order_id"),
+    paymentStep: manualPaymentAttemptState("payment_step"),
+    paymentInputUpdateId: bigint("payment_input_update_id", { mode: "number" }),
     lastOrderId: uuid("last_order_id"),
     ordersCursorStack: jsonb("orders_cursor_stack").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -581,6 +654,9 @@ export const channelUpdates = pgTable(
     buyerId: uuid("buyer_id"),
     telegramChatId: text("telegram_chat_id").notNull(),
     callbackQueryId: text("callback_query_id"),
+    paymentOrderId: uuid("payment_order_id"),
+    paymentEvidenceId: uuid("payment_evidence_id"),
+    paymentProofFileId: text("payment_proof_file_id"),
     attempts: integer("attempts").notNull().default(1),
     leaseUntil: timestamp("lease_until", { withTimezone: true }),
     lastErrorCode: text("last_error_code"),
@@ -662,6 +738,7 @@ export const checkoutCarts = pgTable(
     customerPhone: text("customer_phone"),
     addressText: text("address_text"),
     zoneId: uuid("zone_id"),
+    paymentMethod: checkoutPaymentMethod("payment_method"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     convertedAt: timestamp("converted_at", { withTimezone: true }),
@@ -724,6 +801,12 @@ export const checkoutQuotes = pgTable(
     zoneId: uuid("zone_id").notNull(),
     zoneNameAr: text("zone_name_ar").notNull(),
     zoneNameEn: text("zone_name_en").notNull(),
+    paymentMethod: checkoutPaymentMethod("payment_method").notNull().default("cod"),
+    paymentRecipientName: text("payment_recipient_name"),
+    paymentRecipientPhone: text("payment_recipient_phone"),
+    paymentInstructionsAr: text("payment_instructions_ar"),
+    paymentInstructionsEn: text("payment_instructions_en"),
+    paymentExpiresAt: timestamp("payment_expires_at", { withTimezone: true }),
     shippingFeeMinor: integer("shipping_fee_minor").notNull(),
     subtotalMinor: integer("subtotal_minor").notNull(),
     totalMinor: integer("total_minor").notNull(),
@@ -796,6 +879,11 @@ export const orders = pgTable(
     trackingNumber: text("tracking_number"),
     cancellationReason: text("cancellation_reason"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    paymentRecipientName: text("payment_recipient_name"),
+    paymentRecipientPhone: text("payment_recipient_phone"),
+    paymentInstructionsAr: text("payment_instructions_ar"),
+    paymentInstructionsEn: text("payment_instructions_en"),
+    paymentExpiresAt: timestamp("payment_expires_at", { withTimezone: true }),
     shippedAt: timestamp("shipped_at", { withTimezone: true }),
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
     collectedAt: timestamp("collected_at", { withTimezone: true }),
@@ -987,6 +1075,185 @@ export const notificationIntents = pgTable(
   ],
 );
 
+export const manualPaymentAttempts = pgTable(
+  "manual_payment_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    buyerId: uuid("buyer_id").notNull(),
+    state: manualPaymentAttemptState("state").notNull().default("sender_phone"),
+    senderPhone: text("sender_phone"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("manual_payment_attempts_store_id_unique").on(table.storeId, table.id),
+    uniqueIndex("manual_payment_attempts_open_order_unique")
+      .on(table.storeId, table.orderId)
+      .where(sql`${table.submittedAt} is null`),
+    index("manual_payment_attempts_order_created_idx").on(
+      table.storeId,
+      table.orderId,
+      table.createdAt,
+      table.id,
+    ),
+    foreignKey({
+      name: "manual_payment_attempts_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const manualPaymentEvidence = pgTable(
+  "manual_payment_evidence",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    buyerId: uuid("buyer_id").notNull(),
+    attemptId: uuid("attempt_id"),
+    kind: manualPaymentEvidenceKind("kind").notNull(),
+    senderPhone: text("sender_phone").notNull(),
+    referenceText: text("reference_text"),
+    contentType: text("content_type"),
+    byteSize: integer("byte_size"),
+    late: boolean("late").notNull().default(false),
+    submissionKey: text("submission_key").notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("manual_payment_evidence_store_id_unique").on(table.storeId, table.id),
+    uniqueIndex("manual_payment_evidence_submission_unique").on(
+      table.storeId,
+      table.submissionKey,
+    ),
+    uniqueIndex("manual_payment_evidence_order_late_unique").on(
+      table.storeId,
+      table.orderId,
+      table.late,
+    ),
+    index("manual_payment_evidence_order_created_idx").on(
+      table.storeId,
+      table.orderId,
+      table.submittedAt,
+      table.id,
+    ),
+    check(
+      "manual_payment_evidence_shape",
+      sql`(${table.kind} = 'reference' and ${table.referenceText} is not null and ${table.contentType} is null and ${table.byteSize} is null)
+        or (${table.kind} = 'screenshot' and ${table.referenceText} is null and ${table.contentType} is not null and ${table.byteSize} > 0)`,
+    ),
+    foreignKey({
+      name: "manual_payment_evidence_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "manual_payment_evidence_attempt_store_fk",
+      columns: [table.attemptId, table.storeId],
+      foreignColumns: [manualPaymentAttempts.id, manualPaymentAttempts.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const manualPaymentEvidenceBlobs = pgTable(
+  "manual_payment_evidence_blobs",
+  {
+    evidenceId: uuid("evidence_id")
+      .primaryKey()
+      .references(() => manualPaymentEvidence.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull(),
+    bytes: bytea("bytes").notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: "manual_payment_evidence_blobs_evidence_store_fk",
+      columns: [table.evidenceId, table.storeId],
+      foreignColumns: [manualPaymentEvidence.id, manualPaymentEvidence.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const manualPaymentReviews = pgTable(
+  "manual_payment_reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    reviewerUserId: uuid("reviewer_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    source: manualPaymentEventSource("source").notNull(),
+    decision: manualPaymentReviewDecision("decision").notNull(),
+    reason: text("reason").notNull(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    unique("manual_payment_reviews_store_id_unique").on(table.storeId, table.id),
+    uniqueIndex("manual_payment_reviews_evidence_unique").on(table.evidenceId),
+    index("manual_payment_reviews_order_created_idx").on(
+      table.storeId,
+      table.orderId,
+      table.reviewedAt,
+      table.id,
+    ),
+    foreignKey({
+      name: "manual_payment_reviews_evidence_store_fk",
+      columns: [table.evidenceId, table.storeId],
+      foreignColumns: [manualPaymentEvidence.id, manualPaymentEvidence.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "manual_payment_reviews_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const manualPaymentEvents = pgTable(
+  "manual_payment_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    evidenceId: uuid("evidence_id"),
+    actorUserId: uuid("actor_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    source: manualPaymentEventSource("source").notNull(),
+    action: manualPaymentEventAction("action").notNull(),
+    fromPaymentStatus: checkoutPaymentStatus("from_payment_status").notNull(),
+    toPaymentStatus: checkoutPaymentStatus("to_payment_status").notNull(),
+    orderRevision: integer("order_revision").notNull(),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("manual_payment_events_order_created_idx").on(
+      table.storeId,
+      table.orderId,
+      table.createdAt,
+      table.id,
+    ),
+    check("manual_payment_events_revision_nonnegative", sql`${table.orderRevision} >= 0`),
+    foreignKey({
+      name: "manual_payment_events_order_store_fk",
+      columns: [table.orderId, table.storeId],
+      foreignColumns: [orders.id, orders.storeId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "manual_payment_events_evidence_store_fk",
+      columns: [table.evidenceId, table.storeId],
+      foreignColumns: [manualPaymentEvidence.id, manualPaymentEvidence.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Store = typeof stores.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
@@ -1012,3 +1279,8 @@ export type OrderLine = typeof orderLines.$inferSelect;
 export type OrderEvent = typeof orderEvents.$inferSelect;
 export type InventoryReservation = typeof inventoryReservations.$inferSelect;
 export type NotificationIntent = typeof notificationIntents.$inferSelect;
+export type ManualWalletSetting = typeof manualWalletSettings.$inferSelect;
+export type ManualPaymentAttempt = typeof manualPaymentAttempts.$inferSelect;
+export type ManualPaymentEvidence = typeof manualPaymentEvidence.$inferSelect;
+export type ManualPaymentReview = typeof manualPaymentReviews.$inferSelect;
+export type ManualPaymentEvent = typeof manualPaymentEvents.$inferSelect;

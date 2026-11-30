@@ -53,6 +53,11 @@ export type ChannelQuoteView = {
   id: string;
   version: number;
   checkoutKey: string;
+  paymentMethod: "cod" | "manual_wallet";
+  paymentRecipientName: string | null;
+  paymentRecipientPhone: string | null;
+  paymentInstructions: string | null;
+  paymentExpiresAt: Date | null;
   customerName: string;
   customerPhone: string;
   addressText: string;
@@ -77,6 +82,8 @@ export type ChannelCheckoutView = {
   addressText: string | null;
   zoneId: string | null;
   zoneName: string | null;
+  paymentMethod: "cod" | "manual_wallet" | null;
+  walletEnabled: boolean;
   zones: { id: string; name: string; feeMinor: number }[];
   quote: ChannelQuoteView | null;
 };

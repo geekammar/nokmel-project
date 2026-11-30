@@ -131,7 +131,7 @@ export function assertUuidValue(value: unknown, field: string): string {
   return value.toLowerCase();
 }
 
-export type CheckoutEditField = "name" | "phone" | "address" | "zone";
+export type CheckoutEditField = "name" | "phone" | "address" | "zone" | "payment";
 
 export type ChannelCallback =
   | {
@@ -156,6 +156,8 @@ export type ChannelCallback =
   | { action: "category" | "product" | "add_to_cart" | "remove_item" | "zone"; revision: number; id: string }
   | { action: "qty"; revision: number; id: string; quantity: number }
   | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
+  | { action: "payment_method"; revision: number; method: "cod" | "manual_wallet" }
+  | { action: "pay_start"; revision: number; id: string }
   | { action: "confirm_cod"; revision: number; key: string; version: number };
 
 const CALLBACK_ACTIONS = {
@@ -180,6 +182,7 @@ const EDIT_FIELDS = {
   p: "phone",
   a: "address",
   z: "zone",
+  m: "payment",
 } as const;
 
 export function encodeChannelCallback(callback: ChannelCallback): string {
@@ -206,6 +209,12 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
     const code = Object.entries(EDIT_FIELDS).find(([, field]) => field === callback.field)?.[0];
     if (!code) throw new AppError("invalid_input", 400, { field: "callback" });
     return `e:${callback.revision}:${code}`;
+  }
+  if (callback.action === "payment_method") {
+    return `d:${callback.revision}:${callback.method === "cod" ? "c" : "w"}`;
+  }
+  if (callback.action === "pay_start") {
+    return `x:${callback.revision}:${callback.id}`;
   }
   if (callback.action === "confirm_cod") {
     return `f:${callback.revision}:${callback.key}:${callback.version}`;
@@ -250,6 +259,16 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
     const field = EDIT_FIELDS[argument as keyof typeof EDIT_FIELDS];
     if (!field) return null;
     return { action: "checkout_edit", revision, field };
+  }
+  if (prefix === "d" && (argument === "c" || argument === "w") && extra === undefined) {
+    return {
+      action: "payment_method",
+      revision,
+      method: argument === "c" ? "cod" : "manual_wallet",
+    };
+  }
+  if (prefix === "x" && isUuid(argument) && extra === undefined) {
+    return { action: "pay_start", revision, id: argument.toLowerCase() };
   }
   if (prefix === "f" && argument && extra !== undefined) {
     if (!CHECKOUT_KEY_PATTERN.test(argument)) return null;

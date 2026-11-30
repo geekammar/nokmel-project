@@ -16,7 +16,14 @@ import {
   reserveOrderStock,
   sumActiveReservations,
 } from "../inventory";
-import { createOrderReceiptIntent } from "../notifications";
+import {
+  createOrderReceiptIntent,
+  createWalletInstructionsIntent,
+} from "../notifications";
+import {
+  getManualWalletSettingsForCheckout,
+  initialPaymentStatus,
+} from "../payments";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
@@ -161,6 +168,11 @@ export async function confirmCheckoutTx(
     throw new AppError("checkout_stale", 409);
   }
   if (
+    (cart.paymentMethod ?? "cod") !== quote.paymentMethod
+  ) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (
     cart.customerName !== quote.customerName ||
     cart.customerPhone !== quote.customerPhone ||
     cart.addressText !== quote.addressText ||
@@ -279,6 +291,32 @@ export async function confirmCheckoutTx(
       };
     });
 
+  let paymentRecipientName: string | null = null;
+  let paymentRecipientPhone: string | null = null;
+  let paymentInstructionsAr: string | null = null;
+  let paymentInstructionsEn: string | null = null;
+  let paymentExpiresAt: Date | null = null;
+  if (quote.paymentMethod === "manual_wallet") {
+    const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
+    if (
+      !wallet.enabled ||
+      !quote.paymentRecipientName ||
+      !quote.paymentRecipientPhone ||
+      !quote.paymentExpiresAt
+    ) {
+      throw new AppError("payment_method_unavailable", 409);
+    }
+    if (quote.paymentExpiresAt.getTime() <= now.getTime()) {
+      throw new AppError("checkout_stale", 409);
+    }
+    paymentRecipientName = quote.paymentRecipientName;
+    paymentRecipientPhone = quote.paymentRecipientPhone;
+    paymentInstructionsAr = quote.paymentInstructionsAr;
+    paymentInstructionsEn = quote.paymentInstructionsEn;
+    paymentExpiresAt = quote.paymentExpiresAt;
+  }
+  const paymentStatus = initialPaymentStatus(quote.paymentMethod);
+
   const orderNumber = await nextOrderNumberTx(tx, actor.storeId);
   const order = await insertOrderTx(tx, {
     storeId: actor.storeId,
@@ -290,6 +328,13 @@ export async function confirmCheckoutTx(
     zoneId: zone.id,
     zoneNameAr: zone.nameAr,
     zoneNameEn: zone.nameEn,
+    paymentMethod: quote.paymentMethod,
+    paymentStatus,
+    paymentRecipientName,
+    paymentRecipientPhone,
+    paymentInstructionsAr,
+    paymentInstructionsEn,
+    paymentExpiresAt,
     shippingFeeMinor: zone.feeMinor,
     subtotalMinor,
     totalMinor,
@@ -314,8 +359,23 @@ export async function confirmCheckoutTx(
     orderNumber: order.orderNumber,
     totalMinor: order.totalMinor,
     currency: "EGP",
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
     now,
   });
+  if (order.paymentMethod === "manual_wallet") {
+    await createWalletInstructionsIntent(tx, {
+      storeId: actor.storeId,
+      buyerId: actor.buyerId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      totalMinor: order.totalMinor,
+      currency: "EGP",
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      now,
+    });
+  }
 
   await tx
     .update(checkoutQuotes)

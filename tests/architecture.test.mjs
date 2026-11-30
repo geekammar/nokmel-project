@@ -70,6 +70,7 @@ const commerceModules = [
   "notifications",
   "operations",
   "orders",
+  "payments",
   "stores",
 ];
 

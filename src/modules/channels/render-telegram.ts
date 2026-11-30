@@ -1,5 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import type { BuyerOrder } from "../checkout";
+import type { ManualPaymentEvidence } from "@/db/schema";
 import type { TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
 import { channelBotCopy, formatChannelPrice } from "./copy";
@@ -60,7 +61,31 @@ function orderStatus(order: BuyerOrder, locale: "ar" | "en"): string {
   if (order.paymentMethod === "cod" && order.paymentStatus === "cod_pending") {
     return copy.codPending;
   }
-  return order.fulfillmentStatus;
+  switch (order.paymentStatus) {
+    case "wallet_awaiting_proof":
+      return copy.walletAwaitingProof;
+    case "wallet_under_review":
+      return copy.walletUnderReview;
+    case "wallet_verified":
+      return copy.walletVerified;
+    case "wallet_rejected":
+      return copy.walletRejected;
+    case "wallet_expired":
+      return copy.walletExpired;
+    case "wallet_cancelled":
+      return copy.walletCancelled;
+    case "wallet_refund_due":
+      return copy.walletRefundDue;
+    default:
+      return order.fulfillmentStatus;
+  }
+}
+
+function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(value);
 }
 
 export function renderChannelView(
@@ -193,6 +218,39 @@ export function renderChannelView(
         ],
       };
     }
+    if (view.step === "payment") {
+      const lines = [
+        copy.checkoutTitle,
+        "",
+        copy.paymentChoiceTitle,
+        "",
+        `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`,
+      ];
+      const keyboard: TelegramKeyboard = [
+        [
+          button(copy.payCod, {
+            action: "payment_method",
+            revision: input.revision,
+            method: "cod",
+          }),
+        ],
+      ];
+      if (view.walletEnabled) {
+        keyboard.push([
+          button(copy.payWallet, {
+            action: "payment_method",
+            revision: input.revision,
+            method: "manual_wallet",
+          }),
+        ]);
+      }
+      keyboard.push([
+        button(copy.back, { action: "back", revision: input.revision }),
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ]);
+      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    }
     if (view.step === "zone") {
       const lines = [copy.checkoutTitle, "", copy.chooseZone];
       if (view.zones.length === 0) lines.push("", copy.noZones);
@@ -231,7 +289,25 @@ export function renderChannelView(
       );
     }
     lines.push("", ...summaryLines(quote.subtotalMinor, quote.shippingFeeMinor, quote.totalMinor, input.locale));
-    lines.push("", copy.codPending);
+    if (quote.paymentMethod === "manual_wallet") {
+      lines.push("", copy.payWallet);
+      if (quote.paymentRecipientName) {
+        lines.push(`${copy.walletRecipient}: ${quote.paymentRecipientName}`);
+      }
+      if (quote.paymentRecipientPhone) {
+        lines.push(`${copy.walletRecipientPhone}: ${quote.paymentRecipientPhone}`);
+      }
+      if (quote.paymentInstructions) {
+        lines.push("", quote.paymentInstructions);
+      }
+      if (quote.paymentExpiresAt) {
+        lines.push(
+          `${copy.walletExpires}: ${formatPaymentDate(quote.paymentExpiresAt, input.locale)}`,
+        );
+      }
+    } else {
+      lines.push("", copy.codPending);
+    }
     lines.push(
       "",
       `${copy.nameLabel}: ${quote.customerName}`,
@@ -247,14 +323,20 @@ export function renderChannelView(
       [
         button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
         button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" }),
+        ...(view.walletEnabled
+          ? [button(copy.payWallet, { action: "checkout_edit", revision: input.revision, field: "payment" })]
+          : []),
       ],
       [
-        button(copy.confirmCod, {
-          action: "confirm_cod",
-          revision: input.revision,
-          key: quote.checkoutKey,
-          version: quote.version,
-        }),
+        button(
+          quote.paymentMethod === "manual_wallet" ? copy.confirmWalletOrder : copy.confirmCod,
+          {
+            action: "confirm_cod",
+            revision: input.revision,
+            key: quote.checkoutKey,
+            version: quote.version,
+          },
+        ),
       ],
       [
         button(copy.cart, { action: "cart", revision: input.revision }),
@@ -324,6 +406,86 @@ export function renderChannelView(
     };
   }
   return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+}
+
+export function renderWalletInstructions(
+  order: BuyerOrder,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const lines = [
+    copy.walletInstructionsTitle,
+    "",
+    `${copy.walletOrderNumber}: ${order.orderNumber}`,
+    `${copy.walletAmount}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+  ];
+  if (order.paymentRecipientName) {
+    lines.push(`${copy.walletRecipient}: ${order.paymentRecipientName}`);
+  }
+  if (order.paymentRecipientPhone) {
+    lines.push(`${copy.walletRecipientPhone}: ${order.paymentRecipientPhone}`);
+  }
+  if (order.paymentExpiresAt) {
+    lines.push(
+      `${copy.walletExpires}: ${formatPaymentDate(order.paymentExpiresAt, input.locale)}`,
+    );
+  }
+  const instructions =
+    input.locale === "ar" ? order.paymentInstructionsAr : order.paymentInstructionsEn;
+  if (instructions) lines.push("", `${copy.walletCustomInstructions}: ${instructions}`);
+  lines.push("", copy.senderPhonePrompt);
+  return {
+    text: truncate(lines.join("\n"), 3_800),
+    keyboard: [
+      [
+        button(copy.sendTransferProof, {
+          action: "pay_start",
+          revision: input.revision,
+          id: order.id,
+        }),
+      ],
+      [
+        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(copy.home, { action: "receipt_home", revision: input.revision }),
+      ],
+    ],
+  };
+}
+
+export function renderPaymentAcknowledgement(
+  order: BuyerOrder,
+  evidence: ManualPaymentEvidence,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const lines = [
+    copy.paymentAckTitle,
+    "",
+    copy.paymentAckBody(
+      order.orderNumber,
+      formatChannelPrice(order.totalMinor, input.locale),
+    ),
+  ];
+  if (evidence.late) {
+    lines.push("", copy.paymentLateAck);
+  }
+  return {
+    text: truncate(lines.join("\n"), 3_800),
+    keyboard: [
+      [
+        button(copy.returnAction, {
+          action: "receipt_home",
+          revision: input.revision,
+        }),
+      ],
+      [
+        button(copy.viewOrders, {
+          action: "receipt_orders",
+          revision: input.revision,
+        }),
+      ],
+    ],
+  };
 }
 
 export function renderReceipt(

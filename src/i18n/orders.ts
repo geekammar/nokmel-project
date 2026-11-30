@@ -10,8 +10,26 @@ type FulfillmentStatus =
   | "delivery_failed"
   | "cancelled"
   | "returned";
-type PaymentStatus = "cod_pending" | "cod_collected" | "cod_cancelled";
-type NextAction = "accept" | "prepare" | "ship" | "retry_delivery" | "deliver" | "collect" | null;
+type PaymentStatus =
+  | "cod_pending"
+  | "cod_collected"
+  | "cod_cancelled"
+  | "wallet_awaiting_proof"
+  | "wallet_under_review"
+  | "wallet_verified"
+  | "wallet_rejected"
+  | "wallet_expired"
+  | "wallet_cancelled"
+  | "wallet_refund_due";
+type NextAction =
+  | "accept"
+  | "prepare"
+  | "ship"
+  | "retry_delivery"
+  | "deliver"
+  | "collect"
+  | "review_transfer"
+  | null;
 type NextReason =
   | "awaiting_acceptance"
   | "awaiting_preparation"
@@ -19,6 +37,12 @@ type NextReason =
   | "delivery_in_progress"
   | "delivery_failed"
   | "cod_pending"
+  | "awaiting_transfer"
+  | "transfer_under_review"
+  | "payment_rejected"
+  | "payment_expired"
+  | "refund_due"
+  | "late_transfer_exception"
   | "completed"
   | "cancelled"
   | "returned";
@@ -201,6 +225,13 @@ const ar: OrdersCopy = {
       cod_pending: "COD بانتظار التحصيل",
       cod_collected: "تم تحصيل COD",
       cod_cancelled: "COD ملغى",
+      wallet_awaiting_proof: "بانتظار إثبات التحويل",
+      wallet_under_review: "إثبات التحويل قيد المراجعة",
+      wallet_verified: "تم التحقق من التحويل",
+      wallet_rejected: "رُفض إثبات التحويل",
+      wallet_expired: "انتهت مهلة التحويل",
+      wallet_cancelled: "أُلغي التحويل مع الطلب",
+      wallet_refund_due: "مطلوب رد المبلغ",
     },
     source: {
       merchant_dashboard: "لوحة التاجر",
@@ -227,6 +258,7 @@ const ar: OrdersCopy = {
       retry_delivery: "أعد محاولة التوصيل",
       deliver: "أكّد التوصيل",
       collect: "حصّل COD",
+      review_transfer: "راجع إثبات التحويل",
     },
     reasons: {
       awaiting_acceptance: "الطلب جديد ويحتاج قرار القبول.",
@@ -235,6 +267,12 @@ const ar: OrdersCopy = {
       delivery_in_progress: "الطلب مع شركة التوصيل وينتظر تأكيد التوصيل.",
       delivery_failed: "فشلت محاولة التوصيل ويحتاج الطلب محاولة جديدة.",
       cod_pending: "تم التوصيل ولم يُحصَّل COD بعد.",
+      awaiting_transfer: "الطلب بانتظار إثبات تحويل فودافون كاش قبل الشحن.",
+      transfer_under_review: "أرسل العميل إثبات التحويل ويحتاج قرار مراجعة.",
+      payment_rejected: "رُفض إثبات التحويل وأُلغي الطلب.",
+      payment_expired: "انتهت مهلة التحويل وأُلغي الطلب.",
+      refund_due: "تم إرجاع البضاعة بعد تحويل مؤكد ويحتاج المبلغ إلى تسوية.",
+      late_transfer_exception: "وصل إثبات تحويل متأخر ويحتاج مراجعة كاستثناء مالي.",
       completed: "اكتمل الطلب وتحصيل COD.",
       cancelled: "أُلغي الطلب قبل الشحن وأُفرج عن الحجز.",
       returned: "أُعيد المخزون بعد إرجاع فعلي.",
@@ -348,6 +386,13 @@ const en: OrdersCopy = {
       cod_pending: "COD pending",
       cod_collected: "COD collected",
       cod_cancelled: "COD cancelled",
+      wallet_awaiting_proof: "Awaiting transfer proof",
+      wallet_under_review: "Transfer proof under review",
+      wallet_verified: "Transfer verified",
+      wallet_rejected: "Transfer proof rejected",
+      wallet_expired: "Transfer expired",
+      wallet_cancelled: "Transfer cancelled with order",
+      wallet_refund_due: "Refund due",
     },
     source: {
       merchant_dashboard: "Merchant dashboard",
@@ -374,6 +419,7 @@ const en: OrdersCopy = {
       retry_delivery: "Retry delivery",
       deliver: "Confirm delivery",
       collect: "Collect COD",
+      review_transfer: "Review transfer proof",
     },
     reasons: {
       awaiting_acceptance: "The order is new and needs an acceptance decision.",
@@ -382,6 +428,12 @@ const en: OrdersCopy = {
       delivery_in_progress: "The order is with the carrier and needs delivery confirmation.",
       delivery_failed: "The delivery attempt failed and the order needs another attempt.",
       cod_pending: "The order was delivered and COD has not been collected yet.",
+      awaiting_transfer: "The order is waiting for Vodafone Cash transfer proof before shipping.",
+      transfer_under_review: "The buyer submitted transfer proof and it needs a review decision.",
+      payment_rejected: "The transfer proof was rejected and the order was cancelled.",
+      payment_expired: "The transfer deadline passed and the order was cancelled.",
+      refund_due: "Goods were returned after a verified transfer and the amount needs settlement.",
+      late_transfer_exception: "Late transfer proof arrived and needs financial exception review.",
       completed: "The order is complete and COD was collected.",
       cancelled: "The order was cancelled before shipping and its reservation was released.",
       returned: "Stock was returned after an explicit physical return.",

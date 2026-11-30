@@ -9,6 +9,10 @@ import {
   type CheckoutQuoteLineSnapshot,
 } from "@/db/schema";
 import { AppError } from "../identity";
+import {
+  assertPaymentMethod,
+  getManualWalletSettingsForCheckout,
+} from "../payments";
 import { assertBuyerActor } from "./actor";
 import { ensureOpenCartTx, loadCartItems } from "./cart";
 import { assertCheckoutKeyToken, assertQuoteId } from "./validation";
@@ -48,6 +52,37 @@ export async function prepareCheckoutQuoteTx(
   }
   if (!cart.addressText) throw new AppError("checkout_incomplete", 409, { field: "addressText" });
   if (!cart.zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
+
+  const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
+  let paymentMethod: "cod" | "manual_wallet";
+  if (cart.paymentMethod) {
+    paymentMethod = assertPaymentMethod(cart.paymentMethod);
+    if (paymentMethod === "manual_wallet" && !wallet.enabled) {
+      throw new AppError("payment_method_unavailable", 409);
+    }
+  } else if (wallet.enabled) {
+    throw new AppError("checkout_incomplete", 409, { field: "paymentMethod" });
+  } else {
+    paymentMethod = "cod";
+  }
+  const paymentRecipientName =
+    paymentMethod === "manual_wallet" ? wallet.recipientName : null;
+  const paymentRecipientPhone =
+    paymentMethod === "manual_wallet" ? wallet.recipientPhone : null;
+  const paymentInstructionsAr =
+    paymentMethod === "manual_wallet" ? wallet.instructionsAr : null;
+  const paymentInstructionsEn =
+    paymentMethod === "manual_wallet" ? wallet.instructionsEn : null;
+  const paymentExpiresAt =
+    paymentMethod === "manual_wallet"
+      ? new Date(now.getTime() + wallet.expiryHours * 60 * 60 * 1_000)
+      : null;
+  if (
+    paymentMethod === "manual_wallet" &&
+    (!paymentRecipientName || !paymentRecipientPhone)
+  ) {
+    throw new AppError("payment_method_unavailable", 409);
+  }
 
   const [zone] = await tx
     .select({
@@ -108,6 +143,12 @@ export async function prepareCheckoutQuoteTx(
       zoneId: zone.id,
       zoneNameAr: zone.nameAr,
       zoneNameEn: zone.nameEn,
+      paymentMethod,
+      paymentRecipientName,
+      paymentRecipientPhone,
+      paymentInstructionsAr,
+      paymentInstructionsEn,
+      paymentExpiresAt,
       shippingFeeMinor: zone.feeMinor,
       subtotalMinor,
       totalMinor,

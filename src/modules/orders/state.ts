@@ -21,7 +21,8 @@ export type OrderNextActionKind =
   | "ship"
   | "retry_delivery"
   | "deliver"
-  | "collect";
+  | "collect"
+  | "review_transfer";
 
 export type OrderNextActionReason =
   | "awaiting_acceptance"
@@ -30,9 +31,21 @@ export type OrderNextActionReason =
   | "delivery_in_progress"
   | "delivery_failed"
   | "cod_pending"
+  | "awaiting_transfer"
+  | "transfer_under_review"
+  | "payment_rejected"
+  | "payment_expired"
+  | "refund_due"
+  | "late_transfer_exception"
   | "completed"
   | "cancelled"
   | "returned";
+
+type PaymentContext = {
+  paymentMethod: Order["paymentMethod"];
+  paymentStatus: OrderPaymentStatus;
+  paymentException?: boolean;
+};
 
 export type OrderNextAction = {
   action: OrderNextActionKind | null;
@@ -75,7 +88,7 @@ export const orderCommandTransitions: Record<OrderCommandName, Transition> = {
   },
 };
 
-export function nextOrderAction(
+function fulfillmentNextAction(
   fulfillmentStatus: OrderFulfillmentStatus,
 ): OrderNextAction {
   switch (fulfillmentStatus) {
@@ -100,12 +113,88 @@ export function nextOrderAction(
   }
 }
 
+export function nextOrderAction(
+  fulfillmentStatus: OrderFulfillmentStatus,
+  payment?: PaymentContext,
+): OrderNextAction {
+  if (payment?.paymentException) {
+    return {
+      action: "review_transfer",
+      reason: "late_transfer_exception",
+      needsAttention: true,
+    };
+  }
+  if (payment?.paymentMethod === "manual_wallet") {
+    if (payment.paymentStatus === "wallet_under_review") {
+      return {
+        action: "review_transfer",
+        reason: "transfer_under_review",
+        needsAttention: true,
+      };
+    }
+    if (payment.paymentStatus === "wallet_rejected") {
+      return { action: null, reason: "payment_rejected", needsAttention: false };
+    }
+    if (payment.paymentStatus === "wallet_expired") {
+      return { action: null, reason: "payment_expired", needsAttention: false };
+    }
+    if (payment.paymentStatus === "wallet_cancelled") {
+      return { action: null, reason: "cancelled", needsAttention: false };
+    }
+    if (payment.paymentStatus === "wallet_refund_due") {
+      return { action: null, reason: "refund_due", needsAttention: true };
+    }
+    if (payment.paymentStatus === "wallet_awaiting_proof") {
+      if (fulfillmentStatus === "preparing") {
+        return { action: null, reason: "awaiting_transfer", needsAttention: false };
+      }
+      if (
+        fulfillmentStatus === "shipped" ||
+        fulfillmentStatus === "delivered" ||
+        fulfillmentStatus === "collected"
+      ) {
+        return { action: null, reason: "awaiting_transfer", needsAttention: true };
+      }
+    }
+    if (payment.paymentStatus === "wallet_verified") {
+      if (
+        fulfillmentStatus === "delivered" ||
+        fulfillmentStatus === "collected"
+      ) {
+        return { action: null, reason: "completed", needsAttention: false };
+      }
+    }
+  }
+  return fulfillmentNextAction(fulfillmentStatus);
+}
+
 export function availableOrderCommands(
   fulfillmentStatus: OrderFulfillmentStatus,
+  payment?: Pick<Order, "paymentMethod" | "paymentStatus">,
 ): OrderCommandName[] {
-  return (Object.keys(orderCommandTransitions) as OrderCommandName[]).filter((command) =>
-    orderCommandTransitions[command].from.includes(fulfillmentStatus),
-  );
+  return (Object.keys(orderCommandTransitions) as OrderCommandName[]).filter((command) => {
+    if (!orderCommandTransitions[command].from.includes(fulfillmentStatus)) return false;
+    if (
+      payment?.paymentMethod === "manual_wallet" &&
+      payment.paymentStatus !== "wallet_verified" &&
+      command === "ship"
+    ) {
+      return false;
+    }
+    if (
+      payment?.paymentMethod === "manual_wallet" &&
+      (payment.paymentStatus === "wallet_under_review" ||
+        payment.paymentStatus === "wallet_verified" ||
+        payment.paymentStatus === "wallet_refund_due") &&
+      command === "cancel"
+    ) {
+      return false;
+    }
+    if (payment?.paymentMethod === "manual_wallet" && command === "collect") {
+      return false;
+    }
+    return true;
+  });
 }
 
 export function assertOrderTransition(

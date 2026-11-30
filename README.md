@@ -62,6 +62,20 @@ Every command takes the trusted merchant principal and store, a typed command, a
 
 The P05 database tests run an end-to-end COD order from checkout through accept, prepare, address correction, ship, deliver and collect, plus cancellation, ship/cancel races, replayed shipment, unauthorized and cross-store access, stable totals, physical returns and bounded pages. The phone-sized Arabic/English browser acceptance runs in the seeded catalog project. Migration `drizzle/0004_daily_george_stacy.sql` is applied locally and in CI only; no remote database was migrated. P05 is stacked on the unmerged P04 draft branch and is not self-approved.
 
+## Manual Vodafone Cash
+
+P06 adds a per-store Vodafone Cash setting on the store page: enabled flag, recipient name and wallet phone, Arabic/English instructions and a 1–168 hour transfer deadline. When enabled, Telegram checkout shows an explicit COD or Vodafone Cash choice. A wallet order snapshots the recipient, amount and deadline; later configuration edits do not rewrite it.
+
+The buyer is asked for the sender phone, then may send a transfer reference or a private screenshot. The evidence is stored separately from the payment decision. A screenshot never marks an order paid. The merchant order page shows the evidence and requires an explicit verify or reject decision with a reason; actor, time, source and reason are recorded. Shipping a wallet order is rejected until the transfer is verified. Rejection and unpaid expiry cancel pre-shipment orders and release their stock reservation exactly once. Proof after closure is recorded as a late financial exception without reopening the order.
+
+Screenshots are read only through the authenticated store-scoped `/api/stores/:storeId/payment-evidence/:evidenceId` route, never the public catalog media route. A partial evidence write is removed or rolled back. The bounded expiry contract for P07 is `expireManualPayments(db, { now, limit })`; the CLI wrapper is:
+
+```sh
+DATABASE_URL=postgresql://... pnpm payments:expire
+```
+
+`tests/db/payments.test.ts` and `tests/db/payments-routes.test.ts` cover both proof paths, private evidence authorization, wrong buyer/order/store, duplicate evidence, review/expiry/cancel races, interruption/resume, reserve release and late transfer exceptions. `tests/db/channels.test.ts` separately asserts the Telegram proof flow and durable acknowledgement. Migration `drizzle/0005_fluffy_jimmy_woo.sql` is applied locally and in CI only; no remote database was migrated. P06 is stacked on the unmerged P05 draft head and is not self-approved.
+
 ## Verify
 
 ```sh

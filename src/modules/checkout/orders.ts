@@ -63,6 +63,13 @@ export async function insertOrderTx(
     zoneId: string;
     zoneNameAr: string;
     zoneNameEn: string;
+    paymentMethod: "cod" | "manual_wallet";
+    paymentStatus: Order["paymentStatus"];
+    paymentRecipientName: string | null;
+    paymentRecipientPhone: string | null;
+    paymentInstructionsAr: string | null;
+    paymentInstructionsEn: string | null;
+    paymentExpiresAt: Date | null;
     shippingFeeMinor: number;
     subtotalMinor: number;
     totalMinor: number;
@@ -79,8 +86,8 @@ export async function insertOrderTx(
       storeId: input.storeId,
       buyerId: input.buyerId,
       orderNumber: input.orderNumber,
-      paymentMethod: "cod",
-      paymentStatus: "cod_pending",
+      paymentMethod: input.paymentMethod,
+      paymentStatus: input.paymentStatus,
       fulfillmentStatus: "pending",
       customerName: input.customerName,
       customerPhone: input.customerPhone,
@@ -88,6 +95,11 @@ export async function insertOrderTx(
       zoneId: input.zoneId,
       zoneNameAr: input.zoneNameAr,
       zoneNameEn: input.zoneNameEn,
+      paymentRecipientName: input.paymentRecipientName,
+      paymentRecipientPhone: input.paymentRecipientPhone,
+      paymentInstructionsAr: input.paymentInstructionsAr,
+      paymentInstructionsEn: input.paymentInstructionsEn,
+      paymentExpiresAt: input.paymentExpiresAt,
       shippingFeeMinor: input.shippingFeeMinor,
       subtotalMinor: input.subtotalMinor,
       totalMinor: input.totalMinor,

@@ -9,7 +9,7 @@ export const ORDER_PAGE_LIMIT_DEFAULT = 5;
 export const ORDER_PAGE_LIMIT_MAX = 20;
 export const CHECKOUT_KEY_PATTERN = /^[A-Za-z0-9_-]{24}$/;
 
-export type CheckoutStepValue = "name" | "phone" | "address" | "zone" | "review";
+export type CheckoutStepValue = "name" | "phone" | "address" | "zone" | "payment" | "review";
 
 export function assertCartQuantity(value: unknown): number {
   const parsed = typeof value === "number" ? value : Number(value);

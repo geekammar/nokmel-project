@@ -4,11 +4,16 @@ import { database } from "@/db/client";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
 import { ordersCopy } from "@/i18n/orders";
+import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
 import { OrderActions } from "@/ui/order-actions";
 import { PageHeader } from "@/ui/page-header";
+import {
+  PaymentReviewPanel,
+  type PaymentEvidencePanelView,
+} from "@/ui/payment-review-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -37,11 +42,15 @@ export default async function MerchantOrderPage({
 
   const copy = ordersCopy[locale];
   const identity = identityCopy[locale];
-  const placedAt = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+  const payments = paymentsCopy[locale];
+  const dateTime = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(order.createdAt);
+  });
+  const placedAt = dateTime.format(order.createdAt);
   const readOnly = !order.canOperate;
+  const normalEvidence = paymentEvidenceView(order.payment.evidence, dateTime);
+  const lateEvidence = paymentEvidenceView(order.payment.lateEvidence, dateTime);
 
   return (
     <div className="shell auth-shell">
@@ -183,6 +192,81 @@ export default async function MerchantOrderPage({
           </section>
         </div>
 
+        {order.payment.method === "manual_wallet" || normalEvidence || lateEvidence ? (
+        <section className="panel payment-section" aria-labelledby="payment-review-title">
+          <h2 id="payment-review-title">{payments.review.title}</h2>
+          <dl className="detail-list">
+            <div>
+              <dt>{payments.review.method}</dt>
+              <dd>{payments.labels.method[order.payment.method]}</dd>
+            </div>
+            <div>
+              <dt>{payments.review.status}</dt>
+              <dd>{payments.labels.status[order.payment.status]}</dd>
+            </div>
+            {order.payment.method === "manual_wallet" ? (
+              <>
+                <div>
+                  <dt>{payments.review.amount}</dt>
+                  <dd>{formatMoneyMinor(order.totalMinor, locale, "EGP")}</dd>
+                </div>
+                <div>
+                  <dt>{payments.review.recipient}</dt>
+                  <dd dir="auto">
+                    {order.payment.recipientName ?? copy.common.notSet}
+                    {order.payment.recipientPhone ? ` · ${order.payment.recipientPhone}` : ""}
+                  </dd>
+                </div>
+                {order.payment.expiresAt ? (
+                  <div>
+                    <dt>{payments.wallet.deadline}</dt>
+                    <dd>{dateTime.format(order.payment.expiresAt)}</dd>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+          </dl>
+          {order.payment.method === "manual_wallet" &&
+          order.payment.status === "wallet_under_review" ? (
+            <p className="form-notice">{payments.review.actionRequired}</p>
+          ) : null}
+          {order.payment.method === "manual_wallet" &&
+          order.payment.status === "wallet_awaiting_proof" ? (
+            <p className="muted">{payments.review.waitingForBuyer}</p>
+          ) : null}
+          {normalEvidence ? (
+            <PaymentReviewPanel
+              storeId={storeId}
+              orderId={order.id}
+              expectedVersion={order.revision}
+              evidence={normalEvidence}
+              csrf={csrf}
+              copy={payments.review}
+              decisionLabels={payments.labels.decision}
+              errors={identity.errors}
+              disabled={readOnly}
+              closed={order.payment.status !== "wallet_under_review"}
+            />
+          ) : null}
+          {lateEvidence ? (
+            <PaymentReviewPanel
+              storeId={storeId}
+              orderId={order.id}
+              expectedVersion={order.revision}
+              evidence={lateEvidence}
+              csrf={csrf}
+              copy={payments.review}
+              decisionLabels={payments.labels.decision}
+              errors={identity.errors}
+              disabled={readOnly}
+            />
+          ) : null}
+          {!normalEvidence && !lateEvidence && order.payment.method === "manual_wallet" ? (
+            <p className="muted">{payments.review.noEvidence}</p>
+          ) : null}
+        </section>
+        ) : null}
+
         <section className="panel" aria-labelledby="lines-title">
           <h2 id="lines-title">{copy.common.items}</h2>
           <ul className="order-lines">
@@ -251,4 +335,43 @@ export default async function MerchantOrderPage({
       </main>
     </div>
   );
+}
+
+
+function paymentEvidenceView(
+  view: {
+    evidence: {
+      id: string;
+      kind: "reference" | "screenshot";
+      senderPhone: string;
+      referenceText: string | null;
+      submittedAt: Date;
+      late: boolean;
+    };
+    review: {
+      decision: "verified" | "rejected";
+      reason: string;
+      reviewerEmail: string;
+      reviewedAt: Date;
+    } | null;
+  } | null,
+  dateTime: Intl.DateTimeFormat,
+): PaymentEvidencePanelView | null {
+  if (!view) return null;
+  return {
+    evidenceId: view.evidence.id,
+    kind: view.evidence.kind,
+    senderPhone: view.evidence.senderPhone,
+    referenceText: view.evidence.referenceText,
+    submittedAt: dateTime.format(view.evidence.submittedAt),
+    late: view.evidence.late,
+    review: view.review
+      ? {
+          decision: view.review.decision,
+          reason: view.review.reason,
+          reviewerEmail: view.review.reviewerEmail,
+          reviewedAt: dateTime.format(view.review.reviewedAt),
+        }
+      : null,
+  };
 }

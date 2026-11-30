@@ -19,16 +19,22 @@ import {
   nextCheckoutStep,
   prepareCheckoutQuoteTx,
   setCartItemQuantityTx,
+  setCartPaymentMethodTx,
   setCartZoneTx,
   updateCartFieldTx,
   type BuyerActor,
   type CheckoutStepValue,
 } from "../checkout";
 import {
+  getManualWalletSettingsForCheckout,
+  openManualPaymentAttemptTx,
+  recordPaymentSenderPhoneTx,
+  submitManualPaymentEvidenceTx,
+} from "../payments";
+import {
   assertSellerQuestion,
   decodeChannelCallback,
   type ChannelCallback,
-  type CheckoutEditField,
 } from "./validation";
 import {
   CHANNEL_PAGE_LIMIT,
@@ -54,6 +60,9 @@ export type SessionPatch = {
   checkoutStep: CheckoutStepValue | null;
   checkoutQuoteId: string | null;
   checkoutInputUpdateId: number | null;
+  paymentOrderId: string | null;
+  paymentStep: "sender_phone" | "proof" | null;
+  paymentInputUpdateId: number | null;
   lastOrderId: string | null;
   ordersCursorStack: string[];
 };
@@ -62,6 +71,9 @@ type RouteResult = {
   patch: Partial<SessionPatch>;
   notice: ChannelNotice;
   inquiryCreated?: boolean;
+  paymentOrderId?: string;
+  paymentEvidenceId?: string;
+  paymentProofFileId?: string;
 };
 
 function actorOf(session: ChannelBuyerSession): BuyerActor {
@@ -85,11 +97,23 @@ function patchOf(
     checkoutStep: session.checkoutStep,
     checkoutQuoteId: session.checkoutQuoteId,
     checkoutInputUpdateId: session.checkoutInputUpdateId,
+    paymentOrderId: session.paymentOrderId,
+    paymentStep:
+      session.paymentStep === "sender_phone" || session.paymentStep === "proof"
+        ? session.paymentStep
+        : null,
+    paymentInputUpdateId: session.paymentInputUpdateId,
     lastOrderId: session.lastOrderId,
     ordersCursorStack: ordersCursorStackOf(session),
     ...overrides,
   };
 }
+
+const NO_PAYMENT = {
+  paymentOrderId: null,
+  paymentStep: null,
+  paymentInputUpdateId: null,
+} as const;
 
 function homePatch(session: ChannelBuyerSession): SessionPatch {
   return patchOf(session, {
@@ -103,6 +127,7 @@ function homePatch(session: ChannelBuyerSession): SessionPatch {
     checkoutStep: null,
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
+    ...NO_PAYMENT,
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
   });
@@ -120,6 +145,7 @@ function resultsPatch(
     checkoutStep: null,
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
+    ...NO_PAYMENT,
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
     ...overrides,
@@ -134,6 +160,7 @@ function cartPatch(session: ChannelBuyerSession): SessionPatch {
     checkoutStep: null,
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
+    ...NO_PAYMENT,
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
   });
@@ -153,6 +180,7 @@ function checkoutPatch(
     checkoutStep: step,
     checkoutQuoteId: quoteId,
     checkoutInputUpdateId: null,
+    ...NO_PAYMENT,
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
   });
@@ -169,12 +197,17 @@ function ordersPatch(
     checkoutStep: null,
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
+    ...NO_PAYMENT,
     ordersCursorStack: cursorStack.slice(-20),
     navigationRevision: session.navigationRevision + 1,
   });
 }
 
-function confirmedPatch(session: ChannelBuyerSession, orderId: string): SessionPatch {
+function confirmedPatch(
+  session: ChannelBuyerSession,
+  orderId: string,
+  paymentMethod: "cod" | "manual_wallet",
+): SessionPatch {
   return patchOf(session, {
     view: "home",
     categoryId: null,
@@ -186,17 +219,43 @@ function confirmedPatch(session: ChannelBuyerSession, orderId: string): SessionP
     checkoutStep: null,
     checkoutQuoteId: null,
     checkoutInputUpdateId: null,
+    paymentOrderId: paymentMethod === "manual_wallet" ? orderId : null,
+    paymentStep: paymentMethod === "manual_wallet" ? "sender_phone" : null,
+    paymentInputUpdateId: null,
     lastOrderId: orderId,
     ordersCursorStack: [],
     navigationRevision: session.navigationRevision + 1,
   });
 }
 
-const CART_FIELDS: Record<CheckoutEditField, "customerName" | "customerPhone" | "addressText"> = {
+function paymentFailure(error: unknown): RouteResult | null {
+  if (!(error instanceof AppError)) return null;
+  if (error.code === "payment_already_submitted") {
+    return { patch: {}, notice: "payment_already_submitted" };
+  }
+  if (error.code === "payment_already_verified") {
+    return { patch: {}, notice: "payment_already_verified" };
+  }
+  if (error.code === "payment_sender_phone_required") {
+    return { patch: {}, notice: "payment_sender_phone_required" };
+  }
+  if (error.code === "payment_evidence_duplicate") {
+    return { patch: {}, notice: "payment_already_submitted" };
+  }
+  if (
+    error.code === "payment_method_unavailable" ||
+    error.code === "payment_not_allowed" ||
+    error.code === "not_found"
+  ) {
+    return { patch: { ...NO_PAYMENT }, notice: "payment_unavailable" };
+  }
+  return null;
+}
+
+const CART_FIELDS: Record<"name" | "phone" | "address", "customerName" | "customerPhone" | "addressText"> = {
   name: "customerName",
   phone: "customerPhone",
   address: "addressText",
-  zone: "addressText",
 };
 
 function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteResult | null {
@@ -220,6 +279,9 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
   }
   if (error.code === "store_inactive" || error.code === "store_suspended") {
     return { patch: homePatch(session), notice: "store_unavailable" };
+  }
+  if (error.code === "payment_method_unavailable") {
+    return { patch: cartPatch(session), notice: "payment_unavailable" };
   }
   return null;
 }
@@ -271,7 +333,7 @@ export async function routeCallback(
         expectedVersion: callback.version,
       });
       return {
-        patch: confirmedPatch(session, confirmed.order.id),
+        patch: confirmedPatch(session, confirmed.order.id, confirmed.order.paymentMethod),
         notice: "order_confirmed",
       };
     } catch (error) {
@@ -281,6 +343,29 @@ export async function routeCallback(
     }
   }
 
+  if (callback.action === "pay_start") {
+    try {
+      const opened = await openManualPaymentAttemptTx(executor, actor, {
+        orderId: callback.id,
+        now,
+      });
+      const step = opened.attempt.senderPhone ? "proof" : "sender_phone";
+      return {
+        patch: patchOf(session, {
+          paymentOrderId: opened.order.id,
+          paymentStep: step,
+          paymentInputUpdateId: null,
+          navigationRevision: session.navigationRevision + 1,
+        }),
+        notice: step === "sender_phone" ? "payment_instructions" : "payment_proof_prompt",
+        paymentOrderId: opened.order.id,
+      };
+    } catch (error) {
+      const failure = paymentFailure(error);
+      if (failure) return failure;
+      throw error;
+    }
+  }
   if (callback.action === "receipt_home") {
     return { patch: homePatch(session), notice: "none" };
   }
@@ -489,7 +574,8 @@ export async function routeCallback(
       if (!cart.cart || cart.items.length === 0) {
         return { patch: cartPatch(session), notice: "checkout_unavailable" };
       }
-      const step = nextCheckoutStep(cart.cart);
+      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
+      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
       if (step === "review") {
         return reviewResult(executor, session, actor, now);
       }
@@ -502,6 +588,27 @@ export async function routeCallback(
         patch: checkoutPatch(session, step, null),
         notice: "none",
       };
+    }
+    case "payment_method": {
+      if (session.view !== "checkout" || session.checkoutStep !== "payment") {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      try {
+        await setCartPaymentMethodTx(executor, actor, {
+          paymentMethod: callback.method,
+          now,
+        });
+      } catch (error) {
+        const failure = checkoutFailure(error, session);
+        if (failure) return failure;
+        throw error;
+      }
+      const cart = await getBuyerCart(executor, actor);
+      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
+      if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
+      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
+      if (step === "review") return reviewResult(executor, session, actor, now);
+      return { patch: checkoutPatch(session, step, null), notice: "none" };
     }
     case "zone": {
       if (session.view !== "checkout" || session.checkoutStep !== "zone") {
@@ -516,7 +623,8 @@ export async function routeCallback(
       }
       const cart = await getBuyerCart(executor, actor);
       if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
-      const step = nextCheckoutStep(cart.cart);
+      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
+      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
       if (step === "review") return reviewResult(executor, session, actor, now);
       return { patch: checkoutPatch(session, step, null), notice: "none" };
     }
@@ -625,6 +733,62 @@ export async function routeText(
     return { patch: {}, notice: "invalid_input" };
   }
 
+  if (session.paymentOrderId && session.paymentStep) {
+    if (session.paymentInputUpdateId === input.updateId) {
+      return { patch: {}, notice: "none" };
+    }
+    if (session.paymentStep === "sender_phone") {
+      try {
+        const opened = await recordPaymentSenderPhoneTx(executor, actor, {
+          orderId: session.paymentOrderId,
+          senderPhone: text,
+          now: input.now,
+        });
+        return {
+          patch: {
+            paymentOrderId: opened.order.id,
+            paymentStep: "proof",
+            paymentInputUpdateId: input.updateId,
+          },
+          notice: "payment_proof_prompt",
+          paymentOrderId: opened.order.id,
+        };
+      } catch (error) {
+        if (error instanceof AppError && error.code === "invalid_input") {
+          return { patch: {}, notice: "payment_sender_phone_invalid" };
+        }
+        const failure = paymentFailure(error);
+        if (failure) return failure;
+        throw error;
+      }
+    }
+    try {
+      const submitted = await submitManualPaymentEvidenceTx(executor, actor, {
+        orderId: session.paymentOrderId,
+        submissionKey: `t:${input.connectionId}:${input.updateId}`,
+        evidence: { kind: "reference", reference: text },
+        now: input.now,
+      });
+      return {
+        patch: {
+          ...NO_PAYMENT,
+          paymentInputUpdateId: input.updateId,
+          navigationRevision: session.navigationRevision + 1,
+        },
+        notice: "payment_evidence_submitted",
+        paymentOrderId: submitted.order.id,
+        paymentEvidenceId: submitted.evidence.id,
+      };
+    } catch (error) {
+      if (error instanceof AppError && error.code === "invalid_input") {
+        return { patch: {}, notice: "payment_proof_invalid" };
+      }
+      const failure = paymentFailure(error);
+      if (failure) return failure;
+      throw error;
+    }
+  }
+
   if (session.inputState === "checkout") {
     if (session.checkoutInputUpdateId === input.updateId) {
       return { patch: {}, notice: "none" };
@@ -649,7 +813,8 @@ export async function routeText(
     }
     const cart = await getBuyerCart(executor, actor);
     if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
-    const next = nextCheckoutStep(cart.cart);
+    const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
+    const next = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
     if (next === "review") {
       return reviewResult(executor, session, actor, input.now, input.updateId);
     }
@@ -728,6 +893,20 @@ export async function routeText(
 export function routeMedia(
   session: ChannelBuyerSession,
 ): RouteResult {
+  if (session.paymentOrderId && session.paymentStep === "proof") {
+    return {
+      patch: {},
+      notice: "payment_proof_media",
+      paymentOrderId: session.paymentOrderId,
+    };
+  }
+  if (session.paymentOrderId && session.paymentStep === "sender_phone") {
+    return {
+      patch: {},
+      notice: "payment_sender_phone_required",
+      paymentOrderId: session.paymentOrderId,
+    };
+  }
   if (session.inputState === "search") return { patch: {}, notice: "search_prompt" };
   if (session.inputState === "ask_seller") return { patch: {}, notice: "seller_prompt" };
   if (session.inputState === "checkout") return { patch: {}, notice: "checkout_invalid" };

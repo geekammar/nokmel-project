@@ -5,17 +5,22 @@ import { assertUuid } from "../identity";
 
 export type ReceiptIntent = NotificationIntent;
 
-export async function createOrderReceiptIntent(
+type OrderIntentInput = {
+  storeId: string;
+  buyerId: string;
+  orderId: string;
+  orderNumber: string;
+  totalMinor: number;
+  currency: "EGP";
+  paymentMethod: "cod" | "manual_wallet";
+  paymentStatus: string;
+  now: Date;
+};
+
+async function createOrderIntent(
   executor: Executor,
-  input: {
-    storeId: string;
-    buyerId: string;
-    orderId: string;
-    orderNumber: string;
-    totalMinor: number;
-    currency: "EGP";
-    now: Date;
-  },
+  kind: "order_receipt" | "wallet_instructions",
+  input: OrderIntentInput,
 ): Promise<ReceiptIntent> {
   const [intent] = await executor
     .insert(notificationIntents)
@@ -23,14 +28,14 @@ export async function createOrderReceiptIntent(
       storeId: input.storeId,
       buyerId: input.buyerId,
       orderId: input.orderId,
-      kind: "order_receipt",
+      kind,
       status: "pending",
       payload: {
         orderNumber: input.orderNumber,
         totalMinor: input.totalMinor,
         currency: input.currency,
-        paymentMethod: "cod",
-        paymentStatus: "cod_pending",
+        paymentMethod: input.paymentMethod,
+        paymentStatus: input.paymentStatus,
       },
       attempts: 0,
       createdAt: input.now,
@@ -39,15 +44,30 @@ export async function createOrderReceiptIntent(
     .onConflictDoNothing()
     .returning();
   if (intent) return intent;
-  const existing = await loadOrderReceiptIntent(executor, input.storeId, input.orderId);
-  if (!existing) throw new Error("Receipt intent was not created.");
+  const existing = await loadOrderIntent(executor, input.storeId, input.orderId, kind);
+  if (!existing) throw new Error("Notification intent was not created.");
   return existing;
 }
 
-export async function loadOrderReceiptIntent(
+export async function createOrderReceiptIntent(
+  executor: Executor,
+  input: OrderIntentInput,
+): Promise<ReceiptIntent> {
+  return createOrderIntent(executor, "order_receipt", input);
+}
+
+export async function createWalletInstructionsIntent(
+  executor: Executor,
+  input: OrderIntentInput,
+): Promise<ReceiptIntent> {
+  return createOrderIntent(executor, "wallet_instructions", input);
+}
+
+async function loadOrderIntent(
   executor: Executor,
   storeIdValue: unknown,
   orderIdValue: unknown,
+  kind: "order_receipt" | "wallet_instructions",
 ): Promise<ReceiptIntent | null> {
   const storeId = assertUuid(storeIdValue, "storeId");
   const orderId = assertUuid(orderIdValue, "orderId");
@@ -58,11 +78,27 @@ export async function loadOrderReceiptIntent(
       and(
         eq(notificationIntents.storeId, storeId),
         eq(notificationIntents.orderId, orderId),
-        eq(notificationIntents.kind, "order_receipt"),
+        eq(notificationIntents.kind, kind),
       ),
     )
     .limit(1);
   return intent ?? null;
+}
+
+export async function loadOrderReceiptIntent(
+  executor: Executor,
+  storeIdValue: unknown,
+  orderIdValue: unknown,
+): Promise<ReceiptIntent | null> {
+  return loadOrderIntent(executor, storeIdValue, orderIdValue, "order_receipt");
+}
+
+export async function loadWalletInstructionsIntent(
+  executor: Executor,
+  storeIdValue: unknown,
+  orderIdValue: unknown,
+): Promise<ReceiptIntent | null> {
+  return loadOrderIntent(executor, storeIdValue, orderIdValue, "wallet_instructions");
 }
 
 export async function markIntentSent(

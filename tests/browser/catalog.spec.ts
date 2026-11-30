@@ -128,9 +128,11 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.getByRole("link", { name: "Orders" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
   await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
-  const attention = page.locator('section[aria-labelledby="attention-title"] .order-card');
+  const attention = page.locator(
+    'section[aria-labelledby="attention-title"] .order-card',
+    { hasText: "The order is new and needs an acceptance decision." },
+  );
   await expect(attention).toHaveCount(1);
-  await expect(attention).toContainText("Awaiting acceptance");
   await expectPhoneWidth(page);
 
   await attention.getByRole("link", { name: "Open order" }).click();
@@ -157,10 +159,64 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.goto(`/ar/app/stores/${storeId}/orders`);
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await expect(page.getByRole("heading", { level: 1, name: "الطلبات" })).toBeVisible();
-  await expect(page.locator(".order-card")).toContainText("تم تحصيل COD");
-  await expect(page.locator(".order-card")).toContainText("اكتمل الطلب وتحصيل COD");
+  const collectedCard = page.locator(".order-card", { hasText: "تم تحصيل COD" });
+  await expect(collectedCard).toContainText("اكتمل الطلب وتحصيل COD");
   await expectPhoneWidth(page);
 
   mkdirSync("docs/evidence/p05", { recursive: true });
   await page.screenshot({ path: "docs/evidence/p05/merchant-orders-ar.png", fullPage: true });
+});
+
+
+test("merchant configures Vodafone Cash and reviews transfer proof on a phone in both languages", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test");
+  await openStore(page, "Store A");
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Vodafone Cash — manual transfer" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Enable Vodafone Cash payments")).toBeChecked();
+  await expect(page.getByLabel("Transfer recipient name")).toHaveValue("Nokmel Wallet");
+  await expect(page.getByLabel("Recipient wallet number")).toHaveValue("01000000000");
+  await expectPhoneWidth(page);
+
+  const storeId = new URL(page.url()).pathname.split("/")[4];
+  await page.goto(`/ar/app/stores/${storeId}`);
+  await waitForHydration(page);
+  await expect(
+    page.getByRole("heading", { level: 2, name: "فودافون كاش — تحويل يدوي" }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expectPhoneWidth(page);
+
+  await page.goto(`/en/app/stores/${storeId}/orders`);
+  const attention = page.locator(
+    'section[aria-labelledby="attention-title"] .order-card',
+    { hasText: "Transfer proof under review" },
+  );
+  await expect(attention).toHaveCount(1);
+  await attention.getByRole("link", { name: "Open order" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders\/[0-9a-f-]+$/);
+  const orderId = new URL(page.url()).pathname.split("/")[6];
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 2, name: "Transfer proof review" })).toBeVisible();
+  await expect(
+    page.getByText("Waiting for merchant review. The order is not paid yet.").first(),
+  ).toBeVisible();
+  await expect(page.getByText("01100000009")).toBeVisible();
+  await page.getByLabel("Decision reason").fill("Transfer matched in the store wallet.");
+  await page.getByRole("button", { name: "Verify transfer" }).click();
+  await expect(page.getByText("The transfer review decision was recorded.")).toBeVisible();
+  await expect(page.locator(".badge", { hasText: "Transfer verified" }).first()).toBeVisible();
+  await expect(page.locator(".order-next strong")).toHaveText("Accept the order");
+  await expectPhoneWidth(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/orders/${orderId}`);
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.getByRole("heading", { level: 2, name: "مراجعة إثبات التحويل" })).toBeVisible();
+  await expect(page.getByText("تم التحقق من التحويل").first()).toBeVisible();
+  await expectPhoneWidth(page);
+
+  mkdirSync("docs/evidence/p06", { recursive: true });
+  await page.screenshot({ path: "docs/evidence/p06/merchant-wallet-review-ar.png", fullPage: true });
 });

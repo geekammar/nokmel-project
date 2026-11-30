@@ -8,7 +8,8 @@
 | P03 | Implemented on feat/p03-managed-store-bot-browse; draft PR #4 is open against main. Owner review, CI, approved Staging fixtures and manual acceptance required. |
 | P04 | Implemented on feat/p04-transactional-cod-checkout, stacked on the P03 draft branch; owner review, CI, approved Staging fixtures, manual acceptance and a post-P03 merge decision required. |
 | P05 | Implemented on feat/p05-merchant-order-operations, stacked on the P04 draft branch; owner review, CI, approved Staging fixtures, manual acceptance and the P03/P04/P05 merge-order decision are required. |
-| P06–P09 | Planned after P03/P04/P05 review and merge. |
+| P06 | Implemented on feat/p06-vodafone-cash, stacked on the P05 draft head; owner review, CI, approved Staging fixtures, manual acceptance and the P03–P06 merge-order decision are required. |
+| P07–P09 | Planned after P03–P06 review and merge. |
 
 P00 base revision: a7eecbce5068dd707d6ac78b8f0fb3574114fe7d.
 P01 base revision: 8247d41ae8b6502487af7349207e053d9006fbc1.
@@ -16,6 +17,7 @@ P02 base revision: 17e39729abc32d36c79344a5c217acf0923e7421.
 P03 base revision: b7179de2e63a5b61162fe692a68a3a866f1ed099 (reviewed main after P01/P02 merged).
 P04 base revision: 7be5fad25fed3a318184d65d927520561e7ad5bb (P03 draft branch; its own base is reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
 P05 base revision: e30912f25209add5a93ad3e3a32c586337572e8c (P04 draft head; its own bases are P03 7be5fad25fed3a318184d65d927520561e7ad5bb and reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
+P06 base revision: 52bb48976265ad24bc4e861872b30c2202525237 (P05 draft head; its own bases are P04 e30912f25209add5a93ad3e3a32c586337572e8c, P03 7be5fad25fed3a318184d65d927520561e7ad5bb and reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
 
 P01 adds migration `drizzle/0000_special_puma.sql`, the `db:migrate` and `admin:bootstrap` commands, and the identity/invitation contract described in the architecture document. Migration application is local and CI-disposable only; no remote database was migrated.
 
@@ -26,5 +28,7 @@ P03 adds migration `drizzle/0002_lazy_thunderbolt_ross.sql`, the provider-bound 
 P04 adds migration `drizzle/0003_flowery_madame_masque.sql`, the server cart, exact quote review and confirmation, order/COD/receipt-intent transaction, inventory reservations, idempotent checkout replay, bounded buyer-scoped My Orders and the Telegram checkout adapter. The migration manifest is in `docs/migration-manifest-p04.md`. Migration application is local and CI-disposable only; no remote database was migrated. P04 is stacked on the unmerged P03 draft branch and is not self-approved. Owner/reviewer must decide the P03/P04 merge order, review CI results and complete manual acceptance before either moves forward.
 
 P05 adds migration `drizzle/0004_daily_george_stacy.sql`, the merchant order list/detail and derived Needs Attention view, the central fulfillment transition table, audited address corrections, optional carrier/tracking, failed-delivery and COD follow-up, atomic reservation consumption on shipment, exactly-once release on pre-shipment cancellation, explicit physical-return restock, and idempotent typed order commands with operation source and expected order versions. The migration manifest is in `docs/migration-manifest-p05.md`. Migration application is local and CI-disposable only; no remote database was migrated. P05 is stacked on the unmerged P04 draft branch and is not self-approved. Owner/reviewer must confirm the Needs Attention subset and returned-stock terminal rule, decide the P03/P04/P05 merge order, review CI results and complete manual acceptance.
+
+P06 adds migration `drizzle/0005_fluffy_jimmy_woo.sql`, per-store Vodafone Cash configuration, explicit checkout payment selection and instruction snapshots, private reference/screenshot evidence, durable buyer acknowledgement, merchant review with actor/time/reason, the shipment verification gate, unpaid rejection/expiry reservation release, late-proof financial exceptions, and the bounded `expireManualPayments` invocation contract for P07. The migration manifest is in `docs/migration-manifest-p06.md`. Migration application is local and CI-disposable only; no remote database was migrated. P06 is stacked on the unmerged P05 draft head and is not self-approved. Owner/reviewer must decide the P03–P06 merge order, confirm the evidence-retention, refund and verified-cancellation limits, review CI results and complete manual acceptance.
 
 Record the exact reviewed commit, checks, migration notes and acceptance evidence in each phase's PR. Keep real device acceptance independent of routine CI.

@@ -19,6 +19,16 @@ export const channelNotices = [
   "checkout_out_of_stock",
   "checkout_unavailable",
   "order_confirmed",
+  "payment_instructions",
+  "payment_proof_prompt",
+  "payment_evidence_submitted",
+  "payment_proof_media",
+  "payment_sender_phone_invalid",
+  "payment_sender_phone_required",
+  "payment_proof_invalid",
+  "payment_already_submitted",
+  "payment_already_verified",
+  "payment_unavailable",
 ] as const;
 
 export type ChannelNotice = (typeof channelNotices)[number];

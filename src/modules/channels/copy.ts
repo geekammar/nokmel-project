@@ -75,6 +75,38 @@ export type ChannelBotCopy = {
   receiptTitle: string;
   receiptBody: (orderNumber: string, total: string, status: string) => string;
   viewOrders: string;
+  paymentChoiceTitle: string;
+  payCod: string;
+  payWallet: string;
+  confirmWalletOrder: string;
+  paymentChoiceRequired: string;
+  walletInstructionsTitle: string;
+  walletOrderNumber: string;
+  walletAmount: string;
+  walletRecipient: string;
+  walletRecipientPhone: string;
+  walletExpires: string;
+  walletCustomInstructions: string;
+  sendTransferProof: string;
+  returnAction: string;
+  senderPhonePrompt: string;
+  senderPhoneInvalid: string;
+  proofPrompt: string;
+  proofInvalid: string;
+  paymentAckTitle: string;
+  paymentAckBody: (orderNumber: string, amount: string) => string;
+  paymentLateAck: string;
+  paymentAlreadySubmitted: string;
+  paymentAlreadyVerified: string;
+  paymentUnavailable: string;
+  paymentReviewedNotice: string;
+  walletAwaitingProof: string;
+  walletUnderReview: string;
+  walletVerified: string;
+  walletRejected: string;
+  walletExpired: string;
+  walletCancelled: string;
+  walletRefundDue: string;
 };
 
 const ar: ChannelBotCopy = {
@@ -151,6 +183,39 @@ const ar: ChannelBotCopy = {
   receiptBody: (orderNumber, total, status) =>
     `رقم الطلب: ${orderNumber}\nالإجمالي: ${total}\nالحالة: ${status}\n\nاحتفظ بهذه الرسالة لطلبك.`,
   viewOrders: "عرض طلباتي",
+  paymentChoiceTitle: "اختر طريقة الدفع",
+  payCod: "الدفع عند الاستلام",
+  payWallet: "فودافون كاش — تحويل يدوي",
+  confirmWalletOrder: "تأكيد الطلب — تحويل فودافون كاش",
+  paymentChoiceRequired: "اختر طريقة الدفع قبل المتابعة.",
+  walletInstructionsTitle: "تعليمات تحويل فودافون كاش",
+  walletOrderNumber: "رقم الطلب",
+  walletAmount: "المبلغ المطلوب",
+  walletRecipient: "اسم المستلم",
+  walletRecipientPhone: "رقم محفظة المستلم",
+  walletExpires: "آخر موعد للتحويل",
+  walletCustomInstructions: "تعليمات المتجر",
+  sendTransferProof: "إرسال إثبات التحويل",
+  returnAction: "رجوع",
+  senderPhonePrompt: "أرسل رقم الهاتف الذي أرسلت منه التحويل.",
+  senderPhoneInvalid: "رقم الهاتف غير صالح. أرسل رقمًا صحيحًا للتحويل.",
+  proofPrompt: "أرسل رقم عملية التحويل أو صورة لشاشة التحويل.",
+  proofInvalid: "لم نتمكن من قراءة إثبات التحويل. أرسل رقمًا أو صورة واضحة.",
+  paymentAckTitle: "استلمنا إثبات التحويل",
+  paymentAckBody: (orderNumber, amount) =>
+    `رقم الطلب: ${orderNumber}\nالمبلغ: ${amount}\n\nطلبك ما زال بانتظار مراجعة التاجر. لا يُعد التحويل مؤكدًا حتى يعتمده المتجر.`,
+  paymentLateAck: "وصل الإثبات بعد إغلاق الطلب. سيراجعه المتجر كاستثناء مالي دون إعادة فتح الطلب.",
+  paymentAlreadySubmitted: "أرسلت إثباتًا لهذا الطلب بالفعل وهو بانتظار المراجعة.",
+  paymentAlreadyVerified: "تم التحقق من تحويل هذا الطلب بالفعل.",
+  paymentUnavailable: "تعذر بدء خطوة التحويل لهذا الطلب. راجع المتجر.",
+  paymentReviewedNotice: "تمت مراجعة إثبات التحويل.",
+  walletAwaitingProof: "بانتظار إثبات التحويل",
+  walletUnderReview: "إثبات التحويل قيد المراجعة",
+  walletVerified: "تم التحقق من التحويل",
+  walletRejected: "رُفض إثبات التحويل",
+  walletExpired: "انتهت مهلة التحويل",
+  walletCancelled: "أُلغي التحويل مع الطلب",
+  walletRefundDue: "مطلوب رد المبلغ",
 };
 
 const en: ChannelBotCopy = {
@@ -227,6 +292,39 @@ const en: ChannelBotCopy = {
   receiptBody: (orderNumber, total, status) =>
     `Order number: ${orderNumber}\nTotal: ${total}\nStatus: ${status}\n\nKeep this message with your order.`,
   viewOrders: "View my orders",
+  paymentChoiceTitle: "Choose a payment method",
+  payCod: "Cash on delivery",
+  payWallet: "Vodafone Cash — manual transfer",
+  confirmWalletOrder: "Confirm order — Vodafone Cash",
+  paymentChoiceRequired: "Choose a payment method before continuing.",
+  walletInstructionsTitle: "Vodafone Cash transfer instructions",
+  walletOrderNumber: "Order number",
+  walletAmount: "Amount to transfer",
+  walletRecipient: "Recipient name",
+  walletRecipientPhone: "Recipient wallet number",
+  walletExpires: "Transfer deadline",
+  walletCustomInstructions: "Store instructions",
+  sendTransferProof: "Send transfer proof",
+  returnAction: "Return",
+  senderPhonePrompt: "Send the phone number you transferred from.",
+  senderPhoneInvalid: "That phone number is invalid. Send the phone used for the transfer.",
+  proofPrompt: "Send the transfer reference or a screenshot of the transfer.",
+  proofInvalid: "We could not read that transfer proof. Send a reference or a clear screenshot.",
+  paymentAckTitle: "Transfer proof received",
+  paymentAckBody: (orderNumber, amount) =>
+    `Order number: ${orderNumber}\nAmount: ${amount}\n\nYour order is waiting for merchant review. The transfer is not verified until the store approves it.`,
+  paymentLateAck: "The proof arrived after the order closed. The store will review it as a financial exception without reopening the order.",
+  paymentAlreadySubmitted: "You already submitted proof for this order and it is waiting for review.",
+  paymentAlreadyVerified: "The transfer for this order is already verified.",
+  paymentUnavailable: "The transfer step could not start for this order. Contact the store.",
+  paymentReviewedNotice: "The transfer proof was reviewed.",
+  walletAwaitingProof: "Awaiting transfer proof",
+  walletUnderReview: "Transfer proof under review",
+  walletVerified: "Transfer verified",
+  walletRejected: "Transfer proof rejected",
+  walletExpired: "Transfer expired",
+  walletCancelled: "Transfer cancelled with the order",
+  walletRefundDue: "Refund due",
 };
 
 export const channelBotCopy: Record<"ar" | "en", ChannelBotCopy> = { ar, en };

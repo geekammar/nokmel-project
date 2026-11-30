@@ -11,11 +11,18 @@ import {
 import { getPublicStorefront } from "../stores";
 import { getBuyerProduct } from "../catalog";
 import { getBuyerOrder } from "../checkout";
+import { detectContentType } from "../media";
 import {
   loadOrderReceiptIntent,
+  loadWalletInstructionsIntent,
   markIntentFailed,
   markIntentSent,
 } from "../notifications";
+import {
+  getPaymentEvidenceById,
+  submitManualPaymentEvidence,
+  type PaymentBuyerActor,
+} from "../payments";
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
@@ -24,7 +31,9 @@ import type { ChannelNotice } from "./notices";
 import { MAX_UPDATE_ATTEMPTS } from "./notices";
 import {
   renderChannelView,
+  renderPaymentAcknowledgement,
   renderReceipt,
+  renderWalletInstructions,
   type RenderedChannelView,
 } from "./render-telegram";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
@@ -65,6 +74,9 @@ async function sessionPatch(
     activeMessageId: number | null;
     activeMessageKind: "text" | "photo" | null;
     promptMessageId: number | null;
+    paymentOrderId: string | null;
+    paymentStep: "sender_phone" | "proof" | null;
+    paymentInputUpdateId: number | null;
   }>,
   now: Date,
 ): Promise<void> {
@@ -186,7 +198,9 @@ async function deliverView(
             ? `${copy.checkoutOutOfStock}\n\n`
             : notice === "checkout_unavailable"
               ? `${copy.checkoutUnavailable}\n\n`
-              : "";
+              : notice === "payment_unavailable"
+                ? `${copy.paymentUnavailable}\n\n`
+                : "";
   const payload: RenderedChannelView =
     rendered.kind === "photo"
       ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
@@ -415,7 +429,257 @@ async function deliverOrderConfirmed(
       throw error;
     }
   }
+  if (order.paymentMethod === "manual_wallet") {
+    const instructionsIntent = await loadWalletInstructionsIntent(
+      db,
+      connection.storeId,
+      order.id,
+    );
+    if (!instructionsIntent) throw new Error("Wallet instruction intent was not found.");
+    if (instructionsIntent.status !== "sent") {
+      const instructions = renderWalletInstructions(order, {
+        locale: session.locale,
+        revision: session.navigationRevision,
+      });
+      try {
+        const sent = await provider.sendMessage({
+          token,
+          chatId: update.telegramChatId,
+          text: instructions.text,
+          keyboard: instructions.keyboard,
+        });
+        await markIntentSent(db, instructionsIntent.id, {
+          deliveryMessageId: sent.messageId,
+          now,
+        });
+      } catch (error) {
+        if (error instanceof TelegramProviderError) {
+          await markIntentFailed(db, instructionsIntent.id, {
+            status: error.code === "ambiguous" ? "unknown" : "failed",
+            errorCode: error.code,
+            now,
+          });
+        }
+        throw error;
+      }
+    }
+  }
   await deliverView(db, provider, connection, update, "none", appOrigin, now);
+}
+
+async function paymentOrderForUpdate(
+  db: Database,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+) {
+  if (!update.buyerId || !update.paymentOrderId) {
+    throw new Error("Payment order context is missing.");
+  }
+  const order = await getBuyerOrder(
+    db,
+    { buyerId: update.buyerId, storeId: connection.storeId },
+    update.paymentOrderId,
+  );
+  if (!order) throw new Error("Payment order was not found.");
+  return order;
+}
+
+async function sendSimplePaymentNotice(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  notice: ChannelNotice,
+  now: Date,
+): Promise<void> {
+  const buyerSession = update.buyerId
+    ? await loadBuyerSession(db, update.buyerId, connection.storeId)
+    : null;
+  const copy = channelBotCopy[buyerSession?.locale ?? "ar"];
+  const text =
+    notice === "payment_sender_phone_required"
+      ? copy.senderPhonePrompt
+      : notice === "payment_sender_phone_invalid"
+        ? copy.senderPhoneInvalid
+        : notice === "payment_proof_invalid"
+          ? copy.proofInvalid
+          : notice === "payment_already_submitted"
+            ? copy.paymentAlreadySubmitted
+            : notice === "payment_already_verified"
+              ? copy.paymentAlreadyVerified
+              : copy.paymentUnavailable;
+  await provider.sendMessage({
+    token: botTokenFor(connection),
+    chatId: update.telegramChatId,
+    text,
+  });
+  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+}
+
+async function deliverPaymentInstructions(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  notice: "payment_instructions" | "payment_proof_prompt",
+  now: Date,
+): Promise<void> {
+  const buyerSession = update.buyerId
+    ? await loadBuyerSession(db, update.buyerId, connection.storeId)
+    : null;
+  if (!buyerSession) throw new Error("Buyer session was not found.");
+  const copy = channelBotCopy[buyerSession.locale];
+  if (notice === "payment_proof_prompt") {
+    await provider.sendMessage({
+      token: botTokenFor(connection),
+      chatId: update.telegramChatId,
+      text: copy.proofPrompt,
+    });
+    await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+    return;
+  }
+  const order = await paymentOrderForUpdate(db, connection, update);
+  const rendered = renderWalletInstructions(order, {
+    locale: buyerSession.locale,
+    revision: buyerSession.navigationRevision,
+  });
+  await provider.sendMessage({
+    token: botTokenFor(connection),
+    chatId: update.telegramChatId,
+    text: rendered.text,
+    keyboard: rendered.keyboard,
+  });
+  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+}
+
+async function deliverPaymentAcknowledgement(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  now: Date,
+): Promise<void> {
+  const order = await paymentOrderForUpdate(db, connection, update);
+  const evidence = update.paymentEvidenceId
+    ? await getPaymentEvidenceById(db, connection.storeId, update.paymentEvidenceId)
+    : null;
+  if (!evidence) throw new Error("Payment evidence was not found.");
+  const buyerSession = update.buyerId
+    ? await loadBuyerSession(db, update.buyerId, connection.storeId)
+    : null;
+  if (!buyerSession) throw new Error("Buyer session was not found.");
+  const rendered = renderPaymentAcknowledgement(order, evidence, {
+    locale: buyerSession.locale,
+    revision: buyerSession.navigationRevision,
+  });
+  await provider.sendMessage({
+    token: botTokenFor(connection),
+    chatId: update.telegramChatId,
+    text: rendered.text,
+    keyboard: rendered.keyboard,
+  });
+  await sessionPatch(
+    db,
+    buyerSession,
+    {
+      paymentOrderId: null,
+      paymentStep: null,
+      paymentInputUpdateId: null,
+    },
+    now,
+  );
+  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+}
+
+async function deliverPaymentProofMedia(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  now: Date,
+): Promise<void> {
+  if (!update.buyerId || !update.paymentOrderId || !update.paymentProofFileId) {
+    await sendSimplePaymentNotice(
+      db,
+      provider,
+      connection,
+      update,
+      "payment_proof_invalid",
+      now,
+    );
+    return;
+  }
+  const bytes = await provider.downloadFile({
+    token: botTokenFor(connection),
+    fileId: update.paymentProofFileId,
+  });
+  const contentType = detectContentType(bytes);
+  if (!contentType) {
+    await sendSimplePaymentNotice(
+      db,
+      provider,
+      connection,
+      update,
+      "payment_proof_invalid",
+      now,
+    );
+    return;
+  }
+  const actor: PaymentBuyerActor = {
+    buyerId: update.buyerId,
+    storeId: connection.storeId,
+  };
+  try {
+    const submitted = await submitManualPaymentEvidence(db, actor, {
+      orderId: update.paymentOrderId,
+      submissionKey: `t:${connection.id}:${update.updateId}`,
+      evidence: { kind: "screenshot", bytes, contentType },
+      now,
+    });
+    await db
+      .update(channelUpdates)
+      .set({ paymentEvidenceId: submitted.evidence.id, updatedAt: now })
+      .where(
+        and(
+          eq(channelUpdates.connectionId, connection.id),
+          eq(channelUpdates.updateId, update.updateId),
+        ),
+      );
+    await deliverPaymentAcknowledgement(
+      db,
+      provider,
+      connection,
+      { ...update, paymentEvidenceId: submitted.evidence.id },
+      now,
+    );
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const code = (error as { code?: string }).code;
+    if (
+      code === "media_invalid" ||
+      code === "payment_sender_phone_required" ||
+      code === "payment_evidence_duplicate" ||
+      code === "payment_already_submitted" ||
+      code === "payment_already_verified" ||
+      code === "payment_not_allowed" ||
+      code === "payment_method_unavailable" ||
+      code === "not_found"
+    ) {
+      const notice: ChannelNotice =
+        code === "media_invalid"
+          ? "payment_proof_invalid"
+          : code === "payment_sender_phone_required"
+            ? "payment_sender_phone_required"
+            : code === "payment_evidence_duplicate" || code === "payment_already_submitted"
+              ? "payment_already_submitted"
+              : code === "payment_already_verified"
+                ? "payment_already_verified"
+                : "payment_unavailable";
+      await sendSimplePaymentNotice(db, provider, connection, update, notice, now);
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function deliverUpdate(
@@ -488,6 +752,40 @@ export async function deliverUpdate(
       if (!session) throw new Error("Buyer session was not found.");
       await deliverOrderConfirmed(db, provider, connection, update, session, input.appOrigin, now);
       await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      return "processed";
+    }
+
+    if (
+      notice === "payment_sender_phone_required" ||
+      notice === "payment_sender_phone_invalid" ||
+      notice === "payment_proof_invalid" ||
+      notice === "payment_already_submitted" ||
+      notice === "payment_already_verified" ||
+      notice === "payment_unavailable"
+    ) {
+      await sendSimplePaymentNotice(db, provider, connection, update, notice, now);
+      return "processed";
+    }
+
+    if (notice === "payment_instructions" || notice === "payment_proof_prompt") {
+      await deliverPaymentInstructions(
+        db,
+        provider,
+        connection,
+        update,
+        notice,
+        now,
+      );
+      return "processed";
+    }
+
+    if (notice === "payment_evidence_submitted") {
+      await deliverPaymentAcknowledgement(db, provider, connection, update, now);
+      return "processed";
+    }
+
+    if (notice === "payment_proof_media") {
+      await deliverPaymentProofMedia(db, provider, connection, update, now);
       return "processed";
     }
 

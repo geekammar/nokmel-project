@@ -24,9 +24,15 @@ import {
   addProductToCart,
   confirmCheckout,
   prepareCheckoutQuote,
+  setCartPaymentMethod,
   setCartZone,
   updateCartField,
 } from "../src/modules/checkout";
+import {
+  recordPaymentSenderPhone,
+  submitManualPaymentEvidence,
+  updateManualWalletSettings,
+} from "../src/modules/payments";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const coverPng = readFileSync("tests/fixtures/catalog-cover.png").toString("base64");
@@ -169,6 +175,42 @@ async function main() {
     expectedVersion: quote.version,
   });
 
+  await updateManualWalletSettings(db, merchantA, {
+    storeId: storeA.store.id,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل رقم العملية أو صورة التحويل هنا.",
+    instructionsEn: "Transfer the amount, then send the reference or a screenshot here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const walletBuyer = { buyerId: randomUUID(), storeId: storeA.store.id };
+  await addProductToCart(db, walletBuyer, { productId: orderProduct.id });
+  await updateCartField(db, walletBuyer, { field: "customerName", value: "Wallet Buyer" });
+  await updateCartField(db, walletBuyer, { field: "customerPhone", value: "+201000000004" });
+  await updateCartField(db, walletBuyer, {
+    field: "addressText",
+    value: "20 Nile Street, Cairo",
+  });
+  await setCartZone(db, walletBuyer, { zoneId: zoneA.id });
+  await setCartPaymentMethod(db, walletBuyer, { paymentMethod: "manual_wallet" });
+  const walletQuote = await prepareCheckoutQuote(db, walletBuyer);
+  const seededWalletOrder = await confirmCheckout(db, walletBuyer, {
+    checkoutKey: walletQuote.checkoutKey,
+    expectedVersion: walletQuote.version,
+  });
+  await recordPaymentSenderPhone(db, walletBuyer, {
+    orderId: seededWalletOrder.order.id,
+    senderPhone: "01100000009",
+  });
+  await submitManualPaymentEvidence(db, walletBuyer, {
+    orderId: seededWalletOrder.order.id,
+    submissionKey: `seed:${seededWalletOrder.order.id}`,
+    evidence: { kind: "reference", reference: "VF-SEED-0001" },
+  });
+
   const productMedia = await uploadMedia(db, merchantB, {
     storeId: storeB.store.id,
     kind: "product_image",
@@ -201,7 +243,7 @@ async function main() {
     JSON.stringify({
       stores: { a: storeA.store.id, b: storeB.store.id },
       categories: { a: categoryA.id, b: categoryB.id },
-      orders: { a: seededOrder.order.id },
+      orders: { a: seededOrder.order.id, wallet: seededWalletOrder.order.id },
       seeded: true,
     }) + "\n",
   );

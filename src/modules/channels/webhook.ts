@@ -138,6 +138,9 @@ function patchValues(patch: SessionPatch): SessionPatch {
     checkoutStep: patch.checkoutStep,
     checkoutQuoteId: patch.checkoutQuoteId,
     checkoutInputUpdateId: patch.checkoutInputUpdateId,
+    paymentOrderId: patch.paymentOrderId,
+    paymentStep: patch.paymentStep,
+    paymentInputUpdateId: patch.paymentInputUpdateId,
     lastOrderId: patch.lastOrderId,
     ordersCursorStack: patch.ordersCursorStack,
   };
@@ -215,6 +218,9 @@ export async function handleTelegramWebhook(
 
     let notice: ChannelNotice = "none";
     let buyerId: string | null = null;
+    let paymentOrderId: string | null = null;
+    let paymentEvidenceId: string | null = null;
+    let paymentProofFileId: string | null = null;
 
     if (kind === "link") {
       const result = await recordLinkCandidate(tx, connection, update, now);
@@ -262,6 +268,13 @@ export async function handleTelegramWebhook(
           }
         } else if (update.message?.mediaKind) {
           result = routeMedia(resolved.session);
+          if (result.notice === "payment_proof_media") {
+            if (!update.message.fileId) {
+              result = { patch: {}, notice: "payment_proof_invalid" } as const;
+            } else {
+              result.paymentProofFileId = update.message.fileId;
+            }
+          }
         } else if (update.message?.text) {
           result = await routeText(tx, {
             storeId: connection.storeId,
@@ -276,13 +289,23 @@ export async function handleTelegramWebhook(
           result = { patch: {}, notice: "invalid_input" as const };
         }
         notice = result.notice;
+        paymentOrderId = result.paymentOrderId ?? null;
+        paymentEvidenceId = result.paymentEvidenceId ?? null;
+        paymentProofFileId = result.paymentProofFileId ?? null;
         await applySessionPatch(tx, resolved.session, result.patch, now);
       }
     }
 
     await tx
       .update(channelUpdates)
-      .set({ notice, buyerId, updatedAt: now })
+      .set({
+        notice,
+        buyerId,
+        paymentOrderId,
+        paymentEvidenceId,
+        paymentProofFileId,
+        updatedAt: now,
+      })
       .where(
         and(
           eq(channelUpdates.connectionId, connection.id),

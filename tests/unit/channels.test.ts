@@ -69,6 +69,12 @@ describe("channel input validation", () => {
       },
       { action: "zone" as const, revision: 12, id: product.category.id },
       {
+        action: "payment_method" as const,
+        revision: 12,
+        method: "manual_wallet" as const,
+      },
+      { action: "pay_start" as const, revision: 12, id: product.id },
+      {
         action: "confirm_cod" as const,
         revision: 12,
         key: "A".repeat(24),
@@ -110,6 +116,22 @@ describe("channel input validation", () => {
     );
     expect(update.updateId).toBe(5);
     expect(update.message?.chat.type).toBe("private");
+    const photo = parseTelegramUpdate(
+      JSON.stringify({
+        update_id: 6,
+        message: {
+          message_id: 10,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, username: "buyer_one", first_name: "Buyer" },
+          photo: [
+            { file_id: "small-file" },
+            { file_id: "large-file" },
+          ],
+        },
+      }),
+    );
+    expect(photo.message?.mediaKind).toBe("photo");
+    expect(photo.message?.fileId).toBe("large-file");
     expect(() => parseTelegramUpdate("{bad")).toThrow();
     expect(() => parseTelegramUpdate(JSON.stringify({ update_id: 1, message: { message_id: 1, text: "x".repeat(4_097) } }))).toThrow();
     expect(parseStartCommand("/start")).toEqual({ token: "" });

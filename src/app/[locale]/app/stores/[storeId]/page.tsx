@@ -15,6 +15,8 @@ import {
 import { channelCopy } from "@/i18n/channel";
 import { ordersCopy } from "@/i18n/orders";
 import { getTelegramChannelStatus } from "@/modules/channels";
+import { getManualWalletSettings } from "@/modules/payments";
+import { paymentsCopy } from "@/i18n/payments";
 import { CategoryManager } from "@/ui/category-manager";
 import { formatMoneyMinor } from "@/ui/money";
 import { PageHeader } from "@/ui/page-header";
@@ -23,6 +25,7 @@ import { ProductList } from "@/ui/product-list";
 import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
 import { TelegramChannelPanel } from "@/ui/telegram-channel-panel";
+import { WalletSettingsPanel } from "@/ui/wallet-settings-panel";
 import { pageCsrfToken, requireUserPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -44,15 +47,17 @@ export default async function StoreWorkspacePage({
   let categories;
   let products;
   let channelStatus;
+  let wallet;
   try {
     const result = await getStoreSettings(db, principal, storeId);
     settings = result.settings;
     storeStatus = result.access.storeStatus;
-    [zones, categories, products, channelStatus] = await Promise.all([
+    [zones, categories, products, channelStatus, wallet] = await Promise.all([
       listShippingZones(db, principal, storeId),
       listCategories(db, principal, storeId),
       listMerchantProducts(db, principal, storeId, { limit: 20, cursor: productCursor }),
       getTelegramChannelStatus(db, principal, storeId),
+      getManualWalletSettings(db, principal, storeId),
     ]);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -64,6 +69,7 @@ export default async function StoreWorkspacePage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const orders = ordersCopy[locale];
+  const payments = paymentsCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
 
@@ -111,6 +117,7 @@ export default async function StoreWorkspacePage({
           <SuspendedSummary
             locale={locale}
             settings={settings}
+            wallet={wallet}
             zones={zones}
             categories={categories}
             products={products.items}
@@ -163,6 +170,14 @@ export default async function StoreWorkspacePage({
               />
             </div>
             <div className="workspace-stack">
+              <WalletSettingsPanel
+                storeId={storeId}
+                settings={wallet}
+                csrf={csrf}
+                copy={payments.wallet}
+                errors={identity.errors}
+                disabled={readOnly}
+              />
               <ShippingZonesPanel
                 storeId={storeId}
                 zones={zones}
@@ -194,17 +209,25 @@ export default async function StoreWorkspacePage({
 function SuspendedSummary({
   locale,
   settings,
+  wallet,
   zones,
   categories,
   products,
 }: {
   locale: "ar" | "en";
   settings: StoreSettings;
+  wallet: {
+    enabled: boolean;
+    recipientName: string;
+    recipientPhone: string;
+    expiryHours: number;
+  };
   zones: ShippingZone[];
   categories: { id: string; nameAr: string; nameEn: string; enabled: boolean }[];
   products: Parameters<typeof ProductList>[0]["products"];
 }) {
   const copy = catalogCopy[locale];
+  const payments = paymentsCopy[locale];
   return (
     <div className="workspace-stack">
       <section className="panel">
@@ -215,6 +238,27 @@ function SuspendedSummary({
           <div><dt>{copy.setup.nameEn}</dt><dd lang="en">{settings.nameEn}</dd></div>
           <div><dt>{copy.setup.supportPhone}</dt><dd dir="ltr">{settings.supportPhone}</dd></div>
           <div><dt>{copy.setup.currency}</dt><dd>{settings.currency}</dd></div>
+        </dl>
+      </section>
+      <section className="panel">
+        <h2>{payments.wallet.title}</h2>
+        <dl className="detail-list">
+          <div>
+            <dt>{payments.wallet.enabled}</dt>
+            <dd>{wallet.enabled ? copy.labels.enabled : copy.labels.disabled}</dd>
+          </div>
+          <div>
+            <dt>{payments.wallet.recipientName}</dt>
+            <dd dir="auto">{wallet.recipientName || copy.common.noValue}</dd>
+          </div>
+          <div>
+            <dt>{payments.wallet.recipientPhone}</dt>
+            <dd dir="ltr">{wallet.recipientPhone || copy.common.noValue}</dd>
+          </div>
+          <div>
+            <dt>{payments.wallet.expiryHours}</dt>
+            <dd dir="ltr">{wallet.expiryHours}</dd>
+          </div>
         </dl>
       </section>
       <section className="panel">

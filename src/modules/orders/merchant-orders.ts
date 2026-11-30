@@ -17,6 +17,12 @@ import {
   type Principal,
 } from "../identity";
 import {
+  listOpenLatePaymentOrderIds,
+  listOpenLatePaymentOrderIdsForStore,
+  loadManualPaymentSummary,
+  type ManualPaymentSummary,
+} from "../payments";
+import {
   ORDER_EVENT_PAGE_LIMIT,
   decodeMerchantOrderCursor,
   encodeMerchantOrderCursor,
@@ -34,6 +40,7 @@ import {
 export type MerchantOrderListItem = Order & {
   nextAction: OrderNextAction;
   needsAttention: boolean;
+  paymentException: boolean;
 };
 
 export type OrderEventView = OrderEvent & { actorEmail: string };
@@ -45,6 +52,7 @@ export type MerchantOrderDetail = Order & {
   needsAttention: boolean;
   canOperate: boolean;
   availableCommands: OrderCommandName[];
+  payment: ManualPaymentSummary;
   access: Pick<MerchantAccess, "role" | "storeStatus">;
 };
 
@@ -53,9 +61,17 @@ export type MerchantOrderList = {
   nextCursor: string | null;
 };
 
-function withAction(order: Order): MerchantOrderListItem {
-  const nextAction = nextOrderAction(order.fulfillmentStatus);
-  return { ...order, nextAction, needsAttention: nextAction.needsAttention };
+function withAction(order: Order, paymentException = false): MerchantOrderListItem {
+  const nextAction = nextOrderAction(order.fulfillmentStatus, {
+    ...order,
+    paymentException,
+  });
+  return {
+    ...order,
+    nextAction,
+    needsAttention: nextAction.needsAttention || paymentException,
+    paymentException,
+  };
 }
 
 export async function loadOrderDetail(
@@ -100,7 +116,11 @@ export async function loadOrderDetail(
     .where(and(eq(orderEvents.storeId, storeId), eq(orderEvents.orderId, orderId)))
     .orderBy(asc(orderEvents.createdAt), asc(orderEvents.id))
     .limit(ORDER_EVENT_PAGE_LIMIT);
-  const nextAction = nextOrderAction(order.fulfillmentStatus);
+  const payment = await loadManualPaymentSummary(executor, order);
+  const nextAction = nextOrderAction(order.fulfillmentStatus, {
+    ...order,
+    paymentException: payment.exceptionOpen,
+  });
   return {
     ...order,
     lines,
@@ -108,7 +128,8 @@ export async function loadOrderDetail(
     nextAction,
     needsAttention: nextAction.needsAttention,
     canOperate: true,
-    availableCommands: availableOrderCommands(order.fulfillmentStatus),
+    availableCommands: availableOrderCommands(order.fulfillmentStatus, order),
+    payment,
     access: { role: "member", storeStatus: "active" },
   };
 }
@@ -159,9 +180,14 @@ export async function listMerchantOrders(
     .limit(limit + 1);
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
+  const lateOrderIds = await listOpenLatePaymentOrderIds(
+    db,
+    storeId,
+    items.map((order) => order.id),
+  );
   const last = items.at(-1);
   return {
-    items: items.map(withAction),
+    items: items.map((order) => withAction(order, lateOrderIds.has(order.id))),
     nextCursor:
       hasMore && last
         ? encodeMerchantOrderCursor({ createdAt: last.createdAt, id: last.id })
@@ -184,11 +210,37 @@ export async function listOrdersNeedingAttention(
     .where(
       and(
         eq(orders.storeId, storeId),
-        eq(orders.paymentStatus, "cod_pending"),
-        inArray(orders.fulfillmentStatus, ["pending", "delivery_failed", "delivered"]),
+        or(
+          and(
+            eq(orders.paymentMethod, "cod"),
+            eq(orders.paymentStatus, "cod_pending"),
+            inArray(orders.fulfillmentStatus, ["pending", "delivery_failed", "delivered"]),
+          ),
+          and(
+            eq(orders.paymentMethod, "manual_wallet"),
+            inArray(orders.paymentStatus, ["wallet_under_review", "wallet_refund_due"]),
+          ),
+        ),
       ),
     )
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(limit);
-  return rows.map(withAction);
+
+  const lateOrderIds = await listOpenLatePaymentOrderIdsForStore(db, storeId, limit);
+  const lateRows =
+    lateOrderIds.length > 0
+      ? await db
+          .select()
+          .from(orders)
+          .where(and(eq(orders.storeId, storeId), inArray(orders.id, lateOrderIds)))
+      : [];
+  const merged = new Map<string, Order>();
+  for (const order of [...rows, ...lateRows]) merged.set(order.id, order);
+  return [...merged.values()]
+    .sort((left, right) => {
+      const time = right.createdAt.getTime() - left.createdAt.getTime();
+      return time !== 0 ? time : right.id.localeCompare(left.id);
+    })
+    .slice(0, limit)
+    .map((order) => withAction(order, lateOrderIds.includes(order.id)));
 }

@@ -26,6 +26,7 @@ export type TelegramMessage = {
   from: TelegramSender;
   text: string | null;
   mediaKind: "photo" | "document" | "video" | "sticker" | "other" | null;
+  fileId: string | null;
 };
 
 export type TelegramCallbackQuery = {
@@ -93,6 +94,18 @@ function mediaKindOf(message: Record<string, unknown>): TelegramMessage["mediaKi
   return null;
 }
 
+function photoFileIdOf(message: Record<string, unknown>): string | null {
+  if (!Array.isArray(message.photo)) return null;
+  for (let index = message.photo.length - 1; index >= 0; index -= 1) {
+    const photo = objectOf(message.photo[index]);
+    const fileId = photo?.file_id;
+    if (typeof fileId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(fileId)) {
+      return fileId;
+    }
+  }
+  return null;
+}
+
 export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
   const text = typeof rawBody === "string" ? rawBody : rawBody.toString("utf8");
   if (Buffer.byteLength(text, "utf8") > WEBHOOK_BODY_MAX_BYTES) {
@@ -122,6 +135,7 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
       from,
       text: textOf(rawMessage.text),
       mediaKind: mediaKindOf(rawMessage),
+      fileId: photoFileIdOf(rawMessage),
     };
   }
 

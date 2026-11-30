@@ -13,9 +13,11 @@ import {
   getCartItemQuantity,
   getQuoteForBuyer,
   listBuyerOrders,
+  nextCheckoutStep,
   quoteLines,
   type BuyerCart,
 } from "../checkout";
+import { getManualWalletSettingsForCheckout } from "../payments";
 import type { ChannelView } from "./view-models";
 import { CHANNEL_PAGE_LIMIT } from "./notices";
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
@@ -108,6 +110,7 @@ export async function loadChannelView(
 
   if (session.view === "checkout") {
     const cart = await getBuyerCart(executor, actor);
+    const wallet = await getManualWalletSettingsForCheckout(executor, storefront.id);
     const loadedQuote =
       session.checkoutStep === "review" && session.checkoutQuoteId
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
@@ -119,10 +122,14 @@ export async function loadChannelView(
     );
     const shippingFeeMinor = quote?.shippingFeeMinor ?? selectedZone?.feeMinor ?? 0;
     const lines = quote ? quoteLines(quote) : [];
+    const step =
+      session.checkoutStep ??
+      (cart.cart ? nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled }) : "review");
+    const paymentMethod = quote?.paymentMethod ?? cart.cart?.paymentMethod ?? null;
     return {
       view: {
         kind: "checkout",
-        step: session.checkoutStep ?? "review",
+        step,
         items: cartItems(cart, session.locale),
         subtotalMinor: cart.subtotalMinor,
         shippingFeeMinor,
@@ -141,6 +148,8 @@ export async function loadChannelView(
               ? selectedZone.nameAr
               : selectedZone.nameEn
             : null,
+        paymentMethod,
+        walletEnabled: wallet.enabled,
         zones: zones.slice(0, 20).map((zone) => ({
           id: zone.id,
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
@@ -151,6 +160,14 @@ export async function loadChannelView(
               id: quote.id,
               version: quote.version,
               checkoutKey: quote.checkoutKey,
+              paymentMethod: quote.paymentMethod,
+              paymentRecipientName: quote.paymentRecipientName,
+              paymentRecipientPhone: quote.paymentRecipientPhone,
+              paymentInstructions:
+                session.locale === "ar"
+                  ? quote.paymentInstructionsAr
+                  : quote.paymentInstructionsEn,
+              paymentExpiresAt: quote.paymentExpiresAt,
               customerName: quote.customerName,
               customerPhone: quote.customerPhone,
               addressText: quote.addressText,

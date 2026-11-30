@@ -13,6 +13,10 @@ import {
   restockReturnedOrder,
 } from "../inventory";
 import { findOperation, lockOperation, recordOperation } from "../operations";
+import {
+  assertManualPaymentCanCancel,
+  assertPaymentAllowsShipment,
+} from "../payments";
 import { loadOrderDetail, type MerchantOrderDetail } from "./merchant-orders";
 import { insertOrderEvent } from "./order-events";
 import {
@@ -155,8 +159,17 @@ export async function executeOrderCommand(
     }
 
     const transition = assertOrderTransition(command.type, current.fulfillmentStatus);
+    if (command.type === "collect" && current.paymentMethod !== "cod") {
+      throw new AppError("order_state_invalid", 409);
+    }
     if (command.type === "collect" && current.paymentStatus !== "cod_pending") {
       throw new AppError("order_state_invalid", 409);
+    }
+    if (command.type === "ship") {
+      assertPaymentAllowsShipment(current);
+    }
+    if (command.type === "cancel") {
+      assertManualPaymentCanCancel(current);
     }
     if (command.type === "return_stock" && current.stockReturnedAt) {
       throw new AppError("order_return_not_allowed", 409);
@@ -164,8 +177,16 @@ export async function executeOrderCommand(
 
     const nextStatus: OrderFulfillmentStatus =
       transition.to ?? current.fulfillmentStatus;
-    const nextPayment: OrderPaymentStatus =
+    let nextPayment: OrderPaymentStatus =
       transition.paymentTo ?? current.paymentStatus;
+    if (current.paymentMethod === "manual_wallet") {
+      if (command.type === "cancel" && current.paymentStatus !== "wallet_verified") {
+        nextPayment = "wallet_cancelled";
+      }
+      if (command.type === "return_stock") {
+        nextPayment = "wallet_refund_due";
+      }
+    }
     const nextRevision = current.revision + 1;
     const patch: Partial<typeof orders.$inferInsert> = {
       fulfillmentStatus: nextStatus,
