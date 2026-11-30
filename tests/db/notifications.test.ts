@@ -785,7 +785,7 @@ test("order placement writes the domain event in the same transaction and a fail
   expect(transport.merchantCalls[0]?.event.eventType).toBe("order.placed");
 });
 
-test("dispatcher uses a DB lease so concurrent workers send one alert and a crashed lease is reclaimed", async () => {
+test("dispatcher uses a DB lease so concurrent workers send one alert and a crashed lease becomes unknown", async () => {
   const admin = await adminPrincipal();
   const setup = await createStoreSetup(admin, "lease");
   const provider = new FixtureProvider();
@@ -820,16 +820,16 @@ test("dispatcher uses a DB lease so concurrent workers send one alert and a cras
     transport: recoveryTransport,
     now: new Date(now.getTime() + 5_000),
   });
-  expect(reclaimed.eventsSent).toBe(1);
-  expect(recoveryTransport.merchantCalls).toHaveLength(1);
+  expect(reclaimed.eventsUnknown).toBe(1);
+  expect(recoveryTransport.merchantCalls).toHaveLength(0);
   const recovered = await eventFor(setup.storeId, "crash:1");
-  expect(recovered?.status).toBe("sent");
+  expect(recovered?.status).toBe("unknown");
   const attempts = await db
     .select()
     .from(notificationDeliveryAttempts)
     .where(eq(notificationDeliveryAttempts.eventId, crashed!.id));
   expect(attempts).toHaveLength(1);
-  expect(attempts[0]?.attempt).toBe(2);
+  expect(attempts[0]).toMatchObject({ attempt: 1, outcome: "unknown" });
 });
 
 test("unknown sends are not replayed automatically, 429 honors retry_after and manual recovery is explicit", async () => {
@@ -1056,7 +1056,7 @@ test("buyer receipts have a single claim-based delivery path and unknown receipt
   const secondOrder = await placeOrder(setup);
   await db
     .update(notificationIntents)
-    .set({ status: "unknown", nextAttemptAt: null })
+    .set({ attempts: 8, leaseToken: 8, leaseUntil: now, leaseOwner: "crashed-worker" })
     .where(
       and(
         eq(notificationIntents.storeId, setup.storeId),
@@ -1067,7 +1067,8 @@ test("buyer receipts have a single claim-based delivery path and unknown receipt
     transport,
     now: new Date(now.getTime() + 60_000),
   });
-  expect(unknownBatch.intentsExamined).toBe(0);
+  expect(unknownBatch.intentsExamined).toBe(1);
+  expect(unknownBatch.intentsUnknown).toBe(1);
   expect(transport.buyerCalls).toHaveLength(1);
 });
 

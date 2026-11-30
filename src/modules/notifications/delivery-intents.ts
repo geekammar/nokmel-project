@@ -143,6 +143,20 @@ export async function markIntentFailed(
     .where(eq(notificationIntents.id, assertUuid(intentId, "intentId")));
 }
 
+export function buyerIntentReady(now: Date) {
+  return and(
+    inArray(notificationIntents.status, ["pending", "failed"]),
+    or(
+      lte(notificationIntents.leaseUntil, now),
+      and(
+        isNull(notificationIntents.leaseUntil),
+        lte(notificationIntents.nextAttemptAt, now),
+        sql`${notificationIntents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
+      ),
+    ),
+  );
+}
+
 export async function claimBuyerIntent(
   db: Database,
   input: {
@@ -161,18 +175,20 @@ export async function claimBuyerIntent(
       .where(
         and(
           eq(notificationIntents.id, intentId),
-          inArray(notificationIntents.status, ["pending", "failed"]),
-          lte(notificationIntents.nextAttemptAt, input.now),
-          or(
-            isNull(notificationIntents.leaseUntil),
-            lte(notificationIntents.leaseUntil, input.now),
-          ),
-          sql`${notificationIntents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
+          buyerIntentReady(input.now),
         ),
       )
       .for("update", { skipLocked: true })
       .limit(1);
     if (!intent) return null;
+    if (intent.leaseUntil) {
+      await completeBuyerIntent(tx, {
+        intent,
+        result: { outcome: "unknown", errorCode: "delivery_lease_expired" },
+        now: input.now,
+      });
+      return null;
+    }
     const [updated] = await tx
       .update(notificationIntents)
       .set({
@@ -195,7 +211,7 @@ export async function claimBuyerIntent(
 }
 
 export async function completeBuyerIntent(
-  db: Database,
+  db: Executor,
   input: {
     intent: Pick<NotificationIntent, "id" | "leaseToken" | "attempts">;
     result: NotificationDeliveryResult;

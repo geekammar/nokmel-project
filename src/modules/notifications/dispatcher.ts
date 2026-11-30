@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import type { Database, Transaction } from "@/db/types";
+import type { Database, Executor, Transaction } from "@/db/types";
 import {
   notificationDeliveryAttempts,
   notificationEvents,
@@ -15,7 +15,7 @@ import {
   type NotificationDeliveryResult,
   type NotificationTransport,
 } from "./contracts";
-import { claimBuyerIntent, completeBuyerIntent } from "./delivery-intents";
+import { buyerIntentReady, claimBuyerIntent, completeBuyerIntent } from "./delivery-intents";
 import { loadTarget } from "./targets";
 
 export type NotificationDispatchSummary = {
@@ -53,17 +53,17 @@ type ClaimedEvent = { event: NotificationEvent; target: NotificationTarget };
 async function claimEvents(
   db: Database,
   input: { now: Date; limit: number; owner: string; leaseMs: number },
-): Promise<{ claimed: ClaimedEvent[]; superseded: number }> {
+): Promise<{ claimed: ClaimedEvent[]; superseded: number; unknown: number }>  {
   return db.transaction(async (tx: Transaction) => {
     const rows = await tx
       .select()
       .from(notificationEvents)
       .where(
         and(
-          sql`${notificationEvents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
           or(
             and(
               inArray(notificationEvents.status, ["pending", "failed"]),
+              sql`${notificationEvents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
               lte(notificationEvents.nextAttemptAt, input.now),
               or(
                 isNull(notificationEvents.leaseUntil),
@@ -83,7 +83,17 @@ async function claimEvents(
 
     const claimed: ClaimedEvent[] = [];
     let superseded = 0;
+    let unknown = 0;
     for (const event of rows) {
+      if (event.status === "processing") {
+        await finishEvent(tx, {
+          event,
+          result: { outcome: "unknown", errorCode: "delivery_lease_expired" },
+          now: input.now,
+        });
+        unknown += 1;
+        continue;
+      }
       const target = await loadTarget(tx, event.storeId, event.targetId);
       if (
         !target ||
@@ -131,7 +141,7 @@ async function claimEvents(
         .returning();
       if (updated) claimed.push({ event: updated, target });
     }
-    return { claimed, superseded };
+    return { claimed, superseded, unknown };
   });
 }
 
@@ -159,7 +169,7 @@ async function safeDeliverBuyer(
 }
 
 async function finishEvent(
-  db: Database,
+  tx: Executor,
   input: {
     event: NotificationEvent;
     result: NotificationDeliveryResult;
@@ -177,42 +187,41 @@ async function finishEvent(
         retryAfterAt: result.retryAfterAt,
       })
     : null;
-  await db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(notificationEvents)
-      .set({
-        status: sent ? "sent" : unknown ? "unknown" : "failed",
-        nextAttemptAt: retry ? retryAfterAt : null,
-        leaseUntil: null,
-        leaseOwner: null,
-        lastErrorCode: result.outcome === "sent" ? null : result.errorCode,
-        sentAt: sent ? now : null,
-        terminalAt: sent || unknown || result.outcome === "terminal" ? now : null,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(notificationEvents.storeId, event.storeId),
-          eq(notificationEvents.id, event.id),
-          eq(notificationEvents.status, "processing"),
-          eq(notificationEvents.leaseToken, event.leaseToken),
-        ),
-      )
-      .returning({ id: notificationEvents.id });
-    if (!updated) return;
-    await tx.insert(notificationDeliveryAttempts).values({
-      storeId: event.storeId,
-      eventId: event.id,
-      attempt: event.attempts,
-      outcome: result.outcome,
-      errorCode: result.outcome === "sent" ? null : result.errorCode,
-      providerMessageId: result.outcome === "sent" ? result.providerMessageId : null,
-      retryAfterAt,
-      startedAt: event.lastAttemptAt ?? now,
-      finishedAt: now,
-    });
+  const [updated] = await tx
+    .update(notificationEvents)
+    .set({
+      status: sent ? "sent" : unknown ? "unknown" : "failed",
+      nextAttemptAt: retry ? retryAfterAt : null,
+      leaseUntil: null,
+      leaseOwner: null,
+      lastErrorCode: result.outcome === "sent" ? null : result.errorCode,
+      sentAt: sent ? now : null,
+      terminalAt: sent || unknown || result.outcome === "terminal" ? now : null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(notificationEvents.storeId, event.storeId),
+        eq(notificationEvents.id, event.id),
+        eq(notificationEvents.status, "processing"),
+        eq(notificationEvents.leaseToken, event.leaseToken),
+      ),
+    )
+    .returning({ id: notificationEvents.id });
+  if (!updated) return;
+  await tx.insert(notificationDeliveryAttempts).values({
+    storeId: event.storeId,
+    eventId: event.id,
+    attempt: event.attempts,
+    outcome: result.outcome,
+    errorCode: result.outcome === "sent" ? null : result.errorCode,
+    providerMessageId: result.outcome === "sent" ? result.providerMessageId : null,
+    retryAfterAt,
+    startedAt: event.lastAttemptAt ?? now,
+    finishedAt: now,
   });
 }
+
 
 export async function dispatchNotificationEvents(
   db: Database,
@@ -238,11 +247,12 @@ export async function dispatchNotificationEvents(
     leaseMs,
   });
   summary.eventsSuperseded = claimed.superseded;
-  summary.eventsExamined = claimed.claimed.length;
+  summary.eventsUnknown = claimed.unknown;
+  summary.eventsExamined = claimed.claimed.length + claimed.unknown;
 
   for (const { event, target } of claimed.claimed) {
     const result = await safeDeliver(input.transport, event, target);
-    await finishEvent(db, { event, result, now: input.now });
+    await db.transaction((tx) => finishEvent(tx, { event, result, now: input.now }));
     if (result.outcome === "sent") summary.eventsSent += 1;
     else if (result.outcome === "retry") summary.eventsRetried += 1;
     else if (result.outcome === "unknown") summary.eventsUnknown += 1;
@@ -302,22 +312,21 @@ export async function dispatchBuyerIntents(
     const candidates = await tx
       .select()
       .from(notificationIntents)
-      .where(
-        and(
-          inArray(notificationIntents.status, ["pending", "failed"]),
-          lte(notificationIntents.nextAttemptAt, input.now),
-          or(
-            isNull(notificationIntents.leaseUntil),
-            lte(notificationIntents.leaseUntil, input.now),
-          ),
-          sql`${notificationIntents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
-        ),
-      )
+      .where(buyerIntentReady(input.now))
       .orderBy(asc(notificationIntents.createdAt), asc(notificationIntents.id))
       .limit(limit)
       .for("update", { skipLocked: true });
     const claimed: typeof candidates = [];
     for (const intent of candidates) {
+      if (intent.leaseUntil) {
+        await completeBuyerIntent(tx, {
+          intent,
+          result: { outcome: "unknown", errorCode: "delivery_lease_expired" },
+          now: input.now,
+        });
+        summary.intentsUnknown += 1;
+        continue;
+      }
       const [updated] = await tx
         .update(notificationIntents)
         .set({
@@ -340,7 +349,7 @@ export async function dispatchBuyerIntents(
     return claimed;
   });
 
-  summary.intentsExamined = rows.length;
+  summary.intentsExamined = rows.length + summary.intentsUnknown;
   for (const intent of rows) {
     const result = await safeDeliverBuyer(input.transport, intent);
     await completeBuyerIntent(db, { intent, result, now: input.now });
