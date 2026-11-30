@@ -88,6 +88,7 @@ export {
 } from "./review";
 export {
   MANUAL_PAYMENT_EXPIRY_REASON,
+  expireLockedOrderTx,
   expireManualPayments,
   expireManualPaymentsTx,
   type ExpiredManualPayments,

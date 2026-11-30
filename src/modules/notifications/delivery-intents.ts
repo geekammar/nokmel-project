@@ -1,7 +1,13 @@
-import { and, eq, sql } from "drizzle-orm";
-import type { Executor } from "@/db/types";
+import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import type { Database, Executor } from "@/db/types";
 import { notificationIntents, type NotificationIntent } from "@/db/schema";
 import { assertUuid } from "../identity";
+import {
+  NOTIFICATION_LEASE_MS,
+  NOTIFICATION_MAX_ATTEMPTS,
+  nextRetryAt,
+  type NotificationDeliveryResult,
+} from "./contracts";
 
 export type ReceiptIntent = NotificationIntent;
 
@@ -38,6 +44,7 @@ async function createOrderIntent(
         paymentStatus: input.paymentStatus,
       },
       attempts: 0,
+      nextAttemptAt: input.now,
       createdAt: input.now,
       updatedAt: input.now,
     })
@@ -130,7 +137,103 @@ export async function markIntentFailed(
       status: input.status,
       lastErrorCode: input.errorCode,
       attempts: sql`${notificationIntents.attempts} + 1`,
+      nextAttemptAt: input.status === "unknown" ? null : input.now,
       updatedAt: input.now,
     })
     .where(eq(notificationIntents.id, assertUuid(intentId, "intentId")));
+}
+
+export async function claimBuyerIntent(
+  db: Database,
+  input: {
+    intentId: string;
+    owner: string;
+    now: Date;
+    leaseMs?: number;
+  },
+): Promise<NotificationIntent | null> {
+  const intentId = assertUuid(input.intentId, "intentId");
+  const leaseMs = input.leaseMs ?? NOTIFICATION_LEASE_MS;
+  return db.transaction(async (tx) => {
+    const [intent] = await tx
+      .select()
+      .from(notificationIntents)
+      .where(
+        and(
+          eq(notificationIntents.id, intentId),
+          inArray(notificationIntents.status, ["pending", "failed"]),
+          lte(notificationIntents.nextAttemptAt, input.now),
+          or(
+            isNull(notificationIntents.leaseUntil),
+            lte(notificationIntents.leaseUntil, input.now),
+          ),
+          sql`${notificationIntents.attempts} < ${NOTIFICATION_MAX_ATTEMPTS}`,
+        ),
+      )
+      .for("update", { skipLocked: true })
+      .limit(1);
+    if (!intent) return null;
+    const [updated] = await tx
+      .update(notificationIntents)
+      .set({
+        attempts: intent.attempts + 1,
+        leaseToken: intent.leaseToken + 1,
+        leaseUntil: new Date(input.now.getTime() + leaseMs),
+        leaseOwner: input.owner,
+        lastAttemptAt: input.now,
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(notificationIntents.id, intent.id),
+          inArray(notificationIntents.status, ["pending", "failed"]),
+        ),
+      )
+      .returning();
+    return updated ?? null;
+  });
+}
+
+export async function completeBuyerIntent(
+  db: Database,
+  input: {
+    intent: Pick<NotificationIntent, "id" | "leaseToken" | "attempts">;
+    result: NotificationDeliveryResult;
+    now: Date;
+  },
+): Promise<boolean> {
+  const result = input.result;
+  const sent = result.outcome === "sent";
+  const unknown = result.outcome === "unknown";
+  const [updated] = await db
+    .update(notificationIntents)
+    .set({
+      status: sent ? "sent" : unknown ? "unknown" : "failed",
+      deliveryMessageId: result.outcome === "sent" ? result.providerMessageId : null,
+      lastErrorCode: result.outcome === "sent" ? null : result.errorCode,
+      nextAttemptAt:
+        result.outcome === "retry"
+          ? result.retryAfterAt && result.retryAfterAt.getTime() > input.now.getTime()
+            ? result.retryAfterAt
+            : input.intent.attempts <= 1
+              ? input.now
+              : nextRetryAt({
+                  attempts: input.intent.attempts,
+                  now: input.now,
+                })
+          : null,
+      leaseUntil: null,
+      leaseOwner: null,
+      sentAt: sent ? input.now : null,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(notificationIntents.id, input.intent.id),
+        eq(notificationIntents.leaseToken, input.intent.leaseToken),
+        inArray(notificationIntents.status, ["pending", "failed"]),
+      ),
+    )
+    .returning({ id: notificationIntents.id });
+  return updated !== undefined;
 }

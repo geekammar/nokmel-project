@@ -15,6 +15,9 @@ type TelegramResponse = {
   ok?: unknown;
   result?: unknown;
   description?: unknown;
+  parameters?: {
+    retry_after?: unknown;
+  };
 };
 
 function keyboardPayload(keyboard: TelegramKeyboard | undefined): Record<string, unknown> | undefined {
@@ -107,7 +110,11 @@ async function call(
       throw new TelegramProviderError("message_not_found");
     }
     if (response.status === 429 || response.status >= 500) {
-      throw new TelegramProviderError("provider_unavailable");
+      const retryAfter = body.parameters?.retry_after;
+      throw new TelegramProviderError(
+        "provider_unavailable",
+        typeof retryAfter === "number" ? retryAfter : undefined,
+      );
     }
     throw new TelegramProviderError("provider_rejected");
   }

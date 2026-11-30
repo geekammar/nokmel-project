@@ -76,6 +76,22 @@ DATABASE_URL=postgresql://... pnpm payments:expire
 
 `tests/db/payments.test.ts` and `tests/db/payments-routes.test.ts` cover both proof paths, private evidence authorization, wrong buyer/order/store, duplicate evidence, review/expiry/cancel races, interruption/resume, reserve release and late transfer exceptions. `tests/db/channels.test.ts` separately asserts the Telegram proof flow and durable acknowledgement. Migration `drizzle/0005_fluffy_jimmy_woo.sql` is applied locally and in CI only; no remote database was migrated. P06 is stacked on the unmerged P05 draft head and is not self-approved.
 
+## Merchant notification bot
+
+P07 adds a separate Telegram notification bot for merchant alerts. It is notification-only and does not accept orders or change the store. Setup verifies the bot with `getMe`, rejects a bot already used by another store or channel, rejects an existing different webhook, and installs a secret webhook. A ten-minute single-use private-chat proof is confirmed once by an authorized merchant. The token and webhook secret are encrypted with `CHANNEL_SECRET_KEY`; the status API never returns them. Rotation starts a new generation and pauses the old target until the new chat is confirmed. Disconnect revokes the bot and retires the target. An explicit test message reports only the real provider result.
+
+Merchant alerts use a versioned transactional outbox. `order.placed` is written with the order, stock reservation and buyer receipt intents. A non-late transfer proof writes `payment.transfer_review`; a non-late explicit verification writes `payment.verified`. Replays keep stable dedupe keys. Late financial exceptions do not emit normal verification alerts. Event payloads contain only the order number, total and currency; payment evidence and sender phone are never copied into Telegram text or logs. Telegram rendering and the authenticated store-scoped deep link live in the channel transport.
+
+The bounded dispatcher uses row locks, a lease, a monotonic lease token and a target-generation check. Sent events are never replayed; ambiguous sends become `unknown` and are not retried automatically; transient failures retry with bounded backoff and honor `retry_after`; terminal failures require explicit store-authorized recovery. Buyer receipt intents use the same claim/fencing path from both the post-commit channel flow and the scheduler, so there is one delivery owner. Existing `sent` and `unknown` intents stay terminal; `pending` intents become eligible and `failed` intents may retry. My Orders remains authoritative.
+
+The shared scheduler boundary runs the dispatcher and the existing bounded `expireManualPayments` contract. Deadline enforcement also happens lazily when a buyer submits proof after the deadline and when review is attempted after it. The scheduler is exposed at `POST/GET /api/internal/notifications/scheduler` with `Authorization: Bearer $CRON_SECRET` and through:
+
+```sh
+NOTIFICATION_SCHEDULER_APPROVED=true APP_ORIGIN=https://... DATABASE_URL=postgresql://... pnpm notifications:run
+```
+
+Do not set `TELEGRAM_NOTIFICATION_BOT_APPROVED` or `NOTIFICATION_SCHEDULER_APPROVED` until an approved Staging notification bot exists and the exact Vercel plan and cron cadence are verified. No live Staging bot was linked and no real Staging merchant message was sent in this phase. `tests/db/notifications.test.ts` covers bot setup and proof, test, rotation, disconnect, cross-store scope, transactional order alerts, failed-alert isolation, concurrent and crashed dispatch, ambiguous sends, 429 retry-after, recovery, buyer receipt ownership, late financial exceptions, expiry/verification races and scheduler expiry. Migration `drizzle/0006_natural_dakota_north.sql` is applied locally and in CI only; no remote database was migrated. P07 is stacked on the unmerged P06 draft head and is not self-approved.
+
 ## Verify
 
 ```sh

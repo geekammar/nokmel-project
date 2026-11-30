@@ -9,6 +9,7 @@ import {
   type Order,
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
+import { enqueueTransferReviewTx } from "../notifications/enqueue";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { detectContentType } from "../media";
 import {
@@ -19,6 +20,7 @@ import {
   type PaymentAttemptMode,
 } from "./attempts";
 import { databasePaymentEvidenceStore } from "./database-evidence-store";
+import { expireLockedOrderTx } from "./expiry";
 import { assertManualPaymentCanStart } from "./state";
 import {
   MANUAL_PAYMENT_EVIDENCE_MAX_BYTES,
@@ -116,7 +118,10 @@ export async function submitManualPaymentEvidenceTx(
     return { order, evidence: existing, late: existing.late, replayed: true };
   }
 
-  const order = await lockPaymentOrder(tx, actor, input.orderId);
+  let order = await lockPaymentOrder(tx, actor, input.orderId);
+  if (await expireLockedOrderTx(tx, order, now)) {
+    order = await lockPaymentOrder(tx, actor, input.orderId);
+  }
   const mode: PaymentAttemptMode = assertManualPaymentCanStart(order);
   const opened = await openManualPaymentAttemptTx(tx, actor, {
     orderId: input.orderId,
@@ -229,6 +234,18 @@ export async function submitManualPaymentEvidenceTx(
     orderRevision: nextRevision,
     now,
   });
+
+  if (!late) {
+    await enqueueTransferReviewTx(tx, {
+      storeId: order.storeId,
+      orderId: order.id,
+      orderNumber: updatedOrder.orderNumber,
+      totalMinor: updatedOrder.totalMinor,
+      currency: updatedOrder.currency,
+      evidenceId: evidence.id,
+      now,
+    });
+  }
 
   return { order: updatedOrder, evidence, late, replayed: false };
 }

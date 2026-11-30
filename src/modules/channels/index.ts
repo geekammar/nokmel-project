@@ -8,6 +8,24 @@ export { confirmTelegramBotLink, type ConfirmedTelegramLink } from "./confirm-li
 export { handleTelegramWebhook, type WebhookOutcome } from "./webhook";
 export { createTelegramProvider } from "./telegram-api";
 export {
+  confirmNotificationBotLink,
+  disconnectNotificationBot,
+  getNotificationBotStatus,
+  loadNotificationBot,
+  loadNotificationBotForTarget,
+  notificationBotToken,
+  notificationBotWebhookSecret,
+  rotateNotificationBot,
+  startNotificationBotLink,
+  testNotificationBot,
+  type NotificationAttemptState,
+  type NotificationBotTestResult,
+  type NotificationBotView,
+  type StartedNotificationBot,
+} from "./notification-bot";
+export { handleNotificationBotWebhook, type NotificationWebhookOutcome } from "./notification-webhook";
+export { createNotificationTransport } from "./notification-transport";
+export {
   TelegramProviderError,
   type TelegramProvider,
   type TelegramBotIdentity,

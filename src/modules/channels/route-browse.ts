@@ -331,6 +331,7 @@ export async function routeCallback(
       const confirmed = await confirmCheckoutTx(executor, actor, {
         checkoutKey: callback.key,
         expectedVersion: callback.version,
+        now,
       });
       return {
         patch: confirmedPatch(session, confirmed.order.id, confirmed.order.paymentMethod),

@@ -20,11 +20,18 @@ export type TelegramProviderErrorCode =
 
 export class TelegramProviderError extends Error {
   readonly code: TelegramProviderErrorCode;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(code: TelegramProviderErrorCode) {
+  constructor(code: TelegramProviderErrorCode, retryAfterSeconds?: number) {
     super(code);
     this.name = "TelegramProviderError";
     this.code = code;
+    this.retryAfterSeconds =
+      typeof retryAfterSeconds === "number" &&
+      Number.isSafeInteger(retryAfterSeconds) &&
+      retryAfterSeconds > 0
+        ? retryAfterSeconds
+        : null;
   }
 }
 

@@ -169,6 +169,37 @@ export const notificationIntentStatus = pgEnum("notification_intent_status", [
   "unknown",
   "failed",
 ]);
+export const notificationBotStatus = pgEnum("notification_bot_status", [
+  "linking",
+  "active",
+  "revoked",
+]);
+export const notificationBotAttemptState = pgEnum("notification_bot_attempt_state", [
+  "awaiting_telegram",
+  "candidate_recorded",
+  "confirmed",
+  "expired",
+  "ambiguous",
+  "superseded",
+]);
+export const notificationTargetKind = pgEnum("notification_target_kind", [
+  "merchant",
+]);
+export const notificationEventStatus = pgEnum("notification_event_status", [
+  "pending",
+  "processing",
+  "sent",
+  "unknown",
+  "failed",
+  "superseded",
+  "abandoned",
+]);
+export const notificationAttemptOutcome = pgEnum("notification_attempt_outcome", [
+  "sent",
+  "retry",
+  "unknown",
+  "terminal",
+]);
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
@@ -1059,6 +1090,11 @@ export const notificationIntents = pgTable(
     attempts: integer("attempts").notNull().default(0),
     lastErrorCode: text("last_error_code"),
     deliveryMessageId: integer("delivery_message_id"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    leaseToken: bigint("lease_token", { mode: "number" }).notNull().default(0),
+    leaseOwner: text("lease_owner"),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     sentAt: timestamp("sent_at", { withTimezone: true }),
@@ -1066,13 +1102,238 @@ export const notificationIntents = pgTable(
   (table) => [
     unique("notification_intents_order_kind_unique").on(table.orderId, table.kind),
     index("notification_intents_status_created_idx").on(table.status, table.createdAt),
+    index("notification_intents_dispatch_idx").on(
+      table.status,
+      table.nextAttemptAt,
+      table.createdAt,
+      table.id,
+    ),
     check("notification_intents_attempts_nonnegative", sql`${table.attempts} >= 0`),
+    check("notification_intents_lease_token_nonnegative", sql`${table.leaseToken} >= 0`),
     foreignKey({
       name: "notification_intents_order_store_fk",
       columns: [table.orderId, table.storeId],
       foreignColumns: [orders.id, orders.storeId],
     }).onDelete("cascade"),
   ],
+);
+
+export const notificationBots = pgTable(
+  "notification_bots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    provider: channelProvider("provider").notNull().default("telegram"),
+    status: notificationBotStatus("status").notNull().default("linking"),
+    generation: integer("generation").notNull().default(1),
+    providerBotId: text("provider_bot_id"),
+    botUsername: text("bot_username"),
+    botTokenCiphertext: text("bot_token_ciphertext").notNull(),
+    webhookSecretHash: text("webhook_secret_hash").notNull(),
+    webhookSecretCiphertext: text("webhook_secret_ciphertext").notNull(),
+    webhookUrl: text("webhook_url").notNull(),
+    linkedTelegramUserId: text("linked_telegram_user_id"),
+    linkedTelegramChatId: text("linked_telegram_chat_id"),
+    linkedTelegramUsername: text("linked_telegram_username"),
+    providerVerifiedAt: timestamp("provider_verified_at", { withTimezone: true }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    lastTestAt: timestamp("last_test_at", { withTimezone: true }),
+    lastTestStatus: text("last_test_status"),
+    lastTestErrorCode: text("last_test_error_code"),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("notification_bots_store_provider_unique").on(table.storeId, table.provider),
+    uniqueIndex("notification_bots_provider_bot_unique").on(table.provider, table.providerBotId),
+    unique("notification_bots_store_id_unique").on(table.storeId, table.id),
+    index("notification_bots_store_created_idx").on(table.storeId, table.createdAt),
+    check("notification_bots_generation_positive", sql`${table.generation} > 0`),
+  ],
+);
+
+export const notificationBotAttempts = pgTable(
+  "notification_bot_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    botId: uuid("bot_id").notNull(),
+    secretHash: text("secret_hash").notNull(),
+    secretCiphertext: text("secret_ciphertext"),
+    state: notificationBotAttemptState("state").notNull().default("awaiting_telegram"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    candidateTelegramUserId: text("candidate_telegram_user_id"),
+    candidateChatId: text("candidate_chat_id"),
+    candidateUsername: text("candidate_username"),
+    candidateDisplayName: text("candidate_display_name"),
+    candidateRecordedAt: timestamp("candidate_recorded_at", { withTimezone: true }),
+    confirmedByUserId: uuid("confirmed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("notification_bot_attempts_bot_secret_unique").on(
+      table.botId,
+      table.secretHash,
+    ),
+    unique("notification_bot_attempts_bot_id_unique").on(table.botId, table.id),
+    index("notification_bot_attempts_bot_created_idx").on(table.botId, table.createdAt),
+    foreignKey({
+      name: "notification_bot_attempts_bot_store_fk",
+      columns: [table.botId, table.storeId],
+      foreignColumns: [notificationBots.id, notificationBots.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const notificationBotUpdates = pgTable(
+  "notification_bot_updates",
+  {
+    botId: uuid("bot_id").notNull(),
+    updateId: bigint("update_id", { mode: "number" }).notNull(),
+    storeId: uuid("store_id").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.botId, table.updateId] }),
+    foreignKey({
+      name: "notification_bot_updates_bot_store_fk",
+      columns: [table.botId, table.storeId],
+      foreignColumns: [notificationBots.id, notificationBots.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const notificationTargets = pgTable(
+  "notification_targets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    kind: notificationTargetKind("kind").notNull(),
+    provider: channelProvider("provider").notNull().default("telegram"),
+    botId: uuid("bot_id").notNull(),
+    generation: integer("generation").notNull(),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("notification_targets_store_kind_unique").on(table.storeId, table.kind),
+    unique("notification_targets_store_id_unique").on(table.storeId, table.id),
+    index("notification_targets_active_idx").on(table.storeId, table.kind, table.active),
+    check("notification_targets_generation_positive", sql`${table.generation} > 0`),
+    foreignKey({
+      name: "notification_targets_bot_store_fk",
+      columns: [table.botId, table.storeId],
+      foreignColumns: [notificationBots.id, notificationBots.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const notificationEvents = pgTable(
+  "notification_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    eventType: text("event_type").notNull(),
+    eventVersion: integer("event_version").notNull().default(1),
+    dedupeKey: text("dedupe_key").notNull(),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: uuid("aggregate_id").notNull(),
+    targetId: uuid("target_id").notNull(),
+    targetGeneration: integer("target_generation").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: notificationEventStatus("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    leaseToken: bigint("lease_token", { mode: "number" }).notNull().default(0),
+    leaseOwner: text("lease_owner"),
+    lastErrorCode: text("last_error_code"),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    terminalAt: timestamp("terminal_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("notification_events_store_dedupe_unique").on(table.storeId, table.dedupeKey),
+    unique("notification_events_store_id_unique").on(table.storeId, table.id),
+    index("notification_events_dispatch_idx").on(
+      table.status,
+      table.nextAttemptAt,
+      table.createdAt,
+      table.id,
+    ),
+    index("notification_events_store_created_idx").on(
+      table.storeId,
+      table.createdAt,
+      table.id,
+    ),
+    check("notification_events_version_positive", sql`${table.eventVersion} > 0`),
+    check("notification_events_attempts_nonnegative", sql`${table.attempts} >= 0`),
+    check("notification_events_lease_token_nonnegative", sql`${table.leaseToken} >= 0`),
+    check("notification_events_target_generation_positive", sql`${table.targetGeneration} > 0`),
+    foreignKey({
+      name: "notification_events_target_store_fk",
+      columns: [table.targetId, table.storeId],
+      foreignColumns: [notificationTargets.id, notificationTargets.storeId],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const notificationDeliveryAttempts = pgTable(
+  "notification_delivery_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    attempt: integer("attempt").notNull(),
+    outcome: notificationAttemptOutcome("outcome").notNull(),
+    errorCode: text("error_code"),
+    providerMessageId: integer("provider_message_id"),
+    retryAfterAt: timestamp("retry_after_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("notification_delivery_attempts_event_idx").on(
+      table.storeId,
+      table.eventId,
+      table.attempt,
+    ),
+    check("notification_delivery_attempts_attempt_positive", sql`${table.attempt} > 0`),
+    foreignKey({
+      name: "notification_delivery_attempts_event_store_fk",
+      columns: [table.eventId, table.storeId],
+      foreignColumns: [notificationEvents.id, notificationEvents.storeId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const schedulerLeases = pgTable(
+  "scheduler_leases",
+  {
+    key: text("key").primaryKey(),
+    owner: text("owner").notNull(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
+    generation: bigint("generation", { mode: "number" }).notNull().default(0),
+    lastStartedAt: timestamp("last_started_at", { withTimezone: true }).notNull(),
+    lastFinishedAt: timestamp("last_finished_at", { withTimezone: true }),
+    lastResult: jsonb("last_result").$type<Record<string, unknown>>(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [check("scheduler_leases_generation_nonnegative", sql`${table.generation} >= 0`)],
 );
 
 export const manualPaymentAttempts = pgTable(
@@ -1279,6 +1540,12 @@ export type OrderLine = typeof orderLines.$inferSelect;
 export type OrderEvent = typeof orderEvents.$inferSelect;
 export type InventoryReservation = typeof inventoryReservations.$inferSelect;
 export type NotificationIntent = typeof notificationIntents.$inferSelect;
+export type NotificationBot = typeof notificationBots.$inferSelect;
+export type NotificationBotAttempt = typeof notificationBotAttempts.$inferSelect;
+export type NotificationTarget = typeof notificationTargets.$inferSelect;
+export type NotificationEvent = typeof notificationEvents.$inferSelect;
+export type NotificationDeliveryAttempt = typeof notificationDeliveryAttempts.$inferSelect;
+export type SchedulerLease = typeof schedulerLeases.$inferSelect;
 export type ManualWalletSetting = typeof manualWalletSettings.$inferSelect;
 export type ManualPaymentAttempt = typeof manualPaymentAttempts.$inferSelect;
 export type ManualPaymentEvidence = typeof manualPaymentEvidence.$inferSelect;

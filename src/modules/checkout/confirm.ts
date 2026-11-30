@@ -19,7 +19,8 @@ import {
 import {
   createOrderReceiptIntent,
   createWalletInstructionsIntent,
-} from "../notifications";
+} from "../notifications/delivery-intents";
+import { enqueueOrderPlacedTx } from "../notifications/enqueue";
 import {
   getManualWalletSettingsForCheckout,
   initialPaymentStatus,
@@ -376,6 +377,8 @@ export async function confirmCheckoutTx(
       now,
     });
   }
+
+  await enqueueOrderPlacedTx(tx, { order, now });
 
   await tx
     .update(checkoutQuotes)

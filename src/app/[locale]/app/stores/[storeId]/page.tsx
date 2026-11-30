@@ -16,6 +16,8 @@ import { channelCopy } from "@/i18n/channel";
 import { ordersCopy } from "@/i18n/orders";
 import { getTelegramChannelStatus } from "@/modules/channels";
 import { getManualWalletSettings } from "@/modules/payments";
+import { getNotificationDeliveryOverview } from "@/modules/notifications";
+import { notificationsCopy } from "@/i18n/notifications";
 import { paymentsCopy } from "@/i18n/payments";
 import { CategoryManager } from "@/ui/category-manager";
 import { formatMoneyMinor } from "@/ui/money";
@@ -24,6 +26,7 @@ import { ProductCreateForm } from "@/ui/product-create-form";
 import { ProductList } from "@/ui/product-list";
 import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
+import { NotificationBotPanel } from "@/ui/notification-bot-panel";
 import { TelegramChannelPanel } from "@/ui/telegram-channel-panel";
 import { WalletSettingsPanel } from "@/ui/wallet-settings-panel";
 import { pageCsrfToken, requireUserPage } from "../../../_lib/page-session";
@@ -48,16 +51,18 @@ export default async function StoreWorkspacePage({
   let products;
   let channelStatus;
   let wallet;
+  let notifications;
   try {
     const result = await getStoreSettings(db, principal, storeId);
     settings = result.settings;
     storeStatus = result.access.storeStatus;
-    [zones, categories, products, channelStatus, wallet] = await Promise.all([
+    [zones, categories, products, channelStatus, wallet, notifications] = await Promise.all([
       listShippingZones(db, principal, storeId),
       listCategories(db, principal, storeId),
       listMerchantProducts(db, principal, storeId, { limit: 20, cursor: productCursor }),
       getTelegramChannelStatus(db, principal, storeId),
       getManualWalletSettings(db, principal, storeId),
+      getNotificationDeliveryOverview(db, principal, storeId),
     ]);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -70,8 +75,10 @@ export default async function StoreWorkspacePage({
   const identity = identityCopy[locale];
   const orders = ordersCopy[locale];
   const payments = paymentsCopy[locale];
+  const notificationsText = notificationsCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
+  const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
 
   return (
     <div className="shell auth-shell">
@@ -110,6 +117,17 @@ export default async function StoreWorkspacePage({
           copy={channelCopy[locale]}
           errors={identity.errors}
           approved={telegramApproved}
+          disabled={readOnly}
+        />
+
+        <NotificationBotPanel
+          storeId={storeId}
+          locale={locale}
+          initialOverview={notifications}
+          csrf={csrf}
+          copy={notificationsText}
+          errors={identity.errors}
+          approved={notificationBotApproved}
           disabled={readOnly}
         />
 

@@ -14,6 +14,7 @@ import {
   type Principal,
 } from "../identity";
 import { releaseOrderReservations } from "../inventory";
+import { enqueuePaymentVerifiedTx } from "../notifications/enqueue";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import {
   assertPaymentDecision,
@@ -114,6 +115,16 @@ export async function reviewManualPayment(
       throw new AppError("payment_already_reviewed", 409);
     }
 
+    if (
+      !evidence.late &&
+      order.paymentExpiresAt &&
+      order.paymentExpiresAt.getTime() <= now.getTime() &&
+      (order.paymentStatus === "wallet_awaiting_proof" ||
+        order.paymentStatus === "wallet_under_review")
+    ) {
+      throw new AppError("payment_expired", 409);
+    }
+
     assertPaymentReviewable(order, evidence.late);
 
     let nextStatus: Order["paymentStatus"] = order.paymentStatus;
@@ -198,6 +209,18 @@ export async function reviewManualPayment(
       reason,
       createdAt: now,
     });
+
+    if (!evidence.late && decision === "verified") {
+      await enqueuePaymentVerifiedTx(tx, {
+        storeId: access.storeId,
+        orderId,
+        orderNumber: order.orderNumber,
+        totalMinor: order.totalMinor,
+        currency: order.currency,
+        evidenceId,
+        now,
+      });
+    }
 
     await recordOperation(
       tx,

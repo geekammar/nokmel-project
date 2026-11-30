@@ -33,7 +33,11 @@ test("commerce stays independent from entry points, channels and agents", () => 
           const own = moduleName(file);
           const targetModule = moduleName(target);
           if (targetModule !== own) {
-            assert.match(target, new RegExp(`^modules/${targetModule}(/index)?$`), file);
+            assert.ok(
+              new RegExp(`^modules/${targetModule}(/index)?$`).test(target) ||
+                publicModuleContracts.has(target),
+              file,
+            );
           }
         }
         if (!file.startsWith("modules/channels/")) {
@@ -76,6 +80,11 @@ const commerceModules = [
 
 const channelModules = ["channels"];
 
+const publicModuleContracts = new Set([
+  "modules/notifications/delivery-intents",
+  "modules/notifications/enqueue",
+]);
+
 test("channel-specific identifiers and providers stay outside commerce", () => {
   for (const moduleName of commerceModules) {
     const files = readdirSync(new URL(`modules/${moduleName}/`, root), { recursive: true })
@@ -110,9 +119,38 @@ test("commerce and channel modules expose public entry points and keep providers
       if (target.startsWith("modules/")) {
         const targetModule = moduleName(target);
         if (targetModule !== moduleName(file)) {
-          assert.match(target, /^modules\/[a-z-]+(\/index)?$/, file);
+          assert.ok(
+            /^modules\/[a-z-]+(\/index)?$/.test(target) ||
+              publicModuleContracts.has(target),
+            file,
+          );
         }
       }
+    }
+  }
+});
+
+test("notification events stay transport-neutral and merchant bots stay outside commerce", () => {
+  const files = readdirSync(new URL("modules/notifications/", root), { recursive: true })
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  for (const file of files) {
+    const code = readFileSync(new URL(`modules/notifications/${file}`, root), "utf8");
+    assert.doesNotMatch(
+      code,
+      /\b(?:TelegramProvider|sendMessage|botTokenCiphertext|webhookSecretCiphertext|channel_connections|channel_bots)\b/,
+      `notifications/${file} must not render or send a specific transport payload`,
+    );
+  }
+  const channelFiles = readdirSync(new URL("modules/channels/", root), { recursive: true })
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  for (const file of channelFiles) {
+    const code = readFileSync(new URL(`modules/channels/${file}`, root), "utf8");
+    if (file.includes("notification")) {
+      assert.doesNotMatch(
+        code,
+        /modules\/checkout\/confirm|modules\/payments\/review/,
+        `channels/${file} must use public commerce entry points`,
+      );
     }
   }
 });

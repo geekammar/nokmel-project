@@ -9,7 +9,8 @@
 | P04 | Implemented on feat/p04-transactional-cod-checkout, stacked on the P03 draft branch; owner review, CI, approved Staging fixtures, manual acceptance and a post-P03 merge decision required. |
 | P05 | Implemented on feat/p05-merchant-order-operations, stacked on the P04 draft branch; owner review, CI, approved Staging fixtures, manual acceptance and the P03/P04/P05 merge-order decision are required. |
 | P06 | Implemented on feat/p06-vodafone-cash, stacked on the P05 draft head; owner review, CI, approved Staging fixtures, manual acceptance and the P03–P06 merge-order decision are required. |
-| P07–P09 | Planned after P03–P06 review and merge. |
+| P07 | Implemented on feat/p07-notification-bot-delivery, stacked on the P06 draft head; owner review, CI, Vercel scheduler approval, approved Staging notification bot, live merchant Telegram acceptance and the P03–P07 merge-order decision are required. |
+| P08–P09 | Planned after P03–P07 review and merge. |
 
 P00 base revision: a7eecbce5068dd707d6ac78b8f0fb3574114fe7d.
 P01 base revision: 8247d41ae8b6502487af7349207e053d9006fbc1.
@@ -18,6 +19,7 @@ P03 base revision: b7179de2e63a5b61162fe692a68a3a866f1ed099 (reviewed main after
 P04 base revision: 7be5fad25fed3a318184d65d927520561e7ad5bb (P03 draft branch; its own base is reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
 P05 base revision: e30912f25209add5a93ad3e3a32c586337572e8c (P04 draft head; its own bases are P03 7be5fad25fed3a318184d65d927520561e7ad5bb and reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
 P06 base revision: 52bb48976265ad24bc4e861872b30c2202525237 (P05 draft head; its own bases are P04 e30912f25209add5a93ad3e3a32c586337572e8c, P03 7be5fad25fed3a318184d65d927520561e7ad5bb and reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
+P07 base revision: 71c5f2d257cf5f281c5e044e8a1999a4a649ae92 (P06 draft head; its own bases are P05 52bb48976265ad24bc4e861872b30c2202525237, P04 e30912f25209add5a93ad3e3a32c586337572e8c, P03 7be5fad25fed3a318184d65d927520561e7ad5bb and reviewed main b7179de2e63a5b61162fe692a68a3a866f1ed099).
 
 P01 adds migration `drizzle/0000_special_puma.sql`, the `db:migrate` and `admin:bootstrap` commands, and the identity/invitation contract described in the architecture document. Migration application is local and CI-disposable only; no remote database was migrated.
 
@@ -32,3 +34,5 @@ P05 adds migration `drizzle/0004_daily_george_stacy.sql`, the merchant order lis
 P06 adds migration `drizzle/0005_fluffy_jimmy_woo.sql`, per-store Vodafone Cash configuration, explicit checkout payment selection and instruction snapshots, private reference/screenshot evidence, durable buyer acknowledgement, merchant review with actor/time/reason, the shipment verification gate, unpaid rejection/expiry reservation release, late-proof financial exceptions, and the bounded `expireManualPayments` invocation contract for P07. The migration manifest is in `docs/migration-manifest-p06.md`. Migration application is local and CI-disposable only; no remote database was migrated. P06 is stacked on the unmerged P05 draft head and is not self-approved. Owner/reviewer must decide the P03–P06 merge order, confirm the evidence-retention, refund and verified-cancellation limits, review CI results and complete manual acceptance.
 
 Record the exact reviewed commit, checks, migration notes and acceptance evidence in each phase's PR. Keep real device acceptance independent of routine CI.
+
+P07 adds migration `drizzle/0006_natural_dakota_north.sql`, the transport-neutral versioned notification outbox, recipient targets and generation fencing, the merchant notification bot with encrypted token setup and private-chat proof, rotate/disconnect/explicit test, order-placed, transfer-review and verified-payment events, buyer-receipt claim ownership, bounded dispatcher lease/fencing with unknown and retry-after handling, explicit recovery and store-scoped observability, plus the shared scheduler boundary for delivery and the existing bounded manual-payment expiry. The migration manifest is in `docs/migration-manifest-p07.md`. Migration application is local and CI-disposable only; no remote database was migrated. P07 is stacked on the unmerged P06 draft head and is not self-approved. Owner/reviewer must decide the P03–P07 merge order, verify the Vercel plan and scheduler cadence before enabling, approve a live Staging notification bot and complete manual acceptance.

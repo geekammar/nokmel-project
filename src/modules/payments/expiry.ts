@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
-import { manualPaymentEvents, orders } from "@/db/schema";
+import { manualPaymentEvents, orders, type Order } from "@/db/schema";
 import { releaseOrderReservations } from "../inventory";
 import { parsePaymentExpiryLimit } from "./validation";
 
@@ -42,61 +42,70 @@ export async function expireManualPaymentsTx(
       .for("update")
       .limit(1);
     if (!current) continue;
-    if (
-      current.paymentStatus !== "wallet_awaiting_proof" &&
-      current.paymentStatus !== "wallet_under_review"
-    ) {
-      continue;
-    }
-    if (!current.paymentExpiresAt || current.paymentExpiresAt.getTime() > now.getTime()) {
-      continue;
-    }
-    if (!["pending", "accepted", "preparing"].includes(current.fulfillmentStatus)) {
-      continue;
-    }
-
-    await releaseOrderReservations(tx, {
-      storeId: current.storeId,
-      orderId: current.id,
-      now,
-    });
-    const nextRevision = current.revision + 1;
-    const [updated] = await tx
-      .update(orders)
-      .set({
-        paymentStatus: "wallet_expired",
-        fulfillmentStatus: "cancelled",
-        cancellationReason: MANUAL_PAYMENT_EXPIRY_REASON,
-        cancelledAt: now,
-        revision: nextRevision,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(orders.storeId, current.storeId),
-          eq(orders.id, current.id),
-          eq(orders.revision, current.revision),
-        ),
-      )
-      .returning({ id: orders.id });
-    if (!updated) continue;
-
-    await tx.insert(manualPaymentEvents).values({
-      storeId: current.storeId,
-      orderId: current.id,
-      evidenceId: null,
-      actorUserId: null,
-      source: "system",
-      action: "expired",
-      fromPaymentStatus: current.paymentStatus,
-      toPaymentStatus: "wallet_expired",
-      orderRevision: nextRevision,
-      reason: MANUAL_PAYMENT_EXPIRY_REASON,
-      createdAt: now,
-    });
-    expired += 1;
+    if (await expireLockedOrderTx(tx, current, now)) expired += 1;
   }
   return { examined: candidates.length, expired };
+}
+
+export async function expireLockedOrderTx(
+  tx: Executor,
+  current: Order,
+  now: Date,
+): Promise<boolean> {
+  if (
+    current.paymentMethod !== "manual_wallet" ||
+    (current.paymentStatus !== "wallet_awaiting_proof" &&
+      current.paymentStatus !== "wallet_under_review")
+  ) {
+    return false;
+  }
+  if (!current.paymentExpiresAt || current.paymentExpiresAt.getTime() > now.getTime()) {
+    return false;
+  }
+  if (!["pending", "accepted", "preparing"].includes(current.fulfillmentStatus)) {
+    return false;
+  }
+
+  await releaseOrderReservations(tx, {
+    storeId: current.storeId,
+    orderId: current.id,
+    now,
+  });
+  const nextRevision = current.revision + 1;
+  const [updated] = await tx
+    .update(orders)
+    .set({
+      paymentStatus: "wallet_expired",
+      fulfillmentStatus: "cancelled",
+      cancellationReason: MANUAL_PAYMENT_EXPIRY_REASON,
+      cancelledAt: now,
+      revision: nextRevision,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(orders.storeId, current.storeId),
+        eq(orders.id, current.id),
+        eq(orders.revision, current.revision),
+      ),
+    )
+    .returning({ id: orders.id });
+  if (!updated) return false;
+
+  await tx.insert(manualPaymentEvents).values({
+    storeId: current.storeId,
+    orderId: current.id,
+    evidenceId: null,
+    actorUserId: null,
+    source: "system",
+    action: "expired",
+    fromPaymentStatus: current.paymentStatus,
+    toPaymentStatus: "wallet_expired",
+    orderRevision: nextRevision,
+    reason: MANUAL_PAYMENT_EXPIRY_REASON,
+    createdAt: now,
+  });
+  return true;
 }
 
 export async function expireManualPayments(

@@ -1,1 +1,7 @@
-export { lockOperation, findOperation, recordOperation } from "./operation-key";
+export {
+  claimOperation,
+  findOperation,
+  lockOperation,
+  recordOperation,
+  updateOperation,
+} from "./operation-key";

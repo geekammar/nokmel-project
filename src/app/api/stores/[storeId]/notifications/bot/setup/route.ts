@@ -1,0 +1,41 @@
+import type { NextRequest } from "next/server";
+import { apiError, apiJson } from "@/http/api-response";
+import { merchantRequest } from "@/http/merchant-request";
+import { readJsonObject } from "@/http/request";
+import { AppError } from "@/modules/identity";
+import {
+  createTelegramProvider,
+  getNotificationBotStatus,
+  rotateNotificationBot,
+  startNotificationBotLink,
+} from "@/modules/channels";
+
+export async function POST(
+  request: NextRequest,
+  context: RouteContext<"/api/stores/[storeId]/notifications/bot/setup">,
+) {
+  try {
+    if (process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED !== "true") {
+      throw new AppError("notification_bot_disabled", 503);
+    }
+    const { storeId } = await context.params;
+    const { db, principal } = await merchantRequest(request, storeId, "write");
+    const body = await readJsonObject(request);
+    const provider = createTelegramProvider();
+    const input = {
+      storeId,
+      botToken: body.botToken,
+      operationKey: body.operationKey,
+      appOrigin: process.env.APP_ORIGIN,
+      provider,
+    };
+    const started =
+      body.rotate === true
+        ? await rotateNotificationBot(db, principal, input)
+        : await startNotificationBotLink(db, principal, input);
+    const status = await getNotificationBotStatus(db, principal, storeId);
+    return apiJson({ started, status });
+  } catch (error) {
+    return apiError(error);
+  }
+}

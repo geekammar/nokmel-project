@@ -239,3 +239,16 @@ a.entity-title:hover { text-decoration: underline; }
 @media (max-width: 480px) {
   .payment-review-actions .button { inline-size: 100%; }
 }
+
+.notification-delivery { display: grid; gap: .85rem; border-block-start: 1px solid var(--border); padding-block-start: 1rem; }
+.notification-delivery h3 { margin: 0; }
+.notification-actions { flex-wrap: wrap; }
+.notification-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
+.notification-counts div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; border: 1px solid var(--border); border-radius: .75rem; padding: .55rem .7rem; }
+.notification-counts dt { color: var(--muted); font-size: .875rem; }
+.notification-counts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.notification-events li { align-items: flex-start; }
+.notification-events .button { inline-size: auto; }
+@media (max-width: 35.99rem) {
+  .notification-actions .button, .notification-events .button { inline-size: 100%; }
+}

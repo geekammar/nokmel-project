@@ -13,10 +13,9 @@ import { getBuyerProduct } from "../catalog";
 import { getBuyerOrder } from "../checkout";
 import { detectContentType } from "../media";
 import {
+  dispatchBuyerIntentById,
   loadOrderReceiptIntent,
   loadWalletInstructionsIntent,
-  markIntentFailed,
-  markIntentSent,
 } from "../notifications";
 import {
   getPaymentEvidenceById,
@@ -32,10 +31,10 @@ import { MAX_UPDATE_ATTEMPTS } from "./notices";
 import {
   renderChannelView,
   renderPaymentAcknowledgement,
-  renderReceipt,
   renderWalletInstructions,
   type RenderedChannelView,
 } from "./render-telegram";
+import { createNotificationTransport } from "./notification-transport";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 
 export type DeliveryOutcome = "processed" | "retry" | "abandoned";
@@ -404,30 +403,11 @@ async function deliverOrderConfirmed(
   if (!order) throw new Error("Confirmed order was not found.");
   const intent = await loadOrderReceiptIntent(db, connection.storeId, order.id);
   if (!intent) throw new Error("Receipt intent was not found.");
-  const token = botTokenFor(connection);
+  const transport = createNotificationTransport(db, { provider, appOrigin });
+  let retryRequired = false;
   if (intent.status !== "sent") {
-    const receipt = renderReceipt(order, {
-      locale: session.locale,
-      revision: session.navigationRevision,
-    });
-    try {
-      const sent = await provider.sendMessage({
-        token,
-        chatId: update.telegramChatId,
-        text: receipt.text,
-        keyboard: receipt.keyboard,
-      });
-      await markIntentSent(db, intent.id, { deliveryMessageId: sent.messageId, now });
-    } catch (error) {
-      if (error instanceof TelegramProviderError) {
-        await markIntentFailed(db, intent.id, {
-          status: error.code === "ambiguous" ? "unknown" : "failed",
-          errorCode: error.code,
-          now,
-        });
-      }
-      throw error;
-    }
+    const outcome = await dispatchBuyerIntentById(db, { intentId: intent.id, transport, now });
+    if (outcome === "retry") retryRequired = true;
   }
   if (order.paymentMethod === "manual_wallet") {
     const instructionsIntent = await loadWalletInstructionsIntent(
@@ -437,33 +417,15 @@ async function deliverOrderConfirmed(
     );
     if (!instructionsIntent) throw new Error("Wallet instruction intent was not found.");
     if (instructionsIntent.status !== "sent") {
-      const instructions = renderWalletInstructions(order, {
-        locale: session.locale,
-        revision: session.navigationRevision,
+      const outcome = await dispatchBuyerIntentById(db, {
+        intentId: instructionsIntent.id,
+        transport,
+        now,
       });
-      try {
-        const sent = await provider.sendMessage({
-          token,
-          chatId: update.telegramChatId,
-          text: instructions.text,
-          keyboard: instructions.keyboard,
-        });
-        await markIntentSent(db, instructionsIntent.id, {
-          deliveryMessageId: sent.messageId,
-          now,
-        });
-      } catch (error) {
-        if (error instanceof TelegramProviderError) {
-          await markIntentFailed(db, instructionsIntent.id, {
-            status: error.code === "ambiguous" ? "unknown" : "failed",
-            errorCode: error.code,
-            now,
-          });
-        }
-        throw error;
-      }
+      if (outcome === "retry") retryRequired = true;
     }
   }
+  if (retryRequired) throw new TelegramProviderError("provider_unavailable");
   await deliverView(db, provider, connection, update, "none", appOrigin, now);
 }
 
