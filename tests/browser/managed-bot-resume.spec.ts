@@ -13,7 +13,8 @@ test.skip(
 const STOREFRONT_STATUS_URL = /\/api\/stores\/[0-9a-f-]+\/managed-bots\/storefront$/;
 
 async function waitForHydration(page: Page) {
-  await page.waitForLoadState("networkidle");
+  // Content-based wait only: `networkidle` never settles during the dev
+  // server's initial compile-reload cycle and makes the suite flaky.
   await page.waitForFunction(() => {
     const root = document.querySelector(".channel-panel, form");
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
@@ -34,6 +35,21 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   await page.locator(".store-card", { hasText: name })
     .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
+  // The home destination has no channel panel anymore (UX-02); wait for the
+  // shared shell instead.
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".store-nav");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function openTelegramSettings(page: Page, locale: "ar" | "en") {
+  await page.getByRole("link", { name: locale === "ar" ? "المزيد" : "More" }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page
+    .getByRole("link", { name: locale === "ar" ? "بوتات تيليجرام" : "Telegram bots" })
+    .click();
+  await expect(page).toHaveURL(/\/settings\/telegram$/);
   await waitForHydration(page);
 }
 
@@ -72,6 +88,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
   await openStore(page, "Store A", "ar");
+  await openTelegramSettings(page, "ar");
 
   await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toBeVisible();
   const openLink = page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']");
@@ -99,6 +116,7 @@ test("focus and visibility resume with a single server read and no overlapping o
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "en");
   await openStore(page, "Store A", "en");
+  await openTelegramSettings(page, "en");
   const statusReads = countStatusReads(page);
   await expect(page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']")).toBeVisible();
 
@@ -140,6 +158,7 @@ test("an expired attempt offers an explicit new attempt with steps and starts cl
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-b@example.test", "en");
   await openStore(page, "Store B", "en");
+  await openTelegramSettings(page, "en");
 
   await expect(page.getByText("This attempt expired and the bot was not linked.")).toBeVisible();
   await expect(page.getByText(/Start a new attempt, then:/)).toBeVisible();
@@ -156,6 +175,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
   await openStore(page, "Store A", "ar");
+  await openTelegramSettings(page, "ar");
 
   await expect(page.getByRole("heading", { level: 2, name: "إشعارات المتجر" })).toBeVisible();
   await expect(page.getByText("تم إنشاء البوت. الخطوة التالية: متابعة الربط من نكمل.")).toBeVisible();
@@ -180,15 +200,17 @@ test("a session-less return link passes through the trusted login path and resto
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.setViewportSize({ width: 390, height: 844 });
+  // Legacy UX-01 links pointed at the store root; the root now forwards them to
+  // the Telegram settings destination with the same section query.
   await page.goto(`/ar/app/stores/${storeId}?return=storefront`);
   await expect(page).toHaveURL(
-    `/ar/login?next=${encodeURIComponent(`/ar/app/stores/${storeId}?return=storefront`)}`,
+    `/ar/login?next=${encodeURIComponent(`/ar/app/stores/${storeId}/settings/telegram?return=storefront`)}`,
   );
   await waitForHydration(page);
   await page.getByLabel("البريد الإلكتروني").fill("owner-a@example.test");
   await page.getByLabel("كلمة المرور").fill(password);
   await page.getByRole("button", { name: "تسجيل الدخول" }).click();
-  await expect(page).toHaveURL(`/ar/app/stores/${storeId}?return=storefront`);
+  await expect(page).toHaveURL(`/ar/app/stores/${storeId}/settings/telegram?return=storefront`);
   await waitForHydration(page);
 
   // The storefront section is restored into view and shows the live attempt state.
@@ -225,6 +247,7 @@ test("captures the resume panel at RTL/LTR viewports in light and dark", async (
     const page = await context.newPage();
     await login(page, "owner-a@example.test", locale);
     await openStore(page, "Store A", locale);
+    await openTelegramSettings(page, locale);
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       for (const width of [320, 360, 390, 768, 1280]) {

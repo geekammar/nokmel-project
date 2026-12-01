@@ -153,7 +153,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
             // The query carries the section through the login redirect when the
             // owner has no session; the hash keeps native in-page scrolling for
             // authenticated returns. Both derive from store, locale and purpose.
-            url: `${origin}/${destination.locale}/app/stores/${destination.storeId}?return=${input.purpose}#${anchor}`,
+            // The bot panels moved to the Telegram settings destination in UX-02.
+            url: `${origin}/${destination.locale}/app/stores/${destination.storeId}/settings/telegram?return=${input.purpose}#${anchor}`,
           }]],
         });
       } catch (error) {

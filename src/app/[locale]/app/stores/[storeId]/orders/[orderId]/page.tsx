@@ -9,12 +9,11 @@ import { AppError } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
 import { OrderActions } from "@/ui/order-actions";
-import { PageHeader } from "@/ui/page-header";
+import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import {
   PaymentReviewPanel,
   type PaymentEvidencePanelView,
 } from "@/ui/payment-review-panel";
-import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +22,10 @@ export default async function MerchantOrderPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/orders/[orderId]">) {
   const { locale, storeId, orderId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const principal = await requireUserPage(
+    locale,
+    `/${locale}/app/stores/${storeId}/orders/${orderId}`,
+  );
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
@@ -53,17 +55,8 @@ export default async function MerchantOrderPage({
   const lateEvidence = paymentEvidenceView(order.payment.lateEvidence, dateTime);
 
   return (
-    <div className="shell auth-shell">
-      <PageHeader
-        locale={locale}
-        path={`/app/stores/${storeId}/orders/${orderId}`}
-        copy={identity.common}
-        errors={identity.errors}
-        csrf={csrf}
-        isAdmin={principal.isPlatformAdmin}
-      />
-      <main className="workspace-main order-detail-main">
-        <div className="section-heading workspace-heading">
+    <div className="workspace-main order-detail-main">
+      <div className="section-heading workspace-heading store-heading">
           <div>
             <Link className="text-link" href={`/${locale}/app/stores/${storeId}/orders`}>
               {copy.common.backToOrders}
@@ -332,7 +325,6 @@ export default async function MerchantOrderPage({
             </ol>
           )}
         </section>
-      </main>
     </div>
   );
 }

@@ -7,9 +7,10 @@ const png = readFileSync("tests/fixtures/catalog-product.png");
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for catalog browser tests.");
 
 async function waitForHydration(page: Page) {
-  await page.waitForLoadState("networkidle");
+  // Content-based wait only: `networkidle` never settles during the dev
+  // server's initial compile-reload cycle and makes the suite flaky.
   await page.waitForFunction(() => {
-    const root = document.querySelector("form, .order-actions");
+    const root = document.querySelector("form, .order-actions, .channel-panel");
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -26,7 +27,10 @@ async function login(page: Page, email: string) {
 async function openStore(page: Page, name: string) {
   await page.locator(".store-card", { hasText: name }).getByRole("link", { name: "Open store" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
-  await waitForHydration(page);
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".store-nav");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
 }
 
 async function expectPhoneWidth(page: Page) {
@@ -39,6 +43,11 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await openStore(page, "Store A");
   await expect(page.getByRole("heading", { level: 1, name: "Store A" })).toBeVisible();
   await expectPhoneWidth(page);
+
+  await page.getByRole("link", { name: "Products", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/products$/);
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Products" })).toBeVisible();
 
   await page.getByLabel("Product name in Arabic").fill("شاي المتجر أ");
   await page.getByLabel("Product name in English").fill("Store A Tea");
@@ -106,12 +115,17 @@ test("merchant reviews the Telegram channel panel at phone width", async ({ page
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
+  await page.getByRole("link", { name: "Telegram bots" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/telegram$/);
+  await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 2, name: "Telegram store bot" })).toBeVisible();
   await expect(page.getByText("Bot linking is disabled in this environment.")).toBeVisible();
   await expectPhoneWidth(page);
 
   const storeId = new URL(page.url()).pathname.split("/")[4];
-  await page.goto(`/ar/app/stores/${storeId}`);
+  await page.goto(`/ar/app/stores/${storeId}/settings/telegram`);
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
@@ -172,6 +186,11 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
+  await page.getByRole("link", { name: "Payments" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/payments$/);
+  await waitForHydration(page);
   await expect(
     page.getByRole("heading", { level: 2, name: "Vodafone Cash — manual transfer" }),
   ).toBeVisible();
@@ -181,7 +200,7 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await expectPhoneWidth(page);
 
   const storeId = new URL(page.url()).pathname.split("/")[4];
-  await page.goto(`/ar/app/stores/${storeId}`);
+  await page.goto(`/ar/app/stores/${storeId}/settings/payments`);
   await waitForHydration(page);
   await expect(
     page.getByRole("heading", { level: 2, name: "فودافون كاش — تحويل يدوي" }),
