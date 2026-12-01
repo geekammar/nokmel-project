@@ -12,6 +12,15 @@ test("accepts the store workspace path with the known section parameter", () => 
   )).toBe("/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=merchant");
 });
 
+test("accepts the UX-02 Telegram settings destination for the same sections", () => {
+  expect(assertReturnPath(
+    "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/settings/telegram?return=storefront", "ar",
+  )).toBe("/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/settings/telegram?return=storefront");
+  expect(assertReturnPath(
+    "/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/settings/telegram?return=merchant", "en",
+  )).toBe("/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/settings/telegram?return=merchant");
+});
+
 test("rejects external, absolute, admin and cross-locale destinations", () => {
   expect(assertReturnPath("https://evil.example/x", "ar")).toBeNull();
   expect(assertReturnPath("//evil.example/x", "ar")).toBeNull();

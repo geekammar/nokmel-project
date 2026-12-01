@@ -30,14 +30,14 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /catalog\.spec\.ts|managed-bot-resume\.spec\.ts/,
+      testIgnore: /catalog\.spec\.ts|ux02-shell\.spec\.ts|managed-bot-resume\.spec\.ts/,
       use: { baseURL: "http://127.0.0.1:3100" },
     },
     ...(catalogDatabaseUrl
       ? [
           {
             name: "catalog",
-            testMatch: /catalog\.spec\.ts/,
+            testMatch: /(catalog|ux02-shell)\.spec\.ts/,
             use: { baseURL: catalogOrigin },
           },
         ]

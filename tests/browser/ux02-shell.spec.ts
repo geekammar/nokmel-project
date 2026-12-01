@@ -1,0 +1,233 @@
+import { mkdirSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+
+test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for shell browser tests.");
+
+async function waitForNav(page: Page) {
+  // Content-based wait only: `networkidle` is unreliable while the dev server
+  // compiles and reloads the first navigation.
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".store-nav");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function waitForHydration(page: Page) {
+  await page.waitForFunction(() => {
+    const root = document.querySelector("form, .channel-panel, .order-actions");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function login(page: Page, email: string, locale: "ar" | "en") {
+  const ar = locale === "ar";
+  await page.goto(`/${locale}/login`);
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
+  await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
+  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+}
+
+async function openStore(page: Page, name: string, locale: "ar" | "en") {
+  await page.locator(".store-card", { hasText: name })
+    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
+  await waitForNav(page);
+}
+
+function storeIdOf(page: Page): string {
+  return new URL(page.url()).pathname.split("/")[4];
+}
+
+const navNames = {
+  ar: { home: "الرئيسية", orders: "الطلبات", products: "المنتجات", settings: "المزيد" },
+  en: { home: "Home", orders: "Orders", products: "Products", settings: "More" },
+} as const;
+
+async function expectNoHorizontalScroll(page: Page, width: number) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+test("the shell shows the store name and status with four named destinations and aria-current", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, "Store A", "en");
+
+  // Quiet header: store name + status, once (the home h1 repeats the name only).
+  await expect(page.locator(".store-header")).toContainText("Store A");
+  await expect(page.locator(".store-header")).toContainText("Active");
+  await expect(page.getByRole("heading", { level: 1, name: "Store A" })).toBeVisible();
+
+  // Four named destinations with icons and text; the active one is marked.
+  const nav = page.getByRole("navigation", { name: "Store navigation" });
+  for (const name of Object.values(navNames.en)) {
+    await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");
+
+  // Navigation moves aria-current and the destination renders its own heading.
+  await nav.getByRole("link", { name: "Products", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/products$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Products" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Products", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current", "page");
+  await expectNoHorizontalScroll(page, 360);
+
+  await nav.getByRole("link", { name: "More", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "More", exact: true })).toHaveAttribute("aria-current", "page");
+
+  // No horizontal overflow at the narrowest supported width.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expectNoHorizontalScroll(page, 320);
+});
+
+test("the settings index lists familiar links and does not render the forms at once", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test", "ar");
+  await openStore(page, "Store A", "ar");
+
+  await page.getByRole("navigation", { name: "التنقل في المتجر" })
+    .getByRole("link", { name: "المزيد", exact: true }).click();
+  await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/settings$/);
+
+  for (const name of ["هوية المتجر والواجهة", "بوتات تيليجرام", "الدفع", "مناطق الشحن"]) {
+    await expect(page.getByRole("link", { name: new RegExp(name) })).toBeVisible();
+  }
+  // No settings forms are rendered on the index (the header logout form is not a setting).
+  await expect(page.locator("main form")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toHaveCount(0);
+
+  // Each entry opens its own page.
+  await page.getByRole("link", { name: /الدفع/ }).click();
+  await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/settings\/payments$/);
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 2, name: "فودافون كاش — تحويل يدوي" })).toBeVisible();
+});
+
+test("a merchant cannot open a store they do not belong to", async ({ browser }) => {
+  // Discover Store B's id from its own merchant.
+  const discover = await browser.newContext();
+  const discoverPage = await discover.newPage();
+  await login(discoverPage, "merchant-b@example.test", "en");
+  await openStore(discoverPage, "Store B", "en");
+  const storeB = storeIdOf(discoverPage);
+  await discover.close();
+
+  // Merchant A is not a member of Store B: home and settings both 404.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await login(page, "merchant-a@example.test", "en");
+  const home = await page.goto(`/en/app/stores/${storeB}`);
+  expect(home?.status()).toBe(404);
+  const settings = await page.goto(`/en/app/stores/${storeB}/settings/telegram`);
+  expect(settings?.status()).toBe(404);
+  await context.close();
+});
+
+test("a deep order link from a notification opens the order and survives login", async ({ browser }) => {
+  // Discover a real order deep link from the orders list.
+  const discover = await browser.newContext();
+  const discoverPage = await discover.newPage();
+  await discoverPage.setViewportSize({ width: 360, height: 800 });
+  await login(discoverPage, "merchant-a@example.test", "en");
+  await openStore(discoverPage, "Store A", "en");
+  await discoverPage.getByRole("link", { name: "Orders", exact: true }).click();
+  await expect(discoverPage).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
+  const orderLink = discoverPage.locator(".order-card a[href*='/orders/']").first();
+  await expect(orderLink).toBeVisible();
+  const orderUrl = (await orderLink.getAttribute("href"))!;
+  await discover.close();
+
+  // A fresh context with no session follows the link from the notification.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(orderUrl);
+  await expect(page).toHaveURL(
+    `/en/login?next=${encodeURIComponent(new URL(orderUrl, "http://x").pathname)}`,
+  );
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/app/stores/[0-9a-f-]+/orders/[0-9a-f-]+$`));
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await context.close();
+});
+
+test("the legacy return link and a reload restore the store bot section on the Telegram page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, "Store A", "en");
+  const storeId = storeIdOf(page);
+
+  // The old root link with the section query now lands on settings/telegram.
+  await page.goto(`/en/app/stores/${storeId}?return=storefront`);
+  await expect(page).toHaveURL(`/en/app/stores/${storeId}/settings/telegram?return=storefront`);
+  await waitForHydration(page);
+  await expect.poll(() => page.evaluate(() => {
+    const element = document.getElementById("channel-title");
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.top >= 0 && rect.top < window.innerHeight;
+  })).toBe(true);
+
+  // A reload keeps the same section in view.
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page).toHaveURL(`/en/app/stores/${storeId}/settings/telegram?return=storefront`);
+  await expect.poll(() => page.evaluate(() => {
+    const element = document.getElementById("channel-title");
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.top >= 0 && rect.top < window.innerHeight;
+  })).toBe(true);
+});
+
+test("captures home, products and settings at RTL/LTR viewports", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const widths = [360, 1280];
+  for (const locale of ["ar", "en"] as const) {
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const page = await context.newPage();
+    await login(page, "merchant-a@example.test", locale);
+    await openStore(page, "Store A", locale);
+    const nav = page.getByRole("navigation", { name: locale === "ar" ? "التنقل في المتجر" : "Store navigation" });
+    const names = navNames[locale];
+    const headings = locale === "ar"
+      ? { products: "المنتجات", settings: "الإعدادات" }
+      : { products: "Products", settings: "Settings" };
+    const targets = [
+      { name: names.home, slug: "home" },
+      { name: names.products, slug: "products" },
+      { name: names.settings, slug: "settings" },
+    ];
+    for (const target of targets) {
+      if (target.slug !== "home") {
+        await nav.getByRole("link", { name: target.name, exact: true }).click();
+        // Wait for the destination itself (URL + heading), not just network
+        // idle: in dev the client transition can still be in flight when the
+        // first screenshot fires and would capture the previous page.
+        await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+/${target.slug}$`));
+        await expect(
+          page.getByRole("heading", { level: 1, name: headings[target.slug as "products" | "settings"] }),
+        ).toBeVisible();
+      }
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 800 });
+        await expectNoHorizontalScroll(page, width);
+        mkdirSync("docs/evidence/ux02", { recursive: true });
+        await page.screenshot({
+          path: `docs/evidence/ux02/${target.slug}-${locale}-${width}.png`,
+          fullPage: true,
+        });
+      }
+    }
+    await context.close();
+  }
+});

@@ -135,7 +135,7 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
     chatId: "42",
     keyboard: [[{
       text: "العودة إلى نكمل",
-      url: `${dashboard}/ar/app/stores/${f.store.id}?return=storefront#channel-title`,
+      url: `${dashboard}/ar/app/stores/${f.store.id}/settings/telegram?return=storefront#channel-title`,
     }]],
   }));
 
