@@ -10,10 +10,12 @@ export function LoginForm({
   locale,
   copy,
   errors,
+  returnTo,
 }: {
   locale: "ar" | "en";
   copy: IdentityCopy["login"];
   errors: IdentityCopy["errors"];
+  returnTo: string | null;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,7 +30,7 @@ export function LoginForm({
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<{ redirectTo: string }>(
         "/api/auth/login",
-        { email, password, locale },
+        { email, password, locale, next: returnTo },
         { csrf },
       );
       window.location.assign(result.redirectTo);

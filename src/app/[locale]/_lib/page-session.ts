@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { authenticateSession, type Principal } from "@/modules/identity";
 import { CSRF_COOKIE, SESSION_COOKIE } from "@/shared/cookies";
+import { assertReturnPath } from "@/http/return-path";
 
 export async function optionalPageSession(): Promise<Principal | null> {
   const jar = await cookies();
@@ -12,9 +13,12 @@ export async function optionalPageSession(): Promise<Principal | null> {
   return authenticateSession(database(), token);
 }
 
-export async function requireUserPage(locale: string): Promise<Principal> {
+export async function requireUserPage(locale: string, destination?: string): Promise<Principal> {
   const principal = await optionalPageSession();
-  if (!principal) redirect(`/${locale}/login`);
+  if (!principal) {
+    const next = destination ? assertReturnPath(destination, locale) : null;
+    redirect(next ? `/${locale}/login?next=${encodeURIComponent(next)}` : `/${locale}/login`);
+  }
   return principal;
 }
 

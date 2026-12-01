@@ -1,0 +1,36 @@
+import { expect, test } from "vitest";
+import { assertReturnPath } from "../../src/http/return-path";
+
+test("accepts the store workspace path with the known section parameter", () => {
+  expect(assertReturnPath("/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111", "ar"))
+    .toBe("/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111");
+  expect(assertReturnPath(
+    "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=storefront", "ar",
+  )).toBe("/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=storefront");
+  expect(assertReturnPath(
+    "/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=merchant", "en",
+  )).toBe("/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=merchant");
+});
+
+test("rejects external, absolute, admin and cross-locale destinations", () => {
+  expect(assertReturnPath("https://evil.example/x", "ar")).toBeNull();
+  expect(assertReturnPath("//evil.example/x", "ar")).toBeNull();
+  expect(assertReturnPath("http://nokmel.invalid/ar/app", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app/stores/abc", "en")).toBeNull();
+  expect(assertReturnPath("/ar/admin/stores/abc", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app", "ar")).toBeNull();
+  expect(assertReturnPath("app/stores/abc", "ar")).toBeNull();
+  expect(assertReturnPath("", "ar")).toBeNull();
+  expect(assertReturnPath(null, "ar")).toBeNull();
+  expect(assertReturnPath(42, "ar")).toBeNull();
+});
+
+test("rejects fragments, unknown queries, slashes and control characters", () => {
+  expect(assertReturnPath("/ar/app/stores/abc#channel-title", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app/stores/abc?return=other", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app/stores/abc?return=storefront&x=1", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app//stores/abc", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app/stores/abc\\..\\evil", "ar")).toBeNull();
+  expect(assertReturnPath("/ar/app/stores/abc\u0000", "ar")).toBeNull();
+  expect(assertReturnPath(`/ar/app/${"a".repeat(600)}`, "ar")).toBeNull();
+});

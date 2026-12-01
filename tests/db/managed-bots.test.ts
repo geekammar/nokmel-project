@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { channelConnections, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
+import { channelConnections, managedBotAttempts, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
@@ -133,7 +133,10 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
   expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
   expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
     chatId: "42",
-    keyboard: [[{ text: "العودة إلى نكمل", url: `${dashboard}/ar/app/stores/${f.store.id}#channel-title` }]],
+    keyboard: [[{
+      text: "العودة إلى نكمل",
+      url: `${dashboard}/ar/app/stores/${f.store.id}?return=storefront#channel-title`,
+    }]],
   }));
 
   const other = await fixture();
@@ -213,4 +216,42 @@ test("provisions two encrypted child bots, resumes failed installation and handl
   expect(target.active).toBe(false);
   expect((await getNotificationBotStatus(db, f.owner, f.store.id)).bot?.status).toBe("revoked");
   expect((await getTelegramChannelStatus(db, f.owner, f.store.id)).connection?.status).toBe("active");
+});
+
+test("a failed return message does not roll back the committed creation and late duplicates stay silent", async () => {
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+  const bot = { id: 43001, is_bot: true, username };
+
+  // The return button cannot be delivered: creation must stay committed and resumable.
+  f.provider.sendMessage.mockRejectedValueOnce(new TelegramProviderError("provider_unavailable"));
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+
+  // A duplicate or late created event neither re-sends the message nor re-links.
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
+  await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) }, {
+    now: attempt.expiresAt,
+  });
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+});
+
+test("status read explains an expired attempt instead of hiding it", async () => {
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await db.update(managedBotAttempts).set({ expiresAt: new Date(Date.now() - 1_000) })
+    .where(eq(managedBotAttempts.id, attempt.id));
+  const status = await managedBotAttempt(db, { ...req, start: false });
+  expect(status).toMatchObject({ id: attempt.id, expired: true, managerLink: null, botUsername: null });
+  // A member never sees the owner's expired attempt.
+  await expect(managedBotAttempt(db, { ...req, owner: f.member, start: false }))
+    .rejects.toMatchObject({ status: 403 });
 });
