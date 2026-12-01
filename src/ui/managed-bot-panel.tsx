@@ -62,10 +62,11 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
 
   // Latest state for the poll loop and resume events without re-running effects.
   const stateRef = useRef({ attempt, expired });
+  const runPollRef = useRef<() => void>(() => {});
   useEffect(() => {
     stateRef.current = { attempt, expired };
+    runPollRef.current();
   }, [attempt, expired]);
-  const runPollRef = useRef<() => void>(() => {});
 
   // One server status read on load, on window focus and on visibilitychange to
   // visible. Polls while an attempt is awaiting Telegram creation, never
@@ -177,7 +178,6 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       const result = await postJson<{ attempt: Attempt }>(endpoint, { action: "start" }, { csrf });
       setExpired(false);
       setAttempt(result.attempt);
-      runPollRef.current();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
