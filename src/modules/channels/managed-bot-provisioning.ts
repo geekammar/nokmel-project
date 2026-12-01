@@ -49,6 +49,19 @@ function ownerView(attempt: ManagedBotAttempt, username: string) {
   };
 }
 
+function expiredView(attempt: ManagedBotAttempt) {
+  // A reload after the deadline must explain the state instead of looking fresh.
+  return {
+    id: attempt.id,
+    expiresAt: attempt.expiresAt,
+    telegramUserId: null,
+    telegramUsername: null,
+    botUsername: null,
+    managerLink: null,
+    expired: true,
+  };
+}
+
 function assertOwner(attempt: ManagedBotAttempt, ownerId: string) {
   if (attempt.ownerId !== ownerId) throw new AppError("forbidden", 403);
 }
@@ -56,7 +69,7 @@ function assertOwner(attempt: ManagedBotAttempt, ownerId: string) {
 export async function managedBotAttempt(db: Database, input: ManagedRequest & { start: boolean }) {
   const manager = managedBotConfig(input.purpose);
   const now = input.now ?? new Date();
-  const attempt = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     // Serialize creation for both purposes and check membership after locking the store.
     const [store] = await tx.select({ status: stores.status }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
@@ -70,15 +83,28 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       .where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).limit(1);
     if (bot?.status === "active") {
       if (input.start) throw new AppError("conflict", 409);
-      return null;
+      return { kind: "none", attempt: null } as const;
     }
 
     const [current] = await findAttempt(tx, input, manager.botId, now);
     if (current) {
       assertOwner(current, input.owner.userId);
-      return current;
+      return { kind: "live", attempt: current } as const;
     }
-    if (!input.start) return null;
+    if (!input.start) {
+      const [latest] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.storeId, input.storeId),
+        eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.managerBotId, manager.botId),
+        isNull(managedBotAttempts.revokedAt),
+        isNull(managedBotAttempts.provisionedAt),
+      )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+      if (latest && latest.expiresAt <= now) {
+        assertOwner(latest, input.owner.userId);
+        return { kind: "expired", attempt: latest } as const;
+      }
+      return { kind: "none", attempt: null } as const;
+    }
     if (bot?.status === "linking" && bot.verified) {
       const links = input.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
       const [pending] = await tx.select({ id: links.id }).from(links).where(and(
@@ -103,9 +129,12 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       createdAt: now,
       expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
     }).returning();
-    return next;
+    return { kind: "live", attempt: next } as const;
   });
-  return attempt ? ownerView(attempt, manager.username) : null;
+  if (result.kind === "none") return null;
+  return result.kind === "expired"
+    ? expiredView(result.attempt)
+    : ownerView(result.attempt, manager.username);
 }
 
 export async function provisionManagedBot(db: Database, input: ManagedRequest & {

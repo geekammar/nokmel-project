@@ -87,3 +87,45 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser:catalog
+
+  managed-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nokmel_ci
+          POSTGRES_PASSWORD: nokmel_ci
+          POSTGRES_DB: nokmel_ux01
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nokmel_ci -d nokmel_ux01"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      UX01_E2E_DATABASE_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ux01
+      DATABASE_MIGRATION_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ux01
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - run: pnpm e2e:seed:managed-bots
+        env:
+          # Synthetic fixtures only; no real Telegram credentials.
+          TELEGRAM_MANAGED_BOTS_ENABLED: "true"
+          TELEGRAM_STOREFRONT_MANAGER_TOKEN: 10001:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          TELEGRAM_MERCHANT_MANAGER_TOKEN: 10002:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+          TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET: SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS
+          TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET: MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+          TELEGRAM_WEBHOOK_ORIGIN: https://telegram.example.test
+          CHANNEL_SECRET_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          APP_ORIGIN: http://127.0.0.1:3102
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser:managed-bot

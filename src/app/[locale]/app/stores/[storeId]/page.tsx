@@ -24,6 +24,7 @@ import { formatMoneyMinor } from "@/ui/money";
 import { PageHeader } from "@/ui/page-header";
 import { ProductCreateForm } from "@/ui/product-create-form";
 import { ProductList } from "@/ui/product-list";
+import { ReturnSection } from "@/ui/return-section";
 import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
@@ -39,9 +40,17 @@ export default async function StoreWorkspacePage({
 }: PageProps<"/[locale]/app/stores/[storeId]">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const { productCursor, return: returnSection } = await searchParams;
+  const sectionAnchor = returnSection === "storefront"
+    ? "channel-title"
+    : returnSection === "merchant"
+      ? "notifications-title"
+      : null;
+  const destination = sectionAnchor
+    ? `/${locale}/app/stores/${storeId}?return=${returnSection}`
+    : `/${locale}/app/stores/${storeId}`;
+  const principal = await requireUserPage(locale, destination);
   const csrf = await pageCsrfToken(locale);
-  const { productCursor } = await searchParams;
   const db = database();
 
   let settings: StoreSettings;
@@ -93,6 +102,7 @@ export default async function StoreWorkspacePage({
         isAdmin={principal.isPlatformAdmin}
       />
       <main className="workspace-main">
+        {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
         <div className="section-heading workspace-heading">
           <div>
             <p className="muted">{copy.preview.buyerView}</p>

@@ -1,0 +1,110 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { createDatabase } from "../src/db/create-database";
+import { managedBotAttempts } from "../src/db/schema";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  type Principal,
+} from "../src/modules/identity";
+import {
+  createDraftStore,
+  issueInvitation,
+  acceptInvitation,
+} from "../src/modules/stores";
+import { managedBotAttempt } from "../src/modules/channels";
+
+// Synthetic fixtures only. Tokens match the managed-bot configuration format
+// and are never real Telegram credentials.
+const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+
+const url = process.env.UX01_E2E_DATABASE_URL;
+if (!url) throw new Error("UX01_E2E_DATABASE_URL is required.");
+
+const connection = createDatabase(url);
+const db = connection.db;
+
+async function main() {
+  const existing = await db.execute<{ count: number }>(sql`select count(*)::int as count from users`);
+  if (Number(existing[0]?.count ?? 0) !== 0) {
+    throw new Error("The UX01 E2E database must be empty before seeding.");
+  }
+
+  const adminUser = await bootstrapFirstAdmin(db, { email: "admin@example.test", password });
+  const admin: Principal = {
+    userId: adminUser.id,
+    email: adminUser.email,
+    isPlatformAdmin: true,
+    sessionId: randomUUID(),
+    csrfTokenHash: "0".repeat(64),
+    sessionExpiresAt: new Date(Date.now() + 60_000),
+  };
+
+  const storeA = await createDraftStore(db, admin, { name: "Store A", operationKey: randomUUID() });
+  const storeB = await createDraftStore(db, admin, { name: "Store B", operationKey: randomUUID() });
+  const ownerA = await acceptMerchant(admin, storeA.store.id, "owner-a@example.test");
+  const ownerB = await acceptMerchant(admin, storeB.store.id, "owner-b@example.test");
+
+  // Store A, storefront: attempt awaiting Telegram creation (resume across reload/tabs).
+  const awaiting = await managedBotAttempt(db, {
+    storeId: storeA.store.id, owner: ownerA, purpose: "storefront", start: true,
+  });
+  if (!awaiting) throw new Error("Expected a fresh storefront attempt for Store A.");
+  // Keep the fixture live for repeated runs instead of the ten-minute production TTL.
+  await db.update(managedBotAttempts).set({
+    expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000),
+  }).where(eq(managedBotAttempts.id, awaiting.id));
+
+  // Store A, merchant: bot created, next step is linking (creation ≠ connection).
+  const created = await managedBotAttempt(db, {
+    storeId: storeA.store.id, owner: ownerA, purpose: "merchant", start: true,
+  });
+  if (!created) throw new Error("Expected a fresh merchant attempt for Store A.");
+  await db.update(managedBotAttempts).set({
+    childBotId: "43002",
+    challengeCiphertext: null,
+    telegramUserId: "42000042",
+    telegramUsername: "owner_tg",
+    expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000),
+  }).where(eq(managedBotAttempts.id, created.id));
+
+  // Store B, storefront: expired attempt → explicit "start a new attempt" state.
+  const expired = await managedBotAttempt(db, {
+    storeId: storeB.store.id, owner: ownerB, purpose: "storefront", start: true,
+  });
+  if (!expired) throw new Error("Expected a fresh storefront attempt for Store B.");
+  await db.update(managedBotAttempts).set({
+    expiresAt: new Date(Date.now() - 60_000),
+  }).where(eq(managedBotAttempts.id, expired.id));
+
+  process.stdout.write(
+    JSON.stringify({
+      stores: { a: storeA.store.id, b: storeB.store.id },
+      seeded: true,
+    }) + "\n",
+  );
+}
+
+async function acceptMerchant(admin: Principal, storeId: string, email: string): Promise<Principal> {
+  const invitation = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role: "owner",
+    ttlHours: 72,
+    operationKey: randomUUID(),
+  });
+  if (!invitation.token) throw new Error("Expected a fresh invitation token.");
+  const accepted = await acceptInvitation(db, { token: invitation.token, password });
+  const principal = await authenticateSession(db, accepted.session.sessionToken);
+  if (!principal) throw new Error("Expected an authenticated merchant.");
+  return principal;
+}
+
+main()
+  .catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : "seed failed"}\n`);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await connection.close();
+  });

@@ -97,7 +97,7 @@ a.entity-title:hover { text-decoration: underline; }
 .store-card-heading h2 { margin: 0; font-size: 1.15rem; }
 .store-card .muted { margin: 0; }
 .empty-panel { justify-items: start; }
-.detail-list { display: grid; gap: .75rem; margin: 0; padding: 0; }
+.detail-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin: 0; padding: 0; }
 .detail-list div { display: grid; gap: .15rem; }
 .detail-list dt { color: var(--muted); font-size: .875rem; }
 .detail-list dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -132,7 +132,7 @@ a.entity-title:hover { text-decoration: underline; }
 .zone-row { display: grid; gap: .75rem; inline-size: 100%; }
 .section-heading-inline { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .section-heading-inline h2 { margin: 0; font-size: 1.2rem; }
-.workspace-main { display: grid; gap: 1.25rem; padding-block: 2rem 4rem; }
+.workspace-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2rem 4rem; }
 .workspace-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .workspace-grid { display: grid; gap: 1.25rem; align-items: start; }
 .workspace-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
@@ -244,9 +244,9 @@ a.entity-title:hover { text-decoration: underline; }
 .notification-delivery h3 { margin: 0; }
 .notification-actions { flex-wrap: wrap; }
 .notification-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
-.notification-counts div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; border: 1px solid var(--border); border-radius: .75rem; padding: .55rem .7rem; }
+.notification-counts div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; border: 1px solid var(--border); border-radius: .75rem; padding: .55rem .7rem; min-inline-size: 0; }
 .notification-counts dt { color: var(--muted); font-size: .875rem; }
-.notification-counts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.notification-counts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .notification-events li { align-items: flex-start; }
 .notification-events .button { inline-size: auto; }
 @media (max-width: 35.99rem) {

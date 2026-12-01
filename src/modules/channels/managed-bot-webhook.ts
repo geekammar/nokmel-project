@@ -150,7 +150,10 @@ export async function handleManagedBotWebhook(db: Database, input: {
           text: ar ? "تم إنشاء البوت. ارجع إلى نكمل لإكمال الربط." : "Bot created. Return to Nokmel to finish linking.",
           keyboard: [[{
             text: ar ? "العودة إلى نكمل" : "Back to Nokmel",
-            url: `${origin}/${destination.locale}/app/stores/${destination.storeId}#${anchor}`,
+            // The query carries the section through the login redirect when the
+            // owner has no session; the hash keeps native in-page scrolling for
+            // authenticated returns. Both derive from store, locale and purpose.
+            url: `${origin}/${destination.locale}/app/stores/${destination.storeId}?return=${input.purpose}#${anchor}`,
           }]],
         });
       } catch (error) {

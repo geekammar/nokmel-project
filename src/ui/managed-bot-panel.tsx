@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { postJson } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 
 type Attempt = {
@@ -11,7 +11,10 @@ type Attempt = {
   telegramUserId: string | null;
   telegramUsername: string | null;
   botUsername: string | null;
+  expired?: boolean;
 };
+
+const POLL_MS = 4_000;
 
 const labels = {
   ar: {
@@ -21,7 +24,11 @@ const labels = {
     waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.",
     link: "متابعة ربط البوت",
     confirm: "تأكد أن حساب Telegram الظاهر يخصك. بعد المتابعة افتح البوت الجديد بنفس الحساب.",
-    expired: "انتهت صلاحية المحاولة. ابدأ محاولة جديدة.",
+    created: "تم إنشاء البوت. الخطوة التالية: متابعة الربط من نكمل.",
+    expired: "انتهت صلاحية المحاولة ولم يُربط البوت.",
+    steps:
+      "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
+    newAttempt: "ابدأ محاولة جديدة",
   },
   en: {
     storefront: "Create storefront bot",
@@ -30,7 +37,11 @@ const labels = {
     waiting: "Tap Start in Telegram, then create the bot using the suggested username.",
     link: "Continue linking bot",
     confirm: "Check that this is your Telegram account. Then open the new bot using the same account.",
-    expired: "This attempt expired. Start a new attempt.",
+    created: "Bot created. Next step: finish linking from Nokmel.",
+    expired: "This attempt expired and the bot was not linked.",
+    steps:
+      "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username, and come back here to finish linking.",
+    newAttempt: "Start a new attempt",
   },
 };
 
@@ -48,37 +59,109 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
-  const awaitingCreation = Boolean(attempt?.managerLink);
 
+  // Latest state for the poll loop and resume events without re-running effects.
+  const stateRef = useRef({ attempt, expired });
   useEffect(() => {
-    let cancelled = false;
-    async function refresh() {
+    stateRef.current = { attempt, expired };
+  }, [attempt, expired]);
+  const runPollRef = useRef<() => void>(() => {});
+
+  // One server status read on load, on window focus and on visibilitychange to
+  // visible. Polls while an attempt is awaiting Telegram creation, never
+  // overlapping, never after unmount, and stops once the attempt expires.
+  useEffect(() => {
+    let disposed = false;
+    let inflight = false;
+    let timer: number | undefined;
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    async function read() {
+      if (disposed || inflight) return;
+      inflight = true;
       try {
         const result = await postJson<{ attempt: Attempt | null }>(endpoint, { action: "status" }, { csrf });
-        if (!cancelled) {
-          setAttempt(result.attempt);
-          setError(null);
-        }
+        if (disposed) return;
+        setAttempt(result.attempt);
+        setExpired(false);
+        setError(null);
       } catch (caught) {
-        if (!cancelled) setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+        if (disposed) return;
+        if (caught instanceof ApiClientError && caught.code === "forbidden") {
+          // The session ended or the owner lost access: never keep stale attempt data.
+          setAttempt(null);
+          setExpired(false);
+        }
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       } finally {
-        if (!cancelled) setReady(true);
+        inflight = false;
       }
     }
-    void refresh();
-    const timer = awaitingCreation ? window.setInterval(refresh, 4_000) : undefined;
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [awaitingCreation, csrf, endpoint, errors]);
 
+    function run() {
+      if (disposed) return;
+      clearTimer();
+      const live = stateRef.current.attempt;
+      if (!live || live.expired || !live.managerLink || Date.parse(live.expiresAt) <= Date.now()) {
+        return;
+      }
+      timer = window.setTimeout(async () => {
+        if (disposed) return;
+        const latest = stateRef.current.attempt;
+        if (!latest || latest.expired || !latest.managerLink ||
+            Date.parse(latest.expiresAt) <= Date.now()) return;
+        if (document.visibilityState === "visible") await read();
+        run();
+      }, POLL_MS);
+    }
+
+    runPollRef.current = run;
+
+    const resume = () => {
+      if (disposed || document.visibilityState !== "visible") return;
+      // Only live attempts are worth restoring; with no attempt there is no
+      // state to refresh and reads would be noise.
+      const live = stateRef.current.attempt;
+      if (!live || live.expired) return;
+      void read();
+      run();
+    };
+
+    // Load / reload / new tab: read status from the server. Never starts an attempt.
+    void (async () => {
+      await read();
+      if (disposed) return;
+      setReady(true);
+      run();
+    })();
+
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      disposed = true;
+      runPollRef.current = () => {};
+      clearTimer();
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [csrf, endpoint, errors]);
+
+  // Local expiry: clear the attempt and surface the explicit new-attempt action.
   useEffect(() => {
-    if (!attempt) return;
+    if (!attempt || attempt.expired) return;
+    const remaining = Date.parse(attempt.expiresAt) - Date.now();
     const timer = window.setTimeout(() => {
-      setAttempt((current) => current?.id === attempt.id ? null : current);
-      setExpired(true);
-    }, Math.max(0, Date.parse(attempt.expiresAt) - Date.now()));
+      if (stateRef.current.attempt?.id === attempt.id) {
+        setAttempt(null);
+        setExpired(true);
+      }
+    }, Math.max(0, remaining));
     return () => window.clearTimeout(timer);
   }, [attempt]);
 
@@ -94,12 +177,16 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       const result = await postJson<{ attempt: Attempt }>(endpoint, { action: "start" }, { csrf });
       setExpired(false);
       setAttempt(result.attempt);
+      runPollRef.current();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
       setPending(false);
     }
   }
+
+  const serverExpired = attempt?.expired === true;
+  const showExpired = serverExpired || (expired && !attempt);
 
   return (
     <div className="channel-state" aria-live="polite">
@@ -114,16 +201,24 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
         <>
           {attempt?.botUsername ? (
             <>
+              <p className="form-success">
+                {copy.created} <span dir="ltr">@{attempt.botUsername}</span>
+              </p>
               <p className="form-note">{copy.confirm}</p>
-              <p dir="ltr">
-                @{attempt.botUsername} · {attempt.telegramUsername && `@${attempt.telegramUsername} · `}
+              <p className="form-note" dir="ltr">
+                {attempt.telegramUsername ? `@${attempt.telegramUsername} · ` : ""}
                 {attempt.telegramUserId}
               </p>
             </>
           ) : null}
-          {expired && !attempt ? <p className="form-note">{copy.expired}</p> : null}
+          {showExpired ? (
+            <>
+              <p className="form-error">{copy.expired}</p>
+              <p className="form-note">{copy.steps}</p>
+            </>
+          ) : null}
           <button type="button" className="button" disabled={!ready || pending} onClick={submit}>
-            {attempt?.botUsername ? copy.link : copy[purpose]}
+            {attempt?.botUsername ? copy.link : showExpired ? copy.newAttempt : copy[purpose]}
           </button>
         </>
       )}
