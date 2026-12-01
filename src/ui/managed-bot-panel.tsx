@@ -12,6 +12,7 @@ type Attempt = {
   telegramUsername: string | null;
   botUsername: string | null;
   expired?: boolean;
+  recover?: boolean;
 };
 
 const POLL_MS = 4_000;
@@ -22,9 +23,10 @@ const labels = {
     merchant: "إنشاء بوت التاجر والإشعارات",
     open: "افتح البوت المدير في Telegram",
     waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.",
-    link: "متابعة ربط البوت",
-    confirm: "تأكد أن حساب Telegram الظاهر يخصك. بعد المتابعة افتح البوت الجديد بنفس الحساب.",
-    created: "تم إنشاء البوت. الخطوة التالية: متابعة الربط من نكمل.",
+    link: "فتح البوت وتأكيد الربط",
+    recover: "استكمال ربط البوت الموجود",
+    confirm: "اضغط «بدء» في Telegram بنفس حسابك، ثم ارجع لتأكيد الربط.",
+    created: "البوت جاهز للتأكيد",
     expired: "انتهت صلاحية المحاولة ولم يُربط البوت.",
     steps:
       "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
@@ -35,9 +37,10 @@ const labels = {
     merchant: "Create merchant notification bot",
     open: "Open the manager bot in Telegram",
     waiting: "Tap Start in Telegram, then create the bot using the suggested username.",
-    link: "Continue linking bot",
-    confirm: "Check that this is your Telegram account. Then open the new bot using the same account.",
-    created: "Bot created. Next step: finish linking from Nokmel.",
+    link: "Open bot and verify",
+    recover: "Resume linking existing bot",
+    confirm: "Tap Start in Telegram using the same account, then return to confirm.",
+    created: "Bot ready to verify",
     expired: "This attempt expired and the bot was not linked.",
     steps:
       "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username, and come back here to finish linking.",
@@ -155,7 +158,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
 
   // Local expiry: clear the attempt and surface the explicit new-attempt action.
   useEffect(() => {
-    if (!attempt || attempt.expired) return;
+    if (!attempt || attempt.expired || attempt.recover || attempt.botUsername) return;
     const remaining = Date.parse(attempt.expiresAt) - Date.now();
     const timer = window.setTimeout(() => {
       if (stateRef.current.attempt?.id === attempt.id) {
@@ -171,8 +174,12 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     setError(null);
     try {
       if (attempt?.botUsername) {
-        await postJson(endpoint, { action: "provision", attemptId: attempt.id }, { csrf });
-        window.location.reload();
+        const { deepLink } = await postJson<{ deepLink: string | null }>(
+          endpoint, { action: "provision", attemptId: attempt.id }, { csrf },
+        );
+        const link = deepLink ? URL.parse(deepLink) : null;
+        if (link?.origin === "https://t.me") window.location.assign(link.href);
+        else window.location.reload();
         return;
       }
       const result = await postJson<{ attempt: Attempt }>(endpoint, { action: "start" }, { csrf });
@@ -218,7 +225,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
             </>
           ) : null}
           <button type="button" className="button" disabled={!ready || pending} onClick={submit}>
-            {attempt?.botUsername ? copy.link : showExpired ? copy.newAttempt : copy[purpose]}
+            {attempt?.botUsername ? (attempt.recover ? copy.recover : copy.link) : showExpired ? copy.newAttempt : copy[purpose]}
           </button>
         </>
       )}

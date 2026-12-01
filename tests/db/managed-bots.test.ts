@@ -255,3 +255,26 @@ test("status read explains an expired attempt instead of hiding it", async () =>
   await expect(managedBotAttempt(db, { ...req, owner: f.member, start: false }))
     .rejects.toMatchObject({ status: 403 });
 });
+
+test("an expired storefront proof resumes the same managed bot", async () => {
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+  const botId = 42003;
+  f.botNames.set(String(botId), username);
+  await f.event("storefront", { message: message(42, {
+    managed_bot_created: { bot: { id: botId, is_bot: true, username } },
+  }) });
+  const input = { ...req, attemptId: attempt.id, provider: f.provider, managerProvider: f.managerProvider };
+  const first = await provisionManagedBot(db, input);
+  const now = new Date(Date.now() + 20 * 60_000);
+  await expect(managedBotAttempt(db, { ...req, now, start: true })).resolves.toMatchObject({
+    id: attempt.id, botUsername: username, managerLink: null, recover: true,
+  });
+  const resumed = await provisionManagedBot(db, { ...input, now });
+  expect(resumed?.deepLink).toContain(`https://t.me/${username}?`);
+  expect(resumed?.deepLink).not.toBe(first?.deepLink);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
+});
