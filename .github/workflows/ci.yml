@@ -128,4 +128,5 @@ jobs:
           CHANNEL_SECRET_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
           APP_ORIGIN: http://127.0.0.1:3102
       - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm build
       - run: pnpm test:browser:managed-bot
