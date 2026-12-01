@@ -193,7 +193,7 @@ export function TelegramChannelPanel({
           {managed && approved && owner && !polling ? (
             <ManagedBotPanel storeId={storeId} purpose="storefront" csrf={csrf} locale={locale} errors={errors} />
           ) : null}
-          {attempt ? (
+          {attempt && (!managed || polling) ? (
             <div className="channel-state">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
                 <>
@@ -278,7 +278,7 @@ export function TelegramChannelPanel({
       )}
 
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {!active && approved ? <p className="form-note">{copy.approvalNote}</p> : null}
+      {!active && approved && !managed ? <p className="form-note">{copy.approvalNote}</p> : null}
     </section>
   );
 }

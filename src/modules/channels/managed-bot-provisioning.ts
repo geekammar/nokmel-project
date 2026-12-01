@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
+import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, stores,
   type ManagedBotAttempt,
@@ -91,6 +91,18 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       assertOwner(current, input.owner.userId);
       return { kind: "live", attempt: current } as const;
     }
+    if (input.purpose === "storefront") {
+      const [created] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.storeId, input.storeId),
+        eq(managedBotAttempts.ownerId, input.owner.userId),
+        eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.managerBotId, manager.botId),
+        isNotNull(managedBotAttempts.childBotId),
+        isNotNull(managedBotAttempts.telegramUserId),
+        isNull(managedBotAttempts.revokedAt),
+      )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+      if (created) return { kind: "recover", attempt: created } as const;
+    }
     if (!input.start) {
       const [latest] = await tx.select().from(managedBotAttempts).where(and(
         eq(managedBotAttempts.storeId, input.storeId),
@@ -132,6 +144,9 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     return { kind: "live", attempt: next } as const;
   });
   if (result.kind === "none") return null;
+  if (result.kind === "recover") {
+    return { ...ownerView(result.attempt, manager.username), managerLink: null, recover: true };
+  }
   return result.kind === "expired"
     ? expiredView(result.attempt)
     : ownerView(result.attempt, manager.username);
@@ -145,7 +160,40 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   const manager = managedBotConfig(input.purpose);
   const now = input.now ?? new Date();
   const attemptId = assertUuid(input.attemptId, "attemptId");
-  const [attempt] = await findAttempt(db, input, manager.botId, now, attemptId);
+  const attempt = await db.transaction(async (tx) => {
+    const [live] = await findAttempt(tx, input, manager.botId, now, attemptId);
+    if (live && !live.provisionedAt) return live;
+    if (input.purpose !== "storefront") return live;
+    const [existing] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.id, attemptId),
+      eq(managedBotAttempts.storeId, input.storeId),
+      eq(managedBotAttempts.ownerId, input.owner.userId),
+      eq(managedBotAttempts.purpose, "storefront"),
+      eq(managedBotAttempts.managerBotId, manager.botId),
+      isNull(managedBotAttempts.revokedAt),
+    )).for("update").limit(1);
+    if (!existing?.childBotId || !existing.telegramUserId) return undefined;
+    if (!(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    const [connection] = await tx.select({ status: channelConnections.status })
+      .from(channelConnections).where(eq(channelConnections.storeId, input.storeId)).limit(1);
+    if (connection?.status === "active") throw new AppError("conflict", 409);
+    const [pending] = await tx.select({ id: channelLinkAttempts.id }).from(channelLinkAttempts).where(and(
+      eq(channelLinkAttempts.storeId, input.storeId),
+      gt(channelLinkAttempts.expiresAt, now),
+      inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+    )).limit(1);
+    if (pending && live?.provisionedAt) return live;
+    if (pending) throw new AppError("conflict", 409);
+    if (!existing.provisionedAt && existing.expiresAt > now) return existing;
+    const [renewed] = await tx.update(managedBotAttempts).set({
+      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+      provisionedAt: null,
+      challengeCiphertext: null,
+    }).where(eq(managedBotAttempts.id, existing.id)).returning();
+    return renewed;
+  });
   if (!attempt) throw new AppError("not_found", 404);
   assertOwner(attempt, input.owner.userId);
   if (!attempt.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
@@ -166,10 +214,16 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     throw error;
   }
   const start = input.purpose === "storefront" ? startTelegramBotLink : startNotificationBotLink;
-  await start(db, input.owner, {
+  const originalExpiry = attempt.createdAt.getTime() + LINK_ATTEMPT_TTL_MS;
+  // A renewed proof must not replay the completed or expired operation.
+  const hash = createHash("sha256").update(`${attempt.id}:${attempt.expiresAt.getTime()}`).digest("hex");
+  const operationKey = attempt.expiresAt.getTime() === originalExpiry
+    ? attemptId
+    : `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  return start(db, input.owner, {
     storeId: input.storeId,
     botToken: token,
-    operationKey: attemptId,
+    operationKey,
     managedProvisioningId: attemptId,
     appOrigin: manager.origin,
     provider: input.provider,
