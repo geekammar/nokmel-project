@@ -42,8 +42,10 @@ async function main() {
 
   const storeA = await createDraftStore(db, admin, { name: "Store A", operationKey: randomUUID() });
   const storeB = await createDraftStore(db, admin, { name: "Store B", operationKey: randomUUID() });
-  const ownerA = await acceptMerchant(admin, storeA.store.id, "owner-a@example.test");
-  const ownerB = await acceptMerchant(admin, storeB.store.id, "owner-b@example.test");
+  const ownerA = await acceptMerchant(admin, storeA.store.id, "owner-a@example.test", "owner");
+  const ownerB = await acceptMerchant(admin, storeB.store.id, "owner-b@example.test", "owner");
+  // Member fixture for the TG-01 owner-only read check.
+  await acceptMerchant(admin, storeA.store.id, "member-a@example.test", "member");
 
   // Store A, storefront: attempt awaiting Telegram creation (resume across reload/tabs).
   const awaiting = await managedBotAttempt(db, {
@@ -85,11 +87,16 @@ async function main() {
   );
 }
 
-async function acceptMerchant(admin: Principal, storeId: string, email: string): Promise<Principal> {
+async function acceptMerchant(
+  admin: Principal,
+  storeId: string,
+  email: string,
+  role: "owner" | "member",
+): Promise<Principal> {
   const invitation = await issueInvitation(db, admin, {
     storeId,
     email,
-    role: "owner",
+    role,
     ttlHours: 72,
     operationKey: randomUUID(),
   });

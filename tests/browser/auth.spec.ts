@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+test("the TG-01 direct-creation spike stays closed without its flag", async ({ page }) => {
+  const response = await page.goto(
+    "/en/app/stores/00000000-0000-4000-8000-000000000001/settings/telegram/direct?purpose=storefront",
+  );
+  expect(response?.status()).toBe(404);
+});
+
 for (const width of [360, 1280]) {
   test(`login is invitation-only and phone safe at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

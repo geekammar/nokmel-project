@@ -36,6 +36,7 @@ export { LINK_ATTEMPT_TTL_MS, WEBHOOK_BODY_MAX_BYTES } from "./validation";
 export { createTelegramManagerProvider } from "./telegram-api";
 export { managedBotAttempt, provisionManagedBot } from "./managed-bot-provisioning";
 export {
-  managedBotPurpose, managedBotsEnabled, telegramWebhookOrigin,
+  managedBotPurpose, managedBotUsername, managedBotsEnabled, telegramWebhookOrigin,
+  type ManagedBotPurpose,
 } from "./managed-bot-config";
 export { handleManagedBotWebhook } from "./managed-bot-webhook";

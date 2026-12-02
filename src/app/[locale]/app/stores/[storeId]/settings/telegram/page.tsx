@@ -5,10 +5,12 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { channelCopy } from "@/i18n/channel";
 import { dashboardCopy } from "@/i18n/dashboard";
+import { directCreationCopy } from "@/i18n/direct-creation";
 import { identityCopy } from "@/i18n/identity";
 import { notificationsCopy } from "@/i18n/notifications";
 import { getTelegramChannelStatus, managedBotsEnabled } from "@/modules/channels";
 import { AppError } from "@/modules/identity";
+import { directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
 import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
@@ -61,9 +63,12 @@ export default async function MerchantTelegramSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
+  const directCopy = directCreationCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
   const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
+  const directCreationAvailable = directCreationEnabled() && managedBotsEnabled() &&
+    (telegramApproved || notificationBotApproved);
 
   return (
     <div className="workspace-stack">
@@ -77,6 +82,31 @@ export default async function MerchantTelegramSettingsPage({
         <p className="muted">{dashboard.pages.telegram.description}</p>
       </div>
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
+      {directCreationAvailable && isStoreOwner && !readOnly ? (
+        <section className="panel" aria-labelledby="direct-experiment-title">
+          <h2 id="direct-experiment-title">{directCopy.entryTitle}</h2>
+          <p className="muted">{directCopy.entryDescription}</p>
+          <p className="inline-action">
+            {telegramApproved ? (
+              <Link
+                className="button button-secondary"
+                href={`/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=storefront`}
+              >
+                {directCopy.entryStorefront}
+              </Link>
+            ) : null}
+            {notificationBotApproved ? (
+              <Link
+                className="button button-secondary"
+                href={`/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=merchant`}
+              >
+                {directCopy.entryMerchant}
+              </Link>
+            ) : null}
+          </p>
+          <p className="form-note">{directCopy.noAttempt}</p>
+        </section>
+      ) : null}
       <TelegramChannelPanel
         storeId={storeId}
         locale={locale}
