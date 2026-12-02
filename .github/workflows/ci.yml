@@ -2,7 +2,7 @@ name: Foundation CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, fix/managed-bot-return-link]
 permissions:
   contents: read
 jobs:
@@ -130,3 +130,20 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm test:browser:managed-bot
+
+  deploy-rebuild-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/managed-bot-return-link'
+    needs: [verify, postgres, catalog, managed-bot]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rebuild-staging
+    concurrency:
+      group: rebuild-staging-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy and verify the merged SHA
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          VERCEL_BYPASS: ${{ secrets.VERCEL_STAGING_BYPASS }}
+        run: python3 scripts/deploy-rebuild-staging.py
