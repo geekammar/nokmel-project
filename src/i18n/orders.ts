@@ -44,6 +44,7 @@ type NextReason =
   | "refund_due"
   | "late_transfer_exception"
   | "completed"
+  | "wallet_completed"
   | "cancelled"
   | "returned";
 type Source = "merchant_dashboard" | "merchant_tool";
@@ -282,6 +283,7 @@ const ar: OrdersCopy = {
       refund_due: "تم إرجاع البضاعة بعد تحويل مؤكد ويحتاج المبلغ إلى تسوية.",
       late_transfer_exception: "وصل إثبات تحويل متأخر ويحتاج مراجعة كاستثناء مالي.",
       completed: "اكتمل الطلب وتحصيل COD.",
+      wallet_completed: "تم تسليم الطلب والتحقق من تحويل المحفظة.",
       cancelled: "أُلغي الطلب قبل الشحن وأُفرج عن الحجز.",
       returned: "أُعيد المخزون بعد إرجاع فعلي.",
     },
@@ -447,6 +449,7 @@ const en: OrdersCopy = {
       refund_due: "Goods were returned after a verified transfer and the amount needs settlement.",
       late_transfer_exception: "Late transfer proof arrived and needs financial exception review.",
       completed: "The order is complete and COD was collected.",
+      wallet_completed: "The order was delivered and the wallet transfer was verified.",
       cancelled: "The order was cancelled before shipping and its reservation was released.",
       returned: "Stock was returned after an explicit physical return.",
     },

@@ -373,6 +373,18 @@ test("snapshots wallet instructions, blocks shipment and verifies a reference tr
     );
   expect(event.reason).toBe("Transfer received in the store wallet.");
   expect(event.actorUserId).toBe(setup.merchant.userId);
+
+  const delivered = await command(setup, orderId, 5, "deliver");
+  expect(delivered.order.nextAction.reason).toBe("wallet_completed");
+  expect(delivered.order.availableCommands).not.toContain("cod_follow_up");
+  await expect(command(setup, orderId, 6, "cod_follow_up", { note: "Follow up" }))
+    .rejects.toMatchObject({ code: "order_state_invalid" });
+  const returned = await command(setup, orderId, 6, "return_stock");
+  expect(returned.order).toMatchObject({
+    fulfillmentStatus: "returned",
+    paymentStatus: "wallet_refund_due",
+  });
+  expect(await stockOnHand(setup.product.skuId)).toBe(5);
 });
 
 test("stores screenshot evidence privately, authorizes reads and cleans up a partial upload", async () => {
