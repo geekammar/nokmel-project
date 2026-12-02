@@ -31,7 +31,9 @@
       "message": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
       "finalUrl": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
       "urlContainsEmail": false,
-      "urlContainsPassword": false
+      "urlContainsPassword": false,
+      "testedWith": "valid synthetic test account with a wrong password",
+      "screenshotEmail": "synthetic-login@example.test (generic, not the test account)"
     },
     "noJavaScript": {
       "formMethod": "post",
@@ -43,5 +45,7 @@
         "GET https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login"
       ]
     }
-  }
+  },
+  "testData": "synthetic only",
+  "testAccountRole": "merchant owner (temporary, disabled after test)"
 }

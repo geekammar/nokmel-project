@@ -2,8 +2,9 @@
 
 **التاريخ:** 2026‑12‑02 (UTC)  
 **الفرع:** `qa/stg-login-acceptance-full` من `origin/main`  
-**Base:** `22f8b6806334c3d5ee0df14687827109c09e8cf3` (دمج PR #26)  
-**Draft PR:** {{PR_URL}}  
+**Base / SHA المقبول:** `22f8b6806334c3d5ee0df14687827109c09e8cf3` (دمج PR #26)  
+**Draft PR:** https://github.com/geekammar/nokmel-project/pull/28  
+**رأس الدفعة (PR):** آخر commit على فرع PR #28 (الرابط أعلاه)  
 **الحكم العام:** **PASS على مسار Staging المعتمد (QA alias)** عند الرأس `22f8b68`، مع **FAIL منفصل** في alias الإنتاج غير المهيأ. لم يُغيَّر أي إعداد Production أو سر أو حماية Vercel.
 
 ## 1. هوية الإصدار والنشر
@@ -91,8 +92,8 @@
 | 5 | رفض بيانات خاطئة بلا 500 | **PASS** — 401 مفهوم |
 | 6 | عدم ظهور بيانات الدخول في URL | **PASS** — JS مفعّل/معطّل |
 | 7 | حماية Vercel فعّالة | **PASS** — 302 للعام، bypass للاختبار فقط |
-| 8 | CI على رأس الدفعة | **PASS بعد التشغيل** — رابط أحدث run في PR |
-| 9 | Draft PR للتغييرات الجديدة | **PASS** — {{PR_URL}} |
+| 8 | CI على رأس الدفعة | **PASS بعد التشغيل** — [Foundation CI 46990817969](https://github.com/geekammar/nokmel-project/actions/runs/46990817969) |
+| 9 | Draft PR للتغييرات الجديدة | **PASS** — https://github.com/geekammar/nokmel-project/pull/28 |
 | 10 | production alias يعمل كـStaging | **FAIL** — 500 بسبب غياب بيئة Production؛ إجراء مالك منفصل |
 | 11 | سجلات Vercel المنقحة | **NOT RUN / EMPTY** — لا runtime logs؛ لا stack trace |
 | 12 | جهاز فعلي/Telegram حي | **NOT RUN** — خارج نطاق STG‑LOGIN |
@@ -126,6 +127,14 @@
 - ترقية QA alias تمت أثناء الدفعة؛ تحققنا من الحالة بعد الترقية ولم ننفّذ نحن الترقية.
 - الحساب الاختباري بقي كصف معطّل في Staging لأن دور التشغيل لا يملك DELETE؛ لا يمكنه تسجيل الدخول.
 
-## 8. الخلاصة
+## 8. التسليم (Agent Handoff)
+
+- `agent-handoff doctor` أعاد **FAIL: drive hierarchy — drive parent/root folder IDs are not configured**، مع تحذير أن مجلد مشروع `nokmel-project` غير مربوط. لذلك استُخدم المسار البديل المعتمد: `rclone` remote `gdrive`.
+- مجلد الرفع: **Nokmel Agent Handoff** — `1r9TU89yg10qLDqRqrtmT3vTqmXlbs1z7`.
+- اسم الملف: `nokmel-stg-login-<short-head>.md`.
+- التحقق: SHA‑256 للملف المحلي مقابل الملف بعد الرفع/التنزيل، وليس مجرد ظهور الاسم في Drive.
+- لا تُغيَّر صلاحيات المجلد؛ يُستخدم وصوله الحالي.
+
+## 9. الخلاصة
 
 **PASS لـSTG‑LOGIN على مسار Staging المعتمد عند `22f8b68`.** الدخول الصحيح يعمل، والبيانات الخاطئة تُرفض بـ401، وبيانات الدخول لا تظهر في العنوان، وحماية Vercel سليمة. يبقى **production alias** غير مهيأ ويمثل FAIL منفصلًا يحتاج قرار مالك وإعداد بيئة Production منفصلًا؛ لم يُلمس في هذه الدفعة.
