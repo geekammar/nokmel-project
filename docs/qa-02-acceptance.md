@@ -14,7 +14,7 @@ physical Android/iOS acceptance were not executable in this environment.
 - Working branch: `qa/qa-02-live-acceptance`.
 - Draft PR: against `main`; the product owner performs the merge.
 - Protected QA deployment: `aac2e2a80e8e0ba7519c988a9385cf4f848a12da`.
-- Production alias: `ab27d265c3eedd336ea21aa63b73f2f34f42a898`.
+- Vercel production-target alias inside the Staging project: `ab27d265c3eedd336ea21aa63b73f2f34f42a898`.
 - `git diff aac2e2a..ab27d26` is 36 files, all under `docs/`. Application code
   is identical, so the QA alias was not redeployed merely to match the
   documentation head.
@@ -62,7 +62,7 @@ is the authoritative repeatability check for the head.
 ### 1. Deployment SHA and protection — PASS
 
 - QA alias: `aac2e2a80e8e0ba7519c988a9385cf4f848a12da` from `/api/healthz`.
-- Production alias: `ab27d265c3eedd336ea21aa63b73f2f34f42a898`.
+- Vercel production-target alias inside the Staging project: `ab27d265c3eedd336ea21aa63b73f2f34f42a898`.
 - `aac2e2a..ab27d26` changes only `docs/qa-01-*` and `docs/evidence/qa01/*`.
 - No app-code delta; no redeploy was justified by the documentation-only PR #22.
 - Public health remains protected (302). Authenticated access used the existing
@@ -236,9 +236,9 @@ Evidence: `matrix-*.png`, `viewport-matrix.json`.
 Decision notes for ChatGPT/product review:
 
 1. **BLOCKER-01:** approve an operator-only Staging grant
-   `GRANT UPDATE ON public.order_number_counters TO nokmel_runtime;` and record
+   `GRANT UPDATE (last_number) ON public.order_number_counters TO nokmel_runtime;` and record
    it in the environment runbook, or require a reviewed migration for the same
-   grant. Do not apply it in this batch. After approval, rerun the buyer checkout
+   grant. Review read-back on the Alice Staging database confirmed SELECT and INSERT are present and UPDATE on last_number is missing. The allocator only updates last_number. Do not apply it in this batch. After approval, rerun the buyer checkout
    and notification scenarios on the same SHA.
 2. **HIGH-01:** decide whether COD follow-up and return-stock are ever valid on
    wallet orders. The safe direction is to gate COD commands by
