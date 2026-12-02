@@ -379,11 +379,56 @@ test("snapshots wallet instructions, blocks shipment and verifies a reference tr
   expect(delivered.order.availableCommands).not.toContain("cod_follow_up");
   await expect(command(setup, orderId, 6, "cod_follow_up", { note: "Follow up" }))
     .rejects.toMatchObject({ code: "order_state_invalid" });
+  const paymentEventsBefore = await db
+    .select({ id: manualPaymentEvents.id })
+    .from(manualPaymentEvents)
+    .where(eq(manualPaymentEvents.orderId, orderId));
   const returned = await command(setup, orderId, 6, "return_stock");
   expect(returned.order).toMatchObject({
     fulfillmentStatus: "returned",
     paymentStatus: "wallet_refund_due",
   });
+  expect(returned.order.events.find((e) => e.command === "return_stock")).toMatchObject({
+    fromPaymentStatus: "wallet_verified",
+    toPaymentStatus: "wallet_refund_due",
+  });
+  expect(returned.order.events.some((e) => e.toPaymentStatus === "cod_cancelled")).toBe(false);
+  expect(
+    await db
+      .select({ id: manualPaymentEvents.id })
+      .from(manualPaymentEvents)
+      .where(eq(manualPaymentEvents.orderId, orderId)),
+  ).toHaveLength(paymentEventsBefore.length);
+  expect(await stockOnHand(setup.product.skuId)).toBe(5);
+});
+
+test("an unpaid wallet order in a returnable state cannot be returned into a refund due", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "a");
+  const placed = await placeWalletOrder(setup);
+  const orderId = placed.order.id;
+  await command(setup, orderId, 0, "accept");
+  await command(setup, orderId, 1, "prepare");
+  // Simulate a legacy row: shipped without a verified transfer.
+  await db
+    .update(orders)
+    .set({ fulfillmentStatus: "shipped", revision: 3 })
+    .where(eq(orders.id, orderId));
+
+  const detail = await getMerchantOrder(db, setup.merchant, setup.storeId, orderId);
+  expect(detail.paymentStatus).toBe("wallet_awaiting_proof");
+  expect(detail.availableCommands).not.toContain("return_stock");
+  await expect(command(setup, orderId, 3, "return_stock")).rejects.toMatchObject({
+    code: "order_return_not_allowed",
+  });
+  const after = await getMerchantOrder(db, setup.merchant, setup.storeId, orderId);
+  expect(after).toMatchObject({
+    fulfillmentStatus: "shipped",
+    paymentStatus: "wallet_awaiting_proof",
+    revision: 3,
+    stockReturnedAt: null,
+  });
+  expect(after.events.some((e) => e.toPaymentStatus === "wallet_refund_due")).toBe(false);
   expect(await stockOnHand(setup.product.skuId)).toBe(5);
 });
 
