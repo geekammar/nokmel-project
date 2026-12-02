@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { StateMessage } from "./state-message";
 import type { OrdersCopy } from "@/i18n/orders";
 
 type NextAction = {
@@ -410,14 +411,14 @@ export function OrderActions({
       ) : null}
 
       {error ? (
-        <p className="form-error" role="alert">
+        <StateMessage kind="error">
           {error}
-        </p>
+        </StateMessage>
       ) : null}
       {notice ? (
-        <p className="form-success" role="status">
+        <StateMessage kind="success">
           {notice}
-        </p>
+        </StateMessage>
       ) : null}
       <p className="form-note">
         {copy.notices.cancelReleasesStock} {current.status === "delivered" ? copy.notices.returnRequiresPhysicalStock : null}

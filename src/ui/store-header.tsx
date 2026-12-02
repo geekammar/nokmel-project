@@ -33,7 +33,19 @@ export function StoreHeader({
   return (
     <header className="store-header">
       <Link className="store-header-brand" href={`/${locale}/app`}>
-        {copy.brand}
+        <span className="store-header-mark" aria-hidden="true">
+          <img
+            className="store-header-mark-light"
+            src="/nokmel-mark-light-surface.svg"
+            alt=""
+          />
+          <img
+            className="store-header-mark-dark"
+            src="/nokmel-mark-dark-surface.svg"
+            alt=""
+          />
+        </span>
+        <span className="store-header-wordmark">{copy.brand}</span>
       </Link>
       <p className="store-header-context">
         <Link className="store-header-back" href={`/${locale}/app`}>

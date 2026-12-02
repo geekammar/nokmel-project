@@ -82,6 +82,7 @@ export default async function MerchantProductsPage({
       </section>
 
       <ProductCreateForm
+        key={storeId}
         storeId={storeId}
         locale={locale}
         categories={categories}

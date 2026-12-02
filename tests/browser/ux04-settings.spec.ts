@@ -1,0 +1,433 @@
+import { mkdirSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+
+test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for ux04 browser tests.");
+
+async function waitForNav(page: Page) {
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".store-nav");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function waitForHydration(page: Page) {
+  await page.waitForFunction(() => {
+    const root = document.querySelector("form, .order-actions, .channel-panel");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function login(page: Page, email: string, locale: "ar" | "en") {
+  const ar = locale === "ar";
+  await page.goto(`/${locale}/login`);
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
+  await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
+  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+}
+
+async function openStore(page: Page, name: string, locale: "ar" | "en") {
+  await page.locator(".store-card", { hasText: name })
+    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
+  await waitForNav(page);
+}
+
+function storeIdOf(page: Page): string {
+  return new URL(page.url()).pathname.split("/")[4];
+}
+
+async function expectNoHorizontalScroll(page: Page, width: number) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+test("the shell header shows the approved Completion Mark next to the wordmark", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "ar");
+  await openStore(page, "Store C", "ar");
+
+  const brand = page.locator(".store-header-brand");
+  await expect(brand).toBeVisible();
+  await expect(brand.locator(".store-header-mark-light")).toBeVisible();
+  await expect(brand.locator(".store-header-wordmark")).toHaveText("نكمل");
+
+  // The approved dark-surface asset is prepared for dark output.
+  const prefersDark = await page.evaluate(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  expect(prefersDark).toBe(false);
+
+  // The wordmark switches to Geist Semibold on the English shell.
+  await page.goto("/en/app");
+  await page.locator(".store-card", { hasText: "Store C" })
+    .getByRole("link", { name: "Open store" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
+  await expect(page.locator(".store-header-wordmark")).toHaveText("Nokmel");
+  const weight = await page.locator(".store-header-wordmark").evaluate(
+    (node) => getComputedStyle(node).fontWeight,
+  );
+  expect(Number(weight)).toBe(600);
+});
+
+test("payments shows a summary before activation and reveals fields on request", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "ar");
+  await openStore(page, "Store C", "ar");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/settings/payments`);
+  await waitForHydration(page);
+
+  // Summary first: COD always on, wallet explained, no wallet fields yet.
+  await expect(page.getByText("الدفع عند الاستلام")).toBeVisible();
+  await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
+  await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
+  await expect(page.getByLabel("رقم محفظة المستلم")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+
+  // Activation request reveals the fields in accreditation order.
+  await page.getByRole("button", { name: "تفعيل المحفظة اليدوية" }).click();
+  await expect(page.getByLabel("اسم مستلم التحويل")).toBeVisible();
+  await expect(page.getByLabel("رقم محفظة المستلم")).toBeVisible();
+  await expect(page.getByLabel("تعليمات إضافية بالعربية")).toBeVisible();
+  await expect(page.getByLabel("مهلة التحويل بالساعات")).toBeVisible();
+
+  await page.getByLabel("اسم مستلم التحويل").fill("مستلم متجر ج");
+  await page.getByLabel("رقم محفظة المستلم").fill("+201000000019");
+  await page.getByLabel("مهلة التحويل بالساعات").fill("24");
+
+  // A failed save keeps every input and shows the error.
+  await page.getByLabel("رقم محفظة المستلم").fill("12");
+  await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.getByLabel("اسم مستلم التحويل")).toHaveValue("مستلم متجر ج");
+  await expect(page.getByLabel("رقم محفظة المستلم")).toHaveValue("12");
+  await expect(page.getByLabel("مهلة التحويل بالساعات")).toHaveValue("24");
+  await page.getByLabel("رقم محفظة المستلم").fill("+201000000019");
+
+  await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
+  await expect(page.getByText("تم حفظ إعدادات فودافون كاش.")).toBeVisible();
+
+  // The enabled wallet keeps its fields after a reload.
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByLabel("اسم مستلم التحويل")).toHaveValue("مستلم متجر ج");
+  await expect(page.getByLabel("رقم محفظة المستلم")).toHaveValue("+201000000019");
+
+  // Disabling returns to the summary; semantics stay the same payload.
+  await page.getByLabel("تفعيل الدفع بفودافون كاش").uncheck();
+  await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
+  await expect(page.getByText("تم حفظ إعدادات فودافون كاش.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
+  await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("shipping lists zones and fees first and opens the add form on request", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/en/app/stores/${storeId}/settings/shipping`);
+  await waitForNav(page);
+
+  await expect(page.getByText("No shipping zones yet.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New shipping zone" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+
+  await page.getByRole("button", { name: "Add a shipping zone" }).click();
+  await expect(page.getByRole("heading", { name: "New shipping zone" })).toBeVisible();
+  await page.getByLabel("Zone name in Arabic").fill("القاهرة");
+  await page.getByLabel("Zone name in English").fill("Cairo");
+  await page.getByLabel("Shipping fee").fill("20.00");
+  await page.getByRole("button", { name: "Add zone" }).click();
+
+  // The zone appears in the list with its fee (input values, in DOM order
+  // before the still-open add form).
+  await expect(page.locator(".entity-list li")).toHaveCount(1);
+  await expect(page.getByLabel("Zone name in English").first()).toHaveValue("Cairo");
+  await expect(page.getByLabel("Shipping fee").first()).toHaveValue("20.00");
+
+  // A failed add keeps the entered values; the form is still open after the
+  // successful add, so the next attempt continues in the same form.
+  await page.getByLabel("Zone name in Arabic").last().fill("الجيزة");
+  await page.getByLabel("Zone name in English").last().fill("Giza");
+  await page.getByLabel("Shipping fee").last().fill("not-a-fee");
+  await page.getByRole("button", { name: "Add zone" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.getByLabel("Zone name in English").last()).toHaveValue("Giza");
+  await expect(page.getByLabel("Shipping fee").last()).toHaveValue("not-a-fee");
+
+  // A valid add works and both zones survive a reload.
+  await page.getByLabel("Shipping fee").last().fill("25.00");
+  await page.getByRole("button", { name: "Add zone" }).click();
+  await expect(page.locator(".entity-list li")).toHaveCount(2);
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByLabel("Zone name in English").nth(0)).toHaveValue("Cairo");
+  await expect(page.getByLabel("Zone name in English").nth(1)).toHaveValue("Giza");
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("storefront shows identity first with language and Telegram buttons under advanced options", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "ar");
+  await openStore(page, "Store C", "ar");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+
+  // Identity first.
+  const identityOrder = await page.evaluate(() => {
+    const form = document.querySelector("form.form-card");
+    if (!form) return [];
+    return Array.from(form.children).map((node) =>
+      node instanceof Element ? (node.getAttribute("class") ?? node.tagName) : "",
+    );
+  });
+  expect(identityOrder.findIndex((value) => value.includes("field-row"))).toBeLessThan(
+    identityOrder.findIndex((value) => value.includes("advanced-options")),
+  );
+  await expect(page.getByLabel("اسم المتجر بالعربية")).toBeVisible();
+  await expect(page.getByLabel("هاتف الدعم")).toBeVisible();
+
+  // Save and preview stay separate actions.
+  await expect(page.getByRole("button", { name: "حفظ الإعدادات" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "معاينة المتجر" }).first()).toBeVisible();
+
+  // Advanced options are collapsed by default and contain the alternate
+  // language and the Telegram buttons.
+  const advanced = page.locator(".advanced-options");
+  await expect(advanced.locator("summary")).toHaveText("خيارات متقدمة");
+  await expect(page.locator("#store-locale")).not.toBeVisible();
+  await expect(page.getByText("أزرار الرئيسية في Telegram")).not.toBeVisible();
+  await advanced.locator("summary").click();
+  await expect(page.locator("#store-locale")).toBeVisible();
+  await expect(page.getByText("أزرار الرئيسية في Telegram")).toBeVisible();
+  await expect(page.locator("#inquiry-recipient")).toBeVisible();
+
+  // A failed save keeps the inputs and shows an error.
+  const nameEnBefore = await page.getByLabel("اسم المتجر بالإنجليزية").inputValue();
+  await page.getByLabel("اسم المتجر بالعربية").fill("");
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.getByLabel("اسم المتجر بالإنجليزية")).toHaveValue(nameEnBefore);
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("products without a category offer add-category next to the action and keep a non-sensitive draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "ar");
+  await openStore(page, "Store C", "ar");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+
+  // No dead end: the add-category link sits next to the disabled create action.
+  const actions = page.locator(".product-create-actions");
+  await expect(actions.getByRole("link", { name: "إضافة قسم" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
+  await expectNoHorizontalScroll(page, 360);
+
+  // A draft with only stock entered survives a reload.
+  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.reload();
+  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+
+  // Type the draft, leave to add the category, come back.
+  await page.getByLabel("اسم المنتج بالعربية").fill("شاي متجر ج");
+  await page.getByLabel("اسم المنتج بالإنجليزية").fill("Store C Tea");
+  await page.getByLabel("رابط المنتج").fill("store-c-tea");
+  await page.getByLabel("السعر").fill("45.00");
+  await page.getByLabel("المخزون المتاح").fill("7");
+
+  await actions.getByRole("link", { name: "إضافة قسم" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories$`));
+  await waitForHydration(page);
+  await page.getByLabel("اسم القسم بالعربية").fill("مشروبات");
+  await page.getByLabel("اسم القسم بالإنجليزية").fill("Drinks");
+  await page.getByLabel("رابط القسم").fill("drinks");
+  await page.getByRole("button", { name: "إضافة قسم" }).click();
+  await expect(page.getByText("مشروبات")).toBeVisible();
+
+  await page.getByRole("link", { name: "رجوع" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+  await waitForHydration(page);
+
+  // The non-sensitive draft was restored.
+  await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة.")).toBeVisible();
+  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue("شاي متجر ج");
+  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Store C Tea");
+  await expect(page.getByLabel("السعر")).toHaveValue("45.00");
+  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+
+  // Create the product; the draft is cleared afterwards.
+  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`));
+  await expect(page.locator("main .badge-draft")).toBeVisible();
+  const remaining = await page.evaluate((id) =>
+    window.sessionStorage.getItem(`nokmel:product-draft:${id}`), storeId,
+  );
+  expect(remaining).toBeNull();
+
+  // The products list shows price, stock and publish status.
+  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+  const item = page.locator(".product-list-item", { hasText: "شاي متجر ج" });
+  await expect(item).toContainText("٤٥");
+  await expect(item).toContainText("7");
+  await expect(item.locator(".badge-draft")).toBeVisible();
+});
+
+test("order cards keep payment status visually separate from fulfillment", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-d@example.test", "ar");
+  await openStore(page, "Store D", "ar");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/ar/app/stores/${storeId}/orders`);
+  await waitForNav(page);
+
+  const cards = page.locator(".order-list .order-card");
+  const count = await cards.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    const card = cards.nth(index);
+    const fulfillmentClass = await card.locator(".badge-order-pending, [class*='badge-order-']").first()
+      .getAttribute("class");
+    expect(fulfillmentClass).toContain("badge-order-");
+    const paymentClass = await card.locator("[class*='badge-payment-']").first().getAttribute("class");
+    expect(paymentClass).toContain("badge-payment");
+    // The two badges never share one element; payment is its own outlined chip.
+    expect(paymentClass).not.toContain("badge-order-");
+  }
+  await expect(page.getByText("إثبات التحويل قيد المراجعة").first()).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expectNoHorizontalScroll(page, 320);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("notifications show one clear status and delivery details only on request", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/en/app/stores/${storeId}/settings/telegram`);
+  await waitForHydration(page);
+
+  const details = page.locator(".notification-details");
+  await expect(details.locator("summary")).toHaveText("Delivery attempt details");
+  // The attempt counts and events stay hidden until the merchant asks.
+  await expect(page.getByText("Pending", { exact: true })).not.toBeVisible();
+  await expect(page.getByText("Recent notification events")).not.toBeVisible();
+  await details.locator("summary").click();
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Recent notification events")).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const page = await context.newPage();
+
+  // Payments: summary state and activation state (Store C, Arabic).
+  await login(page, "merchant-c@example.test", "ar");
+  await openStore(page, "Store C", "ar");
+  const storeId = storeIdOf(page);
+  await page.goto(`/ar/app/stores/${storeId}/settings/payments`);
+  await waitForHydration(page);
+  mkdirSync("docs/evidence/ux04", { recursive: true });
+  await page.screenshot({ path: "docs/evidence/ux04/payments-summary-ar-360.png", fullPage: true });
+  await page.getByRole("button", { name: "تفعيل المحفظة اليدوية" }).click();
+  await page.screenshot({ path: "docs/evidence/ux04/payments-activating-ar-360.png", fullPage: true });
+  await page.getByLabel("تفعيل الدفع بفودافون كاش").uncheck();
+  await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
+  await expect(page.getByText("تم حفظ إعدادات فودافون كاش.")).toBeVisible();
+  await context.close();
+
+  // Shipping and storefront (Store C, Arabic).
+  const shippingContext = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const shippingPage = await shippingContext.newPage();
+  await login(shippingPage, "merchant-c@example.test", "ar");
+  await openStore(shippingPage, "Store C", "ar");
+  const shippingStoreId = storeIdOf(shippingPage);
+  await shippingPage.goto(`/ar/app/stores/${shippingStoreId}/settings/shipping`);
+  await waitForHydration(shippingPage);
+  for (const width of [320, 360, 390]) {
+    await shippingPage.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(shippingPage, width);
+  }
+  await shippingPage.getByRole("button", { name: "إضافة منطقة شحن" }).click();
+  await shippingPage.screenshot({ path: "docs/evidence/ux04/shipping-ar-360.png", fullPage: true });
+  await shippingPage.goto(`/ar/app/stores/${shippingStoreId}/settings/storefront`);
+  await waitForHydration(shippingPage);
+  await shippingPage.locator(".advanced-options summary").click();
+  for (const width of [360, 768, 1280]) {
+    await shippingPage.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(shippingPage, width);
+    await shippingPage.screenshot({
+      path: `docs/evidence/ux04/storefront-advanced-ar-${width}.png`,
+      fullPage: true,
+    });
+  }
+  await shippingContext.close();
+
+  // Products with no category (fresh context; Store C keeps its new category
+  // from the earlier test, so capture Store E — also category-less).
+  const productsContext = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const productsPage = await productsContext.newPage();
+  await login(productsPage, "merchant-e@example.test", "ar");
+  await openStore(productsPage, "Store E", "ar");
+  const productsStoreId = storeIdOf(productsPage);
+  await productsPage.goto(`/ar/app/stores/${productsStoreId}/products`);
+  await waitForHydration(productsPage);
+  await expect(productsPage.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم" })).toBeVisible();
+  await productsPage.screenshot({ path: "docs/evidence/ux04/products-no-category-ar-360.png", fullPage: true });
+  await productsContext.close();
+
+  // Orders list and notifications (Store D, Arabic + English, dark).
+  const ordersContext = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const ordersPage = await ordersContext.newPage();
+  await login(ordersPage, "merchant-d@example.test", "ar");
+  await openStore(ordersPage, "Store D", "ar");
+  const ordersStoreId = storeIdOf(ordersPage);
+  await ordersPage.goto(`/ar/app/stores/${ordersStoreId}/orders`);
+  await waitForNav(ordersPage);
+  for (const width of [360, 768, 1280]) {
+    await ordersPage.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(ordersPage, width);
+    await ordersPage.screenshot({ path: `docs/evidence/ux04/orders-ar-${width}.png`, fullPage: true });
+  }
+  const dark = await browser.newContext({
+    viewport: { width: 360, height: 800 },
+    colorScheme: "dark",
+  });
+  const darkPage = await dark.newPage();
+  await login(darkPage, "merchant-d@example.test", "ar");
+  await openStore(darkPage, "Store D", "ar");
+  await darkPage.goto(`/ar/app/stores/${ordersStoreId}/orders`);
+  await waitForNav(darkPage);
+  await expectNoHorizontalScroll(darkPage, 360);
+  await darkPage.screenshot({ path: "docs/evidence/ux04/orders-ar-360-dark.png", fullPage: true });
+  await darkPage.goto(`/ar/app/stores/${ordersStoreId}/settings/telegram`);
+  await waitForHydration(darkPage);
+  await darkPage.screenshot({ path: "docs/evidence/ux04/telegram-notifications-ar-360-dark.png", fullPage: true });
+  await dark.close();
+  await ordersPage.goto(`/en/app/stores/${ordersStoreId}/settings/telegram`);
+  await waitForHydration(ordersPage);
+  await ordersPage.screenshot({ path: "docs/evidence/ux04/telegram-notifications-en-360.png", fullPage: true });
+  await ordersContext.close();
+});
