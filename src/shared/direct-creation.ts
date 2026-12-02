@@ -39,16 +39,6 @@ export function directCreationDisplayName(value: string): string {
     .join("");
 }
 
-/**
- * Deterministic synthetic suggestion for the spike. It is not persisted and it
- * does not reserve the username. The `nkd` prefix marks the direct experiment
- * so it is distinguishable from the manager-bot `nks`/`nkm` attempts.
- */
-export function suggestedDirectUsername(storeId: string, purpose: DirectCreationPurpose): string {
-  const compact = storeId.replace(/[^0-9a-f]/gi, "").toLowerCase().slice(0, 8) || "store";
-  return `nkd_${compact}${purpose === "storefront" ? "s" : "m"}_bot`;
-}
-
 export function buildDirectCreationLink(input: {
   managerUsername: string;
   username: string;

@@ -9,9 +9,10 @@ const reply = (status) => new Response(null, {
   headers: { "cache-control": "no-store" },
 });
 
-export async function POST(request) {
+export async function POST(request, fixedPath = null) {
   const { pathname, search } = new URL(request.url);
-  if (search || !webhookPath.test(pathname)) return reply(404);
+  const publicPath = fixedPath ?? pathname;
+  if (search || !webhookPath.test(publicPath)) return reply(404);
   if (request.method !== "POST") return reply(405);
 
   const secret = request.headers.get("x-telegram-bot-api-secret-token");
@@ -38,7 +39,7 @@ export async function POST(request) {
       }
       chunks.push(value);
     }
-    const upstream = await fetch(new URL(pathname, target), {
+    const upstream = await fetch(new URL(publicPath, target), {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(25_000),
@@ -55,3 +56,4 @@ export async function POST(request) {
     return reply(502);
   }
 }
+

@@ -43,9 +43,10 @@ export function DirectCreationForm({
     // The new window is intentionally blank of an opener. window.open is used
     // (rather than a hidden anchor) so the experiment can count one real tap
     // and offer a visible fallback when the client blocks the new window.
-    const opened = window.open(link, "_blank");
+    const opened = window.open("about:blank", "_blank");
     if (opened) {
       opened.opener = null;
+      opened.location.replace(link);
       setPopupBlocked(false);
     } else {
       setPopupBlocked(true);

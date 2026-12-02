@@ -5,7 +5,6 @@ import {
   directCreationEnabled,
   isValidDirectCreationUsername,
   normalizeDirectCreationUsername,
-  suggestedDirectUsername,
 } from "../../src/shared/direct-creation";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -56,14 +55,6 @@ describe("direct creation spike", () => {
     expect(directCreationDisplayName("")).toBe("Nokmel store");
     expect(Array.from(directCreationDisplayName("x".repeat(80)))).toHaveLength(48);
     expect(Array.from(directCreationDisplayName("😀".repeat(60)))).toHaveLength(48);
-  });
-
-  it("suggests a stable, purpose-scoped username without reserving it", () => {
-    const storeId = "12345678-1234-4123-8123-123456789abc";
-    expect(suggestedDirectUsername(storeId, "storefront")).toBe("nkd_12345678s_bot");
-    expect(suggestedDirectUsername(storeId, "merchant")).toBe("nkd_12345678m_bot");
-    expect(isValidDirectCreationUsername(suggestedDirectUsername(storeId, "storefront"))).toBe(true);
-    expect(isValidDirectCreationUsername(suggestedDirectUsername(storeId, "merchant"))).toBe(true);
   });
 
   it("is closed unless the operator explicitly enables the flag", () => {

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -13,7 +14,6 @@ import { AppError } from "@/modules/identity";
 import {
   directCreationDisplayName,
   directCreationEnabled,
-  suggestedDirectUsername,
 } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
 import { DirectCreationForm } from "@/ui/direct-creation-form";
@@ -94,7 +94,7 @@ export default async function DirectBotCreationPage({
       ) : (
         <DirectCreationForm
           suggestedName={displayName}
-          suggestedUsername={suggestedDirectUsername(storeId, purpose)}
+          suggestedUsername={`nkd_${randomBytes(8).toString("hex")}${purpose === "storefront" ? "s" : "m"}_bot`}
           managerUsername={managedBotUsername(purpose)}
           purpose={purpose}
           currentPathHref={currentPathHref}

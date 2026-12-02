@@ -50,11 +50,6 @@ function directUrl(locale: "ar" | "en", storeId: string, purpose = "storefront")
   return `/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=${purpose}`;
 }
 
-function suggestedUsername(storeId: string, purpose: "storefront" | "merchant") {
-  const compact = storeId.replace(/[^0-9a-f]/gi, "").toLowerCase().slice(0, 8);
-  return `nkd_${compact}${purpose === "storefront" ? "s" : "m"}_bot`;
-}
-
 async function stubWindowOpen(page: Page, result: "window" | "blocked") {
   await page.evaluate((mode) => {
     const target = window as Window & { __tg01Opens?: string[] };
@@ -62,7 +57,15 @@ async function stubWindowOpen(page: Page, result: "window" | "blocked") {
     target.open = ((url?: string | URL) => {
       target.__tg01Opens!.push(String(url));
       if (mode === "blocked") return null;
-      return { opener: null } as unknown as Window;
+      const popup = {
+        opener: window as Window | null,
+        location: {
+          replace(destination: string) {
+            if (popup.opener === null) target.__tg01Opens!.push(destination);
+          },
+        },
+      };
+      return popup as unknown as Window;
     }) as typeof window.open;
   }, result);
 }
@@ -105,8 +108,9 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
 
   const input = page.getByLabel("اسم مستخدم البوت");
   const button = page.getByRole("button", { name: "إنشاء في Telegram" });
-  const initialUsername = suggestedUsername(storeId, "storefront");
-  await expect(input).toHaveValue(initialUsername);
+  await expect(input).toHaveValue(/^nkd_[0-9a-f]{16}s_bot$/);
+  const initialUsername = await input.inputValue();
+  expect(initialUsername).not.toContain(storeId.slice(0, 8));
   await expect(button).toBeEnabled();
   await expect(button).toHaveAttribute(
     "data-direct-link",
@@ -130,6 +134,7 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
   await stubWindowOpen(page, "window");
   await button.click();
   await expect.poll(() => openedLinks(page)).toEqual([
+    "about:blank",
     "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
   ]);
   await page.waitForTimeout(250);
@@ -175,9 +180,7 @@ test("invalid usernames stay local and a blocked popup exposes the direct fallba
     "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
   );
   // The blocked window still counts the single user tap; the fallback is an anchor.
-  await expect.poll(() => openedLinks(page)).toEqual([
-    "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
-  ]);
+  await expect.poll(() => openedLinks(page)).toEqual(["about:blank"]);
   await expect(page.getByRole("link", { name: "Open the current linking path" })).toBeVisible();
 });
 
@@ -194,8 +197,10 @@ test("merchant purpose keeps its manager, username suffix and return section", a
   await expect(page.locator(".detail-list dd").filter({ hasText: "Store A" })).toBeVisible();
   await expect(page.getByText("@Nokmelnotif_bot")).toBeVisible();
   await expect(page.getByText("بوت الإشعارات", { exact: true })).toBeVisible();
-  const username = suggestedUsername(storeId, "merchant");
-  await expect(page.getByLabel("اسم مستخدم البوت")).toHaveValue(username);
+  const input = page.getByLabel("اسم مستخدم البوت");
+  await expect(input).toHaveValue(/^nkd_[0-9a-f]{16}m_bot$/);
+  const username = await input.inputValue();
+  expect(username).not.toContain(storeId.slice(0, 8));
   await expect(page.getByRole("button", { name: "إنشاء في Telegram" })).toHaveAttribute(
     "data-direct-link",
     `https://t.me/newbot/Nokmelnotif_bot/${username}?name=Store+A`,

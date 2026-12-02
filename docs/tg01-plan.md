@@ -67,7 +67,7 @@ linked. Changing that contract is a separate ChatGPT/product decision.
 
 | File | Change |
 |---|---|
-| `src/shared/direct-creation.ts` | NEW — pure flag, username normalization/validation, display-name bounding, deterministic suggestion and `t.me/newbot` builder. No DB/network access. |
+| `src/shared/direct-creation.ts` | NEW — pure flag, username normalization/validation, display-name bounding and `t.me/newbot` builder. No DB/network access. |
 | `src/i18n/direct-creation.ts` | NEW — AR/EN copy for the experiment, validation, fallback and payload note. |
 | `src/ui/direct-creation-form.tsx` | NEW — Client Component: editable username, local validation, one primary button, popup-blocked fallback, current-path link. |
 | `src/app/[locale]/app/stores/[storeId]/settings/telegram/direct/page.tsx` | NEW — server-rendered, auth/role/status/approval gates; reads the real store name; no writes. |
@@ -101,7 +101,7 @@ linked. Changing that contract is a separate ChatGPT/product decision.
 | Screen | Data displayed | Source |
 |---|---|---|
 | Telegram settings entry | experiment title, two purpose links, "no attempt" note | feature flag + managed-bot gate + owner/status from `getStoreSettings` |
-| Direct-creation page | purpose, store display name (AR/EN fallback), public manager username, suggested username, current-path destination | `getStoreSettings`; public manager constant; deterministic suggestion; no writes |
+| Direct-creation page | purpose, store display name (AR/EN fallback), public manager username, suggested username, current-path destination | `getStoreSettings`; public manager constant; random username suggestion generated on the server; no writes |
 | Link payload | `manager`, `username`, `name` only | `src/shared/direct-creation.ts`; no token, store ID, owner ID or attempt ID |
 | Fallback panel | current Telegram settings destination with `return=<purpose>#<anchor>` | existing route and section anchors |
 
