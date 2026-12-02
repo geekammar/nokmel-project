@@ -1,0 +1,70 @@
+[
+  {
+    "base": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+    "deploymentSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "case": "valid_credentials",
+    "status": 200,
+    "body": {
+      "redirectTo": "/ar/app"
+    },
+    "requestId": "cle1::iad1::97xlk-1796252422057-961151473d02"
+  },
+  {
+    "base": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+    "deploymentSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "case": "wrong_password",
+    "status": 401,
+    "body": {
+      "error": {
+        "code": "invalid_credentials"
+      }
+    },
+    "requestId": "cle1::iad1::rm6wt-1796252427589-85d66ccd121f"
+  },
+  {
+    "base": "https://nokmel-rebuild-staging-oa16do66h-ammarjab.vercel.app",
+    "deploymentSha": "3e4762591eded606ccc692955d7852dd58000eb8",
+    "case": "valid_credentials",
+    "status": 200,
+    "body": {
+      "redirectTo": "/ar/app"
+    },
+    "requestId": "cle1::iad1::t96h8-1796252433086-a573a6cc12bd"
+  },
+  {
+    "base": "https://nokmel-rebuild-staging-oa16do66h-ammarjab.vercel.app",
+    "deploymentSha": "3e4762591eded606ccc692955d7852dd58000eb8",
+    "case": "wrong_password",
+    "status": 401,
+    "body": {
+      "error": {
+        "code": "invalid_credentials"
+      }
+    },
+    "requestId": "cle1::iad1::4kdmn-1796252437579-21db8429a15d"
+  },
+  {
+    "base": "https://nokmel-rebuild-staging.vercel.app",
+    "deploymentSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "case": "valid_credentials",
+    "status": 500,
+    "body": {
+      "error": {
+        "code": "internal"
+      }
+    },
+    "requestId": "cle1::iad1::mgvm7-1796252441432-1064a8d54c12"
+  },
+  {
+    "base": "https://nokmel-rebuild-staging.vercel.app",
+    "deploymentSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "case": "wrong_password",
+    "status": 500,
+    "body": {
+      "error": {
+        "code": "internal"
+      }
+    },
+    "requestId": "cle1::iad1::z88cf-1796252444966-bfa704a11ce0"
+  }
+]

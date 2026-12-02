@@ -1,0 +1,90 @@
+{
+  "checkedAt": "2026-12-02T22:58:00Z",
+  "originMain": {
+    "sha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "mergePullRequest": 26,
+    "title": "AUDIT-01: apply Deep Sapphire identity and record live audit evidence",
+    "ci": {
+      "workflow": "Foundation CI",
+      "runId": 46986568153,
+      "url": "https://github.com/geekammar/nokmel-project/actions/runs/46986568153",
+      "conclusion": "success",
+      "jobs": ["verify", "postgres", "catalog", "managed-bot"]
+    }
+  },
+  "vercel": {
+    "team": "ammarjab",
+    "teamId": "team_1QNXCLOaOhxu3qgGhqSn7APK",
+    "project": "nokmel-rebuild-staging",
+    "projectId": "prj_HZtTmbxWTmUmd0SWvJNmDexJedCV",
+    "productionBranch": "main",
+    "productionDeployment": {
+      "id": "dpl_3BFQaGgtikFWM2PHpyWgyJLvwkPT",
+      "url": "https://nokmel-rebuild-staging-c9j3fhhi2-ammarjab.vercel.app",
+      "readyState": "READY",
+      "target": "production",
+      "createdAt": "2026-12-02T22:35:52Z",
+      "commitSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+      "commitRef": "main",
+      "aliases": [
+        "nokmel-rebuild-staging.vercel.app",
+        "nokmel-rebuild-staging-ammarjab.vercel.app",
+        "nokmel-rebuild-staging-git-main-ammarjab.vercel.app"
+      ]
+    },
+    "qaAlias": {
+      "url": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+      "publicRequestStatus": 302,
+      "publicRequestLocation": "Vercel SSO",
+      "bypassRequestStatus": 200,
+      "sha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da",
+      "bindingType": "pinned deployment alias, not a project domain or branch alias",
+      "boundDeployment": {
+        "id": "dpl_GToeygLef8q1UzojrcEXpsfunsF3",
+        "url": "https://nokmel-rebuild-staging-owmilemel-ammarjab.vercel.app",
+        "readyState": "READY",
+        "target": "preview",
+        "createdAt": "2026-12-01T19:22:05Z",
+        "commitSha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da",
+        "commitRef": "main"
+      }
+    },
+    "projectDomains": ["nokmel-rebuild-staging.vercel.app"],
+    "protection": {
+      "ssoProtection": "all_except_custom_domains",
+      "passwordProtection": null,
+      "trustedIps": null,
+      "changedInThisBatch": false
+    },
+    "environmentScopes": {
+      "previewVariableCount": 12,
+      "productionVariableCount": 0,
+      "productionRuntimeDatabaseUrl": null,
+      "note": "Names/scopes only; no values were read or recorded."
+    }
+  },
+  "healthz": {
+    "productionAlias": {
+      "url": "https://nokmel-rebuild-staging.vercel.app/api/healthz",
+      "status": 200,
+      "sha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+      "matchesOriginMain": true
+    },
+    "qaAliasThroughBypass": {
+      "url": "https://nokmel-rebuild-qa-ammarjab.vercel.app/api/healthz",
+      "status": 200,
+      "sha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da",
+      "matchesOriginMain": false,
+      "reason": "Alias is pinned to an older preview deployment; not a branch alias."
+    }
+  },
+  "serverErrorLogs": {
+    "runtimeRecordsReturned": 0,
+    "window": "2026-12-02T22:43:01Z/2026-12-02T22:58:01Z",
+    "requestIds": {
+      "productionLogin500": "cle1::iad1::vfm86-1796252072986-7911d99951c6",
+      "qaAliasLogin200": "cle1::iad1::l7rd4-1796252014446-4fd96c3765ab"
+    },
+    "note": "The application does not log unexpected errors; Vercel returned no runtime records for the window. Root cause was verified from environment scopes and the code path, not from a stack trace."
+  }
+}

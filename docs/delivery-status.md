@@ -12,6 +12,7 @@
 | P07 | Implemented on feat/p07-notification-bot-delivery, stacked on the updated P06 draft head; blocked from merge by the updated P07-onward dependency gate, owner review, CI, Vercel scheduler approval, an approved Staging notification bot and live merchant Telegram acceptance. |
 | P08 Telegram storefront | Implemented in draft PR #9 on the P07 branch. Verify each renderer in isolated Staging with a real Telegram bot and retain the Native acceptance path. |
 | P08 merchant PWA and P09 rehearsal | Remaining OpenCode work after dependency review. |
+| STG‑LOGIN | Accepted on the approved Staging QA alias at `22f8b6806334c3d5ee0df14687827109c09e8cf3` (merge #26). Valid test login 200, invalid 401, no credentials in the URL, Vercel protection unchanged. The production-target alias remains unconfigured (`POST /api/auth/login` 500) and is a separate owner decision. Evidence and Draft PR: {{PR_URL}}. |
 
 P00 base revision: a7eecbce5068dd707d6ac78b8f0fb3574114fe7d.
 P01 base revision: 8247d41ae8b6502487af7349207e053d9006fbc1.

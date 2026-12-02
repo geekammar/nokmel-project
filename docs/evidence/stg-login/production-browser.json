@@ -1,0 +1,24 @@
+{
+  "base": "https://nokmel-rebuild-staging.vercel.app",
+  "noJs": {
+    "formMethod": "post",
+    "submitDisabled": true,
+    "urlAfterEnter": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+    "navigations": [
+      "GET https://nokmel-rebuild-staging.vercel.app/ar/login"
+    ],
+    "leak": false
+  },
+  "invalid": {
+    "buttonEnabled": true,
+    "status": 500,
+    "errorText": "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+    "urlAfterSubmit": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+    "leak": false,
+    "requestUrls": [
+      "https://nokmel-rebuild-staging.vercel.app/api/auth/login"
+    ]
+  },
+  "deploymentSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+  "observedStatus": "production alias; login API 500 due to missing Production DATABASE_URL"
+}
