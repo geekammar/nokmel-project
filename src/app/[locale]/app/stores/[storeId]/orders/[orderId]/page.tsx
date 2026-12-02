@@ -61,7 +61,7 @@ export default async function MerchantOrderPage({
             <Link className="text-link" href={`/${locale}/app/stores/${storeId}/orders`}>
               {copy.common.backToOrders}
             </Link>
-            <h1>{order.orderNumber}</h1>
+            <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
             <p className="muted" dir="auto">
               {order.customerName} · {placedAt}
             </p>

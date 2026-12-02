@@ -1,0 +1,791 @@
+{
+  "phase": "surfaces",
+  "widths": [
+    320,
+    360,
+    390,
+    768,
+    1280
+  ],
+  "locales": [
+    "ar",
+    "en"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "pages": [
+    {
+      "key": "orders",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "الطلبات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 7,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "products",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "المنتجات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "rtl",
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 6,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "settings",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "الإعدادات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "telegram",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "بوتات تيليجرام",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "preview",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجر أوديت 20261202204651",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 5,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "admin",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "لوحة المنصة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": null,
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "login",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "دخول الفريق",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "ltr",
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "welcome",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجرك في محادثة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "orders",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "الطلبات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 7,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "products",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "المنتجات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "rtl",
+        "fontSize": "16px",
+        "borderColor": "rgb(132, 153, 184)",
+        "background": "rgb(17, 27, 45)",
+        "borderContrast": 5.93
+      },
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 6,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "settings",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "الإعدادات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "telegram",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "بوتات تيليجرام",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "preview",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجر أوديت 20261202204651",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 5,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "admin",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "لوحة المنصة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": null,
+        "fontSize": "16px",
+        "borderColor": "rgb(132, 153, 184)",
+        "background": "rgb(17, 27, 45)",
+        "borderContrast": 5.93
+      },
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "login",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "دخول الفريق",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "ltr",
+        "fontSize": "16px",
+        "borderColor": "rgb(132, 153, 184)",
+        "background": "rgb(17, 27, 45)",
+        "borderContrast": 5.93
+      },
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "welcome",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجرك في محادثة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "orders",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "الطلبات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 7,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "products",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "المنتجات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "rtl",
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 6,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "settings",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "الإعدادات",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "telegram",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "بوتات تيليجرام",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 9,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "preview",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "متجر أوديت 20261202204651",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 5,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "admin",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "لوحة المنصة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": null,
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "login",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "دخول الفريق",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": {
+        "dir": "ltr",
+        "fontSize": "16px",
+        "borderColor": "rgb(124, 144, 170)",
+        "background": "rgb(245, 247, 251)",
+        "borderContrast": 3.05
+      },
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    },
+    {
+      "key": "welcome",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "متجرك في محادثة",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": null,
+      "actionCount": 1,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "0px"
+    }
+  ],
+  "checks": {
+    "loginFocus": [
+      {
+        "tag": "A",
+        "id": "",
+        "text": "نكمل",
+        "outline": "3px solid rgb(82, 108, 181)"
+      },
+      {
+        "tag": "A",
+        "id": "",
+        "text": "English",
+        "outline": "3px solid rgb(82, 108, 181)"
+      },
+      {
+        "tag": "INPUT",
+        "id": "login-email",
+        "text": "",
+        "outline": "3px solid rgb(82, 108, 181)"
+      },
+      {
+        "tag": "INPUT",
+        "id": "login-password",
+        "text": "",
+        "outline": "3px solid rgb(82, 108, 181)"
+      }
+    ],
+    "skipLinkFocus": {
+      "text": "تخطَّ إلى المحتوى",
+      "transform": "none",
+      "outline": "3px solid rgb(82, 108, 181)"
+    },
+    "skipLinkTarget": {
+      "active": "MAIN",
+      "id": "store-main"
+    },
+    "cardFocus": {
+      "outline": "3px solid rgb(82, 108, 181)",
+      "boxShadow": "none"
+    },
+    "overflowPages": [],
+    "smallTargetPages": [],
+    "contrastFailures": []
+  },
+  "consoleErrors": []
+}

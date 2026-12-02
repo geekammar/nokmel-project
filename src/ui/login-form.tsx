@@ -1,10 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { postJson, readCookie } from "./api";
 import { errorMessage } from "./error-message";
 import { PREAUTH_COOKIE } from "@/shared/cookies";
 import type { IdentityCopy } from "@/i18n/identity";
+
+// The server render must keep the submit disabled until React has attached the
+// handler. useSyncExternalStore gives a hydration-safe false/true without an
+// effect that would cascade a second render.
+function subscribe() {
+  return () => {};
+}
+function getClientSnapshot() {
+  return true;
+}
+function getServerSnapshot() {
+  return false;
+}
 
 export function LoginForm({
   locale,
@@ -21,6 +34,7 @@ export function LoginForm({
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const ready = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +55,7 @@ export function LoginForm({
   }
 
   return (
-    <form className="form-card" onSubmit={submit} noValidate>
+    <form className="form-card" method="post" onSubmit={submit} noValidate>
       <div className="field">
         <label htmlFor="login-email">{copy.email}</label>
         <input
@@ -50,6 +64,9 @@ export function LoginForm({
           type="email"
           autoComplete="username"
           inputMode="email"
+          dir="ltr"
+          autoCapitalize="none"
+          spellCheck={false}
           maxLength={254}
           required
           value={email}
@@ -71,7 +88,7 @@ export function LoginForm({
         />
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <button className="button" type="submit" disabled={pending}>
+      <button className="button" type="submit" disabled={pending || !ready}>
         {pending ? copy.submitting : copy.submit}
       </button>
       <p className="form-note">{copy.invitationOnly}</p>

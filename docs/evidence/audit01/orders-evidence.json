@@ -1,0 +1,39 @@
+{
+  "checks": {
+    "cod": {
+      "carrierShown": "غير محدد",
+      "trackingShown": "غير محدد",
+      "badges": [
+        "تم تحصيل COD",
+        "تم تحصيل COD"
+      ],
+      "enteredCarrier": "AUDIT Carrier",
+      "enteredTracking": "AUDIT-TRK-0001"
+    },
+    "wallet": {
+      "badges": [
+        "تم التوصيل",
+        "تم التحقق من التحويل"
+      ],
+      "buttons": [
+        "متابعة COD",
+        "إعادة مخزون مُرتجع"
+      ],
+      "nextText": "لا توجد خطوة مطلوبة.\nاكتمل الطلب وتحصيل COD.",
+      "summaryText": true
+    },
+    "orderList": {
+      "attentionCards": 0,
+      "allCards": 2,
+      "numbers": [
+        "NK-001001",
+        "NK-001000"
+      ]
+    },
+    "homeAfterOrders": {
+      "onboardingCopyVisible": true,
+      "attentionVisible": false
+    }
+  },
+  "consoleErrors": []
+}

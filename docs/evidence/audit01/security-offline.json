@@ -1,0 +1,59 @@
+{
+  "checks": {
+    "noJsForm": {
+      "method": "post",
+      "action": "http://127.0.0.1:3101/ar/login",
+      "submitDisabled": true
+    },
+    "noJsSubmit": {
+      "attempted": false,
+      "blockedByDisabledSubmit": true,
+      "note": "The server-rendered submit is disabled until hydration; the form method is POST."
+    },
+    "loginForm": {
+      "before": {
+        "buttonDisabled": true,
+        "method": "post",
+        "emailDir": "ltr",
+        "emailInputMode": "email",
+        "emailFontSize": "16px",
+        "emailBorder": "rgb(124, 144, 170)"
+      },
+      "after": {
+        "buttonDisabled": false,
+        "active": "BODY"
+      }
+    },
+    "favicon": {
+      "status": 200,
+      "contentType": "image/x-icon",
+      "bytes": 2534
+    },
+    "offline": {
+      "errorText": "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+      "valueRetained": true,
+      "retryPersisted": true
+    },
+    "browserBack": {
+      "detail": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88",
+      "list": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders",
+      "home": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87",
+      "returnedToList": true
+    },
+    "telegram": {
+      "attemptLink": null,
+      "target": null,
+      "rel": null,
+      "expiredStatePresent": true
+    },
+    "safeArea": {
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "supportsDvh": true,
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover"
+    }
+  },
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_INTERNET_DISCONNECTED"
+  ]
+}
