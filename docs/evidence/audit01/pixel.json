@@ -1,0 +1,34 @@
+{
+  "engine": "chromium",
+  "version": "159.0.8154.6",
+  "device": "Pixel 5",
+  "checks": {
+    "home": {
+      "viewport": {
+        "width": 393,
+        "height": 727,
+        "dpr": 2.75
+      },
+      "scrollWidth": 393,
+      "clientWidth": 393,
+      "overflow": false,
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "markLight": "block",
+      "markDark": "none",
+      "touch": 1,
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover"
+    },
+    "login": {
+      "viewport": {
+        "width": 393,
+        "height": 727,
+        "dpr": 2.75
+      },
+      "scrollWidth": 393,
+      "clientWidth": 393,
+      "emailDir": "ltr",
+      "emailFontSize": "16px",
+      "buttonDisabled": true
+    }
+  }
+}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { welcome } from "@/i18n/welcome";
+import { BrandMark } from "@/ui/brand-mark";
 
 export default async function WelcomePage({ params }: PageProps<"/[locale]">) {
   const { locale } = await params;
@@ -11,7 +12,10 @@ export default async function WelcomePage({ params }: PageProps<"/[locale]">) {
   return (
     <div className="shell">
       <header className="topbar">
-        <span className="brand">{copy.brand}</span>
+        <span className="brand brand-lockup">
+          <BrandMark />
+          <span className="brand-wordmark">{copy.brand}</span>
+        </span>
         <nav className="top-actions" aria-label="Account">
           <Link className="locale-link" href={locale === "ar" ? "/en" : "/ar"} lang={locale === "ar" ? "en" : "ar"}>
             {locale === "ar" ? "English" : "العربية"}

@@ -256,7 +256,7 @@ function OrderCard({
             className="entity-title"
             href={`/${locale}/app/stores/${storeId}/orders/${order.id}`}
           >
-            {order.orderNumber}
+            <bdi dir="ltr">{order.orderNumber}</bdi>
           </Link>
           <span className={`badge badge-order-${order.fulfillmentStatus}`}>
             {copy.labels.fulfillment[order.fulfillmentStatus]}
