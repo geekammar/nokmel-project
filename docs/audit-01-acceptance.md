@@ -25,7 +25,7 @@
 | Staging production alias | `ab27d265c3eedd336ea21aa63b73f2f34f42a898` — مطابق |
 | QA alias | `aac2e2a80e8e0ba7519c988a9385cf4f848a12da` |
 | فرق QA → main | 36 ملفًا، كلها تحت `docs/`؛ لا فرق في كود التطبيق |
-| Draft PR | ضد `main`؛ قرار الدمج والنشر لمالك المنتج |
+| Draft PR | [#26](https://github.com/geekammar/nokmel-project/pull/26) ضد `main`؛ قرار الدمج والنشر لمالك المنتج |
 
 لم يُغيَّر أي إعداد حماية أو متغير بيئة أو webhook أو migration أو بيانات
 إنتاج. قراءة QA alias استخدمت bypass الأتمتة الموجود. النطاق العام
