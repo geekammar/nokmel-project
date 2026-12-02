@@ -35,18 +35,18 @@ export default async function DirectBotCreationPage({
   searchParams,
 }: {
   params: Promise<{ locale: string; storeId: string }>;
-  searchParams: Promise<{ purpose?: string | string[] }>;
+  searchParams: Promise<{ purpose?: string | string[]; return?: string | string[] }>;
 }) {
   // The experiment has two independent gates: the TG-01 flag and the existing
   // managed-bot configuration. Both stay closed unless an operator opts in.
   if (!directCreationEnabled() || !managedBotsEnabled()) notFound();
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const { purpose: purposeValue } = await searchParams;
-  const purpose = purposeFrom(purposeValue);
+  const query = await searchParams;
+  const purpose = purposeFrom(query.purpose ?? query.return);
 
   const destination =
-    `/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=${purpose}`;
+    `/${locale}/app/stores/${storeId}/settings/telegram/direct?return=${purpose}`;
   const principal = await requireUserPage(locale, destination);
   const db = database();
 

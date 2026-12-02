@@ -211,6 +211,25 @@ test("merchant purpose keeps its manager, username suffix and return section", a
   );
 });
 
+test("sign-in preserves the direct experiment destination and bot purpose", async ({ browser }) => {
+  const setup = await newOwnerContext(browser, "owner-a@example.test", "en", "Store A");
+  try {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.goto(directUrl("en", setup.storeId, "merchant"));
+      await expect(page).toHaveURL(/\/en\/login\?next=/);
+      expect(new URL(page.url()).searchParams.get("next")).toBe(
+        `/en/app/stores/${setup.storeId}/settings/telegram/direct?return=merchant`,
+      );
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await setup.context.close();
+  }
+});
+
 test("members and owners of another store cannot open the experiment", async ({ browser }) => {
   const setup = await newOwnerContext(browser, "owner-a@example.test", "ar", "Store A");
   const storeAId = setup.storeId;
