@@ -7,7 +7,7 @@
 - Base: `origin/main` = `ab27d265c3eedd336ea21aa63b73f2f34f42a898` (merge of
   PR #22).
 - Working branch: `qa/audit-01-brand-and-live-audit`.
-- Draft PR base: `main`; the product owner owns merge/deploy decisions.
+- Draft PR: [#26](https://github.com/geekammar/nokmel-project/pull/26), base `main`; the product owner owns merge/deploy decisions.
 - Batch type: audit evidence plus the brand/accessibility/bidi fixes required
   by the identity brief. Product findings that change payment, fulfillment,
   notification or authorization rules are reported, not silently fixed.
