@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { POST } from "../../telegram-ingress/api/[...path].mjs";
+import { POST } from "../../telegram-ingress/relay.mjs";
 
 const root = "https://telegram.example.test";
 const dashboard = "https://dashboard.example.test";
