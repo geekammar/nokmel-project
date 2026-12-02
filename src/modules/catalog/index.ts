@@ -27,6 +27,7 @@ export {
   listMerchantProducts,
   type MerchantProductListItem,
 } from "./list-merchant-products";
+export { countPublishedProducts } from "./count-published-products";
 export { getMerchantProduct } from "./get-merchant-product";
 export { getBuyerCatalog, type BuyerCatalog, type BuyerCatalogItem } from "./buyer-catalog";
 export { getBuyerProduct } from "./get-buyer-product";

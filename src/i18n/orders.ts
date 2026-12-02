@@ -56,6 +56,10 @@ export type OrdersCopy = {
     backToOrders: string;
     needsAttention: string;
     noNeedsAttention: string;
+    viewAttentionTitle: string;
+    viewTransfersTitle: string;
+    backToAllOrders: string;
+    noTransfers: string;
     allOrders: string;
     empty: string;
     next: string;
@@ -170,6 +174,10 @@ const ar: OrdersCopy = {
     backToOrders: "العودة إلى الطلبات",
     needsAttention: "يحتاج انتباهك",
     noNeedsAttention: "لا توجد طلبات تحتاج انتباهك الآن.",
+    viewAttentionTitle: "طلبات تحتاج إجراءً",
+    viewTransfersTitle: "تحويلات بانتظار المراجعة",
+    backToAllOrders: "كل الطلبات",
+    noTransfers: "لا توجد تحويلات بانتظار المراجعة.",
     allOrders: "كل الطلبات",
     empty: "لا توجد طلبات بعد.",
     next: "التالي",
@@ -331,6 +339,10 @@ const en: OrdersCopy = {
     backToOrders: "Back to orders",
     needsAttention: "Needs attention",
     noNeedsAttention: "No orders need attention right now.",
+    viewAttentionTitle: "Orders that need action",
+    viewTransfersTitle: "Transfers awaiting review",
+    backToAllOrders: "All orders",
+    noTransfers: "No transfers are awaiting review.",
     allOrders: "All orders",
     empty: "No orders yet.",
     next: "Next",

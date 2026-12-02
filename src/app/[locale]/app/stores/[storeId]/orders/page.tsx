@@ -6,8 +6,11 @@ import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
 import { paymentsCopy, type PaymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import {
+  NEEDS_ATTENTION_LIMIT_MAX,
   listMerchantOrders,
   listOrdersNeedingAttention,
+  listOrdersNeedingTransferReview,
+  type MerchantOrderList,
   type MerchantOrderListItem,
 } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
@@ -26,21 +29,35 @@ export default async function MerchantOrdersPage({
     locale,
     `/${locale}/app/stores/${storeId}/orders`,
   );
-  const { orderCursor } = await searchParams;
+  const { orderCursor, view } = await searchParams;
+  const viewParam = Array.isArray(view) ? view[0] : view;
+  // Only the two known filtered views activate; anything else is the default.
+  const activeView = viewParam === "attention" || viewParam === "transfers" ? viewParam : null;
   const db = database();
 
   let storeName: string;
   let storeStatus: "draft" | "active" | "suspended";
-  let attention;
-  let orders;
+  let attention: MerchantOrderListItem[] = [];
+  let orders: MerchantOrderList = { items: [], nextCursor: null };
+  let transfers: MerchantOrderList = { items: [], nextCursor: null };
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     storeName = locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn;
     storeStatus = settings.access.storeStatus;
-    [attention, orders] = await Promise.all([
-      listOrdersNeedingAttention(db, principal, storeId),
-      listMerchantOrders(db, principal, storeId, { cursor: orderCursor }),
-    ]);
+    if (activeView === null) {
+      [attention, orders] = await Promise.all([
+        listOrdersNeedingAttention(db, principal, storeId),
+        listMerchantOrders(db, principal, storeId, { cursor: orderCursor }),
+      ]);
+    } else if (activeView === "attention") {
+      attention = await listOrdersNeedingAttention(db, principal, storeId, {
+        limit: NEEDS_ATTENTION_LIMIT_MAX,
+      });
+    } else {
+      transfers = await listOrdersNeedingTransferReview(db, principal, storeId, {
+        cursor: orderCursor,
+      });
+    }
   } catch (error) {
     if (
       error instanceof AppError &&
@@ -68,65 +85,139 @@ export default async function MerchantOrdersPage({
 
       {readOnly ? <p className="form-notice">{copy.common.readOnly}</p> : null}
 
-      <section className="panel" aria-labelledby="attention-title">
-        <h2 id="attention-title">{copy.common.needsAttention}</h2>
-        {attention.length === 0 ? (
-          <p className="muted">{copy.common.noNeedsAttention}</p>
-        ) : (
-          <ul className="order-list">
-            {attention.map((order) => (
-              <OrderCard
-                key={order.id}
-                locale={locale}
-                storeId={storeId}
-                order={order}
-                copy={copy}
-                payments={payments}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="panel" aria-labelledby="orders-title">
-        <div className="section-heading-inline">
-          <h2 id="orders-title">{copy.common.allOrders}</h2>
-          {orders.nextCursor || orderCursor ? (
+      {activeView === "attention" ? (
+        <section className="panel" aria-labelledby="attention-view-title">
+          <div className="section-heading-inline">
+            <h2 id="attention-view-title">{copy.common.viewAttentionTitle}</h2>
             <Link
               className="text-link"
               href={`/${locale}/app/stores/${storeId}/orders`}
             >
-              {copy.common.previous}
-            </Link>
-          ) : null}
-        </div>
-        {orders.items.length === 0 ? (
-          <p className="muted">{copy.common.empty}</p>
-        ) : (
-          <ul className="order-list">
-            {orders.items.map((order) => (
-              <OrderCard
-                key={order.id}
-                locale={locale}
-                storeId={storeId}
-                order={order}
-                copy={copy}
-                payments={payments}
-              />
-            ))}
-          </ul>
-        )}
-        {orders.nextCursor ? (
-          <div className="pagination-row">
-            <Link
-              className="button button-small button-secondary"
-              href={`/${locale}/app/stores/${storeId}/orders?orderCursor=${encodeURIComponent(orders.nextCursor)}`}
-            >
-              {copy.common.next}
+              {copy.common.backToAllOrders}
             </Link>
           </div>
-        ) : null}
-      </section>
+          {attention.length === 0 ? (
+            <p className="muted">{copy.common.noNeedsAttention}</p>
+          ) : (
+            <ul className="order-list">
+              {attention.map((order) => (
+                <OrderCard
+                  key={order.id}
+                  locale={locale}
+                  storeId={storeId}
+                  order={order}
+                  copy={copy}
+                  payments={payments}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
+      {activeView === "transfers" ? (
+        <section className="panel" aria-labelledby="transfers-view-title">
+          <div className="section-heading-inline">
+            <h2 id="transfers-view-title">{copy.common.viewTransfersTitle}</h2>
+            <Link
+              className="text-link"
+              href={`/${locale}/app/stores/${storeId}/orders`}
+            >
+              {copy.common.backToAllOrders}
+            </Link>
+          </div>
+          {transfers.items.length === 0 ? (
+            <p className="muted">{copy.common.noTransfers}</p>
+          ) : (
+            <ul className="order-list">
+              {transfers.items.map((order) => (
+                <OrderCard
+                  key={order.id}
+                  locale={locale}
+                  storeId={storeId}
+                  order={order}
+                  copy={copy}
+                  payments={payments}
+                />
+              ))}
+            </ul>
+          )}
+          {transfers.nextCursor ? (
+            <div className="pagination-row">
+              <Link
+                className="button button-small button-secondary"
+                href={`/${locale}/app/stores/${storeId}/orders?view=transfers&orderCursor=${encodeURIComponent(transfers.nextCursor)}`}
+              >
+                {copy.common.next}
+              </Link>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {activeView === null ? (
+        <>
+          <section className="panel" aria-labelledby="attention-title">
+            <h2 id="attention-title">{copy.common.needsAttention}</h2>
+            {attention.length === 0 ? (
+              <p className="muted">{copy.common.noNeedsAttention}</p>
+            ) : (
+              <ul className="order-list">
+                {attention.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    locale={locale}
+                    storeId={storeId}
+                    order={order}
+                    copy={copy}
+                    payments={payments}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="panel" aria-labelledby="orders-title">
+            <div className="section-heading-inline">
+              <h2 id="orders-title">{copy.common.allOrders}</h2>
+              {orders.nextCursor || orderCursor ? (
+                <Link
+                  className="text-link"
+                  href={`/${locale}/app/stores/${storeId}/orders`}
+                >
+                  {copy.common.previous}
+                </Link>
+              ) : null}
+            </div>
+            {orders.items.length === 0 ? (
+              <p className="muted">{copy.common.empty}</p>
+            ) : (
+              <ul className="order-list">
+                {orders.items.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    locale={locale}
+                    storeId={storeId}
+                    order={order}
+                    copy={copy}
+                    payments={payments}
+                  />
+                ))}
+              </ul>
+            )}
+            {orders.nextCursor ? (
+              <div className="pagination-row">
+                <Link
+                  className="button button-small button-secondary"
+                  href={`/${locale}/app/stores/${storeId}/orders?orderCursor=${encodeURIComponent(orders.nextCursor)}`}
+                >
+                  {copy.common.next}
+                </Link>
+              </div>
+            ) : null}
+          </section>
+        </>
+      ) : null}
     </div>
   );
 }

@@ -139,7 +139,7 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
-  await page.getByRole("link", { name: "Orders" }).click();
+  await page.getByRole("link", { name: "Orders", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
   await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
   const attention = page.locator(

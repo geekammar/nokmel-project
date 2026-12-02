@@ -16,6 +16,28 @@ export type DashboardCopy = {
     title: string;
     description: string;
     readOnly: string;
+    setup: {
+      nextStepTitle: string;
+      stepsTitle: string;
+      allRequiredDone: string;
+      activationNote: string;
+      optional: string;
+      done: string;
+      identity: { label: string; detail: string; action: string };
+      catalog: { label: string; detailNoCategory: string; detailHasCategory: string; actionAddCategory: string; actionAddProduct: string };
+      storefrontBot: { label: string; detail: string; action: string };
+      preview: { label: string; detail: string; action: string };
+      notificationBot: { label: string; detail: string; set: string; unset: string };
+    };
+    attention: {
+      title: string;
+      orders: { label: string; detail: string; action: string };
+      transfers: { label: string; detail: string; action: string };
+      emptyTitle: string;
+      emptyDetail: string;
+      emptyPrimary: string;
+      emptySecondary: string;
+    };
   };
   settings: {
     title: string;
@@ -49,6 +71,59 @@ const ar: DashboardCopy = {
     title: "الرئيسية",
     description: "إدارة المتجر وقنوات البيع من هذه المساحة.",
     readOnly: "المتجر موقوف. يمكنك مراجعة البيانات فقط.",
+    setup: {
+      nextStepTitle: "الخطوة التالية",
+      stepsTitle: "خطوات الإعداد",
+      allRequiredDone: "اكتملت خطوات الإعداد. راجع المعاينة واختبر المتجر.",
+      activationNote: "تفعيل المتجر للبيع قرار مراجعة مستقل، ولا يتم من هذه القائمة.",
+      optional: "اختياري",
+      done: "مكتملة",
+      identity: {
+        label: "هوية المتجر",
+        detail: "الاسم والترحيب ورقم الدعم بالعربية والإنجليزية.",
+        action: "أكمل هوية المتجر",
+      },
+      catalog: {
+        label: "قسم ومنتج منشور",
+        detailNoCategory: "أنشئ قسمًا أولًا، ثم أضف منتجًا وانشره ليظهر في المعاينة.",
+        detailHasCategory: "أضف منتجًا وانشره ليظهر في المعاينة.",
+        actionAddCategory: "إضافة قسم",
+        actionAddProduct: "إضافة منتج",
+      },
+      storefrontBot: {
+        label: "بوت المتجر متصل",
+        detail: "اربط بوت تيليجرام ليتصفح المشترون المتجر ويقدموا الطلبات.",
+        action: "ربط بوت المتجر",
+      },
+      preview: {
+        label: "معاينة واختبار",
+        detail: "راجع شكل المتجر كما سيراه المشتري.",
+        action: "افتح المعاينة",
+      },
+      notificationBot: {
+        label: "بوت الإشعارات",
+        detail: "إشعارات تيليجرام لك عند ورود طلب أو تحويل.",
+        set: "مربوط",
+        unset: "غير مربوط",
+      },
+    },
+    attention: {
+      title: "يحتاج تدخلك",
+      orders: {
+        label: "طلبات تحتاج إجراءً",
+        detail: "طلبات بانتظار قبول أو دفع أو خطوة تنفيذ.",
+        action: "فتح الطلبات",
+      },
+      transfers: {
+        label: "تحويلات بانتظار المراجعة",
+        detail: "إثباتات تحويل أرسلها المشترون وتنتظر قرارك.",
+        action: "مراجعة التحويلات",
+      },
+      emptyTitle: "ابدأ باستقبال الطلبات",
+      emptyDetail: "أضف منتجًا منشورًا ليظهر في المتجر، ثم تابع طلباتك هنا.",
+      emptyPrimary: "إضافة منتج",
+      emptySecondary: "عرض الطلبات",
+    },
   },
   settings: {
     title: "الإعدادات",
@@ -106,6 +181,59 @@ const en: DashboardCopy = {
     title: "Home",
     description: "Manage the store and its sales channels from this workspace.",
     readOnly: "The store is suspended. You can review data only.",
+    setup: {
+      nextStepTitle: "Next step",
+      stepsTitle: "Setup steps",
+      allRequiredDone: "Setup steps are complete. Review the preview and test the store.",
+      activationNote: "Activating the store for selling is a separate review decision, not made from this list.",
+      optional: "Optional",
+      done: "Done",
+      identity: {
+        label: "Store identity",
+        detail: "Name, greeting and support phone in Arabic and English.",
+        action: "Complete store identity",
+      },
+      catalog: {
+        label: "Category and published product",
+        detailNoCategory: "Create a category first, then add a product and publish it to appear in the preview.",
+        detailHasCategory: "Add a product and publish it to appear in the preview.",
+        actionAddCategory: "Add category",
+        actionAddProduct: "Add product",
+      },
+      storefrontBot: {
+        label: "Store bot connected",
+        detail: "Link a Telegram bot so buyers can browse the store and place orders.",
+        action: "Link the store bot",
+      },
+      preview: {
+        label: "Preview and test",
+        detail: "Review the store as buyers will see it.",
+        action: "Open the preview",
+      },
+      notificationBot: {
+        label: "Notification bot",
+        detail: "Telegram alerts for you when an order or transfer arrives.",
+        set: "Linked",
+        unset: "Not linked",
+      },
+    },
+    attention: {
+      title: "Needs your attention",
+      orders: {
+        label: "Orders that need action",
+        detail: "Orders waiting for acceptance, payment or a fulfillment step.",
+        action: "Open orders",
+      },
+      transfers: {
+        label: "Transfers awaiting review",
+        detail: "Transfer proofs submitted by buyers and waiting for your decision.",
+        action: "Review transfers",
+      },
+      emptyTitle: "Start receiving orders",
+      emptyDetail: "Add a published product so it appears in the store, then follow your orders here.",
+      emptyPrimary: "Add product",
+      emptySecondary: "View orders",
+    },
   },
   settings: {
     title: "Settings",
