@@ -25,6 +25,38 @@ for (const width of [360, 1280]) {
     await expect(page.getByText("Public signup is closed")).toBeVisible();
   });
 
+  test(`login failure is explained without credentials in the URL at ${width}px`, async ({ page }) => {
+    const email = "synthetic-login@example.test";
+    const password = "synthetic-password-0001";
+    const methods: string[] = [];
+    const urls: string[] = [];
+    page.on("request", (request) => urls.push(decodeURIComponent(request.url())));
+    let status = 401;
+    await page.route("**/api/auth/login", async (route) => {
+      methods.push(route.request().method());
+      const code = status === 401 ? "invalid_credentials" : "internal";
+      await route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: { code } }) });
+    });
+
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/ar/login");
+    const submit = page.getByRole("button", { name: "تسجيل الدخول" });
+    await expect(submit).toBeEnabled();
+    await page.getByLabel("البريد الإلكتروني").fill(email);
+    await page.getByLabel("كلمة المرور").fill(password);
+    await submit.click();
+    const error = page.locator("form .form-error");
+    await expect(error).toHaveText("البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+
+    status = 500;
+    await submit.click();
+    await expect(error).toHaveText("حدث خطأ غير متوقع. أعد المحاولة لاحقًا.");
+
+    expect(methods).toEqual(["POST", "POST"]);
+    await expect(page).toHaveURL(/\/ar\/login$/);
+    expect(urls.some((url) => url.includes(email) || url.includes(password))).toBe(false);
+  });
+
   test(`invite without a token fails closed at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/en/invite");
@@ -36,3 +68,24 @@ for (const width of [360, 1280]) {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
+
+test.describe("before hydration", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the login form cannot submit credentials natively", async ({ page }) => {
+    const navigations: string[] = [];
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) navigations.push(`${request.method()} ${request.url()}`);
+    });
+    await page.goto("/ar/login");
+    await expect(page.locator("form")).toHaveAttribute("method", "post");
+    await expect(page.getByRole("button", { name: "تسجيل الدخول" })).toBeDisabled();
+
+    await page.getByLabel("البريد الإلكتروني").fill("synthetic-login@example.test");
+    await page.getByLabel("كلمة المرور").fill("synthetic-password-0001");
+    await page.getByLabel("كلمة المرور").press("Enter");
+
+    await expect(page).toHaveURL(/\/ar\/login$/);
+    expect(navigations).toHaveLength(1);
+  });
+});
