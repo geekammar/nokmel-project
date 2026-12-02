@@ -1,10 +1,12 @@
 "use client";
 
+import { storefrontMenuLabels, type StorefrontMenuEntry } from "@/shared/storefront-menu";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
+import { StateMessage } from "./state-message";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Settings = {
@@ -14,6 +16,8 @@ type Settings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  inquiryRecipient: "storefront" | "notification";
+  hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -29,6 +33,7 @@ type SaveResponse = {
 };
 
 export function StoreSettingsForm({
+  locale,
   storeId,
   settings,
   csrf,
@@ -40,6 +45,7 @@ export function StoreSettingsForm({
 }: {
   storeId: string;
   settings: Settings;
+  locale: "ar" | "en";
   csrf: string;
   copy: CatalogCopy["setup"];
   common: CatalogCopy["common"];
@@ -52,6 +58,8 @@ export function StoreSettingsForm({
   const [nameEn, setNameEn] = useState(settings.nameEn);
   const [greetingAr, setGreetingAr] = useState(settings.greetingAr);
   const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
+  const [inquiryRecipient, setInquiryRecipient] = useState(settings.inquiryRecipient);
+  const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
   const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
   const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
   const [coverMediaId, setCoverMediaId] = useState<string | null>(settings.coverMediaId);
@@ -78,6 +86,8 @@ export function StoreSettingsForm({
           greetingAr,
           greetingEn,
           supportPhone,
+          inquiryRecipient,
+          hiddenStorefrontEntries: hiddenEntries,
           defaultLocale,
           currency: "EGP",
           coverMediaId,
@@ -161,36 +171,19 @@ export function StoreSettingsForm({
           />
         </div>
       </div>
-      <div className="field-row">
-        <div className="field">
-          <label htmlFor="store-support">{copy.supportPhone}</label>
-          <input
-            id="store-support"
-            type="tel"
-            inputMode="tel"
-            dir="ltr"
-            maxLength={20}
-            required
-            value={supportPhone}
-            onChange={(event) => setSupportPhone(event.target.value)}
-            aria-invalid={fieldError === "supportPhone" || undefined}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="store-locale">{copy.defaultLocale}</label>
-          <select
-            id="store-locale"
-            value={defaultLocale}
-            onChange={(event) => setDefaultLocale(event.target.value as "ar" | "en")}
-          >
-            <option value="ar">{labels.locale.ar}</option>
-            <option value="en">{labels.locale.en}</option>
-          </select>
-        </div>
-      </div>
       <div className="field">
-        <span className="field-label">{copy.currency}</span>
-        <p className="readonly-value">{common.currency} (EGP)</p>
+        <label htmlFor="store-support">{copy.supportPhone}</label>
+        <input
+          id="store-support"
+          type="tel"
+          inputMode="tel"
+          dir="ltr"
+          maxLength={20}
+          required
+          value={supportPhone}
+          onChange={(event) => setSupportPhone(event.target.value)}
+          aria-invalid={fieldError === "supportPhone" || undefined}
+        />
       </div>
       <MediaUploadField
         storeId={storeId}
@@ -209,8 +202,61 @@ export function StoreSettingsForm({
           {common.remove}
         </button>
       ) : null}
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {status ? <p className="form-success" role="status">{status}</p> : null}
+
+      <details className="advanced-options">
+        <summary>{copy.advancedTitle}</summary>
+        <div className="advanced-options-body">
+          <p className="form-note">{copy.advancedHint}</p>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="store-locale">{copy.defaultLocale}</label>
+              <select
+                id="store-locale"
+                value={defaultLocale}
+                onChange={(event) => setDefaultLocale(event.target.value as "ar" | "en")}
+              >
+                <option value="ar">{labels.locale.ar}</option>
+                <option value="en">{labels.locale.en}</option>
+              </select>
+            </div>
+            <div className="field">
+              <span className="field-label">{copy.currency}</span>
+              <p className="readonly-value">{common.currency} (EGP)</p>
+            </div>
+          </div>
+          <fieldset className="storefront-menu-settings" disabled={disabled || pending}>
+            <legend>{locale === "ar" ? "أزرار الرئيسية في Telegram" : "Telegram home menu"}</legend>
+            <p className="form-note">
+              {locale === "ar" ? "عرض المنتجات والسلة يظهران دائمًا." : "All products and Cart are always visible."}
+            </p>
+            {(Object.keys(storefrontMenuLabels) as StorefrontMenuEntry[]).map((entry) => (
+              <label key={entry} className="storefront-menu-option">
+                <input
+                  type="checkbox"
+                  checked={!hiddenEntries.includes(entry)}
+                  onChange={(event) => {
+                    const visible = event.target.checked;
+                    setHiddenEntries((previous) => visible ? previous.filter((item) => item !== entry) : [...previous, entry]);
+                  }}
+                />
+                {storefrontMenuLabels[entry][locale === "ar" ? 0 : 1]}
+              </label>
+            ))}
+          </fieldset>
+          <div className="field">
+            <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات" : "Product inquiry recipient"}</label>
+            <select id="inquiry-recipient" value={inquiryRecipient} disabled={disabled || pending}
+              onChange={(event) => setInquiryRecipient(event.target.value === "notification" ? "notification" : "storefront")}>
+              <option value="storefront">{locale === "ar" ? "الحساب المرتبط ببوت المتجر" : "Account linked to the storefront bot"}</option>
+              <option value="notification">{locale === "ar" ? "الحساب المرتبط ببوت الإشعارات" : "Account linked to the notification bot"}</option>
+            </select>
+            <p className="form-note">{locale === "ar" ? "اربط حساب المستلم بالبوت المحدد قبل استقبال الاستفسارات." : "Link the recipient account to the selected bot before receiving inquiries."}</p>
+          </div>
+        </div>
+      </details>
+
+      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
+      {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       <button className="button" type="submit" disabled={disabled || pending}>
         {pending ? common.saving : copy.save}
       </button>

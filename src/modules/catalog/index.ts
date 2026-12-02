@@ -9,6 +9,8 @@ export {
   assertProductDescription,
   assertPriceMinor,
   assertProductId,
+  assertBuyerSearchQuery,
+  BUYER_SEARCH_QUERY_MAX_LENGTH,
   parseCatalogLimit,
   encodeCatalogCursor,
   decodeCatalogCursor,
@@ -25,6 +27,13 @@ export {
   listMerchantProducts,
   type MerchantProductListItem,
 } from "./list-merchant-products";
+export { countPublishedProducts } from "./count-published-products";
 export { getMerchantProduct } from "./get-merchant-product";
 export { getBuyerCatalog, type BuyerCatalog, type BuyerCatalogItem } from "./buyer-catalog";
+export { getBuyerProduct } from "./get-buyer-product";
+export {
+  getBuyerCategory,
+  type BuyerCategorySummary,
+} from "./get-buyer-category";
+export { listBuyerCategories, type BuyerCategory } from "./list-buyer-categories";
 export type { MerchantProduct } from "./load-product";

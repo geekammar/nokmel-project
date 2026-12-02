@@ -1,0 +1,232 @@
+import { createHash, randomBytes } from "node:crypto";
+import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, stores,
+  type ManagedBotAttempt,
+} from "@/db/schema";
+import type { Database, Executor } from "@/db/types";
+import { AppError, assertUuid, type Principal } from "../identity";
+import { activeManagedOwner } from "./managed-bot-binding";
+import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
+import { startNotificationBotLink } from "./notification-bot";
+import {
+  decryptChannelSecret, encryptChannelSecret, generateChannelSecret, hashChannelSecret,
+} from "./secret-box";
+import { startTelegramBotLink } from "./start-link";
+import {
+  TelegramProviderError, type TelegramManagerProvider, type TelegramProvider,
+} from "./telegram-provider";
+import { LINK_ATTEMPT_TTL_MS } from "./validation";
+
+type ManagedRequest = {
+  storeId: string;
+  purpose: ManagedBotPurpose;
+  owner: Principal;
+  now?: Date;
+};
+
+function findAttempt(db: Executor, input: ManagedRequest, managerBotId: string, now: Date, id?: string) {
+  return db.select().from(managedBotAttempts).where(and(
+    eq(managedBotAttempts.storeId, input.storeId),
+    eq(managedBotAttempts.purpose, input.purpose),
+    eq(managedBotAttempts.managerBotId, managerBotId),
+    gt(managedBotAttempts.expiresAt, now),
+    isNull(managedBotAttempts.revokedAt),
+    id ? eq(managedBotAttempts.id, id) : isNull(managedBotAttempts.provisionedAt),
+  )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+}
+
+function ownerView(attempt: ManagedBotAttempt, username: string) {
+  return {
+    id: attempt.id,
+    expiresAt: attempt.expiresAt,
+    telegramUserId: attempt.telegramUserId,
+    telegramUsername: attempt.telegramUsername,
+    botUsername: attempt.childBotId ? attempt.suggestedUsername : null,
+    managerLink: attempt.challengeCiphertext
+      ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
+      : null,
+  };
+}
+
+function expiredView(attempt: ManagedBotAttempt) {
+  // A reload after the deadline must explain the state instead of looking fresh.
+  return {
+    id: attempt.id,
+    expiresAt: attempt.expiresAt,
+    telegramUserId: null,
+    telegramUsername: null,
+    botUsername: null,
+    managerLink: null,
+    expired: true,
+  };
+}
+
+function assertOwner(attempt: ManagedBotAttempt, ownerId: string) {
+  if (attempt.ownerId !== ownerId) throw new AppError("forbidden", 403);
+}
+
+export async function managedBotAttempt(db: Database, input: ManagedRequest & { start: boolean }) {
+  const manager = managedBotConfig(input.purpose);
+  const now = input.now ?? new Date();
+  const result = await db.transaction(async (tx) => {
+    // Serialize creation for both purposes and check membership after locking the store.
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, input.storeId)).for("update").limit(1);
+    if (!store || !(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+
+    const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
+    const [bot] = await tx.select({ status: bots.status, verified: bots.providerVerifiedAt }).from(bots)
+      .where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).limit(1);
+    if (bot?.status === "active") {
+      if (input.start) throw new AppError("conflict", 409);
+      return { kind: "none", attempt: null } as const;
+    }
+
+    const [current] = await findAttempt(tx, input, manager.botId, now);
+    if (current) {
+      assertOwner(current, input.owner.userId);
+      return { kind: "live", attempt: current } as const;
+    }
+    if (input.purpose === "storefront") {
+      const [created] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.storeId, input.storeId),
+        eq(managedBotAttempts.ownerId, input.owner.userId),
+        eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.managerBotId, manager.botId),
+        isNotNull(managedBotAttempts.childBotId),
+        isNotNull(managedBotAttempts.telegramUserId),
+        isNull(managedBotAttempts.revokedAt),
+      )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+      if (created) return { kind: "recover", attempt: created } as const;
+    }
+    if (!input.start) {
+      const [latest] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.storeId, input.storeId),
+        eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.managerBotId, manager.botId),
+        isNull(managedBotAttempts.revokedAt),
+        isNull(managedBotAttempts.provisionedAt),
+      )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+      if (latest && latest.expiresAt <= now) {
+        assertOwner(latest, input.owner.userId);
+        return { kind: "expired", attempt: latest } as const;
+      }
+      return { kind: "none", attempt: null } as const;
+    }
+    if (bot?.status === "linking" && bot.verified) {
+      const links = input.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
+      const [pending] = await tx.select({ id: links.id }).from(links).where(and(
+        eq(links.storeId, input.storeId),
+        gt(links.expiresAt, now),
+        inArray(links.state, ["awaiting_telegram", "candidate_recorded"]),
+      )).limit(1);
+      if (pending) throw new AppError("conflict", 409);
+    }
+
+    const challenge = generateChannelSecret();
+    const suffix = randomBytes(10).toString("hex");
+    const prefix = input.purpose === "storefront" ? "nks" : "nkm";
+    const [next] = await tx.insert(managedBotAttempts).values({
+      storeId: input.storeId,
+      ownerId: input.owner.userId,
+      purpose: input.purpose,
+      managerBotId: manager.botId,
+      suggestedUsername: `${prefix}_${suffix}_bot`,
+      challengeHash: hashChannelSecret(challenge),
+      challengeCiphertext: encryptChannelSecret(challenge),
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+    }).returning();
+    return { kind: "live", attempt: next } as const;
+  });
+  if (result.kind === "none") return null;
+  if (result.kind === "recover") {
+    return { ...ownerView(result.attempt, manager.username), managerLink: null, recover: true };
+  }
+  return result.kind === "expired"
+    ? expiredView(result.attempt)
+    : ownerView(result.attempt, manager.username);
+}
+
+export async function provisionManagedBot(db: Database, input: ManagedRequest & {
+  attemptId: unknown;
+  managerProvider: TelegramManagerProvider;
+  provider: TelegramProvider;
+}) {
+  const manager = managedBotConfig(input.purpose);
+  const now = input.now ?? new Date();
+  const attemptId = assertUuid(input.attemptId, "attemptId");
+  const attempt = await db.transaction(async (tx) => {
+    const [live] = await findAttempt(tx, input, manager.botId, now, attemptId);
+    if (live && !live.provisionedAt) return live;
+    if (input.purpose !== "storefront") return live;
+    const [existing] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.id, attemptId),
+      eq(managedBotAttempts.storeId, input.storeId),
+      eq(managedBotAttempts.ownerId, input.owner.userId),
+      eq(managedBotAttempts.purpose, "storefront"),
+      eq(managedBotAttempts.managerBotId, manager.botId),
+      isNull(managedBotAttempts.revokedAt),
+    )).for("update").limit(1);
+    if (!existing?.childBotId || !existing.telegramUserId) return undefined;
+    if (!(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    const [connection] = await tx.select({ status: channelConnections.status })
+      .from(channelConnections).where(eq(channelConnections.storeId, input.storeId)).limit(1);
+    if (connection?.status === "active") throw new AppError("conflict", 409);
+    const [pending] = await tx.select({ id: channelLinkAttempts.id }).from(channelLinkAttempts).where(and(
+      eq(channelLinkAttempts.storeId, input.storeId),
+      gt(channelLinkAttempts.expiresAt, now),
+      inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+    )).limit(1);
+    if (pending && live?.provisionedAt) return live;
+    if (pending) throw new AppError("conflict", 409);
+    if (!existing.provisionedAt && existing.expiresAt > now) return existing;
+    const [renewed] = await tx.update(managedBotAttempts).set({
+      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+      provisionedAt: null,
+      challengeCiphertext: null,
+    }).where(eq(managedBotAttempts.id, existing.id)).returning();
+    return renewed;
+  });
+  if (!attempt) throw new AppError("not_found", 404);
+  assertOwner(attempt, input.owner.userId);
+  if (!attempt.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
+  if (!(await activeManagedOwner(db, input.storeId, input.owner.userId))) {
+    throw new AppError("forbidden", 403);
+  }
+  if (attempt.provisionedAt) return;
+  let token: string;
+  try {
+    token = await input.managerProvider.getManagedBotToken({
+      token: manager.token, botId: attempt.childBotId,
+    });
+    if (token.split(":")[0] !== attempt.childBotId) {
+      throw new AppError("channel_provider_error", 502);
+    }
+  } catch (error) {
+    if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+    throw error;
+  }
+  const start = input.purpose === "storefront" ? startTelegramBotLink : startNotificationBotLink;
+  const originalExpiry = attempt.createdAt.getTime() + LINK_ATTEMPT_TTL_MS;
+  // A renewed proof must not replay the completed or expired operation.
+  const hash = createHash("sha256").update(`${attempt.id}:${attempt.expiresAt.getTime()}`).digest("hex");
+  const operationKey = attempt.expiresAt.getTime() === originalExpiry
+    ? attemptId
+    : `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  return start(db, input.owner, {
+    storeId: input.storeId,
+    botToken: token,
+    operationKey,
+    managedProvisioningId: attemptId,
+    appOrigin: manager.origin,
+    provider: input.provider,
+    now: input.now,
+  });
+}

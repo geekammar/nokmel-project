@@ -1,0 +1,118 @@
+export type TelegramInlineButton = {
+  text: string;
+  callbackData?: string;
+  url?: string;
+};
+
+export type TelegramKeyboard = TelegramInlineButton[][];
+
+export type TelegramBotIdentity = {
+  canManageBots?: boolean;
+  id: string;
+  username: string;
+};
+
+export type TelegramProviderErrorCode =
+  | "provider_rejected"
+  | "rich_rejected"
+  | "widget_rejected"
+  | "provider_unavailable"
+  | "ambiguous"
+  | "message_not_found"
+  | "message_not_modified";
+
+export class TelegramProviderError extends Error {
+  readonly code: TelegramProviderErrorCode;
+  readonly retryAfterSeconds: number | null;
+
+  constructor(code: TelegramProviderErrorCode, retryAfterSeconds?: number) {
+    super(code);
+    this.name = "TelegramProviderError";
+    this.code = code;
+    this.retryAfterSeconds =
+      typeof retryAfterSeconds === "number" &&
+      Number.isSafeInteger(retryAfterSeconds) &&
+      retryAfterSeconds > 0
+        ? retryAfterSeconds
+        : null;
+  }
+}
+
+export type TelegramProvider = {
+  getMe(input: { token: string }): Promise<TelegramBotIdentity>;
+  getWebhookUrl(input: { token: string }): Promise<string>;
+  setWebhook(input: { token: string; url: string; secretToken: string; allowWidgetQueries?: boolean }): Promise<void>;
+  sendMessage(input: {
+    token: string;
+    chatId: string;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editMessageText(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    text: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void>;
+  sendRichMessage?(input: {
+    token: string;
+    chatId: string;
+    html: string;
+    keyboard: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editRichMessage?(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    html: string;
+    keyboard: TelegramKeyboard;
+  }): Promise<void>;
+  sendQuantityWidget?(input: {
+    token: string;
+    chatId: string;
+    html: string;
+    keyboard: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  answerQuantityWidget?(input: {
+    token: string;
+    queryId: string;
+    result: "ok" | "unavailable";
+  }): Promise<void>;
+  sendPhoto(input: {
+    token: string;
+    chatId: string;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
+  editMessageMedia(input: {
+    token: string;
+    chatId: string;
+    messageId: number;
+    photoUrl: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<void>;
+  deleteMessage(input: { token: string; chatId: string; messageId: number }): Promise<void>;
+  downloadFile(input: { token: string; fileId: string }): Promise<Buffer>;
+  answerCallbackQuery(input: {
+    token: string;
+    callbackQueryId: string;
+    text?: string;
+  }): Promise<void>;
+};
+
+export type TelegramManagerProvider = {
+  setManagerWebhook(input: { token: string; url: string; secretToken: string }): Promise<void>;
+  requestManagedBot(input: {
+    token: string;
+    chatId: string;
+    text: string;
+    label: string;
+    requestId: number;
+    suggestedName: string;
+    suggestedUsername: string;
+  }): Promise<{ messageId: number }>;
+  getManagedBotToken(input: { token: string; botId: string }): Promise<string>;
+};

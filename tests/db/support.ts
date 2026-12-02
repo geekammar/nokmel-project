@@ -56,7 +56,7 @@ export function openDatabase(url: string): { db: Database; close: () => Promise<
 export async function truncateIdentityTables(db: Database): Promise<void> {
   await db.execute(
     sql.raw(
-      "truncate table media_blobs, media_assets, inventory, product_skus, products, categories, store_shipping_zones, sessions, invitations, memberships, stores, users, auth_throttles, operation_keys restart identity cascade",
+      "truncate table notification_delivery_attempts, notification_events, notification_targets, notification_bot_updates, notification_bot_attempts, notification_bots, scheduler_leases, manual_payment_events, manual_payment_reviews, manual_payment_evidence_blobs, manual_payment_evidence, manual_payment_attempts, manual_wallet_settings, notification_intents, inventory_reservations, order_events, order_lines, orders, checkout_quotes, checkout_cart_items, checkout_carts, order_number_counters, channel_inquiries, channel_updates, channel_buyer_sessions, channel_buyers, channel_link_attempts, channel_connections, media_blobs, media_assets, inventory, product_skus, products, categories, store_shipping_zones, sessions, invitations, memberships, stores, users, auth_throttles, operation_keys restart identity cascade",
     ),
   );
 }

@@ -1,3 +1,4 @@
+import { isStorefrontMenuEntry } from "@/shared/storefront-menu";
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores } from "@/db/schema";
@@ -28,6 +29,8 @@ export type UpdatedStoreSettings = {
   greetingAr: string;
   greetingEn: string;
   supportPhone: string;
+  inquiryRecipient: "storefront" | "notification";
+  hiddenStorefrontEntries: string[];
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -53,6 +56,8 @@ export async function updateStoreSettings(
     greetingAr: unknown;
     greetingEn: unknown;
     supportPhone: unknown;
+    inquiryRecipient?: unknown;
+    hiddenStorefrontEntries?: unknown;
     defaultLocale: unknown;
     currency: unknown;
     coverMediaId?: unknown;
@@ -68,6 +73,14 @@ export async function updateStoreSettings(
   const greetingAr = assertStoreGreeting(input.greetingAr, "greetingAr");
   const greetingEn = assertStoreGreeting(input.greetingEn, "greetingEn");
   const supportPhone = assertSupportPhone(input.supportPhone);
+  const { inquiryRecipient } = input;
+  if (inquiryRecipient !== undefined && inquiryRecipient !== "storefront" && inquiryRecipient !== "notification") {
+    throw new AppError("invalid_input", 400, { field: "inquiryRecipient" });
+  }
+  const entries = input.hiddenStorefrontEntries;
+  if (entries !== undefined && (!Array.isArray(entries) || entries.length > 6 || !entries.every(isStorefrontMenuEntry))) {
+    throw new AppError("invalid_input", 400, { field: "hiddenStorefrontEntries" });
+  }
   const defaultLocale = assertStoreLocale(input.defaultLocale);
   const currency = assertStoreCurrency(input.currency);
   const expectedRevision = assertRevision(input.expectedRevision);
@@ -88,6 +101,8 @@ export async function updateStoreSettings(
           greetingAr: stores.greetingAr,
           greetingEn: stores.greetingEn,
           supportPhone: stores.supportPhone,
+          inquiryRecipient: stores.inquiryRecipient,
+          hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
           defaultLocale: stores.defaultLocale,
           currency: stores.currency,
           coverMediaId: stores.coverMediaId,
@@ -133,6 +148,8 @@ export async function updateStoreSettings(
         greetingAr,
         greetingEn,
         supportPhone,
+        inquiryRecipient,
+        hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
         defaultLocale,
         currency,
         coverMediaId,
@@ -147,6 +164,8 @@ export async function updateStoreSettings(
         greetingAr: stores.greetingAr,
         greetingEn: stores.greetingEn,
         supportPhone: stores.supportPhone,
+        inquiryRecipient: stores.inquiryRecipient,
+        hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
         defaultLocale: stores.defaultLocale,
         currency: stores.currency,
         coverMediaId: stores.coverMediaId,

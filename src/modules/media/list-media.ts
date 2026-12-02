@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Database, Executor } from "@/db/types";
+import type { Executor } from "@/db/types";
 import { mediaAssets } from "@/db/schema";
 
 export type MediaSummary = {
@@ -38,7 +38,7 @@ export async function getProductMediaForMerchant(
 }
 
 export async function getPublicProductMediaMap(
-  db: Database,
+  db: Executor,
   storeId: string,
   productIds: string[],
 ): Promise<Map<string, MediaSummary>> {

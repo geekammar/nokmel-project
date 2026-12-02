@@ -13,6 +13,11 @@
   --focus: var(--sapphire);
   --font-ar: "IBM Plex Sans Arabic", Tahoma, sans-serif;
   --font-en: "Geist Variable", system-ui, sans-serif;
+  /* Status tokens from the Deep Sapphire kit (light values). */
+  --success: #16734c;
+  --warning: #9a6200;
+  --error: #b43d42;
+  --info: #245db0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -24,6 +29,12 @@
     --action: var(--frost);
     --on-action: var(--navy);
     --focus: var(--frost);
+    /* The kit defines light-only state values; these are contrast-checked
+       derived variants for dark surfaces (see the UX-03 report). */
+    --success: #66c48f;
+    --warning: #e7bd68;
+    --error: #e38f96;
+    --info: #93b7f0;
   }
 }
 * { box-sizing: border-box; }
@@ -97,7 +108,7 @@ a.entity-title:hover { text-decoration: underline; }
 .store-card-heading h2 { margin: 0; font-size: 1.15rem; }
 .store-card .muted { margin: 0; }
 .empty-panel { justify-items: start; }
-.detail-list { display: grid; gap: .75rem; margin: 0; padding: 0; }
+.detail-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin: 0; padding: 0; }
 .detail-list div { display: grid; gap: .15rem; }
 .detail-list dt { color: var(--muted); font-size: .875rem; }
 .detail-list dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -132,7 +143,7 @@ a.entity-title:hover { text-decoration: underline; }
 .zone-row { display: grid; gap: .75rem; inline-size: 100%; }
 .section-heading-inline { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .section-heading-inline h2 { margin: 0; font-size: 1.2rem; }
-.workspace-main { display: grid; gap: 1.25rem; padding-block: 2rem 4rem; }
+.workspace-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2rem 4rem; }
 .workspace-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .workspace-grid { display: grid; gap: 1.25rem; align-items: start; }
 .workspace-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
@@ -174,3 +185,242 @@ a.entity-title:hover { text-decoration: underline; }
 @media (min-width: 64rem) {
   .workspace-grid { grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 1fr); }
 }
+.channel-panel { gap: 1rem; }
+.channel-panel h3 { margin: 0; font-size: 1rem; }
+.channel-state { display: grid; gap: .85rem; justify-items: start; }
+.channel-state p { margin: 0; }
+.channel-state .button { text-decoration: none; }
+@media (max-width: 35.99rem) {
+  .channel-state { inline-size: 100%; }
+  .channel-state .button { inline-size: 100%; }
+}
+
+.order-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.order-card { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: .9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.order-card-attention { border-inline-start: 4px solid #b45309; }
+.order-card-main { display: grid; gap: .35rem; min-inline-size: 0; flex: 1 1 16rem; }
+.order-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.order-card-title .badge { margin-inline-start: 0; }
+.order-card-main .muted { margin: 0; font-size: .9375rem; }
+.order-card-side { display: grid; gap: .5rem; justify-items: end; }
+.order-next { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.order-next .muted { display: block; font-size: .9375rem; }
+.order-total { font-weight: 700; white-space: nowrap; }
+.pagination-row { display: flex; justify-content: flex-end; }
+.order-next-panel { border-color: var(--action); }
+.order-actions { display: grid; gap: .85rem; justify-items: start; inline-size: 100%; }
+.order-actions > .button { inline-size: auto; }
+.order-action-form { display: grid; gap: .85rem; inline-size: 100%; justify-items: start; }
+.order-secondary-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.order-detail-grid { display: grid; gap: 1.25rem; align-items: start; }
+.order-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.order-lines li { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; padding-block: .75rem; border-block-start: 1px solid var(--border); }
+.order-lines li:first-child { border-block-start: 0; }
+.order-lines .muted { display: block; font-size: .875rem; margin-block-start: .2rem; }
+.order-audit { list-style: none; margin: 0; padding: 0; display: grid; gap: .9rem; }
+.order-audit li { display: grid; gap: .3rem; padding-block-start: .9rem; border-block-start: 1px solid var(--border); }
+.order-audit li:first-child { border-block-start: 0; padding-block-start: 0; }
+.order-audit-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.order-audit p { margin: 0; overflow-wrap: anywhere; }
+.order-audit-address { margin-block-start: .35rem; }
+.badge-order-pending { color: #8a4b00; border-color: #8a4b00; }
+.badge-order-accepted, .badge-order-preparing { background: var(--action); color: var(--on-action); border-color: var(--action); }
+.badge-order-shipped { color: #173f73; border-color: #173f73; }
+.badge-order-delivered { color: #146c43; border-color: #146c43; }
+.badge-order-collected { background: #146c43; color: #fff; border-color: #146c43; }
+.badge-order-delivery_failed { color: #b42318; border-color: #b42318; }
+.badge-order-cancelled, .badge-order-returned { color: var(--muted); }
+/* Payment status is visually separate from fulfillment (kit state colors,
+   outlined; the text label stays the source of truth). */
+.badge-payment { margin-inline-start: 0; background: var(--page); border-style: solid; }
+.badge-payment-cod_pending, .badge-payment-wallet_awaiting_proof { color: var(--info); border-color: currentColor; }
+.badge-payment-wallet_under_review { color: var(--warning); border-color: currentColor; }
+.badge-payment-cod_collected, .badge-payment-wallet_verified { color: var(--success); border-color: currentColor; }
+.badge-payment-cod_cancelled, .badge-payment-wallet_expired, .badge-payment-wallet_cancelled { color: var(--muted); border-color: var(--border); }
+.badge-payment-wallet_rejected, .badge-payment-wallet_refund_due { color: var(--error); border-color: currentColor; }
+@media (min-width: 52rem) {
+  .order-detail-grid { grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr); }
+}
+@media (max-width: 35.99rem) {
+  .order-card-side { justify-items: start; inline-size: 100%; }
+  .order-card-side .button, .order-actions > .button, .order-action-form .button { inline-size: 100%; }
+  .order-secondary-actions .button { flex: 1 1 auto; }
+}
+
+.check-field { display: flex; align-items: center; gap: .6rem; min-block-size: 44px; }
+.check-field input { inline-size: 1.25rem; block-size: 1.25rem; }
+.payment-section { border-inline-start: 4px solid var(--action); }
+.payment-review { display: grid; gap: .85rem; border-block-start: 1px solid var(--border); padding-block-start: 1rem; }
+.payment-review-late { border-inline-start: 4px solid #b45309; padding-inline-start: 1rem; }
+.payment-review-actions { display: grid; gap: .65rem; }
+.payment-review-actions form { display: grid; gap: .45rem; justify-items: start; }
+.payment-review-actions .button { inline-size: auto; }
+@media (max-width: 480px) {
+  .payment-review-actions .button { inline-size: 100%; }
+}
+
+.notification-delivery { display: grid; gap: .85rem; border-block-start: 1px solid var(--border); padding-block-start: 1rem; }
+.notification-delivery h3 { margin: 0; }
+.notification-actions { flex-wrap: wrap; }
+.notification-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
+.notification-counts div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; border: 1px solid var(--border); border-radius: .75rem; padding: .55rem .7rem; min-inline-size: 0; }
+.notification-counts dt { color: var(--muted); font-size: .875rem; }
+.notification-counts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.notification-events li { align-items: flex-start; }
+.notification-events .button { inline-size: auto; }
+@media (max-width: 35.99rem) {
+  .notification-actions .button, .notification-events .button { inline-size: 100%; }
+}
+
+.storefront-menu-settings {
+  min-inline-size: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+.storefront-menu-settings legend { padding-inline: 0.35rem; font-weight: 600; }
+.storefront-menu-option {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.storefront-menu-option input[type="checkbox"] { inline-size: 1.1rem; block-size: 1.1rem; margin: 0; }
+
+/* Merchant store shell (UX-02): quiet header, bottom bar ≤767px, sidebar ≥768px */
+.store-shell { min-block-size: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.store-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-block: 0.625rem; padding-inline: clamp(1.125rem, 4vw, 3rem); border-block-end: 1px solid var(--border); background: var(--surface); }
+.store-header-brand { display: inline-flex; align-items: center; gap: 0.5rem; min-block-size: 44px; font-size: 1.05rem; font-weight: 600; color: var(--action); text-decoration: none; }
+/* Completion Mark from the approved kit assets (UX-04). Each asset carries its
+   own baked surface, so the tile matches it; the geometry is never redrawn. */
+.store-header-mark { display: inline-grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #f5f7fb; flex: none; }
+.store-header-mark img { inline-size: 100%; block-size: 100%; display: block; }
+.store-header-mark-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .store-header-mark { background: #111b2d; }
+  .store-header-mark-light { display: none; }
+  .store-header-mark-dark { display: block; }
+}
+/* Wordmark: Alexandria Bold for Arabic, Geist Semibold for English (kit). */
+.store-header-wordmark { font-family: "Alexandria", "IBM Plex Sans Arabic", Tahoma, sans-serif; font-weight: 700; letter-spacing: 0; }
+[lang="en"] .store-header-wordmark { font-family: "Geist Variable", system-ui, sans-serif; font-weight: 600; }
+.store-header-context { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.9375rem; color: var(--muted); min-inline-size: 0; }
+.store-header-back { color: var(--muted); text-decoration: none; }
+.store-header-back:hover { text-decoration: underline; }
+.store-header-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.store-header-context .badge { margin-inline-start: 0; }
+.store-header-actions { margin-inline-start: auto; }
+.skip-link { position: fixed; inset-block-start: 0.5rem; inset-inline-start: 0.5rem; z-index: 30; background: var(--action); color: var(--on-action); padding: 0.6rem 1rem; border-radius: 10px; font-weight: 600; text-decoration: none; transform: translateY(-300%); }
+.skip-link:focus { transform: none; }
+.store-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.store-main { min-inline-size: 0; padding-inline: clamp(1.125rem, 4vw, 3rem); padding-block: 1.5rem calc(5.5rem + env(safe-area-inset-bottom)); }
+.store-main h1:focus { outline: none; }
+.store-main .panel, .store-main .form-card, .store-main .status-panel { min-inline-size: 0; grid-template-columns: minmax(0, 1fr); }
+.store-main .channel-state, .store-main .notification-delivery { grid-template-columns: minmax(0, 1fr); }
+.store-main .channel-state p { min-inline-size: 0; overflow-wrap: anywhere; }
+.store-nav { position: fixed; z-index: 20; inset-inline: 0; inset-block-end: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface); border-block-start: 1px solid var(--border); padding-block: 0.375rem calc(0.375rem + env(safe-area-inset-bottom)); }
+.store-nav-item { display: inline-grid; grid-template-rows: auto auto; justify-items: center; align-content: center; gap: 0.15rem; min-block-size: 48px; color: var(--muted); text-decoration: none; font-size: 0.75rem; font-weight: 600; border-radius: 10px; padding-inline: 0.25rem; }
+.store-nav-item svg { inline-size: 22px; block-size: 22px; }
+.store-nav-item[aria-current="page"] { color: var(--action); }
+.store-nav-item:hover { color: var(--text); }
+.settings-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.settings-list li { margin: 0; }
+.settings-link { display: grid; gap: 0.2rem; padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); text-decoration: none; color: var(--text); }
+.settings-link:hover { border-color: var(--sapphire); }
+.settings-link .muted { margin: 0; }
+.settings-link-title { font-weight: 600; }
+@media (min-width: 48rem) {
+  .store-body { grid-template-columns: 12.5rem minmax(0, 1fr); }
+  .store-nav { position: sticky; inset-block-start: 0; align-self: start; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.25rem; padding: 1rem 0.75rem; border-block-start: 0; border-inline-end: 1px solid var(--border); }
+  .store-nav-item { grid-template-rows: none; grid-template-columns: auto minmax(0, 1fr); justify-items: start; justify-content: start; align-content: center; gap: 0.6rem; font-size: 0.9375rem; padding-inline: 0.75rem; min-block-size: 44px; text-align: start; }
+  .store-main { padding-block: 1.5rem 4rem; }
+}
+
+/* Merchant home reading model (UX-03) */
+.home-stack { display: grid; gap: 1.25rem; align-items: start; }.home-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.home-card { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); text-decoration: none; min-block-size: 44px; }
+a.home-card:hover { border-color: var(--sapphire); }
+@media (prefers-color-scheme: dark) {
+  /* Sapphire fails AA contrast on dark surfaces (2.74:1 on #202D44); hover
+     feedback switches to the Frost action color there. */
+  a.home-card:hover { border-color: var(--frost); }
+  .settings-link:hover { border-color: var(--frost); }
+}
+a.home-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home-card-icon { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; border-radius: 10px; background: var(--page); color: var(--warning); flex: none; }
+.home-card-main { display: grid; gap: 0.2rem; min-inline-size: 0; flex: 1 1 12rem; }
+.home-card-title { font-weight: 700; }
+.home-card-detail { color: var(--muted); font-size: 0.9375rem; line-height: 1.6; }
+.home-card-count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--action); background: var(--page); border: 1px solid var(--border); border-radius: 999px; padding: 0.2rem 0.7rem; }
+.home-card-action { display: inline-flex; align-items: center; min-block-size: 44px; padding-inline: 0.9rem; border-radius: 10px; font-weight: 600; color: var(--action); inline-size: 100%; }
+.home-card-next { display: grid; gap: 0.4rem; justify-items: start; border-color: var(--action); }
+.home-card-next .home-card-kicker { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.home-card-next .home-card-action { inline-size: auto; background: var(--action); color: var(--on-action); margin-block-start: 0.25rem; }
+.home-step-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.home-step { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; padding-block: 0.85rem; border-block-start: 1px solid var(--border); text-decoration: none; color: var(--text); min-block-size: 44px; }
+.home-step-list li:first-child .home-step { border-block-start: 0; }
+a.home-step:hover .home-step-label { text-decoration: underline; }
+a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 10px; }
+.home-step-icon { display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; flex: none; color: var(--muted); margin-block-start: 0.15rem; }
+.home-step-done .home-step-icon { color: var(--success); }
+.home-step-current .home-step-icon { color: var(--action); }
+.home-step-main { display: grid; gap: 0.2rem; min-inline-size: 0; flex: 1 1 14rem; }
+.home-step-label { font-weight: 600; }
+.home-step-detail { color: var(--muted); font-size: 0.9375rem; line-height: 1.6; }
+.home-step-state { color: var(--success); font-size: 0.875rem; font-weight: 600; }
+.home-step-pending .home-step-state, .home-step-optional .home-step-state { color: var(--muted); font-weight: 400; }
+.home-step-action { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; padding-inline: 0.9rem; border-radius: 10px; background: var(--action); color: var(--on-action); font-weight: 600; font-size: 0.9375rem; }
+.home-step-optional-badge { color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0.05rem 0.5rem; font-size: 0.75rem; font-weight: 600; }
+.home-completion { margin: 0; line-height: 1.7; border-inline-start: 3px solid var(--success); padding-inline-start: 0.75rem; }
+.home-empty { justify-items: start; }
+.home-empty-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+@media (max-width: 35.99rem) {
+  .home-empty-actions { inline-size: 100%; }
+  .home-empty-actions .button { inline-size: 100%; }
+  .home-card .home-card-action { inline-size: 100%; justify-content: center; }
+  .home-step .home-step-action { inline-size: 100%; }
+}
+
+/* UX-04 settings and daily-work screens */
+/* Card surfaces use the 16px corner from the batch contract; inner list rows
+   were 12px and are aligned to the same corner. */
+.order-card, .product-list-item { border-radius: 16px; }
+
+/* State messages: kit state colors with text + icon (never color alone). */
+.state-message { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0; line-height: 1.6; font-weight: 600; overflow-wrap: anywhere; }
+.state-message svg { flex: none; margin-block-start: 0.15rem; }
+.state-message-success { color: var(--success); }
+.state-message-warning { color: var(--warning); }
+.state-message-error { color: var(--error); }
+.state-message-info { color: var(--info); }
+.state-message.form-success, .state-message.form-error, .state-message.form-notice { font-weight: 600; }
+
+/* Progressive disclosure: advanced options (storefront) and notification
+   delivery details. Native details/summary keeps the disclosure keyboard and
+   touch friendly (min 44px target). */
+.advanced-options, .notification-details { border: 1px solid var(--border); border-radius: 10px; padding: 0; background: var(--page); }
+.advanced-options summary, .notification-details summary { display: flex; align-items: center; min-block-size: 44px; padding: 0.6rem 1rem; cursor: pointer; font-weight: 600; color: var(--text); list-style: none; border-radius: 10px; }
+.advanced-options summary::-webkit-details-marker, .notification-details summary::-webkit-details-marker { display: none; }
+.advanced-options summary:focus-visible, .notification-details summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.advanced-options[open], .notification-details[open] { padding: 0 1rem 1rem; }
+.advanced-options[open] summary, .notification-details[open] summary { padding-inline: 0; }
+.advanced-options-body { display: grid; gap: 1rem; margin: 0; }
+
+/* Wallet activation summary rows. */
+.wallet-summary { display: grid; gap: 0.85rem; justify-items: start; }
+.wallet-summary-row { display: flex; align-items: flex-start; gap: 0.65rem; line-height: 1.6; }
+.wallet-summary-row svg { flex: none; margin-block-start: 0.15rem; }
+.wallet-summary-label { font-weight: 700; }
+.wallet-summary-detail { color: var(--muted); }
+
+/* Products create section: the add-category action next to the create action. */
+.product-create-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+@media (max-width: 35.99rem) {
+  .product-create-actions { inline-size: 100%; }
+  .product-create-actions .button { inline-size: 100%; }
+}
+
+/* Notification delivery details sit inside the disclosure; drop the double
+   separator the standalone section used to draw. */
+.notification-details .notification-delivery { border-block-start: 0; padding-block-start: 0.5rem; }

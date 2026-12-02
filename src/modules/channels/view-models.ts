@@ -1,0 +1,117 @@
+import type { BuyerCatalogItem } from "../catalog";
+import type { BuyerOrder, CheckoutStepValue } from "../checkout";
+
+export type ChannelNavigationAction = "home" | "back";
+
+export type ChannelHomeView = {
+  kind: "home";
+  storeName: string;
+  greeting: string;
+  coverMediaId: string | null;
+  cartCount: number;
+  hasOffers?: boolean;
+  contactUsername?: string | null;
+  hiddenEntries: string[];
+  categories: { id: string; name: string }[];
+};
+
+export type ChannelResultsView = {
+  kind: "results";
+  cartCount: number;
+  title: string;
+  items: BuyerCatalogItem[];
+  hasPrevious: boolean;
+  hasNext: boolean;
+};
+
+export type ChannelProductView = {
+  kind: "product";
+  product: BuyerCatalogItem;
+  cartQuantity: number;
+  selectingQuantity?: boolean;
+  cartCount: number;
+};
+
+export type ChannelCartItemView = {
+  skuId: string;
+  productId: string;
+  name: string;
+  unitPriceMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+};
+
+export type ChannelCartView = {
+  kind: "cart";
+  items: ChannelCartItemView[];
+  subtotalMinor: number;
+  currency: "EGP";
+};
+
+export type ChannelQuoteLineView = {
+  skuId: string;
+  name: string;
+  unitPriceMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+};
+
+export type ChannelQuoteView = {
+  id: string;
+  version: number;
+  checkoutKey: string;
+  paymentMethod: "cod" | "manual_wallet";
+  paymentRecipientName: string | null;
+  paymentRecipientPhone: string | null;
+  paymentInstructions: string | null;
+  paymentExpiresAt: Date | null;
+  customerName: string;
+  customerPhone: string;
+  addressText: string;
+  zoneName: string;
+  shippingFeeMinor: number;
+  subtotalMinor: number;
+  totalMinor: number;
+  currency: "EGP";
+  lines: ChannelQuoteLineView[];
+};
+
+export type ChannelCheckoutView = {
+  kind: "checkout";
+  step: CheckoutStepValue;
+  items: ChannelCartItemView[];
+  subtotalMinor: number;
+  shippingFeeMinor: number;
+  totalMinor: number;
+  currency: "EGP";
+  customerName: string | null;
+  customerPhone: string | null;
+  addressText: string | null;
+  zoneId: string | null;
+  zoneName: string | null;
+  paymentMethod: "cod" | "manual_wallet" | null;
+  walletEnabled: boolean;
+  zones: { id: string; name: string; feeMinor: number }[];
+  quote: ChannelQuoteView | null;
+};
+
+export type ChannelOrdersView = {
+  kind: "orders";
+  items: BuyerOrder[];
+  hasPrevious: boolean;
+  hasNext: boolean;
+};
+
+export type ChannelView =
+  | ChannelHomeView
+  | ChannelResultsView
+  | ChannelProductView
+  | ChannelCartView
+  | ChannelCheckoutView
+  | ChannelOrdersView
+  | { kind: "order_detail"; order: BuyerOrder };
+
+export type ChannelViewNavigation = {
+  home: ChannelNavigationAction;
+  back: ChannelNavigationAction | null;
+};

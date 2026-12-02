@@ -43,6 +43,8 @@ export async function updateProduct(
     descriptionEn?: unknown;
     priceMinor: unknown;
     onHand: unknown;
+    saleEnabled?: unknown;
+    featuredOffer?: unknown;
     imageMediaId?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
@@ -60,6 +62,13 @@ export async function updateProduct(
   const descriptionEn = assertProductDescription(input.descriptionEn, "descriptionEn");
   const priceMinor = assertPriceMinor(input.priceMinor);
   const onHand = assertOnHand(input.onHand);
+  const { saleEnabled, featuredOffer } = input;
+  if (saleEnabled !== undefined && typeof saleEnabled !== "boolean") {
+    throw new AppError("invalid_input", 400, { field: "saleEnabled" });
+  }
+  if (featuredOffer !== undefined && typeof featuredOffer !== "boolean") {
+    throw new AppError("invalid_input", 400, { field: "featuredOffer" });
+  }
   const image = parseImage(input.imageMediaId);
   const expectedRevision = assertRevision(input.expectedRevision);
   const operationKey = assertUuid(input.operationKey, "operationKey");
@@ -111,6 +120,8 @@ export async function updateProduct(
           nameEn,
           descriptionAr,
           descriptionEn,
+          saleEnabled,
+          featuredOffer,
           revision: current.revision + 1,
           updatedAt: now,
         })

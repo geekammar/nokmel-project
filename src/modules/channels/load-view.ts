@@ -1,0 +1,249 @@
+import type { Executor } from "@/db/types";
+import type { ChannelBuyerSession } from "@/db/schema";
+import type { PublicStorefront } from "../stores";
+import { listEnabledShippingZones } from "../stores";
+import {
+  getBuyerCatalog,
+  getBuyerCategory,
+  getBuyerProduct,
+  listBuyerCategories,
+} from "../catalog";
+import {
+  getBuyerCart,
+  getBuyerOrder,
+  getQuoteForBuyer,
+  listBuyerOrders,
+  nextCheckoutStep,
+  quoteLines,
+  type BuyerCart,
+} from "../checkout";
+import { getManualWalletSettingsForCheckout } from "../payments";
+import type { ChannelView } from "./view-models";
+import { CHANNEL_PAGE_LIMIT } from "./notices";
+import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
+import { channelBotCopy } from "./copy";
+
+export type LoadedChannelView = {
+  view: ChannelView;
+  unavailableProduct: boolean;
+};
+
+function countCartUnits(cart: BuyerCart): number {
+  return cart.items.reduce((count, item) => count + item.quantity, 0);
+}
+
+function cartItems(cart: BuyerCart, locale: "ar" | "en") {
+  return cart.items.map((item) => ({
+    skuId: item.skuId,
+    productId: item.productId,
+    name: locale === "ar" ? item.productNameAr : item.productNameEn,
+    unitPriceMinor: item.unitPriceMinor,
+    quantity: item.quantity,
+    lineTotalMinor: item.lineTotalMinor,
+  }));
+}
+
+export async function loadChannelView(
+  executor: Executor,
+  storefront: PublicStorefront,
+  session: ChannelBuyerSession,
+  contactUsername?: string | null,
+): Promise<LoadedChannelView> {
+  const copy = channelBotCopy[session.locale];
+  const actor = { buyerId: session.buyerId, storeId: storefront.id };
+  const requestedProduct = session.view === "product" || session.view === "quantity";
+
+  if (requestedProduct && session.productId) {
+    const product = await getBuyerProduct(executor, storefront.id, {
+      locale: session.locale,
+      productId: session.productId,
+    });
+    if (product) {
+      const cart = await getBuyerCart(executor, actor);
+      const quantity = cart.items.find((item) => item.skuId === product.skuId)?.quantity ?? 0;
+      return {
+        view: { kind: "product", product, cartQuantity: quantity, selectingQuantity: session.view === "quantity", cartCount: countCartUnits(cart) },
+        unavailableProduct: false,
+      };
+    }
+  }
+
+  if (session.view === "results") {
+    const stack = cursorStackOf(session);
+    const [page, cart] = await Promise.all([
+      getBuyerCatalog(executor, storefront.id, {
+        locale: session.locale,
+        categoryId: session.categoryId,
+        query: session.searchQuery,
+        offersOnly: session.offersOnly,
+        cursor: stack.at(-1),
+        limit: CHANNEL_PAGE_LIMIT,
+      }),
+      getBuyerCart(executor, actor),
+    ]);
+    let title = session.offersOnly ? (session.locale === "ar" ? "العروض" : "Offers") : copy.browse;
+    if (session.searchQuery) {
+      title = copy.searchResults(session.searchQuery);
+    } else if (session.categoryId) {
+      const category = await getBuyerCategory(executor, storefront.id, {
+        locale: session.locale,
+        categoryId: session.categoryId,
+      });
+      if (category) title = category.name;
+    }
+    return {
+      view: {
+        kind: "results",
+        cartCount: countCartUnits(cart),
+        title,
+        items: page.items,
+        hasPrevious: stack.length > 0,
+        hasNext: page.nextCursor !== null,
+      },
+      unavailableProduct: false,
+    };
+  }
+
+  if (session.view === "cart") {
+    const cart = await getBuyerCart(executor, actor);
+    return {
+      view: {
+        kind: "cart",
+        items: cartItems(cart, session.locale),
+        subtotalMinor: cart.subtotalMinor,
+        currency: "EGP",
+      },
+      unavailableProduct: false,
+    };
+  }
+
+  if (session.view === "checkout") {
+    const cart = await getBuyerCart(executor, actor);
+    const wallet = await getManualWalletSettingsForCheckout(executor, storefront.id);
+    const loadedQuote =
+      session.checkoutStep === "review" && session.checkoutQuoteId
+        ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
+        : null;
+    const quote = loadedQuote?.status === "pending" ? loadedQuote : null;
+    const zones = await listEnabledShippingZones(executor, storefront.id);
+    const selectedZone = zones.find(
+      (zone) => zone.id === (quote?.zoneId ?? cart.cart?.zoneId),
+    );
+    const shippingFeeMinor = quote?.shippingFeeMinor ?? selectedZone?.feeMinor ?? 0;
+    const lines = quote ? quoteLines(quote) : [];
+    const step =
+      session.checkoutStep ??
+      (cart.cart ? nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled }) : "review");
+    const paymentMethod = quote?.paymentMethod ?? cart.cart?.paymentMethod ?? null;
+    return {
+      view: {
+        kind: "checkout",
+        step,
+        items: cartItems(cart, session.locale),
+        subtotalMinor: cart.subtotalMinor,
+        shippingFeeMinor,
+        totalMinor: quote?.totalMinor ?? cart.subtotalMinor + shippingFeeMinor,
+        currency: "EGP",
+        customerName: quote?.customerName ?? cart.cart?.customerName ?? null,
+        customerPhone: quote?.customerPhone ?? cart.cart?.customerPhone ?? null,
+        addressText: quote?.addressText ?? cart.cart?.addressText ?? null,
+        zoneId: quote?.zoneId ?? cart.cart?.zoneId ?? null,
+        zoneName: quote
+          ? session.locale === "ar"
+            ? quote.zoneNameAr
+            : quote.zoneNameEn
+          : selectedZone
+            ? session.locale === "ar"
+              ? selectedZone.nameAr
+              : selectedZone.nameEn
+            : null,
+        paymentMethod,
+        walletEnabled: wallet.enabled,
+        zones: zones.slice(0, 20).map((zone) => ({
+          id: zone.id,
+          name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
+          feeMinor: zone.feeMinor,
+        })),
+        quote: quote
+          ? {
+              id: quote.id,
+              version: quote.version,
+              checkoutKey: quote.checkoutKey,
+              paymentMethod: quote.paymentMethod,
+              paymentRecipientName: quote.paymentRecipientName,
+              paymentRecipientPhone: quote.paymentRecipientPhone,
+              paymentInstructions:
+                session.locale === "ar"
+                  ? quote.paymentInstructionsAr
+                  : quote.paymentInstructionsEn,
+              paymentExpiresAt: quote.paymentExpiresAt,
+              customerName: quote.customerName,
+              customerPhone: quote.customerPhone,
+              addressText: quote.addressText,
+              zoneName:
+                session.locale === "ar" ? quote.zoneNameAr : quote.zoneNameEn,
+              shippingFeeMinor: quote.shippingFeeMinor,
+              subtotalMinor: quote.subtotalMinor,
+              totalMinor: quote.totalMinor,
+              currency: "EGP",
+              lines: lines.map((line) => ({
+                skuId: line.skuId,
+                name: session.locale === "ar" ? line.nameAr : line.nameEn,
+                unitPriceMinor: line.unitPriceMinor,
+                quantity: line.quantity,
+                lineTotalMinor: line.lineTotalMinor,
+              })),
+            }
+          : null,
+      },
+      unavailableProduct: false,
+    };
+  }
+
+  if (session.view === "orders") {
+    if (session.lastOrderId) {
+      const order = await getBuyerOrder(executor, actor, session.lastOrderId);
+      if (order) return { view: { kind: "order_detail", order }, unavailableProduct: false };
+    }
+    const stack = ordersCursorStackOf(session);
+    const page = await listBuyerOrders(executor, actor, {
+      limit: 5,
+      cursor: stack.at(-1),
+    });
+    return {
+      view: {
+        kind: "orders",
+        items: page.items,
+        hasPrevious: stack.length > 0,
+        hasNext: page.nextCursor !== null,
+      },
+      unavailableProduct: false,
+    };
+  }
+
+  const [categories, cart, offers] = await Promise.all([
+    storefront.hiddenStorefrontEntries.includes("categories") ? [] : listBuyerCategories(executor, storefront.id, {
+      locale: session.locale,
+      limit: 8,
+    }),
+    getBuyerCart(executor, actor),
+    storefront.hiddenStorefrontEntries.includes("offers") ? null : getBuyerCatalog(executor, storefront.id, { locale: session.locale, limit: 1, offersOnly: true }),
+  ]);
+  return {
+    view: {
+      kind: "home",
+      storeName:
+        session.locale === "ar"
+          ? storefront.nameAr || storefront.name
+          : storefront.nameEn || storefront.name,
+      greeting: session.locale === "ar" ? storefront.greetingAr : storefront.greetingEn,
+      coverMediaId: storefront.coverMediaId,
+      cartCount: countCartUnits(cart),
+      hiddenEntries: storefront.hiddenStorefrontEntries,
+      hasOffers: Boolean(offers?.items.length),
+      contactUsername: contactUsername ?? null,
+      categories: categories.map((category) => ({ id: category.id, name: category.name })),
+    },
+    unavailableProduct: requestedProduct,
+  };
+}

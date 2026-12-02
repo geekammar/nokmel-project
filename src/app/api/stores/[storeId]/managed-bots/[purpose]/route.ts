@@ -1,0 +1,40 @@
+import type { NextRequest } from "next/server";
+import { apiError, apiJson } from "@/http/api-response";
+import { merchantRequest } from "@/http/merchant-request";
+import { readJsonObject } from "@/http/request";
+import { AppError } from "@/modules/identity";
+import {
+  createTelegramManagerProvider, createTelegramProvider, managedBotAttempt,
+  managedBotPurpose, managedBotsEnabled, provisionManagedBot,
+} from "@/modules/channels";
+
+export async function POST(
+  request: NextRequest,
+  context: RouteContext<"/api/stores/[storeId]/managed-bots/[purpose]">,
+) {
+  try {
+    const params = await context.params;
+    const purpose = managedBotPurpose(params.purpose);
+    const linkApproved = purpose === "storefront"
+      ? process.env.TELEGRAM_LINKING_APPROVED === "true"
+      : process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
+    if (!managedBotsEnabled() || !linkApproved) throw new AppError("linking_disabled", 503);
+    const { db, principal, access, storeId } = await merchantRequest(request, params.storeId, "write");
+    if (access.role !== "owner") throw new AppError("forbidden", 403);
+    const body = await readJsonObject(request);
+    const input = { storeId, owner: principal, purpose };
+    if (body.action === "status" || body.action === "start") {
+      const attempt = await managedBotAttempt(db, { ...input, start: body.action === "start" });
+      return apiJson({ attempt });
+    }
+    if (body.action !== "provision") throw new AppError("invalid_input", 400);
+    const result = await provisionManagedBot(db, {
+      ...input, attemptId: body.attemptId,
+      managerProvider: createTelegramManagerProvider(),
+      provider: createTelegramProvider(),
+    });
+    return apiJson({ ok: true, deepLink: result?.deepLink ?? null });
+  } catch (error) {
+    return apiError(error);
+  }
+}

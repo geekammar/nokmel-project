@@ -15,15 +15,20 @@
     "test": "vitest run tests/unit",
     "test:db": "vitest run tests/db",
     "test:browser": "playwright test",
+    "test:browser:catalog": "playwright test --project=catalog",
+    "test:browser:managed-bot": "playwright test --project=managed-bot",
     "audit": "pnpm audit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-admin.ts",
     "e2e:seed": "tsx scripts/seed-e2e-catalog.ts",
-    "test:browser:catalog": "playwright test --project=catalog"
+    "e2e:seed:managed-bots": "tsx scripts/seed-e2e-managed-bots.ts",
+    "payments:expire": "tsx scripts/expire-manual-payments.ts",
+    "notifications:run": "tsx scripts/run-notification-scheduler.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
+    "@fontsource/alexandria": "^5.3.0",
     "@fontsource/ibm-plex-sans-arabic": "5.3.0",
     "@node-rs/argon2": "2.2.2",
     "drizzle-orm": "0.45.4",

@@ -604,6 +604,7 @@ test("store cover and presentation fields stay store-scoped", async () => {
     defaultLocale: "en",
     currency: "EGP",
     coverMediaId: cover.id,
+    hiddenStorefrontEntries: ["orders", "search", "orders"],
     expectedRevision: 1,
     operationKey: randomUUID(),
   });
@@ -614,6 +615,15 @@ test("store cover and presentation fields stay store-scoped", async () => {
   expect(settings.nameEn).toBe("Store A");
   expect(settings.defaultLocale).toBe("en");
   expect(settings.currency).toBe("EGP");
+  expect(settings.hiddenStorefrontEntries).toEqual(["orders", "search"]);
+  expect((await getStoreSettings(db, merchantB, storeB)).settings.hiddenStorefrontEntries).toEqual([]);
+  await expect(updateStoreSettings(db, merchantA, {
+    ...settings,
+    storeId: storeA,
+    hiddenStorefrontEntries: ["cart"],
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "invalid_input", field: "hiddenStorefrontEntries" });
   await expect(readMediaForViewer(db, null, cover.id)).rejects.toMatchObject({ code: "forbidden" });
   await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA));
   expect((await readMediaForViewer(db, null, cover.id)).visibility).toBe("public");

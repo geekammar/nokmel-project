@@ -1,0 +1,434 @@
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import type { Database, Executor } from "@/db/types";
+import {
+  categories,
+  checkoutCarts,
+  checkoutQuotes,
+  productSkus,
+  products,
+  storeShippingZones,
+  stores,
+  type CheckoutQuoteLineSnapshot,
+} from "@/db/schema";
+import { AppError } from "../identity";
+import {
+  lockStockForSkus,
+  reserveOrderStock,
+  sumActiveReservations,
+} from "../inventory";
+import {
+  createOrderReceiptIntent,
+  createWalletInstructionsIntent,
+} from "../notifications/delivery-intents";
+import { enqueueOrderPlacedTx } from "../notifications/enqueue";
+import {
+  getManualWalletSettingsForCheckout,
+  initialPaymentStatus,
+} from "../payments";
+import { isUniqueViolation } from "@/shared/postgres-errors";
+import { assertBuyerActor } from "./actor";
+import { loadCartItems } from "./cart";
+import {
+  insertOrderTx,
+  loadOrderByCheckoutKey,
+  nextOrderNumberTx,
+  type BuyerOrderWithLines,
+  type NewOrderLine,
+} from "./orders";
+import {
+  CART_MAX_ITEMS,
+  assertCheckoutKeyToken,
+  assertQuoteVersion,
+} from "./validation";
+
+export type ConfirmedCheckout = {
+  order: BuyerOrderWithLines;
+  replayed: boolean;
+};
+
+async function lockProducts(
+  tx: Executor,
+  storeId: string,
+  productIds: string[],
+) {
+  const rows = new Map<
+    string,
+    { id: string; categoryId: string; status: "draft" | "published" | "archived"; nameAr: string; nameEn: string; saleEnabled: boolean }
+  >();
+  for (const productId of [...new Set(productIds)].sort()) {
+    const [row] = await tx
+      .select({
+        id: products.id,
+        categoryId: products.categoryId,
+        status: products.status,
+        saleEnabled: products.saleEnabled,
+        nameAr: products.nameAr,
+        nameEn: products.nameEn,
+      })
+      .from(products)
+      .where(and(eq(products.id, productId), eq(products.storeId, storeId)))
+      .for("update")
+      .limit(1);
+    if (!row) throw new AppError("cart_unavailable", 409);
+    rows.set(productId, row);
+  }
+  return rows;
+}
+
+async function lockSkus(tx: Executor, storeId: string, skuIds: string[]) {
+  const rows = new Map<
+    string,
+    { id: string; productId: string; code: string; priceMinor: number }
+  >();
+  for (const skuId of [...new Set(skuIds)].sort()) {
+    const [row] = await tx
+      .select({
+        id: productSkus.id,
+        productId: productSkus.productId,
+        code: productSkus.code,
+        priceMinor: productSkus.priceMinor,
+      })
+      .from(productSkus)
+      .where(and(eq(productSkus.id, skuId), eq(productSkus.storeId, storeId)))
+      .for("update")
+      .limit(1);
+    if (!row) throw new AppError("cart_unavailable", 409);
+    rows.set(skuId, row);
+  }
+  return rows;
+}
+
+export async function confirmCheckoutTx(
+  tx: Executor,
+  actorInput: unknown,
+  input: { checkoutKey: unknown; expectedVersion: unknown; now?: Date },
+): Promise<ConfirmedCheckout> {
+  const actor = assertBuyerActor(actorInput);
+  const checkoutKey = assertCheckoutKeyToken(input.checkoutKey);
+  const expectedVersion = assertQuoteVersion(input.expectedVersion);
+  const now = input.now ?? new Date();
+
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`checkout.confirm:${actor.storeId}:${actor.buyerId}:${checkoutKey}`}))`,
+  );
+
+  const existing = await loadOrderByCheckoutKey(tx, actor, checkoutKey);
+  if (existing) return { order: existing, replayed: true };
+
+  const [store] = await tx
+    .select({ status: stores.status })
+    .from(stores)
+    .where(eq(stores.id, actor.storeId))
+    .for("share")
+    .limit(1);
+  if (!store || store.status !== "active") throw new AppError("store_inactive", 409);
+
+  const [head] = await tx
+    .select({ id: checkoutQuotes.id, cartId: checkoutQuotes.cartId })
+    .from(checkoutQuotes)
+    .where(
+      and(
+        eq(checkoutQuotes.checkoutKey, checkoutKey),
+        eq(checkoutQuotes.storeId, actor.storeId),
+        eq(checkoutQuotes.buyerId, actor.buyerId),
+      ),
+    )
+    .limit(1);
+  if (!head) throw new AppError("not_found", 404);
+
+  const [cart] = await tx
+    .select()
+    .from(checkoutCarts)
+    .where(
+      and(
+        eq(checkoutCarts.id, head.cartId),
+        eq(checkoutCarts.storeId, actor.storeId),
+        eq(checkoutCarts.buyerId, actor.buyerId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (!cart) throw new AppError("not_found", 404);
+  if (cart.status !== "open") throw new AppError("checkout_stale", 409);
+
+  const [quote] = await tx
+    .select()
+    .from(checkoutQuotes)
+    .where(
+      and(
+        eq(checkoutQuotes.id, head.id),
+        eq(checkoutQuotes.storeId, actor.storeId),
+        eq(checkoutQuotes.buyerId, actor.buyerId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (!quote) throw new AppError("not_found", 404);
+  if (quote.status !== "pending" || quote.version !== expectedVersion) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (
+    (cart.paymentMethod ?? "cod") !== quote.paymentMethod
+  ) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (
+    cart.customerName !== quote.customerName ||
+    cart.customerPhone !== quote.customerPhone ||
+    cart.addressText !== quote.addressText ||
+    cart.zoneId !== quote.zoneId
+  ) {
+    throw new AppError("checkout_stale", 409);
+  }
+
+  const items = await loadCartItems(tx, actor.storeId, cart.id);
+  if (items.length === 0) throw new AppError("cart_empty", 409);
+  if (items.length > CART_MAX_ITEMS) throw new AppError("cart_unavailable", 409);
+
+  const productRows = await lockProducts(
+    tx,
+    actor.storeId,
+    items.map((item) => item.productId),
+  );
+  const skuRows = await lockSkus(
+    tx,
+    actor.storeId,
+    items.map((item) => item.skuId),
+  );
+
+  const categoryIds = [...new Set([...productRows.values()].map((row) => row.categoryId))];
+  const categoryRows = await tx
+    .select({ id: categories.id, enabled: categories.enabled })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.storeId, actor.storeId),
+        inArray(categories.id, categoryIds),
+      ),
+    )
+    .orderBy(asc(categories.id))
+    .for("share");
+  const categoryEnabled = new Map(categoryRows.map((row) => [row.id, row.enabled]));
+
+  const quotedLines: CheckoutQuoteLineSnapshot[] = Array.isArray(quote.lines) ? quote.lines : [];
+  if (quotedLines.length !== items.length) throw new AppError("checkout_stale", 409);
+
+  for (const item of items) {
+    const product = productRows.get(item.productId);
+    const sku = skuRows.get(item.skuId);
+    const line = quotedLines.find((candidate) => candidate.skuId === item.skuId);
+    if (!product || !sku || !line) throw new AppError("checkout_stale", 409);
+    if (product.status !== "published" || !product.saleEnabled || !categoryEnabled.get(product.categoryId)) {
+      throw new AppError("cart_unavailable", 409);
+    }
+    if (sku.productId !== product.id || line.productId !== product.id) {
+      throw new AppError("checkout_stale", 409);
+    }
+    if (line.quantity !== item.quantity || line.unitPriceMinor !== sku.priceMinor) {
+      throw new AppError("checkout_stale", 409);
+    }
+    if (line.lineTotalMinor !== sku.priceMinor * item.quantity) {
+      throw new AppError("checkout_stale", 409);
+    }
+  }
+
+  const [zone] = await tx
+    .select({
+      id: storeShippingZones.id,
+      nameAr: storeShippingZones.nameAr,
+      nameEn: storeShippingZones.nameEn,
+      feeMinor: storeShippingZones.feeMinor,
+      enabled: storeShippingZones.enabled,
+    })
+    .from(storeShippingZones)
+    .where(
+      and(
+        eq(storeShippingZones.id, quote.zoneId),
+        eq(storeShippingZones.storeId, actor.storeId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (!zone) throw new AppError("zone_unavailable", 409);
+  if (!zone.enabled || zone.feeMinor !== quote.shippingFeeMinor) {
+    throw new AppError("checkout_stale", 409);
+  }
+
+  const skuIds = items.map((item) => item.skuId);
+  const stockRows = await lockStockForSkus(tx, actor.storeId, skuIds);
+  const stockBySku = new Map(stockRows.map((row) => [row.skuId, row.onHand]));
+  const reserved = await sumActiveReservations(tx, actor.storeId, skuIds);
+  for (const item of items) {
+    const onHand = stockBySku.get(item.skuId) ?? 0;
+    const available = onHand - (reserved.get(item.skuId) ?? 0);
+    if (available < item.quantity) throw new AppError("out_of_stock", 409);
+  }
+
+  const subtotalMinor = items.reduce(
+    (sum, item) => sum + (skuRows.get(item.skuId)?.priceMinor ?? 0) * item.quantity,
+    0,
+  );
+  const totalMinor = subtotalMinor + zone.feeMinor;
+  if (!Number.isSafeInteger(totalMinor)) throw new AppError("cart_unavailable", 409);
+  if (quote.subtotalMinor !== subtotalMinor || quote.totalMinor !== totalMinor) {
+    throw new AppError("checkout_stale", 409);
+  }
+
+  const orderLines: NewOrderLine[] = items
+    .slice()
+    .sort((left, right) => left.skuId.localeCompare(right.skuId))
+    .map((item) => {
+      const product = productRows.get(item.productId);
+      const sku = skuRows.get(item.skuId);
+      if (!product || !sku) throw new AppError("cart_unavailable", 409);
+      return {
+        skuId: item.skuId,
+        productId: item.productId,
+        skuCode: sku.code,
+        nameAr: product.nameAr,
+        nameEn: product.nameEn,
+        unitPriceMinor: sku.priceMinor,
+        quantity: item.quantity,
+        lineTotalMinor: sku.priceMinor * item.quantity,
+      };
+    });
+
+  let paymentRecipientName: string | null = null;
+  let paymentRecipientPhone: string | null = null;
+  let paymentInstructionsAr: string | null = null;
+  let paymentInstructionsEn: string | null = null;
+  let paymentExpiresAt: Date | null = null;
+  if (quote.paymentMethod === "manual_wallet") {
+    const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
+    if (
+      !wallet.enabled ||
+      !quote.paymentRecipientName ||
+      !quote.paymentRecipientPhone ||
+      !quote.paymentExpiresAt
+    ) {
+      throw new AppError("payment_method_unavailable", 409);
+    }
+    if (quote.paymentExpiresAt.getTime() <= now.getTime()) {
+      throw new AppError("checkout_stale", 409);
+    }
+    paymentRecipientName = quote.paymentRecipientName;
+    paymentRecipientPhone = quote.paymentRecipientPhone;
+    paymentInstructionsAr = quote.paymentInstructionsAr;
+    paymentInstructionsEn = quote.paymentInstructionsEn;
+    paymentExpiresAt = quote.paymentExpiresAt;
+  }
+  const paymentStatus = initialPaymentStatus(quote.paymentMethod);
+
+  const orderNumber = await nextOrderNumberTx(tx, actor.storeId);
+  const order = await insertOrderTx(tx, {
+    storeId: actor.storeId,
+    buyerId: actor.buyerId,
+    orderNumber,
+    customerName: quote.customerName,
+    customerPhone: quote.customerPhone,
+    addressText: quote.addressText,
+    zoneId: zone.id,
+    zoneNameAr: zone.nameAr,
+    zoneNameEn: zone.nameEn,
+    paymentMethod: quote.paymentMethod,
+    paymentStatus,
+    paymentRecipientName,
+    paymentRecipientPhone,
+    paymentInstructionsAr,
+    paymentInstructionsEn,
+    paymentExpiresAt,
+    shippingFeeMinor: zone.feeMinor,
+    subtotalMinor,
+    totalMinor,
+    quoteId: quote.id,
+    quoteVersion: quote.version,
+    checkoutKey,
+    lines: orderLines,
+    now,
+  });
+
+  await reserveOrderStock(tx, {
+    storeId: actor.storeId,
+    orderId: order.id,
+    items: orderLines.map((line) => ({ skuId: line.skuId, quantity: line.quantity })),
+    now,
+  });
+
+  await createOrderReceiptIntent(tx, {
+    storeId: actor.storeId,
+    buyerId: actor.buyerId,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    totalMinor: order.totalMinor,
+    currency: "EGP",
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    now,
+  });
+  if (order.paymentMethod === "manual_wallet") {
+    await createWalletInstructionsIntent(tx, {
+      storeId: actor.storeId,
+      buyerId: actor.buyerId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      totalMinor: order.totalMinor,
+      currency: "EGP",
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      now,
+    });
+  }
+
+  await enqueueOrderPlacedTx(tx, { order, now });
+
+  await tx
+    .update(checkoutQuotes)
+    .set({
+      status: "confirmed",
+      confirmedAt: now,
+      orderId: order.id,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(checkoutQuotes.id, quote.id),
+        eq(checkoutQuotes.storeId, actor.storeId),
+        eq(checkoutQuotes.buyerId, actor.buyerId),
+        eq(checkoutQuotes.status, "pending"),
+      ),
+    );
+
+  await tx
+    .update(checkoutCarts)
+    .set({
+      status: "converted",
+      convertedAt: now,
+      updatedAt: now,
+      revision: cart.revision + 1,
+    })
+    .where(
+      and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)),
+    );
+
+  return { order, replayed: false };
+}
+
+export async function confirmCheckout(
+  db: Database,
+  actor: unknown,
+  input: { checkoutKey: unknown; expectedVersion: unknown; now?: Date },
+): Promise<ConfirmedCheckout> {
+  try {
+    return await db.transaction(async (tx) => confirmCheckoutTx(tx, actor, input));
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      const key = typeof input.checkoutKey === "string" ? input.checkoutKey : "";
+      const existing = await loadOrderByCheckoutKey(db, actor, key);
+      if (existing) return { order: existing, replayed: true };
+    }
+    throw error;
+  }
+}

@@ -25,7 +25,7 @@ test("commerce stays independent from entry points, channels and agents", () => 
   for (const file of files) {
     for (const target of dependencies(file)) {
       if (file.startsWith("modules/")) {
-        assert.doesNotMatch(target, /^(app|ui|channels|agents|next|react|react-dom|openai|ai|grammy|telegraf|whatsapp-web\.js)(\/|$)|^@ai-sdk\//, file);
+        assert.doesNotMatch(target, /^(app|ui|channels|agents|next|react|react-dom|openai|ai|grammy|telegraf|node-telegram-bot-api|whatsapp-web\.js)(\/|$)|^(@ai-sdk|@grammyjs|telegraf)\//, file);
         if (!file.startsWith("modules/identity/")) {
           assert.doesNotMatch(target, /^@node-rs\/argon2(\/|$)/, file);
         }
@@ -33,8 +33,15 @@ test("commerce stays independent from entry points, channels and agents", () => 
           const own = moduleName(file);
           const targetModule = moduleName(target);
           if (targetModule !== own) {
-            assert.match(target, new RegExp(`^modules/${targetModule}(/index)?$`), file);
+            assert.ok(
+              new RegExp(`^modules/${targetModule}(/index)?$`).test(target) ||
+                publicModuleContracts.has(target),
+              file,
+            );
           }
+        }
+        if (!file.startsWith("modules/channels/")) {
+          assert.doesNotMatch(target, /^modules\/channels(\/|$)/, file);
         }
       } else if (target.startsWith("modules/")) {
         assert.match(target, /^modules\/[a-z-]+(\/index)?$/, file);
@@ -60,15 +67,41 @@ test("commerce stays independent from entry points, channels and agents", () => 
 
 const commerceModules = [
   "catalog",
+  "checkout",
   "identity",
   "inventory",
   "media",
+  "notifications",
   "operations",
+  "orders",
+  "payments",
   "stores",
 ];
 
-test("commerce modules expose public entry points and keep providers behind media", () => {
+const channelModules = ["channels"];
+
+const publicModuleContracts = new Set([
+  "modules/notifications/delivery-intents",
+  "modules/notifications/enqueue",
+]);
+
+test("channel-specific identifiers and providers stay outside commerce", () => {
   for (const moduleName of commerceModules) {
+    const files = readdirSync(new URL(`modules/${moduleName}/`, root), { recursive: true })
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+    for (const file of files) {
+      const code = readFileSync(new URL(`modules/${moduleName}/${file}`, root), "utf8");
+      assert.doesNotMatch(
+        code,
+        /\b(?:telegram|providerUserId|channelId|channel_connections|channel_buyers)\b/i,
+        `${moduleName}/${file} must not contain channel-specific identifiers`,
+      );
+    }
+  }
+});
+
+test("commerce and channel modules expose public entry points and keep providers behind media", () => {
+  for (const moduleName of [...commerceModules, ...channelModules]) {
     assert.ok(
       readdirSync(new URL(`modules/${moduleName}/`, root)).includes("index.ts"),
       `${moduleName} must expose index.ts`,
@@ -80,15 +113,44 @@ test("commerce modules expose public entry points and keep providers behind medi
     for (const target of dependencies(file)) {
       assert.doesNotMatch(
         target,
-        /^(@vercel\/blob|@aws-sdk\/|@google-cloud\/storage|minio)(\/|$)/,
+        /^(@vercel\/blob|@aws-sdk\/|@google-cloud\/storage|minio|grammy|@grammyjs\/|telegraf|node-telegram-bot-api)(\/|$)/,
         `${file} must use the media storage contract instead of a provider SDK`,
       );
       if (target.startsWith("modules/")) {
         const targetModule = moduleName(target);
         if (targetModule !== moduleName(file)) {
-          assert.match(target, /^modules\/[a-z-]+(\/index)?$/, file);
+          assert.ok(
+            /^modules\/[a-z-]+(\/index)?$/.test(target) ||
+              publicModuleContracts.has(target),
+            file,
+          );
         }
       }
+    }
+  }
+});
+
+test("notification events stay transport-neutral and merchant bots stay outside commerce", () => {
+  const files = readdirSync(new URL("modules/notifications/", root), { recursive: true })
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  for (const file of files) {
+    const code = readFileSync(new URL(`modules/notifications/${file}`, root), "utf8");
+    assert.doesNotMatch(
+      code,
+      /\b(?:TelegramProvider|sendMessage|botTokenCiphertext|webhookSecretCiphertext|channel_connections|channel_bots)\b/,
+      `notifications/${file} must not render or send a specific transport payload`,
+    );
+  }
+  const channelFiles = readdirSync(new URL("modules/channels/", root), { recursive: true })
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  for (const file of channelFiles) {
+    const code = readFileSync(new URL(`modules/channels/${file}`, root), "utf8");
+    if (file.includes("notification")) {
+      assert.doesNotMatch(
+        code,
+        /modules\/checkout\/confirm|modules\/payments\/review/,
+        `channels/${file} must use public commerce entry points`,
+      );
     }
   }
 });

@@ -46,6 +46,8 @@ export type CatalogCopy = {
     draftNotice: string;
     suspendedNotice: string;
     previewNote: string;
+    advancedTitle: string;
+    advancedHint: string;
   };
   zones: {
     title: string;
@@ -56,6 +58,7 @@ export type CatalogCopy = {
     enabled: string;
     addTitle: string;
     add: string;
+    addZoneAction: string;
     noZones: string;
     saveZone: string;
     saved: string;
@@ -91,6 +94,9 @@ export type CatalogCopy = {
     create: string;
     creating: string;
     noCategory: string;
+    addCategoryAction: string;
+    noCategoryHint: string;
+    draftRestored: string;
     openProduct: string;
     columns: string;
   };
@@ -195,6 +201,8 @@ const ar: CatalogCopy = {
     draftNotice: "المتجر في وضع الإعداد. المعاينة متاحة لك فقط، ولا تظهر للعملاء قبل التفعيل.",
     suspendedNotice: "المتجر موقوف. يمكنك مراجعة البيانات فقط.",
     previewNote: "المعاينة تستخدم نفس بيانات المنتجات المنشورة التي ستعرض للعميل.",
+    advancedTitle: "خيارات متقدمة",
+    advancedHint: "اللغة الافتراضية للمتجر، أزرار الرئيسية في تيليجرام، ومستلم استفسارات المنتجات.",
   },
   zones: {
     title: "مناطق الشحن والرسوم",
@@ -205,6 +213,7 @@ const ar: CatalogCopy = {
     enabled: "متاحة للعملاء",
     addTitle: "منطقة شحن جديدة",
     add: "إضافة منطقة",
+    addZoneAction: "إضافة منطقة شحن",
     noZones: "لا توجد مناطق شحن بعد.",
     saveZone: "حفظ المنطقة",
     saved: "تم حفظ منطقة الشحن.",
@@ -240,6 +249,9 @@ const ar: CatalogCopy = {
     create: "إنشاء مسودة",
     creating: "جارٍ إنشاء المسودة…",
     noCategory: "أنشئ قسمًا أولًا.",
+    addCategoryAction: "إضافة قسم",
+    noCategoryHint: "احتفظنا بمدخلات النموذج. أنشئ قسمًا ثم عُد لإكمال إضافة المنتج.",
+    draftRestored: "استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.",
     openProduct: "تعديل المنتج",
     columns: "الحالة والسعر والمخزون",
   },
@@ -344,6 +356,8 @@ const en: CatalogCopy = {
     draftNotice: "The store is in setup mode. The preview is visible to you only and is not shown to buyers before activation.",
     suspendedNotice: "The store is suspended. You can review the data only.",
     previewNote: "The preview uses the same published product projection that buyers will see.",
+    advancedTitle: "Advanced options",
+    advancedHint: "The store's default language, the Telegram home buttons, and the product inquiry recipient.",
   },
   zones: {
     title: "Pilot shipping zones and fees",
@@ -354,6 +368,7 @@ const en: CatalogCopy = {
     enabled: "Available to buyers",
     addTitle: "New shipping zone",
     add: "Add zone",
+    addZoneAction: "Add a shipping zone",
     noZones: "No shipping zones yet.",
     saveZone: "Save zone",
     saved: "Shipping zone saved.",
@@ -389,6 +404,9 @@ const en: CatalogCopy = {
     create: "Create draft",
     creating: "Creating draft…",
     noCategory: "Create a category first.",
+    addCategoryAction: "Add category",
+    noCategoryHint: "We kept your form inputs. Create a category, then come back to finish the product.",
+    draftRestored: "We restored your unsaved product draft. Continue where you left off.",
     openProduct: "Edit product",
     columns: "Status, price and stock",
   },

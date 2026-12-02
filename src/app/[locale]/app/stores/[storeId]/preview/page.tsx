@@ -3,13 +3,11 @@ import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
-import { identityCopy } from "@/i18n/identity";
 import { getBuyerCatalog } from "@/modules/catalog";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings, listEnabledShippingZones, type StoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
-import { PageHeader } from "@/ui/page-header";
-import { pageCsrfToken, requireUserPage } from "../../../../_lib/page-session";
+import { requireUserPage } from "../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +17,6 @@ export default async function StorePreviewPage({
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireUserPage(locale);
-  const csrf = await pageCsrfToken(locale);
   const db = database();
 
   let settings: StoreSettings;
@@ -40,22 +37,12 @@ export default async function StorePreviewPage({
   }
 
   const copy = catalogCopy[locale];
-  const identity = identityCopy[locale];
   const other = locale === "ar" ? "en" : "ar";
   const storeName = locale === "ar" ? settings.nameAr || settings.name : settings.nameEn || settings.name;
   const greeting = locale === "ar" ? settings.greetingAr : settings.greetingEn;
 
   return (
-    <div className="shell auth-shell">
-      <PageHeader
-        locale={locale}
-        path={`/app/stores/${storeId}/preview`}
-        copy={identity.common}
-        errors={identity.errors}
-        csrf={csrf}
-        isAdmin={principal.isPlatformAdmin}
-      />
-      <main className="preview-main">
+    <div className="preview-main">
         <div className="preview-toolbar">
           <Link className="text-link" href={`/${locale}/app/stores/${storeId}`}>
             {copy.preview.back}
@@ -121,7 +108,6 @@ export default async function StorePreviewPage({
             )}
           </section>
         </article>
-      </main>
     </div>
   );
 }

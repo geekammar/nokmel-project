@@ -5,6 +5,7 @@ export const PRODUCT_DESCRIPTION_MAX_LENGTH = 1_000;
 export const PRODUCT_PRICE_MINOR_MAX = 100_000_000;
 export const CATALOG_PAGE_LIMIT_DEFAULT = 20;
 export const CATALOG_PAGE_LIMIT_MAX = 50;
+export const BUYER_SEARCH_QUERY_MAX_LENGTH = 64;
 
 export type CatalogCursor = { createdAt: Date; id: string };
 
@@ -51,6 +52,19 @@ export function assertPriceMinor(value: unknown): number {
 
 export function assertProductId(value: unknown, field = "productId"): string {
   return assertUuid(value, field);
+}
+
+export function assertBuyerSearchQuery(value: unknown): string {
+  if (typeof value !== "string") throw new AppError("invalid_input", 400, { field: "query" });
+  const query = value.trim().replace(/\s+/g, " ");
+  if (
+    query.length === 0 ||
+    query.length > BUYER_SEARCH_QUERY_MAX_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(query)
+  ) {
+    throw new AppError("invalid_input", 400, { field: "query" });
+  }
+  return query;
 }
 
 export function parseCatalogLimit(value: unknown): number {

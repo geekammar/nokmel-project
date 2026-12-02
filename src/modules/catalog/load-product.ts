@@ -15,6 +15,8 @@ export type MerchantProduct = {
   nameEn: string;
   descriptionAr: string;
   descriptionEn: string;
+  saleEnabled: boolean;
+  featuredOffer: boolean;
   status: "draft" | "published" | "archived";
   revision: number;
   skuId: string;
@@ -47,6 +49,8 @@ export async function loadMerchantProduct(
       descriptionAr: products.descriptionAr,
       descriptionEn: products.descriptionEn,
       status: products.status,
+      saleEnabled: products.saleEnabled,
+      featuredOffer: products.featuredOffer,
       revision: products.revision,
       skuId: productSkus.id,
       skuCode: productSkus.code,

@@ -1,0 +1,333 @@
+import {
+  TelegramProviderError,
+  type TelegramManagerProvider,
+  type TelegramBotIdentity,
+  type TelegramKeyboard,
+  type TelegramProvider,
+} from "./telegram-provider";
+import { assertBotToken, assertTelegramProviderUserId, assertTelegramUsername } from "./validation";
+
+const API_ORIGIN = "https://api.telegram.org";
+const RESPONSE_MAX_BYTES = 64 * 1_024;
+const FILE_MAX_BYTES = 4_000_000;
+const REQUEST_TIMEOUT_MS = 8_000;
+
+type TelegramResponse = {
+  ok?: unknown;
+  result?: unknown;
+  description?: unknown;
+  parameters?: {
+    retry_after?: unknown;
+  };
+};
+
+function keyboardPayload(keyboard: TelegramKeyboard | undefined): Record<string, unknown> | undefined {
+  if (!keyboard) return undefined;
+  return {
+    inline_keyboard: keyboard.map((row) =>
+      row.map((button) => {
+        if (button.url) return { text: button.text, url: button.url };
+        return { text: button.text, callback_data: button.callbackData };
+      }),
+    ),
+  };
+}
+
+async function readResponseText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > RESPONSE_MAX_BYTES) {
+      await reader.cancel();
+      throw new TelegramProviderError("provider_rejected");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
+}
+
+function messageIdOf(result: unknown): number {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new TelegramProviderError("provider_rejected");
+  }
+  const messageId = (result as { message_id?: unknown }).message_id;
+  if (!Number.isSafeInteger(messageId) || (messageId as number) < 1) {
+    throw new TelegramProviderError("provider_rejected");
+  }
+  return messageId as number;
+}
+
+async function call(
+  token: string,
+  method: string,
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_ORIGIN}/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new TelegramProviderError("ambiguous");
+  }
+
+  let text: string;
+  try {
+    text = await readResponseText(response);
+  } catch (error) {
+    if (error instanceof TelegramProviderError) throw error;
+    throw new TelegramProviderError("ambiguous");
+  }
+
+  let body: TelegramResponse = {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      body = parsed as TelegramResponse;
+    }
+  } catch {
+    throw new TelegramProviderError("ambiguous");
+  }
+
+  if (!response.ok || body.ok !== true) {
+    const description = typeof body.description === "string" ? body.description.toLowerCase() : "";
+    if (description.includes("message is not modified")) {
+      throw new TelegramProviderError("message_not_modified");
+    }
+    if (
+      description.includes("message to edit not found") ||
+      description.includes("message to delete not found") ||
+      description.includes("message can't be edited")
+    ) {
+      throw new TelegramProviderError("message_not_found");
+    }
+    if (response.status === 429 || response.status >= 500) {
+      const retryAfter = body.parameters?.retry_after;
+      throw new TelegramProviderError(
+        "provider_unavailable",
+        typeof retryAfter === "number" ? retryAfter : undefined,
+      );
+    }
+    if (method === "sendRichMessage" || (method === "editMessageText" && payload.rich_message)) {
+      throw new TelegramProviderError("rich_rejected");
+    }
+    if (method === "sendWidget") throw new TelegramProviderError("widget_rejected");
+    throw new TelegramProviderError("provider_rejected");
+  }
+  return body.result;
+}
+
+export function createTelegramProvider(): TelegramProvider {
+  return {
+    async getMe(input) {
+      const result = await call(input.token, "getMe", {});
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      const raw = result as { id?: unknown; username?: unknown; can_manage_bots?: unknown };
+      try {
+        const id = assertTelegramProviderUserId(String(raw.id ?? ""), "botId");
+        const username = assertTelegramUsername(raw.username);
+        if (!username) throw new TelegramProviderError("provider_rejected");
+        return { id, username, ...(raw.can_manage_bots === true ? { canManageBots: true } : {}) } satisfies TelegramBotIdentity;
+      } catch {
+        throw new TelegramProviderError("provider_rejected");
+      }
+    },
+    async getWebhookUrl(input) {
+      const result = await call(input.token, "getWebhookInfo", {});
+      if (!result || typeof result !== "object" || !("url" in result) || typeof result.url !== "string") {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      return result.url;
+    },
+    async setWebhook(input) {
+      const result = await call(input.token, "setWebhook", {
+        url: input.url,
+        secret_token: input.secretToken,
+        allowed_updates: input.allowWidgetQueries ? ["message", "callback_query", "widget_query"] : ["message", "callback_query"],
+        drop_pending_updates: false,
+      });
+      if (result !== true) throw new TelegramProviderError("provider_rejected");
+    },
+    async sendMessage(input) {
+      const result = await call(input.token, "sendMessage", {
+        chat_id: input.chatId,
+        text: input.text,
+        disable_web_page_preview: true,
+        ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async editMessageText(input) {
+      await call(input.token, "editMessageText", {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+        text: input.text,
+        disable_web_page_preview: true,
+        ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
+      });
+    },
+    async sendRichMessage(input) {
+      const result = await call(input.token, "sendRichMessage", {
+        chat_id: input.chatId,
+        rich_message: { html: input.html },
+        reply_markup: keyboardPayload(input.keyboard),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async editRichMessage(input) {
+      await call(input.token, "editMessageText", {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+        rich_message: { html: input.html },
+        reply_markup: keyboardPayload(input.keyboard),
+      });
+    },
+    async sendQuantityWidget(input) {
+      const result = await call(input.token, "sendWidget", {
+        chat_id: input.chatId,
+        html: input.html,
+        allow_queries: true,
+        reply_markup: keyboardPayload(input.keyboard),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async answerQuantityWidget(input) {
+      await call(input.token, "answerWidgetQuery", { widget_query_id: input.queryId, data: input.result });
+    },
+    async sendPhoto(input) {
+      const result = await call(input.token, "sendPhoto", {
+        chat_id: input.chatId,
+        photo: input.photoUrl,
+        caption: input.caption,
+        ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async editMessageMedia(input) {
+      await call(input.token, "editMessageMedia", {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+        media: {
+          type: "photo",
+          media: input.photoUrl,
+          caption: input.caption,
+        },
+        ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
+      });
+    },
+    async deleteMessage(input) {
+      await call(input.token, "deleteMessage", {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+      });
+    },
+    async downloadFile(input) {
+      const result = await call(input.token, "getFile", { file_id: input.fileId });
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      const filePath = (result as { file_path?: unknown }).file_path;
+      if (
+        typeof filePath !== "string" ||
+        filePath.length === 0 ||
+        filePath.length > 300 ||
+        filePath.includes("..") ||
+        !/^[A-Za-z0-9_./-]+$/.test(filePath)
+      ) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      let response: Response;
+      try {
+        response = await fetch(`${API_ORIGIN}/file/bot${input.token}/${filePath}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch {
+        throw new TelegramProviderError("ambiguous");
+      }
+      if (!response.ok) {
+        throw new TelegramProviderError(
+          response.status >= 500 ? "provider_unavailable" : "provider_rejected",
+        );
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw new TelegramProviderError("provider_rejected");
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > FILE_MAX_BYTES) {
+          await reader.cancel();
+          throw new TelegramProviderError("provider_rejected");
+        }
+        chunks.push(value);
+      }
+      if (received === 0) throw new TelegramProviderError("provider_rejected");
+      return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    },
+    async answerCallbackQuery(input) {
+      await call(input.token, "answerCallbackQuery", {
+        callback_query_id: input.callbackQueryId,
+        ...(input.text ? { text: input.text } : {}),
+      });
+    },
+  };
+}
+
+export function createTelegramManagerProvider(): TelegramManagerProvider {
+  return {
+    async setManagerWebhook({ token, url, secretToken }) {
+      const result = await call(token, "setWebhook", {
+        url,
+        secret_token: secretToken,
+        allowed_updates: ["message", "managed_bot"],
+        max_connections: 1,
+        drop_pending_updates: false,
+      });
+      if (result !== true) throw new TelegramProviderError("provider_rejected");
+    },
+    async requestManagedBot({ token, chatId, text, label, requestId, suggestedName, suggestedUsername }) {
+      const result = await call(token, "sendMessage", {
+        chat_id: chatId,
+        text,
+        reply_markup: {
+          keyboard: [[{
+            text: label,
+            request_managed_bot: {
+              request_id: requestId,
+              suggested_name: suggestedName,
+              suggested_username: suggestedUsername,
+            },
+          }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        },
+      });
+      return { messageId: messageIdOf(result) };
+    },
+    async getManagedBotToken({ token, botId }) {
+      const id = Number(assertTelegramProviderUserId(botId, "botId"));
+      if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
+      const result = await call(token, "getManagedBotToken", { user_id: id });
+      try {
+        return assertBotToken(result);
+      } catch {
+        throw new TelegramProviderError("provider_rejected");
+      }
+    },
+  };
+}

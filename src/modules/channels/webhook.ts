@@ -1,0 +1,351 @@
+import { and, eq } from "drizzle-orm";
+import type { Database, Transaction } from "@/db/types";
+import {
+  channelBuyerSessions,
+  channelUpdates,
+  type ChannelBuyerSession,
+  type ChannelConnection,
+  type ChannelUpdate,
+} from "@/db/schema";
+import { AppError, assertUuid } from "../identity";
+import { getPublicStorefront } from "../stores";
+import { resolveBuyerSession } from "./buyer-session";
+import { recordLinkCandidate } from "./link-candidate";
+import { deliverUpdate, type DeliveryOutcome } from "./deliver";
+import {
+  DELIVERY_LEASE_MS,
+  MAX_UPDATE_ATTEMPTS,
+  type ChannelNotice,
+} from "./notices";
+import { routeCallback, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
+import { routeQuantityRequest } from "./route-quantity";
+import { verifyChannelSecret } from "./secret-box";
+import type { TelegramProvider } from "./telegram-provider";
+import { parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
+import {
+  assertTelegramProviderUserId,
+  assertWebhookSecretHeader,
+  decodeChannelCallback,
+  WEBHOOK_BODY_MAX_BYTES,
+} from "./validation";
+import { loadConnection } from "./connections";
+
+export type WebhookOutcome =
+  | "processed"
+  | "ignored"
+  | "duplicate"
+  | "busy"
+  | "retry"
+  | "abandoned";
+
+type ClaimedUpdate =
+  | { mode: "new"; attempts: number }
+  | { mode: "retry"; attempts: number }
+  | { mode: "duplicate" }
+  | { mode: "abandoned" }
+  | { mode: "busy" };
+
+async function claimUpdate(
+  tx: Transaction,
+  input: {
+    connection: ChannelConnection;
+    update: TelegramUpdate;
+    kind: "link" | "browse";
+    chatId: string;
+    callbackQueryId: string | null;
+    now: Date;
+  },
+): Promise<ClaimedUpdate> {
+  const { connection, update, kind, chatId, callbackQueryId, now } = input;
+  {
+    const [inserted] = await tx
+      .insert(channelUpdates)
+      .values({
+        connectionId: connection.id,
+        updateId: update.updateId,
+        storeId: connection.storeId,
+        kind,
+        status: "delivering",
+        notice: "none",
+        telegramChatId: chatId,
+        callbackQueryId,
+        attempts: 1,
+        leaseUntil: new Date(now.getTime() + DELIVERY_LEASE_MS),
+        receivedAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ attempts: channelUpdates.attempts });
+    if (inserted) return { mode: "new" as const, attempts: inserted.attempts };
+
+    const [existing] = await tx
+      .select()
+      .from(channelUpdates)
+      .where(
+        and(
+          eq(channelUpdates.connectionId, connection.id),
+          eq(channelUpdates.updateId, update.updateId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!existing) throw new AppError("conflict", 409);
+    if (existing.status === "processed") return { mode: "duplicate" as const };
+    if (existing.status === "abandoned") return { mode: "abandoned" as const };
+    if (existing.leaseUntil && existing.leaseUntil.getTime() > now.getTime()) {
+      return { mode: "busy" as const };
+    }
+    const attempts = existing.attempts + 1;
+    if (attempts > MAX_UPDATE_ATTEMPTS) {
+      await tx
+        .update(channelUpdates)
+        .set({ status: "abandoned", leaseUntil: null, updatedAt: now })
+        .where(
+          and(
+            eq(channelUpdates.connectionId, connection.id),
+            eq(channelUpdates.updateId, update.updateId),
+          ),
+        );
+      return { mode: "abandoned" as const };
+    }
+    await tx
+      .update(channelUpdates)
+      .set({
+        status: "delivering",
+        attempts,
+        leaseUntil: new Date(now.getTime() + DELIVERY_LEASE_MS),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(channelUpdates.connectionId, connection.id),
+          eq(channelUpdates.updateId, update.updateId),
+        ),
+      );
+    return { mode: "retry" as const, attempts };
+  }
+}
+
+function patchValues(patch: SessionPatch): SessionPatch {
+  return {
+    view: patch.view,
+    locale: patch.locale,
+    categoryId: patch.categoryId,
+    searchQuery: patch.searchQuery,
+    offersOnly: patch.offersOnly,
+    cursorStack: patch.cursorStack,
+    productId: patch.productId,
+    inputState: patch.inputState,
+    pendingProductId: patch.pendingProductId,
+    navigationRevision: patch.navigationRevision,
+    simpleView: patch.simpleView,
+    checkoutStep: patch.checkoutStep,
+    checkoutQuoteId: patch.checkoutQuoteId,
+    checkoutInputUpdateId: patch.checkoutInputUpdateId,
+    paymentOrderId: patch.paymentOrderId,
+    paymentStep: patch.paymentStep,
+    paymentInputUpdateId: patch.paymentInputUpdateId,
+    lastOrderId: patch.lastOrderId,
+    ordersCursorStack: patch.ordersCursorStack,
+  };
+}
+
+async function applySessionPatch(
+  db: Database,
+  session: ChannelBuyerSession,
+  patch: Partial<SessionPatch>,
+  now: Date,
+): Promise<void> {
+  if (Object.keys(patch).length === 0) return;
+  const values = patchValues({ ...session, ...patch } as SessionPatch);
+  await db
+    .update(channelBuyerSessions)
+    .set({ ...values, updatedAt: now })
+    .where(
+      and(
+        eq(channelBuyerSessions.buyerId, session.buyerId),
+        eq(channelBuyerSessions.storeId, session.storeId),
+      ),
+    );
+}
+
+export async function handleTelegramWebhook(
+  db: Database,
+  input: {
+    connectionId: unknown;
+    secretHeader: string | undefined;
+    rawBody: string | Buffer;
+    provider: TelegramProvider;
+    appOrigin: string;
+    now?: Date;
+  },
+): Promise<WebhookOutcome> {
+  const connectionId = assertUuid(input.connectionId, "connectionId");
+  const now = input.now ?? new Date();
+  const rawLength =
+    typeof input.rawBody === "string"
+      ? Buffer.byteLength(input.rawBody, "utf8")
+      : input.rawBody.byteLength;
+  if (rawLength > WEBHOOK_BODY_MAX_BYTES) throw new AppError("webhook_invalid", 400);
+
+  const connection = await loadConnection(db, connectionId);
+  if (!connection || connection.provider !== "telegram") throw new AppError("not_found", 404);
+
+  const secretHeader = assertWebhookSecretHeader(input.secretHeader);
+  if (!verifyChannelSecret(secretHeader, connection.webhookSecretHash)) {
+    throw new AppError("webhook_unauthorized", 401);
+  }
+
+  const update = parseTelegramUpdate(input.rawBody);
+  if (!update.message && !update.callbackQuery && !update.widgetQuery) return "ignored";
+  const sender = update.message?.from ?? update.callbackQuery?.from ?? update.widgetQuery?.from;
+  const chat = update.message?.chat ?? update.callbackQuery?.chat ?? update.widgetQuery?.chat;
+  if (!sender || !chat || sender.isBot || chat.type !== "private" || chat.id !== sender.id) {
+    return "ignored";
+  }
+  assertTelegramProviderUserId(sender.id, "from");
+
+  const kind: "link" | "browse" = connection.status === "linking" ? "link" : "browse";
+  if (update.widgetQuery && kind !== "browse") return "ignored";
+  const decision = await db.transaction(async (tx) => {
+    const claimed = await claimUpdate(tx, {
+      connection,
+      update,
+      kind,
+      chatId: chat.id,
+      callbackQueryId: update.callbackQuery?.id ?? null,
+      now,
+    });
+    if (claimed.mode === "duplicate") return { outcome: "duplicate" as const };
+    if (claimed.mode === "abandoned") return { outcome: "abandoned" as const };
+    if (claimed.mode === "busy") return { outcome: "busy" as const };
+    if (claimed.mode === "retry") return { outcome: "deliver" as const };
+
+    let notice: ChannelNotice = "none";
+    let buyerId: string | null = null;
+    let paymentOrderId: string | null = null;
+    let paymentEvidenceId: string | null = null;
+    let paymentProofFileId: string | null = null;
+
+    if (kind === "link") {
+      const result = await recordLinkCandidate(tx, connection, update, now);
+      notice = result.notice;
+      if (result.processed) {
+        await tx
+          .update(channelUpdates)
+          .set({ status: "processed", leaseUntil: null, updatedAt: now })
+          .where(
+            and(
+              eq(channelUpdates.connectionId, connection.id),
+              eq(channelUpdates.updateId, update.updateId),
+            ),
+          );
+        return { outcome: "ignored" as const };
+      }
+    } else if (connection.status === "suspended") {
+      notice = "store_unavailable";
+    } else {
+      const storefront = await getPublicStorefront(tx, connection.storeId);
+      if (storefront.status !== "active") {
+        notice = "store_unavailable";
+      } else {
+        const resolved = await resolveBuyerSession(
+          tx,
+          connection,
+          storefront,
+          sender,
+          now,
+        );
+        buyerId = resolved.buyer.id;
+        let result;
+        if (update.widgetQuery) {
+          result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now);
+        } else if (update.callbackQuery) {
+          const callback = routeCallbackData(update.callbackQuery.data);
+          if (!callback) {
+            result = { patch: {}, notice: "invalid_input" as const };
+          } else {
+            result = await routeCallback(tx, {
+              storeId: connection.storeId,
+              locale: resolved.session.locale,
+              session: resolved.session,
+              callback,
+              now,
+            });
+          }
+        } else if (update.message?.mediaKind) {
+          result = routeMedia(resolved.session);
+          if (result.notice === "payment_proof_media") {
+            if (!update.message.fileId) {
+              result = { patch: {}, notice: "payment_proof_invalid" } as const;
+            } else {
+              result.paymentProofFileId = update.message.fileId;
+            }
+          }
+        } else if (update.message?.text) {
+          result = await routeText(tx, {
+            storeId: connection.storeId,
+            connectionId: connection.id,
+            updateId: update.updateId,
+            buyer: resolved.buyer,
+            session: resolved.session,
+            text: update.message.text,
+            now,
+          });
+        } else {
+          result = { patch: {}, notice: "invalid_input" as const };
+        }
+        notice = result.notice;
+        paymentOrderId = result.paymentOrderId ?? null;
+        paymentEvidenceId = result.paymentEvidenceId ?? null;
+        paymentProofFileId = result.paymentProofFileId ?? null;
+        await applySessionPatch(tx, resolved.session, result.patch, now);
+      }
+    }
+
+    await tx
+      .update(channelUpdates)
+      .set({
+        notice,
+        buyerId,
+        paymentOrderId,
+        paymentEvidenceId,
+        paymentProofFileId,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(channelUpdates.connectionId, connection.id),
+          eq(channelUpdates.updateId, update.updateId),
+        ),
+      );
+    return { outcome: "deliver" as const };
+  });
+  if (decision.outcome !== "deliver") return decision.outcome;
+
+  const [row] = await db
+    .select()
+    .from(channelUpdates)
+    .where(
+      and(
+        eq(channelUpdates.connectionId, connection.id),
+        eq(channelUpdates.updateId, update.updateId),
+      ),
+    )
+    .limit(1);
+  if (!row) throw new AppError("internal", 500);
+  if (row.status === "processed") return "duplicate";
+  if (row.status === "abandoned") return "abandoned";
+  const callback = decodeChannelCallback(update.callbackQuery?.data);
+  const outcome: DeliveryOutcome = await deliverUpdate(db, {
+    connection,
+    update: row as ChannelUpdate,
+    widgetQueryId: update.widgetQuery?.id,
+    checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
+    provider: input.provider,
+    appOrigin: input.appOrigin,
+    now,
+  });
+  return outcome;
+}
+

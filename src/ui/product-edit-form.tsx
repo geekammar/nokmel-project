@@ -19,6 +19,8 @@ type Product = {
   descriptionEn: string;
   priceMinor: number;
   onHand: number;
+  saleEnabled: boolean;
+  featuredOffer: boolean;
   imageMediaId: string | null;
   status: "draft" | "published" | "archived";
   revision: number;
@@ -55,6 +57,8 @@ export function ProductEditForm({
   const [descriptionAr, setDescriptionAr] = useState(product.descriptionAr);
   const [descriptionEn, setDescriptionEn] = useState(product.descriptionEn);
   const [price, setPrice] = useState((product.priceMinor / 100).toFixed(2));
+  const [saleEnabled, setSaleEnabled] = useState(product.saleEnabled);
+  const [featuredOffer, setFeaturedOffer] = useState(product.featuredOffer);
   const [stock, setStock] = useState(String(product.onHand));
   const [imageMediaId, setImageMediaId] = useState<string | null>(product.imageMediaId);
   const [imageChanged, setImageChanged] = useState(false);
@@ -66,7 +70,7 @@ export function ProductEditForm({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const current = { categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock };
+  const current = { categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock, saleEnabled, featuredOffer };
   const dirty = imageChanged || JSON.stringify(current) !== JSON.stringify(saved);
   const archived = status === "archived";
 
@@ -94,6 +98,8 @@ export function ProductEditForm({
         descriptionEn,
         priceMinor,
         onHand,
+        saleEnabled,
+        featuredOffer,
         expectedRevision: revision,
         operationKey: crypto.randomUUID(),
       };
@@ -290,6 +296,18 @@ export function ProductEditForm({
               />
             </div>
           </div>
+          <fieldset className="storefront-menu-settings">
+            <legend>{locale === "ar" ? "ظهور المنتج وبيعه" : "Visibility and sale"}</legend>
+            <label className="storefront-menu-option">
+              <input type="checkbox" checked={saleEnabled} onChange={(event) => setSaleEnabled(event.target.checked)} />
+              {locale === "ar" ? "متاح للبيع" : "Available for sale"}
+            </label>
+            <label className="storefront-menu-option">
+              <input type="checkbox" checked={featuredOffer} onChange={(event) => setFeaturedOffer(event.target.checked)} />
+              {locale === "ar" ? "أبرز المنتج في العروض" : "Feature in Offers"}
+            </label>
+            <p className="form-note">{locale === "ar" ? "الإبراز لا يغيّر سعر المنتج." : "Featuring a product keeps its current price."}</p>
+          </fieldset>
           <MediaUploadField
             storeId={storeId}
             kind="product_image"
@@ -366,5 +384,7 @@ function snapshot(product: Product) {
     descriptionEn: product.descriptionEn,
     price: (product.priceMinor / 100).toFixed(2),
     stock: String(product.onHand),
+    saleEnabled: product.saleEnabled,
+    featuredOffer: product.featuredOffer,
   };
 }

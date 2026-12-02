@@ -5,6 +5,7 @@ import { welcome } from "@/i18n/welcome";
 import "@fontsource-variable/geist";
 import "@fontsource/ibm-plex-sans-arabic/400.css";
 import "@fontsource/ibm-plex-sans-arabic/600.css";
+import "@fontsource/alexandria/700.css";
 import "@/ui/theme.css";
 
 export function generateStaticParams() {

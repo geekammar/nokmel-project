@@ -15,6 +15,76 @@
       "when": 1795986519119,
       "tag": "0001_tearful_puff_adder",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795988646918,
+      "tag": "0002_lazy_thunderbolt_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795992800047,
+      "tag": "0003_flowery_madame_masque",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795993441260,
+      "tag": "0004_daily_george_stacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795996368789,
+      "tag": "0005_fluffy_jimmy_woo",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795999192278,
+      "tag": "0006_natural_dakota_north",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796036371958,
+      "tag": "0007_storefront_home_menu",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796037033140,
+      "tag": "0008_storefront_offer_sale_and_support",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796039322069,
+      "tag": "0009_clever_mikhail_rasputin",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796039651486,
+      "tag": "0010_unique_penance",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796061352732,
+      "tag": "0011_managed_bot_provisioning",
+      "breakpoints": true
     }
   ]
 }

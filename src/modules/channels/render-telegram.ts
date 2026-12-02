@@ -1,0 +1,626 @@
+import type { BuyerCatalogItem } from "../catalog";
+import type { BuyerOrder } from "../checkout";
+import type { ManualPaymentEvidence } from "@/db/schema";
+import type { TelegramKeyboard } from "./telegram-provider";
+import type { ChannelView } from "./view-models";
+import { renderOrderProgress } from "./order-progress";
+import { channelBotCopy, formatChannelPrice } from "./copy";
+import { encodeChannelCallback, type ChannelCallback } from "./validation";
+
+export type RenderedChannelView =
+  | { kind: "text"; text: string; keyboard: TelegramKeyboard }
+  | { kind: "photo"; photoUrl: string; caption: string; keyboard: TelegramKeyboard };
+
+export type RenderedReceipt = {
+  text: string;
+  keyboard: TelegramKeyboard;
+};
+
+function truncate(value: string, maximum: number): string {
+  if (value.length <= maximum) return value;
+  return `${value.slice(0, Math.max(0, maximum - 1))}…`;
+}
+
+function button(text: string, callback: ChannelCallback) {
+  return { text: truncate(text, 40), callbackData: encodeChannelCallback(callback) };
+}
+
+function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
+  const copy = channelBotCopy[locale];
+  return [
+    [
+      button(copy.home, { action: "home", revision }),
+      button(copy.myOrders, { action: "orders", revision }),
+      button(copy.search, { action: "search", revision }),
+    ],
+    [button(copy.language, { action: "locale", revision, locale: locale === "ar" ? "en" : "ar" })],
+  ];
+}
+
+function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+  const copy = channelBotCopy[locale];
+  if (item.saleEnabled === false) return locale === "ar" ? "البيع متوقف مؤقتًا" : "Sale temporarily paused";
+  return item.inStock ? copy.inStock : copy.outOfStock;
+}
+
+function itemLine(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+  const stock = productAvailability(item, locale);
+  return `• ${item.name} — ${formatChannelPrice(item.priceMinor, locale)} (${stock})`;
+}
+
+function summaryLines(
+  subtotalMinor: number,
+  shippingFeeMinor: number,
+  totalMinor: number,
+  locale: "ar" | "en",
+): string[] {
+  const copy = channelBotCopy[locale];
+  return [
+    `${copy.subtotal}: ${formatChannelPrice(subtotalMinor, locale)}`,
+    `${copy.shipping}: ${formatChannelPrice(shippingFeeMinor, locale)}`,
+    `${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
+  ];
+}
+
+const fulfillmentLabels = {
+  pending: ["تم تسجيل الطلب", "Order placed"],
+  accepted: ["قبله التاجر", "Accepted by merchant"],
+  preparing: ["قيد التجهيز", "Preparing"],
+  shipped: ["تم الشحن", "Shipped"],
+  delivered: ["تم التسليم", "Delivered"],
+  collected: ["تم التسليم", "Delivered"],
+  delivery_failed: ["تعذّر التسليم", "Delivery failed"],
+  cancelled: ["ملغي", "Cancelled"],
+  returned: ["مرتجع", "Returned"],
+} satisfies Record<BuyerOrder["fulfillmentStatus"], readonly [string, string]>;
+
+function fulfillmentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+  return fulfillmentLabels[order.fulfillmentStatus][locale === "ar" ? 0 : 1];
+}
+
+function paymentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+  const copy = channelBotCopy[locale];
+  switch (order.paymentStatus) {
+    case "wallet_awaiting_proof":
+      return copy.walletAwaitingProof;
+    case "wallet_under_review":
+      return copy.walletUnderReview;
+    case "wallet_verified":
+      return copy.walletVerified;
+    case "wallet_rejected":
+      return copy.walletRejected;
+    case "wallet_expired":
+      return copy.walletExpired;
+    case "wallet_cancelled":
+      return copy.walletCancelled;
+    case "wallet_refund_due":
+      return copy.walletRefundDue;
+    case "cod_collected":
+      return locale === "ar" ? "تم التحصيل" : "Payment collected";
+    case "cod_cancelled":
+      return locale === "ar" ? "أُلغي التحصيل" : "Collection cancelled";
+    case "cod_pending":
+      return copy.codPending;
+  }
+}
+
+function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(value);
+}
+
+export function renderChannelView(
+  view: ChannelView,
+  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean },
+): RenderedChannelView {
+  const copy = channelBotCopy[input.locale];
+  const cartLabel = "cartCount" in view && view.cartCount > 0
+    ? `${copy.cart} (${view.cartCount})`
+    : copy.cart;
+  if (view.kind === "home") {
+    const lines = [view.storeName];
+    if (view.greeting) lines.push("", view.greeting);
+    const keyboard: TelegramKeyboard = [
+      [button(copy.browse, { action: "browse", revision: input.revision })],
+      [button(cartLabel, { action: "cart", revision: input.revision })],
+    ];
+    if (view.hasOffers && !view.hiddenEntries.includes("offers")) {
+      keyboard.push([button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision: input.revision })]);
+    }
+    const categoryButtons = view.categories.map((category) =>
+      button(category.name, { action: "category", revision: input.revision, id: category.id }),
+    );
+    if (!view.hiddenEntries.includes("categories") && categoryButtons.length > 0) {
+      lines.push("", copy.categories);
+      for (let index = 0; index < categoryButtons.length; index += 2) {
+        keyboard.push(categoryButtons.slice(index, index + 2));
+      }
+    }
+    const options = [
+      { key: "orders", item: button(copy.myOrders, { action: "orders", revision: input.revision }) },
+      { key: "search", item: button(copy.search, { action: "search", revision: input.revision }) },
+      { key: "locale", item: button(copy.language, {
+        action: "locale", revision: input.revision, locale: input.locale === "ar" ? "en" : "ar",
+      }) },
+    ].filter(({ key }) => !view.hiddenEntries.includes(key));
+    if (view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername) &&
+        !view.hiddenEntries.includes("contact")) {
+      keyboard.push([{ text: input.locale === "ar" ? "تواصل معنا" : "Contact us", url: `https://t.me/${view.contactUsername}` }]);
+    }
+    for (let index = 0; index < options.length; index += 2) {
+      keyboard.push(options.slice(index, index + 2).map(({ item }) => item));
+    }
+    return view.coverMediaId
+      ? {
+          kind: "photo",
+          photoUrl: `${input.appOrigin}/api/media/${view.coverMediaId}`,
+          caption: truncate(lines.join("\n"), 1_000),
+          keyboard,
+        }
+      : { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
+  if (view.kind === "results") {
+    const lines = [view.title];
+    if (view.items.length === 0) {
+      lines.push("", copy.empty);
+    } else {
+      lines.push("", ...view.items.map((item) => itemLine(item, input.locale)));
+    }
+    const keyboard: TelegramKeyboard = view.items.map((item) => [
+      button(item.name, { action: "product", revision: input.revision, id: item.id }),
+    ]);
+    const navigation: ReturnType<typeof button>[] = [];
+    if (view.hasPrevious) {
+      navigation.push(button(copy.previous, { action: "previous", revision: input.revision }));
+    }
+    if (view.hasNext) {
+      navigation.push(button(copy.next, { action: "next", revision: input.revision }));
+    }
+    if (navigation.length > 0) keyboard.push(navigation);
+    keyboard.push([button(cartLabel, { action: "cart", revision: input.revision })]);
+    keyboard.push(...commonRows(input.locale, input.revision));
+    return {
+      kind: "text",
+      text: truncate(lines.join("\n"), 3_800),
+      keyboard,
+    };
+  }
+
+  if (view.kind === "cart") {
+    const resume = button(input.locale === "ar" ? "متابعة التسوق" : "Continue shopping", {
+      action: "resume",
+      revision: input.revision,
+    });
+    if (view.items.length === 0) {
+      return {
+        kind: "text",
+        text: `${copy.cartTitle}\n\n${copy.cartEmpty}`,
+        keyboard: [
+          [resume],
+          ...commonRows(input.locale, input.revision),
+        ],
+      };
+    }
+    const pieces = view.items.reduce((total, item) => total + item.quantity, 0);
+    const lines = [`${copy.cartTitle} (${pieces})`, ""];
+    for (const item of view.items) {
+      lines.push(
+        `• ${item.name} × ${item.quantity} — ${formatChannelPrice(item.lineTotalMinor, input.locale)}`,
+      );
+    }
+    lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, input.locale)}`);
+    const keyboard: TelegramKeyboard = view.items.flatMap((item) => [
+      [button(item.name, { action: "product", revision: input.revision, id: item.productId })],
+      [
+        button("−", {
+          action: "qty",
+          revision: input.revision,
+          id: item.skuId,
+          quantity: Math.max(0, item.quantity - 1),
+        }),
+        button("+", {
+          action: "qty",
+          revision: input.revision,
+          id: item.skuId,
+          quantity: Math.min(99, item.quantity + 1),
+        }),
+        button(copy.remove, {
+          action: "remove_item",
+          revision: input.revision,
+          id: item.skuId,
+        }),
+      ],
+    ]);
+    keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
+    keyboard.push([resume]);
+    keyboard.push(...commonRows(input.locale, input.revision));
+    return {
+      kind: "text",
+      text: truncate(lines.join("\n"), 3_800),
+      keyboard,
+    };
+  }
+
+  if (view.kind === "checkout") {
+    if (view.step === "name" || view.step === "phone" || view.step === "address") {
+      const prompt =
+        view.step === "name"
+          ? copy.enterName
+          : view.step === "phone"
+            ? copy.enterPhone
+            : copy.enterAddress;
+      const current =
+        view.step === "name"
+          ? view.customerName
+          : view.step === "phone"
+            ? view.customerPhone
+            : view.addressText;
+      return {
+        kind: "text",
+        text: `${copy.checkoutTitle}\n\n${prompt}${current ? `\n\n${current}` : ""}`,
+        keyboard: [
+          [
+            button(copy.back, { action: "back", revision: input.revision }),
+            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(copy.home, { action: "home", revision: input.revision }),
+          ],
+        ],
+      };
+    }
+    if (view.step === "payment") {
+      const lines = [
+        copy.checkoutTitle,
+        "",
+        copy.paymentChoiceTitle,
+        "",
+        `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`,
+      ];
+      const keyboard: TelegramKeyboard = [
+        [
+          button(copy.payCod, {
+            action: "payment_method",
+            revision: input.revision,
+            method: "cod",
+          }),
+        ],
+      ];
+      if (view.walletEnabled) {
+        keyboard.push([
+          button(copy.payWallet, {
+            action: "payment_method",
+            revision: input.revision,
+            method: "manual_wallet",
+          }),
+        ]);
+      }
+      keyboard.push([
+        button(copy.back, { action: "back", revision: input.revision }),
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ]);
+      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    }
+    if (view.step === "zone") {
+      const lines = [copy.checkoutTitle, "", copy.chooseZone];
+      if (view.zones.length === 0) lines.push("", copy.noZones);
+      const keyboard: TelegramKeyboard = view.zones.map((zone) => [
+        button(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`, {
+          action: "zone",
+          revision: input.revision,
+          id: zone.id,
+        }),
+      ]);
+      keyboard.push([
+        button(copy.back, { action: "back", revision: input.revision }),
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ]);
+      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    }
+
+    if (!view.quote) {
+      return {
+        kind: "text",
+        text: `${copy.checkoutTitle}\n\n${copy.checkoutStale}`,
+        keyboard: [
+          [
+            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(copy.home, { action: "home", revision: input.revision }),
+          ],
+        ],
+      };
+    }
+    const quote = view.quote;
+    const lines = [copy.reviewTitle, ""];
+    for (const line of quote.lines) {
+      lines.push(
+        `• ${line.name} × ${line.quantity} — ${formatChannelPrice(line.lineTotalMinor, input.locale)}`,
+      );
+    }
+    lines.push("", ...summaryLines(quote.subtotalMinor, quote.shippingFeeMinor, quote.totalMinor, input.locale));
+    if (quote.paymentMethod === "manual_wallet") {
+      lines.push("", copy.payWallet);
+      if (quote.paymentRecipientName) {
+        lines.push(`${copy.walletRecipient}: ${quote.paymentRecipientName}`);
+      }
+      if (quote.paymentRecipientPhone) {
+        lines.push(`${copy.walletRecipientPhone}: ${quote.paymentRecipientPhone}`);
+      }
+      if (quote.paymentInstructions) {
+        lines.push("", quote.paymentInstructions);
+      }
+      if (quote.paymentExpiresAt) {
+        lines.push(
+          `${copy.walletExpires}: ${formatPaymentDate(quote.paymentExpiresAt, input.locale)}`,
+        );
+      }
+    } else {
+      lines.push("", copy.codPending);
+    }
+    lines.push(
+      "",
+      `${copy.nameLabel}: ${quote.customerName}`,
+      `${copy.phoneLabel}: ${quote.customerPhone}`,
+      `${copy.addressLabel}: ${quote.addressText}`,
+      `${copy.zoneLabel}: ${quote.zoneName}`,
+    );
+    const keyboard: TelegramKeyboard = [
+      [
+        button(copy.editName, { action: "checkout_edit", revision: input.revision, field: "name" }),
+        button(copy.editPhone, { action: "checkout_edit", revision: input.revision, field: "phone" }),
+      ],
+      [
+        button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
+        button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" }),
+        ...(view.walletEnabled
+          ? [button(copy.payWallet, { action: "checkout_edit", revision: input.revision, field: "payment" })]
+          : []),
+      ],
+      [
+        button(
+          quote.paymentMethod === "manual_wallet" ? copy.confirmWalletOrder : copy.confirmCod,
+          {
+            action: "confirm_cod",
+            revision: input.revision,
+            key: quote.checkoutKey,
+            version: quote.version,
+          },
+        ),
+      ],
+      [
+        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(copy.home, { action: "home", revision: input.revision }),
+      ],
+    ];
+    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
+  if (view.kind === "order_detail") {
+    const { order } = view;
+    const ar = input.locale === "ar";
+    const lines = [
+      `${copy.orderNumberLabel}: ${order.orderNumber}`,
+      `${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)}`,
+      `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, input.locale)}`,
+      `${copy.total}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+    ];
+    lines.push("", ...renderOrderProgress(order, input.locale));
+    lines.push(`${ar ? "آخر تحديث" : "Last updated"}: ${formatPaymentDate(order.updatedAt, input.locale)}`);
+    if (order.carrier) lines.push(`${ar ? "شركة الشحن" : "Carrier"}: ${order.carrier}`);
+    if (order.trackingNumber) lines.push(`${ar ? "رقم التتبع" : "Tracking number"}: ${order.trackingNumber}`);
+    return {
+      kind: "text",
+      text: lines.join("\n"),
+      keyboard: [
+        [button(ar ? "تحديث الحالة" : "Refresh status", { action: "order_detail", revision: input.revision, id: order.id })],
+        [
+          button(copy.myOrders, { action: "orders", revision: input.revision }),
+          button(copy.home, { action: "home", revision: input.revision }),
+        ],
+      ],
+    };
+  }
+
+  if (view.kind === "orders") {
+    const lines = [copy.ordersTitle, ""];
+    if (view.items.length === 0) lines.push(copy.noOrders);
+    for (const order of view.items) {
+      lines.push(
+        `• ${copy.orderNumberLabel}: ${order.orderNumber} — ${formatChannelPrice(order.totalMinor, input.locale)}`,
+        `  ${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)} · ${paymentStatus(order, input.locale)}`,
+      );
+    }
+    const keyboard: TelegramKeyboard = view.items.map((order) => [
+      button(
+        `${input.locale === "ar" ? "متابعة" : "Track"} ${order.orderNumber}`,
+        { action: "order_detail", revision: input.revision, id: order.id },
+      ),
+    ]);
+    const navigation: ReturnType<typeof button>[] = [];
+    if (view.hasPrevious) {
+      navigation.push(
+        button(copy.previous, { action: "orders_previous", revision: input.revision }),
+      );
+    }
+    if (view.hasNext) {
+      navigation.push(button(copy.next, { action: "orders_next", revision: input.revision }));
+    }
+    if (navigation.length > 0) keyboard.push(navigation);
+    keyboard.push(...commonRows(input.locale, input.revision));
+    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
+  const product = view.product;
+  const lines = [product.name, "", product.category.name];
+  if (product.description) lines.push("", product.description);
+  lines.push("", formatChannelPrice(product.priceMinor, input.locale), productAvailability(product, input.locale));
+  if (view.cartQuantity > 0) lines.push(copy.inCart(view.cartQuantity));
+  const cartRow = [button(cartLabel, { action: "cart", revision: input.revision })];
+  if (product.inStock && view.cartQuantity === 0) {
+    cartRow.unshift(button(copy.addToCart, {
+      action: "add_to_cart",
+      revision: input.revision,
+      id: product.id,
+    }));
+  }
+  const keyboard: TelegramKeyboard = [
+    cartRow,
+    [
+      button(copy.askSeller, { action: "ask_seller", revision: input.revision }),
+      button(copy.back, { action: "back", revision: input.revision }),
+    ],
+    ...commonRows(input.locale, input.revision),
+  ];
+  if (product.inStock && product.skuId && view.cartQuantity > 0) {
+    const selector = [];
+    if (view.cartQuantity > 1) {
+      selector.push(button("−", {
+        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity - 1,
+      }));
+    }
+    if (view.cartQuantity < 99) {
+      selector.push(button("+", {
+        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity + 1,
+      }));
+    }
+    keyboard.unshift(selector);
+  }
+  if (product.inStock && input.quantityWidgetEnabled) {
+    keyboard.unshift([button(input.locale === "ar" ? "اختيار الكمية" : "Choose quantity", {
+      action: "quantity", revision: input.revision,
+    })]);
+  }
+  if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
+    const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
+    const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
+    keyboard.splice(keyboard.length - 2, 0, [{
+      text: input.locale === "ar" ? "مشاركة المنتج" : "Share product",
+      url: `https://t.me/share/url?${shareQuery}`,
+    }]);
+  }
+  if (product.imageMediaId) {
+    const photoUrl = `${input.appOrigin}/api/media/${product.imageMediaId}`;
+    return {
+      kind: "photo",
+      photoUrl,
+      caption: truncate(lines.join("\n"), 1_000),
+      keyboard,
+    };
+  }
+  return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+}
+
+export function renderWalletInstructions(
+  order: BuyerOrder,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const lines = [
+    copy.walletInstructionsTitle,
+    "",
+    `${copy.walletOrderNumber}: ${order.orderNumber}`,
+    `${copy.walletAmount}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+  ];
+  if (order.paymentRecipientName) {
+    lines.push(`${copy.walletRecipient}: ${order.paymentRecipientName}`);
+  }
+  if (order.paymentRecipientPhone) {
+    lines.push(`${copy.walletRecipientPhone}: ${order.paymentRecipientPhone}`);
+  }
+  if (order.paymentExpiresAt) {
+    lines.push(
+      `${copy.walletExpires}: ${formatPaymentDate(order.paymentExpiresAt, input.locale)}`,
+    );
+  }
+  const instructions =
+    input.locale === "ar" ? order.paymentInstructionsAr : order.paymentInstructionsEn;
+  if (instructions) lines.push("", `${copy.walletCustomInstructions}: ${instructions}`);
+  lines.push("", copy.senderPhonePrompt);
+  return {
+    text: truncate(lines.join("\n"), 3_800),
+    keyboard: [
+      [
+        button(copy.sendTransferProof, {
+          action: "pay_start",
+          revision: input.revision,
+          id: order.id,
+        }),
+      ],
+      [
+        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(copy.home, { action: "receipt_home", revision: input.revision }),
+      ],
+    ],
+  };
+}
+
+export function renderPaymentAcknowledgement(
+  order: BuyerOrder,
+  evidence: ManualPaymentEvidence,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const lines = [
+    copy.paymentAckTitle,
+    "",
+    copy.paymentAckBody(
+      order.orderNumber,
+      formatChannelPrice(order.totalMinor, input.locale),
+    ),
+  ];
+  if (evidence.late) {
+    lines.push("", copy.paymentLateAck);
+  }
+  return {
+    text: truncate(lines.join("\n"), 3_800),
+    keyboard: [
+      [
+        button(copy.returnAction, {
+          action: "receipt_home",
+          revision: input.revision,
+        }),
+      ],
+      [
+        button(copy.viewOrders, {
+          action: "receipt_orders",
+          revision: input.revision,
+        }),
+      ],
+    ],
+  };
+}
+
+export function renderReceipt(
+  order: BuyerOrder,
+  input: { locale: "ar" | "en"; revision: number },
+): RenderedReceipt {
+  const copy = channelBotCopy[input.locale];
+  const status = paymentStatus(order, input.locale);
+  return {
+    text: `${copy.receiptTitle}\n\n${copy.receiptBody(
+      order.orderNumber,
+      formatChannelPrice(order.totalMinor, input.locale),
+      status,
+    )}`,
+    keyboard: [
+      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
+        action: "receipt_order", revision: input.revision, id: order.id,
+      })],
+      [
+        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(copy.home, { action: "receipt_home", revision: input.revision }),
+      ],
+    ],
+  };
+}
+
+export function renderQuantityNavigation(cartCount: number, locale: "ar" | "en", revision: number): TelegramKeyboard {
+  const copy = channelBotCopy[locale];
+  return [
+    [button(copy.back, { action: "quantity_back", revision }),
+      button(cartCount ? `${copy.cart} (${cartCount})` : copy.cart, { action: "cart", revision })],
+  ];
+}

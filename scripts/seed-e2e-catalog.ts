@@ -20,6 +20,19 @@ import {
   issueInvitation,
   updateStoreSettings,
 } from "../src/modules/stores";
+import {
+  addProductToCart,
+  confirmCheckout,
+  prepareCheckoutQuote,
+  setCartPaymentMethod,
+  setCartZone,
+  updateCartField,
+} from "../src/modules/checkout";
+import {
+  recordPaymentSenderPhone,
+  submitManualPaymentEvidence,
+  updateManualWalletSettings,
+} from "../src/modules/payments";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const coverPng = readFileSync("tests/fixtures/catalog-cover.png").toString("base64");
@@ -112,18 +125,91 @@ async function main() {
     operationKey: randomUUID(),
   });
 
-  for (const [merchant, storeId] of [
-    [merchantA, storeA.store.id],
-    [merchantB, storeB.store.id],
-  ] as const) {
-    await createShippingZone(db, merchant, {
-      storeId,
-      nameAr: "القاهرة",
-      nameEn: "Cairo",
-      feeMinor: 3500,
-      operationKey: randomUUID(),
-    });
-  }
+  const zoneA = await createShippingZone(db, merchantA, {
+    storeId: storeA.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+  await createShippingZone(db, merchantB, {
+    storeId: storeB.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+
+  const orderProduct = await createProduct(db, merchantA, {
+    storeId: storeA.store.id,
+    categoryId: categoryA.id,
+    slug: "order-fixture-tea",
+    nameAr: "شاي طلب تجريبي",
+    nameEn: "Order fixture tea",
+    descriptionAr: "منتج لاختبار الطلبات",
+    descriptionEn: "Product for order acceptance",
+    priceMinor: 10000,
+    onHand: 10,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchantA, {
+    storeId: storeA.store.id,
+    productId: orderProduct.id,
+    expectedRevision: orderProduct.revision,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeA.store.id}`);
+
+  const buyer = { buyerId: randomUUID(), storeId: storeA.store.id };
+  await addProductToCart(db, buyer, { productId: orderProduct.id });
+  await updateCartField(db, buyer, { field: "customerName", value: "Order Buyer" });
+  await updateCartField(db, buyer, { field: "customerPhone", value: "+201000000003" });
+  await updateCartField(db, buyer, {
+    field: "addressText",
+    value: "10 Nile Street, Cairo",
+  });
+  await setCartZone(db, buyer, { zoneId: zoneA.id });
+  const quote = await prepareCheckoutQuote(db, buyer);
+  const seededOrder = await confirmCheckout(db, buyer, {
+    checkoutKey: quote.checkoutKey,
+    expectedVersion: quote.version,
+  });
+
+  await updateManualWalletSettings(db, merchantA, {
+    storeId: storeA.store.id,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل رقم العملية أو صورة التحويل هنا.",
+    instructionsEn: "Transfer the amount, then send the reference or a screenshot here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const walletBuyer = { buyerId: randomUUID(), storeId: storeA.store.id };
+  await addProductToCart(db, walletBuyer, { productId: orderProduct.id });
+  await updateCartField(db, walletBuyer, { field: "customerName", value: "Wallet Buyer" });
+  await updateCartField(db, walletBuyer, { field: "customerPhone", value: "+201000000004" });
+  await updateCartField(db, walletBuyer, {
+    field: "addressText",
+    value: "20 Nile Street, Cairo",
+  });
+  await setCartZone(db, walletBuyer, { zoneId: zoneA.id });
+  await setCartPaymentMethod(db, walletBuyer, { paymentMethod: "manual_wallet" });
+  const walletQuote = await prepareCheckoutQuote(db, walletBuyer);
+  const seededWalletOrder = await confirmCheckout(db, walletBuyer, {
+    checkoutKey: walletQuote.checkoutKey,
+    expectedVersion: walletQuote.version,
+  });
+  await recordPaymentSenderPhone(db, walletBuyer, {
+    orderId: seededWalletOrder.order.id,
+    senderPhone: "01100000009",
+  });
+  await submitManualPaymentEvidence(db, walletBuyer, {
+    orderId: seededWalletOrder.order.id,
+    submissionKey: `seed:${seededWalletOrder.order.id}`,
+    evidence: { kind: "reference", reference: "VF-SEED-0001" },
+  });
 
   const productMedia = await uploadMedia(db, merchantB, {
     storeId: storeB.store.id,
@@ -153,10 +239,141 @@ async function main() {
     operationKey: randomUUID(),
   });
 
+  // Store C — a brand-new draft store with no catalog, no bots and no orders.
+  // The home shows the setup path starting with the identity step.
+  const storeC = await createDraftStore(db, admin, { name: "Store C", operationKey: randomUUID() });
+  await acceptMerchant(admin, storeC.store.id, "merchant-c@example.test");
+
+  // Store D — active, with one COD order and one wallet transfer awaiting
+  // review. The home shows the attention cards with real counts.
+  const storeD = await createDraftStore(db, admin, { name: "Store D", operationKey: randomUUID() });
+  const merchantD = await acceptMerchant(admin, storeD.store.id, "merchant-d@example.test");
+  await updateStoreSettings(db, merchantD, {
+    storeId: storeD.store.id,
+    nameAr: "متجر د",
+    nameEn: "Store D",
+    greetingAr: "أهلًا بك في متجر د",
+    greetingEn: "Welcome to Store D",
+    supportPhone: "+201000000005",
+    defaultLocale: "ar",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const categoryD = await createCategory(db, merchantD, {
+    storeId: storeD.store.id,
+    slug: "d-tea",
+    nameAr: "شاي",
+    nameEn: "Tea",
+    operationKey: randomUUID(),
+  });
+  const zoneD = await createShippingZone(db, merchantD, {
+    storeId: storeD.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+  const productD = await createProduct(db, merchantD, {
+    storeId: storeD.store.id,
+    categoryId: categoryD.id,
+    slug: "d-tea",
+    nameAr: "شاي المتجر د",
+    nameEn: "Store D Tea",
+    descriptionAr: "منتج لاختبار الطلبات",
+    descriptionEn: "Product for order acceptance",
+    priceMinor: 10000,
+    onHand: 10,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchantD, {
+    storeId: storeD.store.id,
+    productId: productD.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeD.store.id}`);
+  await updateManualWalletSettings(db, merchantD, {
+    storeId: storeD.store.id,
+    enabled: true,
+    recipientName: "Nokmel Wallet D",
+    recipientPhone: "01000000001",
+    instructionsAr: "حوّل المبلغ ثم أرسل رقم العملية أو صورة التحويل هنا.",
+    instructionsEn: "Transfer the amount, then send the reference or a screenshot here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+
+  const dCodBuyer = { buyerId: randomUUID(), storeId: storeD.store.id };
+  await addProductToCart(db, dCodBuyer, { productId: productD.id });
+  await updateCartField(db, dCodBuyer, { field: "customerName", value: "Store D COD Buyer" });
+  await updateCartField(db, dCodBuyer, { field: "customerPhone", value: "+201000000006" });
+  await updateCartField(db, dCodBuyer, {
+    field: "addressText",
+    value: "5 Nile Street, Cairo",
+  });
+  await setCartZone(db, dCodBuyer, { zoneId: zoneD.id });
+  await setCartPaymentMethod(db, dCodBuyer, { paymentMethod: "cod" });
+  const dCodQuote = await prepareCheckoutQuote(db, dCodBuyer);
+  const seededDCodOrder = await confirmCheckout(db, dCodBuyer, {
+    checkoutKey: dCodQuote.checkoutKey,
+    expectedVersion: dCodQuote.version,
+  });
+
+  const dWalletBuyer = { buyerId: randomUUID(), storeId: storeD.store.id };
+  await addProductToCart(db, dWalletBuyer, { productId: productD.id });
+  await updateCartField(db, dWalletBuyer, { field: "customerName", value: "Store D Wallet Buyer" });
+  await updateCartField(db, dWalletBuyer, { field: "customerPhone", value: "+201000000007" });
+  await updateCartField(db, dWalletBuyer, {
+    field: "addressText",
+    value: "6 Nile Street, Cairo",
+  });
+  await setCartZone(db, dWalletBuyer, { zoneId: zoneD.id });
+  await setCartPaymentMethod(db, dWalletBuyer, { paymentMethod: "manual_wallet" });
+  const dWalletQuote = await prepareCheckoutQuote(db, dWalletBuyer);
+  const seededDWalletOrder = await confirmCheckout(db, dWalletBuyer, {
+    checkoutKey: dWalletQuote.checkoutKey,
+    expectedVersion: dWalletQuote.version,
+  });
+  await recordPaymentSenderPhone(db, dWalletBuyer, {
+    orderId: seededDWalletOrder.order.id,
+    senderPhone: "01100000008",
+  });
+  await submitManualPaymentEvidence(db, dWalletBuyer, {
+    orderId: seededDWalletOrder.order.id,
+    submissionKey: `seed:${seededDWalletOrder.order.id}`,
+    evidence: { kind: "reference", reference: "VF-SEED-0002" },
+  });
+
+  // Store E — active with no catalog and no orders. The home shows the
+  // nearest action instead of zero panels.
+  const storeE = await createDraftStore(db, admin, { name: "Store E", operationKey: randomUUID() });
+  const merchantE = await acceptMerchant(admin, storeE.store.id, "merchant-e@example.test");
+  await updateStoreSettings(db, merchantE, {
+    storeId: storeE.store.id,
+    nameAr: "متجر هـ",
+    nameEn: "Store E",
+    greetingAr: "أهلًا بك في متجر هـ",
+    greetingEn: "Welcome to Store E",
+    supportPhone: "+201000000008",
+    defaultLocale: "ar",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeE.store.id}`);
+
   process.stdout.write(
     JSON.stringify({
-      stores: { a: storeA.store.id, b: storeB.store.id },
-      categories: { a: categoryA.id, b: categoryB.id },
+      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id, e: storeE.store.id },
+      categories: { a: categoryA.id, b: categoryB.id, d: categoryD.id },
+      orders: {
+        a: seededOrder.order.id,
+        wallet: seededWalletOrder.order.id,
+        dCod: seededDCodOrder.order.id,
+        dWallet: seededDWalletOrder.order.id,
+      },
       seeded: true,
     }) + "\n",
   );

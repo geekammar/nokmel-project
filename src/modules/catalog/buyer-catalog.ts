@@ -1,9 +1,10 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
+import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products } from "@/db/schema";
 import { assertUuid } from "../identity";
 import { getPublicProductMediaMap } from "../media";
 import {
+  assertBuyerSearchQuery,
   decodeCatalogCursor,
   encodeCatalogCursor,
   parseCatalogLimit,
@@ -12,12 +13,14 @@ import {
 
 export type BuyerCatalogItem = {
   id: string;
+  skuId: string;
   slug: string;
   name: string;
   description: string;
   category: { id: string; slug: string; name: string };
   priceMinor: number;
   inStock: boolean;
+  saleEnabled?: boolean;
   imageMediaId: string | null;
 };
 
@@ -26,18 +29,39 @@ export type BuyerCatalog = {
   nextCursor: string | null;
 };
 
+function likePattern(query: string): string {
+  return `%${query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+}
+
 export async function getBuyerCatalog(
-  db: Database,
+  db: Executor,
   storeIdValue: unknown,
-  input: { locale: "ar" | "en"; limit?: unknown; cursor?: unknown },
+  input: {
+    locale: "ar" | "en";
+    limit?: unknown;
+    cursor?: unknown;
+    categoryId?: unknown;
+    query?: unknown;
+    offersOnly?: boolean;
+  },
 ): Promise<BuyerCatalog> {
   const storeId = assertUuid(storeIdValue, "storeId");
   const limit = parseCatalogLimit(input.limit);
   const cursor = decodeCatalogCursor(input.cursor);
+  const categoryId =
+    input.categoryId === undefined || input.categoryId === null || input.categoryId === ""
+      ? undefined
+      : assertUuid(input.categoryId, "categoryId");
+  const query =
+    input.query === undefined || input.query === null || input.query === ""
+      ? undefined
+      : assertBuyerSearchQuery(input.query);
+  const pattern = query ? likePattern(query) : undefined;
 
   const rows = await db
     .select({
       id: products.id,
+      skuId: productSkus.id,
       slug: products.slug,
       nameAr: products.nameAr,
       nameEn: products.nameEn,
@@ -49,6 +73,7 @@ export async function getBuyerCatalog(
       categoryNameEn: categories.nameEn,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
+      saleEnabled: products.saleEnabled,
       createdAt: products.createdAt,
     })
     .from(products)
@@ -69,6 +94,16 @@ export async function getBuyerCatalog(
         eq(products.storeId, storeId),
         eq(products.status, "published"),
         eq(categories.enabled, true),
+        input.offersOnly ? and(eq(products.featuredOffer, true), eq(products.saleEnabled, true)) : undefined,
+        categoryId ? eq(products.categoryId, categoryId) : undefined,
+        pattern
+          ? or(
+              ilike(products.nameAr, pattern),
+              ilike(products.nameEn, pattern),
+              ilike(products.descriptionAr, pattern),
+              ilike(products.descriptionEn, pattern),
+            )
+          : undefined,
         cursor
           ? or(
               lt(products.createdAt, cursor.createdAt),
@@ -89,6 +124,7 @@ export async function getBuyerCatalog(
   );
   const items = page.map((row) => ({
     id: row.id,
+    skuId: row.skuId,
     slug: row.slug,
     name: input.locale === "ar" ? row.nameAr : row.nameEn,
     description: input.locale === "ar" ? row.descriptionAr : row.descriptionEn,
@@ -98,7 +134,8 @@ export async function getBuyerCatalog(
       name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
     },
     priceMinor: row.priceMinor,
-    inStock: row.onHand > 0,
+    inStock: row.saleEnabled && row.onHand > 0,
+    saleEnabled: row.saleEnabled,
     imageMediaId: media.get(row.id)?.id ?? null,
   }));
   const last = page.at(-1);
