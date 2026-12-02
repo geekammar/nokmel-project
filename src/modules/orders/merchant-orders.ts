@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, not, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
   manualPaymentEvidence,
@@ -95,6 +95,22 @@ function attentionOrderWhere() {
   );
 }
 
+function attentionIncludingLatePayments(db: Executor) {
+  const latePayments = db.select({ id: manualPaymentEvidence.id })
+    .from(manualPaymentEvidence)
+    .leftJoin(manualPaymentReviews, and(
+      eq(manualPaymentReviews.evidenceId, manualPaymentEvidence.id),
+      eq(manualPaymentReviews.storeId, manualPaymentEvidence.storeId),
+    ))
+    .where(and(
+      eq(manualPaymentEvidence.storeId, orders.storeId),
+      eq(manualPaymentEvidence.orderId, orders.id),
+      eq(manualPaymentEvidence.late, true),
+      isNull(manualPaymentReviews.id),
+    ));
+  return or(attentionOrderWhere(), sql`exists (${latePayments})`);
+}
+
 /** Pending transfer review: wallet orders whose proof awaits a decision. */
 function transferReviewOrderWhere() {
   return and(
@@ -185,7 +201,7 @@ export async function listMerchantOrders(
   db: Executor,
   actor: Principal | null,
   storeIdValue: unknown,
-  input: { limit?: unknown; cursor?: unknown } = {},
+  input: { limit?: unknown; cursor?: unknown; attentionOnly?: boolean } = {},
 ): Promise<MerchantOrderList> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
@@ -197,6 +213,7 @@ export async function listMerchantOrders(
     .where(
       and(
         eq(orders.storeId, storeId),
+        input.attentionOnly ? attentionIncludingLatePayments(db) : undefined,
         cursor
           ? or(
               lt(orders.createdAt, cursor.createdAt),
@@ -271,33 +288,11 @@ export async function countOrdersNeedingAttention(
 ): Promise<number> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
-  const [predicateRow] = await db
+  const [row] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(orders)
-    .where(and(eq(orders.storeId, storeId), attentionOrderWhere()));
-  const [lateRow] = await db
-    .select({ count: sql<number>`count(distinct ${manualPaymentEvidence.orderId})::int` })
-    .from(manualPaymentEvidence)
-    .innerJoin(
-      orders,
-      and(eq(orders.id, manualPaymentEvidence.orderId), eq(orders.storeId, storeId)),
-    )
-    .leftJoin(
-      manualPaymentReviews,
-      and(
-        eq(manualPaymentReviews.evidenceId, manualPaymentEvidence.id),
-        eq(manualPaymentReviews.storeId, manualPaymentEvidence.storeId),
-      ),
-    )
-    .where(
-      and(
-        eq(manualPaymentEvidence.storeId, storeId),
-        eq(manualPaymentEvidence.late, true),
-        isNull(manualPaymentReviews.id),
-        not(attentionOrderWhere()!),
-      ),
-    );
-  return Number(predicateRow?.count ?? 0) + Number(lateRow?.count ?? 0);
+    .where(and(eq(orders.storeId, storeId), attentionIncludingLatePayments(db)));
+  return Number(row?.count ?? 0);
 }
 
 /** Exact store-scoped count of wallet transfers awaiting merchant review. */

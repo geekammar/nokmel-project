@@ -28,12 +28,12 @@ export async function POST(
       return apiJson({ attempt });
     }
     if (body.action !== "provision") throw new AppError("invalid_input", 400);
-    await provisionManagedBot(db, {
+    const result = await provisionManagedBot(db, {
       ...input, attemptId: body.attemptId,
       managerProvider: createTelegramManagerProvider(),
       provider: createTelegramProvider(),
     });
-    return apiJson({ ok: true });
+    return apiJson({ ok: true, deepLink: result?.deepLink ?? null });
   } catch (error) {
     return apiError(error);
   }

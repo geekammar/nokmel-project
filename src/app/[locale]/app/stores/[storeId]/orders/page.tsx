@@ -6,7 +6,6 @@ import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
 import { paymentsCopy, type PaymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import {
-  NEEDS_ATTENTION_LIMIT_MAX,
   listMerchantOrders,
   listOrdersNeedingAttention,
   listOrdersNeedingTransferReview,
@@ -50,8 +49,8 @@ export default async function MerchantOrdersPage({
         listMerchantOrders(db, principal, storeId, { cursor: orderCursor }),
       ]);
     } else if (activeView === "attention") {
-      attention = await listOrdersNeedingAttention(db, principal, storeId, {
-        limit: NEEDS_ATTENTION_LIMIT_MAX,
+      orders = await listMerchantOrders(db, principal, storeId, {
+        attentionOnly: true, cursor: orderCursor,
       });
     } else {
       transfers = await listOrdersNeedingTransferReview(db, principal, storeId, {
@@ -96,11 +95,11 @@ export default async function MerchantOrdersPage({
               {copy.common.backToAllOrders}
             </Link>
           </div>
-          {attention.length === 0 ? (
+          {orders.items.length === 0 ? (
             <p className="muted">{copy.common.noNeedsAttention}</p>
           ) : (
             <ul className="order-list">
-              {attention.map((order) => (
+              {orders.items.map((order) => (
                 <OrderCard
                   key={order.id}
                   locale={locale}
@@ -112,6 +111,16 @@ export default async function MerchantOrdersPage({
               ))}
             </ul>
           )}
+          {orders.nextCursor ? (
+            <div className="pagination-row">
+              <Link
+                className="button button-small button-secondary"
+                href={`/${locale}/app/stores/${storeId}/orders?view=attention&orderCursor=${encodeURIComponent(orders.nextCursor)}`}
+              >
+                {copy.common.next}
+              </Link>
+            </div>
+          ) : null}
         </section>
       ) : null}
 

@@ -178,11 +178,11 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await openTelegramSettings(page, "ar");
 
   await expect(page.getByRole("heading", { level: 2, name: "إشعارات المتجر" })).toBeVisible();
-  await expect(page.getByText("تم إنشاء البوت. الخطوة التالية: متابعة الربط من نكمل.")).toBeVisible();
+  await expect(page.getByText("البوت جاهز للتأكيد")).toBeVisible();
   await expect(page.getByText(/@nkm_[0-9a-f]+_bot/)).toBeVisible();
   const account = page.locator(".channel-state p[dir='ltr']", { hasText: "@owner_tg · 42000042" });
   await expect(account).toBeVisible();
-  await expect(page.getByRole("button", { name: "متابعة ربط البوت" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "فتح البوت وتأكيد الربط" })).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 });
 

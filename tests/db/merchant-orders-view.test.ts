@@ -32,6 +32,7 @@ import {
   countOrdersNeedingAttention,
   countOrdersNeedingTransferReview,
   getMerchantOrder,
+  listMerchantOrders,
   listOrdersNeedingAttention,
   listOrdersNeedingTransferReview,
 } from "../../src/modules/orders";
@@ -273,6 +274,19 @@ test("a late payment exception counts toward attention without touching payment 
   const list = await listOrdersNeedingAttention(db, setup.merchant, setup.storeId);
   expect(list).toHaveLength(1);
   expect(list[0].paymentException).toBe(true);
+  const cod = await placeOrder(setup);
+  const first = await listMerchantOrders(db, setup.merchant, setup.storeId, {
+    attentionOnly: true, limit: 1,
+  });
+  expect(first.nextCursor).toBeTruthy();
+  const second = await listMerchantOrders(db, setup.merchant, setup.storeId, {
+    attentionOnly: true, limit: 1, cursor: first.nextCursor,
+  });
+  const items = [...first.items, ...second.items];
+  expect(items).toHaveLength(await countOrdersNeedingAttention(db, setup.merchant, setup.storeId));
+  expect(new Set(items.map((order) => order.id))).toEqual(new Set([wallet.order.id, cod.order.id]));
+  expect(items.find((order) => order.id === wallet.order.id)?.paymentException).toBe(true);
+  expect(second.nextCursor).toBeNull();
 });
 
 test("the transfer review list paginates with a cursor in newest-first order", async () => {
