@@ -5,8 +5,9 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { AppError } from "@/modules/identity";
-import { getStoreSettings, type StoreSettings } from "@/modules/stores";
 import { requireUserPage } from "../../../_lib/page-session";
+import { AttentionSection, DraftSetupSection } from "./home-sections";
+import { loadHomeViewModel } from "./home-view-model";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +35,9 @@ export default async function StoreHomePage({
 
   const principal = await requireUserPage(locale);
 
-  let settings: StoreSettings;
+  let model;
   try {
-    settings = (await getStoreSettings(database(), principal, storeId)).settings;
+    model = await loadHomeViewModel(database(), principal, storeId, locale);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
@@ -46,28 +47,34 @@ export default async function StoreHomePage({
 
   const copy = catalogCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const storeName = locale === "ar"
-    ? settings.nameAr || settings.name
-    : settings.nameEn || settings.name;
-  const readOnly = settings.status === "suspended";
+  const readOnly = model.kind === "suspended";
 
   return (
-    <div className="section-heading workspace-heading store-heading">
-      <div>
-        <h1 dir="auto">{storeName}</h1>
-        <p className="muted">{dashboard.home.description}</p>
-        <p>
-          <span className={`badge badge-${settings.status}`}>
-            {copy.labels.storeStatus[settings.status]}
-          </span>
-        </p>
-        {readOnly ? <p className="form-notice">{dashboard.home.readOnly}</p> : null}
+    <div className="workspace-main home-main">
+      <div className="section-heading workspace-heading store-heading">
+        <div>
+          <h1 dir="auto">{model.storeName}</h1>
+          <p className="muted">{dashboard.home.description}</p>
+          <p>
+            <span className={`badge badge-${model.kind}`}>
+              {copy.labels.storeStatus[model.kind]}
+            </span>
+          </p>
+          {readOnly ? <p className="form-notice">{dashboard.home.readOnly}</p> : null}
+        </div>
+        <div className="top-actions">
+          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
+            {copy.common.preview}
+          </Link>
+        </div>
       </div>
-      <div className="top-actions">
-        <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
-          {copy.common.preview}
-        </Link>
-      </div>
+
+      {model.kind === "draft" ? (
+        <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+      ) : null}
+      {model.kind === "active" ? (
+        <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+      ) : null}
     </div>
   );
 }

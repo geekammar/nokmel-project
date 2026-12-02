@@ -13,6 +13,11 @@
   --focus: var(--sapphire);
   --font-ar: "IBM Plex Sans Arabic", Tahoma, sans-serif;
   --font-en: "Geist Variable", system-ui, sans-serif;
+  /* Status tokens from the Deep Sapphire kit (light values). */
+  --success: #16734c;
+  --warning: #9a6200;
+  --error: #b43d42;
+  --info: #245db0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -24,6 +29,12 @@
     --action: var(--frost);
     --on-action: var(--navy);
     --focus: var(--frost);
+    /* The kit defines light-only state values; these are contrast-checked
+       derived variants for dark surfaces (see the UX-03 report). */
+    --success: #66c48f;
+    --warning: #e7bd68;
+    --error: #e38f96;
+    --info: #93b7f0;
   }
 }
 * { box-sizing: border-box; }
@@ -303,4 +314,50 @@ a.entity-title:hover { text-decoration: underline; }
   .store-nav { position: sticky; inset-block-start: 0; align-self: start; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.25rem; padding: 1rem 0.75rem; border-block-start: 0; border-inline-end: 1px solid var(--border); }
   .store-nav-item { grid-template-rows: none; grid-template-columns: auto minmax(0, 1fr); justify-items: start; justify-content: start; align-content: center; gap: 0.6rem; font-size: 0.9375rem; padding-inline: 0.75rem; min-block-size: 44px; text-align: start; }
   .store-main { padding-block: 1.5rem 4rem; }
+}
+
+/* Merchant home reading model (UX-03) */
+.home-stack { display: grid; gap: 1.25rem; align-items: start; }
+.home-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.home-card { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); text-decoration: none; min-block-size: 44px; }
+a.home-card:hover { border-color: var(--sapphire); }
+@media (prefers-color-scheme: dark) {
+  /* Sapphire fails AA contrast on dark surfaces (2.74:1 on #202D44); hover
+     feedback switches to the Frost action color there. */
+  a.home-card:hover { border-color: var(--frost); }
+  .settings-link:hover { border-color: var(--frost); }
+}
+a.home-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home-card-icon { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; border-radius: 10px; background: var(--page); color: var(--warning); flex: none; }
+.home-card-main { display: grid; gap: 0.2rem; min-inline-size: 0; flex: 1 1 12rem; }
+.home-card-title { font-weight: 700; }
+.home-card-detail { color: var(--muted); font-size: 0.9375rem; line-height: 1.6; }
+.home-card-count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--action); background: var(--page); border: 1px solid var(--border); border-radius: 999px; padding: 0.2rem 0.7rem; }
+.home-card-action { display: inline-flex; align-items: center; min-block-size: 44px; padding-inline: 0.9rem; border-radius: 10px; font-weight: 600; color: var(--action); inline-size: 100%; }
+.home-card-next { display: grid; gap: 0.4rem; justify-items: start; border-color: var(--action); }
+.home-card-next .home-card-kicker { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.home-card-next .home-card-action { inline-size: auto; background: var(--action); color: var(--on-action); margin-block-start: 0.25rem; }
+.home-step-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.home-step { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; padding-block: 0.85rem; border-block-start: 1px solid var(--border); text-decoration: none; color: var(--text); min-block-size: 44px; }
+.home-step-list li:first-child .home-step { border-block-start: 0; }
+a.home-step:hover .home-step-label { text-decoration: underline; }
+a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 10px; }
+.home-step-icon { display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; flex: none; color: var(--muted); margin-block-start: 0.15rem; }
+.home-step-done .home-step-icon { color: var(--success); }
+.home-step-current .home-step-icon { color: var(--action); }
+.home-step-main { display: grid; gap: 0.2rem; min-inline-size: 0; flex: 1 1 14rem; }
+.home-step-label { font-weight: 600; }
+.home-step-detail { color: var(--muted); font-size: 0.9375rem; line-height: 1.6; }
+.home-step-state { color: var(--success); font-size: 0.875rem; font-weight: 600; }
+.home-step-pending .home-step-state, .home-step-optional .home-step-state { color: var(--muted); font-weight: 400; }
+.home-step-action { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; padding-inline: 0.9rem; border-radius: 10px; background: var(--action); color: var(--on-action); font-weight: 600; font-size: 0.9375rem; }
+.home-step-optional-badge { color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0.05rem 0.5rem; font-size: 0.75rem; font-weight: 600; }
+.home-completion { margin: 0; line-height: 1.7; border-inline-start: 3px solid var(--success); padding-inline-start: 0.75rem; }
+.home-empty { justify-items: start; }
+.home-empty-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+@media (max-width: 35.99rem) {
+  .home-empty-actions { inline-size: 100%; }
+  .home-empty-actions .button { inline-size: 100%; }
+  .home-card .home-card-action { inline-size: 100%; justify-content: center; }
+  .home-step .home-step-action { inline-size: 100%; }
 }

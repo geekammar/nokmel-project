@@ -1,6 +1,8 @@
-import { and, asc, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
+  manualPaymentEvidence,
+  manualPaymentReviews,
   orderEvents,
   orderLines,
   orders,
@@ -72,6 +74,49 @@ function withAction(order: Order, paymentException = false): MerchantOrderListIt
     needsAttention: nextAction.needsAttention || paymentException,
     paymentException,
   };
+}
+
+/**
+ * The canonical "needs attention" predicate (COD pending before collection,
+ * wallet transfers under review or due a refund). Kept as one shared helper so
+ * the list and the exact count read the same contract.
+ */
+function attentionOrderWhere() {
+  return or(
+    and(
+      eq(orders.paymentMethod, "cod"),
+      eq(orders.paymentStatus, "cod_pending"),
+      inArray(orders.fulfillmentStatus, ["pending", "delivery_failed", "delivered"]),
+    ),
+    and(
+      eq(orders.paymentMethod, "manual_wallet"),
+      inArray(orders.paymentStatus, ["wallet_under_review", "wallet_refund_due"]),
+    ),
+  );
+}
+
+function attentionIncludingLatePayments(db: Executor) {
+  const latePayments = db.select({ id: manualPaymentEvidence.id })
+    .from(manualPaymentEvidence)
+    .leftJoin(manualPaymentReviews, and(
+      eq(manualPaymentReviews.evidenceId, manualPaymentEvidence.id),
+      eq(manualPaymentReviews.storeId, manualPaymentEvidence.storeId),
+    ))
+    .where(and(
+      eq(manualPaymentEvidence.storeId, orders.storeId),
+      eq(manualPaymentEvidence.orderId, orders.id),
+      eq(manualPaymentEvidence.late, true),
+      isNull(manualPaymentReviews.id),
+    ));
+  return or(attentionOrderWhere(), sql`exists (${latePayments})`);
+}
+
+/** Pending transfer review: wallet orders whose proof awaits a decision. */
+function transferReviewOrderWhere() {
+  return and(
+    eq(orders.paymentMethod, "manual_wallet"),
+    eq(orders.paymentStatus, "wallet_under_review"),
+  );
 }
 
 export async function loadOrderDetail(
@@ -156,7 +201,7 @@ export async function listMerchantOrders(
   db: Executor,
   actor: Principal | null,
   storeIdValue: unknown,
-  input: { limit?: unknown; cursor?: unknown } = {},
+  input: { limit?: unknown; cursor?: unknown; attentionOnly?: boolean } = {},
 ): Promise<MerchantOrderList> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
@@ -168,6 +213,7 @@ export async function listMerchantOrders(
     .where(
       and(
         eq(orders.storeId, storeId),
+        input.attentionOnly ? attentionIncludingLatePayments(db) : undefined,
         cursor
           ? or(
               lt(orders.createdAt, cursor.createdAt),
@@ -207,22 +253,7 @@ export async function listOrdersNeedingAttention(
   const rows = await db
     .select()
     .from(orders)
-    .where(
-      and(
-        eq(orders.storeId, storeId),
-        or(
-          and(
-            eq(orders.paymentMethod, "cod"),
-            eq(orders.paymentStatus, "cod_pending"),
-            inArray(orders.fulfillmentStatus, ["pending", "delivery_failed", "delivered"]),
-          ),
-          and(
-            eq(orders.paymentMethod, "manual_wallet"),
-            inArray(orders.paymentStatus, ["wallet_under_review", "wallet_refund_due"]),
-          ),
-        ),
-      ),
-    )
+    .where(and(eq(orders.storeId, storeId), attentionOrderWhere()))
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(limit);
 
@@ -243,4 +274,83 @@ export async function listOrdersNeedingAttention(
     })
     .slice(0, limit)
     .map((order) => withAction(order, lateOrderIds.includes(order.id)));
+}
+
+/**
+ * Exact store-scoped count of orders needing attention: the canonical
+ * predicate plus open late-payment exceptions on orders outside it. Read-only
+ * view-model query for the merchant home; payment queries are unchanged.
+ */
+export async function countOrdersNeedingAttention(
+  db: Executor,
+  actor: Principal | null,
+  storeIdValue: unknown,
+): Promise<number> {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), attentionIncludingLatePayments(db)));
+  return Number(row?.count ?? 0);
+}
+
+/** Exact store-scoped count of wallet transfers awaiting merchant review. */
+export async function countOrdersNeedingTransferReview(
+  db: Executor,
+  actor: Principal | null,
+  storeIdValue: unknown,
+): Promise<number> {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(orders)
+    .where(and(eq(orders.storeId, storeId), transferReviewOrderWhere()));
+  return Number(row?.count ?? 0);
+}
+
+/**
+ * Cursor-paginated list of wallet transfers awaiting merchant review, in the
+ * same order as the merchant orders list. A transfer under review cannot carry
+ * a late exception (late evidence is recorded only after a payment decision),
+ * so items are built with `paymentException: false`.
+ */
+export async function listOrdersNeedingTransferReview(
+  db: Executor,
+  actor: Principal | null,
+  storeIdValue: unknown,
+  input: { limit?: unknown; cursor?: unknown } = {},
+): Promise<MerchantOrderList> {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  const limit = parseMerchantOrderLimit(input.limit);
+  const cursor = decodeMerchantOrderCursor(input.cursor);
+  const rows = await db
+    .select()
+    .from(orders)
+    .where(
+      and(
+        eq(orders.storeId, storeId),
+        transferReviewOrderWhere(),
+        cursor
+          ? or(
+              lt(orders.createdAt, cursor.createdAt),
+              and(eq(orders.createdAt, cursor.createdAt), lt(orders.id, cursor.id)),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(limit + 1);
+  const hasMore = rows.length > limit;
+  const items = hasMore ? rows.slice(0, limit) : rows;
+  const last = items.at(-1);
+  return {
+    items: items.map((order) => withAction(order)),
+    nextCursor:
+      hasMore && last
+        ? encodeMerchantOrderCursor({ createdAt: last.createdAt, id: last.id })
+        : null,
+  };
 }
