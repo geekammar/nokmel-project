@@ -89,7 +89,7 @@ error 5.70:1، info 6.43:1. لا فشل تباين في 64 فحصًا.
 | Login native submit | أُصلح محليًا؛ Staging base ما زال معرضًا حتى النشر |
 | lint / typecheck / unit / build | PASS |
 | flag-off Chromium suite | PASS — 8/8 |
-| GitHub CI (verify/postgres/catalog/managed-bot/Vercel) | PASS — run `46970797722` |
+| GitHub CI (verify/postgres/catalog/managed-bot/Vercel) | PASS — run `46972178485` |
 | Staging interactive | BLOCKED — login API 500 |
 | Real Telegram / notifications / physical device | BLOCKED / NOT RUN |
 

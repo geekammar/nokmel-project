@@ -10,5 +10,5 @@
   "typecheckLog": "/tmp/opencode/audit01/typecheck-final.log",
   "unitLog": "/tmp/opencode/audit01/unit.log",
   "buildLog": "/tmp/opencode/audit01/build-final.log",
-  "ci": "PASS — verify, postgres, catalog, managed-bot, Vercel; run 46970797722 (catalog first cold-run flake passed on rerun)"
+  "ci": "PASS — verify, postgres, catalog, managed-bot, Vercel; run 46972178485 (initial catalog cold-run flake passed on rerun)"
 }
