@@ -239,6 +239,11 @@ test("products without a category offer add-category next to the action and keep
   await expect(actions.getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
   await expectNoHorizontalScroll(page, 360);
 
+  // A draft with only stock entered survives a reload.
+  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.reload();
+  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+
   // Type the draft, leave to add the category, come back.
   await page.getByLabel("اسم المنتج بالعربية").fill("شاي متجر ج");
   await page.getByLabel("اسم المنتج بالإنجليزية").fill("Store C Tea");

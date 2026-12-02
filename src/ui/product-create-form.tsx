@@ -41,7 +41,7 @@ function readDraft(storeId: string): Draft | null {
       descriptionAr: typeof parsed.descriptionAr === "string" ? parsed.descriptionAr : "",
       descriptionEn: typeof parsed.descriptionEn === "string" ? parsed.descriptionEn : "",
       price: typeof parsed.price === "string" ? parsed.price : "",
-      stock: typeof parsed.stock === "string" ? parsed.stock : "",
+      stock: typeof parsed.stock === "string" ? parsed.stock : "0",
     };
   } catch {
     return null;
@@ -69,7 +69,7 @@ function clearDraft(storeId: string) {
 // Applying the restored draft through a helper keeps the restore effect free
 // of direct setState calls (react-hooks/set-state-in-effect).
 function applyDraftToForm(
-  draft: Draft,
+  draft: Draft | null,
   setters: {
     setCategoryId: (value: string) => void;
     setNameAr: (value: string) => void;
@@ -79,10 +79,12 @@ function applyDraftToForm(
     setDescriptionEn: (value: string) => void;
     setPrice: (value: string) => void;
     setStock: (value: string) => void;
-    setDraftNotice: (value: string) => void;
+    setDraftRestored: (value: boolean) => void;
+    setDraftReady: (value: boolean) => void;
   },
-  restoredNotice: string,
 ) {
+  setters.setDraftReady(true);
+  if (!draft || !draftHasContent(draft)) return;
   setters.setCategoryId(draft.categoryId);
   setters.setNameAr(draft.nameAr);
   setters.setNameEn(draft.nameEn);
@@ -91,14 +93,14 @@ function applyDraftToForm(
   setters.setDescriptionEn(draft.descriptionEn);
   setters.setPrice(draft.price);
   setters.setStock(draft.stock);
-  setters.setDraftNotice(restoredNotice);
+  setters.setDraftRestored(true);
 }
 
 function draftHasContent(draft: Draft): boolean {
   return [
     draft.nameAr, draft.nameEn, draft.slug, draft.descriptionAr,
     draft.descriptionEn, draft.price,
-  ].some((value) => value.length > 0);
+  ].some((value) => value.length > 0) || draft.stock !== "0";
 }
 
 export function ProductCreateForm({
@@ -134,37 +136,35 @@ export function ProductCreateForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const selectedCategory = categories.find((category) => category.id === categoryId)?.id
+    ?? categories[0]?.id
+    ?? "";
 
   const noCategory = categories.length === 0;
 
   // Restore the non-sensitive draft after hydration so the merchant can leave
   // to add a category and come back to finish the product.
   useEffect(() => {
-    const draft = readDraft(storeId);
-    if (!draft || !draftHasContent(draft)) return;
-    const fallbackCategoryId = categories[0]?.id ?? "";
-    applyDraftToForm(
-      draft,
-      {
-        setCategoryId: (value) => setCategoryId(value || fallbackCategoryId),
-        setNameAr,
-        setNameEn,
-        setSlug,
-        setDescriptionAr,
-        setDescriptionEn,
-        setPrice,
-        setStock,
-        setDraftNotice,
-      },
-      copy.draftRestored,
-    );
-  }, [storeId, copy.draftRestored, categories, setCategoryId, setNameAr, setNameEn, setSlug, setDescriptionAr, setDescriptionEn, setPrice, setStock, setDraftNotice]);
+    applyDraftToForm(readDraft(storeId), {
+      setCategoryId,
+      setNameAr,
+      setNameEn,
+      setSlug,
+      setDescriptionAr,
+      setDescriptionEn,
+      setPrice,
+      setStock,
+      setDraftRestored,
+      setDraftReady,
+    });
+  }, [storeId]);
 
-  // Persist the non-sensitive draft with the latest values on every change.
   useEffect(() => {
-    writeDraft(storeId, {
-      categoryId,
+    if (!draftReady) return;
+    const draft = {
+      categoryId: selectedCategory,
       nameAr,
       nameEn,
       slug,
@@ -172,8 +172,10 @@ export function ProductCreateForm({
       descriptionEn,
       price,
       stock,
-    });
-  }, [storeId, categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock]);
+    };
+    if (draftHasContent(draft)) writeDraft(storeId, draft);
+    else clearDraft(storeId);
+  }, [storeId, draftReady, selectedCategory, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -192,7 +194,7 @@ export function ProductCreateForm({
       const result = await postJson<{ product: { id: string } }>(
         `/api/stores/${storeId}/products`,
         {
-          categoryId,
+          categoryId: selectedCategory,
           nameAr,
           nameEn,
           slug,
@@ -218,7 +220,7 @@ export function ProductCreateForm({
   return (
     <section className="panel" aria-labelledby="new-product-title">
       <h2 id="new-product-title">{copy.createTitle}</h2>
-      {draftNotice ? <StateMessage kind="info">{draftNotice}</StateMessage> : null}
+      {draftRestored ? <StateMessage kind="info">{copy.draftRestored}</StateMessage> : null}
       <form className="form-card form-card-flat" onSubmit={submit} noValidate>
         <div className="field-row">
           <div className="field">
@@ -278,7 +280,7 @@ export function ProductCreateForm({
               <label htmlFor="new-product-category">{copy.category}</label>
               <select
                 id="new-product-category"
-                value={categoryId}
+                value={selectedCategory}
                 onChange={(event) => {
                   setCategoryId(event.target.value);
                 }}
