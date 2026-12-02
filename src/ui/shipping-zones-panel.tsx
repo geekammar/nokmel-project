@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { moneyInputValue, parseMoneyInput } from "./money";
+import { StateMessage } from "./state-message";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Zone = {
@@ -35,6 +36,7 @@ export function ShippingZonesPanel({
   errors: Record<string, string>;
   disabled: boolean;
 }) {
+  const [addOpen, setAddOpen] = useState(false);
   return (
     <section className="panel" aria-labelledby="zones-title">
       <h2 id="zones-title">{copy.title}</h2>
@@ -56,7 +58,7 @@ export function ShippingZonesPanel({
           ))}
         </ul>
       )}
-      {disabled ? null : (
+      {disabled ? null : addOpen ? (
         <AddZoneForm
           storeId={storeId}
           csrf={csrf}
@@ -65,6 +67,16 @@ export function ShippingZonesPanel({
           labels={labels}
           errors={errors}
         />
+      ) : (
+        <div className="pagination-row">
+          <button
+            className="button"
+            type="button"
+            onClick={() => setAddOpen(true)}
+          >
+            {copy.addZoneAction}
+          </button>
+        </div>
       )}
       <p className="form-note">{copy.disabledNote}</p>
     </section>
@@ -198,8 +210,8 @@ function ZoneRow({
               {pending ? common.saving : copy.saveZone}
             </button>
           )}
-          {error ? <span className="inline-error" role="alert">{error}</span> : null}
-          {status ? <span className="inline-status" role="status">{status}</span> : null}
+          {error ? <span className="inline-error"><StateMessage kind="error">{error}</StateMessage></span> : null}
+          {status ? <span className="inline-status"><StateMessage kind="success">{status}</StateMessage></span> : null}
         </div>
       </form>
     </li>
@@ -316,7 +328,7 @@ function AddZoneForm({
           {labels.enabled}
         </label>
       </div>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       <button className="button button-small" type="submit" disabled={pending}>
         {pending ? common.adding : copy.add}
       </button>

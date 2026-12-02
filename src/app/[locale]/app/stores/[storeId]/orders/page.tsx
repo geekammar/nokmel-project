@@ -261,7 +261,9 @@ function OrderCard({
           <span className={`badge badge-order-${order.fulfillmentStatus}`}>
             {copy.labels.fulfillment[order.fulfillmentStatus]}
           </span>
-          <span className="badge">{payments.labels.status[order.paymentStatus]}</span>
+          <span className={`badge badge-payment badge-payment-${order.paymentStatus}`}>
+            {payments.labels.status[order.paymentStatus]}
+          </span>
           {order.paymentException ? (
             <span className="badge badge-readonly">{payments.review.exceptionOpen}</span>
           ) : null}

@@ -230,6 +230,14 @@ a.entity-title:hover { text-decoration: underline; }
 .badge-order-collected { background: #146c43; color: #fff; border-color: #146c43; }
 .badge-order-delivery_failed { color: #b42318; border-color: #b42318; }
 .badge-order-cancelled, .badge-order-returned { color: var(--muted); }
+/* Payment status is visually separate from fulfillment (kit state colors,
+   outlined; the text label stays the source of truth). */
+.badge-payment { margin-inline-start: 0; background: var(--page); border-style: solid; }
+.badge-payment-cod_pending, .badge-payment-wallet_awaiting_proof { color: var(--info); border-color: currentColor; }
+.badge-payment-wallet_under_review { color: var(--warning); border-color: currentColor; }
+.badge-payment-cod_collected, .badge-payment-wallet_verified { color: var(--success); border-color: currentColor; }
+.badge-payment-cod_cancelled, .badge-payment-wallet_expired, .badge-payment-wallet_cancelled { color: var(--muted); border-color: var(--border); }
+.badge-payment-wallet_rejected, .badge-payment-wallet_refund_due { color: var(--error); border-color: currentColor; }
 @media (min-width: 52rem) {
   .order-detail-grid { grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr); }
 }
@@ -283,7 +291,20 @@ a.entity-title:hover { text-decoration: underline; }
 /* Merchant store shell (UX-02): quiet header, bottom bar ≤767px, sidebar ≥768px */
 .store-shell { min-block-size: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .store-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-block: 0.625rem; padding-inline: clamp(1.125rem, 4vw, 3rem); border-block-end: 1px solid var(--border); background: var(--surface); }
-.store-header-brand { font-size: 1.05rem; font-weight: 600; color: var(--action); text-decoration: none; }
+.store-header-brand { display: inline-flex; align-items: center; gap: 0.5rem; min-block-size: 44px; font-size: 1.05rem; font-weight: 600; color: var(--action); text-decoration: none; }
+/* Completion Mark from the approved kit assets (UX-04). Each asset carries its
+   own baked surface, so the tile matches it; the geometry is never redrawn. */
+.store-header-mark { display: inline-grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #f5f7fb; flex: none; }
+.store-header-mark img { inline-size: 100%; block-size: 100%; display: block; }
+.store-header-mark-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .store-header-mark { background: #111b2d; }
+  .store-header-mark-light { display: none; }
+  .store-header-mark-dark { display: block; }
+}
+/* Wordmark: Alexandria Bold for Arabic, Geist Semibold for English (kit). */
+.store-header-wordmark { font-family: "Alexandria", "IBM Plex Sans Arabic", Tahoma, sans-serif; font-weight: 700; letter-spacing: 0; }
+[lang="en"] .store-header-wordmark { font-family: "Geist Variable", system-ui, sans-serif; font-weight: 600; }
 .store-header-context { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.9375rem; color: var(--muted); min-inline-size: 0; }
 .store-header-back { color: var(--muted); text-decoration: none; }
 .store-header-back:hover { text-decoration: underline; }
@@ -317,8 +338,7 @@ a.entity-title:hover { text-decoration: underline; }
 }
 
 /* Merchant home reading model (UX-03) */
-.home-stack { display: grid; gap: 1.25rem; align-items: start; }
-.home-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.home-stack { display: grid; gap: 1.25rem; align-items: start; }.home-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
 .home-card { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); text-decoration: none; min-block-size: 44px; }
 a.home-card:hover { border-color: var(--sapphire); }
 @media (prefers-color-scheme: dark) {
@@ -361,3 +381,46 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   .home-card .home-card-action { inline-size: 100%; justify-content: center; }
   .home-step .home-step-action { inline-size: 100%; }
 }
+
+/* UX-04 settings and daily-work screens */
+/* Card surfaces use the 16px corner from the batch contract; inner list rows
+   were 12px and are aligned to the same corner. */
+.order-card, .product-list-item { border-radius: 16px; }
+
+/* State messages: kit state colors with text + icon (never color alone). */
+.state-message { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0; line-height: 1.6; font-weight: 600; overflow-wrap: anywhere; }
+.state-message svg { flex: none; margin-block-start: 0.15rem; }
+.state-message-success { color: var(--success); }
+.state-message-warning { color: var(--warning); }
+.state-message-error { color: var(--error); }
+.state-message-info { color: var(--info); }
+.state-message.form-success, .state-message.form-error, .state-message.form-notice { font-weight: 600; }
+
+/* Progressive disclosure: advanced options (storefront) and notification
+   delivery details. Native details/summary keeps the disclosure keyboard and
+   touch friendly (min 44px target). */
+.advanced-options, .notification-details { border: 1px solid var(--border); border-radius: 10px; padding: 0; background: var(--page); }
+.advanced-options summary, .notification-details summary { display: flex; align-items: center; min-block-size: 44px; padding: 0.6rem 1rem; cursor: pointer; font-weight: 600; color: var(--text); list-style: none; border-radius: 10px; }
+.advanced-options summary::-webkit-details-marker, .notification-details summary::-webkit-details-marker { display: none; }
+.advanced-options summary:focus-visible, .notification-details summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.advanced-options[open], .notification-details[open] { padding: 0 1rem 1rem; }
+.advanced-options[open] summary, .notification-details[open] summary { padding-inline: 0; }
+.advanced-options-body { display: grid; gap: 1rem; margin: 0; }
+
+/* Wallet activation summary rows. */
+.wallet-summary { display: grid; gap: 0.85rem; justify-items: start; }
+.wallet-summary-row { display: flex; align-items: flex-start; gap: 0.65rem; line-height: 1.6; }
+.wallet-summary-row svg { flex: none; margin-block-start: 0.15rem; }
+.wallet-summary-label { font-weight: 700; }
+.wallet-summary-detail { color: var(--muted); }
+
+/* Products create section: the add-category action next to the create action. */
+.product-create-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+@media (max-width: 35.99rem) {
+  .product-create-actions { inline-size: 100%; }
+  .product-create-actions .button { inline-size: 100%; }
+}
+
+/* Notification delivery details sit inside the disclosure; drop the double
+   separator the standalone section used to draw. */
+.notification-details .notification-delivery { border-block-start: 0; padding-block-start: 0.5rem; }

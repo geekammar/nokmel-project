@@ -18,6 +18,11 @@ export type PaymentsCopy = {
   wallet: {
     title: string;
     description: string;
+    codTitle: string;
+    codAlwaysOn: string;
+    summaryTitle: string;
+    summaryDetail: string;
+    activate: string;
     enabled: string;
     recipientName: string;
     recipientPhone: string;
@@ -78,6 +83,12 @@ const ar: PaymentsCopy = {
     title: "فودافون كاش — تحويل يدوي",
     description:
       "أضف رقم محفظة المتجر والتعليمات التي يراها العميل بعد إنشاء طلب التحويل. يبقى الدفع يدويًا حتى يراجع التاجر إثبات التحويل.",
+    codTitle: "الدفع عند الاستلام",
+    codAlwaysOn: "مفعّل دائمًا. يدفع المشتري عند استلام الطلب، وتبقى الحالة بانتظار التحصيل حتى تسجيله.",
+    summaryTitle: "فودافون كاش — تحويل يدوي",
+    summaryDetail:
+      "أضف رقم محفظة المتجر وتعليمات التحويل. يرسل المشتري إثباتًا وتراجعه أنت قبل اعتماد الدفع.",
+    activate: "تفعيل المحفظة اليدوية",
     enabled: "تفعيل الدفع بفودافون كاش",
     recipientName: "اسم مستلم التحويل",
     recipientPhone: "رقم محفظة المستلم",
@@ -157,6 +168,12 @@ const en: PaymentsCopy = {
     title: "Vodafone Cash — manual transfer",
     description:
       "Add the store wallet number and the instructions the buyer sees after placing a transfer order. Payment stays manual until the merchant reviews the transfer proof.",
+    codTitle: "Cash on delivery",
+    codAlwaysOn: "Always on. The buyer pays on delivery; the status stays pending until collection is recorded.",
+    summaryTitle: "Vodafone Cash — manual transfer",
+    summaryDetail:
+      "Add the store wallet number and transfer instructions. The buyer submits proof and you review it before accepting the payment.",
+    activate: "Activate the manual wallet",
     enabled: "Enable Vodafone Cash payments",
     recipientName: "Transfer recipient name",
     recipientPhone: "Recipient wallet number",

@@ -4,6 +4,7 @@ import { ManagedBotPanel } from "./managed-bot-panel";
 import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { StateMessage } from "./state-message";
 import type { NotificationsCopy } from "@/i18n/notifications";
 
 type AttemptState =
@@ -288,6 +289,7 @@ export function NotificationBotPanel({
           ? copy.testFailed
           : lastTest;
   const eventCounts = overview.eventCounts;
+  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
   const recoverable = new Set(["unknown", "failed", "superseded", "abandoned"]);
   const eventStatusLabels: Record<string, string> = {
     pending: copy.counts.pending,
@@ -308,9 +310,15 @@ export function NotificationBotPanel({
 
       {bot && bot.status !== "revoked" ? (
         <div className="channel-state">
-          <p className={active ? "form-success" : "form-notice"}>
-            {active ? copy.active : copy.linking}
-          </p>
+          {active ? (
+            failedDeliveries > 0 ? (
+              <StateMessage kind="warning">{copy.statusAttention}</StateMessage>
+            ) : (
+              <StateMessage kind="success">{copy.statusOk}</StateMessage>
+            )
+          ) : (
+            <StateMessage kind="info">{copy.linking}</StateMessage>
+          )}
           <dl className="detail-list">
             <div>
               <dt>{copy.botLabel}</dt>
@@ -333,7 +341,10 @@ export function NotificationBotPanel({
           </dl>
         </div>
       ) : null}
-      {bot?.status === "revoked" ? <p className="form-notice">{copy.revoked}</p> : null}
+      {!bot && !disabled && approved ? (
+        <StateMessage kind="info">{copy.statusNoBot}</StateMessage>
+      ) : null}
+      {bot?.status === "revoked" ? <StateMessage kind="warning">{copy.revoked}</StateMessage> : null}
 
       {disabled || (!approved && !active) ? (
         <p className="form-notice">{approved ? copy.readOnly : copy.disabledNotice}</p>
@@ -505,82 +516,85 @@ export function NotificationBotPanel({
         </>
       )}
 
-      {notice ? <p className="form-success" role="status">{notice}</p> : null}
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {notice ? <StateMessage kind="success">{notice}</StateMessage> : null}
+      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {!active && approved ? <p className="form-note">{copy.approvalNote}</p> : null}
 
-      <div className="notification-delivery">
-        <h3>{copy.deliveryTitle}</h3>
-        <p className="muted">{copy.deliveryDescription}</p>
-        <dl className="notification-counts">
-          {(["pending", "processing", "sent", "unknown", "failed", "superseded", "abandoned"] as const).map(
-            (status) => (
-              <div key={status}>
-                <dt>{copy.counts[status]}</dt>
-                <dd dir="ltr">{eventCounts[status] ?? 0}</dd>
-              </div>
-            ),
-          )}
-          <div>
-            <dt>{copy.counts.intents}</dt>
-            <dd dir="ltr">
-              {(["pending", "sent", "unknown", "failed"] as const)
-                .map((status) => `${copy.counts[status]}: ${overview.intentCounts[status] ?? 0}`)
-                .join(" · ")}
-            </dd>
-          </div>
-        </dl>
-
-        <h3>{copy.eventsTitle}</h3>
-        {overview.events.length === 0 ? (
-          <p className="muted">{copy.noEvents}</p>
-        ) : (
-          <ul className="entity-list notification-events">
-            {overview.events.map((event) => (
-              <li key={event.id}>
-                <div>
-                  <span className="entity-title">
-                    {copy.eventTypes[event.eventType] ?? event.eventType}
-                  </span>
-                  <span className="muted" dir="auto">
-                    {copy.orderLabel}: <span dir="ltr">{event.orderNumber ?? event.aggregateId}</span>
-                    {" · "}
-                    {copy.attemptsLabel}: <span dir="ltr">{event.attempts}</span>
-                    {" · "}
-                    {eventStatusLabels[event.status] ?? event.status}
-                  </span>
-                  {event.nextAttemptAt ? (
-                    <span className="muted" dir="auto">
-                      {copy.nextAttemptLabel}:{" "}
-                      <span dir="ltr">
-                        {new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
-                          dateStyle: "short",
-                          timeStyle: "short",
-                        }).format(new Date(event.nextAttemptAt))}
-                      </span>
-                    </span>
-                  ) : null}
-                  {event.lastErrorCode ? (
-                    <span className="muted" dir="ltr">
-                      {copy.errorLabel}: {event.lastErrorCode}
-                    </span>
-                  ) : null}
+      <details className="notification-details">
+        <summary>{copy.detailsTitle}</summary>
+        <div className="notification-delivery">
+          <h3>{copy.deliveryTitle}</h3>
+          <p className="muted">{copy.deliveryDescription}</p>
+          <dl className="notification-counts">
+            {(["pending", "processing", "sent", "unknown", "failed", "superseded", "abandoned"] as const).map(
+              (status) => (
+                <div key={status}>
+                  <dt>{copy.counts[status]}</dt>
+                  <dd dir="ltr">{eventCounts[status] ?? 0}</dd>
                 </div>
-                {recoverable.has(event.status) && !disabled ? (
-                  <button
-                    className="button button-secondary"
-                    type="button"
-                    onClick={() => recover(event.id)}
-                    disabled={pending !== null}
-                  >
-                    {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+              ),
+            )}
+            <div>
+              <dt>{copy.counts.intents}</dt>
+              <dd dir="ltr">
+                {(["pending", "sent", "unknown", "failed"] as const)
+                  .map((status) => `${copy.counts[status]}: ${overview.intentCounts[status] ?? 0}`)
+                  .join(" · ")}
+              </dd>
+            </div>
+          </dl>
+
+          <h3>{copy.eventsTitle}</h3>
+          {overview.events.length === 0 ? (
+            <p className="muted">{copy.noEvents}</p>
+          ) : (
+            <ul className="entity-list notification-events">
+              {overview.events.map((event) => (
+                <li key={event.id}>
+                  <div>
+                    <span className="entity-title">
+                      {copy.eventTypes[event.eventType] ?? event.eventType}
+                    </span>
+                    <span className="muted" dir="auto">
+                      {copy.orderLabel}: <span dir="ltr">{event.orderNumber ?? event.aggregateId}</span>
+                      {" · "}
+                      {copy.attemptsLabel}: <span dir="ltr">{event.attempts}</span>
+                      {" · "}
+                      {eventStatusLabels[event.status] ?? event.status}
+                    </span>
+                    {event.nextAttemptAt ? (
+                      <span className="muted" dir="auto">
+                        {copy.nextAttemptLabel}:{" "}
+                        <span dir="ltr">
+                          {new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          }).format(new Date(event.nextAttemptAt))}
+                        </span>
+                      </span>
+                    ) : null}
+                    {event.lastErrorCode ? (
+                      <span className="muted" dir="ltr">
+                        {copy.errorLabel}: {event.lastErrorCode}
+                      </span>
+                    ) : null}
+                  </div>
+                  {recoverable.has(event.status) && !disabled ? (
+                    <button
+                      className="button button-secondary"
+                      type="button"
+                      onClick={() => recover(event.id)}
+                      disabled={pending !== null}
+                    >
+                      {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
     </section>
   );
 }

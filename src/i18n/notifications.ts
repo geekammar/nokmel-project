@@ -15,6 +15,9 @@ export type NotificationsCopy = {
   rotate: string;
   rotating: string;
   active: string;
+  statusOk: string;
+  statusAttention: string;
+  statusNoBot: string;
   revoked: string;
   linking: string;
   generation: string;
@@ -44,6 +47,7 @@ export type NotificationsCopy = {
   neverTested: string;
   deliveryTitle: string;
   deliveryDescription: string;
+  detailsTitle: string;
   counts: {
     pending: string;
     processing: string;
@@ -82,6 +86,9 @@ const ar: NotificationsCopy = {
   rotate: "بدء التدوير",
   rotating: "جارٍ بدء التدوير…",
   active: "بوت الإشعارات مفعّل",
+  statusOk: "الإشعارات تعمل. تُسلَّم إشعارات الطلبات والتحويلات إلى بوت الإشعارات.",
+  statusAttention: "بعض عمليات التسليم لم تنجح. افتح تفاصيل المحاولات وأعد الإرسال عند الحاجة.",
+  statusNoBot: "بوت الإشعارات غير مربوط. الإشعارات اختيارية ولا تعطّل الطلبات.",
   revoked: "بوت الإشعارات مفصول",
   linking: "قيد الربط",
   generation: "نسخة البوت",
@@ -111,6 +118,7 @@ const ar: NotificationsCopy = {
   neverTested: "لم يُختبر بعد",
   deliveryTitle: "حالة تسليم الإشعارات",
   deliveryDescription: "مؤشرات مختصرة. لا تُعرض تفاصيل إثبات الدفع أو بيانات العميل هنا.",
+  detailsTitle: "تفاصيل محاولات التسليم",
   counts: {
     pending: "بالانتظار",
     processing: "قيد الإرسال",
@@ -153,6 +161,9 @@ const en: NotificationsCopy = {
   rotate: "Start rotation",
   rotating: "Starting rotation…",
   active: "Notification bot active",
+  statusOk: "Notifications are working. Order and transfer alerts are delivered to the notification bot.",
+  statusAttention: "Some deliveries did not succeed. Open the attempt details and retry when needed.",
+  statusNoBot: "The notification bot is not linked. Notifications are optional and do not block orders.",
   revoked: "Notification bot disconnected",
   linking: "Linking",
   generation: "Bot generation",
@@ -182,6 +193,7 @@ const en: NotificationsCopy = {
   neverTested: "Not tested yet",
   deliveryTitle: "Notification delivery",
   deliveryDescription: "Bounded operational counts. Payment proof details and customer data are not shown here.",
+  detailsTitle: "Delivery attempt details",
   counts: {
     pending: "Pending",
     processing: "Sending",

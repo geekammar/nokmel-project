@@ -70,7 +70,9 @@ export default async function MerchantOrderPage({
             <span className={`badge badge-order-${order.fulfillmentStatus}`}>
               {copy.labels.fulfillment[order.fulfillmentStatus]}
             </span>
-            <span className="badge">{copy.labels.payment[order.paymentStatus]}</span>
+            <span className={`badge badge-payment badge-payment-${order.paymentStatus}`}>
+              {copy.labels.payment[order.paymentStatus]}
+            </span>
           </div>
         </div>
 
