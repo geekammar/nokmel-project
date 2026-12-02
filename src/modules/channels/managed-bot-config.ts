@@ -17,6 +17,11 @@ export function managedBotsEnabled(): boolean {
   return process.env.TELEGRAM_MANAGED_BOTS_ENABLED === "true";
 }
 
+/** Public display value only; manager credentials stay inside managedBotConfig. */
+export function managedBotUsername(purpose: ManagedBotPurpose): string {
+  return managers[purpose].username;
+}
+
 export function telegramWebhookOrigin(): string {
   return assertAppOrigin(process.env.TELEGRAM_WEBHOOK_ORIGIN || process.env.APP_ORIGIN);
 }

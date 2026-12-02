@@ -147,6 +147,8 @@ a.entity-title:hover { text-decoration: underline; }
 .workspace-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .workspace-grid { display: grid; gap: 1.25rem; align-items: start; }
 .workspace-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
+/* TG-01 spike: keep the experiment readable on wide desktop surfaces. */
+.direct-creation-page { max-inline-size: 52rem; }
 .product-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
 .product-list-item { display: flex; align-items: center; gap: .75rem; padding: .75rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .product-thumb { inline-size: 4rem; block-size: 4rem; border-radius: 10px; object-fit: cover; background: var(--page); flex: none; }

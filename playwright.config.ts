@@ -14,6 +14,7 @@ const managedBotEnv = (dbUrl: string) => ({
   VERCEL_GIT_COMMIT_SHA: "",
   NOKMEL_E2E: "1",
   TELEGRAM_MANAGED_BOTS_ENABLED: "true",
+  TELEGRAM_DIRECT_CREATION_ENABLED: "true",
   TELEGRAM_LINKING_APPROVED: "true",
   TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
   TELEGRAM_STOREFRONT_MANAGER_TOKEN: `10001:${"A".repeat(35)}`,
@@ -30,7 +31,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /catalog\.spec\.ts|ux02-shell\.spec\.ts|ux03-home\.spec\.ts|ux04-settings\.spec\.ts|managed-bot-resume\.spec\.ts/,
+      testIgnore: /catalog\.spec\.ts|ux02-shell\.spec\.ts|ux03-home\.spec\.ts|ux04-settings\.spec\.ts|managed-bot-(resume|direct)\.spec\.ts/,
       use: { baseURL: "http://127.0.0.1:3100" },
     },
     ...(catalogDatabaseUrl
@@ -46,7 +47,7 @@ export default defineConfig({
       ? [
           {
             name: "managed-bot",
-            testMatch: /managed-bot-resume\.spec\.ts/,
+            testMatch: /managed-bot-(resume|direct)\.spec\.ts/,
             use: { baseURL: managedBotOrigin },
           },
         ]
