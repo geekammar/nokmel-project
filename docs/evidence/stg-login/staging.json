@@ -1,0 +1,127 @@
+{
+  "batch": "STG-LOGIN",
+  "checkedAt": "2026-12-02T22:57:00Z",
+  "repository": "geekammar/nokmel-project",
+  "policy": {
+    "requested": "v2.3",
+    "availableInRepo": "docs/NOKMEL_RELEASE_POLICY_v2.1.md on origin/ops/rebuild-staging-autodeploy; docs/RELEASE_POLICY.md v2.0 in the legacy nokmel checkout",
+    "note": "No v2.3 file was present in the repository, branches or the Agent Handoff folder. The run followed the staging rules in v2.1 and the Production separation in v2.0."
+  },
+  "git": {
+    "originMain": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "mergePullRequest": 26,
+    "ciRun": "https://github.com/geekammar/nokmel-project/actions/runs/46986568153",
+    "ciJobs": {
+      "verify": "success",
+      "postgres": "success",
+      "catalog": "success",
+      "managed-bot": "success"
+    }
+  },
+  "deployments": {
+    "productionTarget": {
+      "id": "dpl_3BFQaGgtikFWM2PHpyWgyJLvwkPT",
+      "url": "https://nokmel-rebuild-staging-c9j3fhhi2-ammarjab.vercel.app",
+      "alias": "https://nokmel-rebuild-staging.vercel.app",
+      "target": "production",
+      "state": "READY",
+      "createdAt": "2026-12-02T22:35:52Z",
+      "branch": "main",
+      "sha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+      "healthSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3"
+    },
+    "qaAliasBefore": {
+      "alias": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+      "deploymentId": "dpl_GToeygLef8q1UzojrcEXpsfunsF3",
+      "url": "https://nokmel-rebuild-staging-owmilemel-ammarjab.vercel.app",
+      "target": "preview",
+      "createdAt": "2026-12-01T16:15:25Z",
+      "branch": "main",
+      "healthSha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da",
+      "diagnosis": "The QA alias still pointed to a two-day-old main preview. The new main merge was deployed only to the production target, so the QA alias did not contain merge #26."
+    },
+    "qaAliasAfter": {
+      "alias": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+      "deploymentId": "dpl_FJ1xoDcQN6FZHd7SCxxtghtbBN81",
+      "url": "https://nokmel-rebuild-staging-hwz35hgdk-ammarjab.vercel.app",
+      "target": "preview",
+      "state": "READY",
+      "createdAt": "2026-12-02T22:51:07Z",
+      "branch": "main",
+      "sha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+      "healthSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+      "promotion": "vercel alias set dpl_FJ1xoDcQN6FZHd7SCxxtghtbBN81 nokmel-rebuild-qa-ammarjab.vercel.app",
+      "note": "Manual staging promotion because PR #18 automation is still open. Health was checked on the deployment before promotion and on the alias after propagation."
+    }
+  },
+  "protection": {
+    "ssoProtection": "all_except_custom_domains",
+    "qaAliasWithoutBypass": "HTTP 302 to https://vercel.com/sso-api",
+    "productionTargetWithoutBypass": "HTTP 200 (custom domain public by project design)",
+    "changed": false
+  },
+  "environment": {
+    "productionScope": "0 variables",
+    "previewScope": "12 variables; names only: APP_ORIGIN, BUILD_SHA, CHANNEL_SECRET_KEY, DATABASE_URL, TELEGRAM_LINKING_APPROVED, TELEGRAM_MANAGED_BOTS_ENABLED, TELEGRAM_MERCHANT_MANAGER_TOKEN, TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET, TELEGRAM_NOTIFICATION_BOT_APPROVED, TELEGRAM_STOREFRONT_MANAGER_TOKEN, TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET, TELEGRAM_WEBHOOK_ORIGIN",
+    "productionSecretsChanged": false
+  },
+  "testAccount": {
+    "email": "stg-login-owner-20261202@example.test",
+    "userId": "e789f77e-e7d6-4e3e-8f5f-de5f58e70633",
+    "storeId": "d96826f0-58ea-4aab-8016-74aae9d1094e",
+    "storeName": "STG Login Acceptance 2026-12-02",
+    "role": "owner",
+    "scope": "synthetic Staging test role only; password is not recorded in the repository or report"
+  },
+  "login": {
+    "qaAliasSha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "valid": {
+      "status": 200,
+      "redirectTo": "/ar/app",
+      "storeVisible": true,
+      "url": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/app",
+      "title": "نكمل",
+      "credentialsInUrl": false,
+      "credentialsInTitle": false
+    },
+    "invalid": {
+      "status": 401,
+      "code": "invalid_credentials",
+      "messageAr": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+      "url": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+      "title": "نكمل",
+      "credentialsInUrl": false,
+      "serverError": false
+    },
+    "noJavaScript": {
+      "formMethod": "post",
+      "submitDisabled": true,
+      "urlAfterEnter": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+      "credentialsInUrl": false
+    }
+  },
+  "productionTargetLogin": {
+    "sha": "22f8b6806334c3d5ee0df14687827109c09e8cf3",
+    "valid": {
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"internal\"}}",
+      "requestId": "46p8v-1796252270395-8c82dac76a82"
+    },
+    "invalid": {
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"internal\"}}",
+      "requestId": "dz6sw-1796252270602-aafa71915a13"
+    },
+    "vercelInvocation": {
+      "httpStatus": 500,
+      "errorCode": "",
+      "functionDurationMs": 9,
+      "ttfbMs": 21,
+      "environment": "production",
+      "deploymentId": "dpl_3BFQaGgtikFWM2PHpyWgyJLvwkPT"
+    },
+    "redactedRuntimeLogs": "No runtime log records for the deployment in the last 30 minutes; function-invocation rows exist with errorCode empty. The app does not log unhandled errors. Diagnosis is the empty Production-scoped environment, consistent with the earlier FIX-01 reproduction.",
+    "blockedBy": "Production-scoped Vercel environment has no DATABASE_URL, APP_ORIGIN or CHANNEL_SECRET_KEY. Changing it requires owner approval and was not performed."
+  },
+  "previousReport": "https://drive.google.com/file/d/1eBziZFLbn4buGZ6BLY0bsz8GmzNBVMND/view"
+}

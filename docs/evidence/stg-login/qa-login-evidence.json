@@ -1,0 +1,40 @@
+{
+  "origin": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+  "checkedAt": "2026-12-02T22:57:38.722Z",
+  "checks": {
+    "loginPage": {
+      "status": 200,
+      "title": "نكمل",
+      "url": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+      "formMethod": "post",
+      "submitDisabledAfterHydration": false,
+      "emailDir": "ltr"
+    },
+    "successfulLogin": {
+      "status": 200,
+      "finalUrl": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/app",
+      "title": "نكمل",
+      "urlContainsEmail": false,
+      "urlContainsPassword": false,
+      "titleContainsEmail": false,
+      "titleContainsPassword": false,
+      "storeVisible": true
+    },
+    "rejectedLogin": {
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"invalid_credentials\"}}",
+      "message": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+      "finalUrl": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+      "urlContainsEmail": false,
+      "urlContainsPassword": false,
+      "title": "نكمل"
+    },
+    "noJavaScript": {
+      "formMethod": "post",
+      "submitDisabled": true,
+      "urlAfterEnter": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+      "urlContainsEmail": false,
+      "urlContainsPassword": false
+    }
+  }
+}
