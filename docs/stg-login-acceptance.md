@@ -92,7 +92,7 @@
 | 5 | رفض بيانات خاطئة بلا 500 | **PASS** — 401 مفهوم |
 | 6 | عدم ظهور بيانات الدخول في URL | **PASS** — JS مفعّل/معطّل |
 | 7 | حماية Vercel فعّالة | **PASS** — 302 للعام، bypass للاختبار فقط |
-| 8 | CI على رأس الدفعة | **PASS بعد التشغيل** — [Foundation CI 46990817969](https://github.com/geekammar/nokmel-project/actions/runs/46990817969) |
+| 8 | CI على رأس الدفعة | **PASS بعد التشغيل** — [PR #28 checks](https://github.com/geekammar/nokmel-project/pull/28/checks) |
 | 9 | Draft PR للتغييرات الجديدة | **PASS** — https://github.com/geekammar/nokmel-project/pull/28 |
 | 10 | production alias يعمل كـStaging | **FAIL** — 500 بسبب غياب بيئة Production؛ إجراء مالك منفصل |
 | 11 | سجلات Vercel المنقحة | **NOT RUN / EMPTY** — لا runtime logs؛ لا stack trace |
