@@ -1,0 +1,626 @@
+{
+  "phase": "home",
+  "widths": [
+    320,
+    360,
+    390,
+    768,
+    1280
+  ],
+  "locales": [
+    "ar",
+    "en"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "pages": [
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "light",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "light",
+      "width": 360,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 360,
+      "clientWidth": 360,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "light",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "light",
+      "width": 768,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "light",
+      "width": 1280,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 320,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 360,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 360,
+      "clientWidth": 360,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 390,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 768,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "ar",
+      "theme": "dark",
+      "width": 1280,
+      "lang": "ar",
+      "dir": "rtl",
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "h1": "متجر أ",
+      "h1Font": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "bodyFont": "\"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, \"IBM Plex Sans Arabic\", Tahoma, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "light",
+      "width": 320,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "light",
+      "width": 360,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 360,
+      "clientWidth": 360,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "light",
+      "width": 768,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "light",
+      "width": 1280,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "block",
+        "darkDisplay": "none",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(25, 43, 80)",
+        "color": "rgb(255, 255, 255)",
+        "contrast": 13.97
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "dark",
+      "width": 320,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "dark",
+      "width": 360,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 360,
+      "clientWidth": 360,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "dark",
+      "width": 390,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "88px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "dark",
+      "width": 768,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    },
+    {
+      "key": "home-active",
+      "locale": "en",
+      "theme": "dark",
+      "width": 1280,
+      "lang": "en",
+      "dir": "ltr",
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "h1": "Store A",
+      "h1Font": "\"Geist Variable\", system-ui, sans-serif",
+      "bodyFont": "\"Geist Variable\", system-ui, sans-serif",
+      "wordmarkFont": "\"Geist Variable\", system-ui, sans-serif",
+      "mark": {
+        "lightDisplay": "none",
+        "darkDisplay": "block",
+        "lightSrc": "/nokmel-mark-light-surface.svg",
+        "darkSrc": "/nokmel-mark-dark-surface.svg"
+      },
+      "input": null,
+      "primaryButton": {
+        "background": "rgb(169, 188, 229)",
+        "color": "rgb(25, 43, 80)",
+        "contrast": 7.33
+      },
+      "actionCount": 8,
+      "smallTargets": [],
+      "safeAreaPaddingBottom": "64px"
+    }
+  ],
+  "checks": {
+    "overflowPages": [],
+    "smallTargetPages": [],
+    "contrastFailures": []
+  },
+  "consoleErrors": []
+}

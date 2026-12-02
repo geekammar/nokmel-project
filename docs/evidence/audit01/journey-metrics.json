@@ -1,0 +1,184 @@
+{
+  "staging": {
+    "productionHealth": {
+      "status": 200,
+      "json": {
+        "service": "nokmel",
+        "status": "ok",
+        "sha": "ab27d265c3eedd336ea21aa63b73f2f34f42a898"
+      },
+      "text": "{\"service\":\"nokmel\",\"status\":\"ok\",\"sha\":\"ab27d265c3eedd336ea21aa63b73f2f34f42a898\"}"
+    },
+    "qaHealth": {
+      "status": 200,
+      "json": {
+        "service": "nokmel",
+        "status": "ok",
+        "sha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da"
+      },
+      "text": "{\"service\":\"nokmel\",\"status\":\"ok\",\"sha\":\"aac2e2a80e8e0ba7519c988a9385cf4f848a12da\"}"
+    },
+    "publicProtection": {
+      "status": 200,
+      "location": null
+    },
+    "stagingLoginRendered": true,
+    "stagingMarkPresent": false,
+    "stagingEmailDir": null,
+    "stagingWidths": {
+      "320": {
+        "scrollWidth": 320,
+        "clientWidth": 320
+      },
+      "360": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "390": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "768": {
+        "scrollWidth": 768,
+        "clientWidth": 768
+      },
+      "1280": {
+        "scrollWidth": 1280,
+        "clientWidth": 1280
+      }
+    },
+    "nativeSubmit": {
+      "method": "GET",
+      "path": "/ar/login",
+      "leakedEmail": "audit-only@example.test",
+      "leakedPasswordParamPresent": true,
+      "passwordValueRedacted": "REDACTED"
+    },
+    "stagingLoginAttempt": {
+      "url": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+      "failed": true,
+      "message": null
+    }
+  },
+  "admin": {
+    "clicksTracked": 5,
+    "checks": {
+      "adminLogin": true,
+      "invitationIssued": true,
+      "inviteUrlShape": true,
+      "inviteAccepted": true,
+      "ownerEnteredStore": true,
+      "adminSeesMember": true
+    },
+    "clicksToAccepted": 5
+  },
+  "setup": {
+    "clicksTracked": 15,
+    "clicksToPublish": 9,
+    "clicksToShipping": 13,
+    "checks": {
+      "identitySaved": true,
+      "categoryCreated": true,
+      "productDraftCreated": true,
+      "productDraftSaved": true,
+      "productPublished": true,
+      "previewShowsProduct": true,
+      "shippingZoneSaved": true,
+      "walletSaved": true,
+      "telegramAttemptResumed": true,
+      "telegramExpiredState": true
+    },
+    "telegram": {
+      "resumed": true,
+      "expired": true
+    }
+  },
+  "orders": {
+    "list": {
+      "filteredCount": 2,
+      "shortestPath": {
+        "homeCard": true,
+        "clicksToFilteredList": 1,
+        "clicksToOrderDetail": 2,
+        "filteredUrl": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders?view=attention"
+      },
+      "attentionCards": 2,
+      "allCards": 2,
+      "duplicateCards": 2
+    },
+    "cod": {
+      "initialNext": "اقبل الطلب",
+      "dbAfterShip": "<null>|<null>|shipped",
+      "trackingPersisted": false,
+      "detailShowsTracking": false,
+      "finalStatus": "collected / cod_collected"
+    },
+    "wallet": {
+      "finalStatus": "delivered / wallet_verified",
+      "showsCodFollowUp": true,
+      "showsReturnStock": true,
+      "codCopyInList": true
+    },
+    "checks": {
+      "homeShowsAttention": true,
+      "orderListDuplicates": true,
+      "walletVerified": true,
+      "homeShowsOnboardingAfterOrders": true
+    },
+    "crossStoreStatus": 404
+  },
+  "securityAndDevice": {
+    "noJsForm": {
+      "method": "post",
+      "action": "http://127.0.0.1:3101/ar/login",
+      "submitDisabled": true
+    },
+    "noJsSubmit": {
+      "attempted": false,
+      "blockedByDisabledSubmit": true,
+      "note": "The server-rendered submit is disabled until hydration; the form method is POST."
+    },
+    "loginForm": {
+      "before": {
+        "buttonDisabled": true,
+        "method": "post",
+        "emailDir": "ltr",
+        "emailInputMode": "email",
+        "emailFontSize": "16px",
+        "emailBorder": "rgb(124, 144, 170)"
+      },
+      "after": {
+        "buttonDisabled": false,
+        "active": "BODY"
+      }
+    },
+    "favicon": {
+      "status": 200,
+      "contentType": "image/x-icon",
+      "bytes": 2534
+    },
+    "offline": {
+      "errorText": "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+      "valueRetained": true,
+      "retryPersisted": true
+    },
+    "browserBack": {
+      "detail": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88",
+      "list": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders",
+      "home": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87",
+      "returnedToList": true
+    },
+    "telegram": {
+      "attemptLink": null,
+      "target": null,
+      "rel": null,
+      "expiredStatePresent": true
+    },
+    "safeArea": {
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "supportsDvh": true,
+      "viewportMeta": "width=device-width, initial-scale=1"
+    }
+  }
+}

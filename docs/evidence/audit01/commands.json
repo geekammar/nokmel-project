@@ -1,0 +1,14 @@
+{
+  "lint": "PASS (0 errors, 12 pre-existing warnings)",
+  "typecheck": "PASS",
+  "unit": "PASS 18 files / 52 tests",
+  "build": "PASS",
+  "flagOffBrowser": "PASS 8 tests (chromium project)",
+  "flagOffBrowserLog": "/tmp/opencode/audit01/browser-final.log",
+  "catalogManagedBotSuites": "NOT RUN — would overwrite prior docs/evidence screenshots; dedicated AUDIT-01 Playwright scripts covered the same merchant surfaces",
+  "lintLog": "/tmp/opencode/audit01/lint-final.log",
+  "typecheckLog": "/tmp/opencode/audit01/typecheck-final.log",
+  "unitLog": "/tmp/opencode/audit01/unit.log",
+  "buildLog": "/tmp/opencode/audit01/build-final.log",
+  "ci": "PASS — verify, postgres, catalog, managed-bot, Vercel; run 46972178485 (initial catalog cold-run flake passed on rerun)"
+}

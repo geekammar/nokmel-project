@@ -1,0 +1,165 @@
+{
+  "storeId": "dc14e771-485e-4d3f-b801-dcb011406c87",
+  "metrics": {
+    "clicks": [
+      {
+        "label": "home attention card",
+        "atMs": 3545,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87"
+      },
+      {
+        "label": "open COD order",
+        "atMs": 6362,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders"
+      },
+      {
+        "label": "COD accept order",
+        "atMs": 8486,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773"
+      },
+      {
+        "label": "COD start preparing",
+        "atMs": 11360,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773"
+      },
+      {
+        "label": "COD ship with tracking",
+        "atMs": 12294,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773"
+      },
+      {
+        "label": "COD confirm delivery",
+        "atMs": 13205,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773"
+      },
+      {
+        "label": "COD collect",
+        "atMs": 14041,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773"
+      },
+      {
+        "label": "wallet verify transfer",
+        "atMs": 16805,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88"
+      },
+      {
+        "label": "wallet accept order",
+        "atMs": 21162,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88"
+      },
+      {
+        "label": "wallet start preparing",
+        "atMs": 22023,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88"
+      },
+      {
+        "label": "wallet ship",
+        "atMs": 22864,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88"
+      },
+      {
+        "label": "wallet deliver",
+        "atMs": 23703,
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88"
+      }
+    ],
+    "startedAt": 1796244469424,
+    "screens": [
+      {
+        "name": "orders-home-attention-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87",
+        "atMs": 3473
+      },
+      {
+        "name": "orders-filtered-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders",
+        "atMs": 5827
+      },
+      {
+        "name": "orders-list-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders",
+        "atMs": 6211
+      },
+      {
+        "name": "order-cod-before-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773",
+        "atMs": 8400
+      },
+      {
+        "name": "order-cod-ship-form-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773",
+        "atMs": 12227
+      },
+      {
+        "name": "order-cod-collected-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/3eda2a93-08c3-4c82-85f6-b31d6d093773",
+        "atMs": 15392
+      },
+      {
+        "name": "order-wallet-before-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88",
+        "atMs": 16633
+      },
+      {
+        "name": "order-wallet-review-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88",
+        "atMs": 16732
+      },
+      {
+        "name": "order-wallet-delivered-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders/d21580c2-cfdc-4df3-b0d8-569778634c88",
+        "atMs": 25045
+      },
+      {
+        "name": "orders-after-completed-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders",
+        "atMs": 25487
+      },
+      {
+        "name": "orders-home-after-completed-ar-390",
+        "url": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87",
+        "atMs": 26126
+      },
+      {
+        "name": "orders-cross-store-404-ar-390",
+        "url": "/ar/app/stores/5b2e9736-8e45-485d-ab76-16dfc201f522",
+        "atMs": 26340
+      }
+    ]
+  },
+  "checks": {
+    "homeShowsAttention": true,
+    "orderListDuplicates": true,
+    "walletVerified": true,
+    "homeShowsOnboardingAfterOrders": true
+  },
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "orderList": {
+    "filteredCount": 2,
+    "shortestPath": {
+      "homeCard": true,
+      "clicksToFilteredList": 1,
+      "clicksToOrderDetail": 2,
+      "filteredUrl": "/ar/app/stores/dc14e771-485e-4d3f-b801-dcb011406c87/orders?view=attention"
+    },
+    "attentionCards": 2,
+    "allCards": 2,
+    "duplicateCards": 2
+  },
+  "cod": {
+    "initialNext": "اقبل الطلب",
+    "dbAfterShip": "<null>|<null>|shipped",
+    "trackingPersisted": false,
+    "detailShowsTracking": false,
+    "finalStatus": "collected / cod_collected"
+  },
+  "wallet": {
+    "finalStatus": "delivered / wallet_verified",
+    "showsCodFollowUp": true,
+    "showsReturnStock": true,
+    "codCopyInList": true
+  },
+  "crossStoreStatus": 404
+}

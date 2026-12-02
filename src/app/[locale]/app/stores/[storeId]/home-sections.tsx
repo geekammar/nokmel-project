@@ -190,9 +190,11 @@ export function DraftSetupSection({
                     </span>
                   ) : null}
                 </span>
-                <span className="home-step-action" aria-hidden="true">
-                  {row.current ? row.action : null}
-                </span>
+                {row.current ? (
+                  <span className="home-step-action" aria-hidden="true">
+                    {row.action}
+                  </span>
+                ) : null}
               </Link>
             </li>
           ))}

@@ -1,0 +1,139 @@
+{
+  "engine": "webkit",
+  "version": "27.2",
+  "device": "iPhone 13",
+  "checks": {
+    "home-ar-light": {
+      "lang": "ar",
+      "dir": "rtl",
+      "viewport": {
+        "width": 390,
+        "height": 664,
+        "dpr": 3
+      },
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "bodyFont": "IBM Plex Sans Arabic, Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, IBM Plex Sans Arabic, Tahoma, sans-serif",
+      "markLight": "block",
+      "markDark": "none",
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover",
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "smallActions": [],
+      "consoleErrors": []
+    },
+    "order-ar-light": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "nextText": "لا توجد خطوة مطلوبة. اكتمل الطلب وتحصيل COD.",
+      "buttons": [
+        "متابعة COD",
+        "إعادة مخزون مُرتجع"
+      ]
+    },
+    "home-ar-dark": {
+      "lang": "ar",
+      "dir": "rtl",
+      "viewport": {
+        "width": 390,
+        "height": 664,
+        "dpr": 3
+      },
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "bodyFont": "IBM Plex Sans Arabic, Tahoma, sans-serif",
+      "wordmarkFont": "Alexandria, IBM Plex Sans Arabic, Tahoma, sans-serif",
+      "markLight": "none",
+      "markDark": "block",
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover",
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "smallActions": [],
+      "consoleErrors": []
+    },
+    "order-ar-dark": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "nextText": "لا توجد خطوة مطلوبة. اكتمل الطلب وتحصيل COD.",
+      "buttons": [
+        "متابعة COD",
+        "إعادة مخزون مُرتجع"
+      ]
+    },
+    "home-en-light": {
+      "lang": "en",
+      "dir": "ltr",
+      "viewport": {
+        "width": 390,
+        "height": 664,
+        "dpr": 3
+      },
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "bodyFont": "Geist Variable, system-ui, sans-serif",
+      "wordmarkFont": "Geist Variable, system-ui, sans-serif",
+      "markLight": "block",
+      "markDark": "none",
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover",
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "smallActions": [],
+      "consoleErrors": []
+    },
+    "order-en-light": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "nextText": "No action is required. The order is complete and COD was collected.",
+      "buttons": [
+        "COD follow-up",
+        "Restock physical return"
+      ]
+    },
+    "home-en-dark": {
+      "lang": "en",
+      "dir": "ltr",
+      "viewport": {
+        "width": 390,
+        "height": 664,
+        "dpr": 3
+      },
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "bodyFont": "Geist Variable, system-ui, sans-serif",
+      "wordmarkFont": "Geist Variable, system-ui, sans-serif",
+      "markLight": "none",
+      "markDark": "block",
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover",
+      "mainPaddingBottom": "88px",
+      "navPaddingBottom": "6px",
+      "smallActions": [],
+      "consoleErrors": []
+    },
+    "order-en-dark": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "nextText": "No action is required. The order is complete and COD was collected.",
+      "buttons": [
+        "COD follow-up",
+        "Restock physical return"
+      ]
+    },
+    "login": {
+      "viewportMeta": "width=device-width, initial-scale=1, viewport-fit=cover",
+      "emailDir": "ltr",
+      "emailFontSize": "16px",
+      "buttonDisabled": true,
+      "scrollWidth": 390,
+      "clientWidth": 390
+    }
+  }
+}
