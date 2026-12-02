@@ -99,6 +99,16 @@ test("payments shows a summary before activation and reveals fields on request",
   await page.getByLabel("اسم مستلم التحويل").fill("مستلم متجر ج");
   await page.getByLabel("رقم محفظة المستلم").fill("+201000000019");
   await page.getByLabel("مهلة التحويل بالساعات").fill("24");
+
+  // A failed save keeps every input and shows the error.
+  await page.getByLabel("رقم محفظة المستلم").fill("12");
+  await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.getByLabel("اسم مستلم التحويل")).toHaveValue("مستلم متجر ج");
+  await expect(page.getByLabel("رقم محفظة المستلم")).toHaveValue("12");
+  await expect(page.getByLabel("مهلة التحويل بالساعات")).toHaveValue("24");
+  await page.getByLabel("رقم محفظة المستلم").fill("+201000000019");
+
   await page.getByRole("button", { name: "حفظ إعدادات المحفظة" }).click();
   await expect(page.getByText("تم حفظ إعدادات فودافون كاش.")).toBeVisible();
 
@@ -203,6 +213,13 @@ test("storefront shows identity first with language and Telegram buttons under a
   await expect(page.locator("#store-locale")).toBeVisible();
   await expect(page.getByText("أزرار الرئيسية في Telegram")).toBeVisible();
   await expect(page.locator("#inquiry-recipient")).toBeVisible();
+
+  // A failed save keeps the inputs and shows an error.
+  const nameEnBefore = await page.getByLabel("اسم المتجر بالإنجليزية").inputValue();
+  await page.getByLabel("اسم المتجر بالعربية").fill("");
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.getByLabel("اسم المتجر بالإنجليزية")).toHaveValue(nameEnBefore);
   await expectNoHorizontalScroll(page, 360);
 });
 
