@@ -163,6 +163,10 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.getByRole("button", { name: "Confirm shipment" }).click();
   await expect(page.locator(".order-next strong")).toHaveText("Confirm delivery");
   await expect(page.locator(".badge-order-shipped")).toHaveText("Shipped");
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByText("Aramex", { exact: true })).toBeVisible();
+  await expect(page.getByText("E2E-TRACK-1", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Confirm delivery" }).click();
   await expect(page.locator(".order-next strong")).toHaveText("Collect COD");
   await page.getByRole("button", { name: "Collect COD" }).click();

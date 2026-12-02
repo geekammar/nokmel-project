@@ -142,7 +142,7 @@ export function OrderActions({
     event.preventDefault();
     if (!primary.action) return;
     if (primary.action === "review_transfer") return;
-    if (primary.action === "retry_delivery") {
+    if (primary.action === "ship" || primary.action === "retry_delivery") {
       void run("primary", "ship", { carrier, trackingNumber });
       return;
     }
