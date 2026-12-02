@@ -1,0 +1,67 @@
+{
+  "checkedAt": "2026-12-02T19:55:18.396Z",
+  "production": "https://nokmel-rebuild-staging.vercel.app",
+  "qa": "https://nokmel-rebuild-qa-ammarjab.vercel.app",
+  "checks": {
+    "productionHealth": {
+      "status": 200,
+      "json": {
+        "service": "nokmel",
+        "status": "ok",
+        "sha": "ab27d265c3eedd336ea21aa63b73f2f34f42a898"
+      },
+      "text": "{\"service\":\"nokmel\",\"status\":\"ok\",\"sha\":\"ab27d265c3eedd336ea21aa63b73f2f34f42a898\"}"
+    },
+    "qaHealth": {
+      "status": 200,
+      "json": {
+        "service": "nokmel",
+        "status": "ok",
+        "sha": "aac2e2a80e8e0ba7519c988a9385cf4f848a12da"
+      },
+      "text": "{\"service\":\"nokmel\",\"status\":\"ok\",\"sha\":\"aac2e2a80e8e0ba7519c988a9385cf4f848a12da\"}"
+    },
+    "publicProtection": {
+      "status": 200,
+      "location": null
+    },
+    "stagingLoginRendered": true,
+    "stagingMarkPresent": false,
+    "stagingEmailDir": null,
+    "stagingWidths": {
+      "320": {
+        "scrollWidth": 320,
+        "clientWidth": 320
+      },
+      "360": {
+        "scrollWidth": 360,
+        "clientWidth": 360
+      },
+      "390": {
+        "scrollWidth": 390,
+        "clientWidth": 390
+      },
+      "768": {
+        "scrollWidth": 768,
+        "clientWidth": 768
+      },
+      "1280": {
+        "scrollWidth": 1280,
+        "clientWidth": 1280
+      }
+    },
+    "nativeSubmit": {
+      "method": "GET",
+      "path": "/ar/login",
+      "leakedEmail": "audit-only@example.test",
+      "leakedPasswordParamPresent": true,
+      "passwordValueRedacted": "REDACTED"
+    },
+    "stagingLoginAttempt": {
+      "url": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+      "failed": true,
+      "message": null
+    }
+  },
+  "consoleErrors": []
+}

@@ -56,7 +56,7 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
                 {page.items.map((store) => (
                   <li key={store.id}>
                     <div>
-                      <Link className="entity-title" href={`/${locale}/admin/stores/${store.id}`}>
+                      <Link className="entity-title" href={`/${locale}/admin/stores/${store.id}`} dir="auto">
                         {store.name}
                       </Link>
                       <span className={`badge badge-${store.status}`}>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandMark } from "./brand-mark";
 import { LocaleSwitchLink } from "./locale-switch-link";
 import { LogoutButton } from "./logout-button";
 
@@ -26,8 +27,9 @@ export function PageHeader({
   const other = locale === "ar" ? "en" : "ar";
   return (
     <header className="topbar page-topbar">
-      <Link className="brand" href={`/${locale}`}>
-        {copy.brand}
+      <Link className="brand brand-lockup" href={`/${locale}`}>
+        <BrandMark />
+        <span className="brand-wordmark">{copy.brand}</span>
       </Link>
       <nav className="top-actions" aria-label="Account">
         {csrf ? (

@@ -55,7 +55,7 @@ export default async function AdminStorePage({
           <Link className="text-link" href={`/${locale}/admin`}>
             {copy.admin.stores}
           </Link>
-          <h1>{store.name}</h1>
+          <h1 dir="auto">{store.name}</h1>
           <p>
             {copy.admin.status}: <span className={`badge badge-${store.status}`}>{copy.labels.storeStatus[store.status]}</span>
           </p>
