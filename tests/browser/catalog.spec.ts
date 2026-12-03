@@ -20,6 +20,7 @@ async function login(page: Page, email: string) {
   await waitForHydration(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/en\/app$/);
 }
@@ -163,6 +164,24 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.getByRole("button", { name: "Confirm shipment" }).click();
   await expect(page.locator(".order-next strong")).toHaveText("Confirm delivery");
   await expect(page.locator(".badge-order-shipped")).toHaveText("Shipped");
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByText("Aramex", { exact: true })).toBeVisible();
+  await expect(page.getByText("E2E-TRACK-1", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Record failed delivery" }).click();
+  await page.getByLabel("Reason").fill("Synthetic failed delivery attempt.");
+  await page.getByRole("button", { name: "Record failure" }).click();
+  await expect(page.locator(".badge-order-delivery_failed")).toHaveText("Delivery failed");
+  await expect(page.locator(".order-next strong")).toHaveText("Retry delivery");
+  await page.getByLabel("Carrier (optional)").fill("Aramex Retry");
+  await page.getByLabel("Tracking number (optional)").fill("E2E-TRACK-2");
+  await page.getByRole("button", { name: "Retry delivery" }).click();
+  await expect(page.locator(".badge-order-shipped")).toHaveText("Shipped");
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByText("Aramex Retry", { exact: true })).toBeVisible();
+  await expect(page.getByText("E2E-TRACK-2", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Confirm delivery" }).click();
   await expect(page.locator(".order-next strong")).toHaveText("Collect COD");
   await page.getByRole("button", { name: "Collect COD" }).click();
