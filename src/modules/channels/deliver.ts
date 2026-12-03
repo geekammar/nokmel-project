@@ -103,7 +103,7 @@ async function deleteMessageQuietly(
   try {
     await provider.deleteMessage(input);
   } catch {
-    // A missing or unreachable prompt must not block the active navigation message.
+    // Cleanup must not block delivery of the current view.
   }
 }
 
@@ -167,7 +167,7 @@ async function deliverView(
   notice: ChannelNotice,
   appOrigin: string,
   now: Date,
-  omitPhoto = false,
+  options: { omitPhoto?: boolean; startMessageId?: number } = {},
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
   let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
@@ -235,7 +235,7 @@ async function deliverView(
       : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
 
   let photo: Blob | undefined;
-  if (payload.kind === "photo" && omitPhoto) {
+  if (payload.kind === "photo" && options.omitPhoto) {
     payload = { kind: "text", text: payload.caption, keyboard: payload.keyboard };
   }
   if (payload.kind === "photo" && payload.mediaId) {
@@ -255,21 +255,25 @@ async function deliverView(
     view.selectingQuantity && view.product.inStock;
   if (!showWidget && session.view === "quantity") {
     await sessionPatch(db, session, { view: "product" }, now);
-    return deliverView(db, provider, connection, update, notice, appOrigin, now);
+    return deliverView(db, provider, connection, update, notice, appOrigin, now, options);
   }
   const richEligible = view.kind === "home" || view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
   const richHtml = richEligible && !session.simpleView && !prefix && process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true"
     && provider.sendRichMessage && provider.editRichMessage
     ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale)
     : undefined;
-  const displayKind = showWidget ? "widget" : richHtml ? "text" : payload.kind;
+  const displayKind: ChannelBuyerSession["activeMessageKind"] = showWidget ? "widget" : richHtml ? "text" : payload.kind;
   const fallBackToSimpleView = async () => {
     await sessionPatch(db, session, { simpleView: true, ...(session.view === "quantity" ? { view: "product" } : {}) }, now);
-    await deliverView(db, provider, connection, update, notice, appOrigin, now);
+    await deliverView(db, provider, connection, update, notice, appOrigin, now, options);
   };
 
   const token = botTokenFor(connection);
-  let activeMessageId = session.activeMessageId;
+  // Telegram edits keep the original position. A new /start needs a reply below
+  // the command, while a retried delivery may already have a message there.
+  const olderMessageId = options.startMessageId !== undefined && session.activeMessageId !== null &&
+    session.activeMessageId < options.startMessageId ? session.activeMessageId : null;
+  let activeMessageId = olderMessageId === null ? session.activeMessageId : null;
   const sameKind = activeMessageId !== null && !showWidget && session.activeMessageKind === displayKind;
   if (sameKind && activeMessageId) {
     try {
@@ -304,7 +308,7 @@ async function deliverView(
       if (error.code === "message_not_modified") {
         // The active message already shows this view.
       } else if (error.code === "photo_rejected") {
-        return deliverView(db, provider, connection, update, notice, appOrigin, now, true);
+        return deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, omitPhoto: true });
       } else if (error.code === "rich_rejected") {
         return fallBackToSimpleView();
       } else if (error.code === "message_not_found") {
@@ -366,7 +370,7 @@ async function deliverView(
         if (error instanceof TelegramProviderError && error.code === "photo_rejected") return null;
         throw error;
       });
-      if (!sent) return deliverView(db, provider, connection, update, notice, appOrigin, now, true);
+      if (!sent) return deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, omitPhoto: true });
       activeMessageId = sent.messageId;
     } else {
       const sent = await provider.sendMessage({
@@ -380,23 +384,35 @@ async function deliverView(
     }
   }
 
-  if (session.promptMessageId && session.inputState === "none") {
-    await deleteMessageQuietly(provider, {
-      token,
-      chatId: update.telegramChatId,
-      messageId: session.promptMessageId,
-    });
+  const promptToDelete = session.inputState === "none" ? session.promptMessageId : null;
+  const messagePatch = {
+    activeMessageId,
+    activeMessageKind: displayKind,
+    ...(promptToDelete !== null ? { promptMessageId: null } : {}),
+  };
+  if (olderMessageId !== null) {
+    // Keep the previous message until its replacement has been sent and saved.
+    // A concurrent navigation may have moved the session while Telegram responded.
+    const [saved] = await db.update(channelBuyerSessions)
+      .set({ ...messagePatch, updatedAt: now })
+      .where(and(
+        eq(channelBuyerSessions.buyerId, session.buyerId),
+        eq(channelBuyerSessions.storeId, session.storeId),
+        eq(channelBuyerSessions.activeMessageId, olderMessageId),
+        eq(channelBuyerSessions.navigationRevision, session.navigationRevision),
+      ))
+      .returning({ buyerId: channelBuyerSessions.buyerId });
+    const messageToDelete = saved ? olderMessageId : activeMessageId;
+    if (messageToDelete !== null) {
+      await deleteMessageQuietly(provider, { token, chatId: update.telegramChatId, messageId: messageToDelete });
+    }
+    if (!saved) return;
+  } else {
+    await sessionPatch(db, session, messagePatch, now);
   }
-  await sessionPatch(
-    db,
-    session,
-    {
-      activeMessageId,
-      activeMessageKind: displayKind,
-      ...(session.promptMessageId && session.inputState === "none" ? { promptMessageId: null } : {}),
-    },
-    now,
-  );
+  if (promptToDelete !== null) {
+    await deleteMessageQuietly(provider, { token, chatId: update.telegramChatId, messageId: promptToDelete });
+  }
 }
 
 async function deliverInquiry(
@@ -767,6 +783,7 @@ export async function deliverUpdate(
     update: ChannelUpdate;
     checkoutKey?: string;
     widgetQueryId?: string;
+    startMessageId?: number;
     provider: TelegramProvider;
     appOrigin: string;
     now?: Date;
@@ -907,6 +924,7 @@ export async function deliverUpdate(
       notice,
       input.appOrigin,
       now,
+      { startMessageId: input.startMessageId },
     );
     await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
     return "processed";

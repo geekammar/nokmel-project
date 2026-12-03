@@ -21,7 +21,7 @@ import { routeCallback, routeCallbackData, routeMedia, routeText, type SessionPa
 import { routeQuantityRequest } from "./route-quantity";
 import { verifyChannelSecret } from "./secret-box";
 import type { TelegramProvider } from "./telegram-provider";
-import { parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
+import { parseStartCommand, parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
 import {
   assertTelegramProviderUserId,
   assertWebhookSecretHeader,
@@ -338,10 +338,13 @@ export async function handleTelegramWebhook(
   if (row.status === "processed") return "duplicate";
   if (row.status === "abandoned") return "abandoned";
   const callback = decodeChannelCallback(update.callbackQuery?.data);
+  const message = update.message;
+  const startMessageId = message?.text && parseStartCommand(message.text) ? message.messageId : undefined;
   const outcome: DeliveryOutcome = await deliverUpdate(db, {
     connection,
     update: row as ChannelUpdate,
     widgetQueryId: update.widgetQuery?.id,
+    startMessageId,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     provider: input.provider,
     appOrigin: input.appOrigin,
