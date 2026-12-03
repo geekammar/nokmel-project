@@ -268,3 +268,29 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   mkdirSync("docs/evidence/p06", { recursive: true });
   await page.screenshot({ path: "docs/evidence/p06/merchant-wallet-review-ar.png", fullPage: true });
 });
+
+test("appearance overrides the device and persists across reload and locale", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page, "merchant-a@example.test");
+  await openStore(page, "Store A");
+  const settings = new URL(page.url()).pathname + "/settings";
+  await page.goto(settings);
+  const root = page.locator("html");
+  await expect.poll(() => root.evaluate((element) => getComputedStyle(element).colorScheme)).toBe("dark");
+  await expect.poll(() => page.getByRole("radio", { name: "Light" }).evaluate(
+    (element) => Object.keys(element).some((key) => key.startsWith("__reactProps$")),
+  )).toBe(true);
+  await page.getByRole("radio", { name: "Light" }).check();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await expect.poll(() => root.evaluate((element) => getComputedStyle(element).colorScheme)).toBe("light");
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
+  await page.goto(settings.replace(/^\/en/, "/ar"));
+  await expect(page.getByRole("radio", { name: "فاتح" })).toBeChecked();
+  await page.getByRole("radio", { name: "داكن" }).check();
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("radio", { name: "حسب الجهاز" }).check();
+  await expect(root).not.toHaveAttribute("data-theme");
+  await expectPhoneWidth(page);
+});
