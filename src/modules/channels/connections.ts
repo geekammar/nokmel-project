@@ -28,6 +28,7 @@ export type TelegramChannelStatus = {
     providerBotId: string | null;
     activatedAt: Date | null;
     linkedTelegramUsername: string | null;
+    buyerLink: string | null;
   } | null;
   attempt: {
     id: string;
@@ -71,6 +72,21 @@ export function botTokenFor(connection: ChannelConnection): string {
 
 export function webhookSecretFor(connection: ChannelConnection): string {
   return decryptChannelSecret(connection.webhookSecretCiphertext);
+}
+
+const BOT_USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+
+/**
+ * The buyer-facing storefront link for an active, provider-verified bot. It is
+ * deliberately query-free: linking attempts and confirmation codes never leave
+ * the merchant area.
+ */
+export function buyerStoreLink(
+  connection: Pick<ChannelConnection, "status" | "providerVerifiedAt" | "botUsername">,
+): string | null {
+  if (connection.status !== "active" || !connection.providerVerifiedAt) return null;
+  if (!connection.botUsername || !BOT_USERNAME_PATTERN.test(connection.botUsername)) return null;
+  return `https://t.me/${connection.botUsername}`;
 }
 
 export type ChannelAttemptState =
@@ -156,6 +172,7 @@ export async function getTelegramChannelStatus(
       providerBotId: connection.providerBotId,
       activatedAt: connection.activatedAt,
       linkedTelegramUsername: connection.linkedTelegramUsername,
+      buyerLink: buyerStoreLink(connection),
     },
     attempt: attempt ? attemptStatus(attempt, connection, now) : null,
   };

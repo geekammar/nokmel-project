@@ -24,6 +24,12 @@ export type ChannelCopy = {
   superseded: string;
   newAttempt: string;
   connectionActive: string;
+  storeLinkTitle: string;
+  storeLinkHint: string;
+  storeLinkLabel: string;
+  copyStoreLink: string;
+  linkCopied: string;
+  linkCopyFailed: string;
   state: { label: string; checking: string; unlinked: string; linking: string; connected: string };
   tokenRequired: string;
   botLabel: string;
@@ -58,6 +64,12 @@ const ar: ChannelCopy = {
   superseded: "استُبدلت المحاولة بمحاولة أحدث.",
   newAttempt: "محاولة ربط جديدة",
   connectionActive: "البوت مرتبط بالمتجر",
+  storeLinkTitle: "رابط المتجر",
+  storeLinkHint: "شارك هذا الرابط مع العملاء لفتح بوت المتجر مباشرة.",
+  storeLinkLabel: "رابط بوت المتجر للمشتري",
+  copyStoreLink: "نسخ رابط المتجر",
+  linkCopied: "تم نسخ رابط المتجر",
+  linkCopyFailed: "تعذر النسخ. حدد الرابط وانسخه يدويًا.",
   state: {
     label: "حالة بوت المتجر",
     checking: "جارٍ التحقق من حالة الربط…",
@@ -98,6 +110,12 @@ const en: ChannelCopy = {
   superseded: "A newer attempt replaced this one.",
   newAttempt: "New link attempt",
   connectionActive: "The bot is connected",
+  storeLinkTitle: "Store link",
+  storeLinkHint: "Share this link with customers to open your store bot directly.",
+  storeLinkLabel: "Buyer store bot link",
+  copyStoreLink: "Copy store link",
+  linkCopied: "Store link copied",
+  linkCopyFailed: "Couldn't copy. Select the link and copy it manually.",
   state: {
     label: "Store bot status",
     checking: "Checking the link status…",

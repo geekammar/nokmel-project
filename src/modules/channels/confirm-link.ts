@@ -9,7 +9,7 @@ import {
   type Principal,
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
-import type { TelegramChannelStatus } from "./connections";
+import { buyerStoreLink, type TelegramChannelStatus } from "./connections";
 
 export type ConfirmedTelegramLink = {
   status: TelegramChannelStatus;
@@ -161,6 +161,7 @@ export async function confirmTelegramBotLink(
         providerBotId: connection.providerBotId,
         activatedAt: connection.activatedAt,
         linkedTelegramUsername: connection.linkedTelegramUsername,
+        buyerLink: buyerStoreLink(connection),
       },
       attempt: attempt
         ? {

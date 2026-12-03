@@ -641,6 +641,8 @@ test("links exactly once after a verified Telegram start and merchant confirmati
   expect(candidate).toBe("processed");
   const afterCandidate = await loadConnection(db, connection.id);
   expect(afterCandidate?.status).toBe("linking");
+  const linkingStatus = await getTelegramChannelStatus(db, tenant.merchant, tenant.storeId);
+  expect(linkingStatus.connection?.buyerLink).toBeNull();
   const [attempt] = await db
     .select()
     .from(channelLinkAttempts)
@@ -667,6 +669,7 @@ test("links exactly once after a verified Telegram start and merchant confirmati
   });
   expect(confirmed.status.connection?.status).toBe("active");
   expect(confirmed.status.connection?.linkedTelegramUsername).toBe("seller_one");
+  expect(confirmed.status.connection?.buyerLink).toBe(`https://t.me/${BOT_A.username}`);
   const activatedAt = confirmed.status.connection?.activatedAt;
 
   const replayed = await confirmTelegramBotLink(db, tenant.merchant, {
@@ -680,6 +683,7 @@ test("links exactly once after a verified Telegram start and merchant confirmati
 
   const status = await getTelegramChannelStatus(db, tenant.merchant, tenant.storeId);
   expect(status.connection?.status).toBe("active");
+  expect(status.connection?.buyerLink).toBe(`https://t.me/${BOT_A.username}`);
   expect(status.attempt?.state).toBe("confirmed");
   expect(status.attempt?.deepLink).toBeNull();
 });
