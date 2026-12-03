@@ -42,7 +42,9 @@ export default async function AdminStorePage({
   const reuseInvitationId =
     typeof query.reuseInvitation === "string" ? query.reuseInvitation : null;
   const reused = reuseInvitationId
-    ? invitations.find((invitation) => invitation.id === reuseInvitationId)
+    ? invitations.find((invitation) =>
+        invitation.id === reuseInvitationId && invitation.status === "revoked",
+      )
     : undefined;
   const replaced = query.replaced === "1" && Boolean(reused);
 
