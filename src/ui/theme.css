@@ -659,3 +659,8 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   transform: rotate(45deg);
 }
 [dir="rtl"] .workspace-back::before { transform: rotate(225deg); }
+
+.storefront-order-row { justify-content: space-between; padding-block: .25rem; }
+.storefront-order-row label, .storefront-reorder { display: flex; align-items: center; gap: .5rem; }
+.storefront-reorder { flex: none; }
+.storefront-reorder .button { min-inline-size: 44px; padding-inline: .4rem; }

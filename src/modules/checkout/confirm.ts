@@ -116,7 +116,7 @@ export async function confirmCheckoutTx(
   if (existing) return { order: existing, replayed: true };
 
   const [store] = await tx
-    .select({ status: stores.status })
+    .select({ status: stores.status, telegramDefaultZoneId: stores.telegramDefaultZoneId })
     .from(stores)
     .where(eq(stores.id, actor.storeId))
     .for("share")
@@ -164,6 +164,9 @@ export async function confirmCheckoutTx(
     .for("update")
     .limit(1);
   if (!quote) throw new AppError("not_found", 404);
+  if (store.telegramDefaultZoneId && store.telegramDefaultZoneId !== quote.zoneId) {
+    throw new AppError("checkout_stale", 409);
+  }
   if (quote.status !== "pending" || quote.version !== expectedVersion) {
     throw new AppError("checkout_stale", 409);
   }

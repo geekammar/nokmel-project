@@ -36,3 +36,5 @@ export type ChannelNotice = (typeof channelNotices)[number];
 export function isChannelNotice(value: unknown): value is ChannelNotice {
   return typeof value === "string" && (channelNotices as readonly string[]).includes(value);
 }
+
+export const CATEGORY_PAGE_SIZE = 8;

@@ -49,6 +49,8 @@ export const channelUpdateStatus = pgEnum("channel_update_status", [
   "abandoned",
 ]);
 export const channelView = pgEnum("channel_view", [
+  "categories",
+  "languages",
   "home",
   "results",
   "product",
@@ -233,6 +235,9 @@ export const stores = pgTable(
     greetingEn: text("greeting_en").notNull().default(""),
     supportPhone: text("support_phone").notNull().default(""),
     inquiryRecipient: text("inquiry_recipient").$type<"storefront" | "notification">().notNull().default("storefront"),
+    storefrontOrder: text("storefront_order").array().notNull().default(sql`ARRAY[]::text[]`),
+    categoryLayout: text("category_layout").$type<"grouped" | "expanded">().notNull().default("grouped"),
+    telegramDefaultZoneId: uuid("telegram_default_zone_id"),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
     currency: storeCurrency("currency").notNull().default("EGP"),
@@ -679,6 +684,7 @@ export const channelBuyerSessions = pgTable(
     storeId: uuid("store_id").notNull(),
     connectionId: uuid("connection_id").notNull(),
     view: channelView("view").notNull().default("home"),
+    languageReturnView: channelView("language_return_view"),
     locale: storeLocale("locale").notNull().default("ar"),
     categoryId: uuid("category_id"),
     searchQuery: text("search_query"),

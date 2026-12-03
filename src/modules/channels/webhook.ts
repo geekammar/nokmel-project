@@ -129,6 +129,7 @@ async function claimUpdate(
 function patchValues(patch: SessionPatch): SessionPatch {
   return {
     view: patch.view,
+    languageReturnView: patch.languageReturnView,
     locale: patch.locale,
     categoryId: patch.categoryId,
     searchQuery: patch.searchQuery,

@@ -6,7 +6,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { AppError } from "@/modules/identity";
-import { getStoreSettings } from "@/modules/stores";
+import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
@@ -34,6 +34,7 @@ export default async function MerchantStorefrontSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
+  const shippingZones = await listEnabledShippingZones(db, storeId);
   const readOnly = settings.status === "suspended";
 
   return (
@@ -56,6 +57,7 @@ export default async function MerchantStorefrontSettingsPage({
         locale={locale}
         storeId={storeId}
         settings={settings}
+        shippingZones={shippingZones.map((zone) => ({ id: zone.id, name: locale === "ar" ? zone.nameAr : zone.nameEn, feeMinor: zone.feeMinor }))}
         csrf={csrf}
         copy={copy.setup}
         common={copy.common}

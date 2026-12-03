@@ -85,6 +85,13 @@
       "when": 1796061352732,
       "tag": "0011_managed_bot_provisioning",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796331948773,
+      "tag": "0012_telegram_storefront_controls",
+      "breakpoints": true
     }
   ]
 }

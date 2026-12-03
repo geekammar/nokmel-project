@@ -19,6 +19,9 @@ export type StoreSettings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontOrder: string[];
+  categoryLayout: "grouped" | "expanded";
+  telegramDefaultZoneId: string | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -45,6 +48,9 @@ export async function getStoreSettings(
       supportPhone: stores.supportPhone,
       inquiryRecipient: stores.inquiryRecipient,
       hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+      storefrontOrder: stores.storefrontOrder,
+      categoryLayout: stores.categoryLayout,
+      telegramDefaultZoneId: stores.telegramDefaultZoneId,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,

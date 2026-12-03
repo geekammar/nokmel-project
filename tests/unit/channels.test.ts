@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { BuyerCatalogItem } from "../../src/modules/catalog";
+import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
 import {
   decryptChannelSecret,
@@ -179,7 +180,7 @@ describe("channel-owned renderers", () => {
       { locale: "en", revision: 3, appOrigin: "https://nokmel.test" },
     );
     expect(home.kind).toBe("text");
-    expect(home.keyboard[0]?.map((button) => button.text)).toEqual(["All products"]);
+    expect(home.keyboard[0]?.map((button) => button.text)).toEqual(["🛍️ All products"]);
     expect(home.keyboard[1]?.[0]?.callbackData).toBe("g:3");
     expect(home.keyboard[1]?.[0]?.text).toContain("(3)");
     expect(home.keyboard.flat().some((button) => button.callbackData === "s:3")).toBe(false);
@@ -215,7 +216,38 @@ describe("channel-owned renderers", () => {
         `https://t.me/ShopExampleBot?start=p_${product.id}`,
       );
       expect(photo.photoUrl).toBe(`https://nokmel.test/api/media/${product.imageMediaId}`);
-      expect(photo.keyboard.flat().some((button) => button.text === "Ask seller")).toBe(true);
+      expect(photo.keyboard.flat().some((button) => button.text === "💬 Ask seller")).toBe(true);
     }
   });
+});
+
+
+test("sends saved storefront bytes and styled buttons through Telegram multipart", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true, result: { message_id: 9 } }));
+  try {
+    const photo = new Blob(["store-cover-bytes"], { type: "image/jpeg" });
+    await createTelegramProvider().sendPhoto({
+      token: "fake-test-token",
+      chatId: "12345",
+      photoUrl: "https://protected.example.test/api/media/cover",
+      photo,
+      caption: "Store",
+      headingLength: 5,
+      keyboard: [[{ text: "🛒 Cart", callbackData: "g:1", style: "primary" }]],
+    });
+    const body = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(body).toBeInstanceOf(FormData);
+    if (!(body instanceof FormData)) throw new Error("Expected multipart upload.");
+    expect(body.get("photo")).toBe("attach://image");
+    expect(body.get("caption_entities")).toBe('[{"type":"bold","offset":0,"length":5}]');
+    expect(JSON.parse(String(body.get("reply_markup")))).toEqual({
+      inline_keyboard: [[{ text: "🛒 Cart", callback_data: "g:1", style: "primary" }]],
+    });
+    const file = body.get("image");
+    expect(file).toBeInstanceOf(Blob);
+    if (!(file instanceof Blob)) throw new Error("Expected image bytes.");
+    expect(await file.text()).toBe("store-cover-bytes");
+  } finally {
+    fetchMock.mockRestore();
+  }
 });

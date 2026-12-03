@@ -4,12 +4,14 @@ import {
   type ChannelBuyer,
   type ChannelBuyerSession,
 } from "@/db/schema";
+import { getPublicStorefront } from "../stores";
 import { AppError } from "../identity";
 import {
   assertBuyerSearchQuery,
   getBuyerCatalog,
   getBuyerCategory,
   getBuyerProduct,
+  listBuyerCategories,
 } from "../catalog";
 import {
   addProductToCartTx,
@@ -39,6 +41,7 @@ import {
   type ChannelCallback,
 } from "./validation";
 import {
+  CATEGORY_PAGE_SIZE,
   CHANNEL_PAGE_LIMIT,
   type ChannelNotice,
 } from "./notices";
@@ -50,7 +53,8 @@ import {
 } from "./telegram-update";
 
 export type SessionPatch = {
-  view: "home" | "results" | "product" | "quantity" | "cart" | "checkout" | "orders";
+  view: ChannelBuyerSession["view"];
+  languageReturnView: ChannelBuyerSession["languageReturnView"];
   locale: "ar" | "en";
   categoryId: string | null;
   searchQuery: string | null;
@@ -90,6 +94,7 @@ function patchOf(
 ): SessionPatch {
   return {
     view: session.view,
+    languageReturnView: session.languageReturnView,
     locale: session.locale,
     categoryId: session.categoryId,
     searchQuery: session.searchQuery,
@@ -124,6 +129,7 @@ const NO_PAYMENT = {
 function homePatch(session: ChannelBuyerSession): SessionPatch {
   return patchOf(session, {
     view: "home",
+    languageReturnView: null,
     offersOnly: false,
     categoryId: null,
     searchQuery: null,
@@ -344,12 +350,42 @@ async function reviewResult(
     };
   } catch (error) {
     if (error instanceof AppError && error.code === "zone_unavailable") {
-      return { patch: checkoutPatch(session, "zone", null), notice: "checkout_unavailable" };
+      const settings = await getPublicStorefront(executor, actor.storeId);
+      return { patch: settings.telegramDefaultZoneId ? cartPatch(session) : checkoutPatch(session, "zone", null), notice: "checkout_unavailable" };
     }
     const failure = checkoutFailure(error, session);
     if (failure) return failure;
     throw error;
   }
+}
+
+async function advanceCheckout(
+  executor: Executor,
+  session: ChannelBuyerSession,
+  actor: BuyerActor,
+  now: Date,
+  inputUpdateId: number | null = null,
+): Promise<RouteResult> {
+  const cart = await getBuyerCart(executor, actor);
+  if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  const settings = await getPublicStorefront(executor, actor.storeId);
+  const wallet = await getManualWalletSettingsForCheckout(executor, actor.storeId);
+  const zoneId = settings.telegramDefaultZoneId;
+  if (zoneId && cart.cart.addressText && cart.cart.zoneId !== zoneId) {
+    try {
+      await setCartZoneTx(executor, actor, { zoneId });
+    } catch (error) {
+      const failure = checkoutFailure(error, session);
+      if (failure) return failure;
+      throw error;
+    }
+  }
+  const step = nextCheckoutStep({ ...cart.cart, zoneId: zoneId ?? cart.cart.zoneId }, { walletEnabled: wallet.enabled });
+  if (step === "review") return reviewResult(executor, session, actor, now, inputUpdateId);
+  return {
+    patch: { ...checkoutPatch(session, step, null), checkoutInputUpdateId: inputUpdateId },
+    notice: "none",
+  };
 }
 
 export async function routeCallback(
@@ -437,6 +473,11 @@ export async function routeCallback(
   switch (callback.action) {
     case "home":
       return { patch: homePatch(session), notice: "none" };
+    case "categories":
+      return { patch: { ...homePatch(session), view: "categories" }, notice: "none" };
+    case "languages":
+      if (session.view === "languages") return { patch: {}, notice: "none" };
+      return { patch: { view: "languages", languageReturnView: session.view, navigationRevision: nextRevision }, notice: "none" };
     case "offers":
     case "browse":
       return {
@@ -462,6 +503,7 @@ export async function routeCallback(
     case "locale":
       return {
         patch: patchOf(session, {
+          ...(session.view === "languages" ? { view: session.languageReturnView ?? "home", languageReturnView: null } : {}),
           locale: callback.locale,
           navigationRevision: nextRevision,
         }),
@@ -503,6 +545,14 @@ export async function routeCallback(
       };
     }
     case "next": {
+      if (session.view === "categories") {
+        const stack = cursorStackOf(session);
+        const next = await listBuyerCategories(executor, input.storeId, {
+          locale: session.locale, limit: 1, offset: (stack.length + 1) * CATEGORY_PAGE_SIZE,
+        });
+        if (!next.length || stack.length >= 19) return { patch: {}, notice: "stale_menu" };
+        return { patch: { cursorStack: [...stack, "category-page"], navigationRevision: nextRevision }, notice: "none" };
+      }
       if (session.view !== "results") return { patch: {}, notice: "stale_menu" };
       const stack = cursorStackOf(session);
       const page = await getBuyerCatalog(executor, input.storeId, {
@@ -525,6 +575,9 @@ export async function routeCallback(
       };
     }
     case "previous": {
+      if (session.view === "categories") {
+        return { patch: { cursorStack: cursorStackOf(session).slice(0, -1), navigationRevision: nextRevision }, notice: "none" };
+      }
       if (session.view !== "results") return { patch: {}, notice: "stale_menu" };
       const stack = cursorStackOf(session);
       if (stack.length === 0) {
@@ -539,10 +592,19 @@ export async function routeCallback(
       };
     }
     case "back": {
+      if (session.view === "languages") {
+        return { patch: { view: session.languageReturnView ?? "home", languageReturnView: null, navigationRevision: nextRevision }, notice: "none" };
+      }
       if (session.view === "product") {
         return resumeShopping(executor, { ...session, productId: null });
       }
       if (session.view === "cart") return resumeShopping(executor, session);
+      if (session.view === "results" && session.categoryId) {
+        const settings = await getPublicStorefront(executor, input.storeId);
+        if (settings.categoryLayout === "grouped" && !settings.hiddenStorefrontEntries.includes("categories")) {
+          return { patch: { ...homePatch(session), view: "categories" }, notice: "none" };
+        }
+      }
       if (session.view === "checkout") {
         return { patch: cartPatch(session), notice: "none" };
       }
@@ -624,21 +686,14 @@ export async function routeCallback(
         throw error;
       }
     }
-    case "checkout_start": {
-      const cart = await getBuyerCart(executor, actor);
-      if (!cart.cart || cart.items.length === 0) {
-        return { patch: cartPatch(session), notice: "checkout_unavailable" };
-      }
-      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
-      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
-      if (step === "review") {
-        return reviewResult(executor, session, actor, now);
-      }
-      return { patch: checkoutPatch(session, step, null), notice: "none" };
-    }
+    case "checkout_start":
+      return advanceCheckout(executor, session, actor, now);
     case "checkout_edit": {
       if (session.view !== "checkout") return { patch: {}, notice: "stale_menu" };
-      const step = callback.field === "zone" ? "zone" : callback.field;
+      if (callback.field === "zone" && (await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+        return advanceCheckout(executor, session, actor, now);
+      }
+      const step = callback.field;
       return {
         patch: checkoutPatch(session, step, null),
         notice: "none",
@@ -658,16 +713,14 @@ export async function routeCallback(
         if (failure) return failure;
         throw error;
       }
-      const cart = await getBuyerCart(executor, actor);
-      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
-      if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
-      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
-      if (step === "review") return reviewResult(executor, session, actor, now);
-      return { patch: checkoutPatch(session, step, null), notice: "none" };
+      return advanceCheckout(executor, session, actor, now);
     }
     case "zone": {
       if (session.view !== "checkout" || session.checkoutStep !== "zone") {
         return { patch: {}, notice: "stale_menu" };
+      }
+      if ((await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+        return advanceCheckout(executor, session, actor, now);
       }
       try {
         await setCartZoneTx(executor, actor, { zoneId: callback.id });
@@ -676,12 +729,7 @@ export async function routeCallback(
         if (failure) return failure;
         throw error;
       }
-      const cart = await getBuyerCart(executor, actor);
-      if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
-      const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
-      const step = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
-      if (step === "review") return reviewResult(executor, session, actor, now);
-      return { patch: checkoutPatch(session, step, null), notice: "none" };
+      return advanceCheckout(executor, session, actor, now);
     }
     case "orders":
       return { patch: ordersPatch(session, session.view === "orders" ? ordersCursorStackOf(session) : []), notice: "none" };
@@ -883,20 +931,7 @@ export async function routeText(
       if (failure) return failure;
       throw error;
     }
-    const cart = await getBuyerCart(executor, actor);
-    if (!cart.cart) return { patch: cartPatch(session), notice: "checkout_unavailable" };
-    const wallet = await getManualWalletSettingsForCheckout(executor, input.storeId);
-    const next = nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled });
-    if (next === "review") {
-      return reviewResult(executor, session, actor, input.now, input.updateId);
-    }
-    return {
-      patch: {
-        ...checkoutPatch(session, next, null),
-        checkoutInputUpdateId: input.updateId,
-      },
-      notice: "none",
-    };
+    return advanceCheckout(executor, session, actor, input.now, input.updateId);
   }
 
   if (session.inputState === "search") {

@@ -8,6 +8,9 @@ export type ChannelHomeView = {
   storeName: string;
   greeting: string;
   coverMediaId: string | null;
+  storefrontOrder?: string[];
+  hasMoreCategories?: boolean;
+  categoryLayout?: "grouped" | "expanded";
   cartCount: number;
   hasOffers?: boolean;
   contactUsername?: string | null;
@@ -91,6 +94,7 @@ export type ChannelCheckoutView = {
   zoneName: string | null;
   paymentMethod: "cod" | "manual_wallet" | null;
   walletEnabled: boolean;
+  hideZoneChooser?: boolean;
   zones: { id: string; name: string; feeMinor: number }[];
   quote: ChannelQuoteView | null;
 };
@@ -103,6 +107,8 @@ export type ChannelOrdersView = {
 };
 
 export type ChannelView =
+  | { kind: "categories"; categories: ChannelHomeView["categories"]; cartCount: number; hasPrevious: boolean; hasNext: boolean }
+  | { kind: "languages" }
   | ChannelHomeView
   | ChannelResultsView
   | ChannelProductView

@@ -138,6 +138,8 @@ export type ChannelCallback =
       action:
         | "home"
         | "browse"
+        | "categories"
+        | "languages"
         | "resume"
         | "quantity"
         | "quantity_back"
@@ -167,6 +169,8 @@ export type ChannelCallback =
 const CALLBACK_ACTIONS = {
   h: "home",
   b: "browse",
+  cs: "categories",
+  ls: "languages",
   rs: "resume",
   qw: "quantity",
   qb: "quantity_back",

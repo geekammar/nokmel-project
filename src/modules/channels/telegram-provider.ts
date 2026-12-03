@@ -2,6 +2,7 @@ export type TelegramInlineButton = {
   text: string;
   callbackData?: string;
   url?: string;
+  style?: "primary" | "success" | "danger";
 };
 
 export type TelegramKeyboard = TelegramInlineButton[][];
@@ -15,6 +16,7 @@ export type TelegramBotIdentity = {
 export type TelegramProviderErrorCode =
   | "provider_rejected"
   | "rich_rejected"
+  | "photo_rejected"
   | "widget_rejected"
   | "provider_unavailable"
   | "ambiguous"
@@ -46,6 +48,7 @@ export type TelegramProvider = {
     token: string;
     chatId: string;
     text: string;
+    headingLength?: number;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
   editMessageText(input: {
@@ -53,6 +56,7 @@ export type TelegramProvider = {
     chatId: string;
     messageId: number;
     text: string;
+    headingLength?: number;
     keyboard?: TelegramKeyboard;
   }): Promise<void>;
   sendRichMessage?(input: {
@@ -60,6 +64,8 @@ export type TelegramProvider = {
     chatId: string;
     html: string;
     keyboard: TelegramKeyboard;
+    photo?: Blob;
+    rtl?: boolean;
   }): Promise<{ messageId: number }>;
   editRichMessage?(input: {
     token: string;
@@ -67,6 +73,8 @@ export type TelegramProvider = {
     messageId: number;
     html: string;
     keyboard: TelegramKeyboard;
+    photo?: Blob;
+    rtl?: boolean;
   }): Promise<void>;
   sendQuantityWidget?(input: {
     token: string;
@@ -83,6 +91,8 @@ export type TelegramProvider = {
     token: string;
     chatId: string;
     photoUrl: string;
+    photo?: Blob;
+    headingLength?: number;
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
@@ -91,6 +101,8 @@ export type TelegramProvider = {
     chatId: string;
     messageId: number;
     photoUrl: string;
+    photo?: Blob;
+    headingLength?: number;
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<void>;
