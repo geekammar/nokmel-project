@@ -31,14 +31,14 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /catalog\.spec\.ts|ux02-shell\.spec\.ts|ux03-home\.spec\.ts|ux04-settings\.spec\.ts|managed-bot-(resume|direct)\.spec\.ts/,
+      testIgnore: /catalog\.spec\.ts|catalog01\.spec\.ts|ux02-shell\.spec\.ts|ux03-home\.spec\.ts|ux04-settings\.spec\.ts|managed-bot-(resume|direct)\.spec\.ts/,
       use: { baseURL: "http://127.0.0.1:3100" },
     },
     ...(catalogDatabaseUrl
       ? [
           {
             name: "catalog",
-            testMatch: /(catalog|ux02-shell|ux03-home|ux04-settings)\.spec\.ts/,
+            testMatch: /(catalog01|catalog|ux02-shell|ux03-home|ux04-settings)\.spec\.ts/,
             use: { baseURL: catalogOrigin },
           },
         ]

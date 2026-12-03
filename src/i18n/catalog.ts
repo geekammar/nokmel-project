@@ -21,6 +21,17 @@ export type CatalogCopy = {
     noValue: string;
     next: string;
     previous: string;
+    fieldErrors: {
+      nameAr: string;
+      nameEn: string;
+      slug: string;
+      descriptionAr: string;
+      descriptionEn: string;
+      categoryId: string;
+      priceMinor: string;
+      onHand: string;
+      imageMediaId: string;
+    };
   };
   labels: {
     productStatus: Record<ProductStatus, string>;
@@ -76,6 +87,9 @@ export type CatalogCopy = {
     enable: string;
     disable: string;
     statusChanged: string;
+    fromProductTitle: string;
+    fromProductHint: string;
+    backToProductDraft: string;
   };
   products: {
     title: string;
@@ -94,7 +108,10 @@ export type CatalogCopy = {
     create: string;
     creating: string;
     noCategory: string;
+    nextStepTitle: string;
+    noCategoryTitle: string;
     addCategoryAction: string;
+    addCategoryAndContinue: string;
     noCategoryHint: string;
     draftRestored: string;
     openProduct: string;
@@ -127,6 +144,11 @@ export type CatalogCopy = {
     publishHint: string;
     archivedHint: string;
     saveFirst: string;
+    statusTitle: string;
+    draftVisibility: string;
+    publishedVisibility: string;
+    previewAction: string;
+    nextActionDraft: string;
   };
   preview: {
     title: string;
@@ -143,6 +165,12 @@ export type CatalogCopy = {
     suspended: string;
     notFound: string;
     buyerView: string;
+    language: string;
+    storeLanguage: string;
+    languageNote: string;
+    switchLanguage: Record<"ar" | "en", string>;
+    currency: string;
+    currencyName: string;
   };
 };
 
@@ -165,6 +193,17 @@ const ar: CatalogCopy = {
     noValue: "غير محدد",
     next: "التالي",
     previous: "السابق",
+    fieldErrors: {
+      nameAr: "أدخل اسم المنتج بالعربية من 1 إلى 80 حرفًا.",
+      nameEn: "أدخل اسم المنتج بالإنجليزية من 1 إلى 80 حرفًا.",
+      slug: "استخدم حروفًا إنجليزية صغيرة وأرقامًا وشرطات، مثل classic-tea.",
+      descriptionAr: "راجع الوصف العربي؛ يجب ألا يتجاوز 1000 حرف.",
+      descriptionEn: "راجع الوصف الإنجليزي؛ يجب ألا يتجاوز 1000 حرف.",
+      categoryId: "اختر قسمًا موجودًا في هذا المتجر.",
+      priceMinor: "أدخل سعرًا أكبر من صفر بحد أقصى منزلتين عشريتين.",
+      onHand: "أدخل عددًا صحيحًا للمخزون لا يقل عن صفر.",
+      imageMediaId: "أعد رفع الصورة أو أزل الصورة الحالية.",
+    },
   },
   labels: {
     productStatus: {
@@ -231,6 +270,9 @@ const ar: CatalogCopy = {
     enable: "تفعيل",
     disable: "تعطيل",
     statusChanged: "تم تحديث حالة القسم.",
+    fromProductTitle: "أنشئ القسم ثم عُد إلى مسودة المنتج",
+    fromProductHint: "احتفظنا بمدخلات المنتج غير المحفوظة. بعد إضافة القسم استخدم زر العودة أدناه لإكمال المنتج.",
+    backToProductDraft: "العودة إلى مسودة المنتج",
   },
   products: {
     title: "المنتجات",
@@ -249,8 +291,11 @@ const ar: CatalogCopy = {
     create: "إنشاء مسودة",
     creating: "جارٍ إنشاء المسودة…",
     noCategory: "أنشئ قسمًا أولًا.",
+    nextStepTitle: "الخطوة التالية",
+    noCategoryTitle: "لا يمكن حفظ المنتج قبل وجود قسم",
     addCategoryAction: "إضافة قسم",
-    noCategoryHint: "احتفظنا بمدخلات النموذج. أنشئ قسمًا ثم عُد لإكمال إضافة المنتج.",
+    addCategoryAndContinue: "إضافة قسم والمتابعة",
+    noCategoryHint: "اكتب تفاصيل المنتج أولًا، ثم أنشئ قسمًا وارجع لإكماله. نحتفظ بمدخلاتك غير الحساسة في هذا التبويب.",
     draftRestored: "استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.",
     openProduct: "تعديل المنتج",
     columns: "الحالة والسعر والمخزون",
@@ -282,6 +327,11 @@ const ar: CatalogCopy = {
     publishHint: "لا يمكن نشر منتج داخل قسم معطل.",
     archivedHint: "يمكنك إعادة نشر المنتج المؤرشف، لكن لا يمكن تعديل بياناته قبل ذلك.",
     saveFirst: "احفظ التعديلات أولًا قبل النشر أو الأرشفة.",
+    statusTitle: "حالة المنتج",
+    draftVisibility: "مسودة: تظهر لك فقط في لوحة التاجر، ولا تظهر للعميل في المعاينة حتى تنشرها.",
+    publishedVisibility: "منشور: يظهر الآن في معاينة المتجر. يراه العميل في قناة البيع بعد تفعيل المتجر وربط القناة.",
+    previewAction: "عرض في معاينة المتجر",
+    nextActionDraft: "الخطوة التالية: احفظ التعديلات إن لزم، ثم انشر المنتج ليظهر في المعاينة.",
   },
   preview: {
     title: "معاينة واجهة المتجر",
@@ -298,6 +348,12 @@ const ar: CatalogCopy = {
     suspended: "المتجر موقوف.",
     notFound: "المتجر غير موجود.",
     buyerView: "واجهة العميل",
+    language: "لغة المعاينة",
+    storeLanguage: "لغة المتجر الافتراضية",
+    languageNote: "لغة المعاينة مستقلة عن لغة لوحة التاجر، وتغييرها لا يغيّر إعدادات المتجر.",
+    switchLanguage: { ar: "معاينة بالعربية", en: "معاينة بالإنجليزية" },
+    currency: "العملة",
+    currencyName: "الجنيه المصري",
   },
 };
 
@@ -320,6 +376,17 @@ const en: CatalogCopy = {
     noValue: "Not set",
     next: "Next",
     previous: "Previous",
+    fieldErrors: {
+      nameAr: "Enter the Arabic product name (1–80 characters).",
+      nameEn: "Enter the English product name (1–80 characters).",
+      slug: "Use lowercase English letters, numbers and hyphens, like classic-tea.",
+      descriptionAr: "Check the Arabic description; it must be 1000 characters or fewer.",
+      descriptionEn: "Check the English description; it must be 1000 characters or fewer.",
+      categoryId: "Choose a category that belongs to this store.",
+      priceMinor: "Enter a price greater than zero with at most two decimals.",
+      onHand: "Enter a whole number of items, zero or more.",
+      imageMediaId: "Upload the image again or remove the current image.",
+    },
   },
   labels: {
     productStatus: {
@@ -386,6 +453,9 @@ const en: CatalogCopy = {
     enable: "Enable",
     disable: "Disable",
     statusChanged: "Category status updated.",
+    fromProductTitle: "Create the category, then return to the product draft",
+    fromProductHint: "We kept your unsaved product inputs. After adding the category, use the return button below to finish the product.",
+    backToProductDraft: "Return to product draft",
   },
   products: {
     title: "Products",
@@ -404,8 +474,11 @@ const en: CatalogCopy = {
     create: "Create draft",
     creating: "Creating draft…",
     noCategory: "Create a category first.",
+    nextStepTitle: "Next step",
+    noCategoryTitle: "The product cannot be saved before a category exists",
     addCategoryAction: "Add category",
-    noCategoryHint: "We kept your form inputs. Create a category, then come back to finish the product.",
+    addCategoryAndContinue: "Add category and continue",
+    noCategoryHint: "Write the product details first, then create a category and come back. We keep your non-sensitive inputs in this tab.",
     draftRestored: "We restored your unsaved product draft. Continue where you left off.",
     openProduct: "Edit product",
     columns: "Status, price and stock",
@@ -437,6 +510,11 @@ const en: CatalogCopy = {
     publishHint: "A product in a disabled category cannot be published.",
     archivedHint: "You can publish an archived product again, but you cannot edit it before that.",
     saveFirst: "Save your changes before publishing or archiving.",
+    statusTitle: "Product status",
+    draftVisibility: "Draft: only you can see it in the merchant dashboard. It does not appear in the buyer preview until you publish it.",
+    publishedVisibility: "Published: it now appears in the store preview. Customers see it in the sales channel after the store is active and a channel is connected.",
+    previewAction: "View in store preview",
+    nextActionDraft: "Next: save any changes, then publish the product so it appears in the preview.",
   },
   preview: {
     title: "Storefront preview",
@@ -453,6 +531,12 @@ const en: CatalogCopy = {
     suspended: "The store is suspended.",
     notFound: "The store was not found.",
     buyerView: "Buyer view",
+    language: "Preview language",
+    storeLanguage: "Store default language",
+    languageNote: "The preview language is independent of the merchant dashboard language. Changing it does not change store settings.",
+    switchLanguage: { ar: "Preview in Arabic", en: "Preview in English" },
+    currency: "Currency",
+    currencyName: "Egyptian pound",
   },
 };
 

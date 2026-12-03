@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useId, useState, type ChangeEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES } from "@/shared/media";
@@ -36,6 +36,7 @@ export function MediaUploadField({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const errorId = useId();
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -89,11 +90,32 @@ export function MediaUploadField({
           accept="image/png,image/jpeg,image/webp"
           onChange={upload}
           disabled={disabled || pending}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           className="visually-hidden"
         />
       </label>
       <p className="form-note">{pending ? copy.uploading : hint}</p>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {error ? (
+        <p className="field-error" id={errorId} role="alert">
+          <svg
+            viewBox="0 0 24 24"
+            width={18}
+            height={18}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7.5v5" />
+            <path d="M12 16.2v.3" />
+          </svg>
+          <span>{error}</span>
+        </p>
+      ) : null}
       {status ? <p className="form-success" role="status">{status}</p> : null}
     </div>
   );

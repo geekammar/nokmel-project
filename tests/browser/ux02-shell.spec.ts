@@ -25,9 +25,11 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
+  await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
-  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  await submit.click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 

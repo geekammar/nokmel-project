@@ -23,9 +23,11 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
+  await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
-  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  await submit.click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
@@ -265,7 +267,7 @@ test("products without a category offer add-category next to the action and keep
   await page.getByLabel("المخزون المتاح").fill("7");
 
   await actions.getByRole("link", { name: "إضافة قسم" }).click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories$`));
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
   await waitForHydration(page);
   await page.getByLabel("اسم القسم بالعربية").fill("مشروبات");
   await page.getByLabel("اسم القسم بالإنجليزية").fill("Drinks");
@@ -273,7 +275,7 @@ test("products without a category offer add-category next to the action and keep
   await page.getByRole("button", { name: "إضافة قسم" }).click();
   await expect(page.getByText("مشروبات")).toBeVisible();
 
-  await page.getByRole("link", { name: "رجوع" }).click();
+  await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
   await waitForHydration(page);
 
