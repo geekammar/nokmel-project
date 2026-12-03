@@ -20,6 +20,7 @@ export function MediaUploadField({
   csrf,
   label,
   hint,
+  available,
   disabled = false,
 }: {
   storeId: string;
@@ -31,6 +32,7 @@ export function MediaUploadField({
   csrf: string;
   label: string;
   hint: string;
+  available: boolean;
   disabled?: boolean;
 }) {
   const [pending, setPending] = useState(false);
@@ -39,6 +41,7 @@ export function MediaUploadField({
   const errorId = useId();
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
+    if (!available || disabled || pending) return;
     const file = event.target.files?.[0];
     if (!file) return;
     setError(null);
@@ -83,19 +86,21 @@ export function MediaUploadField({
       {currentMediaId ? (
         <img className="media-preview" src={`/api/media/${currentMediaId}`} alt="" />
       ) : null}
-      <label className={`button button-secondary upload-button${disabled || pending ? " is-disabled" : ""}`}>
-        {pending ? copy.uploading : copy.upload}
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={upload}
-          disabled={disabled || pending}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          className="visually-hidden"
-        />
-      </label>
-      <p className="form-note">{pending ? copy.uploading : hint}</p>
+      {available ? (
+        <label className={`button button-secondary upload-button${disabled || pending ? " is-disabled" : ""}`}>
+          {pending ? copy.uploading : copy.upload}
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={upload}
+            disabled={disabled || pending}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            className="visually-hidden"
+          />
+        </label>
+      ) : null}
+      <p className="form-note">{available ? hint : errorMessage(errors, "upload_disabled")}</p>
       {error ? (
         <p className="field-error" id={errorId} role="alert">
           <svg
