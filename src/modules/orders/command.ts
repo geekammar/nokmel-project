@@ -159,10 +159,10 @@ export async function executeOrderCommand(
     }
 
     const transition = assertOrderTransition(command.type, current.fulfillmentStatus);
-    if (command.type === "collect" && current.paymentMethod !== "cod") {
-      throw new AppError("order_state_invalid", 409);
-    }
-    if (command.type === "collect" && current.paymentStatus !== "cod_pending") {
+    if (
+      (command.type === "collect" || command.type === "cod_follow_up") &&
+      (current.paymentMethod !== "cod" || current.paymentStatus !== "cod_pending")
+    ) {
       throw new AppError("order_state_invalid", 409);
     }
     if (command.type === "ship") {
@@ -171,7 +171,10 @@ export async function executeOrderCommand(
     if (command.type === "cancel") {
       assertManualPaymentCanCancel(current);
     }
-    if (command.type === "return_stock" && current.stockReturnedAt) {
+    if (command.type === "return_stock" && (
+      current.stockReturnedAt ||
+      (current.paymentMethod === "manual_wallet" && current.paymentStatus !== "wallet_verified")
+    )) {
       throw new AppError("order_return_not_allowed", 409);
     }
 

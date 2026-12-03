@@ -38,6 +38,7 @@ export type OrderNextActionReason =
   | "refund_due"
   | "late_transfer_exception"
   | "completed"
+  | "wallet_completed"
   | "cancelled"
   | "returned";
 
@@ -161,7 +162,7 @@ export function nextOrderAction(
         fulfillmentStatus === "delivered" ||
         fulfillmentStatus === "collected"
       ) {
-        return { action: null, reason: "completed", needsAttention: false };
+        return { action: null, reason: "wallet_completed", needsAttention: false };
       }
     }
   }
@@ -190,7 +191,12 @@ export function availableOrderCommands(
     ) {
       return false;
     }
-    if (payment?.paymentMethod === "manual_wallet" && command === "collect") {
+    if (payment && (command === "collect" || command === "cod_follow_up") &&
+        (payment.paymentMethod !== "cod" || payment.paymentStatus !== "cod_pending")) {
+      return false;
+    }
+    if (payment?.paymentMethod === "manual_wallet" && command === "return_stock" &&
+        payment.paymentStatus !== "wallet_verified") {
       return false;
     }
     return true;
