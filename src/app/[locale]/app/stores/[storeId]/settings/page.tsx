@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
+import { AppearanceSettings } from "@/ui/appearance-settings";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { requireUserPage } from "../../../../_lib/page-session";
 
@@ -53,6 +54,7 @@ export default async function MerchantSettingsPage({
           </li>
         ))}
       </ul>
+      <AppearanceSettings locale={locale} />
     </div>
   );
 }
