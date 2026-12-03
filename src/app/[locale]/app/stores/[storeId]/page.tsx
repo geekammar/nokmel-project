@@ -54,16 +54,10 @@ export default async function StoreHomePage({
       <div className="section-heading workspace-heading store-heading">
         <div>
           <h1 dir="auto">{model.storeName}</h1>
-          <p className="muted">{dashboard.home.description}</p>
-          <p>
-            <span className={`badge badge-${model.kind}`}>
-              {copy.labels.storeStatus[model.kind]}
-            </span>
-          </p>
           {readOnly ? <p className="form-notice">{dashboard.home.readOnly}</p> : null}
         </div>
         <div className="top-actions">
-          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
+          <Link className="text-link home-preview-link" href={`/${locale}/app/stores/${storeId}/preview`}>
             {copy.common.preview}
           </Link>
         </div>
