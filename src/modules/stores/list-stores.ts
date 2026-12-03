@@ -57,6 +57,8 @@ export async function listStoresForAdmin(
 export type MerchantStoreListItem = {
   id: string;
   name: string;
+  nameAr: string;
+  nameEn: string;
   status: "draft" | "active" | "suspended";
   role: "owner" | "member";
 };
@@ -70,6 +72,8 @@ export async function listStoresForMerchant(
     .select({
       id: stores.id,
       name: stores.name,
+      nameAr: stores.nameAr,
+      nameEn: stores.nameEn,
       status: stores.status,
       role: memberships.role,
     })

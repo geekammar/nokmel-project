@@ -16,6 +16,7 @@ type Attempt = {
 };
 
 const POLL_MS = 4_000;
+const STATUS_TIMEOUT_MS = 15_000;
 
 const labels = {
   ar: {
@@ -31,6 +32,10 @@ const labels = {
     steps:
       "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
     newAttempt: "ابدأ محاولة جديدة",
+    checking: "جارٍ التحقق من حالة الربط…",
+    checkingReason: "يتاح الزر بعد انتهاء التحقق من حالة الربط.",
+    checkFailed: "تعذّر التحقق من حالة الربط، لذلك لم نبدأ محاولة جديدة.",
+    retryCheck: "أعد التحقق",
   },
   en: {
     storefront: "Create storefront bot",
@@ -45,6 +50,10 @@ const labels = {
     steps:
       "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username, and come back here to finish linking.",
     newAttempt: "Start a new attempt",
+    checking: "Checking the link status…",
+    checkingReason: "The button becomes available once the link status check finishes.",
+    checkFailed: "We couldn't check the link status, so no new attempt was started.",
+    retryCheck: "Check again",
   },
 };
 
@@ -62,6 +71,8 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const readRef = useRef<() => Promise<boolean>>(async () => false);
 
   // Latest state for the poll loop and resume events without re-running effects.
   const stateRef = useRef({ attempt, expired });
@@ -86,27 +97,33 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       }
     };
 
-    async function read() {
-      if (disposed || inflight) return;
+    async function read(): Promise<boolean> {
+      if (disposed || inflight) return false;
       inflight = true;
       try {
-        const result = await postJson<{ attempt: Attempt | null }>(endpoint, { action: "status" }, { csrf });
-        if (disposed) return;
+        const result = await postJson<{ attempt: Attempt | null }>(
+          endpoint, { action: "status" }, { csrf, timeoutMs: STATUS_TIMEOUT_MS },
+        );
+        if (disposed) return false;
         setAttempt(result.attempt);
         setExpired(false);
         setError(null);
+        setCheckFailed(false);
+        return true;
       } catch (caught) {
-        if (disposed) return;
+        if (disposed) return false;
         if (caught instanceof ApiClientError && caught.code === "forbidden") {
           // The session ended or the owner lost access: never keep stale attempt data.
           setAttempt(null);
           setExpired(false);
         }
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+        return false;
       } finally {
         inflight = false;
       }
     }
+    readRef.current = read;
 
     function run() {
       if (disposed) return;
@@ -139,8 +156,9 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
 
     // Load / reload / new tab: read status from the server. Never starts an attempt.
     void (async () => {
-      await read();
+      const ok = await read();
       if (disposed) return;
+      setCheckFailed(!ok);
       setReady(true);
       run();
     })();
@@ -150,6 +168,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     return () => {
       disposed = true;
       runPollRef.current = () => {};
+      readRef.current = async () => false;
       clearTimer();
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
@@ -168,6 +187,15 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     }, Math.max(0, remaining));
     return () => window.clearTimeout(timer);
   }, [attempt]);
+
+  async function retryCheck() {
+    setPending(true);
+    try {
+      await readRef.current();
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function submit() {
     setPending(true);
@@ -224,9 +252,36 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
               <p className="form-note">{copy.steps}</p>
             </>
           ) : null}
-          <button type="button" className="button" disabled={!ready || pending} onClick={submit}>
-            {attempt?.botUsername ? (attempt.recover ? copy.recover : copy.link) : showExpired ? copy.newAttempt : copy[purpose]}
-          </button>
+          {!ready ? (
+            <p className="form-note" id={`managed-${purpose}-checking`} role="status" aria-busy="true">
+              {copy.checking} {copy.checkingReason}
+            </p>
+          ) : null}
+          {ready && checkFailed && !attempt ? (
+            <>
+              <p className="form-note">{copy.checkFailed}</p>
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={pending}
+                aria-busy={pending ? true : undefined}
+                onClick={retryCheck}
+              >
+                {copy.retryCheck}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="button"
+              disabled={!ready || pending}
+              aria-busy={!ready || pending ? true : undefined}
+              aria-describedby={!ready ? `managed-${purpose}-checking` : undefined}
+              onClick={submit}
+            >
+              {attempt?.botUsername ? (attempt.recover ? copy.recover : copy.link) : showExpired ? copy.newAttempt : copy[purpose]}
+            </button>
+          )}
         </>
       )}
       {error ? <p className="form-error" role="alert">{error}</p> : null}

@@ -13,6 +13,7 @@ import {
   publishProduct,
 } from "../src/modules/catalog";
 import { uploadMedia } from "../src/modules/media";
+import { executeOrderCommand } from "../src/modules/orders";
 import {
   acceptInvitation,
   createDraftStore,
@@ -364,9 +365,84 @@ async function main() {
   });
   await db.execute(sql`update stores set status = 'active' where id = ${storeE.store.id}`);
 
+  // Store F — active with one COD order taken through collection and nothing
+  // waiting on the merchant. The home shows the calm state, not onboarding.
+  const storeF = await createDraftStore(db, admin, { name: "Store F", operationKey: randomUUID() });
+  const merchantF = await acceptMerchant(admin, storeF.store.id, "merchant-f@example.test");
+  await updateStoreSettings(db, merchantF, {
+    storeId: storeF.store.id,
+    nameAr: "متجر و",
+    nameEn: "Store F",
+    greetingAr: "أهلًا بك في متجر و",
+    greetingEn: "Welcome to Store F",
+    supportPhone: "+201000000009",
+    defaultLocale: "ar",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const categoryF = await createCategory(db, merchantF, {
+    storeId: storeF.store.id,
+    slug: "f-tea",
+    nameAr: "شاي",
+    nameEn: "Tea",
+    operationKey: randomUUID(),
+  });
+  const zoneF = await createShippingZone(db, merchantF, {
+    storeId: storeF.store.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 3500,
+    operationKey: randomUUID(),
+  });
+  const productF = await createProduct(db, merchantF, {
+    storeId: storeF.store.id,
+    categoryId: categoryF.id,
+    slug: "f-tea",
+    nameAr: "شاي المتجر و",
+    nameEn: "Store F Tea",
+    descriptionAr: "منتج لاختبار الطلبات المكتملة",
+    descriptionEn: "Product for completed orders",
+    priceMinor: 10000,
+    onHand: 10,
+    operationKey: randomUUID(),
+  });
+  await publishProduct(db, merchantF, {
+    storeId: storeF.store.id,
+    productId: productF.id,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeF.store.id}`);
+  const fBuyer = { buyerId: randomUUID(), storeId: storeF.store.id };
+  await addProductToCart(db, fBuyer, { productId: productF.id });
+  await updateCartField(db, fBuyer, { field: "customerName", value: "Store F Buyer" });
+  await updateCartField(db, fBuyer, { field: "customerPhone", value: "+201000000010" });
+  await updateCartField(db, fBuyer, { field: "addressText", value: "7 Nile Street, Cairo" });
+  await setCartZone(db, fBuyer, { zoneId: zoneF.id });
+  await setCartPaymentMethod(db, fBuyer, { paymentMethod: "cod" });
+  const fQuote = await prepareCheckoutQuote(db, fBuyer);
+  const fOrder = await confirmCheckout(db, fBuyer, {
+    checkoutKey: fQuote.checkoutKey,
+    expectedVersion: fQuote.version,
+  });
+  let fRevision = fOrder.order.revision;
+  for (const command of ["accept", "prepare", "ship", "deliver", "collect"] as const) {
+    const result = await executeOrderCommand(db, merchantF, {
+      storeId: storeF.store.id,
+      orderId: fOrder.order.id,
+      source: "merchant_dashboard",
+      operationKey: randomUUID(),
+      expectedVersion: fRevision,
+      command,
+      ...(command === "ship" ? { carrier: "Synthetic Courier", trackingNumber: "TRK-F-0001" } : {}),
+    });
+    fRevision = result.order.revision;
+  }
+
   process.stdout.write(
     JSON.stringify({
-      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id, e: storeE.store.id },
+      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id, e: storeE.store.id, f: storeF.store.id },
       categories: { a: categoryA.id, b: categoryB.id, d: categoryD.id },
       orders: {
         a: seededOrder.order.id,

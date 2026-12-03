@@ -100,6 +100,7 @@ export function NotificationBotPanel({
   const [recoverKeys, setRecoverKeys] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tokenMissing, setTokenMissing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
 
@@ -148,6 +149,12 @@ export function NotificationBotPanel({
   async function startSetup(event: FormEvent<HTMLFormElement>, rotate: boolean) {
     event.preventDefault();
     if (disabled || pending) return;
+    if (!token.trim()) {
+      setTokenMissing(true);
+      setNotice(null);
+      setError(copy.tokenRequired);
+      return;
+    }
     setPending(rotate ? "rotate" : "setup");
     setError(null);
     setNotice(null);
@@ -446,14 +453,16 @@ export function NotificationBotPanel({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  aria-invalid={tokenMissing ? true : undefined}
                   value={token}
                   onChange={(event) => {
                     setToken(event.target.value);
+                    setTokenMissing(false);
                     setRotateKey(newKey());
                   }}
                 />
               </div>
-              <button className="button" type="submit" disabled={pending !== null || !token}>
+              <button className="button" type="submit" disabled={pending !== null}>
                 {pending === "rotate" ? copy.rotating : copy.rotate}
               </button>
             </form>
@@ -472,15 +481,17 @@ export function NotificationBotPanel({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  aria-invalid={tokenMissing ? true : undefined}
                   value={token}
                   onChange={(event) => {
                     setToken(event.target.value);
+                    setTokenMissing(false);
                     setSetupKey(newKey());
                   }}
                 />
                 <p className="form-note">{copy.tokenHint}</p>
               </div>
-              <button className="button" type="submit" disabled={pending !== null || !token}>
+              <button className="button" type="submit" disabled={pending !== null}>
                 {pending === "setup" ? copy.creating : copy.create}
               </button>
             </form>
@@ -501,14 +512,16 @@ export function NotificationBotPanel({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  aria-invalid={tokenMissing ? true : undefined}
                   value={token}
                   onChange={(event) => {
                     setToken(event.target.value);
+                    setTokenMissing(false);
                     setSetupKey(newKey());
                   }}
                 />
               </div>
-              <button className="button" type="submit" disabled={pending !== null || !token}>
+              <button className="button" type="submit" disabled={pending !== null}>
                 {pending === "setup" ? copy.creating : copy.create}
               </button>
             </form>

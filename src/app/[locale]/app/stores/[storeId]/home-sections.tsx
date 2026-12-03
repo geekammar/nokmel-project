@@ -59,6 +59,25 @@ function AttentionIcon() {
   );
 }
 
+function CalmIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={20}
+      height={20}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8 12.5 2.6 2.6L16 9.5" />
+    </svg>
+  );
+}
+
 function stepTexts(
   copy: DashboardCopy,
   key: SetupStepKey,
@@ -112,7 +131,6 @@ export function DraftSetupSection({
     href: string;
     label: string;
     detail: string;
-    action: string;
   }[] = [
     {
       key: "identity",
@@ -121,7 +139,6 @@ export function DraftSetupSection({
       href: `${base}/settings/storefront`,
       label: setup.identity.label,
       detail: setup.identity.detail,
-      action: setup.identity.action,
     },
     {
       key: "catalog",
@@ -132,9 +149,6 @@ export function DraftSetupSection({
       detail: model.steps.catalogNeedsCategory
         ? setup.catalog.detailNoCategory
         : setup.catalog.detailHasCategory,
-      action: model.steps.catalogNeedsCategory
-        ? setup.catalog.actionAddCategory
-        : setup.catalog.actionAddProduct,
     },
     {
       key: "storefrontBot",
@@ -143,7 +157,6 @@ export function DraftSetupSection({
       href: `${base}/settings/telegram`,
       label: setup.storefrontBot.label,
       detail: setup.storefrontBot.detail,
-      action: setup.storefrontBot.action,
     },
     {
       key: "preview",
@@ -152,7 +165,6 @@ export function DraftSetupSection({
       href: `${base}/preview`,
       label: setup.preview.label,
       detail: setup.preview.detail,
-      action: setup.preview.action,
     },
   ];
 
@@ -184,17 +196,16 @@ export function DraftSetupSection({
                 <span className="home-step-main">
                   <span className="home-step-label">{row.label}</span>
                   <span className="home-step-detail">{row.detail}</span>
-                  {row.done ? (
+                  {row.key === "storefrontBot" ? (
+                    <span className={`home-step-state home-step-bot-${model.steps.botState}`}>
+                      {setup.botState[model.steps.botState]}
+                    </span>
+                  ) : row.done ? (
                     <span className="home-step-state">
                       {setup.done}
                     </span>
                   ) : null}
                 </span>
-                {row.current ? (
-                  <span className="home-step-action" aria-hidden="true">
-                    {row.action}
-                  </span>
-                ) : null}
               </Link>
             </li>
           ))}
@@ -242,17 +253,31 @@ export function AttentionSection({
   const attention = copy.home.attention;
   const base = `/${locale}/app/stores/${storeId}`;
 
-  if (model.empty) {
+  if (model.ordersState === "none") {
     return (
-      <section className="panel home-empty" aria-labelledby="home-empty-title">
+      <section className="panel home-state home-empty" aria-labelledby="home-empty-title">
         <h2 id="home-empty-title">{attention.emptyTitle}</h2>
         <p className="muted">{attention.emptyDetail}</p>
         <div className="home-empty-actions">
           <Link className="button" href={`${base}/products`}>
             {attention.emptyPrimary}
           </Link>
+        </div>
+      </section>
+    );
+  }
+
+  if (model.ordersState === "calm") {
+    return (
+      <section className="panel home-state home-state-calm" aria-labelledby="home-calm-title">
+        <span className="home-state-icon" aria-hidden="true">
+          <CalmIcon />
+        </span>
+        <h2 id="home-calm-title">{attention.calmTitle}</h2>
+        <p className="muted">{attention.calmDetail}</p>
+        <div className="home-empty-actions">
           <Link className="button button-secondary" href={`${base}/orders`}>
-            {attention.emptySecondary}
+            {attention.calmAction}
           </Link>
         </div>
       </section>

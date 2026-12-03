@@ -144,8 +144,8 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
   await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
   const attention = page.locator(
-    'section[aria-labelledby="attention-title"] .order-card',
-    { hasText: "The order is new and needs an acceptance decision." },
+    'section[aria-labelledby="attention-title"] li',
+    { hasText: "Accept the order" },
   );
   await expect(attention).toHaveCount(1);
   await expectPhoneWidth(page);
@@ -185,7 +185,9 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await page.getByRole("button", { name: "Confirm delivery" }).click();
   await expect(page.locator(".order-next strong")).toHaveText("Collect COD");
   await page.getByRole("button", { name: "Collect COD" }).click();
-  await expect(page.locator(".badge-order-collected")).toHaveText("COD collected");
+  // Fulfillment and payment no longer share the "COD collected" wording.
+  await expect(page.locator(".badge-order-collected")).toHaveText("Completed");
+  await expect(page.locator(".badge-payment-cod_collected")).toHaveText("COD collected");
   await expect(page.locator(".order-next strong")).toHaveText("No action is required.");
   await expectPhoneWidth(page);
 
@@ -229,8 +231,8 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
 
   await page.goto(`/en/app/stores/${storeId}/orders`);
   const attention = page.locator(
-    'section[aria-labelledby="attention-title"] .order-card',
-    { hasText: "Transfer proof under review" },
+    'section[aria-labelledby="attention-title"] li',
+    { hasText: "Review transfer proof" },
   );
   await expect(attention).toHaveCount(1);
   await attention.getByRole("link", { name: "Open order" }).click();

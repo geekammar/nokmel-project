@@ -1,3 +1,7 @@
+/* Deep Sapphire v2.1 semantic tokens (04_TOKENS_AND_CODE/nokmel.tokens.css).
+   The short names below are the existing UI aliases; each maps to the kit's
+   --nk-* role so components keep their class names. Theme follows the OS
+   preference (the kit's default when no explicit choice is stored). */
 :root {
   color-scheme: light dark;
   --navy: #192b50;
@@ -5,42 +9,85 @@
   --sapphire: #526cb5;
   --page: #f5f7fb;
   --surface: #fff;
+  --surface-subtle: #eaf0f8;
+  --surface-selected: #e8edfa;
   --text: #1c2940;
   --muted: #606d80;
+  --text-disabled: #66738b;
   --border: #dce3ee;
-  /* The kit's proposed control border (#91A4BE) measures 2.54:1 on white and
-     2.37:1 on the page. This derived value keeps the same hue family at
-     3.27:1 / 3.05:1 for WCAG 1.4.11 non-text contrast. Decorative dividers
-     keep the lighter --border. */
-  --border-control: #7c90aa;
+  --border-control: #7487a3;
+  --border-strong: #6c7f9c;
   --action: var(--navy);
+  --action-hover: #243b67;
+  --action-pressed: #101e38;
   --on-action: #fff;
-  --focus: var(--sapphire);
+  --action-disabled: #d7dee9;
+  --action-disabled-text: #57647b;
+  --secondary: #fff;
+  --secondary-hover: #edf2fa;
+  --secondary-pressed: #dde7f3;
+  --secondary-text: #192b50;
+  --link: #36569a;
+  --link-hover: #294580;
+  --focus: #36569a;
+  --nav-active-bg: #e8edfa;
+  --nav-active-text: #192b50;
+  --skeleton: #e4eaf3;
   --font-ar: "IBM Plex Sans Arabic", Tahoma, sans-serif;
   --font-en: "Geist Variable", system-ui, sans-serif;
-  /* Status tokens from the Deep Sapphire kit (light values). */
-  --success: #16734c;
-  --warning: #9a6200;
-  --error: #b43d42;
-  --info: #245db0;
+  --success: #16673f;
+  --success-bg: #eaf6ee;
+  --success-border: #9ac9ae;
+  --warning: #845000;
+  --warning-bg: #fff1d8;
+  --warning-border: #d3a04e;
+  --error: #a62937;
+  --error-bg: #fdecef;
+  --error-border: #d98e99;
+  --info: #24529a;
+  --info-bg: #eaf1fc;
+  --info-border: #92afda;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #111b2d;
     --surface: #202d44;
+    --surface-subtle: #2a3b55;
+    --surface-selected: #344a73;
     --text: #f1f4fb;
     --muted: #b7c6dc;
+    --text-disabled: #a6b3ca;
     --border: #40526d;
     --border-control: #8499b8;
+    --border-strong: #a2b4d0;
     --action: var(--frost);
+    --action-hover: #c0d0ef;
+    --action-pressed: #8da7d8;
     --on-action: var(--navy);
-    --focus: var(--frost);
-    /* The kit defines light-only state values; these are contrast-checked
-       derived variants for dark surfaces (see the UX-03 report). */
-    --success: #66c48f;
-    --warning: #e7bd68;
-    --error: #e38f96;
-    --info: #93b7f0;
+    --action-disabled: #3f506c;
+    --action-disabled-text: #c4d0e2;
+    --secondary: #202d44;
+    --secondary-hover: #2c3f5d;
+    --secondary-pressed: #37506f;
+    --secondary-text: #f1f4fb;
+    --link: #bcd0ff;
+    --link-hover: #e0e9ff;
+    --focus: #c1d3ff;
+    --nav-active-bg: #344a73;
+    --nav-active-text: #f1f4fb;
+    --skeleton: #34465f;
+    --success: #b0eac9;
+    --success-bg: #183d30;
+    --success-border: #478b69;
+    --warning: #ffe0a3;
+    --warning-bg: #49351a;
+    --warning-border: #a27c47;
+    --error: #ffc0c4;
+    --error-bg: #4b2632;
+    --error-border: #b46b7c;
+    --info: #bedbff;
+    --info-bg: #233b5c;
+    --info-border: #648dba;
   }
 }
 * { box-sizing: border-box; }
@@ -77,12 +124,21 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 @media (min-width: 48rem) { .hero { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
 
 .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.text-link { color: var(--action); font-weight: 600; text-decoration: none; padding-block: .5rem; }
+.text-link { color: var(--link); font-weight: 600; text-decoration: none; padding-block: .5rem; }
+.text-link:hover { color: var(--link-hover); }
 .text-link:hover { text-decoration: underline; }
 .muted { color: var(--muted); line-height: 1.6; }
 .button { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; padding: .55rem 1rem; border: 1px solid transparent; border-radius: 10px; background: var(--action); color: var(--on-action); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-.button:disabled { opacity: .65; cursor: wait; }
-.button-secondary { background: transparent; color: var(--action); border-color: var(--border-control); }
+.button:hover:not(:disabled) { background: var(--action-hover); }
+.button:active:not(:disabled) { background: var(--action-pressed); }
+.button:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.button-secondary { background: var(--secondary); color: var(--secondary-text); border-color: var(--border-control); }
+.button-secondary:hover:not(:disabled) { background: var(--secondary-hover); }
+.button-secondary:active:not(:disabled) { background: var(--secondary-pressed); }
+/* Kit v2.1: disabled is a real state with its own tokens, not opacity alone. */
+.button:disabled, .button[aria-disabled="true"] { background: var(--action-disabled); color: var(--action-disabled-text); border-color: transparent; cursor: not-allowed; }
+.button[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) { .button { transition: background-color 120ms ease; } }
 .button-small { min-block-size: 44px; padding: .35rem .8rem; font-size: .9375rem; }
 .auth-shell { max-inline-size: 60rem; }
 .auth-main { display: grid; gap: clamp(1.25rem, 4vw, 2rem); padding-block: 2rem 4rem; }
@@ -94,7 +150,7 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .form-card h2, .panel h2 { margin: 0; font-size: 1.2rem; }
 .field { display: grid; gap: .4rem; min-inline-size: 0; }
 .field label { font-weight: 600; }
-.field input, .field select { inline-size: 100%; min-block-size: 44px; padding: .55rem .75rem; border: 1px solid var(--border-control); border-radius: 10px; background: var(--page); color: var(--text); font: inherit; }
+.field input, .field select { inline-size: 100%; min-block-size: 44px; padding: .55rem .75rem; border: 1.5px solid var(--border-control); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; }
 .field input:focus-visible, .field select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .field-row { display: grid; gap: 1rem; }
 .form-error, .form-success, .form-notice, .form-note { margin: 0; line-height: 1.6; }
@@ -139,9 +195,9 @@ a.entity-title:hover { text-decoration: underline; }
   inline-size: 100%;
   min-block-size: 5.5rem;
   padding: .55rem .75rem;
-  border: 1px solid var(--border-control);
+  border: 1.5px solid var(--border-control);
   border-radius: 10px;
-  background: var(--page);
+  background: var(--surface);
   color: var(--text);
   font: inherit;
   resize: vertical;
@@ -244,21 +300,7 @@ a.entity-title:hover { text-decoration: underline; }
 .order-audit-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
 .order-audit p { margin: 0; overflow-wrap: anywhere; }
 .order-audit-address { margin-block-start: .35rem; }
-.badge-order-pending { color: var(--warning); border-color: var(--warning); }
-.badge-order-accepted, .badge-order-preparing { background: var(--action); color: var(--on-action); border-color: var(--action); }
-.badge-order-shipped { color: var(--info); border-color: var(--info); }
-.badge-order-delivered { color: var(--success); border-color: var(--success); }
-.badge-order-collected { color: var(--success); border-color: var(--success); }
-.badge-order-delivery_failed { color: var(--error); border-color: var(--error); }
-.badge-order-cancelled, .badge-order-returned { color: var(--muted); }
-/* Payment status is visually separate from fulfillment (kit state colors,
-   outlined; the text label stays the source of truth). */
-.badge-payment { margin-inline-start: 0; background: var(--page); border-style: solid; }
-.badge-payment-cod_pending, .badge-payment-wallet_awaiting_proof { color: var(--info); border-color: currentColor; }
-.badge-payment-wallet_under_review { color: var(--warning); border-color: currentColor; }
-.badge-payment-cod_collected, .badge-payment-wallet_verified { color: var(--success); border-color: currentColor; }
-.badge-payment-cod_cancelled, .badge-payment-wallet_expired, .badge-payment-wallet_cancelled { color: var(--muted); border-color: var(--border); }
-.badge-payment-wallet_rejected, .badge-payment-wallet_refund_due { color: var(--error); border-color: currentColor; }
+/* Order/fulfillment/payment badge tones live in the WEB-01 section. */
 @media (min-width: 52rem) {
   .order-detail-grid { grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr); }
 }
@@ -343,7 +385,8 @@ a.entity-title:hover { text-decoration: underline; }
 .store-nav { position: fixed; z-index: 20; inset-inline: 0; inset-block-end: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface); border-block-start: 1px solid var(--border); padding-block: 0.375rem calc(0.375rem + env(safe-area-inset-bottom)); }
 .store-nav-item { display: inline-grid; grid-template-rows: auto auto; justify-items: center; align-content: center; gap: 0.15rem; min-block-size: 48px; color: var(--muted); text-decoration: none; font-size: 0.75rem; font-weight: 600; border-radius: 10px; padding-inline: 0.25rem; }
 .store-nav-item svg { inline-size: 22px; block-size: 22px; }
-.store-nav-item[aria-current="page"] { color: var(--action); }
+.store-nav-item[aria-current="page"] { color: var(--nav-active-text); background: var(--nav-active-bg); }
+.store-nav-item:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .store-nav-item:hover { color: var(--text); }
 .settings-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
 .settings-list li { margin: 0; }
@@ -445,3 +488,54 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 /* Notification delivery details sit inside the disclosure; drop the double
    separator the standalone section used to draw. */
 .notification-details .notification-delivery { border-block-start: 0; padding-block-start: 0.5rem; }
+
+/* WEB-01 — Deep Sapphire v2.1 component states */
+.field input[aria-invalid="true"], .field select[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--error); }
+.field input:disabled, .field select:disabled, .field textarea:disabled { color: var(--text-disabled); background: var(--surface-subtle); cursor: not-allowed; }
+.field input::placeholder, .field textarea::placeholder { color: var(--muted); }
+.field-error { display: flex; align-items: flex-start; gap: .4rem; margin: 0; color: var(--error); font-size: .9375rem; font-weight: 600; }
+/* Semantic status badges: themed text/background/border plus a visible icon
+   and label; color is never the only signal. */
+.badge { gap: .3rem; }
+.badge svg { flex: none; }
+.badge-tone-success { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
+.badge-tone-warning { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+.badge-tone-error { color: var(--error); background: var(--error-bg); border-color: var(--error-border); }
+.badge-tone-info { color: var(--info); background: var(--info-bg); border-color: var(--info-border); }
+.badge-tone-neutral { color: var(--muted); background: var(--surface-subtle); border-color: var(--border-control); }
+.badge-tone-progress { color: var(--nav-active-text); background: var(--surface-selected); border-color: var(--border-control); }
+.badge-readonly { background: var(--warning-bg); border-color: var(--warning-border); }
+.badge-draft { background: var(--warning-bg); border-color: var(--warning-border); }
+.badge-suspended { background: var(--error-bg); border-color: var(--error-border); }
+/* Order, fulfillment and payment are three labelled facts. */
+.status-facts { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin: 0; padding: 0; }
+.status-fact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-inline-size: 0; }
+.status-fact dt { color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.status-fact dd { margin: 0; }
+.status-fact .badge { margin-inline-start: 0; }
+.order-detail-main .status-facts { margin-block-start: .5rem; }
+/* Home: operational states (no orders yet / all handled / needs action). */
+.home-state { display: grid; gap: .75rem; justify-items: start; }
+.home-state h2 { margin: 0; }
+.home-state-calm { border-inline-start: 4px solid var(--success-border); }
+.home-state-icon { display: inline-grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; border-radius: 10px; }
+.home-state-calm .home-state-icon { color: var(--success); background: var(--success-bg); }
+.home-card-icon { background: var(--warning-bg); color: var(--warning); }
+.home-card-count { color: var(--text); background: var(--surface-subtle); border-color: var(--border-control); }
+.home-step-state-label { font-size: .875rem; font-weight: 600; }
+.home-step-current { background: var(--surface-selected); border-radius: 12px; padding-inline: .6rem; }
+.home-step-current .home-step-icon { color: var(--nav-active-text); }
+/* Connection state line for Telegram panels. */
+.connection-state { display: inline-flex; align-items: center; gap: .45rem; margin: 0; padding: .3rem .7rem; border: 1px solid; border-radius: 999px; font-weight: 600; font-size: .9375rem; }
+.connection-state-connected { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
+.connection-state-pending { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+.connection-state-unlinked { color: var(--muted); background: var(--surface-subtle); border-color: var(--border-control); }
+.connection-state-checking { color: var(--info); background: var(--info-bg); border-color: var(--info-border); }
+.orders-empty { justify-items: start; }
+.not-found-main { display: grid; gap: 1rem; justify-items: start; padding-block: 3rem; }
+.home-step .home-step-bot-connected { color: var(--success); font-weight: 600; }
+.home-step .home-step-bot-linking { color: var(--warning); font-weight: 600; }
+.home-step .home-step-bot-unlinked { color: var(--muted); font-weight: 600; }
+.attention-rows .attention-row-main { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-inline-size: 0; color: var(--text); }
+.attention-rows .attention-row-main svg { color: var(--warning); }
+@media (max-width: 35.99rem) { .attention-rows .button { inline-size: 100%; } }
