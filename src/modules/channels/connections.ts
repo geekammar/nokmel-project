@@ -141,7 +141,9 @@ export async function getTelegramChannelStatus(
       and(eq(channelConnections.storeId, storeId), eq(channelConnections.provider, "telegram")),
     )
     .limit(1);
-  if (!connection) return { connection: null, attempt: null };
+  if (!connection || (connection.status === "suspended" && !connection.providerBotId)) {
+    return { connection: null, attempt: null };
+  }
   const [attempt] = await db
     .select()
     .from(channelLinkAttempts)
