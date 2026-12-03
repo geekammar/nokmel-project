@@ -201,7 +201,7 @@ describe("rebuild Staging publisher", () => {
     await expect(promoteToAlias({
       id: candidate.id,
       sha,
-      api: async (path, payload) => {
+      api: async (path: string, payload?: { alias: string }) => {
         if (path === promotePath) {
           if (applied) await api(path, payload);
           throw new Error("Lost promotion response");
@@ -226,7 +226,7 @@ describe("rebuild Staging publisher", () => {
     await expect(promoteToAlias({
       id: candidate.id,
       sha,
-      api: async (path, payload) => {
+      api: async (path: string, payload?: { alias: string }) => {
         const response = await api(path, payload);
         if (path === `/v13/deployments/${previous.id}`) state.alias = newer;
         return response;
