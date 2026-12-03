@@ -194,6 +194,52 @@ describe("rebuild Staging publisher", () => {
     expect(logs.join("\n")).toContain(`QA alias moved to ${newer}; leaving it unchanged`);
   });
 
+  it.each([true, false])("reconciles an unconfirmed move (applied: %s)", async (applied) => {
+    const { api, state } = fakeVercel(previous.id);
+    const promotePath = `/v2/deployments/${candidate.id}/aliases`;
+
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api: async (path, payload) => {
+        if (path === promotePath) {
+          if (applied) await api(path, payload);
+          throw new Error("Lost promotion response");
+        }
+        return api(path, payload);
+      },
+      health: async () => { throw new Error("Unexpected health check"); },
+      sleepFn: async () => {},
+      log: () => {},
+    })).rejects.toThrow("Lost promotion response");
+
+    expect(state.alias).toBe(previous.id);
+    expect(state.posts.map(({ deploymentId }) => deploymentId)).toEqual(
+      applied ? [candidate.id, previous.id] : [],
+    );
+  });
+
+  it("preserves a QA alias moved while the previous deployment is being checked", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    const newer = "dpl_Newer789";
+
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api: async (path, payload) => {
+        const response = await api(path, payload);
+        if (path === `/v13/deployments/${previous.id}`) state.alias = newer;
+        return response;
+      },
+      health: async () => ({ status: "ok", sha: "0".repeat(40) }),
+      sleepFn: async () => {},
+      log: () => {},
+    })).rejects.toThrow("Health check did not confirm the merged SHA");
+
+    expect(state.alias).toBe(newer);
+    expect(state.posts.map(({ deploymentId }) => deploymentId)).toEqual([candidate.id]);
+  });
+
   it("does not overwrite the QA alias with a previous deployment that is no longer ready", async () => {
     const { api, state } = fakeVercel(previous.id);
     state.deployments[previous.id] = { ...previous, readyState: "ERROR" };

@@ -146,8 +146,13 @@ export async function restorePreviousAlias({
   try {
     previous = await api(`/v13/deployments/${previousId}`);
     assertRollbackCandidate(previous);
+    current = await readAlias(api);
   } catch (error) {
     log(`Previous QA deployment ${previousId} is not reusable; leaving QA on ${id} (${error.message})`);
+    return false;
+  }
+  if (current.deploymentId !== id) {
+    log(`QA alias moved to ${current.deploymentId ?? "an unknown deployment"}; leaving it unchanged`);
     return false;
   }
   await api(`/v2/deployments/${previousId}/aliases`, { alias: STAGING.alias });
@@ -173,8 +178,8 @@ export async function promoteToAlias({ id, sha, api, health, sleepFn = sleep, lo
     throw new Error("QA alias has no previous deployment to restore");
   }
   log(`QA alias before move: ${STAGING.alias} -> ${previousId}`);
-  await api(`/v2/deployments/${id}/aliases`, { alias: STAGING.alias });
   try {
+    await api(`/v2/deployments/${id}/aliases`, { alias: STAGING.alias });
     await waitForAliasHealth({ health, sha, sleepFn });
   } catch (error) {
     try {

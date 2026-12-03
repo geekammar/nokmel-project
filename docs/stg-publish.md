@@ -60,6 +60,11 @@ these repository secrets:
 Missing settings fail the job before deployment with a configuration error
 and leave the QA alias unchanged.
 
+If the move request fails, the same restore logic reads QA to determine whether
+the request took effect. The publisher does not retry the move in that case.
+It reads the alias again immediately before restoring. This read and the
+restore are separate requests, so avoid manual alias moves during a run.
+
 ## Manual rollback
 
 ```sh
