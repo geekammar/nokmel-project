@@ -1,0 +1,98 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  STAGING,
+  assertCandidate,
+  assertHealth,
+  assertReleaseContext,
+  buildDeploymentRequest,
+  selectFiles,
+} from "../../scripts/deploy-rebuild-staging.mjs";
+
+const sha = "81baca054906cb1cbf58c007802b2734b5e56b35";
+const env = {
+  GITHUB_REPOSITORY: "geekammar/nokmel-project",
+  GITHUB_EVENT_NAME: "push",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_SHA: sha,
+};
+const candidate = {
+  id: "dpl_Example123",
+  readyState: "READY",
+  projectId: STAGING.projectId,
+  target: null,
+  url: "nokmel-rebuild-staging-abc123xyz-ammarjab.vercel.app",
+  meta: { githubCommitSha: sha },
+};
+
+describe("rebuild Staging publisher", () => {
+  it("targets only the protected Staging QA alias in the Staging project", () => {
+    expect(STAGING).toMatchObject({
+      branch: "main",
+      projectName: "nokmel-rebuild-staging",
+      alias: "nokmel-rebuild-qa-ammarjab.vercel.app",
+    });
+    expect(STAGING.alias).not.toBe("nokmel-rebuild-staging.vercel.app");
+  });
+
+  it("accepts only a push of the checked-out main SHA", () => {
+    expect(assertReleaseContext(env, sha)).toBe(sha);
+    for (const bad of [
+      { ...env, GITHUB_REF: "refs/heads/fix/managed-bot-return-link" },
+      { ...env, GITHUB_EVENT_NAME: "pull_request" },
+      { ...env, GITHUB_REPOSITORY: "someone/fork" },
+      { ...env, GITHUB_SHA: "81baca0" },
+    ]) {
+      expect(() => assertReleaseContext(bad, sha)).toThrow("Unexpected release checkout");
+    }
+    expect(() => assertReleaseContext(env, "0".repeat(40))).toThrow();
+  });
+
+  it("creates a Preview request pinned to the merged SHA", () => {
+    const request = buildDeploymentRequest(sha, []);
+    expect(request).not.toHaveProperty("target");
+    expect(request.gitMetadata).toEqual({
+      commitSha: sha,
+      commitRef: "main",
+      remoteUrl: "https://github.com/geekammar/nokmel-project",
+    });
+  });
+
+  it("uploads app sources only", () => {
+    expect(selectFiles([
+      "package.json", "src/app/page.tsx", "public/favicon.ico", "drizzle/0001_a.sql",
+      "drizzle/meta/_journal.json", ".env.example", "docs/x.md", "tests/unit/a.test.ts",
+      ".github/workflows/ci.yml", "scripts/migrate.ts",
+    ])).toEqual(["package.json", "src/app/page.tsx", "public/favicon.ico", "drizzle/0001_a.sql"]);
+  });
+
+  it("rejects production, foreign projects, wrong SHAs and unexpected hosts", () => {
+    expect(assertCandidate(candidate, sha)).toBe(candidate.url);
+    for (const bad of [
+      { ...candidate, target: "production" },
+      { ...candidate, projectId: "prj_other" },
+      { ...candidate, readyState: "ERROR" },
+      { ...candidate, meta: { githubCommitSha: "0".repeat(40) } },
+      { ...candidate, url: "nokmel-rebuild-staging.vercel.app" },
+      { ...candidate, url: "evil-abc-ammarjab.vercel.app" },
+    ]) {
+      expect(() => assertCandidate(bad, sha)).toThrow();
+    }
+  });
+
+  it("requires health to report the full merged SHA", () => {
+    expect(() => assertHealth({ status: "ok", sha }, sha)).not.toThrow();
+    expect(() => assertHealth({ status: "ok", sha: sha.slice(0, 7) }, sha)).toThrow();
+    expect(() => assertHealth({ status: "ok", sha: "22f8b6806334c3d5ee0df14687827109c09e8cf3" }, sha)).toThrow();
+  });
+
+  it("runs only after all CI jobs on main pushes with the Staging environment", () => {
+    const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+    const job = workflow.slice(workflow.indexOf("  deploy-rebuild-staging:"));
+    expect(job).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(job).toContain("needs: [verify, postgres, catalog, managed-bot]");
+    expect(job).toContain("environment: rebuild-staging");
+    expect(job).toContain("node scripts/deploy-rebuild-staging.mjs");
+    expect(job).not.toMatch(/--prod|target:\s*production|PRODUCTION/i);
+  });
+});
