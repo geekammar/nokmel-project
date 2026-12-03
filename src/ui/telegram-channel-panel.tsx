@@ -67,7 +67,7 @@ export function TelegramChannelPanel({
   const [status, setStatus] = useState(initialStatus);
   const [botToken, setBotToken] = useState("");
   const [linkKey, setLinkKey] = useState(() => newKey());
-  const [pending, setPending] = useState<"link" | "confirm" | null>(null);
+  const [pending, setPending] = useState<"link" | "confirm" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
@@ -86,12 +86,16 @@ export function TelegramChannelPanel({
   const polling = awaitingTelegram || attempt?.state === "candidate_recorded";
 
   useEffect(() => {
-    if (!awaitingTelegram || active || disabled || !approved) return;
+    if (!awaitingTelegram || active || disabled || !approved || pending === "disconnect") return;
     let cancelled = false;
     let request: AbortController | null = null;
 
     async function refresh(manual = false) {
-      if (cancelled || request) return;
+      if (cancelled) return;
+      if (request) {
+        if (!manual) return;
+        request.abort();
+      }
       const controller = new AbortController();
       request = controller;
       if (manual) {
@@ -107,7 +111,7 @@ export function TelegramChannelPanel({
         });
         if (!response.ok) throw new Error("Status unavailable");
         const payload = (await response.json()) as { status: ChannelStatus };
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         setStatus(payload.status);
         if (manual && payload.status.attempt?.state === "awaiting_telegram") {
           setCheckFeedback(ar
@@ -120,7 +124,7 @@ export function TelegramChannelPanel({
         }
       } finally {
         window.clearTimeout(timeout);
-        request = null;
+        if (request === controller) request = null;
         if (manual && !cancelled) setChecking(false);
       }
     }
@@ -140,7 +144,7 @@ export function TelegramChannelPanel({
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [active, approved, ar, awaitingTelegram, disabled, storeId]);
+  }, [active, approved, ar, awaitingTelegram, disabled, pending, storeId]);
 
   async function startLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -186,6 +190,28 @@ export function TelegramChannelPanel({
         { csrf },
       );
       setStatus(result.status);
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!owner || disabled || pending) return;
+    if (!window.confirm(ar
+      ? "سيُفصل البوت عن هذا المتجر. سيظل موجودًا في تيليجرام. هل تريد المتابعة؟"
+      : "Disconnect this bot from the store? It will still exist in Telegram.")) return;
+    setPending("disconnect");
+    setError(null);
+    try {
+      const result = await postJson<{ status: ChannelStatus }>(
+        `/api/stores/${storeId}/channel/telegram/disconnect`, {}, { csrf },
+      );
+      setStatus(result.status);
+      setChecking(false);
+      setCheckFeedback(null);
+      resetAttempt();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
@@ -364,6 +390,13 @@ export function TelegramChannelPanel({
         </>
       )}
 
+      {owner && !disabled && (active || polling) ? (
+        <button type="button" className="button button-secondary" onClick={disconnect} disabled={pending !== null}>
+          {active
+            ? (ar ? "فصل بوت المتجر" : "Disconnect store bot")
+            : (ar ? "إلغاء محاولة الربط" : "Cancel linking attempt")}
+        </button>
+      ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {!active && approved && !managed ? <p className="form-note">{copy.approvalNote}</p> : null}
     </section>
