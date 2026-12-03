@@ -7,6 +7,7 @@ import { ordersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
+import { OrderStatusFacts } from "@/ui/order-status";
 import { formatMoneyMinor } from "@/ui/money";
 import { OrderActions } from "@/ui/order-actions";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -66,15 +67,14 @@ export default async function MerchantOrderPage({
               {order.customerName} · {placedAt}
             </p>
           </div>
-          <div className="top-actions">
-            <span className={`badge badge-order-${order.fulfillmentStatus}`}>
-              {copy.labels.fulfillment[order.fulfillmentStatus]}
-            </span>
-            <span className={`badge badge-payment badge-payment-${order.paymentStatus}`}>
-              {copy.labels.payment[order.paymentStatus]}
-            </span>
-          </div>
         </div>
+        <OrderStatusFacts
+          needsAttention={order.needsAttention}
+          hasNextAction={order.nextAction.action !== null}
+          fulfillmentStatus={order.fulfillmentStatus}
+          paymentStatus={order.paymentStatus}
+          copy={copy}
+        />
 
         <section className="panel order-next-panel" aria-labelledby="next-step-title">
           <h2 id="next-step-title">{copy.common.nextStep}</h2>

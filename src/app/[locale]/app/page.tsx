@@ -44,7 +44,7 @@ export default async function MerchantAppPage({ params }: PageProps<"/[locale]/a
             {stores.map((store) => (
               <li className="panel store-card" key={store.id}>
                 <div className="store-card-heading">
-                  <h2 dir="auto">{store.name}</h2>
+                  <h2 dir="auto">{(locale === "ar" ? store.nameAr : store.nameEn) || store.name}</h2>
                   <span className={`badge badge-${store.status}`}>
                     {copy.labels.storeStatus[store.status]}
                   </span>

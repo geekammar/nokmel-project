@@ -8,6 +8,7 @@ export type NotificationsCopy = {
   setupTitle: string;
   tokenLabel: string;
   tokenHint: string;
+  tokenRequired: string;
   create: string;
   creating: string;
   rotateTitle: string;
@@ -79,6 +80,7 @@ const ar: NotificationsCopy = {
   setupTitle: "ربط بوت إشعارات جديد",
   tokenLabel: "رمز بوت تيليجرام",
   tokenHint: "أدخل رمز بوت مخصص للإشعارات من BotFather. يُشفَّر الرمز ولا يظهر مرة أخرى.",
+  tokenRequired: "أدخل رمز البوت أولًا لتفعيل الربط.",
   create: "إنشاء رابط إثبات",
   creating: "جارٍ التحقق من البوت…",
   rotateTitle: "تدوير بوت الإشعارات",
@@ -154,6 +156,7 @@ const en: NotificationsCopy = {
   setupTitle: "Connect a notification bot",
   tokenLabel: "Telegram bot token",
   tokenHint: "Enter a bot token dedicated to notifications from BotFather. The token is encrypted and never shown again.",
+  tokenRequired: "Enter the bot token first to start linking.",
   create: "Create proof link",
   creating: "Verifying the bot…",
   rotateTitle: "Rotate notification bot",

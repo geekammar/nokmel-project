@@ -14,6 +14,7 @@ import {
 } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
+import { OrderStatusFacts, ToneIcon } from "@/ui/order-status";
 import { requireUserPage } from "../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +42,8 @@ export default async function MerchantOrdersPage({
   let transfers: MerchantOrderList = { items: [], nextCursor: null };
   try {
     const settings = await getStoreSettings(db, principal, storeId);
-    storeName = locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn;
+    storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
+      settings.settings.name;
     storeStatus = settings.access.storeStatus;
     if (activeView === null) {
       [attention, orders] = await Promise.all([
@@ -164,27 +166,52 @@ export default async function MerchantOrdersPage({
         </section>
       ) : null}
 
-      {activeView === null ? (
+      {activeView === null && attention.length === 0 && orders.items.length === 0 && !orderCursor ? (
+        <section className="panel orders-empty" aria-labelledby="orders-empty-title">
+          <h2 id="orders-empty-title">{copy.common.empty}</h2>
+          <p className="muted">{copy.common.emptyDetail}</p>
+          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/products`}>
+            {copy.common.emptyAction}
+          </Link>
+        </section>
+      ) : null}
+
+      {activeView === null && (attention.length > 0 || orders.items.length > 0 || orderCursor) ? (
         <>
-          <section className="panel" aria-labelledby="attention-title">
-            <h2 id="attention-title">{copy.common.needsAttention}</h2>
-            {attention.length === 0 ? (
-              <p className="muted">{copy.common.noNeedsAttention}</p>
-            ) : (
-              <ul className="order-list">
+          {attention.length > 0 ? (
+            <section className="panel" aria-labelledby="attention-title">
+              <h2 id="attention-title">{copy.common.needsAttention}</h2>
+              {/* Compact rows: the full cards, badges included, appear once
+                  under "All orders", which stays complete. */}
+              <ul className="entity-list attention-rows">
                 {attention.map((order) => (
-                  <OrderCard
-                    key={order.id}
-                    locale={locale}
-                    storeId={storeId}
-                    order={order}
-                    copy={copy}
-                    payments={payments}
-                  />
+                  <li key={order.id}>
+                    <span className="attention-row-main">
+                      <ToneIcon tone="warning" />
+                      <bdi dir="ltr" className="entity-title">{order.orderNumber}</bdi>
+                      <span>
+                        {order.nextAction.action
+                          ? copy.next.actions[order.nextAction.action]
+                          : copy.next.none}
+                      </span>
+                    </span>
+                    <Link
+                      className="button button-small"
+                      href={`/${locale}/app/stores/${storeId}/orders/${order.id}`}
+                      aria-label={`${copy.common.openOrder} ${order.orderNumber}`}
+                    >
+                      {copy.common.openOrder}
+                    </Link>
+                  </li>
                 ))}
               </ul>
-            )}
-          </section>
+            </section>
+          ) : (
+            <p className="state-message state-message-success" role="status">
+              <ToneIcon tone="success" />
+              {copy.common.noNeedsAttention}
+            </p>
+          )}
 
           <section className="panel" aria-labelledby="orders-title">
             <div className="section-heading-inline">
@@ -258,16 +285,17 @@ function OrderCard({
           >
             <bdi dir="ltr">{order.orderNumber}</bdi>
           </Link>
-          <span className={`badge badge-order-${order.fulfillmentStatus}`}>
-            {copy.labels.fulfillment[order.fulfillmentStatus]}
-          </span>
-          <span className={`badge badge-payment badge-payment-${order.paymentStatus}`}>
-            {payments.labels.status[order.paymentStatus]}
-          </span>
           {order.paymentException ? (
             <span className="badge badge-readonly">{payments.review.exceptionOpen}</span>
           ) : null}
         </div>
+        <OrderStatusFacts
+          needsAttention={order.needsAttention}
+          hasNextAction={order.nextAction.action !== null}
+          fulfillmentStatus={order.fulfillmentStatus}
+          paymentStatus={order.paymentStatus}
+          copy={copy}
+        />
         <p className="muted" dir="auto">
           {order.customerName} · {placedAt}
         </p>

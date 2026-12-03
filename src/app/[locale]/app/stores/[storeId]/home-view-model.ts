@@ -6,6 +6,7 @@ import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import {
   countOrdersNeedingAttention,
   countOrdersNeedingTransferReview,
+  listMerchantOrders,
 } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
 
@@ -20,6 +21,8 @@ export type DraftHome = {
     identityDone: boolean;
     catalogDone: boolean;
     botDone: boolean;
+    /** Same source and mapping as the Telegram settings page. */
+    botState: StorefrontBotState;
     /** `products/categories` when no category exists, else `products`. */
     catalogHref: string;
     /** true when no category exists yet — the catalog step starts with one. */
@@ -29,13 +32,33 @@ export type DraftHome = {
   allRequiredDone: boolean;
 };
 
+/**
+ * Storefront bot state from the channel connection the Telegram page reads:
+ * active → connected, linking → waiting for confirmation, otherwise unlinked.
+ */
+export type StorefrontBotState = "connected" | "linking" | "unlinked";
+
+export function storefrontBotState(
+  connection: { status: "linking" | "active" | "suspended" } | null,
+): StorefrontBotState {
+  if (connection?.status === "active") return "connected";
+  if (connection?.status === "linking") return "linking";
+  return "unlinked";
+}
+
+/**
+ * none: the store never received an order; calm: it has orders and none needs
+ * the merchant; attention: at least one order or transfer needs action.
+ */
+export type ActiveOrdersState = "none" | "calm" | "attention";
+
 export type ActiveHome = {
   kind: "active";
   storeName: string;
   /** null when zero — the card is hidden, never a zero panel. */
   attentionOrdersCount: number | null;
   attentionTransfersCount: number | null;
-  empty: boolean;
+  ordersState: ActiveOrdersState;
 };
 
 export type SuspendedHome = {
@@ -90,7 +113,8 @@ export async function loadHomeViewModel(
     ]);
     const identityDone = identityComplete(settings);
     const catalogDone = publishedCount > 0;
-    const botDone = channel.connection?.status === "active";
+    const botState = storefrontBotState(channel.connection);
+    const botDone = botState === "connected";
     const base = `/${locale}/app/stores/${storeId}`;
     const next = !identityDone
       ? { key: "identity" as const, href: `${base}/settings/storefront` }
@@ -113,6 +137,7 @@ export async function loadHomeViewModel(
         identityDone,
         catalogDone,
         botDone,
+        botState,
         catalogHref:
           categories.length === 0
             ? `${base}/products/categories`
@@ -124,15 +149,19 @@ export async function loadHomeViewModel(
     };
   }
 
-  const [attentionOrdersCount, attentionTransfersCount] = await Promise.all([
+  const [attentionOrdersCount, attentionTransfersCount, firstOrder] = await Promise.all([
     countOrdersNeedingAttention(db, principal, storeId),
     countOrdersNeedingTransferReview(db, principal, storeId),
+    // Bounded existence read: one row tells "never received an order" apart
+    // from "orders exist and none needs action".
+    listMerchantOrders(db, principal, storeId, { limit: 1 }),
   ]);
+  const needsAction = attentionOrdersCount > 0 || attentionTransfersCount > 0;
   return {
     kind: "active",
     storeName,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
-    empty: attentionOrdersCount === 0 && attentionTransfersCount === 0,
+    ordersState: needsAction ? "attention" : firstOrder.items.length > 0 ? "calm" : "none",
   };
 }

@@ -26,6 +26,7 @@ export type DashboardCopy = {
       identity: { label: string; detail: string; action: string };
       catalog: { label: string; detailNoCategory: string; detailHasCategory: string; actionAddCategory: string; actionAddProduct: string };
       storefrontBot: { label: string; detail: string; action: string };
+      botState: { connected: string; linking: string; unlinked: string };
       preview: { label: string; detail: string; action: string };
       notificationBot: { label: string; detail: string; set: string; unset: string };
     };
@@ -36,7 +37,9 @@ export type DashboardCopy = {
       emptyTitle: string;
       emptyDetail: string;
       emptyPrimary: string;
-      emptySecondary: string;
+      calmTitle: string;
+      calmDetail: string;
+      calmAction: string;
     };
   };
   settings: {
@@ -47,6 +50,7 @@ export type DashboardCopy = {
     payments: { title: string; description: string };
     shipping: { title: string; description: string };
   };
+  notFound: { title: string; body: string; back: string };
   pages: {
     storefront: { title: string; description: string };
     telegram: { title: string; description: string };
@@ -95,6 +99,11 @@ const ar: DashboardCopy = {
         detail: "اربط بوت تيليجرام ليتصفح المشترون المتجر ويقدموا الطلبات.",
         action: "ربط بوت المتجر",
       },
+      botState: {
+        connected: "متصل",
+        linking: "بانتظار تأكيد الربط",
+        unlinked: "غير مربوط",
+      },
       preview: {
         label: "معاينة واختبار",
         detail: "راجع شكل المتجر كما سيراه المشتري.",
@@ -122,7 +131,9 @@ const ar: DashboardCopy = {
       emptyTitle: "ابدأ باستقبال الطلبات",
       emptyDetail: "أضف منتجًا منشورًا ليظهر في المتجر، ثم تابع طلباتك هنا.",
       emptyPrimary: "إضافة منتج",
-      emptySecondary: "عرض الطلبات",
+      calmTitle: "لا شيء يحتاج تدخلك الآن",
+      calmDetail: "كل الطلبات الحالية لا تنتظر قرارًا منك. ستظهر هنا أي طلبات أو تحويلات جديدة تحتاج إجراءً.",
+      calmAction: "عرض كل الطلبات",
     },
   },
   settings: {
@@ -144,6 +155,11 @@ const ar: DashboardCopy = {
       title: "مناطق الشحن",
       description: "مناطق التوصيل ورسومها.",
     },
+  },
+  notFound: {
+    title: "الصفحة غير متاحة",
+    body: "الرابط غير صحيح، أو الصفحة غير متاحة لحسابك.",
+    back: "العودة إلى متاجري",
   },
   pages: {
     storefront: {
@@ -205,6 +221,11 @@ const en: DashboardCopy = {
         detail: "Link a Telegram bot so buyers can browse the store and place orders.",
         action: "Link the store bot",
       },
+      botState: {
+        connected: "Connected",
+        linking: "Waiting for link confirmation",
+        unlinked: "Not linked",
+      },
       preview: {
         label: "Preview and test",
         detail: "Review the store as buyers will see it.",
@@ -232,7 +253,9 @@ const en: DashboardCopy = {
       emptyTitle: "Start receiving orders",
       emptyDetail: "Add a published product so it appears in the store, then follow your orders here.",
       emptyPrimary: "Add product",
-      emptySecondary: "View orders",
+      calmTitle: "Nothing needs you right now",
+      calmDetail: "None of your current orders is waiting on a decision. New orders or transfers that need action will show up here.",
+      calmAction: "View all orders",
     },
   },
   settings: {
@@ -254,6 +277,11 @@ const en: DashboardCopy = {
       title: "Shipping zones",
       description: "Delivery zones and their fees.",
     },
+  },
+  notFound: {
+    title: "Page not available",
+    body: "The link is wrong, or the page isn't available to your account.",
+    back: "Back to my stores",
   },
   pages: {
     storefront: {
