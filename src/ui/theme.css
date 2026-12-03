@@ -652,7 +652,11 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .workspace-back {
   display: inline-flex; align-items: center; gap: .5rem;
   min-block-size: 44px; justify-self: start;
+  inline-size: fit-content; margin-block-end: .65rem;
+  padding-inline: .75rem; border: 1px solid var(--border-control);
+  border-radius: 10px; background: var(--secondary); color: var(--secondary-text);
 }
+.workspace-back:hover { background: var(--secondary-hover); }
 .workspace-back::before {
   content: ""; inline-size: .45rem; block-size: .45rem;
   border-block-end: 1.5px solid currentColor; border-inline-start: 1.5px solid currentColor;
