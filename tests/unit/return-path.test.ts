@@ -43,3 +43,11 @@ test("rejects fragments, unknown queries, slashes and control characters", () =>
   expect(assertReturnPath("/ar/app/stores/abc\u0000", "ar")).toBeNull();
   expect(assertReturnPath(`/ar/app/${"a".repeat(600)}`, "ar")).toBeNull();
 });
+
+test("preserves a supported preview language only on a store preview path", () => {
+  const preview = "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/preview";
+  expect(assertReturnPath(`${preview}?lang=en`, "ar")).toBe(`${preview}?lang=en`);
+  expect(assertReturnPath(`${preview}?lang=fr`, "ar")).toBeNull();
+  expect(assertReturnPath(`${preview}?lang=en&lang=ar`, "ar")).toBeNull();
+  expect(assertReturnPath(`${preview}/extra?lang=en`, "ar")).toBeNull();
+});

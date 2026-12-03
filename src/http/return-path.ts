@@ -1,10 +1,12 @@
 const BASE = "https://nokmel.invalid";
+const PREVIEW_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f-]+\/preview$/i;
+const PREVIEW_QUERY_PATTERN = /^\?lang=(ar|en)$/;
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
 
 /**
  * Validates a post-login destination. Only relative paths inside the current
- * locale's authorized app area are accepted, with the single known section
- * return parameter and no fragment. Everything else falls back to the default
+ * locale's authorized app area are accepted, with known query parameters
+ * and no fragment. Everything else falls back to the default
  * landing page, so a crafted `next` can never open an external or admin page.
  */
 export function assertReturnPath(value: unknown, locale: string): string | null {
@@ -20,6 +22,8 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
   if (url.origin !== BASE) return null;
   if (!url.pathname.startsWith(`/${locale}/app/`)) return null;
   if (url.hash) return null;
-  if (url.search && !RETURN_QUERY_PATTERN.test(url.search)) return null;
+  const previewLanguage = PREVIEW_PATH_PATTERN.test(url.pathname)
+    && PREVIEW_QUERY_PATTERN.test(url.search);
+  if (url.search && !RETURN_QUERY_PATTERN.test(url.search) && !previewLanguage) return null;
   return url.pathname + url.search;
 }

@@ -276,7 +276,16 @@ test("CATALOG-01: preview is private, language-independent and hides an empty su
   // A signed-out visitor cannot open the merchant preview or a tenant's data.
   const anonymous = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const anonymousPage = await anonymous.newPage();
-  await anonymousPage.goto(`/ar/app/stores/${storeId}/preview`);
+  const previewPath = `/ar/app/stores/${storeId}/preview?lang=ar`;
+  await anonymousPage.goto(previewPath);
   await expect(anonymousPage).toHaveURL(/\/ar\/login\?next=/);
+  expect(new URL(anonymousPage.url()).searchParams.get("next")).toBe(previewPath);
+  const signIn = anonymousPage.getByRole("button", { name: "تسجيل الدخول" });
+  await expect(signIn).toBeEnabled();
+  await anonymousPage.getByLabel("البريد الإلكتروني").fill("merchant-g@example.test");
+  await anonymousPage.getByLabel("كلمة المرور").fill(password);
+  await signIn.click();
+  await expect(anonymousPage).toHaveURL(previewPath);
+  await expect(anonymousPage.locator(".storefront")).toHaveAttribute("lang", "ar");
   await anonymous.close();
 });

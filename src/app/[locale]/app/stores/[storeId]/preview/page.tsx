@@ -30,9 +30,11 @@ export default async function StorePreviewPage({
   const { locale, storeId } = await params;
   const { lang } = await searchParams;
   if (!isLocale(locale)) notFound();
+  const requestedLocale = typeof lang === "string" && isLocale(lang) ? lang : null;
+  const previewQuery = requestedLocale ? `?lang=${requestedLocale}` : "";
   const principal = await requireUserPage(
     locale,
-    `/${locale}/app/stores/${storeId}/preview`,
+    `/${locale}/app/stores/${storeId}/preview${previewQuery}`,
   );
   const db = database();
 
@@ -45,7 +47,7 @@ export default async function StorePreviewPage({
     // The preview language is intentionally separate from the dashboard
     // language. It defaults to the store language and only the customer view
     // changes when the merchant tests the other language.
-    const previewLocale = typeof lang === "string" && isLocale(lang) ? lang : settings.defaultLocale;
+    const previewLocale = requestedLocale ?? settings.defaultLocale;
     [zones, catalog] = await Promise.all([
       listEnabledShippingZones(db, storeId),
       getBuyerCatalog(db, storeId, { locale: previewLocale, limit: 50 }),
