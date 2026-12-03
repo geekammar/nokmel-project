@@ -19,6 +19,7 @@ const ROOT_FILES = new Set([
   "tsconfig.json",
 ]);
 const SHA = /^[0-9a-f]{40}$/;
+const DEPLOYMENT_ID = /^dpl_[A-Za-z0-9]+$/;
 const CANDIDATE_HOST = /^nokmel-rebuild-staging-[a-z0-9]+-ammarjab\.vercel\.app$/;
 
 export function assertReleaseContext(env, checkoutSha) {
@@ -57,7 +58,7 @@ export function buildDeploymentRequest(sha, files) {
 
 export function assertCandidate(deployment, sha) {
   if (
-    !/^dpl_[A-Za-z0-9]+$/.test(deployment.id ?? "") ||
+    !DEPLOYMENT_ID.test(deployment.id ?? "") ||
     deployment.readyState !== "READY" ||
     deployment.projectId !== STAGING.projectId ||
     (deployment.target ?? null) !== null ||
@@ -67,6 +68,18 @@ export function assertCandidate(deployment, sha) {
     throw new Error("Unexpected Vercel project, target, SHA or host");
   }
   return deployment.url;
+}
+
+export function assertRollbackCandidate(deployment) {
+  if (
+    !DEPLOYMENT_ID.test(deployment?.id ?? "") ||
+    deployment.readyState !== "READY" ||
+    deployment.projectId !== STAGING.projectId ||
+    (deployment.target ?? null) !== null
+  ) {
+    throw new Error("Previous QA deployment is not a ready Preview in the Staging project");
+  }
+  return deployment.id;
 }
 
 export function assertHealth(body, sha) {
@@ -86,6 +99,95 @@ async function getJson(url, headers, init = {}) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function readAlias(api) {
+  const alias = await api(`/v4/aliases/${STAGING.alias}`);
+  if (alias?.alias !== STAGING.alias || alias.projectId !== STAGING.projectId) {
+    throw new Error("Unexpected QA alias or project");
+  }
+  return alias;
+}
+
+export async function waitForAliasHealth({ health, sha, sleepFn = sleep, retries = 5 }) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      assertHealth(await health(STAGING.alias), sha);
+      return;
+    } catch (error) {
+      if (attempt >= retries) throw error;
+      await sleepFn(5000);
+    }
+  }
+}
+
+export async function restorePreviousAlias({
+  id,
+  previousId,
+  api,
+  sleepFn = sleep,
+  log = console.log,
+}) {
+  if (!DEPLOYMENT_ID.test(previousId ?? "")) {
+    log("No valid previous QA deployment; leaving the alias unchanged");
+    return false;
+  }
+  let current;
+  try {
+    current = await readAlias(api);
+  } catch (error) {
+    log(`Could not confirm the QA alias target; leaving it unchanged (${error.message})`);
+    return false;
+  }
+  if (current.deploymentId !== id) {
+    log(`QA alias moved to ${current.deploymentId ?? "an unknown deployment"}; leaving it unchanged`);
+    return false;
+  }
+  let previous;
+  try {
+    previous = await api(`/v13/deployments/${previousId}`);
+    assertRollbackCandidate(previous);
+  } catch (error) {
+    log(`Previous QA deployment ${previousId} is not reusable; leaving QA on ${id} (${error.message})`);
+    return false;
+  }
+  await api(`/v2/deployments/${previousId}/aliases`, { alias: STAGING.alias });
+  for (let attempt = 0; ; attempt += 1) {
+    const restored = await readAlias(api);
+    if (restored.deploymentId === previousId) {
+      log(`Restored previous QA alias ${previousId}; the run remains failed`);
+      return true;
+    }
+    if (attempt >= 2) {
+      throw new Error(
+        `QA alias restore could not be verified; it points to ${restored.deploymentId ?? "unknown"}`,
+      );
+    }
+    await sleepFn(2000);
+  }
+}
+
+export async function promoteToAlias({ id, sha, api, health, sleepFn = sleep, log = console.log }) {
+  const before = await readAlias(api);
+  const previousId = before.deploymentId ?? null;
+  if (!DEPLOYMENT_ID.test(previousId ?? "")) {
+    throw new Error("QA alias has no previous deployment to restore");
+  }
+  log(`QA alias before move: ${STAGING.alias} -> ${previousId}`);
+  await api(`/v2/deployments/${id}/aliases`, { alias: STAGING.alias });
+  try {
+    await waitForAliasHealth({ health, sha, sleepFn });
+  } catch (error) {
+    try {
+      await restorePreviousAlias({ id, previousId, api, sleepFn, log });
+    } catch (restoreError) {
+      throw new Error(`${error.message}; QA alias restore failed: ${restoreError.message}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+  log(`Rebuild Staging QA alias verified at ${sha} (${id})`);
+}
 
 export async function main(env = process.env) {
   const sha = assertReleaseContext(env, git("rev-parse", "HEAD").trim());
@@ -133,17 +235,7 @@ export async function main(env = process.env) {
     console.log("Superseded during the deployment build; QA alias unchanged");
     return;
   }
-  await api(`/v2/deployments/${id}/aliases`, { alias: STAGING.alias });
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      assertHealth(await health(STAGING.alias), sha);
-      break;
-    } catch (error) {
-      if (attempt >= 5) throw error;
-      await sleep(5000);
-    }
-  }
-  console.log(`Rebuild Staging QA alias verified at ${sha} (${id})`);
+  await promoteToAlias({ id, sha, api, health });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

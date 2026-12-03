@@ -5,7 +5,9 @@ import {
   assertCandidate,
   assertHealth,
   assertReleaseContext,
+  assertRollbackCandidate,
   buildDeploymentRequest,
+  promoteToAlias,
   selectFiles,
 } from "../../scripts/deploy-rebuild-staging.mjs";
 
@@ -24,6 +26,47 @@ const candidate = {
   url: "nokmel-rebuild-staging-abc123xyz-ammarjab.vercel.app",
   meta: { githubCommitSha: sha },
 };
+const previous = {
+  id: "dpl_Previous456",
+  readyState: "READY",
+  projectId: STAGING.projectId,
+  target: null,
+};
+
+function fakeVercel(initialAlias: string) {
+  const state: {
+    alias: string;
+    deployments: Record<string, typeof previous>;
+    posts: Array<{ deploymentId: string; alias: string }>;
+  } = {
+    alias: initialAlias,
+    deployments: { [previous.id]: previous },
+    posts: [],
+  };
+  const api = async (path: string, payload?: { alias: string }) => {
+    if (path === `/v4/aliases/${STAGING.alias}`) {
+      return {
+        alias: STAGING.alias,
+        projectId: STAGING.projectId,
+        deploymentId: state.alias,
+      };
+    }
+    if (path.startsWith("/v13/deployments/")) {
+      const id = path.split("/").at(-1) ?? "";
+      const deployment = state.deployments[id];
+      if (!deployment) throw new Error(`Request failed with HTTP 404 for ${id}`);
+      return deployment;
+    }
+    const match = path.match(/^\/v2\/deployments\/(dpl_[A-Za-z0-9]+)\/aliases$/);
+    if (match) {
+      state.posts.push({ deploymentId: match[1], alias: payload?.alias ?? "" });
+      state.alias = match[1];
+      return { ok: true };
+    }
+    throw new Error(`Unexpected Vercel request ${path}`);
+  };
+  return { api, state };
+}
 
 describe("rebuild Staging publisher", () => {
   it("targets only the protected Staging QA alias in the Staging project", () => {
@@ -80,10 +123,92 @@ describe("rebuild Staging publisher", () => {
     }
   });
 
+  it("restores only a ready Preview deployment from the Staging project", () => {
+    expect(assertRollbackCandidate(previous)).toBe(previous.id);
+    for (const bad of [
+      { ...previous, target: "production" },
+      { ...previous, projectId: "prj_other" },
+      { ...previous, readyState: "ERROR" },
+    ]) {
+      expect(() => assertRollbackCandidate(bad)).toThrow();
+    }
+  });
+
   it("requires health to report the full merged SHA", () => {
     expect(() => assertHealth({ status: "ok", sha }, sha)).not.toThrow();
     expect(() => assertHealth({ status: "ok", sha: sha.slice(0, 7) }, sha)).toThrow();
     expect(() => assertHealth({ status: "ok", sha: "22f8b6806334c3d5ee0df14687827109c09e8cf3" }, sha)).toThrow();
+  });
+
+  it("moves the QA alias only after the candidate and health checks pass", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    await promoteToAlias({
+      id: candidate.id,
+      sha,
+      api,
+      health: async () => ({ status: "ok", sha }),
+      sleepFn: async () => {},
+      log: () => {},
+    });
+    expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
+    expect(state.alias).toBe(candidate.id);
+  });
+
+  it("restores the previous QA alias after final verification fails, then fails the run", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    const logs: string[] = [];
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api,
+      health: async () => ({ status: "ok", sha: "0".repeat(40) }),
+      sleepFn: async () => {},
+      log: (line) => logs.push(line),
+    })).rejects.toThrow("Health check did not confirm the merged SHA");
+    expect(state.posts).toEqual([
+      { deploymentId: candidate.id, alias: STAGING.alias },
+      { deploymentId: previous.id, alias: STAGING.alias },
+    ]);
+    expect(state.alias).toBe(previous.id);
+    expect(logs.join("\n")).toContain(`Restored previous QA alias ${previous.id}`);
+    expect(logs.join("\n")).toContain("the run remains failed");
+  });
+
+  it("leaves a newer or manual QA alias move in place before restoring", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    const newer = "dpl_Newer789";
+    const logs: string[] = [];
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api,
+      health: async () => {
+        state.alias = newer;
+        return { status: "ok", sha: "0".repeat(40) };
+      },
+      sleepFn: async () => {},
+      log: (line) => logs.push(line),
+    })).rejects.toThrow("Health check did not confirm the merged SHA");
+    expect(state.alias).toBe(newer);
+    expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
+    expect(logs.join("\n")).toContain(`QA alias moved to ${newer}; leaving it unchanged`);
+  });
+
+  it("does not overwrite the QA alias with a previous deployment that is no longer ready", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    state.deployments[previous.id] = { ...previous, readyState: "ERROR" };
+    const logs: string[] = [];
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api,
+      health: async () => ({ status: "ok", sha: "0".repeat(40) }),
+      sleepFn: async () => {},
+      log: (line) => logs.push(line),
+    })).rejects.toThrow("Health check did not confirm the merged SHA");
+    expect(state.alias).toBe(candidate.id);
+    expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
+    expect(logs.join("\n")).toContain(`Previous QA deployment ${previous.id} is not reusable`);
   });
 
   it("runs only after all CI jobs on main pushes with the Staging environment", () => {
