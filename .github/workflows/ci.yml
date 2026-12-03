@@ -130,3 +130,23 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm test:browser:managed-bot
+
+  deploy-rebuild-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, postgres, catalog, managed-bot]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rebuild-staging
+    concurrency:
+      group: rebuild-staging-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Deploy the merged SHA to Preview and promote the QA alias
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          VERCEL_BYPASS: ${{ secrets.VERCEL_STAGING_BYPASS }}
+        run: node scripts/deploy-rebuild-staging.mjs
