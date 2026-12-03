@@ -25,8 +25,21 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
+const arabicStoreNames: Record<string, string> = {
+  "Store A": "متجر أ",
+  "Store B": "متجر ب",
+  "Store C": "متجر ج",
+  "Store D": "متجر د",
+  "Store E": "متجر هـ",
+  "Store F": "متجر و",
+};
+
 async function openStore(page: Page, name: string, locale: "ar" | "en") {
-  await page.locator(".store-card", { hasText: name })
+  // The store list shows the localized store name (WEB-01), falling back to
+  // the base name; seeded Arabic names map from the English ones.
+  const arabic = arabicStoreNames[name];
+  const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
+  await page.locator(".store-card", { hasText: label })
     .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForHydration(page);

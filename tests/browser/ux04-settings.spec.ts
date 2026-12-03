@@ -29,8 +29,21 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
+const arabicStoreNames: Record<string, string> = {
+  "Store A": "متجر أ",
+  "Store B": "متجر ب",
+  "Store C": "متجر ج",
+  "Store D": "متجر د",
+  "Store E": "متجر هـ",
+  "Store F": "متجر و",
+};
+
 async function openStore(page: Page, name: string, locale: "ar" | "en") {
-  await page.locator(".store-card", { hasText: name })
+  // The store list shows the localized store name (WEB-01), falling back to
+  // the base name; seeded Arabic names map from the English ones.
+  const arabic = arabicStoreNames[name];
+  const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
+  await page.locator(".store-card", { hasText: label })
     .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForNav(page);
@@ -430,4 +443,85 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   await waitForHydration(ordersPage);
   await ordersPage.screenshot({ path: "docs/evidence/ux04/telegram-notifications-en-360.png", fullPage: true });
   await ordersContext.close();
+});
+
+test("WEB-01: an offline save keeps the input and offers a network-specific retry", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-e@example.test", "ar");
+  await openStore(page, "Store E", "ar");
+  const storeId = storeIdOf(page);
+  await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+
+  const greeting = page.getByLabel("ترحيب المتجر بالعربية");
+  const original = await greeting.inputValue();
+  await greeting.fill(`${original} `);
+  await greeting.fill(original);
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.getByText(/تعذّر الاتصال بالخادم/)).toBeVisible();
+  await expect(page.getByText("حدث خطأ غير متوقع. أعد المحاولة لاحقًا.")).toHaveCount(0);
+  await expect(greeting).toHaveValue(original);
+  await expect(page.getByLabel("هاتف الدعم")).toHaveValue("+201000000008");
+
+  await page.context().setOffline(false);
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+});
+
+test("WEB-01: unknown and other merchants' stores share one localized 404 with a safe way back", async ({ browser }) => {
+  const other = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const otherPage = await other.newPage();
+  await login(otherPage, "merchant-f@example.test", "en");
+  await openStore(otherPage, "Store F", "en");
+  const otherStoreId = storeIdOf(otherPage);
+  await other.close();
+
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+  const page = await context.newPage();
+  await login(page, "merchant-e@example.test", "ar");
+  const bodies: string[] = [];
+  for (const id of [otherStoreId, "00000000-0000-4000-8000-000000000000"]) {
+    const response = await page.goto(`/ar/app/stores/${id}/orders`);
+    expect(response?.status()).toBe(404);
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(page.getByRole("heading", { level: 1, name: "الصفحة غير متاحة" })).toBeVisible();
+    await expect(page.getByText("This page could not be found")).toHaveCount(0);
+    await expect(page.getByText("متجر و")).toHaveCount(0);
+    bodies.push(await page.locator("main").innerText());
+  }
+  expect(bodies[0]).toBe(bodies[1]);
+  await page.getByRole("link", { name: "العودة إلى متاجري" }).click();
+  await expect(page).toHaveURL(/\/ar\/app$/);
+
+  const response = await page.goto(`/en/app/stores/${otherStoreId}`);
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1, name: "Page not available" })).toBeVisible();
+  await context.close();
+});
+
+test("WEB-01: the store list uses the localized store name with a fallback", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-f@example.test", "ar");
+  await expect(page.locator(".store-card h2")).toHaveText("متجر و");
+  await page.goto("/en/app");
+  await expect(page.locator(".store-card h2")).toHaveText("Store F");
+  // A brand-new store without localized names falls back to the base name.
+  await page.context().clearCookies();
+  await login(page, "merchant-c@example.test", "ar");
+  await expect(page.locator(".store-card h2")).toHaveText(/Store C|متجر ج/);
+});
+
+test("WEB-01: Telegram opens with the store bot and a labelled link state", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-e@example.test", "ar");
+  await openStore(page, "Store E", "ar");
+  const storeId = storeIdOf(page);
+  await page.goto(`/ar/app/stores/${storeId}/settings/telegram`);
+  await waitForHydration(page);
+  const headings = await page.locator("main h2").allTextContents();
+  expect(headings[0]).toBe("بوت المتجر على تيليجرام");
+  await expect(page.locator("#channel-title ~ .connection-state")).toHaveAttribute("data-state", "unlinked");
+  await expect(page.locator("#channel-title ~ .connection-state")).toContainText("غير مربوط");
+  await expectNoHorizontalScroll(page, 360);
 });

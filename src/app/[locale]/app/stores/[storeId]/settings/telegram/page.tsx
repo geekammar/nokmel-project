@@ -82,6 +82,32 @@ export default async function MerchantTelegramSettingsPage({
         <p className="muted">{dashboard.pages.telegram.description}</p>
       </div>
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
+      <TelegramChannelPanel
+        storeId={storeId}
+        locale={locale}
+        status={channelStatus}
+        csrf={csrf}
+        copy={channelCopy[locale]}
+        errors={identity.errors}
+        managed={managedBotsEnabled()}
+        owner={isStoreOwner}
+        approved={telegramApproved}
+        disabled={readOnly}
+      />
+      <NotificationBotPanel
+        storeId={storeId}
+        locale={locale}
+        initialOverview={notifications}
+        csrf={csrf}
+        copy={notificationsCopy[locale]}
+        errors={identity.errors}
+        managed={managedBotsEnabled()}
+        owner={isStoreOwner}
+        approved={notificationBotApproved}
+        disabled={readOnly}
+      />
+      {/* The closed TG-01 experiment stays available but after the expected
+          linking actions, so each destination opens with its main action. */}
       {directCreationAvailable && isStoreOwner && !readOnly ? (
         <section className="panel" aria-labelledby="direct-experiment-title">
           <h2 id="direct-experiment-title">{directCopy.entryTitle}</h2>
@@ -107,30 +133,6 @@ export default async function MerchantTelegramSettingsPage({
           <p className="form-note">{directCopy.noAttempt}</p>
         </section>
       ) : null}
-      <TelegramChannelPanel
-        storeId={storeId}
-        locale={locale}
-        status={channelStatus}
-        csrf={csrf}
-        copy={channelCopy[locale]}
-        errors={identity.errors}
-        managed={managedBotsEnabled()}
-        owner={isStoreOwner}
-        approved={telegramApproved}
-        disabled={readOnly}
-      />
-      <NotificationBotPanel
-        storeId={storeId}
-        locale={locale}
-        initialOverview={notifications}
-        csrf={csrf}
-        copy={notificationsCopy[locale]}
-        errors={identity.errors}
-        managed={managedBotsEnabled()}
-        owner={isStoreOwner}
-        approved={notificationBotApproved}
-        disabled={readOnly}
-      />
     </div>
   );
 }

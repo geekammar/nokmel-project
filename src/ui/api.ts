@@ -22,17 +22,25 @@ export function readCookie(name: string): string | undefined {
 export async function postJson<T>(
   url: string,
   body: unknown,
-  options: { csrf?: string } = {},
+  options: { csrf?: string; timeoutMs?: number } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (options.csrf) headers["x-nokmel-csrf"] = options.csrf;
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    credentials: "same-origin",
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
+    });
+  } catch {
+    // The request never reached a response (offline, DNS, dropped connection
+    // or timeout). Callers keep the form input; the message says so.
+    throw new ApiClientError("network");
+  }
   let payload: unknown;
   try {
     payload = await response.json();

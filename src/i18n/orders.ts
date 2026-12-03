@@ -63,6 +63,8 @@ export type OrdersCopy = {
     noTransfers: string;
     allOrders: string;
     empty: string;
+    emptyDetail: string;
+    emptyAction: string;
     next: string;
     previous: string;
     openOrder: string;
@@ -103,6 +105,8 @@ export type OrdersCopy = {
   labels: {
     fulfillment: Record<FulfillmentStatus, string>;
     payment: Record<PaymentStatus, string>;
+    orderState: { needsAction: string; inProgress: string; noAction: string };
+    facts: { order: string; fulfillment: string; payment: string };
     source: Record<Source, string>;
     command: Record<
       | "accept"
@@ -181,6 +185,8 @@ const ar: OrdersCopy = {
     noTransfers: "لا توجد تحويلات بانتظار المراجعة.",
     allOrders: "كل الطلبات",
     empty: "لا توجد طلبات بعد.",
+    emptyDetail: "ستظهر الطلبات هنا فور أن يطلب المشترون من بوت المتجر.",
+    emptyAction: "عرض المنتجات",
     next: "التالي",
     previous: "السابق",
     openOrder: "فتح الطلب",
@@ -225,7 +231,7 @@ const ar: OrdersCopy = {
       preparing: "قيد التجهيز",
       shipped: "تم الشحن",
       delivered: "تم التوصيل",
-      collected: "تم تحصيل COD",
+      collected: "مكتمل",
       delivery_failed: "فشل التوصيل",
       cancelled: "ملغى",
       returned: "أُعيد المخزون",
@@ -242,6 +248,12 @@ const ar: OrdersCopy = {
       wallet_cancelled: "أُلغي التحويل مع الطلب",
       wallet_refund_due: "مطلوب رد المبلغ",
     },
+    orderState: {
+      needsAction: "يحتاج إجراءك",
+      inProgress: "قيد المتابعة",
+      noAction: "لا يحتاج إجراء",
+    },
+    facts: { order: "الطلب", fulfillment: "التنفيذ", payment: "الدفع" },
     source: {
       merchant_dashboard: "لوحة التاجر",
       merchant_tool: "أداة مصرح بها",
@@ -347,6 +359,8 @@ const en: OrdersCopy = {
     noTransfers: "No transfers are awaiting review.",
     allOrders: "All orders",
     empty: "No orders yet.",
+    emptyDetail: "Orders appear here as soon as buyers order from the storefront bot.",
+    emptyAction: "View products",
     next: "Next",
     previous: "Previous",
     openOrder: "Open order",
@@ -391,7 +405,7 @@ const en: OrdersCopy = {
       preparing: "Preparing",
       shipped: "Shipped",
       delivered: "Delivered",
-      collected: "COD collected",
+      collected: "Completed",
       delivery_failed: "Delivery failed",
       cancelled: "Cancelled",
       returned: "Stock returned",
@@ -408,6 +422,12 @@ const en: OrdersCopy = {
       wallet_cancelled: "Transfer cancelled with order",
       wallet_refund_due: "Refund due",
     },
+    orderState: {
+      needsAction: "Needs your action",
+      inProgress: "In progress",
+      noAction: "No action needed",
+    },
+    facts: { order: "Order", fulfillment: "Fulfillment", payment: "Payment" },
     source: {
       merchant_dashboard: "Merchant dashboard",
       merchant_tool: "Authorized tool",

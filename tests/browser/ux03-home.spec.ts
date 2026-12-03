@@ -31,8 +31,21 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
+const arabicStoreNames: Record<string, string> = {
+  "Store A": "متجر أ",
+  "Store B": "متجر ب",
+  "Store C": "متجر ج",
+  "Store D": "متجر د",
+  "Store E": "متجر هـ",
+  "Store F": "متجر و",
+};
+
 async function openStore(page: Page, name: string, locale: "ar" | "en") {
-  await page.locator(".store-card", { hasText: name })
+  // The store list shows the localized store name (WEB-01), falling back to
+  // the base name; seeded Arabic names map from the English ones.
+  const arabic = arabicStoreNames[name];
+  const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
+  await page.locator(".store-card", { hasText: label })
     .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForNav(page);
@@ -69,6 +82,11 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت الإشعارات" })).toContainText("اختياري");
   await expect(page.getByText("مكتملة")).toHaveCount(0);
+  // WEB-01: the next step's action appears once, on the next-step card only.
+  await expect(page.getByText("أكمل هوية المتجر")).toHaveCount(1);
+  await expect(page.locator(".home-step-action")).toHaveCount(0);
+  // The storefront bot step reports the Telegram page's connection state.
+  await expect(page.locator(".home-step-bot-unlinked")).toHaveText("غير مربوط");
 
   // No attention section and no count badges for a draft store (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
@@ -186,12 +204,46 @@ test("an active store with nothing to do shows the nearest action instead of zer
   await expect(page.locator(".home-card-count")).toHaveCount(0);
 
   await expect(page.getByRole("heading", { name: "ابدأ باستقبال الطلبات" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "لا شيء يحتاج تدخلك الآن" })).toHaveCount(0);
   await page.getByRole("link", { name: "إضافة منتج", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
 
-  await page.goto(`/ar/app/stores/${storeId}`);
-  await page.getByRole("link", { name: "عرض الطلبات", exact: true }).click();
+  // Orders: one empty state, not two repeated "no orders" messages.
+  await page.goto(`/ar/app/stores/${storeId}/orders`);
+  await expect(page.getByRole("heading", { level: 2, name: "لا توجد طلبات بعد." })).toBeVisible();
+  await expect(page.getByText("لا توجد طلبات تحتاج انتباهك الآن.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "كل الطلبات" })).toHaveCount(0);
+});
+
+test("a store whose orders are all handled shows the calm state, not onboarding (MED-02)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-f@example.test", "ar");
+  await openStore(page, "Store F", "ar");
+  const storeId = storeIdOf(page);
+
+  await expect(page.getByRole("heading", { level: 1, name: "متجر و" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "لا شيء يحتاج تدخلك الآن" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "ابدأ باستقبال الطلبات" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "يحتاج تدخلك", exact: true })).toHaveCount(0);
+  await expect(page.locator(".home-card-count")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+
+  await page.getByRole("link", { name: "عرض كل الطلبات", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/orders$`));
+  // The completed order is listed once with three separate, labelled facts.
+  const card = page.locator(".order-list .order-card");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator(".badge-state-no-action")).toHaveText("لا يحتاج إجراء");
+  await expect(card.locator(".badge-order-collected")).toHaveText("مكتمل");
+  await expect(card.locator(".badge-payment-cod_collected")).toHaveText("تم تحصيل COD");
+  await expect(page.getByText("لا توجد طلبات تحتاج انتباهك الآن.")).toBeVisible();
+
+  // #24 shipment details survive the display changes on the detail page.
+  await card.getByRole("link", { name: "فتح الطلب" }).click();
+  await expect(page.getByText("Synthetic Courier", { exact: true })).toBeVisible();
+  await expect(page.getByText("TRK-F-0001", { exact: true })).toBeVisible();
+  await expect(page.locator(".order-next strong")).toHaveText("لا توجد خطوة مطلوبة.");
+  await expect(page.getByText("لا توجد خطوة مطلوبة.")).toHaveCount(1);
 });
 
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }) => {

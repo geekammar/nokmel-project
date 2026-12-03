@@ -1,7 +1,8 @@
 "use client";
 
+import { ConnectionState } from "./connection-state";
 import { ManagedBotPanel } from "./managed-bot-panel";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import type { ChannelCopy } from "@/i18n/channel";
@@ -68,6 +69,8 @@ export function TelegramChannelPanel({
   const [linkKey, setLinkKey] = useState(() => newKey());
   const [pending, setPending] = useState<"link" | "confirm" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tokenMissing, setTokenMissing] = useState(false);
+  const tokenInput = useRef<HTMLInputElement>(null);
 
   const attempt = status.attempt;
   const [confirmState, setConfirmState] = useState(() => ({
@@ -103,6 +106,11 @@ export function TelegramChannelPanel({
   async function startLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || pending) return;
+    if (!botToken.trim()) {
+      setTokenMissing(true);
+      tokenInput.current?.focus();
+      return;
+    }
     setPending("link");
     setError(null);
     try {
@@ -163,6 +171,17 @@ export function TelegramChannelPanel({
     <section className="panel channel-panel" aria-labelledby="channel-title">
       <h2 id="channel-title">{copy.title}</h2>
       <p className="muted">{copy.description}</p>
+      <ConnectionState
+        kind={active ? "connected" : status.connection?.status === "linking" || polling ? "linking" : "unlinked"}
+        label={copy.state.label}
+        text={
+          active
+            ? copy.state.connected
+            : status.connection?.status === "linking" || polling
+              ? copy.state.linking
+              : copy.state.unlinked
+        }
+      />
 
       {active ? (
         <div className="channel-state">
@@ -261,15 +280,27 @@ export function TelegramChannelPanel({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  ref={tokenInput}
+                  aria-invalid={tokenMissing ? true : undefined}
+                  aria-describedby={tokenMissing ? "telegram-bot-token-hint telegram-bot-token-error" : "telegram-bot-token-hint"}
                   value={botToken}
                   onChange={(event) => {
                     setBotToken(event.target.value);
+                    setTokenMissing(false);
                     setLinkKey(newKey());
                   }}
                 />
-                <p className="form-note">{copy.tokenHint}</p>
+                <p className="form-note" id="telegram-bot-token-hint">{copy.tokenHint}</p>
+                {tokenMissing ? (
+                  <p className="field-error" id="telegram-bot-token-error">{copy.tokenRequired}</p>
+                ) : null}
               </div>
-              <button className="button" type="submit" disabled={pending !== null || !botToken}>
+              <button
+                className="button"
+                type="submit"
+                disabled={pending !== null}
+                aria-busy={pending === "link" ? true : undefined}
+              >
                 {pending === "link" ? copy.creating : copy.create}
               </button>
             </form>

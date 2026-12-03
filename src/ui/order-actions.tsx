@@ -188,7 +188,6 @@ export function OrderActions({
     primary.action === "prepare" ||
     primary.action === "deliver" ||
     primary.action === "collect";
-  const primaryIsReview = primary.action === "review_transfer";
 
   return (
     <div className="order-actions">
@@ -237,11 +236,7 @@ export function OrderActions({
         >
           {pending === "primary" ? copy.actions.saving : copy.next.actions[primary.action]}
         </button>
-      ) : primaryIsReview ? (
-        <p className="muted">{copy.next.actions.review_transfer}</p>
-      ) : (
-        <p className="muted">{copy.next.none}</p>
-      )}
+      ) : null}
 
       <div className="order-secondary-actions">
         {canCancel ? (

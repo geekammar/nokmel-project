@@ -95,7 +95,8 @@ export type IdentityCopy = {
     membershipStatus: Record<"active" | "revoked", string>;
     ttl: Record<"24" | "72" | "168", string>;
   };
-  errors: Record<ErrorCode, string>;
+  /** Server error codes plus the client-only `network` (no response received). */
+  errors: Record<ErrorCode | "network", string>;
 };
 
 const ar: IdentityCopy = {
@@ -282,6 +283,7 @@ const ar: IdentityCopy = {
     webhook_unauthorized: "طلب تيليجرام غير مصرح.",
     webhook_invalid: "طلب تيليجرام غير صالح.",
     internal: "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+    network: "تعذّر الاتصال بالخادم. تحقّق من اتصالك بالإنترنت ثم أعد المحاولة؛ ما أدخلته محفوظ في النموذج.",
   },
 };
 
@@ -469,6 +471,7 @@ const en: IdentityCopy = {
     webhook_unauthorized: "The Telegram request was not authorized.",
     webhook_invalid: "The Telegram request was invalid.",
     internal: "An unexpected error occurred. Try again later.",
+    network: "Couldn't reach the server. Check your internet connection and try again; what you entered is still in the form.",
   },
 };
 

@@ -24,6 +24,8 @@ export type ChannelCopy = {
   superseded: string;
   newAttempt: string;
   connectionActive: string;
+  state: { label: string; checking: string; unlinked: string; linking: string; connected: string };
+  tokenRequired: string;
   botLabel: string;
   sellerLabel: string;
   sellerWithoutUsername: string;
@@ -56,6 +58,14 @@ const ar: ChannelCopy = {
   superseded: "استُبدلت المحاولة بمحاولة أحدث.",
   newAttempt: "محاولة ربط جديدة",
   connectionActive: "البوت مرتبط بالمتجر",
+  state: {
+    label: "حالة بوت المتجر",
+    checking: "جارٍ التحقق من حالة الربط…",
+    unlinked: "غير مربوط",
+    linking: "بانتظار تأكيد الربط",
+    connected: "متصل",
+  },
+  tokenRequired: "أدخل رمز البوت أولًا لتفعيل الربط.",
   botLabel: "البوت",
   sellerLabel: "حساب تاجر تيليجرام",
   sellerWithoutUsername: "بدون اسم مستخدم",
@@ -88,6 +98,14 @@ const en: ChannelCopy = {
   superseded: "A newer attempt replaced this one.",
   newAttempt: "New link attempt",
   connectionActive: "The bot is connected",
+  state: {
+    label: "Store bot status",
+    checking: "Checking the link status…",
+    unlinked: "Not linked",
+    linking: "Waiting for link confirmation",
+    connected: "Connected",
+  },
+  tokenRequired: "Enter the bot token first to start linking.",
   botLabel: "Bot",
   sellerLabel: "Merchant Telegram account",
   sellerWithoutUsername: "no username",
