@@ -42,6 +42,7 @@ export function StoreSettingsForm({
   labels,
   errors,
   disabled,
+  mediaAvailable,
 }: {
   storeId: string;
   settings: Settings;
@@ -52,6 +53,7 @@ export function StoreSettingsForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable: boolean;
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState(settings.nameAr);
@@ -186,6 +188,7 @@ export function StoreSettingsForm({
         />
       </div>
       <MediaUploadField
+        available={mediaAvailable}
         storeId={storeId}
         kind="store_cover"
         currentMediaId={coverMediaId}
