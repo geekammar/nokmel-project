@@ -108,9 +108,22 @@ export async function readAlias(api) {
   return alias;
 }
 
-export async function waitForAliasHealth({ health, sha, sleepFn = sleep, retries = 5 }) {
+export async function waitForAliasPromotion({
+  id,
+  sha,
+  api,
+  health,
+  sleepFn = sleep,
+  retries = 5,
+}) {
   for (let attempt = 0; ; attempt += 1) {
     try {
+      const alias = await readAlias(api);
+      if (alias.deploymentId !== id) {
+        throw new Error(
+          `QA alias points to ${alias.deploymentId ?? "an unknown deployment"}, expected ${id}`,
+        );
+      }
       assertHealth(await health(STAGING.alias), sha);
       return;
     } catch (error) {
@@ -180,7 +193,7 @@ export async function promoteToAlias({ id, sha, api, health, sleepFn = sleep, lo
   log(`QA alias before move: ${STAGING.alias} -> ${previousId}`);
   try {
     await api(`/v2/deployments/${id}/aliases`, { alias: STAGING.alias });
-    await waitForAliasHealth({ health, sha, sleepFn });
+    await waitForAliasPromotion({ id, sha, api, health, sleepFn });
   } catch (error) {
     try {
       await restorePreviousAlias({ id, previousId, api, sleepFn, log });

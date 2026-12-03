@@ -13,6 +13,12 @@ all four Foundation CI jobs pass on a push to `main`. It uses the
 concurrency group, so a newer push waits instead of cancelling the run in
 flight.
 
+The publisher follows the latest `main` after CI. It checks the branch head
+before creating the deployment and again before moving the alias. A run that is
+superseded by a newer merge may be skipped with a log line; the newer run is
+responsible for promoting its SHA. A skipped run is not a successful
+deployment and is not acceptance evidence by itself.
+
 The job accepts only:
 
 - repository `geekammar/nokmel-project`, event `push`, ref `refs/heads/main`;
@@ -31,12 +37,19 @@ hosts are rejected before any alias is moved.
 3. Verify `/api/healthz` on the candidate returns the full SHA.
 4. Confirm `main` still points at that SHA.
 5. Move only the QA alias to the candidate.
-6. Verify `/api/healthz` through the QA alias returns the full SHA.
+6. Verify both facts through the QA alias before accepting the promotion:
+   reading the alias returns the candidate deployment ID, and
+   `/api/healthz` returns `status=ok` with the full merged SHA. A matching SHA
+   with a different deployment ID is a failure, not a pass.
+
+The final read-back uses the same bounded retry window as the health check
+(five retries, five seconds apart) so a delayed alias update can settle. If the
+deployment ID or the SHA still differs after the retries, the run fails.
 
 ## Failed alias verification
 
-If the alias never serves the expected SHA, the publisher attempts one safe
-restore:
+If the alias never points at the candidate deployment or never serves the
+expected SHA, the publisher attempts one safe restore:
 
 - it re-reads the alias and restores the recorded deployment only while the
   alias still points at the candidate this run moved;
@@ -51,14 +64,15 @@ restore:
 
 ## Required GitHub environment settings
 
-The `rebuild-staging` environment must allow the `main` branch and contain
-these repository secrets:
+In GitHub `Settings → Environments → rebuild-staging`, the deployment branch
+policy must allow `main`, and the environment must contain these **environment
+secrets**:
 
 - `VERCEL_STAGING_TOKEN`
 - `VERCEL_STAGING_BYPASS`
 
-Missing settings fail the job before deployment with a configuration error
-and leave the QA alias unchanged.
+They are not repository secrets. Missing settings fail the job before
+deployment with a configuration error and leave the QA alias unchanged.
 
 If the move request fails, the same restore logic reads QA to determine whether
 the request took effect. The publisher does not retry the move in that case.

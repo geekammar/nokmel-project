@@ -154,6 +154,62 @@ describe("rebuild Staging publisher", () => {
     expect(state.alias).toBe(candidate.id);
   });
 
+  it("fails and preserves a different alias target even when health reports the expected SHA", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    const other = "dpl_Other789";
+    const promotePath = `/v2/deployments/${candidate.id}/aliases`;
+    const logs: string[] = [];
+
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api: async (path: string, payload?: { alias: string }) => {
+        const result = await api(path, payload);
+        if (path === promotePath) state.alias = other;
+        return result;
+      },
+      health: async () => ({ status: "ok", sha }),
+      sleepFn: async () => {},
+      log: (line) => logs.push(line),
+    })).rejects.toThrow(`QA alias points to ${other}`);
+
+    expect(state.alias).toBe(other);
+    expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
+    expect(logs.join("\n")).toContain(`QA alias moved to ${other}; leaving it unchanged`);
+  });
+
+  it("retries until the alias read-back shows the candidate before accepting health", async () => {
+    const { api, state } = fakeVercel(previous.id);
+    const promotePath = `/v2/deployments/${candidate.id}/aliases`;
+    let promoted = false;
+    let staleReads = 0;
+
+    await promoteToAlias({
+      id: candidate.id,
+      sha,
+      api: async (path: string, payload?: { alias: string }) => {
+        if (path === `/v4/aliases/${STAGING.alias}` && promoted && staleReads < 2) {
+          staleReads += 1;
+          return {
+            alias: STAGING.alias,
+            projectId: STAGING.projectId,
+            deploymentId: previous.id,
+          };
+        }
+        const result = await api(path, payload);
+        if (path === promotePath) promoted = true;
+        return result;
+      },
+      health: async () => ({ status: "ok", sha }),
+      sleepFn: async () => {},
+      log: () => {},
+    });
+
+    expect(staleReads).toBe(2);
+    expect(state.alias).toBe(candidate.id);
+    expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
+  });
+
   it("restores the previous QA alias after final verification fails, then fails the run", async () => {
     const { api, state } = fakeVercel(previous.id);
     const logs: string[] = [];
@@ -188,7 +244,7 @@ describe("rebuild Staging publisher", () => {
       },
       sleepFn: async () => {},
       log: (line) => logs.push(line),
-    })).rejects.toThrow("Health check did not confirm the merged SHA");
+    })).rejects.toThrow(`QA alias points to ${newer}`);
     expect(state.alias).toBe(newer);
     expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
     expect(logs.join("\n")).toContain(`QA alias moved to ${newer}; leaving it unchanged`);
