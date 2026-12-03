@@ -40,3 +40,5 @@ export {
   type ManagedBotPurpose,
 } from "./managed-bot-config";
 export { handleManagedBotWebhook } from "./managed-bot-webhook";
+
+export { disconnectStorefrontBot } from "./disconnect-storefront-bot";
