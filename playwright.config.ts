@@ -38,7 +38,7 @@ export default defineConfig({
       ? [
           {
             name: "catalog",
-            testMatch: /(catalog01|catalog|ux02-shell|ux03-home|ux04-settings)\.spec\.ts/,
+            testMatch: /(admin|catalog01|catalog|ux02-shell|ux03-home|ux04-settings)\.spec\.ts/,
             use: { baseURL: catalogOrigin },
           },
         ]

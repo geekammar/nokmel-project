@@ -62,6 +62,11 @@ export type IdentityCopy = {
     linkWarning: string;
     revoke: string;
     revoking: string;
+    replace: string;
+    replacing: string;
+    confirmReplace: string;
+    replaceReady: string;
+    refresh: string;
     members: string;
     noMembers: string;
     disable: string;
@@ -69,6 +74,30 @@ export type IdentityCopy = {
     disabled: string;
     replayed: string;
     created: string;
+    createdNotice: string;
+    operations: string;
+    owner: string;
+    ownerLinked: string;
+    ownerMissing: string;
+    pendingInvitations: string;
+    noPendingInvitations: string;
+    storefrontBot: string;
+    notificationBot: string;
+    subscription: string;
+    subscriptionUnavailable: string;
+    subscriptionNote: string;
+    nextStep: string;
+    nextAwaitingAcceptance: string;
+    nextInviteOwner: string;
+    nextFinishSetup: string;
+    nextConnectStoreBot: string;
+    nextReady: string;
+    nextSuspended: string;
+    createdAt: string;
+    loading: string;
+    errorTitle: string;
+    errorBody: string;
+    retry: string;
     confirmRevoke: string;
     confirmDisable: string;
   };
@@ -93,6 +122,8 @@ export type IdentityCopy = {
     role: Record<MemberRole, string>;
     invitationStatus: Record<InvitationStatus, string>;
     membershipStatus: Record<"active" | "revoked", string>;
+    storefrontBotStatus: Record<"active" | "linking" | "suspended" | "none", string>;
+    notificationBotStatus: Record<"active" | "linking" | "revoked" | "none", string>;
     ttl: Record<"24" | "72" | "168", string>;
   };
   /** Server error codes plus the client-only `network` (no response received). */
@@ -153,9 +184,14 @@ const ar: IdentityCopy = {
     sendInvite: "إنشاء دعوة",
     sending: "جارٍ إنشاء الدعوة…",
     linkTitle: "رابط الدعوة",
-    linkWarning: "يظهر هذا الرابط مرة واحدة فقط. شاركه مع التاجر مباشرة، ثم ألغِ الدعوة لإصدار رابط جديد.",
+    linkWarning: "يظهر هذا الرابط مرة واحدة فقط. شاركه مع التاجر مباشرة. لإصدار رابط جديد استخدم «رابط بديل» ثم أنشئ الدعوة.",
     revoke: "إلغاء",
     revoking: "جارٍ الإلغاء…",
+    replace: "رابط بديل",
+    replacing: "جارٍ الإلغاء…",
+    confirmReplace: "سيُلغى رابط الدعوة الحالي. بعد الإلغاء اضغط «إنشاء دعوة» للحصول على رابط جديد. هل تريد المتابعة؟",
+    replaceReady: "أُلغي الرابط السابق. اضغط «إنشاء دعوة» لإصدار رابط جديد لهذا البريد.",
+    refresh: "تحديث الحالة",
     members: "الأعضاء",
     noMembers: "لا يوجد أعضاء بعد.",
     disable: "تعطيل الحساب",
@@ -163,6 +199,30 @@ const ar: IdentityCopy = {
     disabled: "معطّل",
     replayed: "سبق إنشاء هذه الدعوة. ألغِها ثم أنشئ دعوة جديدة للحصول على رابط.",
     created: "أُنشئت مسودة المتجر.",
+    createdNotice: "أُنشئت المسودة. أضف بريد التاجر لإصدار أول دعوة.",
+    operations: "حالة التشغيل",
+    owner: "المالك",
+    ownerLinked: "مرتبط",
+    ownerMissing: "لا يوجد مالك بعد",
+    pendingInvitations: "بانتظار القبول",
+    noPendingInvitations: "لا توجد دعوات معلقة",
+    storefrontBot: "بوت المتجر",
+    notificationBot: "بوت الإشعارات",
+    subscription: "الاشتراك",
+    subscriptionUnavailable: "غير متاح في هذه المرحلة",
+    subscriptionNote: "لا توجد دورة اشتراك أو بيانات فوترة في هذه المرحلة.",
+    nextStep: "الخطوة التالية",
+    nextAwaitingAcceptance: "الدعوة جاهزة. شارك الرابط وانتظر قبول التاجر.",
+    nextInviteOwner: "ابدأ بدعوة مالك المتجر من النموذج.",
+    nextFinishSetup: "انضم المالك. أكمل بيانات المتجر وانشر أول منتج من لوحة التاجر.",
+    nextConnectStoreBot: "المتجر نشط. اطلب من التاجر ربط بوت المتجر من إعدادات تيليجرام.",
+    nextReady: "المتجر نشط وبوت المتجر متصل.",
+    nextSuspended: "المتجر موقوف. تتطلب إعادة التنشيط قرارًا إداريًا خارج هذه الشاشة.",
+    createdAt: "أُنشئ في",
+    loading: "جارٍ تحميل لوحة المنصة…",
+    errorTitle: "تعذر تحميل لوحة المنصة",
+    errorBody: "لم نتمكن من جلب بيانات المتاجر. أعد المحاولة.",
+    retry: "إعادة المحاولة",
     confirmRevoke: "هل تريد إلغاء هذه الدعوة؟",
     confirmDisable: "هل تريد تعطيل هذا الحساب وإبطال جلساته؟",
   },
@@ -201,6 +261,18 @@ const ar: IdentityCopy = {
     membershipStatus: {
       active: "نشط",
       revoked: "ملغى",
+    },
+    storefrontBotStatus: {
+      active: "متصل",
+      linking: "قيد الربط",
+      suspended: "موقوف",
+      none: "غير متصل",
+    },
+    notificationBotStatus: {
+      active: "مفعّل",
+      linking: "قيد الربط",
+      revoked: "موقوف",
+      none: "غير مربوط",
     },
     ttl: {
       "24": "24 ساعة",
@@ -341,9 +413,14 @@ const en: IdentityCopy = {
     sendInvite: "Create invitation",
     sending: "Creating invitation…",
     linkTitle: "Invitation link",
-    linkWarning: "This link is shown once. Share it directly with the merchant. Revoke it to issue a new link.",
+    linkWarning: "This link is shown once. Share it directly with the merchant. To issue a new link, use “Replace link” and create the invitation again.",
     revoke: "Revoke",
     revoking: "Revoking…",
+    replace: "Replace link",
+    replacing: "Revoking…",
+    confirmReplace: "The current invitation link will be revoked. Then press “Create invitation” to issue a new link. Continue?",
+    replaceReady: "The previous link was revoked. Press “Create invitation” to issue a new link for this email.",
+    refresh: "Refresh status",
     members: "Members",
     noMembers: "No members yet.",
     disable: "Disable account",
@@ -351,6 +428,30 @@ const en: IdentityCopy = {
     disabled: "Disabled",
     replayed: "This invitation was created earlier. Revoke it and create a new invitation to get a fresh link.",
     created: "Draft store created.",
+    createdNotice: "Draft store created. Add the merchant email to issue the first invitation.",
+    operations: "Operations",
+    owner: "Owner",
+    ownerLinked: "Linked",
+    ownerMissing: "No owner yet",
+    pendingInvitations: "awaiting acceptance",
+    noPendingInvitations: "No pending invitations",
+    storefrontBot: "Storefront bot",
+    notificationBot: "Notification bot",
+    subscription: "Subscription",
+    subscriptionUnavailable: "Not available in this phase",
+    subscriptionNote: "No subscription lifecycle or billing data exists in this phase.",
+    nextStep: "Next step",
+    nextAwaitingAcceptance: "The invitation is ready. Share the link and wait for the merchant to accept.",
+    nextInviteOwner: "Start by inviting the store owner from the form.",
+    nextFinishSetup: "The owner joined. Finish the store setup and publish the first product from the merchant dashboard.",
+    nextConnectStoreBot: "The store is active. Ask the merchant to connect the storefront bot from Telegram settings.",
+    nextReady: "The store is active and the storefront bot is connected.",
+    nextSuspended: "The store is suspended. Reactivation requires an admin decision outside this screen.",
+    createdAt: "Created",
+    loading: "Loading platform admin…",
+    errorTitle: "Could not load the platform admin",
+    errorBody: "Store data could not be loaded. Try again.",
+    retry: "Try again",
     confirmRevoke: "Revoke this invitation?",
     confirmDisable: "Disable this account and revoke its sessions?",
   },
@@ -389,6 +490,18 @@ const en: IdentityCopy = {
     membershipStatus: {
       active: "Active",
       revoked: "Revoked",
+    },
+    storefrontBotStatus: {
+      active: "Connected",
+      linking: "Linking",
+      suspended: "Suspended",
+      none: "Not connected",
+    },
+    notificationBotStatus: {
+      active: "Active",
+      linking: "Linking",
+      revoked: "Suspended",
+      none: "Not connected",
     },
     ttl: {
       "24": "24 hours",

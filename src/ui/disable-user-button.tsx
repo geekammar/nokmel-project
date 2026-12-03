@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import type { IdentityCopy } from "@/i18n/identity";
@@ -20,9 +20,12 @@ export function DisableUserButton({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submitting = useRef(false);
 
   async function disable() {
+    if (submitting.current) return;
     if (!window.confirm(copy.confirmDisable)) return;
+    submitting.current = true;
     setPending(true);
     setError(null);
     try {
@@ -31,6 +34,7 @@ export function DisableUserButton({
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
+      submitting.current = false;
       setPending(false);
     }
   }
