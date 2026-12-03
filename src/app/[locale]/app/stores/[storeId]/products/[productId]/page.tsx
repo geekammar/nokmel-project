@@ -5,6 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
+import { mediaUploadsEnabled } from "@/modules/media";
 import { AppError } from "@/modules/identity";
 import { ProductEditForm } from "@/ui/product-edit-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -44,13 +45,14 @@ export default async function ProductEditPage({
   return (
     <div className="workspace-main">
       <div className="section-heading store-heading">
-        <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
+        <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/products`}>
           {copy.common.back}
         </Link>
         <h1>{locale === "ar" ? product.nameAr : product.nameEn}</h1>
         <p className="muted" dir="ltr">/{product.slug}</p>
       </div>
       <ProductEditForm
+        mediaAvailable={mediaUploadsEnabled()}
         storeId={storeId}
         locale={locale}
         product={product}
