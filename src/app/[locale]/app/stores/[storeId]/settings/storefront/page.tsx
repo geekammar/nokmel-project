@@ -40,7 +40,7 @@ export default async function MerchantStorefrontSettingsPage({
     <div className="workspace-stack">
       <div className="section-heading store-heading">
         <p>
-          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/settings`}>
+          <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/settings`}>
             {copy.common.back}
           </Link>
         </p>

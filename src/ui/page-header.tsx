@@ -25,33 +25,44 @@ export function PageHeader({
   isAdmin?: boolean;
 }) {
   const other = locale === "ar" ? "en" : "ar";
+  const accountActions = (
+    <>
+      {csrf ? (
+        <>
+          {isAdmin ? (
+            <Link className="text-link" href={`/${locale}/admin`}>
+              {copy.adminConsole}
+            </Link>
+          ) : null}
+          <Link className="text-link" href={`/${locale}/app`}>
+            {copy.merchantHome}
+          </Link>
+          <LogoutButton
+            locale={locale}
+            csrf={csrf}
+            label={copy.signOut}
+            errors={errors ?? { internal: copy.signOut }}
+          />
+        </>
+      ) : null}
+      <LocaleSwitchLink href={`/${other}${path}`} lang={other} label={copy.language} />
+    </>
+  );
   return (
     <header className="topbar page-topbar">
       <Link className="brand brand-lockup" href={`/${locale}`}>
         <BrandMark />
         <span className="brand-wordmark">{copy.brand}</span>
       </Link>
-      <nav className="top-actions" aria-label="Account">
-        {csrf ? (
-          <>
-            {isAdmin ? (
-              <Link className="text-link" href={`/${locale}/admin`}>
-                {copy.adminConsole}
-              </Link>
-            ) : null}
-            <Link className="text-link" href={`/${locale}/app`}>
-              {copy.merchantHome}
-            </Link>
-            <LogoutButton
-              locale={locale}
-              csrf={csrf}
-              label={copy.signOut}
-              errors={errors ?? { internal: copy.signOut }}
-            />
-          </>
-        ) : null}
-        <LocaleSwitchLink href={`/${other}${path}`} lang={other} label={copy.language} />
+      <nav className={`top-actions${csrf ? " desktop-account-actions" : ""}`} aria-label={locale === "ar" ? "الحساب" : "Account"}>
+        {accountActions}
       </nav>
+      {csrf ? (
+        <details className="mobile-account-menu">
+          <summary>{locale === "ar" ? "الحساب" : "Account"}</summary>
+          <div className="mobile-account-actions">{accountActions}</div>
+        </details>
+      ) : null}
     </header>
   );
 }

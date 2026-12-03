@@ -30,6 +30,26 @@ export function StoreHeader({
   backToStores: string;
 }) {
   const other = locale === "ar" ? "en" : "ar";
+  const accountActions = (
+    <>
+      {csrf ? (
+        <>
+          {isAdmin ? (
+            <Link className="text-link" href={`/${locale}/admin`}>
+              {copy.adminConsole}
+            </Link>
+          ) : null}
+          <LogoutButton
+            locale={locale}
+            csrf={csrf}
+            label={copy.signOut}
+            errors={errors ?? { internal: copy.signOut }}
+          />
+        </>
+      ) : null}
+      <StoreLocaleSwitch lang={other} label={copy.language} />
+    </>
+  );
   return (
     <header className="store-header">
       <Link className="store-header-brand" href={`/${locale}/app`}>
@@ -61,24 +81,14 @@ export function StoreHeader({
           </>
         ) : null}
       </p>
-      <nav className="top-actions store-header-actions" aria-label={copy.merchantHome}>
-        {csrf ? (
-          <>
-            {isAdmin ? (
-              <Link className="text-link" href={`/${locale}/admin`}>
-                {copy.adminConsole}
-              </Link>
-            ) : null}
-            <LogoutButton
-              locale={locale}
-              csrf={csrf}
-              label={copy.signOut}
-              errors={errors ?? { internal: copy.signOut }}
-            />
-          </>
-        ) : null}
-        <StoreLocaleSwitch lang={other} label={copy.language} />
+      <nav className="top-actions store-header-actions desktop-account-actions" aria-label={copy.merchantHome}>
+        {accountActions}
       </nav>
+      
+      <details className="mobile-account-menu">
+        <summary>{locale === "ar" ? "الحساب" : "Account"}</summary>
+        <div className="mobile-account-actions">{accountActions}</div>
+      </details>
     </header>
   );
 }
