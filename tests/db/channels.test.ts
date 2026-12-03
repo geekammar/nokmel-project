@@ -456,6 +456,7 @@ function nextUpdateId(): number {
 
 function privateMessage(input: {
   updateId: number;
+  messageId?: number;
   from: string;
   username?: string;
   firstName?: string;
@@ -467,7 +468,7 @@ function privateMessage(input: {
   return JSON.stringify({
     update_id: input.updateId,
     message: {
-      message_id: input.updateId,
+      message_id: input.messageId ?? input.updateId,
       date: 1_700_000_000,
       chat: { id: Number(input.chatId ?? input.from), type: input.chatType ?? "private" },
       from: {
@@ -1306,6 +1307,39 @@ test("browses categories, searches, paginates, switches locale and reconciles me
 
   const common = await getBuyerCatalog(db, tenant.storeId, { locale: "en", limit: 50 });
   expect(common.items.map((item) => item.id)).toContain(imageProduct.id);
+});
+
+test("replies below a new /start and keeps one active storefront when Telegram retries", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const buyerId = "500001";
+  const first = privateMessage({ updateId: nextUpdateId(), messageId: 10, from: buyerId, text: "/start" });
+  expect(await webhook(tenant.connectionId, tenant.secret, first, provider)).toBe("processed");
+  const { session: firstSession } = await buyerSession(tenant.connectionId, buyerId);
+  const oldMessageId = firstSession.activeMessageId!;
+  const newCommandId = oldMessageId + 1;
+  provider.state.nextMessageId = newCommandId + 1;
+  const second = privateMessage({ updateId: nextUpdateId(), messageId: newCommandId, from: buyerId, text: "/start" });
+
+  provider.queueFailure("sendMessage", "provider_unavailable");
+  expect(await webhook(tenant.connectionId, tenant.secret, second, provider)).toBe("retry");
+  expect(provider.message(oldMessageId)?.deleted).toBe(false);
+  expect((await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId).toBe(oldMessageId);
+
+  expect(await webhook(tenant.connectionId, tenant.secret, second, provider)).toBe("processed");
+  const { session: secondSession } = await buyerSession(tenant.connectionId, buyerId);
+  const newMessageId = secondSession.activeMessageId!;
+  expect(newMessageId).toBeGreaterThan(newCommandId);
+  expect(provider.message(oldMessageId)?.deleted).toBe(true);
+  expect(await webhook(tenant.connectionId, tenant.secret, second, provider)).toBe("duplicate");
+
+  expect(await clickButton(tenant, provider, buyerId, newMessageId, (text) => text === "All products")).toBe("processed");
+  const { session: browseSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(browseSession.view).toBe("results");
+  expect(browseSession.activeMessageId).toBe(newMessageId);
+  const active = [...provider.state.messages.values()].filter((message) => message.chatId === buyerId && !message.deleted);
+  expect(active.map((message) => message.id)).toEqual([newMessageId]);
 });
 
 test("persists dedupe and private-chat filtering across handler restarts", async () => {
