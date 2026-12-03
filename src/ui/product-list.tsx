@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { formatMoneyMinor } from "./money";
+import { ProductStatusBadge } from "./product-status";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Product = {
@@ -51,7 +52,7 @@ export function ProductList({
             </span>
             <span className="muted" dir="ltr">/{product.slug}</span>
           </div>
-          <span className={`badge badge-${product.status}`}>{labels.productStatus[product.status]}</span>
+          <ProductStatusBadge status={product.status} labels={labels} />
         </li>
       ))}
     </ul>

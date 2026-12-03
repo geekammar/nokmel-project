@@ -36,8 +36,6 @@ export function CategoryManager({
 }) {
   return (
     <section className="panel" aria-labelledby="categories-title">
-      <h2 id="categories-title">{copy.title}</h2>
-      <p className="muted">{copy.description}</p>
       {categories.length === 0 ? <p className="muted">{copy.noCategories}</p> : (
         <ul className="entity-list">
           {categories.map((category) => (

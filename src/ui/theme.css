@@ -539,3 +539,75 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .attention-rows .attention-row-main { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-inline-size: 0; color: var(--text); }
 .attention-rows .attention-row-main svg { color: var(--warning); }
 @media (max-width: 35.99rem) { .attention-rows .button { inline-size: 100%; } }
+
+/* CATALOG-01 — product creation, draft restore and buyer preview */
+.next-step-callout {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--info-border);
+  border-inline-start: 4px solid var(--info);
+  border-radius: 10px;
+  background: var(--info-bg);
+  color: var(--text);
+}
+.next-step-callout strong { font-size: 1rem; }
+.next-step-callout p { margin: 0; }
+.next-step-callout .button { justify-self: start; }
+@media (max-width: 35.99rem) {
+  .next-step-callout .button { inline-size: 100%; }
+}
+.next-step-kicker {
+  color: var(--info);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.product-status-summary {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--border-control);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+.product-status-summary p { margin: 0; line-height: 1.6; }
+.product-status-summary-draft {
+  border-inline-start-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+.product-status-summary-published {
+  border-inline-start-color: var(--success-border);
+  background: var(--success-bg);
+}
+.product-status-summary-archived {
+  border-inline-start-color: var(--border-control);
+  background: var(--surface-subtle);
+}
+.badge-draft { color: var(--warning); }
+.badge-archived { color: var(--muted); }
+.badge-neutral { color: var(--muted); background: var(--surface-subtle); border-color: var(--border-control); }
+.preview-locale-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.preview-locale-controls .badge { margin-inline-start: 0; }
+.preview-note { max-inline-size: 30rem; inline-size: 100%; margin: 0; }
+.storefront-meta-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-inline-size: 0;
+}
+.storefront-meta-label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.storefront-meta-item a { overflow-wrap: anywhere; }
+.storefront[lang="ar"] { font-family: var(--font-ar); }
+.storefront[lang="en"] { font-family: var(--font-en); }

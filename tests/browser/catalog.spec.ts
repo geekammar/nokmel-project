@@ -18,10 +18,11 @@ async function waitForHydration(page: Page) {
 async function login(page: Page, email: string) {
   await page.goto("/en/login");
   await waitForHydration(page);
+  const submit = page.getByRole("button", { name: "Sign in" });
+  await expect(submit).toBeEnabled();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await submit.click();
   await expect(page).toHaveURL(/\/en\/app$/);
 }
 
@@ -56,7 +57,7 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await page.getByLabel("Price").fill("not-a-price");
   await page.getByLabel("On-hand stock").fill("3");
   await page.getByRole("button", { name: "Create draft" }).click();
-  await expect(page.locator(".form-error")).toBeVisible();
+  await expect(page.locator(".field-error")).toBeVisible();
   await expect(page.getByLabel("Product name in English")).toHaveValue("Store A Tea");
   await expect(page.getByLabel("Product link")).toHaveValue("a-tea");
   await expect(page.getByLabel("On-hand stock")).toHaveValue("3");
@@ -80,7 +81,7 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await expect(page.locator(".badge-published")).toHaveText("Published");
 
   const storeId = new URL(page.url()).pathname.split("/")[4];
-  await page.goto(`/en/app/stores/${storeId}/preview`);
+  await page.goto(`/en/app/stores/${storeId}/preview?lang=en`);
   await expect(page.getByRole("heading", { level: 1, name: "Store A" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: "Store A Tea" })).toBeVisible();
   await expect(page.getByText("Store B Tea")).toHaveCount(0);
@@ -96,15 +97,22 @@ test("the second tenant publishes separately in Arabic on a phone", async ({ pag
   await openStore(page, "Store B");
   await page.getByRole("link", { name: "Preview store" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/preview$/);
-  await expect(page.getByRole("heading", { level: 3, name: "Store B Tea" })).toBeVisible();
-  await expect(page.getByText("Store A Tea")).toHaveCount(0);
-  await expectPhoneWidth(page);
 
-  await page.locator(".preview-toolbar").getByRole("link", { name: "العربية" }).click();
-  await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/preview$/);
-  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  // The dashboard stays English while the customer view opens in the store's
+  // default language (Arabic for Store B).
+  await expect(page.getByRole("link", { name: "Back to store setup" })).toBeVisible();
+  await expect(page.getByText("Preview language: العربية")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "متجر ب" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: "شاي المتجر ب" })).toBeVisible();
+  await expect(page.getByText("Store B Tea")).toHaveCount(0);
+  await expectPhoneWidth(page);
+
+  await page.locator(".preview-toolbar").getByRole("link", { name: "Preview in English" }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/preview\?lang=en$/);
+  await expect(page.getByRole("link", { name: "Back to store setup" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Store B" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Store B Tea" })).toBeVisible();
+  await expect(page.getByText("شاي المتجر ب")).toHaveCount(0);
   await expectPhoneWidth(page);
 
   mkdirSync("docs/evidence/p02", { recursive: true });

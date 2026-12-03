@@ -48,7 +48,7 @@ export default async function MerchantProductsPage({
   return (
     <div className="workspace-stack">
       <div className="section-heading store-heading">
-        <h1>{copy.products.title}</h1>
+        <h1 id="products-title">{copy.products.title}</h1>
         <p className="muted">{copy.products.description}</p>
         <p>
           <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products/categories`}>
@@ -58,12 +58,6 @@ export default async function MerchantProductsPage({
       </div>
 
       <section className="panel" aria-labelledby="products-title">
-        <div className="section-heading-inline">
-          <div>
-            <h2 id="products-title">{copy.products.title}</h2>
-            <p className="muted">{copy.products.description}</p>
-          </div>
-        </div>
         <ProductList
           locale={locale}
           storeId={storeId}

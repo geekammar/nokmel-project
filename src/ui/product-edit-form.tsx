@@ -2,13 +2,31 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { FieldError } from "./field-error";
 import { MediaUploadField } from "./media-upload";
 import { parseMoneyInput } from "./money";
+import { ProductStatusBadge } from "./product-status";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Category = { id: string; nameAr: string; nameEn: string; enabled: boolean };
+function fieldMessage(
+  errors: Record<string, string>,
+  copy: CatalogCopy["common"]["fieldErrors"],
+  code: string | null,
+  field: string | null,
+): string | null {
+  if (!field) return null;
+  if (code === "slug_taken" || code === "media_invalid" || code === "upload_disabled") {
+    return code ? errors[code] : null;
+  }
+  const known = copy[field as keyof typeof copy];
+  if (known) return known;
+  return code ? errors[code] ?? errors.invalid_input : errors.invalid_input;
+}
+
 type Product = {
   id: string;
   categoryId: string;
@@ -67,12 +85,14 @@ export function ProductEditForm({
   const [saved, setSaved] = useState(() => snapshot(product));
   const [pending, setPending] = useState<"save" | "publish" | "archive" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const current = { categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock, saleEnabled, featuredOffer };
   const dirty = imageChanged || JSON.stringify(current) !== JSON.stringify(saved);
   const archived = status === "archived";
+  const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,12 +100,14 @@ export function ProductEditForm({
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
     if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
-      setError(errorMessage(errors, "invalid_input"));
+      setError(null);
+      setErrorCode("invalid_input");
       setFieldError(priceMinor === null ? "priceMinor" : "onHand");
       return;
     }
     setPending("save");
     setError(null);
+    setErrorCode(null);
     setFieldError(null);
     setNotice(null);
     try {
@@ -116,8 +138,11 @@ export function ProductEditForm({
       setNotice(copy.saved);
       router.refresh();
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-      setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+      const code = caught instanceof Error ? caught.message : "internal";
+      const field = caught instanceof ApiClientError ? caught.field ?? null : null;
+      setErrorCode(code);
+      setFieldError(field);
+      setError(field ? null : errorMessage(errors, code));
     } finally {
       setPending(null);
     }
@@ -181,10 +206,25 @@ export function ProductEditForm({
           <h2>{copy.title}</h2>
           <p className="muted">{copy.description}</p>
         </div>
-        <span className={`badge badge-${status}`}>{labels.productStatus[status]}</span>
+        <ProductStatusBadge status={status} labels={labels} />
       </div>
       <p className="muted">{copy.revision}: {revision}</p>
-      {status === "archived" ? <p className="form-notice">{copy.archivedHint}</p> : null}
+      <div className={`product-status-summary product-status-summary-${status}`}>
+        <strong>{copy.statusTitle}</strong>
+        <p>
+          {status === "draft"
+            ? copy.draftVisibility
+            : status === "published"
+              ? copy.publishedVisibility
+              : copy.archivedHint}
+        </p>
+        {status === "draft" ? <p className="form-note">{copy.nextActionDraft}</p> : null}
+        <p>
+          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/preview`}>
+            {copy.previewAction}
+          </Link>
+        </p>
+      </div>
       <form className="form-card form-card-flat" onSubmit={save} noValidate>
         <fieldset disabled={disabled || archived || pending !== null} className="fieldset-reset">
           <div className="field-row">
@@ -199,6 +239,11 @@ export function ProductEditForm({
                 value={nameAr}
                 onChange={(event) => setNameAr(event.target.value)}
                 aria-invalid={fieldError === "nameAr" || undefined}
+                aria-describedby={fieldError === "nameAr" ? "product-name-ar-error" : undefined}
+              />
+              <FieldError
+                id="product-name-ar-error"
+                message={fieldError === "nameAr" ? inlineFieldError : null}
               />
             </div>
             <div className="field">
@@ -212,6 +257,11 @@ export function ProductEditForm({
                 value={nameEn}
                 onChange={(event) => setNameEn(event.target.value)}
                 aria-invalid={fieldError === "nameEn" || undefined}
+                aria-describedby={fieldError === "nameEn" ? "product-name-en-error" : undefined}
+              />
+              <FieldError
+                id="product-name-en-error"
+                message={fieldError === "nameEn" ? inlineFieldError : null}
               />
             </div>
           </div>
@@ -226,6 +276,11 @@ export function ProductEditForm({
                 value={slug}
                 onChange={(event) => setSlug(event.target.value)}
                 aria-invalid={fieldError === "slug" || undefined}
+                aria-describedby={fieldError === "slug" ? "product-slug-error" : undefined}
+              />
+              <FieldError
+                id="product-slug-error"
+                message={fieldError === "slug" ? inlineFieldError : null}
               />
             </div>
             <div className="field">
@@ -234,6 +289,8 @@ export function ProductEditForm({
                 id="product-category"
                 value={categoryId}
                 onChange={(event) => setCategoryId(event.target.value)}
+                aria-invalid={fieldError === "categoryId" || undefined}
+                aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
               >
                 {categories.map((category) => (
                   <option key={category.id} value={category.id}>
@@ -242,6 +299,10 @@ export function ProductEditForm({
                   </option>
                 ))}
               </select>
+              <FieldError
+                id="product-category-error"
+                message={fieldError === "categoryId" ? inlineFieldError : null}
+              />
             </div>
           </div>
           <div className="field-row">
@@ -255,6 +316,12 @@ export function ProductEditForm({
                 maxLength={1000}
                 value={descriptionAr}
                 onChange={(event) => setDescriptionAr(event.target.value)}
+                aria-invalid={fieldError === "descriptionAr" || undefined}
+                aria-describedby={fieldError === "descriptionAr" ? "product-description-ar-error" : undefined}
+              />
+              <FieldError
+                id="product-description-ar-error"
+                message={fieldError === "descriptionAr" ? inlineFieldError : null}
               />
             </div>
             <div className="field">
@@ -267,6 +334,12 @@ export function ProductEditForm({
                 maxLength={1000}
                 value={descriptionEn}
                 onChange={(event) => setDescriptionEn(event.target.value)}
+                aria-invalid={fieldError === "descriptionEn" || undefined}
+                aria-describedby={fieldError === "descriptionEn" ? "product-description-en-error" : undefined}
+              />
+              <FieldError
+                id="product-description-en-error"
+                message={fieldError === "descriptionEn" ? inlineFieldError : null}
               />
             </div>
           </div>
@@ -281,6 +354,11 @@ export function ProductEditForm({
                 value={price}
                 onChange={(event) => setPrice(event.target.value)}
                 aria-invalid={fieldError === "priceMinor" || undefined}
+                aria-describedby={fieldError === "priceMinor" ? "product-price-error" : undefined}
+              />
+              <FieldError
+                id="product-price-error"
+                message={fieldError === "priceMinor" ? inlineFieldError : null}
               />
             </div>
             <div className="field">
@@ -293,6 +371,11 @@ export function ProductEditForm({
                 value={stock}
                 onChange={(event) => setStock(event.target.value)}
                 aria-invalid={fieldError === "onHand" || undefined}
+                aria-describedby={fieldError === "onHand" ? "product-stock-error" : undefined}
+              />
+              <FieldError
+                id="product-stock-error"
+                message={fieldError === "onHand" ? inlineFieldError : null}
               />
             </div>
           </div>

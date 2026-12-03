@@ -14,8 +14,11 @@ export const dynamic = "force-dynamic";
 
 export default async function MerchantCategoriesPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/products/categories">) {
   const { locale, storeId } = await params;
+  const { from } = await searchParams;
+  const fromProduct = from === "product";
   if (!isLocale(locale)) notFound();
   const principal = await requireUserPage(locale);
   const csrf = await pageCsrfToken(locale);
@@ -43,12 +46,24 @@ export default async function MerchantCategoriesPage({
       <div className="section-heading store-heading">
         <p>
           <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
-            {copy.common.back}
+            {fromProduct ? copy.categories.backToProductDraft : copy.common.back}
           </Link>
         </p>
-        <h1>{copy.categories.title}</h1>
+        <h1 id="categories-title">{copy.categories.title}</h1>
         <p className="muted">{copy.categories.description}</p>
       </div>
+      {fromProduct ? (
+        <div className="next-step-callout" role="note">
+          <span className="next-step-kicker">{copy.products.nextStepTitle}</span>
+          <strong>{copy.categories.fromProductTitle}</strong>
+          <p className="muted">{copy.categories.fromProductHint}</p>
+          <p>
+            <Link className="button" href={`/${locale}/app/stores/${storeId}/products`}>
+              {copy.categories.backToProductDraft}
+            </Link>
+          </p>
+        </div>
+      ) : null}
       <CategoryManager
         storeId={storeId}
         categories={categories}

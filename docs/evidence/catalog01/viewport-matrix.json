@@ -1,0 +1,294 @@
+[
+  {
+    "name": "after-products-no-category-ar-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-products-no-category-ar-320.png",
+    "width": 320,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-products-no-category-en-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-products-no-category-ar-360-dark.png",
+    "width": 360,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-product-editor-draft-ar-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-product-editor-draft-ar-360-dark.png",
+    "width": 360,
+    "height": 844,
+    "colorScheme": "dark",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-product-editor-draft-en-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-product-editor-draft-en-1280.png",
+    "width": 1280,
+    "height": 900,
+    "colorScheme": "light"
+  },
+  {
+    "name": "after-preview-empty-ar-320-light.png",
+    "width": 320,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-360-light.png",
+    "width": 360,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-390-light.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-1280-light.png",
+    "width": 1280,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 1280,
+    "clientWidth": 1280,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-320-dark.png",
+    "width": 320,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-360-dark.png",
+    "width": 360,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-390-dark.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-1280-dark.png",
+    "width": 1280,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 1280,
+    "clientWidth": 1280,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-ar-ar-390-light.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-preview-empty-en-en-390-light.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "preview-empty-cover-box",
+    "width": 352,
+    "height": 198,
+    "ratio": 1.7777777777777777
+  },
+  {
+    "name": "after-preview-published-en-320-light.png",
+    "width": 320,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-360-light.png",
+    "width": 360,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-390-light.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-1280-light.png",
+    "width": 1280,
+    "height": 900,
+    "colorScheme": "light",
+    "scrollWidth": 1280,
+    "clientWidth": 1280,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-320-dark.png",
+    "width": 320,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-360-dark.png",
+    "width": 360,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-390-dark.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-en-1280-dark.png",
+    "width": 1280,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 1280,
+    "clientWidth": 1280,
+    "dir": "ltr",
+    "lang": "en"
+  },
+  {
+    "name": "after-preview-published-ar-390-dark.png",
+    "width": 390,
+    "height": 900,
+    "colorScheme": "dark",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-products-list-ar-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "rtl",
+    "lang": "ar"
+  },
+  {
+    "name": "after-products-list-en-390.png",
+    "width": 390,
+    "height": 844,
+    "colorScheme": "light",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "dir": "ltr",
+    "lang": "en"
+  }
+]

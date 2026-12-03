@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { FieldError } from "./field-error";
 import { MediaUploadField } from "./media-upload";
 import { parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
@@ -70,6 +71,7 @@ function clearDraft(storeId: string) {
 // of direct setState calls (react-hooks/set-state-in-effect).
 function applyDraftToForm(
   draft: Draft | null,
+  restored: boolean,
   setters: {
     setCategoryId: (value: string) => void;
     setNameAr: (value: string) => void;
@@ -84,7 +86,7 @@ function applyDraftToForm(
   },
 ) {
   setters.setDraftReady(true);
-  if (!draft || !draftHasContent(draft)) return;
+  if (!draft || !restored) return;
   setters.setCategoryId(draft.categoryId);
   setters.setNameAr(draft.nameAr);
   setters.setNameEn(draft.nameEn);
@@ -101,6 +103,21 @@ function draftHasContent(draft: Draft): boolean {
     draft.nameAr, draft.nameEn, draft.slug, draft.descriptionAr,
     draft.descriptionEn, draft.price,
   ].some((value) => value.length > 0) || draft.stock !== "0";
+}
+
+function fieldMessage(
+  errors: Record<string, string>,
+  copy: CatalogCopy["common"]["fieldErrors"],
+  code: string | null,
+  field: string | null,
+): string | null {
+  if (!field) return null;
+  if (code === "slug_taken" || code === "media_invalid" || code === "upload_disabled") {
+    return code ? errors[code] : null;
+  }
+  const known = copy[field as keyof typeof copy];
+  if (known) return known;
+  return code ? errors[code] ?? errors.invalid_input : errors.invalid_input;
 }
 
 export function ProductCreateForm({
@@ -135,6 +152,7 @@ export function ProductCreateForm({
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
@@ -143,11 +161,23 @@ export function ProductCreateForm({
     ?? "";
 
   const noCategory = categories.length === 0;
+  const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
+  const showDraftRestored = draftRestored && draftHasContent({
+    categoryId: selectedCategory,
+    nameAr,
+    nameEn,
+    slug,
+    descriptionAr,
+    descriptionEn,
+    price,
+    stock,
+  });
 
   // Restore the non-sensitive draft after hydration so the merchant can leave
   // to add a category and come back to finish the product.
   useEffect(() => {
-    applyDraftToForm(readDraft(storeId), {
+    const draft = readDraft(storeId);
+    applyDraftToForm(draft, draft !== null && draftHasContent(draft), {
       setCategoryId,
       setNameAr,
       setNameEn,
@@ -183,12 +213,14 @@ export function ProductCreateForm({
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
     if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
-      setError(errorMessage(errors, "invalid_input"));
+      setError(null);
+      setErrorCode("invalid_input");
       setFieldError(priceMinor === null ? "priceMinor" : "onHand");
       return;
     }
     setPending(true);
     setError(null);
+    setErrorCode(null);
     setFieldError(null);
     try {
       const result = await postJson<{ product: { id: string } }>(
@@ -211,8 +243,11 @@ export function ProductCreateForm({
       setOperationKey(crypto.randomUUID());
       router.push(`/${locale}/app/stores/${storeId}/products/${result.product.id}`);
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-      setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+      const code = caught instanceof Error ? caught.message : "internal";
+      const field = caught instanceof ApiClientError ? caught.field ?? null : null;
+      setErrorCode(code);
+      setFieldError(field);
+      setError(field ? null : errorMessage(errors, code));
       setPending(false);
     }
   }
@@ -220,8 +255,22 @@ export function ProductCreateForm({
   return (
     <section className="panel" aria-labelledby="new-product-title">
       <h2 id="new-product-title">{copy.createTitle}</h2>
-      {draftRestored ? <StateMessage kind="info">{copy.draftRestored}</StateMessage> : null}
-      <form className="form-card form-card-flat" onSubmit={submit} noValidate>
+      {noCategory ? (
+        <div className="next-step-callout" role="note">
+          <span className="next-step-kicker">{copy.nextStepTitle}</span>
+          <strong>{copy.noCategoryTitle}</strong>
+          <p className="muted">{copy.noCategoryHint}</p>
+        </div>
+      ) : null}
+      {showDraftRestored ? <StateMessage kind="info">{copy.draftRestored}</StateMessage> : null}
+      <form
+        className="form-card form-card-flat"
+        onSubmit={submit}
+        onChange={() => {
+          if (draftRestored) setDraftRestored(false);
+        }}
+        noValidate
+      >
         <div className="field-row">
           <div className="field">
             <label htmlFor="new-product-name-ar">{copy.nameAr}</label>
@@ -236,6 +285,11 @@ export function ProductCreateForm({
                 setNameAr(event.target.value);
               }}
               aria-invalid={fieldError === "nameAr" || undefined}
+              aria-describedby={fieldError === "nameAr" ? "new-product-name-ar-error" : undefined}
+            />
+            <FieldError
+              id="new-product-name-ar-error"
+              message={fieldError === "nameAr" ? inlineFieldError : null}
             />
           </div>
           <div className="field">
@@ -251,6 +305,11 @@ export function ProductCreateForm({
                 setNameEn(event.target.value);
               }}
               aria-invalid={fieldError === "nameEn" || undefined}
+              aria-describedby={fieldError === "nameEn" ? "new-product-name-en-error" : undefined}
+            />
+            <FieldError
+              id="new-product-name-en-error"
+              message={fieldError === "nameEn" ? inlineFieldError : null}
             />
           </div>
         </div>
@@ -268,6 +327,11 @@ export function ProductCreateForm({
                 setSlug(event.target.value);
               }}
               aria-invalid={fieldError === "slug" || undefined}
+              aria-describedby={fieldError === "slug" ? "new-product-slug-error" : undefined}
+            />
+            <FieldError
+              id="new-product-slug-error"
+              message={fieldError === "slug" ? inlineFieldError : null}
             />
           </div>
           {noCategory ? (
@@ -284,6 +348,8 @@ export function ProductCreateForm({
                 onChange={(event) => {
                   setCategoryId(event.target.value);
                 }}
+                aria-invalid={fieldError === "categoryId" || undefined}
+                aria-describedby={fieldError === "categoryId" ? "new-product-category-error" : undefined}
               >
                 {categories.map((category) => (
                   <option key={category.id} value={category.id}>
@@ -292,6 +358,10 @@ export function ProductCreateForm({
                   </option>
                 ))}
               </select>
+              <FieldError
+                id="new-product-category-error"
+                message={fieldError === "categoryId" ? inlineFieldError : null}
+              />
             </div>
           )}
         </div>
@@ -308,6 +378,12 @@ export function ProductCreateForm({
               onChange={(event) => {
                 setDescriptionAr(event.target.value);
               }}
+              aria-invalid={fieldError === "descriptionAr" || undefined}
+              aria-describedby={fieldError === "descriptionAr" ? "new-product-description-ar-error" : undefined}
+            />
+            <FieldError
+              id="new-product-description-ar-error"
+              message={fieldError === "descriptionAr" ? inlineFieldError : null}
             />
           </div>
           <div className="field">
@@ -322,6 +398,12 @@ export function ProductCreateForm({
               onChange={(event) => {
                 setDescriptionEn(event.target.value);
               }}
+              aria-invalid={fieldError === "descriptionEn" || undefined}
+              aria-describedby={fieldError === "descriptionEn" ? "new-product-description-en-error" : undefined}
+            />
+            <FieldError
+              id="new-product-description-en-error"
+              message={fieldError === "descriptionEn" ? inlineFieldError : null}
             />
           </div>
         </div>
@@ -339,6 +421,11 @@ export function ProductCreateForm({
                 setPrice(event.target.value);
               }}
               aria-invalid={fieldError === "priceMinor" || undefined}
+              aria-describedby={fieldError === "priceMinor" ? "new-product-price-error" : undefined}
+            />
+            <FieldError
+              id="new-product-price-error"
+              message={fieldError === "priceMinor" ? inlineFieldError : null}
             />
           </div>
           <div className="field">
@@ -353,6 +440,11 @@ export function ProductCreateForm({
                 setStock(event.target.value);
               }}
               aria-invalid={fieldError === "onHand" || undefined}
+              aria-describedby={fieldError === "onHand" ? "new-product-stock-error" : undefined}
+            />
+            <FieldError
+              id="new-product-stock-error"
+              message={fieldError === "onHand" ? inlineFieldError : null}
             />
           </div>
         </div>
@@ -373,14 +465,13 @@ export function ProductCreateForm({
           <div className="product-create-actions">
             <Link
               className="button"
-              href={`/${locale}/app/stores/${storeId}/products/categories`}
+              href={`/${locale}/app/stores/${storeId}/products/categories?from=product`}
             >
-              {copy.addCategoryAction}
+              {copy.addCategoryAndContinue}
             </Link>
             <button className="button button-secondary" type="submit" disabled>
               {copy.create}
             </button>
-            <p className="form-note">{copy.noCategoryHint}</p>
           </div>
         ) : (
           <button className="button" type="submit" disabled={pending}>

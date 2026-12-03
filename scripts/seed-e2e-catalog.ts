@@ -440,9 +440,48 @@ async function main() {
     fRevision = result.order.revision;
   }
 
+  // Store G — draft store with a storefront language and no cover, no support
+  // phone and no catalog. CATALOG-01 uses it for the empty preview and the
+  // hidden support row; the empty phone is synthetic legacy data, not a state
+  // the settings form allows a merchant to save.
+  const storeG = await createDraftStore(db, admin, { name: "Store G", operationKey: randomUUID() });
+  const merchantG = await acceptMerchant(admin, storeG.store.id, "merchant-g@example.test");
+  await updateStoreSettings(db, merchantG, {
+    storeId: storeG.store.id,
+    nameAr: "متجر ز",
+    nameEn: "Store G",
+    greetingAr: "أهلًا بك في متجر ز",
+    greetingEn: "Welcome to Store G",
+    supportPhone: "+201000000011",
+    defaultLocale: "en",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set support_phone = '' where id = ${storeG.store.id}`);
+
+  // Store H — active with identity but no categories or products. CATALOG-01
+  // uses it for the full add-category → return-to-draft journey without
+  // touching stores used by the shell and settings suites.
+  const storeH = await createDraftStore(db, admin, { name: "Store H", operationKey: randomUUID() });
+  const merchantH = await acceptMerchant(admin, storeH.store.id, "merchant-h@example.test");
+  await updateStoreSettings(db, merchantH, {
+    storeId: storeH.store.id,
+    nameAr: "متجر ح",
+    nameEn: "Store H",
+    greetingAr: "أهلًا بك في متجر ح",
+    greetingEn: "Welcome to Store H",
+    supportPhone: "+201000000012",
+    defaultLocale: "ar",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await db.execute(sql`update stores set status = 'active' where id = ${storeH.store.id}`);
+
   process.stdout.write(
     JSON.stringify({
-      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id, e: storeE.store.id, f: storeF.store.id },
+      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id, e: storeE.store.id, f: storeF.store.id, g: storeG.store.id, h: storeH.store.id },
       categories: { a: categoryA.id, b: categoryB.id, d: categoryD.id },
       orders: {
         a: seededOrder.order.id,
