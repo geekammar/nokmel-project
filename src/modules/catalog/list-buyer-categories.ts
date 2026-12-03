@@ -13,7 +13,7 @@ export type BuyerCategory = {
 export async function listBuyerCategories(
   db: Executor,
   storeIdValue: unknown,
-  input: { locale: "ar" | "en"; limit?: number },
+  input: { locale: "ar" | "en"; limit?: number; offset?: number },
 ): Promise<BuyerCategory[]> {
   const storeId = assertUuid(storeIdValue, "storeId");
   const limit = Math.min(Math.max(input.limit ?? 8, 1), 20);
@@ -38,7 +38,8 @@ export async function listBuyerCategories(
     .where(and(eq(categories.storeId, storeId), eq(categories.enabled, true)))
     .groupBy(categories.id, categories.slug, categories.nameAr, categories.nameEn)
     .orderBy(asc(categories.createdAt), asc(categories.id))
-    .limit(limit);
+    .limit(limit)
+    .offset(input.offset ?? 0);
   return rows.map((row) => ({
     id: row.id,
     slug: row.slug,

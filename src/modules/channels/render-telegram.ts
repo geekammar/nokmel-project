@@ -1,7 +1,8 @@
+import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
 import type { BuyerCatalogItem } from "../catalog";
 import type { BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
-import type { TelegramKeyboard } from "./telegram-provider";
+import type { TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice } from "./copy";
@@ -9,7 +10,7 @@ import { encodeChannelCallback, type ChannelCallback } from "./validation";
 
 export type RenderedChannelView =
   | { kind: "text"; text: string; keyboard: TelegramKeyboard }
-  | { kind: "photo"; photoUrl: string; caption: string; keyboard: TelegramKeyboard };
+  | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string; keyboard: TelegramKeyboard };
 
 export type RenderedReceipt = {
   text: string;
@@ -21,8 +22,33 @@ function truncate(value: string, maximum: number): string {
   return `${value.slice(0, Math.max(0, maximum - 1))}…`;
 }
 
-function button(text: string, callback: ChannelCallback) {
-  return { text: truncate(text, 40), callbackData: encodeChannelCallback(callback) };
+const buttonAppearance: Partial<Record<ChannelCallback["action"], { icon: string; style?: TelegramInlineButton["style"] }>> = {
+  home: { icon: "🏠" },
+  browse: { icon: "🛍️", style: "primary" },
+  cart: { icon: "🛒", style: "primary" },
+  categories: { icon: "📂" },
+  category: { icon: "📁" },
+  languages: { icon: "🌐" },
+  search: { icon: "🔎" },
+  orders: { icon: "📦" },
+  offers: { icon: "🏷️" },
+  ask_seller: { icon: "💬" },
+  checkout_start: { icon: "✅", style: "success" },
+  confirm_cod: { icon: "✅", style: "success" },
+  quantity: { icon: "➕", style: "primary" },
+  add_to_cart: { icon: "🛒", style: "success" },
+  remove_item: { icon: "🗑️", style: "danger" },
+  pay_start: { icon: "💳", style: "success" },
+  zone: { icon: "📍" },
+};
+
+function button(text: string, callback: ChannelCallback): TelegramInlineButton {
+  const appearance = buttonAppearance[callback.action];
+  return {
+    text: truncate(appearance ? `${appearance.icon} ${text}` : text, 40),
+    callbackData: encodeChannelCallback(callback),
+    ...(appearance?.style ? { style: appearance.style } : {}),
+  };
 }
 
 function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
@@ -33,7 +59,7 @@ function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
       button(copy.myOrders, { action: "orders", revision }),
       button(copy.search, { action: "search", revision }),
     ],
-    [button(copy.language, { action: "locale", revision, locale: locale === "ar" ? "en" : "ar" })],
+    [button(copy.language, { action: "languages", revision })],
   ];
 }
 
@@ -122,44 +148,72 @@ export function renderChannelView(
   if (view.kind === "home") {
     const lines = [view.storeName];
     if (view.greeting) lines.push("", view.greeting);
-    const keyboard: TelegramKeyboard = [
-      [button(copy.browse, { action: "browse", revision: input.revision })],
-      [button(cartLabel, { action: "cart", revision: input.revision })],
-    ];
-    if (view.hasOffers && !view.hiddenEntries.includes("offers")) {
-      keyboard.push([button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision: input.revision })]);
-    }
+    const revision = input.revision;
     const categoryButtons = view.categories.map((category) =>
-      button(category.name, { action: "category", revision: input.revision, id: category.id }),
+      button(category.name, { action: "category", revision, id: category.id }),
     );
-    if (!view.hiddenEntries.includes("categories") && categoryButtons.length > 0) {
-      lines.push("", copy.categories);
+    const categoryRows: TelegramKeyboard = [];
+    if (view.categoryLayout === "expanded") {
       for (let index = 0; index < categoryButtons.length; index += 2) {
-        keyboard.push(categoryButtons.slice(index, index + 2));
+        categoryRows.push(categoryButtons.slice(index, index + 2));
       }
+      if (view.hasMoreCategories) categoryRows.push([button(copy.categories, { action: "categories", revision })]);
+    } else if (categoryButtons.length) {
+      categoryRows.push([button(copy.categories, { action: "categories", revision })]);
     }
-    const options = [
-      { key: "orders", item: button(copy.myOrders, { action: "orders", revision: input.revision }) },
-      { key: "search", item: button(copy.search, { action: "search", revision: input.revision }) },
-      { key: "locale", item: button(copy.language, {
-        action: "locale", revision: input.revision, locale: input.locale === "ar" ? "en" : "ar",
-      }) },
-    ].filter(({ key }) => !view.hiddenEntries.includes(key));
-    if (view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername) &&
-        !view.hiddenEntries.includes("contact")) {
-      keyboard.push([{ text: input.locale === "ar" ? "تواصل معنا" : "Contact us", url: `https://t.me/${view.contactUsername}` }]);
-    }
-    for (let index = 0; index < options.length; index += 2) {
-      keyboard.push(options.slice(index, index + 2).map(({ item }) => item));
-    }
+    const rows: Record<StorefrontAction, TelegramKeyboard> = {
+      products: [[button(copy.browse, { action: "browse", revision })]],
+      cart: [[button(cartLabel, { action: "cart", revision })]],
+      offers: view.hasOffers ? [[button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision })]] : [],
+      categories: categoryRows,
+      contact: view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
+        ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
+      orders: [[button(copy.myOrders, { action: "orders", revision })]],
+      search: [[button(copy.search, { action: "search", revision })]],
+      locale: [[button(copy.language, { action: "languages", revision })]],
+    };
+    const order = isStorefrontOrder(view.storefrontOrder) ? view.storefrontOrder : defaultStorefrontOrder;
+    const keyboard = order.flatMap((action) =>
+      action !== "products" && action !== "cart" && view.hiddenEntries.includes(action) ? [] : rows[action],
+    );
     return view.coverMediaId
       ? {
           kind: "photo",
           photoUrl: `${input.appOrigin}/api/media/${view.coverMediaId}`,
+          mediaId: view.coverMediaId,
           caption: truncate(lines.join("\n"), 1_000),
           keyboard,
         }
       : { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  }
+
+  if (view.kind === "languages") {
+    return {
+      kind: "text",
+      text: input.locale === "ar" ? "اللغات\n\nاختر لغة المتجر" : "Languages\n\nChoose your store language",
+      keyboard: [
+        [button("العربية", { action: "locale", revision: input.revision, locale: "ar" }),
+          button("English", { action: "locale", revision: input.revision, locale: "en" })],
+        [button(copy.back, { action: "back", revision: input.revision })],
+      ],
+    };
+  }
+  if (view.kind === "categories") {
+    const navigation = [
+      ...(view.hasPrevious ? [button(copy.previous, { action: "previous", revision: input.revision })] : []),
+      ...(view.hasNext ? [button(copy.next, { action: "next", revision: input.revision })] : []),
+    ];
+    return {
+      kind: "text",
+      text: view.categories.length ? copy.categories : `${copy.categories}\n\n${copy.empty}`,
+      keyboard: [
+        ...view.categories.map((category) => [button(category.name, { action: "category", revision: input.revision, id: category.id })]),
+        ...(navigation.length ? [navigation] : []),
+        [button(copy.browse, { action: "browse", revision: input.revision })],
+        [button(copy.home, { action: "home", revision: input.revision }),
+          button(cartLabel, { action: "cart", revision: input.revision })],
+      ],
+    };
   }
 
   if (view.kind === "results") {
@@ -304,6 +358,13 @@ export function renderChannelView(
       return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
     }
     if (view.step === "zone") {
+      if (view.hideZoneChooser) {
+        return {
+          kind: "text", text: copy.checkoutTitle,
+          keyboard: [[button(copy.checkout, { action: "checkout_start", revision: input.revision })],
+            [button(copy.back, { action: "back", revision: input.revision })]],
+        };
+      }
       const lines = [copy.checkoutTitle, "", copy.chooseZone];
       if (view.zones.length === 0) lines.push("", copy.noZones);
       const keyboard: TelegramKeyboard = view.zones.map((zone) => [
@@ -326,6 +387,7 @@ export function renderChannelView(
         kind: "text",
         text: `${copy.checkoutTitle}\n\n${copy.checkoutStale}`,
         keyboard: [
+          [button(copy.checkout, { action: "checkout_start", revision: input.revision })],
           [
             button(copy.cart, { action: "cart", revision: input.revision }),
             button(copy.home, { action: "home", revision: input.revision }),
@@ -365,7 +427,7 @@ export function renderChannelView(
       `${copy.nameLabel}: ${quote.customerName}`,
       `${copy.phoneLabel}: ${quote.customerPhone}`,
       `${copy.addressLabel}: ${quote.addressText}`,
-      `${copy.zoneLabel}: ${quote.zoneName}`,
+      ...(view.hideZoneChooser ? [] : [`${copy.zoneLabel}: ${quote.zoneName}`]),
     );
     const keyboard: TelegramKeyboard = [
       [
@@ -374,7 +436,7 @@ export function renderChannelView(
       ],
       [
         button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
-        button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" }),
+        ...(view.hideZoneChooser ? [] : [button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" })]),
         ...(view.walletEnabled
           ? [button(copy.payWallet, { action: "checkout_edit", revision: input.revision, field: "payment" })]
           : []),
@@ -506,6 +568,7 @@ export function renderChannelView(
     return {
       kind: "photo",
       photoUrl,
+      mediaId: product.imageMediaId,
       caption: truncate(lines.join("\n"), 1_000),
       keyboard,
     };

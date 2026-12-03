@@ -11,7 +11,8 @@ import {
 import { getPublicStorefront } from "../stores";
 import { getBuyerProduct } from "../catalog";
 import { getBuyerOrder, loadOrderByCheckoutKey } from "../checkout";
-import { detectContentType } from "../media";
+import { AppError } from "../identity";
+import { detectContentType, readMediaForViewer } from "../media";
 import {
   dispatchBuyerIntentById,
   loadOrderReceiptIntent,
@@ -166,6 +167,7 @@ async function deliverView(
   notice: ChannelNotice,
   appOrigin: string,
   now: Date,
+  omitPhoto = false,
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
   let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
@@ -227,11 +229,27 @@ async function deliverView(
               : notice === "payment_unavailable"
                 ? `${copy.paymentUnavailable}\n\n`
                 : "";
-  const payload: RenderedChannelView =
+  let payload: RenderedChannelView =
     rendered.kind === "photo"
       ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
       : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
 
+  let photo: Blob | undefined;
+  if (payload.kind === "photo" && omitPhoto) {
+    payload = { kind: "text", text: payload.caption, keyboard: payload.keyboard };
+  }
+  if (payload.kind === "photo" && payload.mediaId) {
+    const media = await readMediaForViewer(db, null, payload.mediaId).catch((error: unknown) => {
+      if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
+      throw error;
+    });
+    if (media && media.storeId === connection.storeId) {
+      photo = new Blob([new Uint8Array(media.bytes)], { type: media.contentType });
+    } else {
+      payload = { kind: "text", text: payload.caption, keyboard: payload.keyboard };
+    }
+  }
+  const headingLength = prefix ? undefined : (payload.kind === "photo" ? payload.caption : payload.text).split("\n", 1)[0].length;
   const view = loaded.view;
   const showWidget = quantityWidgetEnabled && view.kind === "product" &&
     view.selectingQuantity && view.product.inStock;
@@ -239,10 +257,10 @@ async function deliverView(
     await sessionPatch(db, session, { view: "product" }, now);
     return deliverView(db, provider, connection, update, notice, appOrigin, now);
   }
-  const richEligible = view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
+  const richEligible = view.kind === "home" || view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
   const richHtml = richEligible && !session.simpleView && !prefix && process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true"
     && provider.sendRichMessage && provider.editRichMessage
-    ? renderRichView(rendered, session.locale)
+    ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale)
     : undefined;
   const displayKind = showWidget ? "widget" : richHtml ? "text" : payload.kind;
   const fallBackToSimpleView = async () => {
@@ -258,7 +276,7 @@ async function deliverView(
       if (richHtml && provider.editRichMessage) {
         await provider.editRichMessage({
           token, chatId: update.telegramChatId, messageId: activeMessageId,
-          html: richHtml, keyboard: payload.keyboard,
+          html: richHtml, keyboard: payload.keyboard, photo, rtl: session.locale === "ar",
         });
       } else if (payload.kind === "photo") {
         await provider.editMessageMedia({
@@ -266,6 +284,8 @@ async function deliverView(
           chatId: update.telegramChatId,
           messageId: activeMessageId,
           photoUrl: payload.photoUrl,
+          photo,
+          headingLength,
           caption: payload.caption,
           keyboard: payload.keyboard,
         });
@@ -275,6 +295,7 @@ async function deliverView(
           chatId: update.telegramChatId,
           messageId: activeMessageId,
           text: payload.text,
+          headingLength,
           keyboard: payload.keyboard,
         });
       }
@@ -282,6 +303,8 @@ async function deliverView(
       if (!(error instanceof TelegramProviderError)) throw error;
       if (error.code === "message_not_modified") {
         // The active message already shows this view.
+      } else if (error.code === "photo_rejected") {
+        return deliverView(db, provider, connection, update, notice, appOrigin, now, true);
       } else if (error.code === "rich_rejected") {
         return fallBackToSimpleView();
       } else if (error.code === "message_not_found") {
@@ -321,7 +344,7 @@ async function deliverView(
     } else if (richHtml && provider.sendRichMessage) {
       try {
         const sent = await provider.sendRichMessage({
-          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard,
+          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard, photo, rtl: session.locale === "ar",
         });
         activeMessageId = sent.messageId;
       } catch (error) {
@@ -335,15 +358,22 @@ async function deliverView(
         token,
         chatId: update.telegramChatId,
         photoUrl: payload.photoUrl,
+        photo,
+        headingLength,
         caption: payload.caption,
         keyboard: payload.keyboard,
+      }).catch((error: unknown) => {
+        if (error instanceof TelegramProviderError && error.code === "photo_rejected") return null;
+        throw error;
       });
+      if (!sent) return deliverView(db, provider, connection, update, notice, appOrigin, now, true);
       activeMessageId = sent.messageId;
     } else {
       const sent = await provider.sendMessage({
         token,
         chatId: update.telegramChatId,
         text: payload.text,
+        headingLength,
         keyboard: payload.keyboard,
       });
       activeMessageId = sent.messageId;

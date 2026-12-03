@@ -29,7 +29,7 @@ body{font:16px system-ui,sans-serif;margin:0;padding:12px;color:var(--tg-theme-t
 h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}.controls{display:flex;gap:8px;align-items:center}
 button,input{font:inherit;min-height:44px;border:1px solid GrayText;border-radius:8px;padding:0 10px}
 button{background:ButtonFace;color:ButtonText}input{width:64px;color:CanvasText;background:Canvas}
-#save{width:100%;background:#123d78;color:white;margin-top:8px}#save:disabled{opacity:.65}
+#save{width:100%;background:#236b39;color:white;margin-top:8px}#save:disabled{opacity:.65}
 </style>
 <h1>${escape(product.name)}</h1>
 <p id="unit"></p>

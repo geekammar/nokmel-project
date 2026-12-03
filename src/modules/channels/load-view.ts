@@ -19,7 +19,7 @@ import {
 } from "../checkout";
 import { getManualWalletSettingsForCheckout } from "../payments";
 import type { ChannelView } from "./view-models";
-import { CHANNEL_PAGE_LIMIT } from "./notices";
+import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT } from "./notices";
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
 import { channelBotCopy } from "./copy";
 
@@ -51,6 +51,23 @@ export async function loadChannelView(
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
   const actor = { buyerId: session.buyerId, storeId: storefront.id };
+  if (session.view === "languages") return { view: { kind: "languages" }, unavailableProduct: false };
+  if (session.view === "categories") {
+    const page = cursorStackOf(session).length;
+    const [categories, cart] = await Promise.all([
+      listBuyerCategories(executor, storefront.id, {
+        locale: session.locale, limit: CATEGORY_PAGE_SIZE + 1, offset: page * CATEGORY_PAGE_SIZE,
+      }),
+      getBuyerCart(executor, actor),
+    ]);
+    return {
+      view: {
+        kind: "categories", categories: categories.slice(0, CATEGORY_PAGE_SIZE), cartCount: countCartUnits(cart),
+        hasPrevious: page > 0, hasNext: categories.length > CATEGORY_PAGE_SIZE,
+      },
+      unavailableProduct: false,
+    };
+  }
   const requestedProduct = session.view === "product" || session.view === "quantity";
 
   if (requestedProduct && session.productId) {
@@ -124,8 +141,11 @@ export async function loadChannelView(
       session.checkoutStep === "review" && session.checkoutQuoteId
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
         : null;
-    const quote = loadedQuote?.status === "pending" ? loadedQuote : null;
     const zones = await listEnabledShippingZones(executor, storefront.id);
+    const defaultZone = storefront.telegramDefaultZoneId;
+    const quote = loadedQuote?.status === "pending" && (!defaultZone || loadedQuote.zoneId === defaultZone) &&
+      zones.some((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
+      ? loadedQuote : null;
     const selectedZone = zones.find(
       (zone) => zone.id === (quote?.zoneId ?? cart.cart?.zoneId),
     );
@@ -159,6 +179,7 @@ export async function loadChannelView(
             : null,
         paymentMethod,
         walletEnabled: wallet.enabled,
+        hideZoneChooser: storefront.telegramDefaultZoneId !== null,
         zones: zones.slice(0, 20).map((zone) => ({
           id: zone.id,
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
@@ -224,7 +245,7 @@ export async function loadChannelView(
   const [categories, cart, offers] = await Promise.all([
     storefront.hiddenStorefrontEntries.includes("categories") ? [] : listBuyerCategories(executor, storefront.id, {
       locale: session.locale,
-      limit: 8,
+      limit: CATEGORY_PAGE_SIZE + 1,
     }),
     getBuyerCart(executor, actor),
     storefront.hiddenStorefrontEntries.includes("offers") ? null : getBuyerCatalog(executor, storefront.id, { locale: session.locale, limit: 1, offersOnly: true }),
@@ -240,9 +261,12 @@ export async function loadChannelView(
       coverMediaId: storefront.coverMediaId,
       cartCount: countCartUnits(cart),
       hiddenEntries: storefront.hiddenStorefrontEntries,
+      storefrontOrder: storefront.storefrontOrder,
+      categoryLayout: storefront.categoryLayout,
       hasOffers: Boolean(offers?.items.length),
       contactUsername: contactUsername ?? null,
-      categories: categories.map((category) => ({ id: category.id, name: category.name })),
+      hasMoreCategories: categories.length > CATEGORY_PAGE_SIZE,
+      categories: categories.slice(0, CATEGORY_PAGE_SIZE).map((category) => ({ id: category.id, name: category.name })),
     },
     unavailableProduct: requestedProduct,
   };

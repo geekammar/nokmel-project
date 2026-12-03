@@ -31,6 +31,7 @@ import {
   createDraftStore,
   createShippingZone,
   issueInvitation,
+  getStoreSettings,
   updateStoreSettings,
 } from "../../src/modules/stores";
 import {
@@ -112,6 +113,7 @@ type FixtureMessage = {
   chatId: string;
   text: string | null;
   photoUrl: string | null;
+  photo?: Blob;
   keyboard: TelegramKeyboard | undefined;
   deleted: boolean;
 };
@@ -258,6 +260,7 @@ class FixtureProvider implements TelegramProvider {
     token: string;
     chatId: string;
     photoUrl: string;
+    photo?: Blob;
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }> {
@@ -274,6 +277,7 @@ class FixtureProvider implements TelegramProvider {
       chatId: input.chatId,
       text: input.caption,
       photoUrl: input.photoUrl,
+      photo: input.photo,
       keyboard: input.keyboard,
       deleted: false,
     });
@@ -606,7 +610,7 @@ function callbackButton(
 ): string {
   const message = provider.message(messageId);
   if (!message?.keyboard) throw new Error("Expected a keyboard.");
-  const button = message.keyboard.flat().find((item) => predicate(item.text));
+  const button = message.keyboard.flat().find((item) => predicate(item.text.replace(/^[^\p{L}\p{N}]+\s/u, "")));
   if (!button?.callbackData) throw new Error("Expected a callback button.");
   return button.callbackData;
 }
@@ -954,7 +958,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(homeSession.view).toBe("home");
   const homeMessage = provider.message(homeSession.activeMessageId!);
   expect(homeMessage?.text).toContain("Store A");
-  expect(homeMessage?.keyboard?.flat().map((button) => button.text)).toContain("Tea");
+  expect(homeMessage?.keyboard?.flat().map((button) => button.text)).toContain("📂 Categories");
 
   await webhook(
     tenant.connectionId,
@@ -1058,14 +1062,17 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   );
   const { session: afterHome } = await buyerSession(tenant.connectionId, buyerId);
   expect(afterHome.view).toBe("home");
-  const teaData = callbackButton(provider, afterHome.activeMessageId!, (text) => text === "Tea");
+  expect(await clickButton(tenant, provider, buyerId, afterHome.activeMessageId!, (text) => text === "Categories")).toBe("processed");
+  const { session: categorySession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(categorySession.view).toBe("categories");
+  const teaData = callbackButton(provider, categorySession.activeMessageId!, (text) => text === "Tea");
   await webhook(
     tenant.connectionId,
     tenant.secret,
     callbackQuery({
       updateId: nextUpdateId(),
       from: buyerId,
-      messageId: afterHome.activeMessageId!,
+      messageId: categorySession.activeMessageId!,
       data: teaData,
     }),
     provider,
@@ -1106,22 +1113,10 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(searchMessage?.text).toContain("Tea 1");
   expect(searchMessage?.text).not.toContain("Other product");
 
-  const languageData = callbackButton(
-    provider,
-    searchSession.activeMessageId!,
-    (text) => text === "العربية",
-  );
-  await webhook(
-    tenant.connectionId,
-    tenant.secret,
-    callbackQuery({
-      updateId: nextUpdateId(),
-      from: buyerId,
-      messageId: searchSession.activeMessageId!,
-      data: languageData,
-    }),
-    provider,
-  );
+  expect(await clickButton(tenant, provider, buyerId, searchSession.activeMessageId!, (text) => text === "Languages")).toBe("processed");
+  const { session: languageSession } = await buyerSession(tenant.connectionId, buyerId);
+  expect(languageSession.view).toBe("languages");
+  expect(await clickButton(tenant, provider, buyerId, languageSession.activeMessageId!, (text) => text === "العربية")).toBe("processed");
   const { session: arabicSession } = await buyerSession(tenant.connectionId, buyerId);
   expect(arabicSession.locale).toBe("ar");
   expect(provider.message(arabicSession.activeMessageId!)?.text).toContain("نتائج البحث");
@@ -1498,7 +1493,7 @@ async function checkoutToReview(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
   buyerId: string,
-  input: { wallet?: boolean } = {},
+  input: { wallet?: boolean; hideZoneChooser?: boolean } = {},
 ) {
   expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
   expect(await sendText(tenant, provider, buyerId, "/browse")).toBe("processed");
@@ -1524,9 +1519,11 @@ async function checkoutToReview(
   ).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
-  expect(
-    await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
-  ).toBe("processed");
+  if (!input.hideZoneChooser) {
+    expect(
+      await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
+    ).toBe("processed");
+  }
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
   if (input.wallet) {
@@ -1547,6 +1544,43 @@ async function checkoutToReview(
     confirmData,
   };
 }
+
+test("uses the saved cover, merchant menu order and default shipping fee in Telegram", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  const cover = await uploadMedia(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    kind: "store_cover",
+    contentType: "image/png",
+    filename: "cover.png",
+    dataBase64: PNG,
+    operationKey: randomUUID(),
+  });
+  await updateStoreSettings(db, tenant.merchant, {
+    ...settings,
+    storeId: tenant.storeId,
+    categoryLayout: "expanded",
+    storefrontOrder: ["categories", "cart", "products", "offers", "contact", "search", "orders", "locale"],
+    telegramDefaultZoneId: tenant.zone.id,
+    coverMediaId: cover.id,
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+
+  const buyerId = "500999";
+  expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
+  const { session } = await buyerSession(tenant.connectionId, buyerId);
+  const home = provider.message(session.activeMessageId!);
+  expect(home?.keyboard?.slice(0, 3).map((row) => row[0].text)).toEqual(["📁 Tea", "🛒 Cart", "🛍️ All products"]);
+  expect(Buffer.from(await home!.photo!.arrayBuffer()).toString("base64")).toBe(PNG);
+
+  const review = await checkoutToReview(tenant, provider, buyerId, { hideZoneChooser: true });
+  const message = provider.message(review.reviewMessageId);
+  expect(message?.text).toContain("25.00");
+  expect(message?.keyboard?.flat().some((button) => button.callbackData?.endsWith(":z"))).toBe(false);
+});
 
 function orderMessages(provider: FixtureProvider, chatId: string, orderNumber: string) {
   return [...provider.state.messages.values()].filter(
@@ -1796,7 +1830,7 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(walletOrder.paymentRecipientPhone).toBe("01000000000");
 
   const instructions = orderMessages(provider, "500001", walletOrder.orderNumber).find((message) =>
-    message.keyboard?.flat().some((button) => button.text === "Send transfer proof"),
+    message.keyboard?.flat().some((button) => button.text === "💳 Send transfer proof"),
   );
   expect(instructions).toBeTruthy();
   expect(instructions?.text).toContain("Vodafone Cash transfer instructions");
@@ -1856,7 +1890,7 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
     .from(orders)
     .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, second.buyerId)));
   const secondInstructions = orderMessages(provider, "500002", secondOrder.orderNumber).find((message) =>
-    message.keyboard?.flat().some((button) => button.text === "Send transfer proof"),
+    message.keyboard?.flat().some((button) => button.text === "💳 Send transfer proof"),
   );
   expect(secondInstructions).toBeTruthy();
 
@@ -1938,7 +1972,7 @@ test("a private quantity widget validates stock, rejects stale screens and sets 
     const { session: after } = await buyerSession(tenant.connectionId, from);
     expect(after.view).toBe("product");
     expect(provider.message(after.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("Cart (2)");
+      .toContain("🛒 Cart (2)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousFlag;

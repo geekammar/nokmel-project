@@ -26,8 +26,11 @@ function keyboardPayload(keyboard: TelegramKeyboard | undefined): Record<string,
   return {
     inline_keyboard: keyboard.map((row) =>
       row.map((button) => {
-        if (button.url) return { text: button.text, url: button.url };
-        return { text: button.text, callback_data: button.callbackData };
+        return {
+          text: button.text,
+          ...(button.url ? { url: button.url } : { callback_data: button.callbackData }),
+          ...(button.style ? { style: button.style } : {}),
+        };
       }),
     ),
   };
@@ -62,17 +65,39 @@ function messageIdOf(result: unknown): number {
   return messageId as number;
 }
 
+function headingEntities(length?: number) {
+  return length ? [{ type: "bold", offset: 0, length }] : undefined;
+}
+
+function richPayload(input: { html: string; rtl?: boolean; photo?: Blob }) {
+  return {
+    html: input.html,
+    ...(input.rtl ? { is_rtl: true } : {}),
+    ...(input.photo ? { media: [{ id: "storefront", media: { type: "photo", media: "attach://image" } }] } : {}),
+  };
+}
+
 async function call(
   token: string,
   method: string,
   payload: Record<string, unknown>,
+  photo?: Blob,
 ): Promise<unknown> {
+  let form: FormData | undefined;
+  if (photo) {
+    form = new FormData();
+    for (const [key, value] of Object.entries(payload)) {
+      if (value !== undefined) form.set(key, typeof value === "string" ? value : JSON.stringify(value));
+    }
+    const extension = photo.type === "image/jpeg" ? "jpg" : photo.type === "image/webp" ? "webp" : "png";
+    form.set("image", photo, `storefront.${extension}`);
+  }
   let response: Response;
   try {
     response = await fetch(`${API_ORIGIN}/bot${token}/${method}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      headers: form ? undefined : { "Content-Type": "application/json" },
+      body: form ?? JSON.stringify(payload),
       cache: "no-store",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -120,6 +145,9 @@ async function call(
     if (method === "sendRichMessage" || (method === "editMessageText" && payload.rich_message)) {
       throw new TelegramProviderError("rich_rejected");
     }
+    if (response.status === 400 && photo && ["sendPhoto", "editMessageMedia"].includes(method)) {
+      throw new TelegramProviderError("photo_rejected");
+    }
     if (method === "sendWidget") throw new TelegramProviderError("widget_rejected");
     throw new TelegramProviderError("provider_rejected");
   }
@@ -163,6 +191,7 @@ export function createTelegramProvider(): TelegramProvider {
       const result = await call(input.token, "sendMessage", {
         chat_id: input.chatId,
         text: input.text,
+        entities: headingEntities(input.headingLength),
         disable_web_page_preview: true,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       });
@@ -173,6 +202,7 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         message_id: input.messageId,
         text: input.text,
+        entities: headingEntities(input.headingLength),
         disable_web_page_preview: true,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       });
@@ -180,18 +210,18 @@ export function createTelegramProvider(): TelegramProvider {
     async sendRichMessage(input) {
       const result = await call(input.token, "sendRichMessage", {
         chat_id: input.chatId,
-        rich_message: { html: input.html },
+        rich_message: richPayload(input),
         reply_markup: keyboardPayload(input.keyboard),
-      });
+      }, input.photo);
       return { messageId: messageIdOf(result) };
     },
     async editRichMessage(input) {
       await call(input.token, "editMessageText", {
         chat_id: input.chatId,
         message_id: input.messageId,
-        rich_message: { html: input.html },
+        rich_message: richPayload(input),
         reply_markup: keyboardPayload(input.keyboard),
-      });
+      }, input.photo);
     },
     async sendQuantityWidget(input) {
       const result = await call(input.token, "sendWidget", {
@@ -208,10 +238,11 @@ export function createTelegramProvider(): TelegramProvider {
     async sendPhoto(input) {
       const result = await call(input.token, "sendPhoto", {
         chat_id: input.chatId,
-        photo: input.photoUrl,
+        photo: input.photo ? "attach://image" : input.photoUrl,
         caption: input.caption,
+        caption_entities: headingEntities(input.headingLength),
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
-      });
+      }, input.photo);
       return { messageId: messageIdOf(result) };
     },
     async editMessageMedia(input) {
@@ -220,11 +251,12 @@ export function createTelegramProvider(): TelegramProvider {
         message_id: input.messageId,
         media: {
           type: "photo",
-          media: input.photoUrl,
+          media: input.photo ? "attach://image" : input.photoUrl,
           caption: input.caption,
+          caption_entities: headingEntities(input.headingLength),
         },
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
-      });
+      }, input.photo);
     },
     async deleteMessage(input) {
       await call(input.token, "deleteMessage", {

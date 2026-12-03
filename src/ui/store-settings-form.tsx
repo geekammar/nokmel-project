@@ -1,6 +1,6 @@
 "use client";
 
-import { storefrontMenuLabels, type StorefrontMenuEntry } from "@/shared/storefront-menu";
+import { defaultStorefrontOrder, isStorefrontOrder, storefrontMenuLabels, type CategoryLayout, type StorefrontAction } from "@/shared/storefront-menu";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
@@ -18,6 +18,9 @@ type Settings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontOrder: string[];
+  categoryLayout: CategoryLayout;
+  telegramDefaultZoneId: string | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -36,6 +39,7 @@ export function StoreSettingsForm({
   locale,
   storeId,
   settings,
+  shippingZones,
   csrf,
   copy,
   common,
@@ -45,6 +49,7 @@ export function StoreSettingsForm({
 }: {
   storeId: string;
   settings: Settings;
+  shippingZones: { id: string; name: string; feeMinor: number }[];
   locale: "ar" | "en";
   csrf: string;
   copy: CatalogCopy["setup"];
@@ -60,6 +65,23 @@ export function StoreSettingsForm({
   const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
   const [inquiryRecipient, setInquiryRecipient] = useState(settings.inquiryRecipient);
   const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
+  const [order, setOrder] = useState<StorefrontAction[]>(() =>
+    isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder]);
+  const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
+  const [zoneId, setZoneId] = useState(settings.telegramDefaultZoneId ?? "");
+  const ar = locale === "ar";
+  const labelIndex = ar ? 0 : 1;
+
+  function moveAction(index: number, offset: number) {
+    setOrder((previous) => {
+      const next = [...previous];
+      const target = index + offset;
+      if (target < 0 || target >= next.length) return previous;
+      [next[target], next[index]] = [next[index], next[target]];
+      return next;
+    });
+  }
+
   const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
   const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
   const [coverMediaId, setCoverMediaId] = useState<string | null>(settings.coverMediaId);
@@ -88,6 +110,9 @@ export function StoreSettingsForm({
           supportPhone,
           inquiryRecipient,
           hiddenStorefrontEntries: hiddenEntries,
+          storefrontOrder: order,
+          categoryLayout,
+          telegramDefaultZoneId: zoneId || null,
           defaultLocale,
           currency: "EGP",
           coverMediaId,
@@ -229,19 +254,58 @@ export function StoreSettingsForm({
             <p className="form-note">
               {locale === "ar" ? "عرض المنتجات والسلة يظهران دائمًا." : "All products and Cart are always visible."}
             </p>
-            {(Object.keys(storefrontMenuLabels) as StorefrontMenuEntry[]).map((entry) => (
-              <label key={entry} className="storefront-menu-option">
-                <input
-                  type="checkbox"
-                  checked={!hiddenEntries.includes(entry)}
-                  onChange={(event) => {
-                    const visible = event.target.checked;
-                    setHiddenEntries((previous) => visible ? previous.filter((item) => item !== entry) : [...previous, entry]);
-                  }}
-                />
-                {storefrontMenuLabels[entry][locale === "ar" ? 0 : 1]}
-              </label>
-            ))}
+            {order.map((entry, index) => {
+              const required = entry === "products" || entry === "cart";
+              const label = entry === "products" ? (ar ? "كل المنتجات" : "All products")
+                : entry === "cart" ? (ar ? "السلة" : "Cart")
+                  : storefrontMenuLabels[entry][labelIndex];
+              return (
+                <div key={entry} className="storefront-menu-option storefront-order-row">
+                  <label>
+                    <input type="checkbox" checked={required || !hiddenEntries.includes(entry)}
+                      disabled={required} onChange={(event) => {
+                        const visible = event.target.checked;
+                        setHiddenEntries((previous) => visible ? previous.filter((item) => item !== entry) : [...previous, entry]);
+                      }} />
+                    {label}
+                  </label>
+                  <div className="storefront-reorder">
+                    <button className="button button-secondary" type="button" disabled={index === 0}
+                      aria-label={ar ? `تقديم ${label}` : `Move ${label} up`}
+                      onClick={() => moveAction(index, -1)}>↑</button>
+                    <button className="button button-secondary" type="button" disabled={index === order.length - 1}
+                      aria-label={ar ? `تأخير ${label}` : `Move ${label} down`}
+                      onClick={() => moveAction(index, 1)}>↓</button>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="field">
+              <label htmlFor="telegram-categories">{ar ? "طريقة عرض الأقسام" : "Category layout"}</label>
+              <select id="telegram-categories" value={categoryLayout}
+                onChange={(event) => setCategoryLayout(event.target.value === "expanded" ? "expanded" : "grouped")}>
+                <option value="grouped">{ar ? "داخل زر الأقسام" : "Group under Categories"}</option>
+                <option value="expanded">{ar ? "عرض الأقسام مباشرة" : "List on home"}</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="telegram-shipping">{ar ? "مناطق الشحن في بوت المتجر" : "Shipping zones in the storefront bot"}</label>
+              <select id="telegram-shipping" value={zoneId} aria-describedby="telegram-shipping-hint"
+                onChange={(event) => setZoneId(event.target.value)}>
+                <option value="">{ar ? "إظهار اختيار المنطقة للمشتري" : "Let buyers choose a zone"}</option>
+                {zoneId && !shippingZones.some((zone) => zone.id === zoneId) && (
+                  <option value={zoneId} disabled>{ar ? "المنطقة المحددة غير مفعّلة" : "Selected zone is disabled"}</option>
+                )}
+                {shippingZones.map((zone) => <option key={zone.id} value={zone.id}>
+                  {ar ? "إخفاء الاختيار واستخدام" : "Hide chooser and use"} {zone.name}
+                  {` · ${new Intl.NumberFormat(ar ? "ar-EG" : "en-EG", { style: "currency", currency: "EGP" }).format(zone.feeMinor / 100)}`}
+                </option>)}
+              </select>
+              <p id="telegram-shipping-hint" className="form-note">
+                {ar ? "لإخفاء الاختيار، حدد منطقة مفعّلة تُطبّق رسومها على طلبات تيليجرام. يظل عنوان التوصيل مطلوبًا."
+                  : "To hide the chooser, select an enabled zone whose fee applies to Telegram orders. The delivery address is still required."}
+              </p>
+            </div>
           </fieldset>
           <div className="field">
             <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات" : "Product inquiry recipient"}</label>

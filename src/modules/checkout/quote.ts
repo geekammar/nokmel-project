@@ -31,7 +31,7 @@ export async function prepareCheckoutQuoteTx(
   const actor = assertBuyerActor(actorInput);
   const now = input.now ?? new Date();
   const [store] = await tx
-    .select({ status: stores.status })
+    .select({ status: stores.status, telegramDefaultZoneId: stores.telegramDefaultZoneId })
     .from(stores)
     .where(eq(stores.id, actor.storeId))
     .limit(1);
@@ -51,6 +51,7 @@ export async function prepareCheckoutQuoteTx(
     throw new AppError("checkout_incomplete", 409, { field: "customerPhone" });
   }
   if (!cart.addressText) throw new AppError("checkout_incomplete", 409, { field: "addressText" });
+  if (store.telegramDefaultZoneId && store.telegramDefaultZoneId !== cart.zoneId) throw new AppError("zone_unavailable", 409);
   if (!cart.zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
 
   const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);

@@ -1,7 +1,7 @@
-import { isStorefrontMenuEntry } from "@/shared/storefront-menu";
-import { eq } from "drizzle-orm";
+import { isStorefrontMenuEntry, isStorefrontOrder } from "@/shared/storefront-menu";
+import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { stores } from "@/db/schema";
+import { stores, storeShippingZones } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -31,6 +31,9 @@ export type UpdatedStoreSettings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontOrder: string[];
+  categoryLayout: "grouped" | "expanded";
+  telegramDefaultZoneId: string | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -58,6 +61,9 @@ export async function updateStoreSettings(
     supportPhone: unknown;
     inquiryRecipient?: unknown;
     hiddenStorefrontEntries?: unknown;
+    storefrontOrder?: unknown;
+    categoryLayout?: unknown;
+    telegramDefaultZoneId?: unknown;
     defaultLocale: unknown;
     currency: unknown;
     coverMediaId?: unknown;
@@ -81,6 +87,16 @@ export async function updateStoreSettings(
   if (entries !== undefined && (!Array.isArray(entries) || entries.length > 6 || !entries.every(isStorefrontMenuEntry))) {
     throw new AppError("invalid_input", 400, { field: "hiddenStorefrontEntries" });
   }
+  const { storefrontOrder, categoryLayout } = input;
+  if (storefrontOrder !== undefined && !isStorefrontOrder(storefrontOrder)) {
+    throw new AppError("invalid_input", 400, { field: "storefrontOrder" });
+  }
+  if (categoryLayout !== undefined && categoryLayout !== "grouped" && categoryLayout !== "expanded") {
+    throw new AppError("invalid_input", 400, { field: "categoryLayout" });
+  }
+  const telegramDefaultZoneId = input.telegramDefaultZoneId == null
+    ? input.telegramDefaultZoneId
+    : assertUuid(input.telegramDefaultZoneId, "telegramDefaultZoneId");
   const defaultLocale = assertStoreLocale(input.defaultLocale);
   const currency = assertStoreCurrency(input.currency);
   const expectedRevision = assertRevision(input.expectedRevision);
@@ -103,6 +119,9 @@ export async function updateStoreSettings(
           supportPhone: stores.supportPhone,
           inquiryRecipient: stores.inquiryRecipient,
           hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+          storefrontOrder: stores.storefrontOrder,
+          categoryLayout: stores.categoryLayout,
+          telegramDefaultZoneId: stores.telegramDefaultZoneId,
           defaultLocale: stores.defaultLocale,
           currency: stores.currency,
           coverMediaId: stores.coverMediaId,
@@ -124,6 +143,16 @@ export async function updateStoreSettings(
     if (!current) throw new AppError("not_found", 404);
     if (current.settingsRevision !== expectedRevision) {
       throw new AppError("stale_revision", 409);
+    }
+
+    if (telegramDefaultZoneId) {
+      const [zone] = await tx.select({ id: storeShippingZones.id }).from(storeShippingZones)
+        .where(and(
+          eq(storeShippingZones.id, telegramDefaultZoneId),
+          eq(storeShippingZones.storeId, access.storeId),
+          eq(storeShippingZones.enabled, true),
+        )).for("share").limit(1);
+      if (!zone) throw new AppError("invalid_input", 400, { field: "telegramDefaultZoneId" });
     }
 
     let coverMediaId = current.coverMediaId;
@@ -149,6 +178,9 @@ export async function updateStoreSettings(
         greetingEn,
         supportPhone,
         inquiryRecipient,
+        storefrontOrder,
+        categoryLayout,
+        telegramDefaultZoneId,
         hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
         defaultLocale,
         currency,
@@ -166,6 +198,9 @@ export async function updateStoreSettings(
         supportPhone: stores.supportPhone,
         inquiryRecipient: stores.inquiryRecipient,
         hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+        storefrontOrder: stores.storefrontOrder,
+        categoryLayout: stores.categoryLayout,
+        telegramDefaultZoneId: stores.telegramDefaultZoneId,
         defaultLocale: stores.defaultLocale,
         currency: stores.currency,
         coverMediaId: stores.coverMediaId,
