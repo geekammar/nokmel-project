@@ -1,5 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
+import { channelBotCopy, formatChannelPrice } from "./copy";
 
 export function decodeQuantityRequest(data: string) {
   const match = /^set:(\d{1,10}):(\d{1,10}):(\d{1,2})$/.exec(data);
@@ -11,6 +12,13 @@ export function decodeQuantityRequest(data: string) {
   return { revision, priceMinor, quantity };
 }
 
+export function quantityWidgetCaption(
+  product: BuyerCatalogItem,
+  locale: "ar" | "en",
+): string {
+  return `${product.name} — ${formatChannelPrice(product.priceMinor, locale)}`;
+}
+
 export function renderQuantityWidget(
   product: BuyerCatalogItem,
   locale: "ar" | "en",
@@ -18,6 +26,8 @@ export function renderQuantityWidget(
   cartQuantity: number,
 ): string {
   const ar = locale === "ar";
+  const copy = channelBotCopy[locale];
+  const initialQuantity = Math.min(CART_QUANTITY_MAX, Math.max(1, cartQuantity));
   const escape = (value: string) => value.replace(/[&<>]/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;",
   );
@@ -25,44 +35,50 @@ export function renderQuantityWidget(
 <html lang="${locale}" dir="${ar ? "rtl" : "ltr"}">
 <meta charset="utf-8">
 <style>
-body{font:16px system-ui,sans-serif;margin:0;padding:12px;color:var(--tg-theme-text-color,CanvasText);background:var(--tg-theme-bg-color,Canvas)}
-h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}.controls{display:flex;gap:8px;align-items:center}
-button,input{font:inherit;min-height:44px;border:1px solid GrayText;border-radius:8px;padding:0 10px}
-button{background:ButtonFace;color:ButtonText}input{width:64px;color:CanvasText;background:Canvas}
-#save{width:100%;background:#123d78;color:white;margin-top:8px}#save:disabled{opacity:.65}
+body{font:16px system-ui,sans-serif;margin:0;padding:12px;color:var(--tg-theme-text-color,CanvasText);background:transparent}
+h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
+.controls{display:flex;gap:8px;align-items:center;justify-content:center}
+.controls button{min-width:44px;min-height:44px;font:inherit;padding:0 12px;border:1px solid var(--tg-theme-section-separator-color,GrayText);border-radius:8px;background:var(--tg-theme-secondary-bg-color,ButtonFace);color:var(--tg-theme-text-color,ButtonText)}
+#quantity{min-width:44px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+#save{width:100%;min-height:44px;margin-top:8px;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,ButtonFace);color:var(--tg-theme-button-text-color,ButtonText)}
+#save:disabled{opacity:.65}
+#status{min-height:1.5em}
 </style>
 <h1>${escape(product.name)}</h1>
-<p id="unit"></p>
-<div class="controls">
-<button id="minus" aria-label="${ar ? "تقليل الكمية" : "Decrease quantity"}">−</button>
-<label>${ar ? "الكمية" : "Quantity"} <input id="quantity" type="number" min="1" max="${CART_QUANTITY_MAX}" value="${Math.max(1, cartQuantity)}"></label>
-<button id="plus" aria-label="${ar ? "زيادة الكمية" : "Increase quantity"}">+</button>
+<p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${(product.priceMinor / 100).toFixed(2)} ${copy.currency}</p>
+<div class="controls" role="group" aria-label="${ar ? "اختيار الكمية" : "Choose quantity"}">
+<button id="minus" type="button" aria-label="${ar ? "تقليل الكمية" : "Decrease quantity"}">−</button>
+<span id="quantity" aria-live="polite">${initialQuantity}</span>
+<button id="plus" type="button" aria-label="${ar ? "زيادة الكمية" : "Increase quantity"}">+</button>
 </div>
 <p id="total"></p>
-<button id="save">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : (ar ? "أضف للسلة" : "Add to cart")}</button>
+<button id="save" type="button">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : (ar ? "أضف للسلة" : "Add to cart")}</button>
 <p id="status" role="status"></p>
 <script>
-const quantity = document.getElementById("quantity");
-const save = document.getElementById("save");
-const status = document.getElementById("status");
-const format = new Intl.NumberFormat("${ar ? "ar-EG" : "en-EG"}", {style:"currency",currency:"EGP"});
-const usable = () => Math.min(${CART_QUANTITY_MAX}, Math.max(1, Math.trunc(Number(quantity.value) || 1)));
+var quantity = ${initialQuantity};
+var quantityView = document.getElementById("quantity");
+var save = document.getElementById("save");
+var status = document.getElementById("status");
+function money(minor) { return (minor / 100).toFixed(2) + " ${copy.currency}"; }
 function showTotal() {
-  document.getElementById("total").textContent = "${ar ? "الإجمالي" : "Total"}: " + format.format(usable() * ${product.priceMinor} / 100);
+  document.getElementById("total").textContent = "${ar ? "الإجمالي" : "Total"}: " + money(quantity * ${product.priceMinor});
 }
-document.getElementById("unit").textContent = "${ar ? "سعر القطعة" : "Unit price"}: " + format.format(${product.priceMinor} / 100);
-document.getElementById("minus").onclick = () => { quantity.value = Math.max(1, usable() - 1); showTotal(); };
-document.getElementById("plus").onclick = () => { quantity.value = Math.min(${CART_QUANTITY_MAX}, usable() + 1); showTotal(); };
-quantity.oninput = showTotal;
-save.onclick = async () => {
+function setQuantity(next) {
+  quantity = Math.min(${CART_QUANTITY_MAX}, Math.max(1, Math.trunc(Number(next) || 1)));
+  quantityView.textContent = String(quantity);
+  showTotal();
+}
+document.getElementById("minus").onclick = function () { setQuantity(quantity - 1); };
+document.getElementById("plus").onclick = function () { setQuantity(quantity + 1); };
+save.onclick = async function () {
   save.disabled = true;
   status.textContent = "";
   try {
-    const answer = await TelegramWidget.request("set:${revision}:${product.priceMinor}:" + usable());
-    if (answer.result !== "ok") throw new Error();
+    var answer = await TelegramWidget.request("set:${revision}:${product.priceMinor}:" + quantity);
+    if (answer.result !== "ok") throw new Error("stale");
     status.textContent = "${ar ? "تم تحديث السلة" : "Cart updated"}";
   } catch {
-    status.textContent = "${ar ? "تعذر التأكيد. ارجع للمنتج لتحديث السعر أو التوفر." : "Could not confirm. Return to the product to check price and stock."}";
+    status.textContent = "${ar ? "تغيّر السعر أو التوفر. راجع بطاقة المنتج المحدثة." : "Price or stock changed. Review the updated product card."}";
     save.disabled = false;
   }
 };

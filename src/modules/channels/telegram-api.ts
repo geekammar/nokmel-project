@@ -180,7 +180,10 @@ export function createTelegramProvider(): TelegramProvider {
     async sendRichMessage(input) {
       const result = await call(input.token, "sendRichMessage", {
         chat_id: input.chatId,
-        rich_message: { html: input.html },
+        rich_message: {
+          html: input.html,
+          ...(input.isRtl ? { is_rtl: true } : {}),
+        },
         reply_markup: keyboardPayload(input.keyboard),
       });
       return { messageId: messageIdOf(result) };
@@ -189,7 +192,10 @@ export function createTelegramProvider(): TelegramProvider {
       await call(input.token, "editMessageText", {
         chat_id: input.chatId,
         message_id: input.messageId,
-        rich_message: { html: input.html },
+        rich_message: {
+          html: input.html,
+          ...(input.isRtl ? { is_rtl: true } : {}),
+        },
         reply_markup: keyboardPayload(input.keyboard),
       });
     },
@@ -198,6 +204,7 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         html: input.html,
         allow_queries: true,
+        ...(input.caption ? { caption: input.caption } : {}),
         reply_markup: keyboardPayload(input.keyboard),
       });
       return { messageId: messageIdOf(result) };

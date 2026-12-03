@@ -18,6 +18,7 @@ export type ChannelBotCopy = {
   currency: string;
   empty: string;
   productUnavailable: string;
+  quantityStale: string;
   storeUnavailable: string;
   linkWaiting: string;
   linkExpired: string;
@@ -129,6 +130,7 @@ const ar: ChannelBotCopy = {
   currency: "ج.م",
   empty: "لا توجد منتجات متاحة الآن.",
   productUnavailable: "هذا المنتج لم يعد متاحًا.",
+  quantityStale: "تغيّرت الكمية أو السعر أو التوفر. راجع بطاقة المنتج المحدثة.",
   storeUnavailable: "المتجر غير متاح للطلبات حاليًا.",
   linkWaiting: "تم التحقق من بدء الربط. ارجع إلى لوحة التاجر وأكد الربط مرة واحدة.",
   linkExpired: "انتهت صلاحية محاولة الربط. أنشئ محاولة جديدة من لوحة التاجر.",
@@ -238,6 +240,7 @@ const en: ChannelBotCopy = {
   currency: "EGP",
   empty: "No products are available now.",
   productUnavailable: "This product is no longer available.",
+  quantityStale: "The quantity, price or availability changed. Review the updated product card.",
   storeUnavailable: "The store is not available for orders right now.",
   linkWaiting: "Telegram start verified. Return to the merchant dashboard and confirm the link once.",
   linkExpired: "This link attempt expired. Start a new attempt from the merchant dashboard.",

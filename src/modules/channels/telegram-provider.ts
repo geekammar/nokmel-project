@@ -59,6 +59,7 @@ export type TelegramProvider = {
     token: string;
     chatId: string;
     html: string;
+    isRtl?: boolean;
     keyboard: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
   editRichMessage?(input: {
@@ -66,12 +67,14 @@ export type TelegramProvider = {
     chatId: string;
     messageId: number;
     html: string;
+    isRtl?: boolean;
     keyboard: TelegramKeyboard;
   }): Promise<void>;
   sendQuantityWidget?(input: {
     token: string;
     chatId: string;
     html: string;
+    caption?: string;
     keyboard: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
   answerQuantityWidget?(input: {
