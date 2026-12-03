@@ -69,6 +69,10 @@ export function TelegramChannelPanel({
   const [linkKey, setLinkKey] = useState(() => newKey());
   const [pending, setPending] = useState<"link" | "confirm" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
+  const refreshRef = useRef<(manual?: boolean) => void>(() => {});
+  const ar = locale === "ar";
   const [tokenMissing, setTokenMissing] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
 
@@ -78,30 +82,65 @@ export function TelegramChannelPanel({
     key: newKey(),
   }));
   const active = status.connection?.status === "active";
-  const polling =
-    attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
+  const awaitingTelegram = attempt?.state === "awaiting_telegram";
+  const polling = awaitingTelegram || attempt?.state === "candidate_recorded";
 
   useEffect(() => {
-    if (!polling || active) return;
+    if (!awaitingTelegram || active || disabled || !approved) return;
     let cancelled = false;
-    const timer = window.setInterval(async () => {
+    let request: AbortController | null = null;
+
+    async function refresh(manual = false) {
+      if (cancelled || request) return;
+      const controller = new AbortController();
+      request = controller;
+      if (manual) {
+        setChecking(true);
+        setCheckFeedback(null);
+      }
+      const timeout = window.setTimeout(() => controller.abort(), 12_000);
       try {
         const response = await fetch(`/api/stores/${storeId}/channel`, {
           credentials: "same-origin",
           cache: "no-store",
+          signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Status unavailable");
         const payload = (await response.json()) as { status: ChannelStatus };
-        if (!cancelled) setStatus(payload.status);
+        if (cancelled) return;
+        setStatus(payload.status);
+        if (manual && payload.status.attempt?.state === "awaiting_telegram") {
+          setCheckFeedback(ar
+            ? "لم يصل بدء المحادثة بعد. افتح البوت من هذا الزر واضغط «بدء»، ثم أعد التحقق."
+            : "We haven't received Start yet. Open the bot with this button, tap Start, and check again.");
+        }
       } catch {
-        // The panel keeps the last verified state when polling fails.
+        if (manual && !cancelled) {
+          setCheckFeedback(ar ? "تعذّر التحقق الآن. حاول مرة أخرى." : "Couldn't check right now. Try again.");
+        }
+      } finally {
+        window.clearTimeout(timeout);
+        request = null;
+        if (manual && !cancelled) setChecking(false);
       }
-    }, 4_000);
+    }
+
+    refreshRef.current = (manual) => { void refresh(manual); };
+    const resume = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const timer = window.setInterval(resume, 4_000);
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       cancelled = true;
+      request?.abort();
+      refreshRef.current = () => {};
       window.clearInterval(timer);
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [active, polling, storeId]);
+  }, [active, approved, ar, awaitingTelegram, disabled, storeId]);
 
   async function startLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -177,9 +216,11 @@ export function TelegramChannelPanel({
         text={
           active
             ? copy.state.connected
-            : status.connection?.status === "linking" || polling
-              ? copy.state.linking
-              : copy.state.unlinked
+            : attempt?.state === "awaiting_telegram"
+              ? (ar ? "بانتظار بدء المحادثة في تيليجرام" : "Waiting for Start in Telegram")
+              : attempt?.state === "candidate_recorded"
+                ? copy.state.linking
+                : copy.state.unlinked
         }
       />
 
@@ -235,7 +276,11 @@ export function TelegramChannelPanel({
                 </>
               ) : attempt.state === "awaiting_telegram" ? (
                 <>
-                  <p className="form-notice">{copy.waiting}</p>
+                  <p className="form-notice">
+                    {ar
+                      ? "افتح البوت من الرابط أدناه واضغط «بدء» داخل تيليجرام. ارجع هنا لتأكيد الحساب بعد ظهوره."
+                      : "Open the bot using the link below and tap Start in Telegram. Return here to confirm the account once it appears."}
+                  </p>
                   {attempt.deepLink ? (
                     <a
                       className="button"
@@ -246,6 +291,17 @@ export function TelegramChannelPanel({
                       {copy.openTelegram}
                     </a>
                   ) : null}
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    disabled={checking}
+                    onClick={() => refreshRef.current(true)}
+                  >
+                    {checking
+                      ? (ar ? "جارٍ التحقق…" : "Checking…")
+                      : (ar ? "تحقق من الربط الآن" : "Check linking status")}
+                  </button>
+                  {checkFeedback ? <p className="form-note" role="status">{checkFeedback}</p> : null}
                 </>
               ) : attempt.state === "expired" ? (
                 <p className="form-error">{copy.expired}</p>
