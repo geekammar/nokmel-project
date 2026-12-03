@@ -1,9 +1,8 @@
 /* Deep Sapphire v2.1 semantic tokens (04_TOKENS_AND_CODE/nokmel.tokens.css).
    The short names below are the existing UI aliases; each maps to the kit's
-   --nk-* role so components keep their class names. Theme follows the OS
-   preference (the kit's default when no explicit choice is stored). */
+   --nk-* role so components keep their class names. The system preference applies until an appearance is chosen. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --navy: #192b50;
   --frost: #a9bce5;
   --sapphire: #526cb5;
@@ -48,12 +47,54 @@
   --info-bg: #eaf1fc;
   --info-border: #92afda;
 }
+:root[data-theme="dark"] {
+    color-scheme: dark;
+  --page: #111b2d;
+  --surface: #1c293e;
+  --surface-subtle: #25354f;
+  --surface-selected: #2d4267;
+  --text: #f1f4fb;
+  --muted: #b7c6dc;
+  --text-disabled: #a6b3ca;
+  --border: #40526d;
+  --border-control: #8499b8;
+  --border-strong: #a2b4d0;
+  --action: var(--frost);
+  --action-hover: #c0d0ef;
+  --action-pressed: #8da7d8;
+  --on-action: var(--navy);
+  --action-disabled: #3f506c;
+  --action-disabled-text: #c4d0e2;
+  --secondary: var(--surface);
+  --secondary-hover: #2c3f5d;
+  --secondary-pressed: #37506f;
+  --secondary-text: #f1f4fb;
+  --link: #bcd0ff;
+  --link-hover: #e0e9ff;
+  --focus: #c1d3ff;
+  --nav-active-bg: var(--surface-selected);
+  --nav-active-text: #f1f4fb;
+  --skeleton: #34465f;
+  --success: #b0eac9;
+  --success-bg: #183d30;
+  --success-border: #478b69;
+  --warning: #ffe0a3;
+  --warning-bg: #49351a;
+  --warning-border: #a27c47;
+  --error: #ffc0c4;
+  --error-bg: #4b2632;
+  --error-border: #b46b7c;
+  --info: #bedbff;
+  --info-bg: #233b5c;
+  --info-border: #648dba;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
     --page: #111b2d;
-    --surface: #202d44;
-    --surface-subtle: #2a3b55;
-    --surface-selected: #344a73;
+    --surface: #1c293e;
+    --surface-subtle: #25354f;
+    --surface-selected: #2d4267;
     --text: #f1f4fb;
     --muted: #b7c6dc;
     --text-disabled: #a6b3ca;
@@ -66,14 +107,14 @@
     --on-action: var(--navy);
     --action-disabled: #3f506c;
     --action-disabled-text: #c4d0e2;
-    --secondary: #202d44;
+    --secondary: var(--surface);
     --secondary-hover: #2c3f5d;
     --secondary-pressed: #37506f;
     --secondary-text: #f1f4fb;
     --link: #bcd0ff;
     --link-hover: #e0e9ff;
     --focus: #c1d3ff;
-    --nav-active-bg: #344a73;
+    --nav-active-bg: var(--surface-selected);
     --nav-active-text: #f1f4fb;
     --skeleton: #34465f;
     --success: #b0eac9;
@@ -104,9 +145,11 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .brand-mark { display: inline-grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: var(--page); flex: none; }
 .brand-mark img { inline-size: 100%; block-size: 100%; display: block; }
 .brand-mark .brand-mark-dark { display: none; }
+:root[data-theme="dark"] .brand-mark .brand-mark-light { display: none; }
+:root[data-theme="dark"] .brand-mark .brand-mark-dark { display: block; }
 @media (prefers-color-scheme: dark) {
-  .brand-mark .brand-mark-light { display: none; }
-  .brand-mark .brand-mark-dark { display: block; }
+  :root:not([data-theme]) .brand-mark .brand-mark-light { display: none; }
+  :root:not([data-theme]) .brand-mark .brand-mark-dark { display: block; }
 }
 /* Wordmark: Alexandria Bold for Arabic, Geist Semibold for English (kit). */
 .brand-wordmark { font-family: "Alexandria", "IBM Plex Sans Arabic", Tahoma, sans-serif; font-weight: 700; letter-spacing: 0; }
@@ -360,10 +403,13 @@ a.entity-title:hover { text-decoration: underline; }
 .store-header-mark { display: inline-grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: var(--page); flex: none; }
 .store-header-mark img { inline-size: 100%; block-size: 100%; display: block; }
 .store-header-mark .store-header-mark-dark { display: none; }
+:root[data-theme="dark"] .store-header-mark { background: var(--page); }
+:root[data-theme="dark"] .store-header-mark .store-header-mark-light { display: none; }
+:root[data-theme="dark"] .store-header-mark .store-header-mark-dark { display: block; }
 @media (prefers-color-scheme: dark) {
-  .store-header-mark { background: var(--page); }
-  .store-header-mark .store-header-mark-light { display: none; }
-  .store-header-mark .store-header-mark-dark { display: block; }
+  :root:not([data-theme]) .store-header-mark { background: var(--page); }
+  :root:not([data-theme]) .store-header-mark .store-header-mark-light { display: none; }
+  :root:not([data-theme]) .store-header-mark .store-header-mark-dark { display: block; }
 }
 /* Wordmark: Alexandria Bold for Arabic, Geist Semibold for English (kit). */
 .store-header-wordmark { font-family: "Alexandria", "IBM Plex Sans Arabic", Tahoma, sans-serif; font-weight: 700; letter-spacing: 0; }
@@ -405,11 +451,15 @@ a.entity-title:hover { text-decoration: underline; }
 .home-stack { display: grid; gap: 1.25rem; align-items: start; }.home-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
 .home-card { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 1rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); text-decoration: none; min-block-size: 44px; }
 a.home-card:hover { border-color: var(--sapphire); }
+/* Sapphire fails AA contrast on dark surfaces (2.74:1 on #202D44); hover
+   feedback switches to the Frost action color there. */
+:root[data-theme="dark"] a.home-card:hover { border-color: var(--frost); }
+:root[data-theme="dark"] .settings-link:hover { border-color: var(--frost); }
 @media (prefers-color-scheme: dark) {
   /* Sapphire fails AA contrast on dark surfaces (2.74:1 on #202D44); hover
      feedback switches to the Frost action color there. */
-  a.home-card:hover { border-color: var(--frost); }
-  .settings-link:hover { border-color: var(--frost); }
+  :root:not([data-theme]) a.home-card:hover { border-color: var(--frost); }
+  :root:not([data-theme]) .settings-link:hover { border-color: var(--frost); }
 }
 a.home-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .home-card-icon { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; border-radius: 10px; background: var(--page); color: var(--warning); flex: none; }
@@ -659,3 +709,23 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   transform: rotate(45deg);
 }
 [dir="rtl"] .workspace-back::before { transform: rotate(225deg); }
+
+/* Appearance controls use native radios for keyboard and screen-reader support. */
+.appearance-settings { margin: 0; min-inline-size: 0; }
+.appearance-settings legend { padding-inline: .4rem; font-weight: 600; }
+.appearance-settings p { margin-block: 0 .75rem; }
+.appearance-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.appearance-option {
+  display: inline-flex; align-items: center; gap: .45rem; min-block-size: 44px;
+  padding: .4rem .65rem; border: 1px solid var(--border-control); border-radius: 10px;
+  color: var(--text); cursor: pointer;
+}
+.appearance-option:has(input:checked) { background: var(--surface-selected); border-color: var(--focus); }
+.appearance-option input { margin: 0; accent-color: var(--action); }
+.home-preview-link { display: inline-flex; align-items: center; min-block-size: 44px; }
+@media (max-width: 35.99rem) {
+  .intro h1 { font-size: clamp(1.875rem, 8vw, 2.625rem); }
+  .hero { gap: 1.5rem; }
+  .journey li { padding-block: .75rem; }
+  .home-main .workspace-heading { gap: .25rem .75rem; }
+}

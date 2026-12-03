@@ -13,7 +13,7 @@ for (const width of [360, 1280]) {
     await expect(page).toHaveURL(/\/en$/);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your store in a chat");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sell your products on Telegram");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }

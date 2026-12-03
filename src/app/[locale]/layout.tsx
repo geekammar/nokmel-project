@@ -8,6 +8,11 @@ import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource/alexandria/700.css";
 import "@/ui/theme.css";
 
+const restoreAppearance = `try {
+  var theme = localStorage.getItem("nokmel-appearance");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+} catch {}`;
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -33,7 +38,8 @@ export default async function Layout({ children, params }: LayoutProps<"/[locale
   if (!isLocale(locale)) notFound();
 
   return (
-    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"}>
+    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: restoreAppearance }} /></head>
       <body>{children}</body>
     </html>
   );
