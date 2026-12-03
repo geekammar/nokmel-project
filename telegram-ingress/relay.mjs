@@ -9,10 +9,28 @@ const reply = (status) => new Response(null, {
   headers: { "cache-control": "no-store" },
 });
 
+function resolveWebhookPath(url, fixedPath) {
+  if (!url.search) return fixedPath ?? url.pathname;
+  if (fixedPath) return null;
+
+  // Vercel dynamic functions can include the matched segment in request.url.
+  // Only accept that one parameter and forward a canonical path without it.
+  const params = [...url.searchParams];
+  if (params.length !== 1) return null;
+  const [key, id] = params[0];
+  const prefix = key === "connectionId" ? "/api/channels/telegram"
+    : key === "botId" ? "/api/channels/notification/telegram"
+      : null;
+  if (!prefix) return null;
+  const canonical = `${prefix}/${id}/webhook`;
+  const template = `${prefix}/[${key}]/webhook`;
+  if (url.pathname !== canonical && url.pathname !== template && url.pathname !== template.replace("[", "%5B").replace("]", "%5D")) return null;
+  return canonical;
+}
+
 export async function POST(request, fixedPath = null) {
-  const { pathname, search } = new URL(request.url);
-  const publicPath = fixedPath ?? pathname;
-  if (search || !webhookPath.test(publicPath)) return reply(404);
+  const publicPath = resolveWebhookPath(new URL(request.url), fixedPath);
+  if (!publicPath || !webhookPath.test(publicPath)) return reply(404);
   if (request.method !== "POST") return reply(405);
 
   const secret = request.headers.get("x-telegram-bot-api-secret-token");
