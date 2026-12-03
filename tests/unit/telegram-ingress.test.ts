@@ -58,3 +58,19 @@ test("does not follow or relay an upstream login redirect", async () => {
   expect(result.status).toBe(502);
   expect(result.headers.has("location")).toBe(false);
 });
+
+test("normalizes the router-injected ID for dynamic webhooks", async () => {
+  const id = "020fdf80-442e-499a-900b-06137103812c";
+  const path = `/api/channels/telegram/${id}/webhook`;
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  const call = (suffix: string) => POST(new Request(root + suffix, {
+    method: "POST", body: "{}", headers: { "x-telegram-bot-api-secret-token": secret },
+  }));
+
+  expect((await call(`${path}?connectionId=${id}`)).status).toBe(200);
+  expect((await call(`/api/channels/telegram/[connectionId]/webhook?connectionId=${id}`)).status).toBe(200);
+  expect((await call(`${path}?connectionId=${id}&other=1`)).status).toBe(404);
+  expect((await call(`${path}?connectionId=00000000-0000-4000-8000-000000000001`)).status).toBe(404);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([dashboard + path, dashboard + path]);
+});
