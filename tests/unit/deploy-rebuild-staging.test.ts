@@ -33,7 +33,7 @@ const previous = {
   target: null,
 };
 
-function fakeVercel(initialAlias: string) {
+function fakeVercel(initialAlias: string, { applyRestore = true } = {}) {
   const state: {
     alias: string;
     deployments: Record<string, typeof previous>;
@@ -60,7 +60,7 @@ function fakeVercel(initialAlias: string) {
     const match = path.match(/^\/v2\/deployments\/(dpl_[A-Za-z0-9]+)\/aliases$/);
     if (match) {
       state.posts.push({ deploymentId: match[1], alias: payload?.alias ?? "" });
-      state.alias = match[1];
+      if (match[1] !== previous.id || applyRestore) state.alias = match[1];
       return { ok: true };
     }
     throw new Error(`Unexpected Vercel request ${path}`);
@@ -209,6 +209,23 @@ describe("rebuild Staging publisher", () => {
     expect(state.alias).toBe(candidate.id);
     expect(state.posts).toEqual([{ deploymentId: candidate.id, alias: STAGING.alias }]);
     expect(logs.join("\n")).toContain(`Previous QA deployment ${previous.id} is not reusable`);
+  });
+
+  it("fails the run when the restored alias cannot be verified by read-back", async () => {
+    const { api, state } = fakeVercel(previous.id, { applyRestore: false });
+    await expect(promoteToAlias({
+      id: candidate.id,
+      sha,
+      api,
+      health: async () => ({ status: "ok", sha: "0".repeat(40) }),
+      sleepFn: async () => {},
+      log: () => {},
+    })).rejects.toThrow("QA alias restore failed");
+    expect(state.alias).toBe(candidate.id);
+    expect(state.posts).toEqual([
+      { deploymentId: candidate.id, alias: STAGING.alias },
+      { deploymentId: previous.id, alias: STAGING.alias },
+    ]);
   });
 
   it("runs only after all CI jobs on main pushes with the Staging environment", () => {
