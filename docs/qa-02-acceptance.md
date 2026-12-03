@@ -300,3 +300,10 @@ cookie, invitation token, password or real customer data.
 - TG-01 remains closed for the core acceptance. A separate approval is required
   to open the TG-01 screen; bot-to-store attribution still needs an approved
   design.
+
+## المتابعة بعد دمج #24
+
+- قبول STG‑LOGIN نجح على رابط QA المحمي عند `22f8b68` حسب أدلة #28، الذي أُغلق دون دمج. سياسة v2.3 تعتمد رابط QA لبيئة Staging.
+- دُمج #24 عند `792c8a32a88506666e50157266c62a676de0f347`. أثبت [تقرير SHIP‑01](https://drive.google.com/file/d/1wdn4YnAOjDvkP8Sow6vsgAQOPKM88NAW/view) حفظ شركة النقل ورقم التتبع بعد إعادة التحميل لأول شحنة وإعادة المحاولة. التقرير سابق للدمج.
+- عند التحقق بعد الدمج، ظل رابط QA مربوطًا بنشر `22f8b68` وفق بيانات Vercel. التحقق من تحديث الرابط مع دمج #24 ما زال مفتوحًا.
+- أعِد اختبار إنشاء الطلب من واجهة Staging للتأكد من عداد الطلبات. قبول Telegram الفعلي والإيصال والإشعار وتحقق #25 بعد دمج #24 ما زالت نتائجها معلّقة.
