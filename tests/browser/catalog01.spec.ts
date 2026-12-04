@@ -163,23 +163,21 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await expect(page.locator(".product-status-summary").getByRole("link", { name: "View in store preview" })).toBeVisible();
   await expectNoHorizontalScroll(page, 390);
 
-  // A failed image upload shows a field-level error and keeps the product fields.
+  // A failed image slot can be retried without losing the other product fields.
+  const gallery = page.getByRole("region", { name: "Product images" });
   await page.route("**/api/stores/*/media", (route) => route.abort());
-  await page.locator('input[type="file"]').setInputFiles({
+  await gallery.locator('input[multiple]').setInputFiles({
     name: "catalog-editor.png",
     mimeType: "image/png",
     buffer: png,
   });
-  await expect(page.locator(".field-error")).toContainText("Couldn't reach the server");
+  await gallery.getByRole("button", { name: "Product image 1, Upload failed" }).click();
+  await expect(gallery.getByRole("alert")).toContainText("Couldn't reach the server");
   await expect(page.getByLabel("Product name in English")).toHaveValue("Catalog editor tea");
   await expect(page.getByLabel("Price")).toHaveValue("60.00");
   await page.unroute("**/api/stores/*/media");
 
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "catalog-editor.png",
-    mimeType: "image/png",
-    buffer: png,
-  });
+  await gallery.getByRole("button", { name: "Retry upload" }).click();
   await expect(page.locator(".media-preview")).toBeVisible();
 
   // Saving while offline keeps the new value and explains the failure; the

@@ -9,6 +9,7 @@ import { FieldError } from "./field-error";
 import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
+import { useProductGallery } from "./use-product-gallery";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Category = { id: string; nameAr: string; nameEn: string; enabled: boolean };
@@ -129,6 +130,7 @@ export function ProductCreateForm({
   common,
   errors,
   disabled,
+  mediaAvailable,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -138,6 +140,7 @@ export function ProductCreateForm({
   common: CatalogCopy["common"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable: boolean;
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
@@ -148,7 +151,7 @@ export function ProductCreateForm({
   const [descriptionEn, setDescriptionEn] = useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("0");
-  const [imageMediaIds, setImageMediaIds] = useState<string[]>([]);
+  const gallery = useProductGallery([], storeId, csrf, mediaAvailable);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -209,7 +212,7 @@ export function ProductCreateForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || noCategory) return;
+    if (disabled || noCategory || pending || gallery.blocked) return;
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
     if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
@@ -218,6 +221,8 @@ export function ProductCreateForm({
       setFieldError(priceMinor === null ? "priceMinor" : "onHand");
       return;
     }
+    const imageMediaIds = gallery.beginSave();
+    if (!imageMediaIds) return;
     setPending(true);
     setError(null);
     setErrorCode(null);
@@ -248,6 +253,7 @@ export function ProductCreateForm({
       setErrorCode(code);
       setFieldError(field);
       setError(field ? null : errorMessage(errors, code));
+      gallery.endSave();
       setPending(false);
     }
   }
@@ -448,19 +454,8 @@ export function ProductCreateForm({
             />
           </div>
         </div>
-        <ProductGalleryField
-            storeId={storeId}
-            images={imageMediaIds}
-            onChange={(update) => {
-              setImageMediaIds(update);
-            }}
-            locale={locale}
-            copy={common}
-            errors={errors}
-            csrf={csrf}
-            label={copy.image}
-            disabled={disabled || pending}
-          />
+        <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={disabled || pending} />
+        {fieldError === "imageMediaIds" ? <StateMessage kind="error">{inlineFieldError}</StateMessage> : null}
         {error ? <StateMessage kind="error">{error}</StateMessage> : null}
         {noCategory ? (
           <div className="product-create-actions">
@@ -475,7 +470,7 @@ export function ProductCreateForm({
             </button>
           </div>
         ) : (
-          <button className="button" type="submit" disabled={pending}>
+          <button className="button" type="submit" disabled={disabled || pending || gallery.blocked}>
             {pending ? copy.creating : copy.create}
           </button>
         )}

@@ -6,6 +6,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
 import { AppError } from "@/modules/identity";
+import { mediaUploadsEnabled } from "@/modules/media";
 import { ProductEditForm } from "@/ui/product-edit-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
@@ -51,6 +52,8 @@ export default async function ProductEditPage({
         <p className="muted" dir="ltr">/{product.slug}</p>
       </div>
       <ProductEditForm
+        key={product.id}
+        mediaAvailable={mediaUploadsEnabled()}
         storeId={storeId}
         locale={locale}
         product={product}

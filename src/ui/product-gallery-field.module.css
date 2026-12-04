@@ -1,0 +1,119 @@
+.gallery { grid-template-columns: minmax(0, 1fr); }
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.header h3,
+.header h4 { margin: 0; font-size: 1rem; }
+
+.count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.8rem), 1fr));
+  gap: .5rem;
+  max-inline-size: 37rem;
+  padding: .25rem 0;
+  margin: 0;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-block-size: 44px;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tile[aria-expanded="true"] {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tile:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.tile[draggable="true"] { cursor: grab; }
+.tile[draggable="true"]:active { cursor: grabbing; }
+
+.tile .thumb {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 0;
+  object-fit: cover;
+}
+
+.primary,
+.status,
+.failed {
+  position: absolute;
+  inset-inline-start: .2rem;
+  max-inline-size: calc(100% - .4rem);
+  padding: .15rem .3rem;
+  border-radius: 5px;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.primary { inset-block-start: .2rem; color: var(--on-action); background: var(--action); }
+.status { inset-block-end: .2rem; color: var(--info); background: var(--info-bg); }
+.failed { inset-block-end: .2rem; color: var(--error); background: var(--error-bg); }
+
+.add {
+  align-content: center;
+  gap: .2rem;
+  padding: .25rem;
+  background: var(--secondary);
+  border-style: dashed;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.add span { font-size: 1.5rem; line-height: 1; }
+.add:hover:not(:disabled) { background: var(--secondary-hover); }
+.add:disabled { color: var(--text-disabled); cursor: not-allowed; }
+
+.preview {
+  display: grid;
+  gap: .65rem;
+  padding: .75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  min-inline-size: 0;
+}
+
+.largeImage {
+  display: block;
+  inline-size: min(100%, 24rem);
+  block-size: min(44vw, 14rem);
+  margin-inline: auto;
+  object-fit: contain;
+}
+
+.filename { overflow-wrap: anywhere; }
+.saveNote:empty { position: absolute; }

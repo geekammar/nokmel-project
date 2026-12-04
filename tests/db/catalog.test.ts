@@ -13,6 +13,8 @@ import {
   createCategory,
   createProduct,
   getBuyerCatalog,
+  getBuyerProduct,
+  getMerchantProduct,
   listMerchantProducts,
   publishProduct,
   updateCategory,
@@ -42,6 +44,7 @@ import {
   truncateIdentityTables,
   type DisposableDatabase,
 } from "./support";
+import { MEDIA_MAX_BYTES, PRODUCT_IMAGE_LIMIT } from "../../src/shared/media";
 
 const PASSWORD = "correct horse battery staple";
 const PNG = Buffer.from(
@@ -422,6 +425,46 @@ test("product media is private before publish, public after publish and private 
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "media_invalid" });
+});
+
+test("gallery attachments reject overflow and foreign assets without changing the saved slots", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryA } = await twoTenants();
+  const image = { kind: "product_image", contentType: "image/png", filename: "product.png", dataBase64: PNG };
+  const first = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
+  const second = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
+  const foreign = await uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() });
+  await expect(uploadMedia(db, merchantA, {
+    ...image, storeId: storeA, operationKey: randomUUID(), dataBase64: Buffer.alloc(MEDIA_MAX_BYTES + 1).toString("base64"),
+  })).rejects.toMatchObject({ code: "media_invalid", field: "file" });
+
+  const product = await productFor(merchantA, storeA, categoryA.id, "gallery", first.id);
+  const edit = {
+    storeId: storeA, productId: product.id, expectedRevision: product.revision,
+    categoryId: categoryA.id, slug: product.slug, nameAr: product.nameAr, nameEn: product.nameEn,
+    priceMinor: product.priceMinor, onHand: product.onHand,
+  };
+  for (const imageMediaIds of [
+    Array.from({ length: PRODUCT_IMAGE_LIMIT + 1 }, () => randomUUID()),
+    [first.id, first.id],
+    [second.id, foreign.id],
+  ]) {
+    await expect(updateProduct(db, merchantA, {
+      ...edit, imageMediaIds, operationKey: randomUUID(),
+    })).rejects.toMatchObject({ code: "invalid_input", field: "imageMediaIds" });
+    expect((await getMerchantProduct(db, merchantA, storeA, product.id)).product)
+      .toMatchObject({ revision: product.revision, imageMediaIds: [first.id], imageMediaId: first.id });
+  }
+  await updateProduct(db, merchantA, {
+    ...edit, imageMediaIds: [second.id, first.id], operationKey: randomUUID(),
+  });
+  expect((await getMerchantProduct(db, merchantA, storeA, product.id)).product)
+    .toMatchObject({ imageMediaIds: [second.id, first.id], imageMediaId: second.id });
+  await publishProduct(db, merchantA, {
+    storeId: storeA, productId: product.id, expectedRevision: product.revision + 1, operationKey: randomUUID(),
+  });
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA));
+  expect(await getBuyerProduct(db, storeA, { locale: "en", productId: product.id }))
+    .toMatchObject({ imageMediaIds: [second.id, first.id], imageMediaId: second.id });
 });
 
 test("write retries replay the same product rows", async () => {

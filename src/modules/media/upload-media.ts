@@ -4,6 +4,7 @@ import type { Database } from "@/db/types";
 import { mediaAssets } from "@/db/schema";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { databaseObjectStore } from "./database-object-store";
+import { assertProductImageDimensions } from "./product-image-dimensions";
 import {
   assertMediaKind,
   assertMediaUpload,
@@ -68,6 +69,8 @@ export async function uploadMedia(
       return { ...row, replayed: true };
     }
 
+    // Apply dimension limits to new product assets while allowing legacy uploads to replay.
+    if (kind === "product_image") assertProductImageDimensions(file.bytes, file.contentType);
     const [created] = await tx
       .insert(mediaAssets)
       .values({
@@ -107,4 +110,3 @@ export async function uploadMedia(
     return { ...created, replayed: false };
   });
 }
-
