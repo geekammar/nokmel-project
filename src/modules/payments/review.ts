@@ -23,7 +23,7 @@ import {
   assertPaymentOrderId,
   assertPaymentReviewReason,
   assertPaymentReviewSource,
-  assertWalletRevision,
+  assertPaymentSettingsRevision,
 } from "./validation";
 import { assertPaymentReviewable } from "./state";
 
@@ -58,7 +58,7 @@ export async function reviewManualPayment(
   const decision = assertPaymentDecision(input.decision);
   const reason = assertPaymentReviewReason(input.reason);
   const source = assertPaymentReviewSource(input.source);
-  const expectedVersion = assertWalletRevision(input.expectedVersion);
+  const expectedVersion = assertPaymentSettingsRevision(input.expectedVersion);
   const operationKey = assertPaymentOperationKey(input.operationKey);
   const operation = `payments.review:${access.storeId}:${orderId}:${evidenceId}`;
   const now = input.now ?? new Date();

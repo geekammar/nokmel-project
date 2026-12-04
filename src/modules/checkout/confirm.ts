@@ -22,7 +22,7 @@ import {
 } from "../notifications/delivery-intents";
 import { enqueueOrderPlacedTx } from "../notifications/enqueue";
 import {
-  getManualWalletSettingsForCheckout,
+  getCheckoutPaymentOptions,
   initialPaymentStatus,
 } from "../payments";
 import { isUniqueViolation } from "@/shared/postgres-errors";
@@ -173,9 +173,11 @@ export async function confirmCheckoutTx(
   if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision) {
     throw new AppError("checkout_stale", 409);
   }
-  if (
-    (cart.paymentMethod ?? "cod") !== quote.paymentMethod
-  ) {
+  const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId, { lock: true });
+  if (!methods.includes(quote.paymentMethod)) {
+    throw new AppError("payment_method_unavailable", 409);
+  }
+  if (cart.paymentMethod && methods.includes(cart.paymentMethod) && cart.paymentMethod !== quote.paymentMethod) {
     throw new AppError("checkout_stale", 409);
   }
   if (
@@ -305,9 +307,7 @@ export async function confirmCheckoutTx(
   let paymentInstructionsEn: string | null = null;
   let paymentExpiresAt: Date | null = null;
   if (quote.paymentMethod === "manual_wallet") {
-    const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
     if (
-      !wallet.enabled ||
       !quote.paymentRecipientName ||
       !quote.paymentRecipientPhone ||
       !quote.paymentExpiresAt

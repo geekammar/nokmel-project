@@ -109,28 +109,6 @@ export function WalletSettingsPanel({
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
-              style={{ color: "var(--success)" }}
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="m8 12.5 2.6 2.6L16 9.5" />
-            </svg>
-            <span>
-              <span className="wallet-summary-label">{copy.codTitle}</span>
-              {" — "}
-              <span className="wallet-summary-detail">{copy.codAlwaysOn}</span>
-            </span>
-          </div>
-          <div className="wallet-summary-row">
-            <svg
-              viewBox="0 0 24 24"
-              width={18}
-              height={18}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
               style={{ color: "var(--info)" }}
             >
               <circle cx="12" cy="12" r="9" />

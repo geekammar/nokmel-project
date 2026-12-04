@@ -14,7 +14,7 @@ import {
   assertWalletInstructions,
   assertWalletRecipientName,
   assertWalletRecipientPhone,
-  assertWalletRevision,
+  assertPaymentSettingsRevision,
   assertPaymentOperationKey,
 } from "./validation";
 
@@ -48,13 +48,15 @@ const DISABLED_SETTINGS: Omit<ManualWalletSettings, "storeId"> = {
 export async function getManualWalletSettingsForCheckout(
   executor: Executor,
   storeIdValue: unknown,
+  options: { lock?: boolean } = {},
 ): Promise<ManualWalletSettings> {
   const storeId = assertUuid(storeIdValue, "storeId");
-  const [row] = await executor
+  const query = executor
     .select()
     .from(manualWalletSettings)
     .where(eq(manualWalletSettings.storeId, storeId))
     .limit(1);
+  const [row] = await (options.lock ? query.for("share") : query);
   return row ? { ...row } : { storeId, ...DISABLED_SETTINGS };
 }
 
@@ -98,7 +100,7 @@ export async function updateManualWalletSettings(
   const instructionsAr = assertWalletInstructions(input.instructionsAr, "instructionsAr");
   const instructionsEn = assertWalletInstructions(input.instructionsEn, "instructionsEn");
   const expiryHours = assertWalletExpiryHours(input.expiryHours);
-  const expectedRevision = assertWalletRevision(input.expectedRevision);
+  const expectedRevision = assertPaymentSettingsRevision(input.expectedRevision);
   const operationKey = assertPaymentOperationKey(input.operationKey);
   const operation = `payments.wallet:${access.storeId}`;
   const now = input.now ?? new Date();

@@ -27,6 +27,7 @@ export type StoreSettings = {
   currency: "EGP";
   coverMediaId: string | null;
   settingsRevision: number;
+  cashOnDeliveryEnabled: boolean;
   status: "draft" | "active" | "suspended";
   updatedAt: Date;
 };
@@ -57,6 +58,7 @@ export async function getStoreSettings(
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,
       settingsRevision: stores.settingsRevision,
+      cashOnDeliveryEnabled: stores.cashOnDeliveryEnabled,
       status: stores.status,
       updatedAt: stores.updatedAt,
     })

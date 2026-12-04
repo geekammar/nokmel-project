@@ -27,7 +27,7 @@ export {
   assertWalletInstructions,
   assertWalletRecipientName,
   assertWalletRecipientPhone,
-  assertWalletRevision,
+  assertPaymentSettingsRevision,
   parsePaymentExpiryLimit,
   type PaymentDecisionValue,
   type PaymentMethodValue,
@@ -98,3 +98,6 @@ export {
   type ReadablePaymentEvidence,
 } from "./read-evidence";
 export type { PaymentEvidenceStore, StoredPaymentEvidence } from "./evidence-store";
+
+export { getCheckoutPaymentOptions, resolveCheckoutPaymentMethod } from "./checkout-methods";
+export { updateCashOnDeliverySettings } from "./cash-on-delivery-settings";

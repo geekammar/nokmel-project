@@ -226,8 +226,8 @@ async function deliverView(
             ? `${copy.checkoutOutOfStock}\n\n`
             : notice === "checkout_unavailable"
               ? `${copy.checkoutUnavailable}\n\n`
-              : notice === "payment_unavailable"
-                ? `${copy.paymentUnavailable}\n\n`
+              : notice === "checkout_payment_unavailable"
+                ? `${copy.checkoutPaymentUnavailable}\n\n`
                 : "";
   let payload: RenderedChannelView =
     rendered.kind === "photo"

@@ -31,7 +31,7 @@ import {
   type CheckoutStepValue,
 } from "../checkout";
 import {
-  getManualWalletSettingsForCheckout,
+  getCheckoutPaymentOptions,
   openManualPaymentAttemptTx,
   recordPaymentSenderPhoneTx,
   submitManualPaymentEvidenceTx,
@@ -332,7 +332,7 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
     return { patch: homePatch(session), notice: "store_unavailable" };
   }
   if (error.code === "payment_method_unavailable") {
-    return { patch: cartPatch(session), notice: "payment_unavailable" };
+    return { patch: checkoutPatch(session, "payment", null), notice: "checkout_payment_unavailable" };
   }
   return null;
 }
@@ -371,7 +371,7 @@ async function advanceCheckout(
   const shortages = await getCartStockShortages(executor, actor.storeId, cart.items);
   if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   const settings = await getPublicStorefront(executor, actor.storeId);
-  const wallet = await getManualWalletSettingsForCheckout(executor, actor.storeId);
+  const { methods } = await getCheckoutPaymentOptions(executor, actor.storeId);
   const zoneId = settings.telegramDefaultZoneId;
   if (zoneId && cart.cart.zoneId !== zoneId) {
     try {
@@ -387,7 +387,7 @@ async function advanceCheckout(
     : [];
   const currentZoneId = zoneId ?? regionalZones.find((zone) => zone.id === cart.cart?.zoneId)?.id ?? null;
   const step = nextCheckoutStep({ ...cart.cart, zoneId: currentZoneId }, {
-    walletEnabled: wallet.enabled,
+    paymentMethods: methods,
     shippingZoneFirst: true,
   });
   if (step === "review") return reviewResult(executor, session, actor, now);
