@@ -356,7 +356,17 @@ const en: ChannelBotCopy = {
 
 export const channelBotCopy: Record<"ar" | "en", ChannelBotCopy> = { ar, en };
 
+// EGP is the only storefront currency. Keep the established Latin digits and suffix.
+export const channelPriceNumber = {
+  minorPerMajor: 100,
+  locale: "en",
+  options: { numberingSystem: "latn", maximumFractionDigits: 2, useGrouping: "always" },
+} as const;
+
+const priceNumber = new Intl.NumberFormat(channelPriceNumber.locale, channelPriceNumber.options);
+
 export function formatChannelPrice(minor: number, locale: "ar" | "en"): string {
-  const amount = (minor / 100).toFixed(2);
-  return `${amount} ${channelBotCopy[locale].currency}`;
+  const amount = priceNumber.format(minor / channelPriceNumber.minorPerMajor);
+  // Keep the price and suffix together in both LTR and RTL surroundings.
+  return `\u2066${amount} ${channelBotCopy[locale].currency}\u2069`;
 }

@@ -36,11 +36,12 @@ import {
   renderQuantityNavigation,
   renderPaymentAcknowledgement,
   renderWalletInstructions,
+  truncateTelegramText,
   type RenderedChannelView,
 } from "./render-telegram";
 import { loadNotificationBot, notificationBotToken } from "./notification-bot";
 import { createNotificationTransport } from "./notification-transport";
-import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
+import { TelegramProviderError, type TelegramBoldEntity, type TelegramProvider } from "./telegram-provider";
 
 export type DeliveryOutcome = "processed" | "retry" | "abandoned";
 
@@ -231,27 +232,32 @@ async function deliverView(
               : notice === "checkout_payment_unavailable"
                 ? `${copy.checkoutPaymentUnavailable}\n\n`
                 : "";
+  const content = prefix + (rendered.kind === "photo" ? rendered.caption : rendered.text);
+  const text = truncateTelegramText(content, rendered.kind === "photo" ? 1_000 : 3_800);
+  const preservedLength = text === content ? text.length : text.length - 1;
+  const headingLength = prefix ? 0 : text.split("\n", 1)[0].length;
+  const entities: TelegramBoldEntity[] | undefined = rendered.entities
+    ?.map((entity) => ({ ...entity, offset: prefix.length + entity.offset }))
+    .filter((entity) => entity.offset + entity.length <= preservedLength)
+    ?? (headingLength ? [{ type: "bold", offset: 0, length: headingLength }] : undefined);
   let payload: RenderedChannelView =
     rendered.kind === "photo"
-      ? { ...rendered, caption: `${prefix}${rendered.caption}`.slice(0, 1_000) }
-      : { ...rendered, text: `${prefix}${rendered.text}`.slice(0, 3_800) };
+      ? { ...rendered, caption: text, entities }
+      : { ...rendered, text, entities };
 
   let photo: Blob | undefined;
-  if (payload.kind === "photo" && options.omitPhoto) {
-    payload = { kind: "text", text: payload.caption, keyboard: payload.keyboard };
-  }
-  if (payload.kind === "photo" && payload.mediaId) {
+  if (payload.kind === "photo" && !options.omitPhoto && payload.mediaId) {
     const media = await readMediaForViewer(db, null, payload.mediaId).catch((error: unknown) => {
       if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
       throw error;
     });
     if (media && media.storeId === connection.storeId) {
       photo = new Blob([new Uint8Array(media.bytes)], { type: media.contentType });
-    } else {
-      payload = { kind: "text", text: payload.caption, keyboard: payload.keyboard };
     }
   }
-  const headingLength = prefix ? undefined : (payload.kind === "photo" ? payload.caption : payload.text).split("\n", 1)[0].length;
+  if (payload.kind === "photo" && (options.omitPhoto || (payload.mediaId && !photo))) {
+    payload = { kind: "text", text, keyboard: payload.keyboard, entities, richProductText: payload.richProductText };
+  }
   const view = loaded.view;
   const showWidget = quantityWidgetEnabled && view.kind === "product" &&
     view.selectingQuantity && view.product.inStock;
@@ -312,7 +318,7 @@ async function deliverView(
           messageId: activeMessageId,
           photoUrl: payload.photoUrl,
           photo,
-          headingLength,
+          entities: payload.entities,
           caption: payload.caption,
           keyboard: payload.keyboard,
         });
@@ -322,7 +328,7 @@ async function deliverView(
           chatId: update.telegramChatId,
           messageId: activeMessageId,
           text: payload.text,
-          headingLength,
+          entities: payload.entities,
           keyboard: payload.keyboard,
         });
       }
@@ -387,7 +393,7 @@ async function deliverView(
         chatId: update.telegramChatId,
         photoUrl: payload.photoUrl,
         photo,
-        headingLength,
+        entities: payload.entities,
         caption: payload.caption,
         keyboard: payload.keyboard,
       }).catch((error: unknown) => {
@@ -401,7 +407,7 @@ async function deliverView(
         token,
         chatId: update.telegramChatId,
         text: payload.text,
-        headingLength,
+        entities: payload.entities,
         keyboard: payload.keyboard,
       });
       activeMessageId = sent.messageId;

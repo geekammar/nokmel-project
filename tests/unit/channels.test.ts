@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { BuyerCatalogItem } from "../../src/modules/catalog";
+import { formatChannelPrice } from "../../src/modules/channels/copy";
 import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
 import {
@@ -166,6 +167,18 @@ describe("channel secret handling", () => {
 });
 
 describe("channel-owned renderers", () => {
+  test.each([
+    [0, "0"],
+    [30, "0.3"],
+    [105, "1.05"],
+    [12_550, "125.5"],
+    [320_000, "3,200"],
+    [320_075, "3,200.75"],
+  ])("formats %i minor units without redundant zeros", (minor, amount) => {
+    expect(formatChannelPrice(minor, "en")).toBe(`\u2066${amount} EGP\u2069`);
+    expect(formatChannelPrice(minor, "ar")).toBe(`\u2066${amount} ج.م\u2069`);
+  });
+
   test("renders home, results and product views without channel IDs leaking into commerce", () => {
     const home = renderChannelView(
       {
@@ -199,7 +212,7 @@ describe("channel-owned renderers", () => {
     );
     expect(results.kind).toBe("text");
     if (results.kind === "text") {
-      expect(results.text).toContain("125.00");
+      expect(results.text).toContain("Tea — \u2066125 ج.م\u2069 (متوفر)");
     }
     expect(results.keyboard.flat().some((button) => button.text === "التالي")).toBe(true);
 
@@ -216,37 +229,134 @@ describe("channel-owned renderers", () => {
         `https://t.me/ShopExampleBot?start=p_${product.id}`,
       );
       expect(photo.photoUrl).toBe(`https://nokmel.test/api/media/${product.imageMediaId}`);
-      expect(photo.keyboard.flat().some((button) => button.text === "💬 Ask seller")).toBe(true);
+      expect(photo.keyboard.flat()).toEqual(expect.arrayContaining([
+        { text: "🛒 Add to cart", callbackData: `t:5:${product.id}`, style: "success" },
+        { text: "🛒 Cart (4)", callbackData: "g:5", style: "primary" },
+        { text: "💬 Ask seller", callbackData: "a:5" },
+        { text: "Back", callbackData: "k:5" },
+        { text: "📦 My orders", callbackData: "m:5" },
+      ]));
     }
+  });
+
+  test("cart roles preserve remove, quantity and checkout availability", () => {
+    const item = {
+      skuId: product.skuId,
+      productId: product.id,
+      name: "شاي Tea",
+      unitPriceMinor: 160_025,
+      quantity: 2,
+      lineTotalMinor: 320_050,
+      availableQuantity: null,
+    };
+    const input = { locale: "ar", revision: 9, appOrigin: "https://nokmel.test" } as const;
+    const cart = renderChannelView({ kind: "cart", items: [item], subtotalMinor: 320_050, currency: "EGP" }, input);
+    expect(cart).toMatchObject({ kind: "text", text: expect.stringContaining("المجموع الفرعي: \u20663,200.5 ج.م\u2069") });
+    expect(cart.keyboard.slice(0, 3)).toEqual([
+      [{ text: "شاي Tea", callbackData: `p:9:${product.id}` }],
+      [
+        { text: "−", callbackData: `q:9:${product.skuId}:1` },
+        { text: "+", callbackData: `q:9:${product.skuId}:3` },
+        { text: "🗑️ إزالة", callbackData: `r:9:${product.skuId}`, style: "danger" },
+      ],
+      [{ text: "✅ متابعة الطلب", callbackData: "o:9", style: "success" }],
+    ]);
+    const shortStock = renderChannelView({
+      kind: "cart", items: [{ ...item, availableQuantity: 1 }], subtotalMinor: 320_050, currency: "EGP",
+    }, input);
+    expect(shortStock.keyboard.flat().map((entry) => entry.callbackData)).not.toContain("o:9");
+    expect(shortStock.keyboard[1]).toEqual([cart.keyboard[1][0], cart.keyboard[1][2]]);
+    expect(shortStock.keyboard.flat()).toContainEqual({ text: "متابعة التسوق", callbackData: "rs:9" });
   });
 });
 
+const mixedTitle = "شاي 🍵 <Tea>";
+const groupedPrice = "\u20663,200.75 ج.م\u2069";
+const productEntities = [
+  { type: "bold", offset: 0, length: mixedTitle.length },
+  { type: "bold", offset: mixedTitle.length + 1, length: groupedPrice.length },
+];
 
-test("sends saved storefront bytes and styled buttons through Telegram multipart", async () => {
-  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true, result: { message_id: 9 } }));
+test("sends and edits a no-image product with two native text spans", async () => {
+  const rendered = renderChannelView({
+    kind: "product",
+    product: { ...product, name: mixedTitle, imageMediaId: null, inStock: false, priceMinor: 320_075 },
+    cartQuantity: 0,
+    cartCount: 0,
+  }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test", quantityWidgetEnabled: true });
+  if (rendered.kind !== "text") throw new Error("Expected a text product.");
+  expect(rendered.text).toBe(`${mixedTitle}\n${groupedPrice}\n\nDrinks\n\nFresh tea\n\nغير متوفر`);
+  expect(rendered.entities).toEqual(productEntities);
+  const actionData = rendered.keyboard.flat().map((button) => button.callbackData);
+  expect(actionData).not.toContain(`t:5:${product.id}`);
+  expect(actionData).not.toContain("qw:5");
+  expect(actionData).toContain("g:5");
+
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ ok: true, result: { message_id: 9 } }),
+  );
   try {
-    const photo = new Blob(["store-cover-bytes"], { type: "image/jpeg" });
-    await createTelegramProvider().sendPhoto({
+    const provider = createTelegramProvider();
+    const input = { token: "fake-test-token", chatId: "12345", ...rendered };
+    await provider.sendMessage(input);
+    await provider.editMessageText({ ...input, messageId: 9 });
+    for (const [, request] of fetchMock.mock.calls) {
+      const body = JSON.parse(String(request?.body));
+      expect(body.text).toBe(rendered.text);
+      expect(body.entities).toEqual(productEntities);
+      expect(body).not.toHaveProperty("parse_mode");
+    }
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
+test("sends and edits a truncated photo product with native caption spans and saved bytes", async () => {
+  const header = `${mixedTitle}\n${groupedPrice}\n\nDrinks\n\n`;
+  const descriptionStart = "x".repeat(998 - header.length);
+  const rendered = renderChannelView({
+    kind: "product",
+    product: { ...product, name: mixedTitle, priceMinor: 320_075, description: `${descriptionStart}👩‍💻 tail` },
+    imageMediaIds: [product.imageMediaId!, product.category.id],
+    cartQuantity: 0,
+    cartCount: 0,
+  }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
+  if (rendered.kind !== "photo") throw new Error("Expected a product photo.");
+  expect(rendered.caption).toBe(`${header}${descriptionStart}…`);
+  expect(rendered.entities).toEqual(productEntities);
+  expect(rendered.keyboard[0]).toEqual([{ text: "الصورة التالية", callbackData: "pg:5:1" }]);
+
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ ok: true, result: { message_id: 9 } }),
+  );
+  try {
+    const photo = new Blob(["product-photo-bytes"], { type: "image/jpeg" });
+    const provider = createTelegramProvider();
+    const input = {
+      ...rendered,
       token: "fake-test-token",
       chatId: "12345",
-      photoUrl: "https://protected.example.test/api/media/cover",
       photo,
-      caption: "Store",
-      headingLength: 5,
-      keyboard: [[{ text: "🛒 Cart", callbackData: "g:1", style: "primary" }]],
-    });
+    };
+    await provider.sendPhoto(input);
+    await provider.editMessageMedia({ ...input, messageId: 9 });
     const body = fetchMock.mock.calls[0]?.[1]?.body;
-    expect(body).toBeInstanceOf(FormData);
     if (!(body instanceof FormData)) throw new Error("Expected multipart upload.");
     expect(body.get("photo")).toBe("attach://image");
-    expect(body.get("caption_entities")).toBe('[{"type":"bold","offset":0,"length":5}]');
-    expect(JSON.parse(String(body.get("reply_markup")))).toEqual({
-      inline_keyboard: [[{ text: "🛒 Cart", callback_data: "g:1", style: "primary" }]],
-    });
+    expect(body.get("caption")).toBe(rendered.caption);
+    expect(JSON.parse(String(body.get("caption_entities")))).toEqual(productEntities);
+    expect(JSON.parse(String(body.get("reply_markup"))).inline_keyboard[0]).toEqual([
+      { text: "الصورة التالية", callback_data: "pg:5:1" },
+    ]);
     const file = body.get("image");
-    expect(file).toBeInstanceOf(Blob);
     if (!(file instanceof Blob)) throw new Error("Expected image bytes.");
-    expect(await file.text()).toBe("store-cover-bytes");
+    expect(await file.text()).toBe("product-photo-bytes");
+
+    const edit = fetchMock.mock.calls[1]?.[1]?.body;
+    if (!(edit instanceof FormData)) throw new Error("Expected multipart media edit.");
+    expect(JSON.parse(String(edit.get("media")))).toEqual({
+      type: "photo", media: "attach://image", caption: rendered.caption, caption_entities: productEntities,
+    });
   } finally {
     fetchMock.mockRestore();
   }
