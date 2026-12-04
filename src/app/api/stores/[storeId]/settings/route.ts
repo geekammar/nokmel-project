@@ -24,6 +24,7 @@ export async function POST(
       storefrontOrder: body.storefrontOrder,
       categoryLayout: body.categoryLayout,
       telegramDefaultZoneId: body.telegramDefaultZoneId,
+      telegramFlatFeeMinor: body.telegramFlatFeeMinor,
       defaultLocale: body.defaultLocale,
       currency: body.currency,
       coverMediaId: body.coverMediaId,

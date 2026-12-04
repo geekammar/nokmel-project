@@ -66,6 +66,8 @@ export type CatalogCopy = {
     nameAr: string;
     nameEn: string;
     fee: string;
+    destinations: string;
+    destinationsHint: string;
     enabled: string;
     addTitle: string;
     add: string;
@@ -249,6 +251,8 @@ const ar: CatalogCopy = {
     nameAr: "اسم المنطقة بالعربية",
     nameEn: "اسم المنطقة بالإنجليزية",
     fee: "رسوم الشحن",
+    destinations: "المحافظات أو المدن المشمولة",
+    destinationsHint: "افصل الأسماء بفواصل. مثال: الإسكندرية، البحيرة. يستخدمها البوت للبحث داخل هذا النطاق.",
     enabled: "متاحة للعملاء",
     addTitle: "منطقة شحن جديدة",
     add: "إضافة منطقة",
@@ -432,6 +436,8 @@ const en: CatalogCopy = {
     nameAr: "Zone name in Arabic",
     nameEn: "Zone name in English",
     fee: "Shipping fee",
+    destinations: "Covered governorates or cities",
+    destinationsHint: "Separate names with commas, for example Alexandria, Beheira. The bot uses them to match this zone.",
     enabled: "Available to buyers",
     addTitle: "New shipping zone",
     add: "Add zone",

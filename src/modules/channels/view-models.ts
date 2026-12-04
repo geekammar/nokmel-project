@@ -95,6 +95,8 @@ export type ChannelCheckoutView = {
   paymentMethod: "cod" | "manual_wallet" | null;
   walletEnabled: boolean;
   hideZoneChooser?: boolean;
+  zoneSearch?: boolean;
+  zoneSearchTruncated?: boolean;
   zones: { id: string; name: string; feeMinor: number }[];
   quote: ChannelQuoteView | null;
 };

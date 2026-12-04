@@ -1,5 +1,5 @@
 import { isStorefrontMenuEntry, isStorefrontOrder } from "@/shared/storefront-menu";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
 import {
@@ -16,6 +16,7 @@ import { findOperation, lockOperation, recordOperation } from "../operations";
 import {
   assertRevision,
   assertStoreCurrency,
+  assertShippingFeeMinor,
   assertStoreGreeting,
   assertStoreLocale,
   assertStorefrontName,
@@ -64,6 +65,7 @@ export async function updateStoreSettings(
     storefrontOrder?: unknown;
     categoryLayout?: unknown;
     telegramDefaultZoneId?: unknown;
+    telegramFlatFeeMinor?: unknown;
     defaultLocale: unknown;
     currency: unknown;
     coverMediaId?: unknown;
@@ -97,6 +99,13 @@ export async function updateStoreSettings(
   const telegramDefaultZoneId = input.telegramDefaultZoneId == null
     ? input.telegramDefaultZoneId
     : assertUuid(input.telegramDefaultZoneId, "telegramDefaultZoneId");
+  let flatFee: number | undefined;
+  if (input.telegramFlatFeeMinor != null) {
+    if (typeof input.telegramFlatFeeMinor !== "number" || telegramDefaultZoneId != null) {
+      throw new AppError("invalid_input", 400, { field: "telegramFlatFeeMinor" });
+    }
+    flatFee = assertShippingFeeMinor(input.telegramFlatFeeMinor);
+  }
   const defaultLocale = assertStoreLocale(input.defaultLocale);
   const currency = assertStoreCurrency(input.currency);
   const expectedRevision = assertRevision(input.expectedRevision);
@@ -151,8 +160,35 @@ export async function updateStoreSettings(
           eq(storeShippingZones.id, telegramDefaultZoneId),
           eq(storeShippingZones.storeId, access.storeId),
           eq(storeShippingZones.enabled, true),
+          eq(storeShippingZones.flatRate, false),
         )).for("share").limit(1);
       if (!zone) throw new AppError("invalid_input", 400, { field: "telegramDefaultZoneId" });
+    }
+
+    let selectedZoneId = telegramDefaultZoneId;
+    if (flatFee !== undefined) {
+      const fees = {
+        nameAr: flatFee === 0 ? "شحن مجاني" : "شحن بسعر موحّد",
+        nameEn: flatFee === 0 ? "Free shipping" : "Flat-rate shipping",
+        feeMinor: flatFee,
+        enabled: true,
+        updatedAt: now,
+      };
+      const [zone] = await tx.insert(storeShippingZones)
+        .values({ storeId: access.storeId, flatRate: true, ...fees })
+        .onConflictDoUpdate({
+          target: storeShippingZones.storeId,
+          targetWhere: sql`${storeShippingZones.flatRate}`,
+          set: fees,
+        })
+        .returning({ id: storeShippingZones.id });
+      selectedZoneId = zone.id;
+    } else if (telegramDefaultZoneId !== undefined) {
+      await tx.update(storeShippingZones).set({ enabled: false, updatedAt: now }).where(and(
+        eq(storeShippingZones.storeId, access.storeId),
+        eq(storeShippingZones.flatRate, true),
+        eq(storeShippingZones.enabled, true),
+      ));
     }
 
     let coverMediaId = current.coverMediaId;
@@ -180,7 +216,7 @@ export async function updateStoreSettings(
         inquiryRecipient,
         storefrontOrder,
         categoryLayout,
-        telegramDefaultZoneId,
+        telegramDefaultZoneId: selectedZoneId,
         hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
         defaultLocale,
         currency,

@@ -162,6 +162,7 @@ test("shipping lists zones and fees first and opens the add form on request", as
   await page.getByLabel("Zone name in Arabic").fill("القاهرة");
   await page.getByLabel("Zone name in English").fill("Cairo");
   await page.getByLabel("Shipping fee").fill("20.00");
+  await page.getByLabel("Covered governorates or cities").fill("القاهرة، Cairo");
   await page.getByRole("button", { name: "Add zone" }).click();
 
   // The zone appears in the list with its fee (input values, in DOM order
@@ -188,6 +189,7 @@ test("shipping lists zones and fees first and opens the add form on request", as
   await waitForHydration(page);
   await expect(page.getByLabel("Zone name in English").nth(0)).toHaveValue("Cairo");
   await expect(page.getByLabel("Zone name in English").nth(1)).toHaveValue("Giza");
+  await expect(page.getByLabel("Covered governorates or cities").first()).toHaveValue("القاهرة, Cairo");
   await expectNoHorizontalScroll(page, 360);
 });
 
@@ -236,6 +238,51 @@ test("storefront shows identity first with language and Telegram buttons under a
   await expect(page.locator(".form-error")).toBeVisible();
   await expect(page.getByLabel("اسم المتجر بالإنجليزية")).toHaveValue(nameEnBefore);
   await expectNoHorizontalScroll(page, 360);
+});
+
+test("merchant saves a flat fee or free shipping from the storefront settings", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+  await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+  for (const [selector, fallback] of [
+    ["#store-name-ar", "متجر ج"],
+    ["#store-name-en", "Store C"],
+    ["#store-greeting-ar", "أهلًا بك"],
+    ["#store-greeting-en", "Welcome"],
+    ["#store-support", "01000000000"],
+  ]) {
+    const field = page.locator(selector);
+    if (!(await field.inputValue())) await field.fill(fallback);
+  }
+
+  const advanced = page.locator(".advanced-options summary");
+  const mode = page.getByLabel("Telegram shipping pricing");
+  const save = page.getByRole("button", { name: "Save settings" });
+  await advanced.click();
+  await mode.selectOption("flat");
+  await page.getByLabel("Shipping fee in EGP").fill("55");
+  await save.click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await advanced.click();
+  await expect(mode).toHaveValue("flat");
+  await expect(page.getByLabel("Shipping fee in EGP")).toHaveValue("55.00");
+  await mode.selectOption("free");
+  await save.click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await advanced.click();
+  await expect(mode).toHaveValue("free");
+  await expect(page.getByLabel("Shipping fee in EGP")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+  await mode.selectOption("zones");
+  await save.click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
 });
 
 test("products without a category offer add-category next to the action and keep a non-sensitive draft", async ({ page }) => {

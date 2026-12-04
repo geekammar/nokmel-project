@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { storeShippingZones } from "@/db/schema";
 import {
@@ -15,12 +15,20 @@ import {
   assertShippingZoneName,
 } from "./validation";
 
+function parseDestinations(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 50) {
+    throw new AppError("invalid_input", 400, { field: "destinations" });
+  }
+  return [...new Set(value.map((item) => assertShippingZoneName(item, "destinations")))];
+}
+
 export type ShippingZone = {
   id: string;
   storeId: string;
   nameAr: string;
   nameEn: string;
   feeMinor: number;
+  destinations: string[];
   enabled: boolean;
   revision: number;
 };
@@ -39,11 +47,12 @@ export async function listShippingZones(
       nameAr: storeShippingZones.nameAr,
       nameEn: storeShippingZones.nameEn,
       feeMinor: storeShippingZones.feeMinor,
+      destinations: storeShippingZones.destinations,
       enabled: storeShippingZones.enabled,
       revision: storeShippingZones.revision,
     })
     .from(storeShippingZones)
-    .where(eq(storeShippingZones.storeId, storeId))
+    .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
     .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
     .limit(50);
 }
@@ -51,6 +60,7 @@ export async function listShippingZones(
 export async function listEnabledShippingZones(
   db: Database,
   storeId: string,
+  options: { includeFlatRate?: boolean } = {},
 ): Promise<ShippingZone[]> {
   return db
     .select({
@@ -59,13 +69,18 @@ export async function listEnabledShippingZones(
       nameAr: storeShippingZones.nameAr,
       nameEn: storeShippingZones.nameEn,
       feeMinor: storeShippingZones.feeMinor,
+      destinations: storeShippingZones.destinations,
       enabled: storeShippingZones.enabled,
       revision: storeShippingZones.revision,
     })
     .from(storeShippingZones)
-    .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.enabled, true)))
-    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
-    .limit(50);
+    .where(and(
+      eq(storeShippingZones.storeId, storeId),
+      eq(storeShippingZones.enabled, true),
+      options.includeFlatRate ? undefined : eq(storeShippingZones.flatRate, false),
+    ))
+    .orderBy(desc(storeShippingZones.flatRate), asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
+    .limit(options.includeFlatRate ? 51 : 50);
 }
 
 export async function createShippingZone(
@@ -77,6 +92,7 @@ export async function createShippingZone(
     nameEn: unknown;
     feeMinor: unknown;
     enabled?: unknown;
+    destinations?: unknown;
     operationKey: unknown;
     now?: Date;
   },
@@ -86,6 +102,7 @@ export async function createShippingZone(
   const nameAr = assertShippingZoneName(input.nameAr, "nameAr");
   const nameEn = assertShippingZoneName(input.nameEn, "nameEn");
   const feeMinor = assertShippingFeeMinor(input.feeMinor);
+  const destinations = input.destinations === undefined ? undefined : parseDestinations(input.destinations);
   const enabled = assertOptionalBoolean(input.enabled, "enabled", true);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.zone.create:${access.storeId}`;
@@ -103,11 +120,12 @@ export async function createShippingZone(
           nameAr: storeShippingZones.nameAr,
           nameEn: storeShippingZones.nameEn,
           feeMinor: storeShippingZones.feeMinor,
+          destinations: storeShippingZones.destinations,
           enabled: storeShippingZones.enabled,
           revision: storeShippingZones.revision,
         })
         .from(storeShippingZones)
-        .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId)))
+        .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
         .limit(1);
       if (!row) throw new AppError("conflict", 409);
       return { ...row, replayed: true };
@@ -120,6 +138,7 @@ export async function createShippingZone(
         nameAr,
         nameEn,
         feeMinor,
+        destinations,
         enabled,
         revision: 0,
         createdAt: now,
@@ -131,6 +150,7 @@ export async function createShippingZone(
         nameAr: storeShippingZones.nameAr,
         nameEn: storeShippingZones.nameEn,
         feeMinor: storeShippingZones.feeMinor,
+        destinations: storeShippingZones.destinations,
         enabled: storeShippingZones.enabled,
         revision: storeShippingZones.revision,
       });
@@ -157,6 +177,7 @@ export async function updateShippingZone(
     nameEn: unknown;
     feeMinor: unknown;
     enabled: unknown;
+    destinations?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
     now?: Date;
@@ -168,6 +189,7 @@ export async function updateShippingZone(
   const nameAr = assertShippingZoneName(input.nameAr, "nameAr");
   const nameEn = assertShippingZoneName(input.nameEn, "nameEn");
   const feeMinor = assertShippingFeeMinor(input.feeMinor);
+  const destinations = input.destinations === undefined ? undefined : parseDestinations(input.destinations);
   if (typeof input.enabled !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "enabled" });
   }
@@ -188,11 +210,12 @@ export async function updateShippingZone(
           nameAr: storeShippingZones.nameAr,
           nameEn: storeShippingZones.nameEn,
           feeMinor: storeShippingZones.feeMinor,
+          destinations: storeShippingZones.destinations,
           enabled: storeShippingZones.enabled,
           revision: storeShippingZones.revision,
         })
         .from(storeShippingZones)
-        .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId)))
+        .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
         .limit(1);
       if (!row) throw new AppError("conflict", 409);
       return { ...row, replayed: true };
@@ -201,7 +224,7 @@ export async function updateShippingZone(
     const [current] = await tx
       .select({ revision: storeShippingZones.revision })
       .from(storeShippingZones)
-      .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId)))
+      .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
       .for("update")
       .limit(1);
     if (!current) throw new AppError("not_found", 404);
@@ -213,17 +236,19 @@ export async function updateShippingZone(
         nameAr,
         nameEn,
         feeMinor,
+        destinations,
         enabled,
         revision: current.revision + 1,
         updatedAt: now,
       })
-      .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId)))
+      .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
       .returning({
         id: storeShippingZones.id,
         storeId: storeShippingZones.storeId,
         nameAr: storeShippingZones.nameAr,
         nameEn: storeShippingZones.nameEn,
         feeMinor: storeShippingZones.feeMinor,
+        destinations: storeShippingZones.destinations,
         enabled: storeShippingZones.enabled,
         revision: storeShippingZones.revision,
       });

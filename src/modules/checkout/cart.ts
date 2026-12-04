@@ -400,7 +400,7 @@ export async function updateCartField(
 export async function setCartZoneTx(
   tx: Executor,
   actorInput: unknown,
-  input: { zoneId: unknown; now?: Date },
+  input: { zoneId: unknown; now?: Date; clearAddress?: boolean },
 ): Promise<void> {
   const actor = assertBuyerActor(actorInput);
   const zoneId = assertUuid(input.zoneId, "zoneId");
@@ -420,7 +420,12 @@ export async function setCartZoneTx(
   if (cart.zoneId === zoneId) return;
   await tx
     .update(checkoutCarts)
-    .set({ zoneId, revision: cart.revision + 1, updatedAt: now })
+    .set({
+      zoneId,
+      addressText: input.clearAddress ? null : undefined,
+      revision: cart.revision + 1,
+      updatedAt: now,
+    })
     .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
 }
 
@@ -462,8 +467,9 @@ export async function setCartPaymentMethod(
 
 export function nextCheckoutStep(
   cart: CheckoutCart,
-  options: { walletEnabled?: boolean } = {},
+  options: { walletEnabled?: boolean; shippingZoneFirst?: boolean } = {},
 ): CheckoutStepValue {
+  if (options.shippingZoneFirst && !cart.zoneId) return "zone";
   if (!cart.customerName) return "name";
   if (!cart.customerPhone) return "phone";
   if (!cart.addressText) return "address";
