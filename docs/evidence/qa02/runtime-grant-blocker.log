@@ -1,0 +1,2 @@
+$ psql (nokmel_runtime) UPDATE order_number_counters
+ERROR:  permission denied for table order_number_counters
