@@ -109,7 +109,7 @@ export function assertStoreCurrency(value: unknown): StoreCurrencyValue {
   return value;
 }
 
-export function assertShippingZoneName(value: unknown, field: "nameAr" | "nameEn"): string {
+export function assertShippingZoneName(value: unknown, field: "nameAr" | "nameEn" | "destinations"): string {
   return assertBoundedText(value, field, 1, SHIPPING_ZONE_NAME_MAX_LENGTH);
 }
 

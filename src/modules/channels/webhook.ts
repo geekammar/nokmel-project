@@ -142,6 +142,7 @@ function patchValues(patch: SessionPatch): SessionPatch {
     simpleView: patch.simpleView,
     checkoutStep: patch.checkoutStep,
     checkoutQuoteId: patch.checkoutQuoteId,
+    checkoutZoneQuery: patch.checkoutZoneQuery,
     checkoutInputUpdateId: patch.checkoutInputUpdateId,
     paymentOrderId: patch.paymentOrderId,
     paymentStep: patch.paymentStep,

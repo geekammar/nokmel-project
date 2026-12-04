@@ -83,7 +83,7 @@ function summaryLines(
   const copy = channelBotCopy[locale];
   return [
     `${copy.subtotal}: ${formatChannelPrice(subtotalMinor, locale)}`,
-    `${copy.shipping}: ${formatChannelPrice(shippingFeeMinor, locale)}`,
+    `${copy.shipping}: ${shippingFeeMinor === 0 ? copy.freeShipping : formatChannelPrice(shippingFeeMinor, locale)}`,
     `${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
   ];
 }
@@ -308,7 +308,9 @@ export function renderChannelView(
           ? copy.enterName
           : view.step === "phone"
             ? copy.enterPhone
-            : copy.enterAddress;
+            : !view.hideZoneChooser && view.zoneName
+              ? copy.enterAddressInZone(view.zoneName)
+              : copy.enterAddress;
       const current =
         view.step === "name"
           ? view.customerName
@@ -369,7 +371,8 @@ export function renderChannelView(
         };
       }
       const lines = [copy.checkoutTitle, "", copy.chooseZone];
-      if (view.zones.length === 0) lines.push("", copy.noZones);
+      if (view.zones.length === 0) lines.push("", view.zoneSearch ? copy.noZoneMatches : copy.noZones);
+      if (view.zoneSearchTruncated) lines.push("", copy.searchShippingZones);
       const keyboard: TelegramKeyboard = view.zones.map((zone) => [
         button(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`, {
           action: "zone",

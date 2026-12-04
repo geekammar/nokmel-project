@@ -4,7 +4,7 @@ import {
   type ChannelBuyer,
   type ChannelBuyerSession,
 } from "@/db/schema";
-import { getPublicStorefront } from "../stores";
+import { getPublicStorefront, listEnabledShippingZones } from "../stores";
 import { AppError } from "../identity";
 import {
   assertBuyerSearchQuery,
@@ -69,6 +69,7 @@ export type SessionPatch = {
   simpleView: boolean;
   checkoutStep: CheckoutStepValue | null;
   checkoutQuoteId: string | null;
+  checkoutZoneQuery: string | null;
   checkoutInputUpdateId: number | null;
   paymentOrderId: string | null;
   paymentStep: "sender_phone" | "proof" | null;
@@ -109,6 +110,7 @@ function patchOf(
     simpleView: session.simpleView,
     checkoutStep: session.checkoutStep,
     checkoutQuoteId: session.checkoutQuoteId,
+    checkoutZoneQuery: session.checkoutZoneQuery,
     checkoutInputUpdateId: session.checkoutInputUpdateId,
     paymentOrderId: session.paymentOrderId,
     paymentStep:
@@ -218,13 +220,14 @@ function checkoutPatch(
   quoteId: string | null,
 ): SessionPatch {
   const inputState: SessionPatch["inputState"] =
-    step === "name" || step === "phone" || step === "address" ? "checkout" : "none";
+    step === "name" || step === "phone" || step === "address" || step === "zone" ? "checkout" : "none";
   return patchOf(session, {
     view: "checkout",
     inputState,
     pendingProductId: null,
     checkoutStep: step,
     checkoutQuoteId: quoteId,
+    checkoutZoneQuery: null,
     checkoutInputUpdateId: null,
     ...NO_PAYMENT,
     ordersCursorStack: [],
@@ -370,16 +373,23 @@ async function advanceCheckout(
   const settings = await getPublicStorefront(executor, actor.storeId);
   const wallet = await getManualWalletSettingsForCheckout(executor, actor.storeId);
   const zoneId = settings.telegramDefaultZoneId;
-  if (zoneId && cart.cart.addressText && cart.cart.zoneId !== zoneId) {
+  if (zoneId && cart.cart.zoneId !== zoneId) {
     try {
-      await setCartZoneTx(executor, actor, { zoneId });
+      await setCartZoneTx(executor, actor, { zoneId, now });
     } catch (error) {
       const failure = checkoutFailure(error, session);
       if (failure) return failure;
       throw error;
     }
   }
-  const step = nextCheckoutStep({ ...cart.cart, zoneId: zoneId ?? cart.cart.zoneId }, { walletEnabled: wallet.enabled });
+  const regionalZones = !zoneId && cart.cart.zoneId
+    ? await listEnabledShippingZones(executor, actor.storeId)
+    : [];
+  const currentZoneId = zoneId ?? regionalZones.find((zone) => zone.id === cart.cart?.zoneId)?.id ?? null;
+  const step = nextCheckoutStep({ ...cart.cart, zoneId: currentZoneId }, {
+    walletEnabled: wallet.enabled,
+    shippingZoneFirst: true,
+  });
   if (step === "review") return reviewResult(executor, session, actor, now);
   return {
     patch: checkoutPatch(session, step, null),
@@ -728,7 +738,7 @@ export async function routeCallback(
         return advanceCheckout(executor, session, actor, now);
       }
       try {
-        await setCartZoneTx(executor, actor, { zoneId: callback.id });
+        await setCartZoneTx(executor, actor, { zoneId: callback.id, clearAddress: true, now });
       } catch (error) {
         const failure = checkoutFailure(error, session);
         if (failure) return failure;
@@ -914,11 +924,21 @@ export async function routeText(
     }
   }
 
-  if (session.inputState === "checkout") {
+  if (session.inputState === "checkout" || (session.view === "checkout" && session.checkoutStep === "zone")) {
     if (session.checkoutInputUpdateId === input.updateId) {
       return { patch: {}, notice: "none" };
     }
     const step = session.checkoutStep;
+    if (step === "zone") {
+      const storefront = await getPublicStorefront(executor, actor.storeId);
+      const result = storefront.telegramDefaultZoneId
+        ? await advanceCheckout(executor, session, actor, input.now)
+        : {
+            patch: { ...checkoutPatch(session, "zone", null), checkoutZoneQuery: text.trim().slice(0, 80) },
+            notice: "none" as const,
+          };
+      return { ...result, patch: { ...result.patch, checkoutInputUpdateId: input.updateId } };
+    }
     if (step !== "name" && step !== "phone" && step !== "address") {
       return { patch: {}, notice: "checkout_invalid" };
     }

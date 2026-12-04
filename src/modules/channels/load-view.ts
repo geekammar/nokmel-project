@@ -23,6 +23,7 @@ import type { ChannelView } from "./view-models";
 import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT } from "./notices";
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
 import { channelBotCopy } from "./copy";
+import { matchShippingZones, SHIPPING_ZONE_BUTTON_LIMIT } from "./shipping-zone-search";
 
 export type LoadedChannelView = {
   view: ChannelView;
@@ -146,7 +147,7 @@ export async function loadChannelView(
       session.checkoutStep === "review" && session.checkoutQuoteId
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
         : null;
-    const zones = await listEnabledShippingZones(executor, storefront.id);
+    const zones = await listEnabledShippingZones(executor, storefront.id, { includeFlatRate: true });
     const defaultZone = storefront.telegramDefaultZoneId;
     const quote = loadedQuote?.status === "pending" && (!defaultZone || loadedQuote.zoneId === defaultZone) &&
       zones.some((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
@@ -160,6 +161,8 @@ export async function loadChannelView(
       session.checkoutStep ??
       (cart.cart ? nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled }) : "review");
     const paymentMethod = quote?.paymentMethod ?? cart.cart?.paymentMethod ?? null;
+    const zoneQuery = step === "zone" ? session.checkoutZoneQuery : null;
+    const visibleZones = matchShippingZones(zones, zoneQuery);
     return {
       view: {
         kind: "checkout",
@@ -185,7 +188,9 @@ export async function loadChannelView(
         paymentMethod,
         walletEnabled: wallet.enabled,
         hideZoneChooser: storefront.telegramDefaultZoneId !== null,
-        zones: zones.slice(0, 20).map((zone) => ({
+        zoneSearch: zoneQuery !== null,
+        zoneSearchTruncated: visibleZones.length > SHIPPING_ZONE_BUTTON_LIMIT,
+        zones: visibleZones.slice(0, SHIPPING_ZONE_BUTTON_LIMIT).map((zone) => ({
           id: zone.id,
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
           feeMinor: zone.feeMinor,

@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { stores } from "@/db/schema";
+import { stores, storeShippingZones } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -22,6 +22,7 @@ export type StoreSettings = {
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
+  telegramFlatFeeMinor: number | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -51,6 +52,7 @@ export async function getStoreSettings(
       storefrontOrder: stores.storefrontOrder,
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
+      telegramFlatFeeMinor: storeShippingZones.feeMinor,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,
@@ -59,6 +61,11 @@ export async function getStoreSettings(
       updatedAt: stores.updatedAt,
     })
     .from(stores)
+    .leftJoin(storeShippingZones, and(
+      eq(storeShippingZones.id, stores.telegramDefaultZoneId),
+      eq(storeShippingZones.storeId, stores.id),
+      eq(storeShippingZones.flatRate, true),
+    ))
     .where(eq(stores.id, storeId))
     .limit(1);
   if (!row) throw new AppError("not_found", 404);

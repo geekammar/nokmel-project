@@ -13,6 +13,7 @@ type Zone = {
   nameAr: string;
   nameEn: string;
   feeMinor: number;
+  destinations: string[];
   enabled: boolean;
   revision: number;
 };
@@ -106,6 +107,7 @@ function ZoneRow({
   const [nameAr, setNameAr] = useState(zone.nameAr);
   const [nameEn, setNameEn] = useState(zone.nameEn);
   const [fee, setFee] = useState(moneyInputValue(zone.feeMinor));
+  const [destinations, setDestinations] = useState(zone.destinations.join(", "));
   const [enabled, setEnabled] = useState(zone.enabled);
   const [revision, setRevision] = useState(zone.revision);
   const [pending, setPending] = useState(false);
@@ -130,6 +132,7 @@ function ZoneRow({
           nameAr,
           nameEn,
           feeMinor,
+          destinations: destinations.split(/[,،]/).map((name) => name.trim()).filter(Boolean),
           enabled,
           expectedRevision: revision,
           operationKey: crypto.randomUUID(),
@@ -177,6 +180,8 @@ function ZoneRow({
             />
           </div>
         </div>
+        <ZoneDestinationsInput id={`zone-destinations-${zone.id}`} copy={copy} value={destinations}
+          onChange={setDestinations} disabled={disabled || pending} />
         <div className="field-row">
           <div className="field">
             <label htmlFor={`zone-fee-${zone.id}`}>{copy.fee}</label>
@@ -237,6 +242,7 @@ function AddZoneForm({
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [fee, setFee] = useState("");
+  const [destinations, setDestinations] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
@@ -257,12 +263,16 @@ function AddZoneForm({
     try {
       await postJson(
         `/api/stores/${storeId}/zones`,
-        { nameAr, nameEn, feeMinor, enabled, operationKey },
+        {
+          nameAr, nameEn, feeMinor, enabled, operationKey,
+          destinations: destinations.split(/[,،]/).map((name) => name.trim()).filter(Boolean),
+        },
         { csrf },
       );
       setNameAr("");
       setNameEn("");
       setFee("");
+      setDestinations("");
       setEnabled(true);
       setOperationKey(crypto.randomUUID());
       router.refresh();
@@ -305,6 +315,8 @@ function AddZoneForm({
           />
         </div>
       </div>
+      <ZoneDestinationsInput id="new-zone-destinations" copy={copy} value={destinations}
+        onChange={setDestinations} disabled={pending} />
       <div className="field-row">
         <div className="field">
           <label htmlFor="new-zone-fee">{copy.fee}</label>
@@ -333,5 +345,23 @@ function AddZoneForm({
         {pending ? common.adding : copy.add}
       </button>
     </form>
+  );
+}
+
+
+function ZoneDestinationsInput({ id, copy, value, onChange, disabled }: {
+  id: string;
+  copy: CatalogCopy["zones"];
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{copy.destinations}</label>
+      <textarea id={id} rows={2} dir="auto" aria-describedby={`${id}-hint`} disabled={disabled}
+        value={value} onChange={(event) => onChange(event.target.value)} />
+      <p id={`${id}-hint`} className="form-note">{copy.destinationsHint}</p>
+    </div>
   );
 }

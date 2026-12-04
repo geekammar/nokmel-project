@@ -49,9 +49,12 @@ export default async function StorePreviewPage({
     // changes when the merchant tests the other language.
     const previewLocale = requestedLocale ?? settings.defaultLocale;
     [zones, catalog] = await Promise.all([
-      listEnabledShippingZones(db, storeId),
+      listEnabledShippingZones(db, storeId, { includeFlatRate: true }),
       getBuyerCatalog(db, storeId, { locale: previewLocale, limit: 50 }),
     ]);
+    if (settings.telegramDefaultZoneId) {
+      zones = zones.filter((zone) => zone.id === settings.telegramDefaultZoneId);
+    }
     return renderPreview({ locale, storeId, settings, zones, catalog, previewLocale });
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {

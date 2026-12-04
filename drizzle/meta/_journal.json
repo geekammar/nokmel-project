@@ -92,6 +92,13 @@
       "when": 1796331948773,
       "tag": "0012_telegram_storefront_controls",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796386660859,
+      "tag": "0013_telegram_shipping_options",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ import {
   manualPaymentEvidence,
   notificationIntents,
   orders,
+  storeShippingZones,
 } from "../../src/db/schema";
 import {
   authenticateSession,
@@ -30,6 +31,7 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  listShippingZones,
   issueInvitation,
   getStoreSettings,
   updateStoreSettings,
@@ -1549,18 +1551,19 @@ async function checkoutToReview(
   expect(
     await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout"),
   ).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  active = buyer.session.activeMessageId!;
+  if (!input.hideZoneChooser) {
+    expect(buyer.session.checkoutStep).toBe("zone");
+    expect(
+      await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
+    ).toBe("processed");
+  }
   expect(await sendText(tenant, provider, buyerId, "Buyer One")).toBe("processed");
   expect(await sendText(tenant, provider, buyerId, "+201000000001")).toBe("processed");
   expect(
     await sendText(tenant, provider, buyerId, "12 Nile Street, Cairo"),
   ).toBe("processed");
-  buyer = await buyerSession(tenant.connectionId, buyerId);
-  active = buyer.session.activeMessageId!;
-  if (!input.hideZoneChooser) {
-    expect(
-      await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
-    ).toBe("processed");
-  }
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
   if (input.wallet) {
@@ -1597,6 +1600,8 @@ test("places each new checkout prompt below the buyer reply and expires the prev
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
   await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout");
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo"));
+  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
   const oldBack = callbackButton(provider, active, (text) => text === "Back");
 
   const nameMessageId = provider.state.nextMessageId++;
@@ -1618,7 +1623,7 @@ test("places each new checkout prompt below the buyer reply and expires the prev
   for (const [answer, nextStep] of [
     ["bad phone", "phone"],
     ["+201000000001", "address"],
-    ["12 Nile Street, Cairo", "zone"],
+    ["12 Nile Street, Cairo", "review"],
   ]) {
     const buyerMessageId = provider.state.nextMessageId;
     expect(await sendText(tenant, provider, buyerId, answer)).toBe("processed");
@@ -1626,11 +1631,6 @@ test("places each new checkout prompt below the buyer reply and expires the prev
     expect(session.checkoutStep).toBe(nextStep);
     expect(session.activeMessageId).toBeGreaterThan(buyerMessageId);
   }
-  const zoneMessageId = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
-  await clickButton(tenant, provider, buyerId, zoneMessageId, (text) => text.includes("Cairo"));
-  const review = (await buyerSession(tenant.connectionId, buyerId)).session;
-  expect(review.checkoutStep).toBe("review");
-  expect(review.activeMessageId).toBe(zoneMessageId);
 });
 
 test("shows reserved stock shortages without looping and confirms after reducing quantity", async () => {
@@ -1663,6 +1663,94 @@ test("shows reserved stock shortages without looping and confirms after reducing
   const placed = await db.select().from(orders).where(eq(orders.buyerId, candidate.buyerId));
   expect(placed).toHaveLength(1);
   expect(orderMessages(provider, buyerId, placed[0]!.orderNumber)).toHaveLength(1);
+});
+
+test("finds a regional rate by covered destination before accepting the address", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  for (let number = 1; number <= 8; number++) {
+    await createShippingZone(db, tenant.merchant, {
+      storeId: tenant.storeId, nameAr: `نطاق ${number}`, nameEn: `Zone ${number}`,
+      feeMinor: 1_000, enabled: true, operationKey: randomUUID(),
+    });
+  }
+  await createShippingZone(db, tenant.merchant, {
+    storeId: tenant.storeId, nameAr: "غرب الدلتا", nameEn: "West Delta",
+    destinations: ["الإسكندرية", "البحيرة", "Alexandria"], feeMinor: 8_000,
+    enabled: true, operationKey: randomUUID(),
+  });
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (label: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(label),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to cart");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+  expect(provider.message((await current()).activeMessageId!)?.keyboard?.flat()).not.toContainEqual(
+    expect.objectContaining({ text: expect.stringContaining("West Delta") }),
+  );
+  await sendText(tenant, provider, buyerId, "وجهة مجهولة");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("No delivery zone matches");
+  await sendText(tenant, provider, buyerId, "اسكندريه");
+  await click("West Delta");
+  expect((await current()).checkoutStep).toBe("name");
+  await sendText(tenant, provider, buyerId, "Test Buyer");
+  await sendText(tenant, provider, buyerId, "+201000000001");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("Send the address in West Delta");
+  await sendText(tenant, provider, buyerId, "Alexandria, test street 1");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("80.00");
+  await click("Change zone");
+  await click("Cairo");
+  expect((await current()).checkoutStep).toBe("address");
+  await sendText(tenant, provider, buyerId, "Cairo, test street 2");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("25.00");
+});
+
+test("applies a fixed or free fee without a regional option and rejects an outdated price", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  await db.update(storeShippingZones).set({ enabled: false }).where(eq(storeShippingZones.id, tenant.zone.id));
+  const configure = async (fee: number | null) => {
+    const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+    return updateStoreSettings(db, tenant.merchant, {
+      ...settings, storeId: tenant.storeId, storefrontOrder: undefined,
+      telegramDefaultZoneId: null, telegramFlatFeeMinor: fee ?? undefined,
+      expectedRevision: settings.settingsRevision, operationKey: randomUUID(),
+    });
+  };
+  const first = await configure(5_500);
+  const buyerId = "500001";
+  const review = await checkoutToReview(tenant, provider, buyerId, { hideZoneChooser: true });
+  const original = provider.message(review.reviewMessageId);
+  expect(original?.text).toContain("55.00");
+  expect(original?.text).toContain("12 Nile Street, Cairo");
+  expect(original?.keyboard?.flat().some((button) => button.text === "Change zone")).toBe(false);
+  const free = await configure(0);
+  expect(free.telegramDefaultZoneId).toBe(first.telegramDefaultZoneId);
+  expect((await getStoreSettings(db, tenant.merchant, tenant.storeId)).settings.telegramFlatFeeMinor).toBe(0);
+  const merchantZones = await listShippingZones(db, tenant.merchant, tenant.storeId);
+  expect(merchantZones.map((zone) => zone.id)).toEqual([tenant.zone.id]);
+  const confirm = (text: string) => text.includes("Confirm order");
+  await clickButton(tenant, provider, buyerId, review.reviewMessageId, confirm);
+  expect(await db.select().from(orders)).toHaveLength(0);
+  const cart = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(cart.view).toBe("cart");
+  await clickButton(tenant, provider, buyerId, cart.activeMessageId!, (text) => text === "Continue to checkout");
+  const updated = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(provider.message(updated.activeMessageId!)?.text).toContain("Free shipping");
+  await clickButton(tenant, provider, buyerId, updated.activeMessageId!, confirm);
+  const [placed] = await db.select().from(orders);
+  expect(placed.shippingFeeMinor).toBe(0);
+  expect(placed.totalMinor).toBe(12_500);
+  await configure(null);
+  const [flatRate] = await db.select().from(storeShippingZones).where(eq(storeShippingZones.flatRate, true));
+  expect(flatRate.enabled).toBe(false);
 });
 
 test("uses the saved cover, merchant menu order and default shipping fee in Telegram", async () => {

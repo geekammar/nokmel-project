@@ -41,6 +41,7 @@ export type ChannelBotCopy = {
   remove: string;
   subtotal: string;
   shipping: string;
+  freeShipping: string;
   total: string;
   checkout: string;
   continueShopping: string;
@@ -48,7 +49,10 @@ export type ChannelBotCopy = {
   enterName: string;
   enterPhone: string;
   enterAddress: string;
+  enterAddressInZone: (zone: string) => string;
   chooseZone: string;
+  searchShippingZones: string;
+  noZoneMatches: string;
   editName: string;
   editPhone: string;
   editAddress: string;
@@ -149,14 +153,18 @@ const ar: ChannelBotCopy = {
   remove: "إزالة",
   subtotal: "المجموع الفرعي",
   shipping: "الشحن",
+  freeShipping: "شحن مجاني",
   total: "الإجمالي",
   checkout: "متابعة الطلب",
   continueShopping: "تابع التصفح",
   checkoutTitle: "إتمام الطلب",
   enterName: "أرسل الاسم الكامل للطلب.",
   enterPhone: "أرسل رقم الهاتف للتواصل.",
-  enterAddress: "أرسل عنوان التوصيل بالتفصيل.",
-  chooseZone: "اختر منطقة الشحن.",
+  enterAddress: "أرسل عنوان التوصيل كاملًا، شاملًا المحافظة والمدينة أو المركز والشارع ورقم المبنى.",
+  enterAddressInZone: (zone) => `أرسل العنوان داخل ${zone}. اكتب المحافظة والمدينة أو المركز والشارع ورقم المبنى.`,
+  chooseZone: "فين هنوصل طلبك؟ اختار نطاق الشحن أو اكتب اسم المحافظة أو المدينة.",
+  searchShippingZones: "اكتب اسم المحافظة أو المدينة لتضييق النتائج.",
+  noZoneMatches: "الوجهة المكتوبة لا تطابق نطاق شحن متاح. جرّب اسم محافظة أو مدينة أخرى.",
   editName: "تعديل الاسم",
   editPhone: "تعديل الهاتف",
   editAddress: "تعديل العنوان",
@@ -259,14 +267,18 @@ const en: ChannelBotCopy = {
   remove: "Remove",
   subtotal: "Subtotal",
   shipping: "Shipping",
+  freeShipping: "Free shipping",
   total: "Total",
   checkout: "Continue to checkout",
   continueShopping: "Continue shopping",
   checkoutTitle: "Checkout",
   enterName: "Send the full name for this order.",
   enterPhone: "Send the contact phone number.",
-  enterAddress: "Send the full delivery address.",
-  chooseZone: "Choose a shipping zone.",
+  enterAddress: "Send the full delivery address, including governorate, city or district, street and building number.",
+  enterAddressInZone: (zone) => `Send the address in ${zone}. Include the governorate, city or district, street and building number.`,
+  chooseZone: "Where should we deliver? Choose a zone or type the governorate or city.",
+  searchShippingZones: "Type the governorate or city to narrow the list.",
+  noZoneMatches: "No delivery zone matches. Try another governorate or city name.",
   editName: "Edit name",
   editPhone: "Edit phone",
   editAddress: "Edit address",

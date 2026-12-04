@@ -18,6 +18,7 @@ export async function POST(
       nameAr: body.nameAr,
       nameEn: body.nameEn,
       feeMinor: body.feeMinor,
+      destinations: body.destinations,
       enabled: body.enabled,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
