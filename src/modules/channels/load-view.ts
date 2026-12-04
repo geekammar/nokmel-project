@@ -18,7 +18,7 @@ import {
   quoteLines,
   type BuyerCart,
 } from "../checkout";
-import { getManualWalletSettingsForCheckout } from "../payments";
+import { getCheckoutPaymentOptions } from "../payments";
 import type { ChannelView } from "./view-models";
 import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT } from "./notices";
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
@@ -142,14 +142,14 @@ export async function loadChannelView(
 
   if (session.view === "checkout") {
     const cart = await getBuyerCart(executor, actor);
-    const wallet = await getManualWalletSettingsForCheckout(executor, storefront.id);
+    const { methods } = await getCheckoutPaymentOptions(executor, storefront.id);
     const loadedQuote =
       session.checkoutStep === "review" && session.checkoutQuoteId
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
         : null;
     const zones = await listEnabledShippingZones(executor, storefront.id, { includeFlatRate: true });
     const defaultZone = storefront.telegramDefaultZoneId;
-    const quote = loadedQuote?.status === "pending" && (!defaultZone || loadedQuote.zoneId === defaultZone) &&
+    const quote = loadedQuote?.status === "pending" && methods.includes(loadedQuote.paymentMethod) && (!defaultZone || loadedQuote.zoneId === defaultZone) &&
       zones.some((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
       ? loadedQuote : null;
     const selectedZone = zones.find(
@@ -159,7 +159,7 @@ export async function loadChannelView(
     const lines = quote ? quoteLines(quote) : [];
     const step =
       session.checkoutStep ??
-      (cart.cart ? nextCheckoutStep(cart.cart, { walletEnabled: wallet.enabled }) : "review");
+      (cart.cart ? nextCheckoutStep(cart.cart, { paymentMethods: methods, shippingZoneFirst: true }) : "review");
     const paymentMethod = quote?.paymentMethod ?? cart.cart?.paymentMethod ?? null;
     const zoneQuery = step === "zone" ? session.checkoutZoneQuery : null;
     const visibleZones = matchShippingZones(zones, zoneQuery);
@@ -186,7 +186,7 @@ export async function loadChannelView(
               : selectedZone.nameEn
             : null,
         paymentMethod,
-        walletEnabled: wallet.enabled,
+        paymentMethods: methods,
         hideZoneChooser: storefront.telegramDefaultZoneId !== null,
         zoneSearch: zoneQuery !== null,
         zoneSearchTruncated: visibleZones.length > SHIPPING_ZONE_BUTTON_LIMIT,

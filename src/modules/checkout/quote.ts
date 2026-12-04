@@ -10,8 +10,8 @@ import {
 } from "@/db/schema";
 import { AppError } from "../identity";
 import {
-  assertPaymentMethod,
-  getManualWalletSettingsForCheckout,
+  getCheckoutPaymentOptions,
+  resolveCheckoutPaymentMethod,
 } from "../payments";
 import { assertBuyerActor } from "./actor";
 import { ensureOpenCartTx, loadCartItems } from "./cart";
@@ -54,18 +54,10 @@ export async function prepareCheckoutQuoteTx(
   if (store.telegramDefaultZoneId && store.telegramDefaultZoneId !== cart.zoneId) throw new AppError("zone_unavailable", 409);
   if (!cart.zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
 
-  const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
-  let paymentMethod: "cod" | "manual_wallet";
-  if (cart.paymentMethod) {
-    paymentMethod = assertPaymentMethod(cart.paymentMethod);
-    if (paymentMethod === "manual_wallet" && !wallet.enabled) {
-      throw new AppError("payment_method_unavailable", 409);
-    }
-  } else if (wallet.enabled) {
-    throw new AppError("checkout_incomplete", 409, { field: "paymentMethod" });
-  } else {
-    paymentMethod = "cod";
-  }
+  const { methods, wallet } = await getCheckoutPaymentOptions(tx, actor.storeId);
+  if (!methods.length) throw new AppError("payment_method_unavailable", 409);
+  const paymentMethod = resolveCheckoutPaymentMethod(methods, cart.paymentMethod);
+  if (!paymentMethod) throw new AppError("checkout_incomplete", 409, { field: "paymentMethod" });
   const paymentRecipientName =
     paymentMethod === "manual_wallet" ? wallet.recipientName : null;
   const paymentRecipientPhone =

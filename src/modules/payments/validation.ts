@@ -97,7 +97,7 @@ export function assertWalletExpiryHours(value: unknown): number {
   return parsed;
 }
 
-export function assertWalletRevision(value: unknown): number {
+export function assertPaymentSettingsRevision(value: unknown): number {
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 2_147_483_647) {
     throw new AppError("invalid_input", 400, { field: "expectedRevision" });

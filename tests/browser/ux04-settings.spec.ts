@@ -97,7 +97,7 @@ test("payments shows a summary before activation and reveals fields on request",
   await page.goto(`/ar/app/stores/${storeId}/settings/payments`);
   await waitForHydration(page);
 
-  // Summary first: COD always on, wallet explained, no wallet fields yet.
+  // Existing stores start with COD enabled, and wallet fields open on request.
   await expect(page.getByText("الدفع عند الاستلام")).toBeVisible();
   await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
   await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
@@ -139,6 +139,28 @@ test("payments shows a summary before activation and reveals fields on request",
   await expect(page.getByText("تم حفظ إعدادات فودافون كاش.")).toBeVisible();
   await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
   await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("merchant can switch cash on delivery off and restore it", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+  await page.goto(`/en/app/stores/${storeId}/settings/payments`);
+  await waitForHydration(page);
+  const enabled = page.getByLabel("Enable cash on delivery");
+  const save = page.getByRole("button", { name: "Save cash on delivery setting" });
+  await expect(enabled).toBeChecked();
+  await enabled.uncheck();
+  await save.click();
+  await expect(page.getByText("Cash on delivery setting saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await expect(enabled).not.toBeChecked();
+  await enabled.check();
+  await save.click();
+  await expect(page.getByText("Cash on delivery setting saved.")).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 });
 

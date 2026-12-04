@@ -15,11 +15,17 @@ type PaymentStatus =
 type PaymentMethod = "cod" | "manual_wallet";
 
 export type PaymentsCopy = {
+  cod: {
+    title: string;
+    description: string;
+    enabled: string;
+    save: string;
+    saved: string;
+    noMethods: string;
+  };
   wallet: {
     title: string;
     description: string;
-    codTitle: string;
-    codAlwaysOn: string;
     summaryTitle: string;
     summaryDetail: string;
     activate: string;
@@ -79,12 +85,18 @@ export type PaymentsCopy = {
 };
 
 const ar: PaymentsCopy = {
+  cod: {
+    title: "الدفع عند الاستلام",
+    description: "يختار المشتري هذه الطريقة عند إتمام الطلب ويدفع عند استلامه. الإيقاف يخص الطلبات الجديدة.",
+    enabled: "تفعيل الدفع عند الاستلام",
+    save: "حفظ إعداد الدفع عند الاستلام",
+    saved: "تم حفظ إعداد الدفع عند الاستلام.",
+    noMethods: "عند إيقاف كل طرق الدفع، يمكن للمشتري التصفح وحفظ السلة، ويتوقف إتمام الطلب.",
+  },
   wallet: {
     title: "فودافون كاش — تحويل يدوي",
     description:
       "أضف رقم محفظة المتجر والتعليمات التي يراها العميل بعد إنشاء طلب التحويل. يبقى الدفع يدويًا حتى يراجع التاجر إثبات التحويل.",
-    codTitle: "الدفع عند الاستلام",
-    codAlwaysOn: "مفعّل دائمًا. يدفع المشتري عند استلام الطلب، وتبقى الحالة بانتظار التحصيل حتى تسجيله.",
     summaryTitle: "فودافون كاش — تحويل يدوي",
     summaryDetail:
       "أضف رقم محفظة المتجر وتعليمات التحويل. يرسل المشتري إثباتًا وتراجعه أنت قبل اعتماد الدفع.",
@@ -164,12 +176,18 @@ const ar: PaymentsCopy = {
 };
 
 const en: PaymentsCopy = {
+  cod: {
+    title: "Cash on delivery",
+    description: "Buyers can select this method at checkout and pay when the order arrives. Turning it off applies to new orders.",
+    enabled: "Enable cash on delivery",
+    save: "Save cash on delivery setting",
+    saved: "Cash on delivery setting saved.",
+    noMethods: "When every payment method is off, buyers can browse and keep a cart. Checkout pauses.",
+  },
   wallet: {
     title: "Vodafone Cash — manual transfer",
     description:
       "Add the store wallet number and the instructions the buyer sees after placing a transfer order. Payment stays manual until the merchant reviews the transfer proof.",
-    codTitle: "Cash on delivery",
-    codAlwaysOn: "Always on. The buyer pays on delivery; the status stays pending until collection is recorded.",
     summaryTitle: "Vodafone Cash — manual transfer",
     summaryDetail:
       "Add the store wallet number and transfer instructions. The buyer submits proof and you review it before accepting the payment.",

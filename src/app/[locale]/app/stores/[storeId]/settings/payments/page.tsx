@@ -9,6 +9,7 @@ import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { getManualWalletSettings } from "@/modules/payments";
+import { CashOnDeliverySettingsPanel } from "@/ui/cash-on-delivery-settings-panel";
 import { WalletSettingsPanel } from "@/ui/wallet-settings-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
@@ -25,9 +26,14 @@ export default async function MerchantPaymentsSettingsPage({
 
   let storeStatus: "draft" | "active" | "suspended";
   let wallet;
+  let cashOnDelivery;
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     storeStatus = settings.access.storeStatus;
+    cashOnDelivery = {
+      enabled: settings.settings.cashOnDeliveryEnabled,
+      revision: settings.settings.settingsRevision,
+    };
     wallet = await getManualWalletSettings(db, principal, storeId);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -53,6 +59,15 @@ export default async function MerchantPaymentsSettingsPage({
         <h1>{dashboard.pages.payments.title}</h1>
         <p className="muted">{dashboard.pages.payments.description}</p>
       </div>
+      <CashOnDeliverySettingsPanel
+        storeId={storeId}
+        settings={cashOnDelivery}
+        walletEnabled={wallet.enabled}
+        csrf={csrf}
+        copy={payments.cod}
+        errors={identity.errors}
+        disabled={readOnly}
+      />
       <WalletSettingsPanel
         storeId={storeId}
         settings={wallet}

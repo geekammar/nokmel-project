@@ -15,7 +15,9 @@ import { sumActiveReservations } from "../inventory";
 import { assertBuyerActor, type BuyerActor } from "./actor";
 import {
   assertPaymentMethod,
-  getManualWalletSettingsForCheckout,
+  getCheckoutPaymentOptions,
+  resolveCheckoutPaymentMethod,
+  type PaymentMethodValue,
 } from "../payments";
 import {
   CART_MAX_ITEMS,
@@ -445,10 +447,8 @@ export async function setCartPaymentMethodTx(
   const actor = assertBuyerActor(actorInput);
   const paymentMethod = assertPaymentMethod(input.paymentMethod);
   const now = input.now ?? new Date();
-  if (paymentMethod === "manual_wallet") {
-    const wallet = await getManualWalletSettingsForCheckout(tx, actor.storeId);
-    if (!wallet.enabled) throw new AppError("payment_method_unavailable", 409);
-  }
+  const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId);
+  if (!methods.includes(paymentMethod)) throw new AppError("payment_method_unavailable", 409);
   const cart = await ensureOpenCartTx(tx, actor, now);
   if (cart.paymentMethod === paymentMethod) return;
   await tx
@@ -467,13 +467,14 @@ export async function setCartPaymentMethod(
 
 export function nextCheckoutStep(
   cart: CheckoutCart,
-  options: { walletEnabled?: boolean; shippingZoneFirst?: boolean } = {},
+  options: { paymentMethods: readonly PaymentMethodValue[]; shippingZoneFirst?: boolean },
 ): CheckoutStepValue {
+  if (options.paymentMethods.length === 0) return "payment";
   if (options.shippingZoneFirst && !cart.zoneId) return "zone";
   if (!cart.customerName) return "name";
   if (!cart.customerPhone) return "phone";
   if (!cart.addressText) return "address";
   if (!cart.zoneId) return "zone";
-  if (options.walletEnabled && !cart.paymentMethod) return "payment";
+  if (!resolveCheckoutPaymentMethod(options.paymentMethods, cart.paymentMethod)) return "payment";
   return "review";
 }

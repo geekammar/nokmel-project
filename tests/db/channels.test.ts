@@ -50,7 +50,7 @@ import {
   loadConnection,
   webhookSecretFor,
 } from "../../src/modules/channels/connections";
-import { updateManualWalletSettings } from "../../src/modules/payments";
+import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
 import { POST as startRoute } from "../../src/app/api/stores/[storeId]/channel/telegram/link/route";
@@ -1529,7 +1529,7 @@ async function checkoutToReview(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
   buyerId: string,
-  input: { wallet?: boolean; hideZoneChooser?: boolean; quantity?: number } = {},
+  input: { wallet?: boolean; cod?: boolean; hideZoneChooser?: boolean; quantity?: number } = {},
 ) {
   expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
   expect(await sendText(tenant, provider, buyerId, "/browse")).toBe("processed");
@@ -1566,10 +1566,10 @@ async function checkoutToReview(
   ).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
-  if (input.wallet) {
+  if (input.wallet || input.cod) {
     expect(
       await clickButton(tenant, provider, buyerId, active, (text) =>
-        text.includes("Vodafone Cash"),
+        text.includes(input.wallet ? "Vodafone Cash" : "Cash on delivery"),
       ),
     ).toBe("processed");
     buyer = await buyerSession(tenant.connectionId, buyerId);
@@ -2016,6 +2016,70 @@ test.each(["provider_rejected", "ambiguous"] as const)(
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(failure === "ambiguous" ? 0 : 1);
 });
 
+
+test("disabling cash on delivery invalidates an open COD review and lets the buyer switch to Vodafone Cash", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { wallet: true });
+  const buyerId = "500001";
+  const original = await checkoutToReview(tenant, provider, buyerId, { cod: true });
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  expect(settings.cashOnDeliveryEnabled).toBe(true);
+  await updateCashOnDeliverySettings(db, tenant.merchant, {
+    storeId: tenant.storeId, enabled: false, expectedRevision: settings.settingsRevision,
+  });
+  const confirm = (text: string) => text.includes("Confirm order");
+  await clickButton(tenant, provider, buyerId, original.reviewMessageId, confirm);
+  expect(await db.select().from(orders)).toHaveLength(0);
+
+  const choice = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(choice.checkoutStep).toBe("payment");
+  const message = provider.message(choice.activeMessageId!);
+  expect(message?.keyboard?.flat().map((button) => button.text)).not.toContain("Cash on delivery");
+  await clickButton(tenant, provider, buyerId, choice.activeMessageId!, (text) => text.includes("Vodafone Cash"));
+  const review = (await buyerSession(tenant.connectionId, buyerId)).session;
+  await clickButton(tenant, provider, buyerId, review.activeMessageId!, confirm);
+  const [order] = await db.select().from(orders);
+  expect(order.paymentMethod).toBe("manual_wallet");
+  expect(order.paymentStatus).toBe("wallet_awaiting_proof");
+});
+
+test("pauses checkout with no enabled payment method and retains existing COD orders and the cart", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 2 });
+  const original = await checkoutToReview(tenant, provider, "500002");
+  await clickButton(tenant, provider, "500002", original.reviewMessageId, (text) => text.includes("Confirm order"));
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  await updateCashOnDeliverySettings(db, tenant.merchant, {
+    storeId: tenant.storeId, enabled: false, expectedRevision: settings.settingsRevision,
+  });
+  await expect(updateCashOnDeliverySettings(db, tenant.merchant, {
+    storeId: tenant.storeId, enabled: true, expectedRevision: settings.settingsRevision,
+  })).rejects.toMatchObject({ code: "stale_revision" });
+
+  const buyerId = "500001";
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (match: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(match),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to cart");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("payment");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("Your cart is saved");
+  const placed = await db.select().from(orders);
+  expect(placed).toHaveLength(1);
+  expect(placed[0].paymentStatus).toBe("cod_pending");
+
+  await updateCashOnDeliverySettings(db, tenant.merchant, {
+    storeId: tenant.storeId, enabled: true, expectedRevision: settings.settingsRevision + 1,
+  });
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+});
 
 test("handles both wallet proof paths, private screenshots and an interrupted resume", async () => {
   const admin = await adminPrincipal();

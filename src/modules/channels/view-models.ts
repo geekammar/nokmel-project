@@ -1,4 +1,5 @@
 import type { BuyerCatalogItem } from "../catalog";
+import type { PaymentMethodValue } from "../payments";
 import type { BuyerOrder, CheckoutStepValue } from "../checkout";
 
 export type ChannelNavigationAction = "home" | "back";
@@ -93,7 +94,7 @@ export type ChannelCheckoutView = {
   zoneId: string | null;
   zoneName: string | null;
   paymentMethod: "cod" | "manual_wallet" | null;
-  walletEnabled: boolean;
+  paymentMethods: PaymentMethodValue[];
   hideZoneChooser?: boolean;
   zoneSearch?: boolean;
   zoneSearchTruncated?: boolean;

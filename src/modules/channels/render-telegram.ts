@@ -330,30 +330,19 @@ export function renderChannelView(
       };
     }
     if (view.step === "payment") {
+      const hasMethods = view.paymentMethods.length > 0;
       const lines = [
         copy.checkoutTitle,
         "",
-        copy.paymentChoiceTitle,
-        "",
-        `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`,
+        hasMethods ? copy.paymentChoiceTitle : copy.noCheckoutPayments,
+        ...(hasMethods && view.zoneId ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`] : []),
       ];
-      const keyboard: TelegramKeyboard = [
-        [
-          button(copy.payCod, {
-            action: "payment_method",
-            revision: input.revision,
-            method: "cod",
-          }),
-        ],
-      ];
-      if (view.walletEnabled) {
-        keyboard.push([
-          button(copy.payWallet, {
-            action: "payment_method",
-            revision: input.revision,
-            method: "manual_wallet",
-          }),
-        ]);
+      const methodLabels = { cod: copy.payCod, manual_wallet: copy.payWallet };
+      const keyboard: TelegramKeyboard = view.paymentMethods.map((method) => [
+        button(methodLabels[method], { action: "payment_method", revision: input.revision, method }),
+      ]);
+      if (!hasMethods) {
+        keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
       }
       keyboard.push([
         button(copy.back, { action: "back", revision: input.revision }),
@@ -443,8 +432,8 @@ export function renderChannelView(
       [
         button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
         ...(view.hideZoneChooser ? [] : [button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" })]),
-        ...(view.walletEnabled
-          ? [button(copy.payWallet, { action: "checkout_edit", revision: input.revision, field: "payment" })]
+        ...(view.paymentMethods.length > 1
+          ? [button(copy.editPaymentMethod, { action: "checkout_edit", revision: input.revision, field: "payment" })]
           : []),
       ],
       [

@@ -238,6 +238,7 @@ export const stores = pgTable(
     storefrontOrder: text("storefront_order").array().notNull().default(sql`ARRAY[]::text[]`),
     categoryLayout: text("category_layout").$type<"grouped" | "expanded">().notNull().default("grouped"),
     telegramDefaultZoneId: uuid("telegram_default_zone_id"),
+    cashOnDeliveryEnabled: boolean("cash_on_delivery_enabled").notNull().default(true),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
     currency: storeCurrency("currency").notNull().default("EGP"),

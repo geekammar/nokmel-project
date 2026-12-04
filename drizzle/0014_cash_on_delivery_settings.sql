@@ -1,0 +1,1 @@
+ALTER TABLE "stores" ADD COLUMN "cash_on_delivery_enabled" boolean DEFAULT true NOT NULL;

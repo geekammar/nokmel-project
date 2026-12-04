@@ -81,6 +81,9 @@ export type ChannelBotCopy = {
   receiptBody: (orderNumber: string, total: string, status: string) => string;
   viewOrders: string;
   paymentChoiceTitle: string;
+  editPaymentMethod: string;
+  noCheckoutPayments: string;
+  checkoutPaymentUnavailable: string;
   payCod: string;
   payWallet: string;
   confirmWalletOrder: string;
@@ -194,6 +197,9 @@ const ar: ChannelBotCopy = {
     `رقم الطلب: ${orderNumber}\nالإجمالي: ${total}\nالحالة: ${status}\n\nاحتفظ بهذه الرسالة لطلبك.`,
   viewOrders: "عرض طلباتي",
   paymentChoiceTitle: "اختر طريقة الدفع",
+  editPaymentMethod: "تغيير طريقة الدفع",
+  noCheckoutPayments: "المتجر لا يتيح أي طريقة دفع حاليًا. السلة محفوظة لتكمل طلبك لاحقًا.",
+  checkoutPaymentUnavailable: "طريقة الدفع السابقة غير متاحة. يمكنك متابعة الطلب بطريقة متاحة.",
   payCod: "الدفع عند الاستلام",
   payWallet: "فودافون كاش — تحويل يدوي",
   confirmWalletOrder: "تأكيد الطلب — تحويل فودافون كاش",
@@ -308,6 +314,9 @@ const en: ChannelBotCopy = {
     `Order number: ${orderNumber}\nTotal: ${total}\nStatus: ${status}\n\nKeep this message with your order.`,
   viewOrders: "View my orders",
   paymentChoiceTitle: "Choose a payment method",
+  editPaymentMethod: "Change payment method",
+  noCheckoutPayments: "The store has no payment methods available right now. Your cart is saved for later.",
+  checkoutPaymentUnavailable: "Your previous payment method is unavailable. You can continue with an available method.",
   payCod: "Cash on delivery",
   payWallet: "Vodafone Cash — manual transfer",
   confirmWalletOrder: "Confirm order — Vodafone Cash",
