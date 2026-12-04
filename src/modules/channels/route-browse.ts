@@ -45,6 +45,7 @@ import {
 } from "./validation";
 import {
   CATEGORY_PAGE_SIZE,
+  CART_PAGE_SIZE,
   CHANNEL_PAGE_LIMIT,
   type ChannelNotice,
 } from "./notices";
@@ -65,6 +66,7 @@ export type SessionPatch = {
   cursorStack: string[];
   productId: string | null;
   productPhotoIndex: number;
+  cartPage: number;
   inputState: "none" | "search" | "ask_seller" | "checkout";
   pendingProductId: string | null;
   navigationRevision: number;
@@ -107,6 +109,7 @@ function patchOf(
     cursorStack: cursorStackOf(session),
     productId: session.productId,
     productPhotoIndex: session.productPhotoIndex,
+    cartPage: session.cartPage,
     inputState: session.inputState,
     pendingProductId: session.pendingProductId,
     navigationRevision: session.navigationRevision,
@@ -177,6 +180,7 @@ function resultsPatch(
 function cartPatch(session: ChannelBuyerSession): SessionPatch {
   return patchOf(session, {
     view: "cart",
+    cartPage: session.view === "cart" ? session.cartPage : 0,
     inputState: "none",
     pendingProductId: null,
     checkoutStep: null,
@@ -202,7 +206,10 @@ async function resumeShopping(executor: Executor, session: ChannelBuyerSession):
       locale: session.locale,
       productId: session.productId,
     });
-    if (product) return { patch: { ...patch, view: "product", productId: product.id }, notice: "none" };
+    if (product) return {
+      patch: { ...patch, view: "product", productId: product.id, productPhotoIndex: session.productPhotoIndex },
+      notice: "none",
+    };
   }
 
   if (patch.cursorStack.length > 0) {
@@ -374,6 +381,9 @@ async function advanceCheckout(
 ): Promise<RouteResult> {
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  if (cart.items.some((item) => !item.saleEnabled || !item.categoryEnabled || item.productStatus !== "published")) {
+    return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  }
   const shortages = await getCartStockShortages(executor, actor.storeId, cart.items);
   if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   const settings = await getPublicStorefront(executor, actor.storeId);
@@ -684,6 +694,18 @@ export async function routeCallback(
         : { patch: {}, notice: "stale_menu" };
     case "cart":
       return { patch: cartPatch(session), notice: "none" };
+    case "cart_next":
+    case "cart_previous": {
+      if (session.view !== "cart" || input.messageId !== session.activeMessageId) {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      const cart = await getBuyerCart(executor, actor);
+      const lastPage = Math.max(0, Math.ceil(cart.items.length / CART_PAGE_SIZE) - 1);
+      const page = Math.min(session.cartPage, lastPage);
+      const target = page + (callback.action === "cart_next" ? 1 : -1);
+      if (target < 0 || target > lastPage) return { patch: {}, notice: "stale_menu" };
+      return { patch: { cartPage: target, navigationRevision: nextRevision }, notice: "none" };
+    }
     case "quantity":
       if (session.view !== "product" || !session.productId || session.simpleView ||
           process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED !== "true") {
@@ -694,7 +716,16 @@ export async function routeCallback(
       if (session.view !== "quantity") return { patch: {}, notice: "stale_menu" };
       return { patch: { view: "product", navigationRevision: nextRevision }, notice: "none" };
     case "qty": {
-      if (session.view !== "cart") {
+      if (session.view === "cart") {
+        if (input.messageId !== session.activeMessageId) return { patch: {}, notice: "stale_menu" };
+        const cart = await getBuyerCart(executor, actor);
+        const item = cart.items.find(({ skuId }) => skuId === callback.id);
+        if (!item) return { patch: {}, notice: "stale_menu" };
+        if (callback.quantity > item.quantity) {
+          const shortages = await getCartStockShortages(executor, session.storeId, [{ ...item, quantity: callback.quantity }]);
+          if (shortages.size) return { patch: { navigationRevision: nextRevision }, notice: "checkout_out_of_stock" };
+        }
+      } else {
         if (session.view !== "product" || !session.productId || input.messageId !== session.activeMessageId) {
           return { patch: {}, notice: "stale_menu" };
         }
@@ -723,7 +754,7 @@ export async function routeCallback(
       }
     }
     case "remove_item": {
-      if (session.view !== "cart") return { patch: {}, notice: "stale_menu" };
+      if (session.view !== "cart" || input.messageId !== session.activeMessageId) return { patch: {}, notice: "stale_menu" };
       try {
         await setCartItemQuantityTx(executor, actor, {
           skuId: callback.id,
@@ -736,8 +767,11 @@ export async function routeCallback(
         throw error;
       }
     }
-    case "checkout_start":
+    case "checkout_start": {
+      const canContinue = session.view === "cart" || session.view === "checkout";
+      if (!canContinue || input.messageId !== session.activeMessageId) return { patch: {}, notice: "stale_menu" };
       return advanceCheckout(executor, session, actor, now);
+    }
     case "checkout_edit": {
       if (session.view !== "checkout") return { patch: {}, notice: "stale_menu" };
       if (callback.field === "zone" && (await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {

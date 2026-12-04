@@ -1,4 +1,5 @@
 export const CHANNEL_PAGE_LIMIT = 5;
+export const CART_PAGE_SIZE = 4;
 export const MAX_UPDATE_ATTEMPTS = 6;
 export const DELIVERY_LEASE_MS = 120_000;
 
