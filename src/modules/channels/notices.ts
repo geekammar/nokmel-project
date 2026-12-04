@@ -14,6 +14,7 @@ export const channelNotices = [
   "ask_seller_delivery",
   "invalid_input",
   "product_unavailable",
+  "product_details",
   "quantity_stale",
   "checkout_invalid",
   "checkout_stale",
