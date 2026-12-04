@@ -16,6 +16,7 @@ export type PublicStorefront = {
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
+  telegramStorefrontMode: "classic" | "smart";
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -41,6 +42,7 @@ export async function getPublicStorefront(
       storefrontOrder: stores.storefrontOrder,
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
+      telegramStorefrontMode: stores.telegramStorefrontMode,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,

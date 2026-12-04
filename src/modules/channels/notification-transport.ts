@@ -103,7 +103,7 @@ export function createNotificationTransport(
           ),
         )
         .limit(1);
-      if (!connection) {
+      if (!connection?.providerBotId || connection.status !== "active") {
         return { outcome: "terminal", errorCode: "channel_unavailable" };
       }
       const [buyer] = await db
@@ -114,6 +114,7 @@ export function createNotificationTransport(
             eq(channelBuyers.id, intent.buyerId),
             eq(channelBuyers.storeId, intent.storeId),
             eq(channelBuyers.connectionId, connection.id),
+            eq(channelBuyers.providerBotId, connection.providerBotId),
           ),
         )
         .limit(1);

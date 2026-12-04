@@ -47,6 +47,11 @@ export type TelegramProvider = {
   getMe(input: { token: string }): Promise<TelegramBotIdentity>;
   getWebhookUrl(input: { token: string }): Promise<string>;
   setWebhook(input: { token: string; url: string; secretToken: string; allowWidgetQueries?: boolean }): Promise<void>;
+  setPrivateCommands?(input: {
+    token: string;
+    languageCode?: "ar";
+    commands: { command: string; description: string }[];
+  }): Promise<void>;
   sendMessage(input: {
     token: string;
     chatId: string;

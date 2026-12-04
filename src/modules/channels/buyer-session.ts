@@ -22,11 +22,13 @@ export async function resolveBuyerSession(
   sender: TelegramSender,
   now: Date,
 ): Promise<BuyerWithSession> {
+  if (!connection.providerBotId) throw new Error("Buyer sessions require a verified bot.");
   const [buyer] = await executor
     .insert(channelBuyers)
     .values({
       storeId: connection.storeId,
       connectionId: connection.id,
+      providerBotId: connection.providerBotId,
       providerUserId: sender.id,
       username: sender.username,
       displayName: sender.displayName,
@@ -35,7 +37,7 @@ export async function resolveBuyerSession(
       lastSeenAt: now,
     })
     .onConflictDoUpdate({
-      target: [channelBuyers.connectionId, channelBuyers.providerUserId],
+      target: [channelBuyers.connectionId, channelBuyers.providerBotId, channelBuyers.providerUserId],
       set: {
         username: sender.username,
         displayName: sender.displayName,

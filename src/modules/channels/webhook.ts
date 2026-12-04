@@ -29,6 +29,8 @@ import {
   WEBHOOK_BODY_MAX_BYTES,
 } from "./validation";
 import { loadConnection } from "./connections";
+import { channelUpdateKey } from "./update-key";
+import { recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
 
 export type WebhookOutcome =
   | "processed"
@@ -57,12 +59,14 @@ async function claimUpdate(
   },
 ): Promise<ClaimedUpdate> {
   const { connection, update, kind, chatId, callbackQueryId, now } = input;
+  const key = {
+    connectionId: connection.id, providerBotId: connection.providerBotId ?? "", updateId: update.updateId,
+  };
   {
     const [inserted] = await tx
       .insert(channelUpdates)
       .values({
-        connectionId: connection.id,
-        updateId: update.updateId,
+        ...key,
         storeId: connection.storeId,
         kind,
         status: "delivering",
@@ -81,12 +85,7 @@ async function claimUpdate(
     const [existing] = await tx
       .select()
       .from(channelUpdates)
-      .where(
-        and(
-          eq(channelUpdates.connectionId, connection.id),
-          eq(channelUpdates.updateId, update.updateId),
-        ),
-      )
+      .where(channelUpdateKey(key))
       .for("update")
       .limit(1);
     if (!existing) throw new AppError("conflict", 409);
@@ -100,12 +99,7 @@ async function claimUpdate(
       await tx
         .update(channelUpdates)
         .set({ status: "abandoned", leaseUntil: null, updatedAt: now })
-        .where(
-          and(
-            eq(channelUpdates.connectionId, connection.id),
-            eq(channelUpdates.updateId, update.updateId),
-          ),
-        );
+        .where(channelUpdateKey(key));
       return { mode: "abandoned" as const };
     }
     await tx
@@ -116,12 +110,7 @@ async function claimUpdate(
         leaseUntil: new Date(now.getTime() + DELIVERY_LEASE_MS),
         updatedAt: now,
       })
-      .where(
-        and(
-          eq(channelUpdates.connectionId, connection.id),
-          eq(channelUpdates.updateId, update.updateId),
-        ),
-      );
+      .where(channelUpdateKey(key));
     return { mode: "retry" as const, attempts };
   }
 }
@@ -211,6 +200,9 @@ export async function handleTelegramWebhook(
 
   const kind: "link" | "browse" = connection.status === "linking" ? "link" : "browse";
   if (update.widgetQuery && kind !== "browse") return "ignored";
+  const key = {
+    connectionId: connection.id, providerBotId: connection.providerBotId ?? "", updateId: update.updateId,
+  };
   const decision = await db.transaction(async (tx) => {
     const claimed = await claimUpdate(tx, {
       connection,
@@ -230,6 +222,8 @@ export async function handleTelegramWebhook(
     let paymentOrderId: string | null = null;
     let paymentEvidenceId: string | null = null;
     let paymentProofFileId: string | null = null;
+    let viewRevision: number | null = null;
+    let interaction: "classic_command" | "rich_message_button" | "widget_query" | undefined;
 
     if (kind === "link") {
       const result = await recordLinkCandidate(tx, connection, update, now);
@@ -238,15 +232,10 @@ export async function handleTelegramWebhook(
         await tx
           .update(channelUpdates)
           .set({ status: "processed", leaseUntil: null, updatedAt: now })
-          .where(
-            and(
-              eq(channelUpdates.connectionId, connection.id),
-              eq(channelUpdates.updateId, update.updateId),
-            ),
-          );
+          .where(channelUpdateKey(key));
         return { outcome: "ignored" as const };
       }
-    } else if (connection.status === "suspended") {
+    } else if (connection.status === "suspended" || !connection.providerBotId) {
       notice = "store_unavailable";
     } else {
       const storefront = await getPublicStorefront(tx, connection.storeId);
@@ -261,9 +250,16 @@ export async function handleTelegramWebhook(
           now,
         );
         buyerId = resolved.buyer.id;
+        const { widget } = storefrontPresentation({
+          merchantMode: storefront.telegramStorefrontMode,
+          buyerClassic: resolved.session.simpleView,
+          botId: connection.providerBotId,
+          recoveryReady: connection.classicCommandsReady,
+        });
         let result;
         if (update.widgetQuery) {
-          result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now);
+          result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now, widget);
+          if (result.notice === "none") interaction = "widget_query";
         } else if (update.callbackQuery) {
           const callback = routeCallbackData(update.callbackQuery.data);
           if (!callback) {
@@ -275,8 +271,14 @@ export async function handleTelegramWebhook(
               session: resolved.session,
               callback,
               messageId: update.callbackQuery.messageId,
+              widgetEnabled: widget,
               now,
             });
+            if (result.notice !== "stale_menu" && resolved.session.activeMessageKind === "rich" &&
+                update.callbackQuery.messageId === resolved.session.activeMessageId &&
+                "revision" in callback && callback.revision === resolved.session.navigationRevision) {
+              interaction = "rich_message_button";
+            }
           }
         } else if (update.message?.mediaKind) {
           result = routeMedia(resolved.session);
@@ -290,13 +292,13 @@ export async function handleTelegramWebhook(
         } else if (update.message?.text) {
           result = await routeText(tx, {
             storeId: connection.storeId,
-            connectionId: connection.id,
             updateId: update.updateId,
             buyer: resolved.buyer,
             session: resolved.session,
             text: update.message.text,
             now,
           });
+          if (result.notice === "classic_recovery") interaction = "classic_command";
         } else {
           result = { patch: {}, notice: "invalid_input" as const };
         }
@@ -304,6 +306,7 @@ export async function handleTelegramWebhook(
         paymentOrderId = result.paymentOrderId ?? null;
         paymentEvidenceId = result.paymentEvidenceId ?? null;
         paymentProofFileId = result.paymentProofFileId ?? null;
+        viewRevision = result.patch.navigationRevision ?? resolved.session.navigationRevision;
         await applySessionPatch(tx, resolved.session, result.patch, now);
       }
     }
@@ -312,31 +315,23 @@ export async function handleTelegramWebhook(
       .update(channelUpdates)
       .set({
         notice,
+        viewRevision,
         buyerId,
         paymentOrderId,
         paymentEvidenceId,
         paymentProofFileId,
         updatedAt: now,
       })
-      .where(
-        and(
-          eq(channelUpdates.connectionId, connection.id),
-          eq(channelUpdates.updateId, update.updateId),
-        ),
-      );
-    return { outcome: "deliver" as const };
+      .where(channelUpdateKey(key));
+    return { outcome: "deliver" as const, interaction };
   });
   if (decision.outcome !== "deliver") return decision.outcome;
+  if (decision.interaction) recordPresentationEvent({ event: "buyer_interaction", surface: decision.interaction });
 
   const [row] = await db
     .select()
     .from(channelUpdates)
-    .where(
-      and(
-        eq(channelUpdates.connectionId, connection.id),
-        eq(channelUpdates.updateId, update.updateId),
-      ),
-    )
+    .where(channelUpdateKey(key))
     .limit(1);
   if (!row) throw new AppError("internal", 500);
   if (row.status === "processed") return "duplicate";
@@ -358,4 +353,3 @@ export async function handleTelegramWebhook(
   });
   return outcome;
 }
-

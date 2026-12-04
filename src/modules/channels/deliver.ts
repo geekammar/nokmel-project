@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import {
   channelBuyerSessions,
@@ -30,7 +30,7 @@ import { quantityWidgetCaption, renderQuantityWidget } from "./quantity-widget";
 import { renderRichView } from "./render-rich";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
-import { MAX_UPDATE_ATTEMPTS } from "./notices";
+import { DELIVERY_LEASE_MS, MAX_UPDATE_ATTEMPTS } from "./notices";
 import {
   renderChannelView,
   renderQuantityNavigation,
@@ -42,13 +42,17 @@ import {
 import { loadNotificationBot, notificationBotToken } from "./notification-bot";
 import { createNotificationTransport } from "./notification-transport";
 import { TelegramProviderError, type TelegramBoldEntity, type TelegramProvider } from "./telegram-provider";
+import { channelUpdateKey } from "./update-key";
+import { ensureClassicCommands, recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
 
 export type DeliveryOutcome = "processed" | "retry" | "abandoned";
 
+class UnknownViewSend extends Error {}
+class ViewDeliveryBusy extends Error {}
+
 async function markUpdate(
   db: Database,
-  connectionId: string,
-  updateId: number,
+  update: ChannelUpdate,
   status: "processed" | "failed" | "abandoned",
   errorCode?: string,
   now = new Date(),
@@ -61,34 +65,18 @@ async function markUpdate(
       lastErrorCode: errorCode ?? null,
       updatedAt: now,
     })
-    .where(
-      and(
-        eq(channelUpdates.connectionId, connectionId),
-        eq(channelUpdates.updateId, updateId),
-      ),
-    );
+    .where(and(channelUpdateKey(update), eq(channelUpdates.attempts, update.attempts)));
 }
 
-async function sessionPatch(
+async function savePromptMessage(
   db: Database,
   session: ChannelBuyerSession,
-  patch: Partial<{
-    view: "home" | "results" | "product";
-    productId: string | null;
-    navigationRevision: number;
-    simpleView: boolean;
-    activeMessageId: number | null;
-    activeMessageKind: ChannelBuyerSession["activeMessageKind"];
-    promptMessageId: number | null;
-    paymentOrderId: string | null;
-    paymentStep: "sender_phone" | "proof" | null;
-    paymentInputUpdateId: number | null;
-  }>,
+  promptMessageId: number | null,
   now: Date,
 ): Promise<void> {
   await db
     .update(channelBuyerSessions)
-    .set({ ...patch, updatedAt: now })
+    .set({ promptMessageId, updatedAt: now })
     .where(
       and(
         eq(channelBuyerSessions.buyerId, session.buyerId),
@@ -134,7 +122,7 @@ async function deliverPrompt(
         if (error.code === "message_not_modified") return;
         if (error.code !== "message_not_found") throw error;
       } else {
-        throw error;
+      throw error;
       }
     }
   }
@@ -143,7 +131,7 @@ async function deliverPrompt(
     chatId: update.telegramChatId,
     text,
   });
-  await sessionPatch(db, session, { promptMessageId: sent.messageId }, now);
+  await savePromptMessage(db, session, sent.messageId, now);
 }
 
 async function inquiryDestination(
@@ -168,11 +156,64 @@ async function deliverView(
   notice: ChannelNotice,
   appOrigin: string,
   now: Date,
-  options: { omitPhoto?: boolean; replyAfterMessageId?: number; forceNative?: boolean } = {},
+  options: { replyAfterMessageId?: number; forceNative?: boolean } = {},
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
-  let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
-  if (!session) throw new Error("Buyer session was not found.");
+  const scope = and(
+    eq(channelBuyerSessions.buyerId, update.buyerId),
+    eq(channelBuyerSessions.storeId, connection.storeId),
+    eq(channelBuyerSessions.connectionId, connection.id),
+  );
+  const currentTime = new Date();
+  const until = new Date(currentTime.getTime() + DELIVERY_LEASE_MS);
+  // A short DB claim serializes Telegram edits/replacements for this session.
+  // Routing can still advance the revision while the network request is in flight.
+  const [session] = await db.update(channelBuyerSessions).set({ viewDeliveryUntil: until })
+    .where(and(
+      scope,
+      update.viewRevision === null ? undefined : eq(channelBuyerSessions.navigationRevision, update.viewRevision),
+      or(isNull(channelBuyerSessions.viewDeliveryUntil), lte(channelBuyerSessions.viewDeliveryUntil, currentTime)),
+    )).returning();
+  if (!session) {
+    const latest = await loadBuyerSession(db, update.buyerId, connection.storeId);
+    if (latest && (update.viewRevision === null || latest.navigationRevision === update.viewRevision)) {
+      throw new ViewDeliveryBusy();
+    }
+    return;
+  }
+  try {
+    const recoveryReady = await ensureClassicCommands(db, connection, provider);
+    await renderAndDeliverView(db, provider, connection, update, notice, appOrigin, now, session, {
+      ...options, recoveryReady,
+    });
+  } finally {
+    await db.update(channelBuyerSessions).set({ viewDeliveryUntil: null })
+      .where(and(scope, eq(channelBuyerSessions.viewDeliveryUntil, until)));
+  }
+}
+
+async function renderAndDeliverView(
+  db: Database,
+  provider: TelegramProvider,
+  connection: ChannelConnection,
+  update: ChannelUpdate,
+  notice: ChannelNotice,
+  appOrigin: string,
+  now: Date,
+  session: ChannelBuyerSession,
+  options: { recoveryReady: boolean; omitPhoto?: boolean; replyAfterMessageId?: number; forceNative?: boolean },
+): Promise<void> {
+  const saveView = async (patch: Partial<ChannelBuyerSession>) => {
+    const [saved] = await db.update(channelBuyerSessions)
+      .set({ ...patch, updatedAt: now })
+      .where(and(
+        eq(channelBuyerSessions.buyerId, session.buyerId),
+        eq(channelBuyerSessions.storeId, connection.storeId),
+        eq(channelBuyerSessions.viewDeliveryUntil, session.viewDeliveryUntil!),
+        eq(channelBuyerSessions.navigationRevision, session.navigationRevision),
+      )).returning({ buyerId: channelBuyerSessions.buyerId });
+    return !!saved;
+  };
   const storefront = await getPublicStorefront(db, connection.storeId);
   const copy = channelBotCopy[session.locale];
   if (storefront.status !== "active") {
@@ -190,24 +231,19 @@ async function deliverView(
   let loaded = await loadChannelView(db, storefront, session, contact?.username);
   const unavailableProduct = loaded.unavailableProduct;
   if (loaded.unavailableProduct) {
-    const nextRevision = session.navigationRevision + 1;
-    await sessionPatch(
-      db,
-      session,
-      { view: "home", productId: null, navigationRevision: nextRevision },
-      now,
-    );
-    session = {
-      ...session,
-      view: "home",
-      productId: null,
-      navigationRevision: nextRevision,
-    };
+    const patch = { view: "home", productId: null } as const;
+    if (!(await saveView(patch))) return;
+    session = { ...session, ...patch };
     loaded = await loadChannelView(db, storefront, session, contact?.username);
   }
 
-  const quantityWidgetEnabled = !options.forceNative && !session.simpleView &&
-    process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" &&
+  const presentation = storefrontPresentation({
+    merchantMode: storefront.telegramStorefrontMode,
+    buyerClassic: session.simpleView,
+    botId: connection.providerBotId,
+    recoveryReady: options.recoveryReady,
+  });
+  const quantityWidgetEnabled = !options.forceNative && presentation.widget &&
     !!provider.sendQuantityWidget && !!provider.answerQuantityWidget;
   const rendered = renderChannelView(loaded.view, {
     locale: session.locale,
@@ -233,7 +269,12 @@ async function deliverView(
               : notice === "checkout_payment_unavailable"
                 ? `${copy.checkoutPaymentUnavailable}\n\n`
                 : "";
-  const content = prefix + (rendered.kind === "photo" ? rendered.caption : rendered.text);
+  const recoveryHint = notice === "classic_recovery"
+    ? session.locale === "ar" ? "العرض الكلاسيكي · /cart · /orders · /product · /checkout"
+      : "Classic view · /cart · /orders · /product · /checkout"
+    : "";
+  const content = prefix + (rendered.kind === "photo" ? rendered.caption : rendered.text) +
+    (recoveryHint ? `\n\n${recoveryHint}` : "");
   const text = truncateTelegramText(content, rendered.kind === "photo" ? 1_000 : 3_800);
   const preservedLength = text === content ? text.length : text.length - 1;
   const headingLength = prefix ? 0 : text.split("\n", 1)[0].length;
@@ -269,13 +310,14 @@ async function deliverView(
   const view = loaded.view;
   const showWidget = quantityWidgetEnabled && view.kind === "product" &&
     view.selectingQuantity && view.product.inStock;
+  const renderAgain = (overrides: Partial<typeof options>, current = session) =>
+    renderAndDeliverView(db, provider, connection, update, notice, appOrigin, now, current, { ...options, ...overrides });
   if (!showWidget && session.view === "quantity") {
-    await sessionPatch(db, session, { view: "product" }, now);
-    return deliverView(db, provider, connection, update, notice, appOrigin, now, options);
+    if (!(await saveView({ view: "product" }))) return;
+    return renderAgain({}, { ...session, view: "product" });
   }
-  const richEligible = view.kind === "home" || view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
-  const useRich = !options.forceNative && notice !== "product_details" && richEligible && !session.simpleView && !prefix &&
-    process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true" &&
+  const useRich = !options.forceNative && notice !== "product_details" && view.kind === "product" && !prefix &&
+    presentation.rich &&
     !!provider.sendRichMessage && !!provider.editRichMessage;
   let gallery: Blob[] | undefined;
   if (useRich && view.kind === "product" && (view.imageMediaIds?.length ?? 0) > 1) {
@@ -296,23 +338,22 @@ async function deliverView(
   const richHtml = useRich
     ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale, gallery?.length)
     : undefined;
-  const displayKind: ChannelBuyerSession["activeMessageKind"] = showWidget ? "widget" : richHtml ? "text" : payload.kind;
+  const displayKind = showWidget ? "widget" : richHtml ? "rich" : payload.kind;
+  const surface = displayKind === "rich" || displayKind === "widget" ? displayKind : "classic";
   const fallBackToNative = async () => {
-    if (session.view === "quantity") {
-      await sessionPatch(db, session, { view: "product" }, now);
-    }
-    await deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, forceNative: true });
+    recordPresentationEvent({ event: "api_delivery", surface, outcome: "rejected" });
+    await renderAgain({ forceNative: true });
   };
 
   const token = botTokenFor(connection);
   // An edit keeps the old position. Reply below the buyer's text unless a
   // previous delivery has already placed the active message there.
-  const olderMessageId = session.activeMessageId !== null && (options.forceNative ||
-    (options.replyAfterMessageId !== undefined && session.activeMessageId < options.replyAfterMessageId))
-    ? session.activeMessageId : null;
-  let activeMessageId = olderMessageId === null ? session.activeMessageId : null;
-  const sameKind = activeMessageId !== null && !showWidget && session.activeMessageKind === displayKind;
-  if (sameKind && activeMessageId) {
+  const previousMessageId = session.activeMessageId;
+  const edit = previousMessageId !== null && !showWidget && !options.forceNative &&
+    session.activeMessageKind === displayKind &&
+    (options.replyAfterMessageId === undefined || previousMessageId >= options.replyAfterMessageId);
+  let activeMessageId = edit ? previousMessageId : null;
+  if (activeMessageId !== null) {
     try {
       if (richHtml && provider.editRichMessage) {
         await provider.editRichMessage({
@@ -345,30 +386,26 @@ async function deliverView(
       if (error.code === "message_not_modified") {
         // The active message already shows this view.
       } else if (error.code === "photo_rejected") {
-        return deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, omitPhoto: true });
+        recordPresentationEvent({ event: "api_delivery", surface, outcome: "rejected" });
+        return renderAgain({ omitPhoto: true });
       } else if (error.code === "rich_rejected") {
         return fallBackToNative();
       } else if (error.code === "message_not_found") {
         activeMessageId = null;
       } else {
+        if (error.code === "ambiguous") {
+          recordPresentationEvent({ event: "api_delivery", surface, outcome: "unknown" });
+        } else if (error.code === "provider_rejected") {
+          recordPresentationEvent({ event: "api_delivery", surface, outcome: "rejected" });
+        }
         throw error;
       }
     }
-  } else if (activeMessageId) {
-    await provider.deleteMessage({
-      token,
-      chatId: update.telegramChatId,
-      messageId: activeMessageId,
-    }).catch((error) => {
-      if (error instanceof TelegramProviderError && error.code === "message_not_found") return;
-      throw error;
-    });
-    activeMessageId = null;
   }
 
   if (!activeMessageId) {
-    if (showWidget && view.kind === "product" && provider.sendQuantityWidget) {
-      try {
+    try {
+      if (showWidget && view.kind === "product" && provider.sendQuantityWidget) {
         const sent = await provider.sendQuantityWidget({
           token,
           chatId: update.telegramChatId,
@@ -377,78 +414,56 @@ async function deliverView(
           keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
         });
         activeMessageId = sent.messageId;
-      } catch (error) {
-        if (error instanceof TelegramProviderError && error.code === "widget_rejected") {
-          return fallBackToNative();
-        }
-        throw error;
-      }
-    } else if (richHtml && provider.sendRichMessage) {
-      try {
+      } else if (richHtml && provider.sendRichMessage) {
         const sent = await provider.sendRichMessage({
           token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard, photo, gallery, rtl: session.locale === "ar",
         });
         activeMessageId = sent.messageId;
-      } catch (error) {
-        if (error instanceof TelegramProviderError && error.code === "rich_rejected") {
-          return fallBackToNative();
-        }
-        throw error;
+      } else if (payload.kind === "photo") {
+        const sent = await provider.sendPhoto({
+          token, chatId: update.telegramChatId, photoUrl: payload.photoUrl, photo,
+          entities: payload.entities, caption: payload.caption, keyboard: payload.keyboard,
+        });
+        activeMessageId = sent.messageId;
+      } else {
+        const sent = await provider.sendMessage({
+          token, chatId: update.telegramChatId, text: payload.text,
+          entities: payload.entities, keyboard: payload.keyboard,
+        });
+        activeMessageId = sent.messageId;
       }
-    } else if (payload.kind === "photo") {
-      const sent = await provider.sendPhoto({
-        token,
-        chatId: update.telegramChatId,
-        photoUrl: payload.photoUrl,
-        photo,
-        entities: payload.entities,
-        caption: payload.caption,
-        keyboard: payload.keyboard,
-      }).catch((error: unknown) => {
-        if (error instanceof TelegramProviderError && error.code === "photo_rejected") return null;
-        throw error;
-      });
-      if (!sent) return deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, omitPhoto: true });
-      activeMessageId = sent.messageId;
-    } else {
-      const sent = await provider.sendMessage({
-        token,
-        chatId: update.telegramChatId,
-        text: payload.text,
-        entities: payload.entities,
-        keyboard: payload.keyboard,
-      });
-      activeMessageId = sent.messageId;
+    } catch (error) {
+      if (!(error instanceof TelegramProviderError)) throw error;
+      if (error.code === "rich_rejected" || error.code === "widget_rejected") return fallBackToNative();
+      if (error.code === "ambiguous") {
+        recordPresentationEvent({ event: "api_delivery", surface, outcome: "unknown" });
+        // Telegram may have created a message. A fresh /simple is the safe
+        // way to replace the active view with a known message ID.
+        throw new UnknownViewSend();
+      }
+      if (error.code === "photo_rejected" || error.code === "provider_rejected") {
+        recordPresentationEvent({ event: "api_delivery", surface, outcome: "rejected" });
+        if (error.code === "photo_rejected") return renderAgain({ omitPhoto: true });
+      }
+      throw error;
     }
   }
 
+  recordPresentationEvent({ event: "api_delivery", surface, outcome: "accepted" });
   const promptToDelete = session.inputState === "none" ? session.promptMessageId : null;
-  const messagePatch = {
+  const messagePatch: Partial<ChannelBuyerSession> = {
     activeMessageId,
     activeMessageKind: displayKind,
     ...(promptToDelete !== null ? { promptMessageId: null } : {}),
   };
-  if (olderMessageId !== null) {
-    // Keep the previous message until its replacement has been sent and saved.
-    // A concurrent navigation may have moved the session while Telegram responded.
-    const [saved] = await db.update(channelBuyerSessions)
-      .set({ ...messagePatch, updatedAt: now })
-      .where(and(
-        eq(channelBuyerSessions.buyerId, session.buyerId),
-        eq(channelBuyerSessions.storeId, session.storeId),
-        eq(channelBuyerSessions.activeMessageId, olderMessageId),
-        eq(channelBuyerSessions.navigationRevision, session.navigationRevision),
-      ))
-      .returning({ buyerId: channelBuyerSessions.buyerId });
-    const messageToDelete = saved ? olderMessageId : activeMessageId;
-    if (messageToDelete !== null) {
-      await deleteMessageQuietly(provider, { token, chatId: update.telegramChatId, messageId: messageToDelete });
-    }
-    if (!saved) return;
-  } else {
-    await sessionPatch(db, session, messagePatch, now);
+  const saved = await saveView(messagePatch);
+  // Durable receipts and payment messages are sent separately and never
+  // become active storefront messages.
+  if (activeMessageId !== previousMessageId) {
+    const messageToDelete = saved ? previousMessageId : activeMessageId;
+    if (messageToDelete !== null) await deleteMessageQuietly(provider, { token, chatId: update.telegramChatId, messageId: messageToDelete });
   }
-  if (promptToDelete !== null) {
+  if (saved && promptToDelete !== null) {
     await deleteMessageQuietly(provider, { token, chatId: update.telegramChatId, messageId: promptToDelete });
   }
 }
@@ -461,12 +476,14 @@ async function deliverInquiry(
   appOrigin: string,
   now: Date,
 ): Promise<void> {
+  if (!update.buyerId) throw new Error("Buyer is required for an inquiry.");
   const [inquiry] = await db
     .select()
     .from(channelInquiries)
     .where(
       and(
         eq(channelInquiries.connectionId, connection.id),
+        eq(channelInquiries.buyerId, update.buyerId),
         eq(channelInquiries.sourceUpdateId, update.updateId),
       ),
     )
@@ -544,7 +561,7 @@ async function deliverInquiry(
       chatId: update.telegramChatId,
       messageId: session.promptMessageId,
     });
-    await sessionPatch(db, session, { promptMessageId: null }, now);
+    await savePromptMessage(db, session, null, now);
   }
   await deliverView(db, provider, connection, update, "none", appOrigin, now);
 }
@@ -645,7 +662,7 @@ async function sendSimplePaymentNotice(
     chatId: update.telegramChatId,
     text,
   });
-  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+  await markUpdate(db, update, "processed", undefined, now);
 }
 
 async function deliverPaymentInstructions(
@@ -667,7 +684,7 @@ async function deliverPaymentInstructions(
       chatId: update.telegramChatId,
       text: copy.proofPrompt,
     });
-    await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+    await markUpdate(db, update, "processed", undefined, now);
     return;
   }
   const order = await paymentOrderForUpdate(db, connection, update);
@@ -681,7 +698,7 @@ async function deliverPaymentInstructions(
     text: rendered.text,
     keyboard: rendered.keyboard,
   });
-  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+  await markUpdate(db, update, "processed", undefined, now);
 }
 
 async function deliverPaymentAcknowledgement(
@@ -710,17 +727,22 @@ async function deliverPaymentAcknowledgement(
     text: rendered.text,
     keyboard: rendered.keyboard,
   });
-  await sessionPatch(
-    db,
-    buyerSession,
-    {
+  await db.update(channelBuyerSessions)
+    .set({
       paymentOrderId: null,
       paymentStep: null,
       paymentInputUpdateId: null,
-    },
-    now,
-  );
-  await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      updatedAt: now,
+    })
+    .where(and(
+      eq(channelBuyerSessions.buyerId, buyerSession.buyerId),
+      eq(channelBuyerSessions.storeId, connection.storeId),
+      or(
+        eq(channelBuyerSessions.paymentOrderId, order.id),
+        eq(channelBuyerSessions.paymentInputUpdateId, update.updateId),
+      ),
+    ));
+  await markUpdate(db, update, "processed", undefined, now);
 }
 
 async function deliverPaymentProofMedia(
@@ -764,19 +786,14 @@ async function deliverPaymentProofMedia(
   try {
     const submitted = await submitManualPaymentEvidence(db, actor, {
       orderId: update.paymentOrderId,
-      submissionKey: `t:${connection.id}:${update.updateId}`,
+      submissionKey: `t:${update.viewRevision === null ? connection.id : actor.buyerId}:${update.updateId}`,
       evidence: { kind: "screenshot", bytes, contentType },
       now,
     });
     await db
       .update(channelUpdates)
       .set({ paymentEvidenceId: submitted.evidence.id, updatedAt: now })
-      .where(
-        and(
-          eq(channelUpdates.connectionId, connection.id),
-          eq(channelUpdates.updateId, update.updateId),
-        ),
-      );
+      .where(channelUpdateKey(update));
     await deliverPaymentAcknowledgement(
       db,
       provider,
@@ -849,36 +866,8 @@ export async function deliverUpdate(
       } catch {
         // The committed cart and updated product card remain the source of truth.
       }
-      if (notice === "quantity_stale") {
-        const session = update.buyerId
-          ? await loadBuyerSession(db, update.buyerId, connection.storeId)
-          : null;
-        if (session?.activeMessageKind === "widget") {
-          await sessionPatch(
-            db,
-            session,
-            {
-              ...(session.view === "quantity" ? { view: "product" } : {}),
-              navigationRevision: session.navigationRevision + 1,
-            },
-            now,
-          );
-          await deliverView(
-            db,
-            provider,
-            connection,
-            update,
-            notice,
-            input.appOrigin,
-            now,
-            { forceNative: true },
-          );
-        }
-        await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
-        return "processed";
-      }
-      if (notice !== "none") {
-        await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      if (notice !== "none" && notice !== "quantity_stale") {
+        await markUpdate(db, update, "processed", undefined, now);
         return "processed";
       }
     }
@@ -895,7 +884,7 @@ export async function deliverUpdate(
     }
 
     if (notice === "stale_menu") {
-      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
 
@@ -921,7 +910,7 @@ export async function deliverUpdate(
         chatId: update.telegramChatId,
         text,
       });
-      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
 
@@ -930,7 +919,7 @@ export async function deliverUpdate(
       const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
       if (!session) throw new Error("Buyer session was not found.");
       await deliverOrderConfirmed(db, provider, connection, update, session, input.checkoutKey, input.appOrigin, now);
-      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
 
@@ -973,13 +962,13 @@ export async function deliverUpdate(
       const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
       if (!session) throw new Error("Buyer session was not found.");
       await deliverPrompt(db, provider, connection, update, session, notice, now);
-      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
 
     if (notice === "ask_seller_delivery") {
       await deliverInquiry(db, provider, connection, update, input.appOrigin, now);
-      await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+      await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
 
@@ -992,20 +981,21 @@ export async function deliverUpdate(
       input.appOrigin,
       now,
       {
+        forceNative: notice === "classic_recovery" || notice === "quantity_stale",
         replyAfterMessageId: input.startMessageId ??
           (buyerSession?.checkoutInputUpdateId === update.updateId ? input.buyerTextMessageId : undefined),
       },
     );
-    await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+    await markUpdate(db, update, "processed", undefined, now);
     return "processed";
   } catch (error) {
-    const errorCode =
-      error instanceof TelegramProviderError ? error.code : "internal";
-    const abandoned = update.attempts >= MAX_UPDATE_ATTEMPTS;
+    const errorCode = error instanceof UnknownViewSend ? "ambiguous"
+      : error instanceof ViewDeliveryBusy ? "view_busy"
+      : error instanceof TelegramProviderError ? error.code : "internal";
+    const abandoned = error instanceof UnknownViewSend || update.attempts >= MAX_UPDATE_ATTEMPTS;
     await markUpdate(
       db,
-      connection.id,
-      update.updateId,
+      update,
       abandoned ? "abandoned" : "failed",
       errorCode,
       now,

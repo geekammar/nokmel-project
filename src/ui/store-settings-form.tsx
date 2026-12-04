@@ -22,6 +22,7 @@ type Settings = {
   storefrontOrder: string[];
   categoryLayout: CategoryLayout;
   telegramDefaultZoneId: string | null;
+  telegramStorefrontMode: "classic" | "smart";
   telegramFlatFeeMinor: number | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
@@ -70,6 +71,7 @@ export function StoreSettingsForm({
   const [order, setOrder] = useState<StorefrontAction[]>(() =>
     isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder]);
   const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
+  const [telegramStorefrontMode, setTelegramStorefrontMode] = useState(settings.telegramStorefrontMode);
   const [shippingMode, setShippingMode] = useState<"zones" | "flat" | "free" | "legacy">(
     settings.telegramFlatFeeMinor === 0 ? "free" :
       settings.telegramFlatFeeMinor !== null ? "flat" : settings.telegramDefaultZoneId ? "legacy" : "zones",
@@ -127,6 +129,7 @@ export function StoreSettingsForm({
           hiddenStorefrontEntries: hiddenEntries,
           storefrontOrder: order,
           categoryLayout,
+          telegramStorefrontMode,
           telegramDefaultZoneId: shippingMode === "zones" ? null : undefined,
           telegramFlatFeeMinor: shippingMode === "free" ? 0 : fee,
           defaultLocale,
@@ -337,6 +340,19 @@ export function StoreSettingsForm({
               </p>
             </div>
           </fieldset>
+          <div className="field">
+            <label htmlFor="telegram-display">{ar ? "طريقة العرض في Telegram" : "Telegram display mode"}</label>
+            <select id="telegram-display" value={telegramStorefrontMode}
+              disabled={disabled || pending} aria-describedby="telegram-display-hint"
+              onChange={(event) => setTelegramStorefrontMode(event.target.value === "smart" ? "smart" : "classic")}>
+              <option value="classic">{ar ? "كلاسيكي" : "Classic"}</option>
+              <option value="smart">{ar ? "ذكي" : "Smart"}</option>
+            </select>
+            <p className="form-note" id="telegram-display-hint">
+              {ar ? "يسمح الوضع الذكي بالعرض المحسّن فقط ضمن الطرح المعتمد. ويظل بإمكان المشتري اختيار العرض الكلاسيكي."
+                : "Smart allows enhanced views in an approved rollout. Buyers can always choose Classic."}
+            </p>
+          </div>
           <div className="field">
             <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات" : "Product inquiry recipient"}</label>
             <select id="inquiry-recipient" value={inquiryRecipient} disabled={disabled || pending}

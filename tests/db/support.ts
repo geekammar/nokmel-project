@@ -24,7 +24,7 @@ export type DisposableDatabase = {
   drop: () => Promise<void>;
 };
 
-export async function createDisposableDatabase(hint: string): Promise<DisposableDatabase> {
+export async function createDisposableDatabase(hint: string, migrations = migrationsFolder): Promise<DisposableDatabase> {
   const baseUrl = testDatabaseUrl();
   const name = `nokmel_${hint}_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const admin = postgres(baseUrl, { max: 1, prepare: false, ssl: false });
@@ -33,7 +33,7 @@ export async function createDisposableDatabase(hint: string): Promise<Disposable
   endpoint.pathname = `/${name}`;
   const url = endpoint.toString();
   try {
-    await migrateDatabase(url, migrationsFolder);
+    await migrateDatabase(url, migrations);
   } catch (error) {
     await admin.unsafe(`drop database if exists "${name}" with (force)`);
     await admin.end();

@@ -47,7 +47,7 @@ async function readResponseText(response: Response): Promise<string> {
     received += value.byteLength;
     if (received > RESPONSE_MAX_BYTES) {
       await reader.cancel();
-      throw new TelegramProviderError("provider_rejected");
+      throw new TelegramProviderError("ambiguous");
     }
     chunks.push(value);
   }
@@ -56,11 +56,11 @@ async function readResponseText(response: Response): Promise<string> {
 
 function messageIdOf(result: unknown): number {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    throw new TelegramProviderError("provider_rejected");
+    throw new TelegramProviderError("ambiguous");
   }
   const messageId = (result as { message_id?: unknown }).message_id;
   if (!Number.isSafeInteger(messageId) || (messageId as number) < 1) {
-    throw new TelegramProviderError("provider_rejected");
+    throw new TelegramProviderError("ambiguous");
   }
   return messageId as number;
 }
@@ -112,8 +112,7 @@ async function call(
   let text: string;
   try {
     text = await readResponseText(response);
-  } catch (error) {
-    if (error instanceof TelegramProviderError) throw error;
+  } catch {
     throw new TelegramProviderError("ambiguous");
   }
 
@@ -127,7 +126,17 @@ async function call(
     throw new TelegramProviderError("ambiguous");
   }
 
-  if (!response.ok || body.ok !== true) {
+  if (response.status >= 500 || (body.ok !== false && !(response.ok && body.ok === true))) {
+    throw new TelegramProviderError("ambiguous");
+  }
+  if (body.ok === false) {
+    if (response.status === 429) {
+      const retryAfter = body.parameters?.retry_after;
+      throw new TelegramProviderError(
+        "provider_unavailable",
+        typeof retryAfter === "number" ? retryAfter : undefined,
+      );
+    }
     const description = typeof body.description === "string" ? body.description.toLowerCase() : "";
     if (description.includes("message is not modified")) {
       throw new TelegramProviderError("message_not_modified");
@@ -138,13 +147,6 @@ async function call(
       description.includes("message can't be edited")
     ) {
       throw new TelegramProviderError("message_not_found");
-    }
-    if (response.status === 429 || response.status >= 500) {
-      const retryAfter = body.parameters?.retry_after;
-      throw new TelegramProviderError(
-        "provider_unavailable",
-        typeof retryAfter === "number" ? retryAfter : undefined,
-      );
     }
     if (method === "sendRichMessage" || (method === "editMessageText" && payload.rich_message)) {
       throw new TelegramProviderError("rich_rejected");
@@ -190,6 +192,14 @@ export function createTelegramProvider(): TelegramProvider {
         drop_pending_updates: false,
       });
       if (result !== true) throw new TelegramProviderError("provider_rejected");
+    },
+    async setPrivateCommands(input) {
+      const result = await call(input.token, "setMyCommands", {
+        scope: { type: "all_private_chats" },
+        language_code: input.languageCode,
+        commands: input.commands,
+      });
+      if (result !== true) throw new TelegramProviderError("ambiguous");
     },
     async sendMessage(input) {
       const result = await call(input.token, "sendMessage", {

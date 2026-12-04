@@ -35,6 +35,7 @@ export type UpdatedStoreSettings = {
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
+  telegramStorefrontMode: "classic" | "smart";
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -65,6 +66,7 @@ export async function updateStoreSettings(
     storefrontOrder?: unknown;
     categoryLayout?: unknown;
     telegramDefaultZoneId?: unknown;
+    telegramStorefrontMode?: unknown;
     telegramFlatFeeMinor?: unknown;
     defaultLocale: unknown;
     currency: unknown;
@@ -99,6 +101,10 @@ export async function updateStoreSettings(
   const telegramDefaultZoneId = input.telegramDefaultZoneId == null
     ? input.telegramDefaultZoneId
     : assertUuid(input.telegramDefaultZoneId, "telegramDefaultZoneId");
+  const { telegramStorefrontMode } = input;
+  if (telegramStorefrontMode !== undefined && telegramStorefrontMode !== "classic" && telegramStorefrontMode !== "smart") {
+    throw new AppError("invalid_input", 400, { field: "telegramStorefrontMode" });
+  }
   let flatFee: number | undefined;
   if (input.telegramFlatFeeMinor != null) {
     if (typeof input.telegramFlatFeeMinor !== "number" || telegramDefaultZoneId != null) {
@@ -131,6 +137,7 @@ export async function updateStoreSettings(
           storefrontOrder: stores.storefrontOrder,
           categoryLayout: stores.categoryLayout,
           telegramDefaultZoneId: stores.telegramDefaultZoneId,
+          telegramStorefrontMode: stores.telegramStorefrontMode,
           defaultLocale: stores.defaultLocale,
           currency: stores.currency,
           coverMediaId: stores.coverMediaId,
@@ -217,6 +224,7 @@ export async function updateStoreSettings(
         storefrontOrder,
         categoryLayout,
         telegramDefaultZoneId: selectedZoneId,
+        telegramStorefrontMode,
         hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
         defaultLocale,
         currency,
@@ -237,6 +245,7 @@ export async function updateStoreSettings(
         storefrontOrder: stores.storefrontOrder,
         categoryLayout: stores.categoryLayout,
         telegramDefaultZoneId: stores.telegramDefaultZoneId,
+        telegramStorefrontMode: stores.telegramStorefrontMode,
         defaultLocale: stores.defaultLocale,
         currency: stores.currency,
         coverMediaId: stores.coverMediaId,

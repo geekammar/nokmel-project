@@ -30,6 +30,7 @@ export async function disconnectStorefrontBot(
       status: "suspended",
       botUsername: null,
       providerBotId: null,
+      classicCommandsReady: false,
       botTokenCiphertext: encryptChannelSecret(generateChannelSecret()),
       webhookSecretHash: hashChannelSecret(secret),
       webhookSecretCiphertext: encryptChannelSecret(secret),
