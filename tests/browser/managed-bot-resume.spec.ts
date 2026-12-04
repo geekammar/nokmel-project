@@ -97,6 +97,26 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 }
 
+async function stubClipboard(page: Page, result: "copied" | "blocked") {
+  await page.evaluate((mode) => {
+    const target = window as Window & { __copiedStoreLinks?: string[] };
+    target.__copiedStoreLinks = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        async writeText(value: string) {
+          if (mode === "blocked") throw new Error("clipboard_denied");
+          target.__copiedStoreLinks!.push(value);
+        },
+      },
+    });
+  }, result);
+}
+
+async function copiedStoreLinks(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as Window & { __copiedStoreLinks?: string[] }).__copiedStoreLinks ?? []);
+}
+
 test("owner resumes the awaiting storefront attempt across reload and a new tab without creating another one", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
@@ -106,6 +126,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toBeVisible();
   const openLink = page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']");
   await expect(openLink).toBeVisible();
+  await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
   await expect(page.getByText("اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.")).toBeVisible();
   const firstHref = (await openLink.getAttribute("href"))!;
 
@@ -177,11 +198,24 @@ test("an expired attempt offers an explicit new attempt with steps and starts cl
   await expect(page.getByText(/Start a new attempt, then:/)).toBeVisible();
   const newAttempt = page.getByRole("button", { name: "Start a new attempt" });
   await expect(newAttempt).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy store link" })).toHaveCount(0);
 
   await newAttempt.click();
   await expect(page.getByText("This attempt expired and the bot was not linked.")).toHaveCount(0);
   await expect(page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create storefront bot" })).toHaveCount(0);
+});
+
+test("an unlinked store points to the existing creation action and offers no share link", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "owner-d@example.test", "ar");
+  await openStore(page, "Store D", "ar");
+  await openTelegramSettings(page, "ar");
+
+  await expect(page.getByRole("button", { name: "إنشاء بوت المتجر" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
+  await expect(page.locator("#storefront-buyer-link")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
 });
 
 test("a created merchant bot shows the next linking step, not a connection", async ({ page }) => {
@@ -249,6 +283,60 @@ test("a crafted next parameter never opens an external destination", async ({ br
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/en\/app$/);
+    await context.close();
+  }
+});
+
+test("an active storefront bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
+  test.setTimeout(120_000);
+  for (const locale of ["ar", "en"] as const) {
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const page = await context.newPage();
+    await login(page, "owner-c@example.test", locale);
+    await openStore(page, "Store C", locale);
+    await openTelegramSettings(page, locale);
+    const storeId = storeIdOf(page);
+
+    const field = page.locator("#storefront-buyer-link");
+    await expect(field).toHaveValue("https://t.me/nks_active_c_bot");
+    await expect(field).toHaveJSProperty("readOnly", true);
+    const link = await field.inputValue();
+    expect(link).not.toContain("?start=");
+    expect(link).not.toContain(storeId);
+    expect(link).toBe("https://t.me/nks_active_c_bot");
+
+    const copy = page.getByRole("button", {
+      name: locale === "ar" ? "نسخ رابط المتجر" : "Copy store link",
+    });
+    await expect(copy).toBeVisible();
+
+    await stubClipboard(page, "copied");
+    await copy.click();
+    await expect(page.locator(".store-link-panel [role='status']")).toHaveText(
+      locale === "ar" ? "تم نسخ رابط المتجر" : "Store link copied",
+    );
+    expect(await copiedStoreLinks(page)).toEqual(["https://t.me/nks_active_c_bot"]);
+    await expectNoHorizontalScroll(page, 360);
+
+    await stubClipboard(page, "blocked");
+    await copy.click();
+    await expect(page.locator(".store-link-panel [role='status']")).toHaveText(
+      locale === "ar"
+        ? "تعذر النسخ. حدد الرابط وانسخه يدويًا."
+        : "Couldn't copy. Select the link and copy it manually.",
+    );
+    await expect(field).toBeVisible();
+    const selection = await field.evaluate((element) => {
+      const input = element as HTMLInputElement;
+      return {
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        length: input.value.length,
+        focused: document.activeElement === input,
+      };
+    });
+    expect(selection).toEqual({ start: 0, end: link.length, length: link.length, focused: true });
+    await expectNoHorizontalScroll(page, 360);
     await context.close();
   }
 });

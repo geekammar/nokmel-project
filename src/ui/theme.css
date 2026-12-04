@@ -159,6 +159,8 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .form-notice { color: var(--text); }
 .form-note, .inline-status { color: var(--muted); font-size: .9375rem; }
 .link-panel { display: grid; gap: .75rem; border: 1px dashed var(--border); border-radius: 12px; padding: 1rem; }
+.store-link-panel { inline-size: 100%; }
+.store-link-panel input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .inline-action { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .inline-error { color: var(--error); font-size: .875rem; }
 .inline-status { display: inline-block; margin-inline-start: .5rem; }

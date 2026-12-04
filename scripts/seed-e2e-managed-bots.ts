@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
-import { managedBotAttempts } from "../src/db/schema";
+import { channelConnections, managedBotAttempts } from "../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -13,6 +13,11 @@ import {
   acceptInvitation,
 } from "../src/modules/stores";
 import { managedBotAttempt } from "../src/modules/channels";
+import {
+  encryptChannelSecret,
+  generateChannelSecret,
+  hashChannelSecret,
+} from "../src/modules/channels/secret-box";
 
 // Synthetic fixtures only. Tokens match the managed-bot configuration format
 // and are never real Telegram credentials.
@@ -42,10 +47,34 @@ async function main() {
 
   const storeA = await createDraftStore(db, admin, { name: "Store A", operationKey: randomUUID() });
   const storeB = await createDraftStore(db, admin, { name: "Store B", operationKey: randomUUID() });
+  const storeC = await createDraftStore(db, admin, { name: "Store C", operationKey: randomUUID() });
+  const storeD = await createDraftStore(db, admin, { name: "Store D", operationKey: randomUUID() });
   const ownerA = await acceptMerchant(admin, storeA.store.id, "owner-a@example.test", "owner");
   const ownerB = await acceptMerchant(admin, storeB.store.id, "owner-b@example.test", "owner");
+  const ownerC = await acceptMerchant(admin, storeC.store.id, "owner-c@example.test", "owner");
+  await acceptMerchant(admin, storeD.store.id, "owner-d@example.test", "owner");
   // Member fixture for the TG-01 owner-only read check.
   await acceptMerchant(admin, storeA.store.id, "member-a@example.test", "member");
+
+  // Store C, storefront: an active, provider-verified bot for the share-link
+  // states. Synthetic credentials only; no provider request is made here.
+  const webhookSecret = generateChannelSecret();
+  await db.insert(channelConnections).values({
+    storeId: storeC.store.id,
+    status: "active",
+    providerBotId: "49001",
+    botUsername: "nks_active_c_bot",
+    botTokenCiphertext: encryptChannelSecret(`49001:${"C".repeat(35)}`),
+    webhookSecretHash: hashChannelSecret(webhookSecret),
+    webhookSecretCiphertext: encryptChannelSecret(webhookSecret),
+    webhookUrl: "https://telegram.example.test/api/channels/telegram/fixture",
+    linkedByUserId: ownerC.userId,
+    linkedTelegramUserId: "42000043",
+    linkedTelegramChatId: "42000043",
+    linkedTelegramUsername: "owner_c_tg",
+    providerVerifiedAt: new Date(),
+    activatedAt: new Date(),
+  });
 
   // Store A, storefront: attempt awaiting Telegram creation (resume across reload/tabs).
   const awaiting = await managedBotAttempt(db, {
@@ -81,7 +110,7 @@ async function main() {
 
   process.stdout.write(
     JSON.stringify({
-      stores: { a: storeA.store.id, b: storeB.store.id },
+      stores: { a: storeA.store.id, b: storeB.store.id, c: storeC.store.id, d: storeD.store.id },
       seeded: true,
     }) + "\n",
   );

@@ -2,6 +2,7 @@
 
 import { ConnectionState } from "./connection-state";
 import { ManagedBotPanel } from "./managed-bot-panel";
+import { StoreLinkPanel } from "./store-link-panel";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
@@ -23,6 +24,7 @@ type ChannelStatus = {
     providerBotId: string | null;
     activatedAt: string | Date | null;
     linkedTelegramUsername: string | null;
+    buyerLink: string | null;
   } | null;
   attempt: {
     id: string;
@@ -269,6 +271,9 @@ export function TelegramChannelPanel({
               </dd>
             </div>
           </dl>
+          {status.connection?.buyerLink ? (
+            <StoreLinkPanel link={status.connection.buyerLink} copy={copy} />
+          ) : null}
         </div>
       ) : disabled ? (
         <p className="form-notice">{copy.readOnly}</p>
