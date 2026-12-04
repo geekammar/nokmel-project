@@ -264,6 +264,7 @@ export function renderChannelView(
       lines.push(
         `• ${item.name} × ${item.quantity} — ${formatChannelPrice(item.lineTotalMinor, input.locale)}`,
       );
+      if (item.availableQuantity !== null) lines.push(copy.cartAvailableQuantity(item.availableQuantity));
     }
     lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, input.locale)}`);
     const keyboard: TelegramKeyboard = view.items.flatMap((item) => [
@@ -275,12 +276,12 @@ export function renderChannelView(
           id: item.skuId,
           quantity: Math.max(0, item.quantity - 1),
         }),
-        button("+", {
+        ...(item.availableQuantity === null ? [button("+", {
           action: "qty",
           revision: input.revision,
           id: item.skuId,
           quantity: Math.min(99, item.quantity + 1),
-        }),
+        })] : []),
         button(copy.remove, {
           action: "remove_item",
           revision: input.revision,
@@ -288,7 +289,9 @@ export function renderChannelView(
         }),
       ],
     ]);
-    keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
+    if (view.items.every((item) => item.availableQuantity === null)) {
+      keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
+    }
     keyboard.push([resume]);
     keyboard.push(...commonRows(input.locale, input.revision));
     return {

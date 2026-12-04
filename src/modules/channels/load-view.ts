@@ -11,6 +11,7 @@ import {
 import {
   getBuyerCart,
   getBuyerOrder,
+  getCartStockShortages,
   getQuoteForBuyer,
   listBuyerOrders,
   nextCheckoutStep,
@@ -123,10 +124,14 @@ export async function loadChannelView(
 
   if (session.view === "cart") {
     const cart = await getBuyerCart(executor, actor);
+    const shortages = await getCartStockShortages(executor, storefront.id, cart.items);
     return {
       view: {
         kind: "cart",
-        items: cartItems(cart, session.locale),
+        items: cartItems(cart, session.locale).map((item) => ({
+          ...item,
+          availableQuantity: shortages.get(item.skuId) ?? null,
+        })),
         subtotalMinor: cart.subtotalMinor,
         currency: "EGP",
       },

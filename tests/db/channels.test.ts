@@ -1502,7 +1502,7 @@ async function sendText(
   return webhook(
     tenant.connectionId,
     tenant.secret,
-    privateMessage({ updateId: nextUpdateId(), from, text }),
+    privateMessage({ updateId: nextUpdateId(), messageId: provider.state.nextMessageId++, from, text }),
     provider,
   );
 }
@@ -1527,7 +1527,7 @@ async function checkoutToReview(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
   buyerId: string,
-  input: { wallet?: boolean; hideZoneChooser?: boolean } = {},
+  input: { wallet?: boolean; hideZoneChooser?: boolean; quantity?: number } = {},
 ) {
   expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");
   expect(await sendText(tenant, provider, buyerId, "/browse")).toBe("processed");
@@ -1543,6 +1543,9 @@ async function checkoutToReview(
   ).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
+  for (let quantity = 1; quantity < (input.quantity ?? 1); quantity++) {
+    expect(await clickButton(tenant, provider, buyerId, active, (text) => text === "+")).toBe("processed");
+  }
   expect(
     await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout"),
   ).toBe("processed");
@@ -1578,6 +1581,89 @@ async function checkoutToReview(
     confirmData,
   };
 }
+
+test("places each new checkout prompt below the buyer reply and expires the previous controls", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  await sendText(tenant, provider, buyerId, "/start");
+  let active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, active, (text) => text === "All products");
+  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, active, (text) => text === "Classic tea");
+  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to cart");
+  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout");
+  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  const oldBack = callbackButton(provider, active, (text) => text === "Back");
+
+  const nameMessageId = provider.state.nextMessageId++;
+  const name = privateMessage({ updateId: nextUpdateId(), messageId: nameMessageId, from: buyerId, text: "Buyer One" });
+  provider.queueFailure("sendMessage", "provider_unavailable");
+  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("retry");
+  expect(provider.message(active)?.deleted).toBe(false);
+  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("processed");
+  const phone = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(phone.checkoutStep).toBe("phone");
+  expect(phone.activeMessageId).toBeGreaterThan(nameMessageId);
+  expect(provider.message(active)?.deleted).toBe(true);
+  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("duplicate");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from: buyerId, messageId: active, data: oldBack,
+  }), provider)).toBe("processed");
+  expect((await buyerSession(tenant.connectionId, buyerId)).session.checkoutStep).toBe("phone");
+
+  for (const [answer, nextStep] of [
+    ["bad phone", "phone"],
+    ["+201000000001", "address"],
+    ["12 Nile Street, Cairo", "zone"],
+  ]) {
+    const buyerMessageId = provider.state.nextMessageId;
+    expect(await sendText(tenant, provider, buyerId, answer)).toBe("processed");
+    const session = (await buyerSession(tenant.connectionId, buyerId)).session;
+    expect(session.checkoutStep).toBe(nextStep);
+    expect(session.activeMessageId).toBeGreaterThan(buyerMessageId);
+  }
+  const zoneMessageId = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  await clickButton(tenant, provider, buyerId, zoneMessageId, (text) => text.includes("Cairo"));
+  const review = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(review.checkoutStep).toBe("review");
+  expect(review.activeMessageId).toBe(zoneMessageId);
+});
+
+test("shows reserved stock shortages without looping and confirms after reducing quantity", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 2 });
+  const buyerId = "500001";
+  const candidate = await checkoutToReview(tenant, provider, buyerId, { quantity: 2 });
+  const other = await checkoutToReview(tenant, provider, "500002");
+  const isConfirm = (text: string) => text.includes("Confirm order");
+  await clickButton(tenant, provider, "500002", other.reviewMessageId, isConfirm);
+
+  const confirm = () => webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from: buyerId, messageId: candidate.reviewMessageId, data: candidate.confirmData,
+  }), provider);
+  expect(await confirm()).toBe("processed");
+  const cart = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(cart.view).toBe("cart");
+  const cartMessageId = cart.activeMessageId!;
+  expect(provider.message(cartMessageId)?.text).toContain("Available: 1");
+  const checkoutButton = (text: string) => text === "Continue to checkout";
+  expect(provider.message(cartMessageId)?.keyboard?.flat().some((button) => checkoutButton(button.text))).toBe(false);
+  expect(await confirm()).toBe("processed");
+
+  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "−");
+  await clickButton(tenant, provider, buyerId, cartMessageId, checkoutButton);
+  const review = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(review.checkoutStep).toBe("review");
+  await clickButton(tenant, provider, buyerId, review.activeMessageId!, isConfirm);
+  const placed = await db.select().from(orders).where(eq(orders.buyerId, candidate.buyerId));
+  expect(placed).toHaveLength(1);
+  expect(orderMessages(provider, buyerId, placed[0]!.orderNumber)).toHaveLength(1);
+});
 
 test("uses the saved cover, merchant menu order and default shipping fee in Telegram", async () => {
   const admin = await adminPrincipal();

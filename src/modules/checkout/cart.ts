@@ -11,6 +11,7 @@ import {
   type CheckoutCart,
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
+import { sumActiveReservations } from "../inventory";
 import { assertBuyerActor, type BuyerActor } from "./actor";
 import {
   assertPaymentMethod,
@@ -162,6 +163,20 @@ export async function loadCartItems(
     productStatus: row.productStatus,
     saleEnabled: row.saleEnabled,
   }));
+}
+
+export async function getCartStockShortages(
+  executor: Executor,
+  storeId: string,
+  items: CartItemView[],
+): Promise<Map<string, number>> {
+  const reserved = await sumActiveReservations(executor, storeId, items.map((item) => item.skuId));
+  const shortages = new Map<string, number>();
+  for (const item of items) {
+    const available = Math.max(0, item.onHand - (reserved.get(item.skuId) ?? 0));
+    if (item.quantity > available) shortages.set(item.skuId, available);
+  }
+  return shortages;
 }
 
 export async function getBuyerCart(
