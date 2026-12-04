@@ -18,6 +18,8 @@ import {
   confirmCheckoutTx,
   getBuyerCart,
   getBuyerOrder,
+  getCartStockShortages,
+  loadOrderByCheckoutKey,
   listBuyerOrders,
   nextCheckoutStep,
   prepareCheckoutQuoteTx,
@@ -337,15 +339,11 @@ async function reviewResult(
   session: ChannelBuyerSession,
   actor: BuyerActor,
   now: Date,
-  inputUpdateId: number | null = null,
 ): Promise<RouteResult> {
   try {
     const quote = await prepareCheckoutQuoteTx(executor, actor, { now });
     return {
-      patch: {
-        ...checkoutPatch(session, "review", quote.id),
-        checkoutInputUpdateId: inputUpdateId,
-      },
+      patch: checkoutPatch(session, "review", quote.id),
       notice: "none",
     };
   } catch (error) {
@@ -364,10 +362,11 @@ async function advanceCheckout(
   session: ChannelBuyerSession,
   actor: BuyerActor,
   now: Date,
-  inputUpdateId: number | null = null,
 ): Promise<RouteResult> {
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  const shortages = await getCartStockShortages(executor, actor.storeId, cart.items);
+  if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   const settings = await getPublicStorefront(executor, actor.storeId);
   const wallet = await getManualWalletSettingsForCheckout(executor, actor.storeId);
   const zoneId = settings.telegramDefaultZoneId;
@@ -381,9 +380,9 @@ async function advanceCheckout(
     }
   }
   const step = nextCheckoutStep({ ...cart.cart, zoneId: zoneId ?? cart.cart.zoneId }, { walletEnabled: wallet.enabled });
-  if (step === "review") return reviewResult(executor, session, actor, now, inputUpdateId);
+  if (step === "review") return reviewResult(executor, session, actor, now);
   return {
-    patch: { ...checkoutPatch(session, step, null), checkoutInputUpdateId: inputUpdateId },
+    patch: checkoutPatch(session, step, null),
     notice: "none",
   };
 }
@@ -395,6 +394,7 @@ export async function routeCallback(
     locale: "ar" | "en";
     session: ChannelBuyerSession;
     callback: ChannelCallback;
+    messageId: number;
     now?: Date;
   },
 ): Promise<RouteResult> {
@@ -403,6 +403,11 @@ export async function routeCallback(
   const now = input.now ?? new Date();
 
   if (callback.action === "confirm_cod") {
+    if (session.view !== "checkout" || session.checkoutStep !== "review" ||
+        callback.revision !== session.navigationRevision || input.messageId !== session.activeMessageId) {
+      const existing = await loadOrderByCheckoutKey(executor, actor, callback.key);
+      return { patch: {}, notice: existing ? "order_confirmed" : "stale_menu" };
+    }
     try {
       const confirmed = await confirmCheckoutTx(executor, actor, {
         checkoutKey: callback.key,
@@ -925,13 +930,17 @@ export async function routeText(
       });
     } catch (error) {
       if (error instanceof AppError && error.code === "invalid_input") {
-        return { patch: {}, notice: "checkout_invalid" };
+        return {
+          patch: { navigationRevision: session.navigationRevision + 1, checkoutInputUpdateId: input.updateId },
+          notice: "checkout_invalid",
+        };
       }
       const failure = checkoutFailure(error, session);
-      if (failure) return failure;
-      throw error;
+      if (!failure) throw error;
+      return { ...failure, patch: { ...failure.patch, checkoutInputUpdateId: input.updateId } };
     }
-    return advanceCheckout(executor, session, actor, input.now, input.updateId);
+    const next = await advanceCheckout(executor, session, actor, input.now);
+    return { ...next, patch: { ...next.patch, checkoutInputUpdateId: input.updateId } };
   }
 
   if (session.inputState === "search") {

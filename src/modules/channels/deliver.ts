@@ -167,7 +167,7 @@ async function deliverView(
   notice: ChannelNotice,
   appOrigin: string,
   now: Date,
-  options: { omitPhoto?: boolean; startMessageId?: number } = {},
+  options: { omitPhoto?: boolean; replyAfterMessageId?: number } = {},
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
   let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
@@ -269,10 +269,10 @@ async function deliverView(
   };
 
   const token = botTokenFor(connection);
-  // Telegram edits keep the original position. A new /start needs a reply below
-  // the command, while a retried delivery may already have a message there.
-  const olderMessageId = options.startMessageId !== undefined && session.activeMessageId !== null &&
-    session.activeMessageId < options.startMessageId ? session.activeMessageId : null;
+  // An edit keeps the old position. Reply below the buyer's text unless a
+  // previous delivery has already placed the active message there.
+  const olderMessageId = options.replyAfterMessageId !== undefined && session.activeMessageId !== null &&
+    session.activeMessageId < options.replyAfterMessageId ? session.activeMessageId : null;
   let activeMessageId = olderMessageId === null ? session.activeMessageId : null;
   const sameKind = activeMessageId !== null && !showWidget && session.activeMessageKind === displayKind;
   if (sameKind && activeMessageId) {
@@ -784,6 +784,7 @@ export async function deliverUpdate(
     checkoutKey?: string;
     widgetQueryId?: string;
     startMessageId?: number;
+    buyerTextMessageId?: number;
     provider: TelegramProvider;
     appOrigin: string;
     now?: Date;
@@ -924,7 +925,10 @@ export async function deliverUpdate(
       notice,
       input.appOrigin,
       now,
-      { startMessageId: input.startMessageId },
+      {
+        replyAfterMessageId: input.startMessageId ??
+          (buyerSession?.checkoutInputUpdateId === update.updateId ? input.buyerTextMessageId : undefined),
+      },
     );
     await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
     return "processed";

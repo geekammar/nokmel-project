@@ -271,6 +271,7 @@ export async function handleTelegramWebhook(
               locale: resolved.session.locale,
               session: resolved.session,
               callback,
+              messageId: update.callbackQuery.messageId,
               now,
             });
           }
@@ -339,12 +340,14 @@ export async function handleTelegramWebhook(
   if (row.status === "abandoned") return "abandoned";
   const callback = decodeChannelCallback(update.callbackQuery?.data);
   const message = update.message;
-  const startMessageId = message?.text && parseStartCommand(message.text) ? message.messageId : undefined;
+  const buyerTextMessageId = message?.text ? message.messageId : undefined;
+  const startMessageId = message?.text && parseStartCommand(message.text) ? buyerTextMessageId : undefined;
   const outcome: DeliveryOutcome = await deliverUpdate(db, {
     connection,
     update: row as ChannelUpdate,
     widgetQueryId: update.widgetQuery?.id,
     startMessageId,
+    buyerTextMessageId,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     provider: input.provider,
     appOrigin: input.appOrigin,

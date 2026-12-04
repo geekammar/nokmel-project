@@ -46,7 +46,7 @@ export type ChannelCartItemView = {
 
 export type ChannelCartView = {
   kind: "cart";
-  items: ChannelCartItemView[];
+  items: (ChannelCartItemView & { availableQuantity: number | null })[];
   subtotalMinor: number;
   currency: "EGP";
 };
