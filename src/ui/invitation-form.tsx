@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import type { IdentityCopy } from "@/i18n/identity";
@@ -20,6 +20,9 @@ export function InvitationForm({
   common,
   labels,
   errors,
+  initialEmail = "",
+  initialRole = "owner",
+  notice,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -28,23 +31,34 @@ export function InvitationForm({
   common: IdentityCopy["common"];
   labels: IdentityCopy["labels"];
   errors: IdentityCopy["errors"];
+  initialEmail?: string;
+  initialRole?: "owner" | "member";
+  notice?: string;
 }) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"owner" | "member">("owner");
+  const [email, setEmail] = useState(initialEmail);
+  const [role, setRole] = useState<"owner" | "member">(initialRole);
   const [ttlHours, setTtlHours] = useState<"24" | "72" | "168">("72");
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeText, setNoticeText] = useState<string | null>(notice ?? null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const linkRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+
+  useEffect(() => {
+    if (inviteUrl) linkRef.current?.focus();
+  }, [inviteUrl]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setPending(true);
     setError(null);
-    setNotice(null);
+    setNoticeText(null);
     setInviteUrl(null);
     setCopied(null);
     try {
@@ -58,11 +72,12 @@ export function InvitationForm({
       if (result.inviteUrl) {
         setInviteUrl(result.inviteUrl);
       } else {
-        setNotice(copy.replayed);
+        setNoticeText(copy.replayed);
       }
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
+      submitting.current = false;
       setPending(false);
     }
   }
@@ -80,6 +95,7 @@ export function InvitationForm({
   return (
     <form className="form-card" onSubmit={submit} noValidate>
       <h2>{copy.inviteTitle}</h2>
+      {noticeText ? <p className="form-notice" role="status">{noticeText}</p> : null}
       <div className="field">
         <label htmlFor="invite-email">{copy.inviteEmail}</label>
         <input
@@ -122,7 +138,6 @@ export function InvitationForm({
         </div>
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {notice ? <p className="form-notice" role="status">{notice}</p> : null}
       <button className="button" type="submit" disabled={pending}>
         {pending ? copy.sending : copy.sendInvite}
       </button>
@@ -131,7 +146,13 @@ export function InvitationForm({
           <h3>{copy.linkTitle}</h3>
           <div className="field">
             <label htmlFor="invite-link">{copy.linkTitle}</label>
-            <input id="invite-link" readOnly value={inviteUrl} onFocus={(event) => event.target.select()} />
+            <input
+              id="invite-link"
+              ref={linkRef}
+              readOnly
+              value={inviteUrl}
+              onFocus={(event) => event.target.select()}
+            />
           </div>
           <p className="form-note">{copy.linkWarning}</p>
           <button className="button button-secondary" type="button" onClick={copyLink}>
