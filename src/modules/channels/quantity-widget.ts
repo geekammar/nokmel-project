@@ -1,6 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
-import { channelBotCopy, formatChannelPrice } from "./copy";
+import { channelBotCopy, channelPriceNumber, formatChannelPrice } from "./copy";
 
 export function decodeQuantityRequest(data: string) {
   const match = /^set:(\d{1,10}):(\d{1,10}):(\d{1,2})$/.exec(data);
@@ -45,13 +45,13 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
 #status{min-height:1.5em}
 </style>
 <h1>${escape(product.name)}</h1>
-<p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${(product.priceMinor / 100).toFixed(2)} ${copy.currency}</p>
+<p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${formatChannelPrice(product.priceMinor, locale)}</p>
 <div class="controls" role="group" aria-label="${ar ? "اختيار الكمية" : "Choose quantity"}">
 <button id="minus" type="button" aria-label="${ar ? "تقليل الكمية" : "Decrease quantity"}">−</button>
 <span id="quantity" aria-live="polite">${initialQuantity}</span>
 <button id="plus" type="button" aria-label="${ar ? "زيادة الكمية" : "Increase quantity"}">+</button>
 </div>
-<p id="total"></p>
+<p id="total">${ar ? "الإجمالي" : "Total"}: <bdi dir="ltr" id="total-amount"></bdi></p>
 <button id="save" type="button">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : (ar ? "أضف للسلة" : "Add to cart")}</button>
 <p id="status" role="status"></p>
 <script>
@@ -59,9 +59,10 @@ var quantity = ${initialQuantity};
 var quantityView = document.getElementById("quantity");
 var save = document.getElementById("save");
 var status = document.getElementById("status");
-function money(minor) { return (minor / 100).toFixed(2) + " ${copy.currency}"; }
+var totalAmount = document.getElementById("total-amount");
+var priceNumber = new Intl.NumberFormat(${JSON.stringify(channelPriceNumber.locale)}, ${JSON.stringify(channelPriceNumber.options)});
 function showTotal() {
-  document.getElementById("total").textContent = "${ar ? "الإجمالي" : "Total"}: " + money(quantity * ${product.priceMinor});
+  totalAmount.textContent = priceNumber.format(quantity * ${product.priceMinor} / ${channelPriceNumber.minorPerMajor}) + " ${copy.currency}";
 }
 function setQuantity(next) {
   quantity = Math.min(${CART_QUANTITY_MAX}, Math.max(1, Math.trunc(Number(next) || 1)));

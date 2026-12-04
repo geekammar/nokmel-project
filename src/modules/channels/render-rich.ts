@@ -11,7 +11,7 @@ export function renderRichView(
   locale: "ar" | "en",
   gallerySize = 0,
 ): string {
-  const text = native.kind === "photo" ? native.caption : native.text;
+  const text = native.richProductText ?? (native.kind === "photo" ? native.caption : native.text);
   const [heading, ...lines] = text.split("\n");
   const directionMark = locale === "ar" ? "\u200F" : "";
   const image = gallerySize > 1

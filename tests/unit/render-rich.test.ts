@@ -22,7 +22,7 @@ it("keeps the Native product price and availability in the Rich product card", (
         skuId: "44444444-4444-4444-8444-444444444444",
         slug: "tea",
         name: "Tea",
-        description: "Fresh tea",
+        description: "Fresh & strong <b>",
         category: {
           id: "22222222-2222-4222-8222-222222222222",
           slug: "drinks",
@@ -42,9 +42,7 @@ it("keeps the Native product price and availability in the Rich product card", (
 
   const rich = renderRichView(native, "en");
   expect(rich).toContain("<h1>Tea</h1>");
-  expect(rich).toContain("125.00 EGP");
-  expect(rich).toContain("In stock");
-  expect(rich).toContain("In cart (2)");
+  expect(rich).toContain("<p>Drinks</p><p>Fresh &amp; strong &lt;b&gt;</p><p>\u2066125 EGP\u2069<br>In stock<br>In cart (2)</p>");
   expect(rich).not.toContain("undefined");
 });
 
@@ -101,11 +99,16 @@ it("keeps the Native review totals, payment state and customer lines in Rich", (
 
   const rich = renderRichView(native, "en");
   expect(rich).toContain("<h1>Review your order before confirming</h1>");
-  expect(rich).toContain("Tea × 2 — 250.00 EGP");
-  expect(rich).toContain("Subtotal: 250.00 EGP");
-  expect(rich).toContain("Shipping: 25.00 EGP");
-  expect(rich).toContain("Total: 275.00 EGP");
+  expect(rich).toContain("Tea × 2 — \u2066250 EGP\u2069");
+  expect(rich).toContain("Subtotal: \u2066250 EGP\u2069");
+  expect(rich).toContain("Shipping: \u206625 EGP\u2069");
+  expect(rich).toContain("Total: \u2066275 EGP\u2069");
   expect(rich).toContain("Cash on delivery — pending");
   expect(rich).toContain("Name: Buyer");
   expect(rich).toContain("Phone: 01000000000");
+  const buttons = native.keyboard.flat();
+  expect(buttons.map((button) => button.callbackData)).toEqual([
+    "e:5:n", "e:5:p", "e:5:a", "e:5:z", `f:5:${"A".repeat(24)}:2`, "g:5", "h:5",
+  ]);
+  expect(buttons[4]).toMatchObject({ text: expect.stringContaining("Confirm order"), style: "success" });
 });

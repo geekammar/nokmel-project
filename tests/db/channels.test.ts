@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import {
   channelBuyers,
@@ -1809,12 +1809,12 @@ test("finds a regional rate by covered destination before accepting the address"
   await sendText(tenant, provider, buyerId, "+201000000001");
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("Send the address in West Delta");
   await sendText(tenant, provider, buyerId, "Alexandria, test street 1");
-  expect(provider.message((await current()).activeMessageId!)?.text).toContain("80.00");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("80 EGP");
   await click("Change zone");
   await click("Cairo");
   expect((await current()).checkoutStep).toBe("address");
   await sendText(tenant, provider, buyerId, "Cairo, test street 2");
-  expect(provider.message((await current()).activeMessageId!)?.text).toContain("25.00");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("25 EGP");
 });
 
 test("applies a fixed or free fee without a regional option and rejects an outdated price", async () => {
@@ -1834,7 +1834,7 @@ test("applies a fixed or free fee without a regional option and rejects an outda
   const buyerId = "500001";
   const review = await checkoutToReview(tenant, provider, buyerId, { hideZoneChooser: true });
   const original = provider.message(review.reviewMessageId);
-  expect(original?.text).toContain("55.00");
+  expect(original?.text).toContain("55 EGP");
   expect(original?.text).toContain("12 Nile Street, Cairo");
   expect(original?.keyboard?.flat().some((button) => button.text === "Change zone")).toBe(false);
   const free = await configure(0);
@@ -1888,6 +1888,18 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     expect(provider.message(messageId)?.photoUrl).toContain(images[1].id);
     expect((await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId).toBe(messageId);
 
+    const sendMessage = vi.spyOn(provider, "sendMessage");
+    provider.queueFailure("sendPhoto", "photo_rejected");
+    expect(await sendText(tenant, provider, "500002", `/start p_${tenant.product.id}`)).toBe("processed");
+    const fallback = (await buyerSession(tenant.connectionId, "500002")).session;
+    expect(fallback.activeMessageKind).toBe("text");
+    expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: expect.stringContaining("Classic tea\n\u2066125 EGP\u2069"),
+      entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 9 }],
+    }));
+    expect(provider.message(fallback.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Add to cart");
+    sendMessage.mockRestore();
+
     process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
     await sendText(tenant, provider, buyerId, `/start p_${tenant.product.id}`);
     const rich = (await buyerSession(tenant.connectionId, buyerId)).session;
@@ -1932,7 +1944,7 @@ test("uses the saved cover, merchant menu order and default shipping fee in Tele
 
   const review = await checkoutToReview(tenant, provider, buyerId, { hideZoneChooser: true });
   const message = provider.message(review.reviewMessageId);
-  expect(message?.text).toContain("25.00");
+  expect(message?.text).toContain("25 EGP");
   expect(message?.keyboard?.flat().some((button) => button.callbackData?.endsWith(":z"))).toBe(false);
 });
 
@@ -2367,7 +2379,7 @@ test("Rich product and review keep Native prices, totals and action buttons", as
     expect(provider.calls("sendRichMessage")).toHaveLength(1);
     const productHtml = provider.message(product.activeMessageId!)?.text ?? "";
     expect(productHtml).toContain("<h1>Classic tea</h1>");
-    expect(productHtml).toContain("125.00 EGP");
+    expect(productHtml).toContain("125 EGP");
     expect(provider.message(product.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
       .toContain("🛒 Add to cart");
     expect(provider.calls("sendRichMessage").at(-1)?.rtl).toBe(false);
@@ -2375,10 +2387,10 @@ test("Rich product and review keep Native prices, totals and action buttons", as
     const checkout = await checkoutToReview(tenant, provider, "500001");
     const reviewHtml = provider.message(checkout.reviewMessageId)?.text ?? "";
     expect(reviewHtml).toContain("<h1>Review your order before confirming</h1>");
-    expect(reviewHtml).toContain("Classic tea × 1 — 125.00 EGP");
-    expect(reviewHtml).toContain("Subtotal: 125.00 EGP");
-    expect(reviewHtml).toContain("Shipping: 25.00 EGP");
-    expect(reviewHtml).toContain("Total: 150.00 EGP");
+    expect(reviewHtml).toContain("Classic tea × 1 — \u2066125 EGP\u2069");
+    expect(reviewHtml).toContain("Subtotal: \u2066125 EGP\u2069");
+    expect(reviewHtml).toContain("Shipping: \u206625 EGP\u2069");
+    expect(reviewHtml).toContain("Total: \u2066150 EGP\u2069");
     expect(provider.message(checkout.reviewMessageId)?.keyboard?.flat().map((entry) => entry.text))
       .toContain("✅ Confirm order — cash on delivery");
 
@@ -2463,6 +2475,8 @@ test("a quantity widget above available stock is rejected and refreshed to a Nat
   process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = "true";
   try {
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+    const sendMessage = vi.spyOn(provider, "sendMessage");
+    const sendPhoto = vi.spyOn(provider, "sendPhoto");
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 3 });
     const { widget } = await openQuantityWidget(tenant, provider);
@@ -2488,7 +2502,16 @@ test("a quantity widget above available stock is rejected and refreshed to a Nat
     expect(after.simpleView).toBe(false);
     const refreshed = provider.message(after.activeMessageId!);
     expect(refreshed?.text).toContain("The quantity, price or availability changed.");
-    expect(refreshed?.text).toContain("Classic tea");
+    const text = refreshed?.text ?? "";
+    const titleOffset = text.indexOf("Classic tea");
+    expect(titleOffset).toBeGreaterThan(0);
+    const nativeCall = (after.activeMessageKind === "photo" ? sendPhoto : sendMessage).mock.lastCall?.[0];
+    expect(nativeCall).toMatchObject({
+      entities: [
+        { type: "bold", offset: titleOffset, length: 11 },
+        { type: "bold", offset: titleOffset + 12, length: 9 },
+      ],
+    });
     expect(refreshed?.text).not.toContain("Choose quantity");
     const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
     expect(cart.items).toHaveLength(0);
@@ -2597,7 +2620,7 @@ test("a price change between widget render and save refreshes the card without w
     expect(after.view).toBe("product");
     const refreshed = provider.message(after.activeMessageId!);
     expect(refreshed?.text).toContain("The quantity, price or availability changed.");
-    expect(refreshed?.text).toContain("130.00 EGP");
+    expect(refreshed?.text).toContain("130 EGP");
     const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
     expect(cart.items).toHaveLength(0);
   } finally {
