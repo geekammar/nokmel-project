@@ -30,7 +30,7 @@ export type ChannelResultsView = {
 
 export type ChannelProductView = {
   kind: "product";
-  product: BuyerCatalogItem;
+  product: BuyerCatalogItem & { availableQuantity?: number };
   cartQuantity: number;
   selectingQuantity?: boolean;
   photoIndex?: number;

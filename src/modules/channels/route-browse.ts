@@ -17,6 +17,7 @@ import {
   addProductToCartTx,
   confirmCheckoutTx,
   getBuyerCart,
+  getCartItemQuantity,
   getBuyerOrder,
   getCartStockShortages,
   loadOrderByCheckoutKey,
@@ -545,11 +546,19 @@ export async function routeCallback(
         notice: "none",
       };
     }
-    case "gallery":
-      if (session.view !== "product" || input.messageId !== session.activeMessageId) {
+    case "product_details":
+    case "product_compact":
+    case "gallery": {
+      if (session.view !== "product" || !session.productId || input.messageId !== session.activeMessageId) {
         return { patch: {}, notice: "stale_menu" };
       }
+      if (callback.action !== "gallery") {
+        return { patch: { navigationRevision: nextRevision }, notice: callback.action === "product_details" ? "product_details" : "none" };
+      }
+      const product = await getBuyerProduct(executor, input.storeId, { locale: input.locale, productId: session.productId });
+      if (!product || callback.index >= product.imageMediaIds.length) return { patch: {}, notice: "stale_menu" };
       return { patch: { productPhotoIndex: callback.index, navigationRevision: nextRevision }, notice: "none" };
+    }
     case "product": {
       const product = await getBuyerProduct(executor, input.storeId, {
         locale: input.locale,
@@ -652,10 +661,17 @@ export async function routeCallback(
       };
     }
     case "add_to_cart": {
-      if (session.view !== "product") return { patch: {}, notice: "stale_menu" };
+      if (session.view !== "product" || session.productId !== callback.id || input.messageId !== session.activeMessageId) {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      const product = await getBuyerProduct(executor, input.storeId, { locale: input.locale, productId: callback.id });
+      if (!product) return { patch: homePatch(session), notice: "product_unavailable" };
+      if (product.availableQuantity < 1) {
+        return { patch: { navigationRevision: nextRevision }, notice: "quantity_stale" };
+      }
       try {
         await addProductToCartTx(executor, actor, { productId: callback.id });
-        return { patch: cartPatch(session), notice: "none" };
+        return { patch: { navigationRevision: nextRevision }, notice: "none" };
       } catch (error) {
         const failure = checkoutFailure(error, session);
         if (failure) return failure;
@@ -679,12 +695,20 @@ export async function routeCallback(
       return { patch: { view: "product", navigationRevision: nextRevision }, notice: "none" };
     case "qty": {
       if (session.view !== "cart") {
-        if (session.view !== "product" || !session.productId) return { patch: {}, notice: "stale_menu" };
+        if (session.view !== "product" || !session.productId || input.messageId !== session.activeMessageId) {
+          return { patch: {}, notice: "stale_menu" };
+        }
         const product = await getBuyerProduct(executor, session.storeId, {
           locale: session.locale,
           productId: session.productId,
         });
         if (product?.skuId !== callback.id) return { patch: {}, notice: "stale_menu" };
+        if (
+          callback.quantity > product.availableQuantity &&
+          callback.quantity >= (await getCartItemQuantity(executor, actor, callback.id))
+        ) {
+          return { patch: { navigationRevision: nextRevision }, notice: "quantity_stale" };
+        }
       }
       try {
         await setCartItemQuantityTx(executor, actor, {
