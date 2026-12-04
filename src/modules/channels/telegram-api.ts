@@ -69,11 +69,16 @@ function headingEntities(length?: number) {
   return length ? [{ type: "bold", offset: 0, length }] : undefined;
 }
 
-function richPayload(input: { html: string; rtl?: boolean; photo?: Blob }) {
+function richPayload(input: { html: string; rtl?: boolean; photo?: Blob; gallery?: Blob[] }) {
   return {
     html: input.html,
     ...(input.rtl ? { is_rtl: true } : {}),
-    ...(input.photo ? { media: [{ id: "storefront", media: { type: "photo", media: "attach://image" } }] } : {}),
+    ...(input.gallery?.length ? {
+      media: input.gallery.map((_, index) => ({
+        id: `gallery${index}`,
+        media: { type: "photo", media: `attach://gallery${index}` },
+      })),
+    } : input.photo ? { media: [{ id: "storefront", media: { type: "photo", media: "attach://image" } }] } : {}),
   };
 }
 
@@ -81,7 +86,7 @@ async function call(
   token: string,
   method: string,
   payload: Record<string, unknown>,
-  photo?: Blob,
+  photo?: Blob | Blob[],
 ): Promise<unknown> {
   let form: FormData | undefined;
   if (photo) {
@@ -89,8 +94,11 @@ async function call(
     for (const [key, value] of Object.entries(payload)) {
       if (value !== undefined) form.set(key, typeof value === "string" ? value : JSON.stringify(value));
     }
-    const extension = photo.type === "image/jpeg" ? "jpg" : photo.type === "image/webp" ? "webp" : "png";
-    form.set("image", photo, `storefront.${extension}`);
+    const files = Array.isArray(photo) ? photo.map((blob, index) => [`gallery${index}`, blob] as const) : [["image", photo] as const];
+    for (const [name, blob] of files) {
+      const extension = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
+      form.set(name, blob, `${name}.${extension}`);
+    }
   }
   let response: Response;
   try {
@@ -212,7 +220,7 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         rich_message: richPayload(input),
         reply_markup: keyboardPayload(input.keyboard),
-      }, input.photo);
+      }, input.gallery ?? input.photo);
       return { messageId: messageIdOf(result) };
     },
     async editRichMessage(input) {
@@ -221,13 +229,14 @@ export function createTelegramProvider(): TelegramProvider {
         message_id: input.messageId,
         rich_message: richPayload(input),
         reply_markup: keyboardPayload(input.keyboard),
-      }, input.photo);
+      }, input.gallery ?? input.photo);
     },
     async sendQuantityWidget(input) {
       const result = await call(input.token, "sendWidget", {
         chat_id: input.chatId,
         html: input.html,
         allow_queries: true,
+        ...(input.caption ? { caption: input.caption } : {}),
         reply_markup: keyboardPayload(input.keyboard),
       });
       return { messageId: messageIdOf(result) };

@@ -136,6 +136,7 @@ function patchValues(patch: SessionPatch): SessionPatch {
     offersOnly: patch.offersOnly,
     cursorStack: patch.cursorStack,
     productId: patch.productId,
+    productPhotoIndex: patch.productPhotoIndex,
     inputState: patch.inputState,
     pendingProductId: patch.pendingProductId,
     navigationRevision: patch.navigationRevision,

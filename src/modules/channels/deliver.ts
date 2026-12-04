@@ -26,7 +26,7 @@ import {
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
-import { renderQuantityWidget } from "./quantity-widget";
+import { quantityWidgetCaption, renderQuantityWidget } from "./quantity-widget";
 import { renderRichView } from "./render-rich";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
@@ -167,7 +167,7 @@ async function deliverView(
   notice: ChannelNotice,
   appOrigin: string,
   now: Date,
-  options: { omitPhoto?: boolean; replyAfterMessageId?: number } = {},
+  options: { omitPhoto?: boolean; replyAfterMessageId?: number; forceNative?: boolean } = {},
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for a browse update.");
   let session = await loadBuyerSession(db, update.buyerId, connection.storeId);
@@ -205,7 +205,7 @@ async function deliverView(
     loaded = await loadChannelView(db, storefront, session, contact?.username);
   }
 
-  const quantityWidgetEnabled = !session.simpleView &&
+  const quantityWidgetEnabled = !options.forceNative && !session.simpleView &&
     process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" &&
     !!provider.sendQuantityWidget && !!provider.answerQuantityWidget;
   const rendered = renderChannelView(loaded.view, {
@@ -218,7 +218,9 @@ async function deliverView(
   const prefix =
     notice === "product_unavailable" || unavailableProduct
       ? `${copy.productUnavailable}\n\n`
-      : notice === "checkout_invalid"
+      : notice === "quantity_stale"
+        ? `${copy.quantityStale}\n\n`
+        : notice === "checkout_invalid"
         ? `${copy.checkoutInvalid}\n\n`
         : notice === "checkout_stale"
           ? `${copy.checkoutStale}\n\n`
@@ -258,21 +260,42 @@ async function deliverView(
     return deliverView(db, provider, connection, update, notice, appOrigin, now, options);
   }
   const richEligible = view.kind === "home" || view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
-  const richHtml = richEligible && !session.simpleView && !prefix && process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true"
-    && provider.sendRichMessage && provider.editRichMessage
-    ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale)
+  const useRich = !options.forceNative && richEligible && !session.simpleView && !prefix &&
+    process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true" &&
+    !!provider.sendRichMessage && !!provider.editRichMessage;
+  let gallery: Blob[] | undefined;
+  if (useRich && view.kind === "product" && (view.imageMediaIds?.length ?? 0) > 1) {
+    const photos = await Promise.all(view.imageMediaIds!.map(async (id) => {
+      if (payload.kind === "photo" && id === payload.mediaId && photo) return photo;
+      try {
+        const media = await readMediaForViewer(db, null, id);
+        return media.storeId === connection.storeId
+          ? new Blob([new Uint8Array(media.bytes)], { type: media.contentType })
+          : null;
+      } catch (error) {
+        if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
+        throw error;
+      }
+    }));
+    if (photos.every((image) => image !== null)) gallery = photos;
+  }
+  const richHtml = useRich
+    ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale, gallery?.length)
     : undefined;
   const displayKind: ChannelBuyerSession["activeMessageKind"] = showWidget ? "widget" : richHtml ? "text" : payload.kind;
-  const fallBackToSimpleView = async () => {
-    await sessionPatch(db, session, { simpleView: true, ...(session.view === "quantity" ? { view: "product" } : {}) }, now);
-    await deliverView(db, provider, connection, update, notice, appOrigin, now, options);
+  const fallBackToNative = async () => {
+    if (session.view === "quantity") {
+      await sessionPatch(db, session, { view: "product" }, now);
+    }
+    await deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, forceNative: true });
   };
 
   const token = botTokenFor(connection);
   // An edit keeps the old position. Reply below the buyer's text unless a
   // previous delivery has already placed the active message there.
-  const olderMessageId = options.replyAfterMessageId !== undefined && session.activeMessageId !== null &&
-    session.activeMessageId < options.replyAfterMessageId ? session.activeMessageId : null;
+  const olderMessageId = session.activeMessageId !== null && (options.forceNative ||
+    (options.replyAfterMessageId !== undefined && session.activeMessageId < options.replyAfterMessageId))
+    ? session.activeMessageId : null;
   let activeMessageId = olderMessageId === null ? session.activeMessageId : null;
   const sameKind = activeMessageId !== null && !showWidget && session.activeMessageKind === displayKind;
   if (sameKind && activeMessageId) {
@@ -280,7 +303,7 @@ async function deliverView(
       if (richHtml && provider.editRichMessage) {
         await provider.editRichMessage({
           token, chatId: update.telegramChatId, messageId: activeMessageId,
-          html: richHtml, keyboard: payload.keyboard, photo, rtl: session.locale === "ar",
+          html: richHtml, keyboard: payload.keyboard, photo, gallery, rtl: session.locale === "ar",
         });
       } else if (payload.kind === "photo") {
         await provider.editMessageMedia({
@@ -310,7 +333,7 @@ async function deliverView(
       } else if (error.code === "photo_rejected") {
         return deliverView(db, provider, connection, update, notice, appOrigin, now, { ...options, omitPhoto: true });
       } else if (error.code === "rich_rejected") {
-        return fallBackToSimpleView();
+        return fallBackToNative();
       } else if (error.code === "message_not_found") {
         activeMessageId = null;
       } else {
@@ -336,24 +359,25 @@ async function deliverView(
           token,
           chatId: update.telegramChatId,
           html: renderQuantityWidget(view.product, session.locale, session.navigationRevision, view.cartQuantity),
+          caption: quantityWidgetCaption(view.product, session.locale),
           keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
         });
         activeMessageId = sent.messageId;
       } catch (error) {
         if (error instanceof TelegramProviderError && error.code === "widget_rejected") {
-          return fallBackToSimpleView();
+          return fallBackToNative();
         }
         throw error;
       }
     } else if (richHtml && provider.sendRichMessage) {
       try {
         const sent = await provider.sendRichMessage({
-          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard, photo, rtl: session.locale === "ar",
+          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard, photo, gallery, rtl: session.locale === "ar",
         });
         activeMessageId = sent.messageId;
       } catch (error) {
         if (error instanceof TelegramProviderError && error.code === "rich_rejected") {
-          return fallBackToSimpleView();
+          return fallBackToNative();
         }
         throw error;
       }
@@ -810,6 +834,34 @@ export async function deliverUpdate(
         });
       } catch {
         // The committed cart and updated product card remain the source of truth.
+      }
+      if (notice === "quantity_stale") {
+        const session = update.buyerId
+          ? await loadBuyerSession(db, update.buyerId, connection.storeId)
+          : null;
+        if (session?.activeMessageKind === "widget") {
+          await sessionPatch(
+            db,
+            session,
+            {
+              ...(session.view === "quantity" ? { view: "product" } : {}),
+              navigationRevision: session.navigationRevision + 1,
+            },
+            now,
+          );
+          await deliverView(
+            db,
+            provider,
+            connection,
+            update,
+            notice,
+            input.appOrigin,
+            now,
+            { forceNative: true },
+          );
+        }
+        await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);
+        return "processed";
       }
       if (notice !== "none") {
         await markUpdate(db, connection.id, update.updateId, "processed", undefined, now);

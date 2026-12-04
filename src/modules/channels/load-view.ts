@@ -81,7 +81,7 @@ export async function loadChannelView(
       const cart = await getBuyerCart(executor, actor);
       const quantity = cart.items.find((item) => item.skuId === product.skuId)?.quantity ?? 0;
       return {
-        view: { kind: "product", product, cartQuantity: quantity, selectingQuantity: session.view === "quantity", cartCount: countCartUnits(cart) },
+        view: { kind: "product", product, photoIndex: session.productPhotoIndex, imageMediaIds: product.imageMediaIds, cartQuantity: quantity, selectingQuantity: session.view === "quantity", cartCount: countCartUnits(cart) },
         unavailableProduct: false,
       };
     }

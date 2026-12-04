@@ -23,6 +23,7 @@ export async function POST(
       priceMinor: body.priceMinor,
       onHand: body.onHand,
       imageMediaId: body.imageMediaId,
+      imageMediaIds: body.imageMediaIds,
       operationKey: body.operationKey,
     });
     return apiJson({ product }, product.replayed ? 200 : 201);

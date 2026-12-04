@@ -24,6 +24,7 @@ export type MerchantProduct = {
   priceMinor: number;
   onHand: number;
   imageMediaId: string | null;
+  imageMediaIds: string[];
   createdAt: Date;
   updatedAt: Date;
   publishedAt: Date | null;
@@ -78,5 +79,5 @@ export async function loadMerchantProduct(
     .limit(1);
   if (!row) return null;
   const image = await getProductMediaForMerchant(executor, storeId, productId);
-  return { ...row, imageMediaId: image?.id ?? null };
+  return { ...row, imageMediaId: image[0]?.id ?? null, imageMediaIds: image.map(({ id }) => id) };
 }

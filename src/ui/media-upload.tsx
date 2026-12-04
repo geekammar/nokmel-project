@@ -21,6 +21,7 @@ export function MediaUploadField({
   label,
   hint,
   disabled = false,
+  remaining,
 }: {
   storeId: string;
   kind: "store_cover" | "product_image";
@@ -32,6 +33,7 @@ export function MediaUploadField({
   label: string;
   hint: string;
   disabled?: boolean;
+  remaining?: number;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,35 +41,37 @@ export function MediaUploadField({
   const errorId = useId();
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(event.currentTarget.files ?? []);
+    if (!files.length || pending) return;
     setError(null);
     setStatus(null);
-    if (file.size === 0 || file.size > MEDIA_MAX_BYTES) {
+    if (files.length > (remaining ?? 1) || files.some((file) => file.size === 0 || file.size > MEDIA_MAX_BYTES)) {
       setError(errorMessage(errors, "media_invalid"));
       event.target.value = "";
       return;
     }
-    if (!MEDIA_CONTENT_TYPES.includes(file.type as (typeof MEDIA_CONTENT_TYPES)[number])) {
+    if (files.some((file) => !MEDIA_CONTENT_TYPES.includes(file.type as (typeof MEDIA_CONTENT_TYPES)[number]))) {
       setError(errorMessage(errors, "media_invalid"));
       event.target.value = "";
       return;
     }
     setPending(true);
     try {
-      const dataBase64 = await toBase64(file);
-      const result = await postJson<UploadResult>(
-        `/api/stores/${storeId}/media`,
-        {
-          kind,
-          filename: file.name,
-          contentType: file.type,
-          dataBase64,
-          operationKey: crypto.randomUUID(),
-        },
-        { csrf },
-      );
-      onUploaded(result.media.id);
+      for (const file of files) {
+        const dataBase64 = await toBase64(file);
+        const result = await postJson<UploadResult>(
+          `/api/stores/${storeId}/media`,
+          {
+            kind,
+            filename: file.name,
+            contentType: file.type,
+            dataBase64,
+            operationKey: crypto.randomUUID(),
+          },
+          { csrf },
+        );
+        onUploaded(result.media.id);
+      }
       setStatus(copy.saved);
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
@@ -87,6 +91,7 @@ export function MediaUploadField({
         {pending ? copy.uploading : copy.upload}
         <input
           type="file"
+          multiple={remaining !== undefined}
           accept="image/png,image/jpeg,image/webp"
           onChange={upload}
           disabled={disabled || pending}

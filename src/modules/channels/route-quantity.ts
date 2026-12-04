@@ -15,28 +15,31 @@ export async function routeQuantityRequest(
   now: Date,
 ): Promise<RouteResult> {
   const stale = { patch: {}, notice: "stale_menu" } as const;
+  // The query belongs to the current widget, so the same update can safely
+  // restore a fresh Native card instead of leaving the buyer on stale data.
+  const refresh = { patch: {}, notice: "quantity_stale" } as const;
   if (process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED !== "true" || session.simpleView ||
       session.view !== "quantity" || !session.productId || session.activeMessageKind !== "widget" ||
-      session.activeMessageId !== query.messageId || !query.data) return stale;
+      session.activeMessageId !== query.messageId) return stale;
 
-  const request = decodeQuantityRequest(query.data);
-  if (!request || request.revision !== session.navigationRevision) return stale;
+  const request = decodeQuantityRequest(query.data ?? "");
+  if (!request || request.revision !== session.navigationRevision) return refresh;
   const product = await getBuyerProduct(tx, session.storeId, {
     locale: session.locale,
     productId: session.productId,
   });
-  if (!product?.inStock || product.priceMinor !== request.priceMinor) return stale;
+  if (!product?.inStock || product.priceMinor !== request.priceMinor) return refresh;
   // Match checkout's inventory availability policy. Adding to a cart creates no reservation.
   const [stock] = await lockStockForSkus(tx, session.storeId, [product.skuId]);
   const reserved = await sumActiveReservations(tx, session.storeId, [product.skuId]);
-  if (!stock || stock.onHand - (reserved.get(product.skuId) ?? 0) < request.quantity) return stale;
+  if (!stock || stock.onHand - (reserved.get(product.skuId) ?? 0) < request.quantity) return refresh;
 
   try {
     await setCartItemQuantityTx(tx, {
       storeId: session.storeId, buyerId: session.buyerId,
     }, { skuId: product.skuId, quantity: request.quantity, now });
   } catch (error) {
-    if (error instanceof AppError && error.code === "cart_unavailable") return stale;
+    if (error instanceof AppError && error.code === "cart_unavailable") return refresh;
     throw error;
   }
   return {

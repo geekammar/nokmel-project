@@ -8,7 +8,7 @@ import {
   type Principal,
 } from "../identity";
 import { assertOnHand, setOnHand } from "../inventory";
-import { replaceProductMedia } from "../media";
+import { parseProductImageIds, replaceProductMedia } from "../media";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { assertRevision } from "../stores";
 import { isUniqueViolation } from "@/shared/postgres-errors";
@@ -20,14 +20,6 @@ import {
   assertProductId,
   assertSlug,
 } from "./validation";
-
-type ImageInput = { kind: "keep" } | { kind: "clear" } | { kind: "set"; mediaId: string };
-
-function parseImage(value: unknown): ImageInput {
-  if (value === undefined) return { kind: "keep" };
-  if (value === null || value === "") return { kind: "clear" };
-  return { kind: "set", mediaId: assertUuid(value, "imageMediaId") };
-}
 
 export async function updateProduct(
   db: Database,
@@ -46,6 +38,7 @@ export async function updateProduct(
     saleEnabled?: unknown;
     featuredOffer?: unknown;
     imageMediaId?: unknown;
+    imageMediaIds?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
     now?: Date;
@@ -69,7 +62,7 @@ export async function updateProduct(
   if (featuredOffer !== undefined && typeof featuredOffer !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "featuredOffer" });
   }
-  const image = parseImage(input.imageMediaId);
+  const imageMediaIds = parseProductImageIds(input.imageMediaIds, input.imageMediaId);
   const expectedRevision = assertRevision(input.expectedRevision);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.update:${access.storeId}`;
@@ -141,11 +134,11 @@ export async function updateProduct(
         now,
       });
 
-      if (image.kind !== "keep") {
+      if (imageMediaIds !== undefined) {
         await replaceProductMedia(tx, {
           storeId: access.storeId,
           productId,
-          mediaId: image.kind === "set" ? image.mediaId : null,
+          mediaIds: imageMediaIds,
           publish: current.status === "published",
           now,
         });

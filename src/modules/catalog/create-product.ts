@@ -8,7 +8,7 @@ import {
   type Principal,
 } from "../identity";
 import { assertOnHand } from "../inventory";
-import { replaceProductMedia } from "../media";
+import { parseProductImageIds, replaceProductMedia } from "../media";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
@@ -33,6 +33,7 @@ export async function createProduct(
     priceMinor: unknown;
     onHand: unknown;
     imageMediaId?: unknown;
+    imageMediaIds?: unknown;
     operationKey: unknown;
     now?: Date;
   },
@@ -47,10 +48,7 @@ export async function createProduct(
   const descriptionEn = assertProductDescription(input.descriptionEn, "descriptionEn");
   const priceMinor = assertPriceMinor(input.priceMinor);
   const onHand = assertOnHand(input.onHand);
-  const imageMediaId =
-    input.imageMediaId === undefined || input.imageMediaId === null || input.imageMediaId === ""
-      ? null
-      : assertUuid(input.imageMediaId, "imageMediaId");
+  const imageMediaIds = parseProductImageIds(input.imageMediaIds, input.imageMediaId);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.create:${access.storeId}`;
   const now = input.now ?? new Date();
@@ -112,11 +110,11 @@ export async function createProduct(
         updatedAt: now,
       });
 
-      if (imageMediaId) {
+      if (imageMediaIds?.length) {
         await replaceProductMedia(tx, {
           storeId: access.storeId,
           productId: product.id,
-          mediaId: imageMediaId,
+          mediaIds: imageMediaIds,
           publish: false,
           now,
         });

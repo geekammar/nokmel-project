@@ -558,12 +558,27 @@ export function renderChannelView(
       url: `https://t.me/share/url?${shareQuery}`,
     }]);
   }
-  if (product.imageMediaId) {
-    const photoUrl = `${input.appOrigin}/api/media/${product.imageMediaId}`;
+  const gallery = view.imageMediaIds ?? (product.imageMediaId ? [product.imageMediaId] : []);
+  const photoIndex = gallery[view.photoIndex ?? 0] ? view.photoIndex ?? 0 : 0;
+  const photoId = gallery[photoIndex];
+  if (photoId) {
+    if (gallery.length > 1) {
+      const ar = input.locale === "ar";
+      lines.push(ar ? `الصورة ${photoIndex + 1} من ${gallery.length}` : `Image ${photoIndex + 1} of ${gallery.length}`);
+      keyboard.unshift([
+        ...(photoIndex > 0 ? [button(ar ? "الصورة السابقة" : "Previous image", {
+          action: "gallery", index: photoIndex - 1, revision: input.revision,
+        })] : []),
+        ...(photoIndex + 1 < gallery.length ? [button(ar ? "الصورة التالية" : "Next image", {
+          action: "gallery", index: photoIndex + 1, revision: input.revision,
+        })] : []),
+      ]);
+    }
+    const photoUrl = `${input.appOrigin}/api/media/${photoId}`;
     return {
       kind: "photo",
       photoUrl,
-      mediaId: product.imageMediaId,
+      mediaId: photoId,
       caption: truncate(lines.join("\n"), 1_000),
       keyboard,
     };

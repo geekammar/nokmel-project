@@ -73,6 +73,7 @@ export async function listMerchantProducts(
         eq(mediaAssets.productId, products.id),
         eq(mediaAssets.storeId, products.storeId),
         eq(mediaAssets.kind, "product_image"),
+        eq(mediaAssets.productPosition, 0),
       ),
     )
     .where(
