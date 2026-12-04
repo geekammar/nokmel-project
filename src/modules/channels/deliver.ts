@@ -215,6 +215,7 @@ async function deliverView(
     appOrigin,
     botUsername: connection.botUsername,
     quantityWidgetEnabled,
+    productDetails: notice === "product_details",
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct
@@ -256,7 +257,14 @@ async function deliverView(
     }
   }
   if (payload.kind === "photo" && (options.omitPhoto || (payload.mediaId && !photo))) {
-    payload = { kind: "text", text, keyboard: payload.keyboard, entities, richProductText: payload.richProductText };
+    const mediaNotice = session.locale === "ar" ? "تعذّر عرض الصورة." : "The image could not be displayed.";
+    payload = {
+      kind: "text",
+      text: loaded.view.kind === "product" ? `${text}\n\n${mediaNotice}` : text,
+      keyboard: payload.keyboard,
+      entities,
+      richProductText: payload.richProductText,
+    };
   }
   const view = loaded.view;
   const showWidget = quantityWidgetEnabled && view.kind === "product" &&
@@ -266,7 +274,7 @@ async function deliverView(
     return deliverView(db, provider, connection, update, notice, appOrigin, now, options);
   }
   const richEligible = view.kind === "home" || view.kind === "product" || (view.kind === "checkout" && view.step === "review" && view.quote);
-  const useRich = !options.forceNative && richEligible && !session.simpleView && !prefix &&
+  const useRich = !options.forceNative && notice !== "product_details" && richEligible && !session.simpleView && !prefix &&
     process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true" &&
     !!provider.sendRichMessage && !!provider.editRichMessage;
   let gallery: Blob[] | undefined;

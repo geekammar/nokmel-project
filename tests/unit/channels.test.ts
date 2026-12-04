@@ -285,7 +285,7 @@ test("sends and edits a no-image product with two native text spans", async () =
     cartCount: 0,
   }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test", quantityWidgetEnabled: true });
   if (rendered.kind !== "text") throw new Error("Expected a text product.");
-  expect(rendered.text).toBe(`${mixedTitle}\n${groupedPrice}\n\nDrinks\n\nFresh tea\n\nغير متوفر`);
+  expect(rendered.text).toBe(`${mixedTitle}\n${groupedPrice}\nغير متوفر\n\nFresh tea`);
   expect(rendered.entities).toEqual(productEntities);
   const actionData = rendered.keyboard.flat().map((button) => button.callbackData);
   expect(actionData).not.toContain(`t:5:${product.id}`);
@@ -311,9 +311,26 @@ test("sends and edits a no-image product with two native text spans", async () =
   }
 });
 
+test("keeps the cart total separate from the selected product's quantity", () => {
+  const view = {
+    kind: "product" as const, product, cartQuantity: 0, cartCount: 4,
+    imageMediaIds: [product.imageMediaId!],
+  };
+  const input = { locale: "en" as const, revision: 5, appOrigin: "https://nokmel.test", botUsername: "NokmelTestBot" };
+  const before = renderChannelView(view, input);
+  expect(before.keyboard[0]?.map(({ callbackData }) => callbackData)).toEqual([`t:5:${product.id}`]);
+  expect(before.keyboard[1]?.map(({ text }) => text)).toEqual(["🛒 Cart (4)"]);
+  expect(before.keyboard.flat().some(({ callbackData }) => callbackData?.startsWith("pg:"))).toBe(false);
+  const after = renderChannelView({ ...view, cartQuantity: 1, cartCount: 5 }, input);
+  expect(after.keyboard[0]?.map(({ callbackData }) => callbackData))
+    .toEqual([`q:5:${product.skuId}:0`, `q:5:${product.skuId}:2`]);
+  expect(after.keyboard[1]?.map(({ text }) => text)).toEqual(["🛒 Cart (5)"]);
+  expect(after.keyboard.flat().some(({ url }) => url && new URL(url).searchParams.get("url")
+    === `https://t.me/NokmelTestBot?start=p_${product.id}`)).toBe(true);
+});
+
 test("sends and edits a truncated photo product with native caption spans and saved bytes", async () => {
-  const header = `${mixedTitle}\n${groupedPrice}\n\nDrinks\n\n`;
-  const descriptionStart = "x".repeat(998 - header.length);
+  const descriptionStart = "x".repeat(218);
   const rendered = renderChannelView({
     kind: "product",
     product: { ...product, name: mixedTitle, priceMinor: 320_075, description: `${descriptionStart}👩‍💻 tail` },
@@ -322,9 +339,13 @@ test("sends and edits a truncated photo product with native caption spans and sa
     cartCount: 0,
   }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
   if (rendered.kind !== "photo") throw new Error("Expected a product photo.");
-  expect(rendered.caption).toBe(`${header}${descriptionStart}…`);
+  expect(rendered.caption).toMatch(new RegExp(`الصورة 1 من 2\\n\\n${descriptionStart}…$`));
+  expect(rendered.keyboard.flat()).toContainEqual({ text: "الوصف الكامل", callbackData: "pd:5" });
   expect(rendered.entities).toEqual(productEntities);
-  expect(rendered.keyboard[0]).toEqual([{ text: "الصورة التالية", callbackData: "pg:5:1" }]);
+  expect(rendered.keyboard[0]).toEqual([
+    { text: "› السابقة", callbackData: "pg:5:1" },
+    { text: "التالية ‹", callbackData: "pg:5:1" },
+  ]);
 
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json({ ok: true, result: { message_id: 9 } }),
@@ -346,7 +367,8 @@ test("sends and edits a truncated photo product with native caption spans and sa
     expect(body.get("caption")).toBe(rendered.caption);
     expect(JSON.parse(String(body.get("caption_entities")))).toEqual(productEntities);
     expect(JSON.parse(String(body.get("reply_markup"))).inline_keyboard[0]).toEqual([
-      { text: "الصورة التالية", callback_data: "pg:5:1" },
+      { text: "› السابقة", callback_data: "pg:5:1" },
+      { text: "التالية ‹", callback_data: "pg:5:1" },
     ]);
     const file = body.get("image");
     if (!(file instanceof Blob)) throw new Error("Expected image bytes.");

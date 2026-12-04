@@ -1,6 +1,6 @@
 import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
 import type { BuyerCatalogItem } from "../catalog";
-import type { BuyerOrder } from "../checkout";
+import { CART_QUANTITY_MAX, type BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
 import type { TelegramBoldEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
@@ -64,6 +64,8 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   offers: { role: "navigation", icon: "🏷️" },
   product: { role: "navigation" },
   gallery: { role: "navigation" },
+  product_details: { role: "informational" },
+  product_compact: { role: "navigation" },
   resume: { role: "navigation" },
   back: { role: "navigation" },
   next: { role: "navigation" },
@@ -175,7 +177,7 @@ function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
 
 export function renderChannelView(
   view: ChannelView,
-  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean },
+  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean; productDetails?: boolean },
 ): RenderedChannelView {
   const copy = channelBotCopy[input.locale];
   const cartLabel = "cartCount" in view && view.cartCount > 0
@@ -547,82 +549,85 @@ export function renderChannelView(
   }
 
   const product = view.product;
+  const ar = input.locale === "ar";
+  const { revision } = input;
   const price = formatChannelPrice(product.priceMinor, input.locale);
-  const details = [product.category.name];
-  if (product.description) details.push("", product.description);
-  const status = [productAvailability(product, input.locale)];
+  const inStock = product.inStock && product.availableQuantity !== 0;
+  const status = [productAvailability({ ...product, inStock }, input.locale)];
+  if (view.cartQuantity > 0) status.push(copy.inCart(view.cartQuantity));
   const entities: TelegramBoldEntity[] = [
     { type: "bold", offset: 0, length: product.name.length },
     { type: "bold", offset: product.name.length + 1, length: price.length },
   ];
-  if (view.cartQuantity > 0) status.push(copy.inCart(view.cartQuantity));
-  const cartRow = [button(cartLabel, { action: "cart", revision: input.revision })];
-  if (product.inStock && view.cartQuantity === 0) {
-    cartRow.unshift(button(copy.addToCart, {
-      action: "add_to_cart",
-      revision: input.revision,
-      id: product.id,
-    }));
+  const cart = button(cartLabel, { action: "cart", revision });
+  if (input.productDetails) {
+    return {
+      kind: "text",
+      text: [product.name, price, ...status, "", product.description].join("\n"),
+      entities,
+      keyboard: [
+        [button(ar ? "العودة للمنتج" : "Back to product", { action: "product_compact", revision })],
+        [cart, button(copy.home, { action: "home", revision })],
+      ],
+    };
   }
-  const keyboard: TelegramKeyboard = [
-    cartRow,
-    [
-      button(copy.askSeller, { action: "ask_seller", revision: input.revision }),
-      button(copy.back, { action: "back", revision: input.revision }),
-    ],
-    ...commonRows(input.locale, input.revision),
-  ];
-  if (product.inStock && product.skuId && view.cartQuantity > 0) {
-    const selector = [];
-    if (view.cartQuantity > 1) {
-      selector.push(button("−", {
-        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity - 1,
-      }));
-    }
-    if (view.cartQuantity < 99) {
-      selector.push(button("+", {
-        action: "qty", revision: input.revision, id: product.skuId, quantity: view.cartQuantity + 1,
-      }));
-    }
-    keyboard.unshift(selector);
+
+  const keyboard: TelegramKeyboard = [];
+  if (inStock && view.cartQuantity === 0) {
+    keyboard.push([button(copy.addToCart, { action: "add_to_cart", revision, id: product.id })]);
+  } else if (view.cartQuantity > 0) {
+    const canReduce = product.saleEnabled !== false;
+    const decrement = button(canReduce ? "−" : copy.remove, {
+      action: "qty", revision, id: product.skuId, quantity: canReduce ? view.cartQuantity - 1 : 0,
+    });
+    const quantityLimit = Math.min(product.availableQuantity ?? CART_QUANTITY_MAX, CART_QUANTITY_MAX);
+    const canIncrease = inStock && view.cartQuantity < quantityLimit;
+    keyboard.push([decrement, ...(canIncrease ? [
+      button("+", { action: "qty", revision, id: product.skuId, quantity: view.cartQuantity + 1 }),
+    ] : [])]);
   }
-  if (product.inStock && input.quantityWidgetEnabled) {
-    keyboard.unshift([button(input.locale === "ar" ? "اختيار الكمية" : "Choose quantity", {
-      action: "quantity", revision: input.revision,
-    })]);
+  keyboard.push([cart]);
+
+  if (inStock && input.quantityWidgetEnabled) {
+    keyboard.push([button(ar ? "اختيار الكمية" : "Choose quantity", { action: "quantity", revision })]);
   }
-  if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
-    const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
-    const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
-    keyboard.splice(keyboard.length - 2, 0, [{
-      text: input.locale === "ar" ? "مشاركة المنتج" : "Share product",
-      url: `https://t.me/share/url?${shareQuery}`,
-    }]);
-  }
+
   const gallery = view.imageMediaIds ?? (product.imageMediaId ? [product.imageMediaId] : []);
   const photoIndex = gallery[view.photoIndex ?? 0] ? view.photoIndex ?? 0 : 0;
   const photoId = gallery[photoIndex];
   if (photoId && gallery.length > 1) {
-    const ar = input.locale === "ar";
     status.push(ar ? `الصورة ${photoIndex + 1} من ${gallery.length}` : `Image ${photoIndex + 1} of ${gallery.length}`);
     keyboard.unshift([
-      ...(photoIndex > 0 ? [button(ar ? "الصورة السابقة" : "Previous image", {
-        action: "gallery", index: photoIndex - 1, revision: input.revision,
-      })] : []),
-      ...(photoIndex + 1 < gallery.length ? [button(ar ? "الصورة التالية" : "Next image", {
-        action: "gallery", index: photoIndex + 1, revision: input.revision,
-      })] : []),
+      button(ar ? "› السابقة" : "‹ Previous", { action: "gallery", index: (photoIndex + gallery.length - 1) % gallery.length, revision }),
+      button(ar ? "التالية ‹" : "Next ›", { action: "gallery", index: (photoIndex + 1) % gallery.length, revision }),
     ]);
   }
-  const limit = photoId ? 1_000 : 3_800;
-  const text = truncateTelegramText([product.name, price, "", ...details, "", ...status].join("\n"), limit);
-  // Rich keeps its existing section order while using the same copy as Classic.
-  const richProductText = truncateTelegramText([product.name, "", ...details, "", price, ...status].join("\n"), limit);
+
+  const description = product.description.replace(/\s+/g, " ").trim();
+  const preview = truncateTelegramText(description, 220);
+  if (preview !== description || (product.description.includes("\n") && description !== product.description)) {
+    keyboard.push([button(ar ? "الوصف الكامل" : "Full description", { action: "product_details", revision })]);
+  }
+  const contact = [button(copy.askSeller, { action: "ask_seller", revision })];
+  if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
+    const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
+    const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
+    contact.push({ text: ar ? "مشاركة المنتج" : "Share product", url: `https://t.me/share/url?${shareQuery}` });
+  }
+  keyboard.push(
+    contact,
+    [button(copy.back, { action: "back", revision }), button(copy.home, { action: "home", revision })],
+    [button(copy.myOrders, { action: "orders", revision }), button(copy.search, { action: "search", revision }),
+      button(copy.language, { action: "languages", revision })],
+  );
+  const text = [product.name, price, ...status, ...(preview ? ["", preview] : [])].join("\n");
+  const details = [product.category.name, ...(product.description ? ["", product.description] : [])];
+  // Rich retains its existing description layout.
+  const richProductText = truncateTelegramText([product.name, "", ...details, "", price, ...status].join("\n"), photoId ? 1_000 : 3_800);
   if (photoId) {
-    const photoUrl = `${input.appOrigin}/api/media/${photoId}`;
     return {
       kind: "photo",
-      photoUrl,
+      photoUrl: `${input.appOrigin}/api/media/${photoId}`,
       mediaId: photoId,
       caption: text,
       keyboard,
