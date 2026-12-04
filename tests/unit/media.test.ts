@@ -4,6 +4,7 @@ import {
   detectContentType,
   mediaUploadsEnabled,
 } from "../../src/modules/media";
+import { assertProductImageDimensions } from "../../src/modules/media/product-image-dimensions";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -96,5 +97,29 @@ describe("media contracts", () => {
     process.env.MEDIA_STAGING_APPROVED = "true";
     process.env.MEDIA_UPLOAD_MODE = "live";
     expect(mediaUploadsEnabled()).toBe(false);
+  });
+
+  test("product uploads read dimensions from all supported image headers", () => {
+    const jpeg = Buffer.from("ffd8ffe00004abcdffc0000b080bb80fa001011100", "hex");
+    const webpLossy = Buffer.from("524946461600000057454250565038200a0000001000009d012a4000c000", "hex");
+    const webpLossless = Buffer.from("5249464612000000574542505650384c050000002f0001010000", "hex");
+    const webpExtended = Buffer.from("524946461600000057454250565038580a00000000000000800000010000", "hex");
+    expect(() => assertProductImageDimensions(PNG, "image/png")).not.toThrow();
+    expect(() => assertProductImageDimensions(jpeg, "image/jpeg")).not.toThrow();
+    for (const webp of [webpLossy, webpLossless, webpExtended]) {
+      expect(() => assertProductImageDimensions(webp, "image/webp")).not.toThrow();
+    }
+
+    expectError(() => assertProductImageDimensions(JPEG, "image/jpeg"), { code: "media_invalid", field: "file" });
+    expectError(() => assertProductImageDimensions(WEBP, "image/webp"), { code: "media_invalid", field: "file" });
+    const tooWide = Buffer.from(PNG);
+    tooWide.writeUInt32BE(8193, 16);
+    expectError(() => assertProductImageDimensions(tooWide, "image/png"), { code: "media_invalid", field: "file" });
+    const tooManyPixels = Buffer.from(jpeg);
+    tooManyPixels.writeUInt16BE(8192, 15);
+    expectError(() => assertProductImageDimensions(tooManyPixels, "image/jpeg"), { code: "media_invalid", field: "file" });
+    const zeroHeight = Buffer.from(PNG);
+    zeroHeight.writeUInt32BE(0, 20);
+    expectError(() => assertProductImageDimensions(zeroHeight, "image/png"), { code: "media_invalid", field: "file" });
   });
 });

@@ -58,19 +58,7 @@ export function MediaUploadField({
     setPending(true);
     try {
       for (const file of files) {
-        const dataBase64 = await toBase64(file);
-        const result = await postJson<UploadResult>(
-          `/api/stores/${storeId}/media`,
-          {
-            kind,
-            filename: file.name,
-            contentType: file.type,
-            dataBase64,
-            operationKey: crypto.randomUUID(),
-          },
-          { csrf },
-        );
-        onUploaded(result.media.id);
+        onUploaded(await uploadMediaFile({ storeId, kind, file, csrf }));
       }
       setStatus(copy.saved);
     } catch (caught) {
@@ -124,6 +112,33 @@ export function MediaUploadField({
       {status ? <p className="form-success" role="status">{status}</p> : null}
     </div>
   );
+}
+
+export async function uploadMediaFile({
+  storeId, kind, file, csrf, operationKey, onSending, timeoutMs,
+}: {
+  storeId: string;
+  kind: "store_cover" | "product_image";
+  file: File;
+  csrf: string;
+  operationKey?: string;
+  onSending?: () => void;
+  timeoutMs?: number;
+}): Promise<string> {
+  const dataBase64 = await toBase64(file);
+  onSending?.();
+  const result = await postJson<UploadResult>(
+    `/api/stores/${storeId}/media`,
+    {
+      kind,
+      filename: file.name,
+      contentType: file.type,
+      dataBase64,
+      operationKey: operationKey ?? crypto.randomUUID(),
+    },
+    { csrf, timeoutMs },
+  );
+  return result.media.id;
 }
 
 function toBase64(file: File): Promise<string> {

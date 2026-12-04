@@ -9,6 +9,7 @@ import { FieldError } from "./field-error";
 import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
+import { useProductGallery } from "./use-product-gallery";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Category = { id: string; nameAr: string; nameEn: string; enabled: boolean };
@@ -56,6 +57,7 @@ export function ProductEditForm({
   labels,
   errors,
   disabled,
+  mediaAvailable,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -67,6 +69,7 @@ export function ProductEditForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable: boolean;
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(product.categoryId);
@@ -79,8 +82,8 @@ export function ProductEditForm({
   const [saleEnabled, setSaleEnabled] = useState(product.saleEnabled);
   const [featuredOffer, setFeaturedOffer] = useState(product.featuredOffer);
   const [stock, setStock] = useState(String(product.onHand));
-  const [imageMediaIds, setImageMediaIds] = useState(product.imageMediaIds);
-  const [imageChanged, setImageChanged] = useState(false);
+  const gallery = useProductGallery(product.imageMediaIds, storeId, csrf, mediaAvailable);
+  const [savedImages, setSavedImages] = useState(product.imageMediaIds);
   const [revision, setRevision] = useState(product.revision);
   const [status, setStatus] = useState(product.status);
   const [saved, setSaved] = useState(() => snapshot(product));
@@ -91,13 +94,13 @@ export function ProductEditForm({
   const [notice, setNotice] = useState<string | null>(null);
 
   const current = { categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock, saleEnabled, featuredOffer };
-  const dirty = imageChanged || JSON.stringify(current) !== JSON.stringify(saved);
+  const dirty = gallery.imageIds.join(",") !== savedImages.join(",") || JSON.stringify(current) !== JSON.stringify(saved);
   const archived = status === "archived";
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || archived) return;
+    if (disabled || archived || pending || gallery.blocked) return;
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
     if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
@@ -106,6 +109,8 @@ export function ProductEditForm({
       setFieldError(priceMinor === null ? "priceMinor" : "onHand");
       return;
     }
+    const imageMediaIds = gallery.beginSave();
+    if (!imageMediaIds) return;
     setPending("save");
     setError(null);
     setErrorCode(null);
@@ -126,15 +131,14 @@ export function ProductEditForm({
         expectedRevision: revision,
         operationKey: crypto.randomUUID(),
       };
-      if (imageChanged) body.imageMediaIds = imageMediaIds;
+      if (imageMediaIds.join(",") !== savedImages.join(",")) body.imageMediaIds = imageMediaIds;
       const result = await postJson<{ product: { revision: number; imageMediaIds: string[] } }>(
         `/api/stores/${storeId}/products/${product.id}`,
         body,
         { csrf },
       );
       setRevision(result.product.revision);
-      setImageMediaIds(result.product.imageMediaIds);
-      setImageChanged(false);
+      setSavedImages(result.product.imageMediaIds);
       setSaved(current);
       setNotice(copy.saved);
       router.refresh();
@@ -145,15 +149,27 @@ export function ProductEditForm({
       setFieldError(field);
       setError(field ? null : errorMessage(errors, code));
     } finally {
+      gallery.endSave();
       setPending(null);
     }
   }
 
+  function lockSavedGallery() {
+    const imageMediaIds = gallery.beginSave();
+    if (!imageMediaIds) return false;
+    if (imageMediaIds.join(",") === savedImages.join(",")) return true;
+    gallery.endSave();
+    setError(copy.saveFirst);
+    return false;
+  }
+
   async function publish() {
+    if (pending || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
       return;
     }
+    if (!lockSavedGallery()) return;
     setPending("publish");
     setError(null);
     setNotice(null);
@@ -170,16 +186,19 @@ export function ProductEditForm({
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
+      gallery.endSave();
       setPending(null);
     }
   }
 
   async function archive() {
+    if (pending || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
       return;
     }
     if (!window.confirm(copy.confirmArchive)) return;
+    if (!lockSavedGallery()) return;
     setPending("archive");
     setError(null);
     setNotice(null);
@@ -196,6 +215,7 @@ export function ProductEditForm({
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
+      gallery.endSave();
       setPending(null);
     }
   }
@@ -392,26 +412,19 @@ export function ProductEditForm({
             </label>
             <p className="form-note">{locale === "ar" ? "الإبراز لا يغيّر سعر المنتج." : "Featuring a product keeps its current price."}</p>
           </fieldset>
-          <ProductGalleryField
-            storeId={storeId}
-            images={imageMediaIds}
-            onChange={(update) => {
-              setImageMediaIds(update);
-              setImageChanged(true);
-            }}
-            locale={locale}
-            copy={common}
-            errors={errors}
-            csrf={csrf}
-            label={copy.image}
-            disabled={disabled || archived || pending !== null}
-          />
         </fieldset>
+        <ProductGalleryField
+          gallery={gallery}
+          locale={locale}
+          errors={errors}
+          disabled={disabled || archived || pending !== null}
+        />
+        <FieldError id="product-gallery-error" message={fieldError === "imageMediaIds" ? inlineFieldError : null} />
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="form-success" role="status">{notice}</p> : null}
         <div className="inline-action">
           {archived || disabled ? null : (
-            <button className="button" type="submit" disabled={pending !== null}>
+            <button className="button" type="submit" disabled={pending !== null || gallery.blocked}>
               {pending === "save" ? common.saving : copy.save}
             </button>
           )}
@@ -420,7 +433,7 @@ export function ProductEditForm({
               className="button button-secondary"
               type="button"
               onClick={publish}
-              disabled={pending !== null || dirty}
+              disabled={pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
               {pending === "publish" ? copy.publishing : copy.publish}
@@ -431,7 +444,7 @@ export function ProductEditForm({
               className="button button-secondary"
               type="button"
               onClick={archive}
-              disabled={pending !== null || dirty}
+              disabled={pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
               {pending === "archive" ? copy.archiving : copy.archive}
