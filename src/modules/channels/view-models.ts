@@ -49,7 +49,9 @@ export type ChannelCartItemView = {
 
 export type ChannelCartView = {
   kind: "cart";
-  items: (ChannelCartItemView & { availableQuantity: number | null })[];
+  items: (ChannelCartItemView & { availableQuantity: number | null; unavailable?: boolean; priceChanged?: boolean; quantityLimit?: number })[];
+  shippingFeeMinor?: number | null;
+  page?: number;
   subtotalMinor: number;
   currency: "EGP";
 };

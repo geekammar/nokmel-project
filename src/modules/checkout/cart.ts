@@ -36,6 +36,7 @@ export type CartItemView = {
   productNameEn: string;
   skuCode: string;
   unitPriceMinor: number;
+  addedUnitPriceMinor: number | null;
   quantity: number;
   lineTotalMinor: number;
   onHand: number;
@@ -122,6 +123,7 @@ export async function loadCartItems(
       skuCode: productSkus.code,
       unitPriceMinor: productSkus.priceMinor,
       quantity: checkoutCartItems.quantity,
+      addedUnitPriceMinor: checkoutCartItems.addedUnitPriceMinor,
       onHand: inventory.onHand,
       categoryEnabled: categories.enabled,
       productStatus: products.status,
@@ -158,6 +160,7 @@ export async function loadCartItems(
     productNameEn: row.productNameEn,
     skuCode: row.skuCode,
     unitPriceMinor: row.unitPriceMinor,
+    addedUnitPriceMinor: row.addedUnitPriceMinor,
     quantity: row.quantity,
     lineTotalMinor: row.unitPriceMinor * row.quantity,
     onHand: row.onHand,
@@ -167,15 +170,24 @@ export async function loadCartItems(
   }));
 }
 
+export async function getCartStockAvailability(
+  executor: Executor,
+  storeId: string,
+  items: CartItemView[],
+): Promise<Map<string, number>> {
+  const reserved = await sumActiveReservations(executor, storeId, items.map(({ skuId }) => skuId));
+  return new Map(items.map(({ skuId, onHand }) => [skuId, Math.max(0, onHand - (reserved.get(skuId) ?? 0))]));
+}
+
 export async function getCartStockShortages(
   executor: Executor,
   storeId: string,
   items: CartItemView[],
 ): Promise<Map<string, number>> {
-  const reserved = await sumActiveReservations(executor, storeId, items.map((item) => item.skuId));
+  const availability = await getCartStockAvailability(executor, storeId, items);
   const shortages = new Map<string, number>();
   for (const item of items) {
-    const available = Math.max(0, item.onHand - (reserved.get(item.skuId) ?? 0));
+    const available = availability.get(item.skuId) ?? 0;
     if (item.quantity > available) shortages.set(item.skuId, available);
   }
   return shortages;
@@ -220,12 +232,13 @@ export async function getCartItemQuantity(
   return row?.quantity ?? 0;
 }
 
-async function assertSellableSku(tx: Executor, storeId: string, skuId: string): Promise<void> {
+async function assertSellableSku(tx: Executor, storeId: string, skuId: string): Promise<number> {
   const [row] = await tx
     .select({
       productStatus: products.status,
       saleEnabled: products.saleEnabled,
       categoryEnabled: categories.enabled,
+      priceMinor: productSkus.priceMinor,
     })
     .from(productSkus)
     .innerJoin(
@@ -241,6 +254,7 @@ async function assertSellableSku(tx: Executor, storeId: string, skuId: string): 
   if (!row || row.productStatus !== "published" || !row.categoryEnabled || !row.saleEnabled) {
     throw new AppError("cart_unavailable", 409);
   }
+  return row.priceMinor;
 }
 
 export async function setCartItemQuantityTx(
@@ -254,7 +268,7 @@ export async function setCartItemQuantityTx(
   const now = input.now ?? new Date();
   const cart = await ensureOpenCartTx(tx, actor, now);
 
-  if (quantity > 0) await assertSellableSku(tx, actor.storeId, skuId);
+  const currentPrice = quantity > 0 ? await assertSellableSku(tx, actor.storeId, skuId) : null;
 
   const [existing] = await tx
     .select({ quantity: checkoutCartItems.quantity })
@@ -292,6 +306,7 @@ export async function setCartItemQuantityTx(
       storeId: actor.storeId,
       skuId,
       quantity,
+      addedUnitPriceMinor: currentPrice,
       createdAt: now,
       updatedAt: now,
     });

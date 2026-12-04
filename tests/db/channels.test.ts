@@ -2702,3 +2702,44 @@ test("a widget provider rejection falls back to Native without losing the cart o
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousFlag;
   }
 });
+
+test("pages the same Classic cart and shows changed prices without altering quantities", async () => {
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(await adminPrincipal(), provider);
+  const buyerId = "500001";
+  const chosen = [tenant.product];
+  for (let number = 2; number <= 5; number++) {
+    chosen.push(await addProduct(tenant.merchant, tenant.storeId, tenant.category.id, {
+      slug: `tea-${number}`, nameAr: `شاي ${number}`, nameEn: `Tea ${number}`,
+    }));
+  }
+  const session = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  for (const product of chosen) {
+    await sendText(tenant, provider, buyerId, `/start p_${product.id}`);
+    await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Add to cart");
+  }
+  const last = chosen[4];
+  const [row] = await db.select({ revision: products.revision }).from(products).where(eq(products.id, last.id));
+  await updateProduct(db, tenant.merchant, {
+    storeId: tenant.storeId, productId: last.id, categoryId: tenant.category.id,
+    slug: "tea-5", nameAr: "شاي 5", nameEn: "Tea 5", priceMinor: 13_000, onHand: 4,
+    expectedRevision: row.revision, operationKey: randomUUID(),
+  });
+  await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Cart (5)");
+  const activeId = (await session()).activeMessageId!;
+  expect(provider.message(activeId)?.text).toContain("Page 1 of 2");
+  expect(provider.message(activeId)?.text).toContain("Calculated at checkout");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Next");
+  expect((await session()).activeMessageId).toBe(activeId);
+  expect(provider.message(activeId)?.text).toContain("Page 2 of 2");
+  expect(provider.message(activeId)?.text).toContain("Unit price changed");
+  expect(provider.message(activeId)?.text).toContain("130 EGP");
+  const { buyer } = await buyerSession(tenant.connectionId, buyerId);
+  const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
+  expect(cart.items.map(({ quantity }) => quantity)).toEqual([1, 1, 1, 1, 1]);
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Remove 5");
+  expect(provider.message(activeId)?.text).toContain("Your cart (4)");
+  expect(provider.message(activeId)?.text).not.toContain("Page 2");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Continue to checkout");
+  expect((await session()).view).toBe("checkout");
+});

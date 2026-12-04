@@ -152,6 +152,8 @@ export type ChannelCallback =
         | "back"
         | "ask_seller"
         | "cart"
+        | "cart_next"
+        | "cart_previous"
         | "checkout_start"
         | "orders"
         | "orders_next"
@@ -186,6 +188,8 @@ const CALLBACK_ACTIONS = {
   k: "back",
   a: "ask_seller",
   g: "cart",
+  gn: "cart_next",
+  gp: "cart_previous",
   o: "checkout_start",
   m: "orders",
   w: "orders_next",

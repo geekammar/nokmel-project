@@ -25,6 +25,7 @@ export {
   ensureOpenCartTx,
   getBuyerCart,
   getCartItemQuantity,
+  getCartStockAvailability,
   getCartStockShortages,
   loadCartItems,
   nextCheckoutStep,

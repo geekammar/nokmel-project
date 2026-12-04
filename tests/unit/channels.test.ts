@@ -252,6 +252,11 @@ describe("channel-owned renderers", () => {
     const input = { locale: "ar", revision: 9, appOrigin: "https://nokmel.test" } as const;
     const cart = renderChannelView({ kind: "cart", items: [item], subtotalMinor: 320_050, currency: "EGP" }, input);
     expect(cart).toMatchObject({ kind: "text", text: expect.stringContaining("المجموع الفرعي: \u20663,200.5 ج.م\u2069") });
+    expect(cart).toMatchObject({ text: expect.stringContaining("يُحسب عند إتمام الطلب") });
+    const knownShipping = renderChannelView({
+      kind: "cart", items: [item], subtotalMinor: 320_050, shippingFeeMinor: 5000, currency: "EGP",
+    }, input);
+    expect(knownShipping).toMatchObject({ text: expect.stringContaining("الإجمالي: \u20663,250.5 ج.م\u2069") });
     expect(cart.keyboard.slice(0, 3)).toEqual([
       [{ text: "شاي Tea", callbackData: `p:9:${product.id}` }],
       [

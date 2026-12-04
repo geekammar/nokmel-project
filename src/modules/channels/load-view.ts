@@ -11,7 +11,7 @@ import {
 import {
   getBuyerCart,
   getBuyerOrder,
-  getCartStockShortages,
+  getCartStockAvailability,
   getQuoteForBuyer,
   listBuyerOrders,
   nextCheckoutStep,
@@ -125,14 +125,27 @@ export async function loadChannelView(
 
   if (session.view === "cart") {
     const cart = await getBuyerCart(executor, actor);
-    const shortages = await getCartStockShortages(executor, storefront.id, cart.items);
+    const zoneId = storefront.telegramDefaultZoneId ?? cart.cart?.zoneId;
+    const [availability, zones] = await Promise.all([
+      getCartStockAvailability(executor, storefront.id, cart.items),
+      zoneId && cart.items.length ? listEnabledShippingZones(executor, storefront.id, { includeFlatRate: !!storefront.telegramDefaultZoneId }) : [],
+    ]);
     return {
       view: {
         kind: "cart",
-        items: cartItems(cart, session.locale).map((item) => ({
-          ...item,
-          availableQuantity: shortages.get(item.skuId) ?? null,
-        })),
+        items: cartItems(cart, session.locale).map((item, index) => {
+          const source = cart.items[index];
+          const quantityLimit = availability.get(item.skuId) ?? 0;
+          return {
+            ...item,
+            quantityLimit,
+            availableQuantity: quantityLimit < item.quantity ? quantityLimit : null,
+            unavailable: !source.saleEnabled || !source.categoryEnabled || source.productStatus !== "published",
+            priceChanged: source.addedUnitPriceMinor !== null && source.addedUnitPriceMinor !== item.unitPriceMinor,
+          };
+        }),
+        page: session.cartPage,
+        shippingFeeMinor: zones.find(({ id }) => id === zoneId)?.feeMinor ?? null,
         subtotalMinor: cart.subtotalMinor,
         currency: "EGP",
       },

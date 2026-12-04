@@ -3,6 +3,7 @@ import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX, type BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
 import type { TelegramBoldEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
+import { CART_PAGE_SIZE } from "./notices";
 import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice } from "./copy";
@@ -44,6 +45,8 @@ const roleStyles: Partial<Record<ChannelActionRole, TelegramInlineButton["style"
 const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionRole; icon?: string; style?: "success" }> = {
   browse: { role: "primary", icon: "🛍️" },
   cart: { role: "primary", icon: "🛒" },
+  cart_next: { role: "navigation" },
+  cart_previous: { role: "navigation" },
   quantity: { role: "primary", icon: "➕" },
   add_to_cart: { role: "primary", icon: "🛒", style: "success" },
   checkout_start: { role: "primary", icon: "✅", style: "success" },
@@ -296,38 +299,64 @@ export function renderChannelView(
         ],
       };
     }
+    const ar = input.locale === "ar";
+    const { revision, locale } = input;
     const pieces = view.items.reduce((total, item) => total + item.quantity, 0);
+    const pageCount = Math.ceil(view.items.length / CART_PAGE_SIZE);
+    const page = Math.min(view.page ?? 0, pageCount - 1);
+    const start = page * CART_PAGE_SIZE;
+    const items = view.items.slice(start, start + CART_PAGE_SIZE);
     const lines = [`${copy.cartTitle} (${pieces})`, ""];
-    for (const item of view.items) {
+    if (pageCount > 1) lines.push(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`, "");
+    for (const [index, item] of items.entries()) {
       lines.push(
-        `• ${item.name} × ${item.quantity} — ${formatChannelPrice(item.lineTotalMinor, input.locale)}`,
+        `${start + index + 1}. ${truncateTelegramText(item.name, 100)}`,
+        `${item.quantity} × ${formatChannelPrice(item.unitPriceMinor, locale)} = ${formatChannelPrice(item.lineTotalMinor, locale)}`,
       );
-      if (item.availableQuantity !== null) lines.push(copy.cartAvailableQuantity(item.availableQuantity));
+      if (item.unavailable) lines.push(ar ? "الصنف غير متاح الآن. أزله للمتابعة." : "Unavailable. Remove this item to continue.");
+      else if (item.availableQuantity !== null) lines.push(copy.cartAvailableQuantity(item.availableQuantity));
+      if (item.priceChanged) lines.push(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
     }
-    lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, input.locale)}`);
-    const keyboard: TelegramKeyboard = view.items.flatMap((item) => [
-      [button(item.name, { action: "product", revision: input.revision, id: item.productId })],
-      [
-        button("−", {
-          action: "qty",
-          revision: input.revision,
-          id: item.skuId,
-          quantity: Math.max(0, item.quantity - 1),
-        }),
-        ...(item.availableQuantity === null ? [button("+", {
-          action: "qty",
-          revision: input.revision,
-          id: item.skuId,
-          quantity: Math.min(99, item.quantity + 1),
-        })] : []),
-        button(copy.remove, {
-          action: "remove_item",
-          revision: input.revision,
-          id: item.skuId,
-        }),
-      ],
-    ]);
-    if (view.items.every((item) => item.availableQuantity === null)) {
+    const shipping = view.shippingFeeMinor;
+    lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
+    if (shipping == null) {
+      lines.push(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+    } else {
+      lines.push(
+        `${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`,
+        `${copy.total}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`,
+      );
+    }
+    const blocked = view.items.some((item) => item.unavailable || item.availableQuantity !== null);
+    if (blocked && !items.some((item) => item.unavailable || item.availableQuantity !== null)) {
+      lines.push(ar ? "راجع الأصناف غير المتاحة أو الناقصة في الصفحات الأخرى." : "Review unavailable items or stock shortages on the other pages.");
+    }
+    const keyboard: TelegramKeyboard = items.flatMap((item, index) => {
+      const position = view.items.length > 1 ? ` ${start + index + 1}` : "";
+      const heading = position ? `${start + index + 1}. ${item.name}` : item.name;
+      const controls: TelegramInlineButton[] = [];
+      if (!item.unavailable) {
+        controls.push(button(`−${position}`, {
+          action: "qty", revision, id: item.skuId, quantity: item.quantity - 1,
+        }));
+        const limit = Math.min(CART_QUANTITY_MAX, item.quantityLimit ?? CART_QUANTITY_MAX);
+        if (item.availableQuantity === null && item.quantity < limit) {
+          controls.push(button(`+${position}`, {
+            action: "qty", revision, id: item.skuId, quantity: item.quantity + 1,
+          }));
+        }
+      }
+      controls.push(button(`${copy.remove}${position}`, { action: "remove_item", revision, id: item.skuId }));
+      if (item.unavailable) return [controls];
+      return [[button(heading, { action: "product", revision, id: item.productId })], controls];
+    });
+    if (pageCount > 1) {
+      keyboard.push([
+        ...(page > 0 ? [button(ar ? "السابق" : "Previous", { action: "cart_previous", revision })] : []),
+        ...(page + 1 < pageCount ? [button(ar ? "التالي" : "Next", { action: "cart_next", revision })] : []),
+      ]);
+    }
+    if (!blocked) {
       keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
     }
     keyboard.push([resume]);

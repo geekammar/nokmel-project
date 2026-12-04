@@ -137,6 +137,7 @@ function patchValues(patch: SessionPatch): SessionPatch {
     cursorStack: patch.cursorStack,
     productId: patch.productId,
     productPhotoIndex: patch.productPhotoIndex,
+    cartPage: patch.cartPage,
     inputState: patch.inputState,
     pendingProductId: patch.pendingProductId,
     navigationRevision: patch.navigationRevision,
