@@ -5,6 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listCategories, listMerchantProducts } from "@/modules/catalog";
+import { mediaUploadsEnabled } from "@/modules/media";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { ProductCreateForm } from "@/ui/product-create-form";
@@ -76,6 +77,7 @@ export default async function MerchantProductsPage({
       </section>
 
       <ProductCreateForm
+        mediaAvailable={mediaUploadsEnabled()}
         key={storeId}
         storeId={storeId}
         locale={locale}

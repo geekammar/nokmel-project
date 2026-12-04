@@ -55,6 +55,7 @@ export function ProductEditForm({
   labels,
   errors,
   disabled,
+  mediaAvailable,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -66,6 +67,7 @@ export function ProductEditForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable: boolean;
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(product.categoryId);
@@ -392,6 +394,7 @@ export function ProductEditForm({
             <p className="form-note">{locale === "ar" ? "الإبراز لا يغيّر سعر المنتج." : "Featuring a product keeps its current price."}</p>
           </fieldset>
           <MediaUploadField
+            available={mediaAvailable}
             storeId={storeId}
             kind="product_image"
             currentMediaId={imageMediaId}

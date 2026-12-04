@@ -5,6 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
+import { mediaUploadsEnabled } from "@/modules/media";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
@@ -54,6 +55,7 @@ export default async function MerchantStorefrontSettingsPage({
         </p>
       </div>
       <StoreSettingsForm
+        mediaAvailable={mediaUploadsEnabled()}
         locale={locale}
         storeId={storeId}
         settings={settings}

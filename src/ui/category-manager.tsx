@@ -232,7 +232,7 @@ function AddCategoryForm({
           dir="ltr"
           maxLength={64}
           required
-          placeholder="drinks"
+          placeholder="oriental-perfumes"
           value={slug}
           onChange={(event) => setSlug(event.target.value)}
           aria-invalid={fieldError === "slug" || undefined}

@@ -129,6 +129,7 @@ export function ProductCreateForm({
   common,
   errors,
   disabled,
+  mediaAvailable,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -138,6 +139,7 @@ export function ProductCreateForm({
   common: CatalogCopy["common"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable: boolean;
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
@@ -449,6 +451,7 @@ export function ProductCreateForm({
           </div>
         </div>
         <MediaUploadField
+          available={mediaAvailable}
           storeId={storeId}
           kind="product_image"
           currentMediaId={imageMediaId}
