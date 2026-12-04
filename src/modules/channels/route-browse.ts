@@ -63,6 +63,7 @@ export type SessionPatch = {
   offersOnly: boolean;
   cursorStack: string[];
   productId: string | null;
+  productPhotoIndex: number;
   inputState: "none" | "search" | "ask_seller" | "checkout";
   pendingProductId: string | null;
   navigationRevision: number;
@@ -104,6 +105,7 @@ function patchOf(
     offersOnly: session.offersOnly,
     cursorStack: cursorStackOf(session),
     productId: session.productId,
+    productPhotoIndex: session.productPhotoIndex,
     inputState: session.inputState,
     pendingProductId: session.pendingProductId,
     navigationRevision: session.navigationRevision,
@@ -139,6 +141,7 @@ function homePatch(session: ChannelBuyerSession): SessionPatch {
     searchQuery: null,
     cursorStack: [],
     productId: null,
+    productPhotoIndex: 0,
     inputState: "none",
     pendingProductId: null,
     checkoutStep: null,
@@ -157,6 +160,7 @@ function resultsPatch(
   return patchOf(session, {
     view: "results",
     productId: null,
+    productPhotoIndex: 0,
     inputState: "none",
     pendingProductId: null,
     checkoutStep: null,
@@ -265,6 +269,7 @@ function confirmedPatch(
     searchQuery: null,
     cursorStack: [],
     productId: null,
+    productPhotoIndex: 0,
     inputState: "none",
     pendingProductId: null,
     checkoutStep: null,
@@ -540,6 +545,11 @@ export async function routeCallback(
         notice: "none",
       };
     }
+    case "gallery":
+      if (session.view !== "product" || input.messageId !== session.activeMessageId) {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      return { patch: { productPhotoIndex: callback.index, navigationRevision: nextRevision }, notice: "none" };
     case "product": {
       const product = await getBuyerProduct(executor, input.storeId, {
         locale: input.locale,
@@ -550,6 +560,7 @@ export async function routeCallback(
         patch: patchOf(session, {
           view: "product",
           productId: product.id,
+          productPhotoIndex: 0,
           inputState: "none",
           pendingProductId: null,
           checkoutStep: null,

@@ -33,6 +33,8 @@ export type ChannelProductView = {
   product: BuyerCatalogItem;
   cartQuantity: number;
   selectingQuantity?: boolean;
+  photoIndex?: number;
+  imageMediaIds?: string[];
   cartCount: number;
 };
 

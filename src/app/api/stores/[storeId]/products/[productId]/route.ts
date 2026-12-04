@@ -26,6 +26,7 @@ export async function POST(
       saleEnabled: body.saleEnabled,
       featuredOffer: body.featuredOffer,
       imageMediaId: body.imageMediaId,
+      imageMediaIds: body.imageMediaIds,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
     });

@@ -515,12 +515,13 @@ export const mediaAssets = pgTable(
     byteSize: integer("byte_size").notNull(),
     originalName: text("original_name").notNull(),
     productId: uuid("product_id"),
+    productPosition: integer("product_position").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
   },
   (table) => [
     unique("media_assets_store_id_unique").on(table.storeId, table.id),
-    uniqueIndex("media_assets_product_unique").on(table.productId),
+    uniqueIndex("media_assets_product_position_unique").on(table.productId, table.productPosition),
     index("media_assets_store_kind_created_idx").on(table.storeId, table.kind, table.createdAt),
     check("media_assets_byte_size_positive", sql`${table.byteSize} > 0`),
     foreignKey({
@@ -705,6 +706,7 @@ export const channelBuyerSessions = pgTable(
     checkoutStep: checkoutStep("checkout_step"),
     checkoutQuoteId: uuid("checkout_quote_id"),
     checkoutZoneQuery: text("checkout_zone_query"),
+    productPhotoIndex: integer("product_photo_index").notNull().default(0),
     checkoutInputUpdateId: bigint("checkout_input_update_id", { mode: "number" }),
     paymentOrderId: uuid("payment_order_id"),
     paymentStep: manualPaymentAttemptState("payment_step"),

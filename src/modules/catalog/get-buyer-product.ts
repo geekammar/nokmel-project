@@ -2,14 +2,14 @@ import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products } from "@/db/schema";
 import { assertUuid } from "../identity";
-import { getPublicProductMediaMap } from "../media";
+import { getProductMediaForMerchant } from "../media";
 import type { BuyerCatalogItem } from "./buyer-catalog";
 
 export async function getBuyerProduct(
   db: Executor,
   storeIdValue: unknown,
   input: { locale: "ar" | "en"; productId: unknown },
-): Promise<BuyerCatalogItem | null> {
+): Promise<(BuyerCatalogItem & { imageMediaIds: string[] }) | null> {
   const storeId = assertUuid(storeIdValue, "storeId");
   const productId = assertUuid(input.productId, "productId");
   const [row] = await db
@@ -53,7 +53,7 @@ export async function getBuyerProduct(
     )
     .limit(1);
   if (!row) return null;
-  const media = await getPublicProductMediaMap(db, storeId, [row.id]);
+  const media = await getProductMediaForMerchant(db, storeId, row.id, true);
   return {
     id: row.id,
     skuId: row.skuId,
@@ -68,6 +68,7 @@ export async function getBuyerProduct(
     priceMinor: row.priceMinor,
     inStock: row.saleEnabled && row.onHand > 0,
     saleEnabled: row.saleEnabled,
-    imageMediaId: media.get(row.id)?.id ?? null,
+    imageMediaId: media[0]?.id ?? null,
+    imageMediaIds: media.map(({ id }) => id),
   };
 }

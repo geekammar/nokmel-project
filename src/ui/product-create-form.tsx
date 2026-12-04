@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { MediaUploadField } from "./media-upload";
+import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -148,7 +148,7 @@ export function ProductCreateForm({
   const [descriptionEn, setDescriptionEn] = useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("0");
-  const [imageMediaId, setImageMediaId] = useState<string | null>(null);
+  const [imageMediaIds, setImageMediaIds] = useState<string[]>([]);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -234,7 +234,7 @@ export function ProductCreateForm({
           descriptionEn,
           priceMinor,
           onHand,
-          imageMediaId,
+          imageMediaIds,
           operationKey,
         },
         { csrf },
@@ -448,18 +448,19 @@ export function ProductCreateForm({
             />
           </div>
         </div>
-        <MediaUploadField
-          storeId={storeId}
-          kind="product_image"
-          currentMediaId={imageMediaId}
-          onUploaded={setImageMediaId}
-          copy={common}
-          errors={errors}
-          csrf={csrf}
-          label={copy.image}
-          hint={common.upload}
-          disabled={disabled || pending}
-        />
+        <ProductGalleryField
+            storeId={storeId}
+            images={imageMediaIds}
+            onChange={(update) => {
+              setImageMediaIds(update);
+            }}
+            locale={locale}
+            copy={common}
+            errors={errors}
+            csrf={csrf}
+            label={copy.image}
+            disabled={disabled || pending}
+          />
         {error ? <StateMessage kind="error">{error}</StateMessage> : null}
         {noCategory ? (
           <div className="product-create-actions">

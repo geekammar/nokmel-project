@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { mediaAssets } from "@/db/schema";
 
@@ -15,8 +15,9 @@ export async function getProductMediaForMerchant(
   db: Executor,
   storeId: string,
   productId: string,
-): Promise<MediaSummary | null> {
-  const [row] = await db
+  publicOnly = false,
+): Promise<MediaSummary[]> {
+  return db
     .select({
       id: mediaAssets.id,
       storeId: mediaAssets.storeId,
@@ -30,11 +31,11 @@ export async function getProductMediaForMerchant(
       and(
         eq(mediaAssets.storeId, storeId),
         eq(mediaAssets.productId, productId),
+        publicOnly ? eq(mediaAssets.visibility, "public") : undefined,
         eq(mediaAssets.kind, "product_image"),
       ),
     )
-    .limit(1);
-  return row ?? null;
+    .orderBy(asc(mediaAssets.productPosition));
 }
 
 export async function getPublicProductMediaMap(
@@ -59,6 +60,7 @@ export async function getPublicProductMediaMap(
         eq(mediaAssets.visibility, "public"),
         eq(mediaAssets.kind, "product_image"),
         inArray(mediaAssets.productId, productIds),
+        eq(mediaAssets.productPosition, 0),
       ),
     );
   return new Map(

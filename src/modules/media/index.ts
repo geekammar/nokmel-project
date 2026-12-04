@@ -16,6 +16,7 @@ export {
   attachStoreCover,
   detachStoreCover,
   replaceProductMedia,
+  parseProductImageIds,
   publishProductMedia,
   archiveProductMedia,
 } from "./attach-media";

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { MediaUploadField } from "./media-upload";
+import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -40,6 +40,7 @@ type Product = {
   saleEnabled: boolean;
   featuredOffer: boolean;
   imageMediaId: string | null;
+  imageMediaIds: string[];
   status: "draft" | "published" | "archived";
   revision: number;
 };
@@ -78,7 +79,7 @@ export function ProductEditForm({
   const [saleEnabled, setSaleEnabled] = useState(product.saleEnabled);
   const [featuredOffer, setFeaturedOffer] = useState(product.featuredOffer);
   const [stock, setStock] = useState(String(product.onHand));
-  const [imageMediaId, setImageMediaId] = useState<string | null>(product.imageMediaId);
+  const [imageMediaIds, setImageMediaIds] = useState(product.imageMediaIds);
   const [imageChanged, setImageChanged] = useState(false);
   const [revision, setRevision] = useState(product.revision);
   const [status, setStatus] = useState(product.status);
@@ -125,14 +126,14 @@ export function ProductEditForm({
         expectedRevision: revision,
         operationKey: crypto.randomUUID(),
       };
-      if (imageChanged) body.imageMediaId = imageMediaId;
-      const result = await postJson<{ product: { revision: number; imageMediaId: string | null } }>(
+      if (imageChanged) body.imageMediaIds = imageMediaIds;
+      const result = await postJson<{ product: { revision: number; imageMediaIds: string[] } }>(
         `/api/stores/${storeId}/products/${product.id}`,
         body,
         { csrf },
       );
       setRevision(result.product.revision);
-      setImageMediaId(result.product.imageMediaId);
+      setImageMediaIds(result.product.imageMediaIds);
       setImageChanged(false);
       setSaved(current);
       setNotice(copy.saved);
@@ -391,34 +392,20 @@ export function ProductEditForm({
             </label>
             <p className="form-note">{locale === "ar" ? "الإبراز لا يغيّر سعر المنتج." : "Featuring a product keeps its current price."}</p>
           </fieldset>
-          <MediaUploadField
+          <ProductGalleryField
             storeId={storeId}
-            kind="product_image"
-            currentMediaId={imageMediaId}
-            onUploaded={(mediaId) => {
-              setImageMediaId(mediaId);
+            images={imageMediaIds}
+            onChange={(update) => {
+              setImageMediaIds(update);
               setImageChanged(true);
             }}
+            locale={locale}
             copy={common}
             errors={errors}
             csrf={csrf}
             label={copy.image}
-            hint={common.upload}
             disabled={disabled || archived || pending !== null}
           />
-          {imageMediaId ? (
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => {
-                setImageMediaId(null);
-                setImageChanged(true);
-              }}
-              disabled={disabled || archived || pending !== null}
-            >
-              {copy.removeImage}
-            </button>
-          ) : null}
         </fieldset>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="form-success" role="status">{notice}</p> : null}
