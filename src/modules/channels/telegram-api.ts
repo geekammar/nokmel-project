@@ -65,10 +65,6 @@ function messageIdOf(result: unknown): number {
   return messageId as number;
 }
 
-function headingEntities(length?: number) {
-  return length ? [{ type: "bold", offset: 0, length }] : undefined;
-}
-
 function richPayload(input: { html: string; rtl?: boolean; photo?: Blob; gallery?: Blob[] }) {
   return {
     html: input.html,
@@ -199,7 +195,7 @@ export function createTelegramProvider(): TelegramProvider {
       const result = await call(input.token, "sendMessage", {
         chat_id: input.chatId,
         text: input.text,
-        entities: headingEntities(input.headingLength),
+        entities: input.entities,
         disable_web_page_preview: true,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       });
@@ -210,7 +206,7 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         message_id: input.messageId,
         text: input.text,
-        entities: headingEntities(input.headingLength),
+        entities: input.entities,
         disable_web_page_preview: true,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       });
@@ -249,7 +245,7 @@ export function createTelegramProvider(): TelegramProvider {
         chat_id: input.chatId,
         photo: input.photo ? "attach://image" : input.photoUrl,
         caption: input.caption,
-        caption_entities: headingEntities(input.headingLength),
+        caption_entities: input.entities,
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       }, input.photo);
       return { messageId: messageIdOf(result) };
@@ -262,7 +258,7 @@ export function createTelegramProvider(): TelegramProvider {
           type: "photo",
           media: input.photo ? "attach://image" : input.photoUrl,
           caption: input.caption,
-          caption_entities: headingEntities(input.headingLength),
+          caption_entities: input.entities,
         },
         ...(input.keyboard ? { reply_markup: keyboardPayload(input.keyboard) } : {}),
       }, input.photo);

@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import type { BuyerCatalogItem } from "../../src/modules/catalog";
 import {
@@ -42,7 +43,7 @@ test("renders a widget-safe quantity stepper without form controls", () => {
   expect(html).toContain('id="minus"');
   expect(html).toContain('id="plus"');
   expect(html).toContain('id="quantity" aria-live="polite">2</span>');
-  expect(html).toContain("125.00");
+  expect(html).toContain("125 EGP");
   expect(html).toContain("set:7:12500:");
   expect(html).not.toMatch(/<(input|select|textarea)\b/i);
   expect(html).toContain("var(--tg-theme-button-color");
@@ -55,6 +56,21 @@ test("renders Arabic direction and a fallback caption with the live price", () =
   expect(html).toContain('<html lang="ar" dir="rtl">');
   expect(html).toContain("سعر القطعة");
   expect(html).toContain("أضف للسلة");
-  expect(quantityWidgetCaption(product, "ar")).toBe("Tea <b> — 125.00 ج.م");
-  expect(quantityWidgetCaption(product, "en")).toBe("Tea <b> — 125.00 EGP");
+  expect(quantityWidgetCaption(product, "ar")).toBe("Tea <b> — \u2066125 ج.م\u2069");
+  expect(quantityWidgetCaption(product, "en")).toBe("Tea <b> — \u2066125 EGP\u2069");
+});
+
+test.each([["ar", "ج.م"], ["en", "EGP"]] as const)("formats the changing %s widget total", (locale, label) => {
+  const html = renderQuantityWidget({ ...product, priceMinor: 160_025 }, locale, 5, 2);
+  const script = html.match(/<script>([\s\S]+)<\/script>/)?.[1];
+  if (!script) throw new Error("Expected widget script.");
+  const elements: Record<string, { textContent?: string; onclick?: () => void }> = Object.fromEntries(
+    ["quantity", "save", "status", "total-amount", "minus", "plus"].map((id) => [id, {}]),
+  );
+  runInNewContext(script, { document: { getElementById: (id: string) => elements[id] } });
+  expect(html).toContain(`<bdi dir="ltr" id="total-amount">`);
+  expect(html).toContain(`1,600.25 ${label}`);
+  expect(elements["total-amount"].textContent).toBe(`3,200.5 ${label}`);
+  elements.plus.onclick?.();
+  expect(elements["total-amount"].textContent).toBe(`4,800.75 ${label}`);
 });

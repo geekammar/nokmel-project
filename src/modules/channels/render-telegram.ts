@@ -2,52 +2,88 @@ import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from
 import type { BuyerCatalogItem } from "../catalog";
 import type { BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
-import type { TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
+import type { TelegramBoldEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
 import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
 
-export type RenderedChannelView =
-  | { kind: "text"; text: string; keyboard: TelegramKeyboard }
-  | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string; keyboard: TelegramKeyboard };
+export type RenderedChannelView = {
+  keyboard: TelegramKeyboard;
+  entities?: TelegramBoldEntity[];
+  richProductText?: string;
+} & (
+  | { kind: "text"; text: string }
+  | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string }
+);
 
 export type RenderedReceipt = {
   text: string;
   keyboard: TelegramKeyboard;
 };
 
-function truncate(value: string, maximum: number): string {
+const graphemes = new Intl.Segmenter();
+
+export function truncateTelegramText(value: string, maximum: number): string {
   if (value.length <= maximum) return value;
-  return `${value.slice(0, Math.max(0, maximum - 1))}…`;
+  const end = graphemes.segment(value).containing(maximum - 1)?.index ?? 0;
+  const clipped = value.slice(0, end);
+  const isolateStart = clipped.lastIndexOf("\u2066");
+  // If a price crosses the limit, omit the partial amount and its unclosed isolate.
+  if (isolateStart > clipped.lastIndexOf("\u2069")) return `${clipped.slice(0, isolateStart).trimEnd()}…`;
+  return `${clipped}…`;
 }
 
-const buttonAppearance: Partial<Record<ChannelCallback["action"], { icon: string; style?: TelegramInlineButton["style"] }>> = {
-  home: { icon: "🏠" },
-  browse: { icon: "🛍️", style: "primary" },
-  cart: { icon: "🛒", style: "primary" },
-  categories: { icon: "📂" },
-  category: { icon: "📁" },
-  languages: { icon: "🌐" },
-  search: { icon: "🔎" },
-  orders: { icon: "📦" },
-  offers: { icon: "🏷️" },
-  ask_seller: { icon: "💬" },
-  checkout_start: { icon: "✅", style: "success" },
-  confirm_cod: { icon: "✅", style: "success" },
-  quantity: { icon: "➕", style: "primary" },
-  add_to_cart: { icon: "🛒", style: "success" },
-  remove_item: { icon: "🗑️", style: "danger" },
-  pay_start: { icon: "💳", style: "success" },
-  zone: { icon: "📍" },
+type ChannelActionRole = "primary" | "secondary" | "navigation" | "destructive" | "informational";
+
+const roleStyles: Partial<Record<ChannelActionRole, TelegramInlineButton["style"]>> = {
+  primary: "primary",
+  destructive: "danger",
+};
+
+const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionRole; icon?: string; style?: "success" }> = {
+  browse: { role: "primary", icon: "🛍️" },
+  cart: { role: "primary", icon: "🛒" },
+  quantity: { role: "primary", icon: "➕" },
+  add_to_cart: { role: "primary", icon: "🛒", style: "success" },
+  checkout_start: { role: "primary", icon: "✅", style: "success" },
+  confirm_cod: { role: "primary", icon: "✅", style: "success" },
+  pay_start: { role: "primary", icon: "💳", style: "success" },
+  remove_item: { role: "destructive", icon: "🗑️" },
+  search: { role: "secondary", icon: "🔎" },
+  ask_seller: { role: "secondary", icon: "💬" },
+  locale: { role: "secondary" },
+  qty: { role: "secondary" },
+  checkout_edit: { role: "secondary" },
+  payment_method: { role: "secondary" },
+  zone: { role: "secondary", icon: "📍" },
+  home: { role: "navigation", icon: "🏠" },
+  categories: { role: "navigation", icon: "📂" },
+  category: { role: "navigation", icon: "📁" },
+  languages: { role: "navigation", icon: "🌐" },
+  offers: { role: "navigation", icon: "🏷️" },
+  product: { role: "navigation" },
+  gallery: { role: "navigation" },
+  resume: { role: "navigation" },
+  back: { role: "navigation" },
+  next: { role: "navigation" },
+  previous: { role: "navigation" },
+  quantity_back: { role: "navigation" },
+  orders_next: { role: "navigation" },
+  orders_previous: { role: "navigation" },
+  receipt_home: { role: "navigation" },
+  orders: { role: "informational", icon: "📦" },
+  order_detail: { role: "informational" },
+  receipt_order: { role: "informational" },
+  receipt_orders: { role: "informational" },
 };
 
 function button(text: string, callback: ChannelCallback): TelegramInlineButton {
-  const appearance = buttonAppearance[callback.action];
+  const { icon, role, style = roleStyles[role] } = buttonAppearance[callback.action];
   return {
-    text: truncate(appearance ? `${appearance.icon} ${text}` : text, 40),
+    text: truncateTelegramText(icon ? `${icon} ${text}` : text, 40),
     callbackData: encodeChannelCallback(callback),
-    ...(appearance?.style ? { style: appearance.style } : {}),
+    ...(style ? { style } : {}),
   };
 }
 
@@ -181,10 +217,10 @@ export function renderChannelView(
           kind: "photo",
           photoUrl: `${input.appOrigin}/api/media/${view.coverMediaId}`,
           mediaId: view.coverMediaId,
-          caption: truncate(lines.join("\n"), 1_000),
+          caption: truncateTelegramText(lines.join("\n"), 1_000),
           keyboard,
         }
-      : { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+      : { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
   }
 
   if (view.kind === "languages") {
@@ -238,7 +274,7 @@ export function renderChannelView(
     keyboard.push(...commonRows(input.locale, input.revision));
     return {
       kind: "text",
-      text: truncate(lines.join("\n"), 3_800),
+      text: truncateTelegramText(lines.join("\n"), 3_800),
       keyboard,
     };
   }
@@ -296,7 +332,7 @@ export function renderChannelView(
     keyboard.push(...commonRows(input.locale, input.revision));
     return {
       kind: "text",
-      text: truncate(lines.join("\n"), 3_800),
+      text: truncateTelegramText(lines.join("\n"), 3_800),
       keyboard,
     };
   }
@@ -349,7 +385,7 @@ export function renderChannelView(
         button(copy.cart, { action: "cart", revision: input.revision }),
         button(copy.home, { action: "home", revision: input.revision }),
       ]);
-      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+      return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
     }
     if (view.step === "zone") {
       if (view.hideZoneChooser) {
@@ -374,7 +410,7 @@ export function renderChannelView(
         button(copy.cart, { action: "cart", revision: input.revision }),
         button(copy.home, { action: "home", revision: input.revision }),
       ]);
-      return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+      return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
     }
 
     if (!view.quote) {
@@ -452,7 +488,7 @@ export function renderChannelView(
         button(copy.home, { action: "home", revision: input.revision }),
       ],
     ];
-    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
   }
 
   if (view.kind === "order_detail") {
@@ -507,14 +543,19 @@ export function renderChannelView(
     }
     if (navigation.length > 0) keyboard.push(navigation);
     keyboard.push(...commonRows(input.locale, input.revision));
-    return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+    return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
   }
 
   const product = view.product;
-  const lines = [product.name, "", product.category.name];
-  if (product.description) lines.push("", product.description);
-  lines.push("", formatChannelPrice(product.priceMinor, input.locale), productAvailability(product, input.locale));
-  if (view.cartQuantity > 0) lines.push(copy.inCart(view.cartQuantity));
+  const price = formatChannelPrice(product.priceMinor, input.locale);
+  const details = [product.category.name];
+  if (product.description) details.push("", product.description);
+  const status = [productAvailability(product, input.locale)];
+  const entities: TelegramBoldEntity[] = [
+    { type: "bold", offset: 0, length: product.name.length },
+    { type: "bold", offset: product.name.length + 1, length: price.length },
+  ];
+  if (view.cartQuantity > 0) status.push(copy.inCart(view.cartQuantity));
   const cartRow = [button(cartLabel, { action: "cart", revision: input.revision })];
   if (product.inStock && view.cartQuantity === 0) {
     cartRow.unshift(button(copy.addToCart, {
@@ -561,29 +602,35 @@ export function renderChannelView(
   const gallery = view.imageMediaIds ?? (product.imageMediaId ? [product.imageMediaId] : []);
   const photoIndex = gallery[view.photoIndex ?? 0] ? view.photoIndex ?? 0 : 0;
   const photoId = gallery[photoIndex];
+  if (photoId && gallery.length > 1) {
+    const ar = input.locale === "ar";
+    status.push(ar ? `الصورة ${photoIndex + 1} من ${gallery.length}` : `Image ${photoIndex + 1} of ${gallery.length}`);
+    keyboard.unshift([
+      ...(photoIndex > 0 ? [button(ar ? "الصورة السابقة" : "Previous image", {
+        action: "gallery", index: photoIndex - 1, revision: input.revision,
+      })] : []),
+      ...(photoIndex + 1 < gallery.length ? [button(ar ? "الصورة التالية" : "Next image", {
+        action: "gallery", index: photoIndex + 1, revision: input.revision,
+      })] : []),
+    ]);
+  }
+  const limit = photoId ? 1_000 : 3_800;
+  const text = truncateTelegramText([product.name, price, "", ...details, "", ...status].join("\n"), limit);
+  // Rich keeps its existing section order while using the same copy as Classic.
+  const richProductText = truncateTelegramText([product.name, "", ...details, "", price, ...status].join("\n"), limit);
   if (photoId) {
-    if (gallery.length > 1) {
-      const ar = input.locale === "ar";
-      lines.push(ar ? `الصورة ${photoIndex + 1} من ${gallery.length}` : `Image ${photoIndex + 1} of ${gallery.length}`);
-      keyboard.unshift([
-        ...(photoIndex > 0 ? [button(ar ? "الصورة السابقة" : "Previous image", {
-          action: "gallery", index: photoIndex - 1, revision: input.revision,
-        })] : []),
-        ...(photoIndex + 1 < gallery.length ? [button(ar ? "الصورة التالية" : "Next image", {
-          action: "gallery", index: photoIndex + 1, revision: input.revision,
-        })] : []),
-      ]);
-    }
     const photoUrl = `${input.appOrigin}/api/media/${photoId}`;
     return {
       kind: "photo",
       photoUrl,
       mediaId: photoId,
-      caption: truncate(lines.join("\n"), 1_000),
+      caption: text,
       keyboard,
+      entities,
+      richProductText,
     };
   }
-  return { kind: "text", text: truncate(lines.join("\n"), 3_800), keyboard };
+  return { kind: "text", text, keyboard, entities, richProductText };
 }
 
 export function renderWalletInstructions(
@@ -613,7 +660,7 @@ export function renderWalletInstructions(
   if (instructions) lines.push("", `${copy.walletCustomInstructions}: ${instructions}`);
   lines.push("", copy.senderPhonePrompt);
   return {
-    text: truncate(lines.join("\n"), 3_800),
+    text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
       [
         button(copy.sendTransferProof, {
@@ -648,7 +695,7 @@ export function renderPaymentAcknowledgement(
     lines.push("", copy.paymentLateAck);
   }
   return {
-    text: truncate(lines.join("\n"), 3_800),
+    text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
       [
         button(copy.returnAction, {
