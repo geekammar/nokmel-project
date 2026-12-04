@@ -98,7 +98,7 @@ test("payments shows a summary before activation and reveals fields on request",
   await waitForHydration(page);
 
   // Existing stores start with COD enabled, and wallet fields open on request.
-  await expect(page.getByText("الدفع عند الاستلام")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "الدفع عند الاستلام", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
   await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
   await expect(page.getByLabel("رقم محفظة المستلم")).toHaveCount(0);
