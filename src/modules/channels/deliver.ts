@@ -41,7 +41,7 @@ import {
 } from "./render-telegram";
 import { loadNotificationBot, notificationBotToken } from "./notification-bot";
 import { createNotificationTransport } from "./notification-transport";
-import { TelegramProviderError, type TelegramBoldEntity, type TelegramProvider } from "./telegram-provider";
+import { TelegramProviderError, type TelegramTextEntity, type TelegramProvider } from "./telegram-provider";
 import { channelUpdateKey } from "./update-key";
 import { ensureClassicCommands, recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
 
@@ -225,7 +225,9 @@ async function renderAndDeliverView(
     return;
   }
 
-  const contact = session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")
+  const needsContact = (session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")) ||
+    (session.view === "orders" && session.lastOrderId !== null);
+  const contact = needsContact
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
   let loaded = await loadChannelView(db, storefront, session, contact?.username);
@@ -297,7 +299,7 @@ async function renderAndDeliverView(
   const text = truncateTelegramText(content, rendered.kind === "photo" ? 1_000 : 3_800);
   const preservedLength = text === content ? text.length : text.length - 1;
   const headingLength = prefix ? 0 : text.split("\n", 1)[0].length;
-  const entities: TelegramBoldEntity[] | undefined = rendered.entities
+  const entities: TelegramTextEntity[] | undefined = rendered.entities
     ?.map((entity) => ({ ...entity, offset: contentPrefix.length + entity.offset }))
     .filter((entity) => entity.offset + entity.length <= preservedLength)
     ?? (headingLength ? [{ type: "bold", offset: 0, length: headingLength }] : undefined);

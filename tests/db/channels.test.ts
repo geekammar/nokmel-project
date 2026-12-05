@@ -17,6 +17,7 @@ import {
   orders,
   storeShippingZones,
   products,
+  productSkus,
 } from "../../src/db/schema";
 import {
   authenticateSession,
@@ -30,7 +31,8 @@ import {
   publishProduct,
   updateProduct,
 } from "../../src/modules/catalog";
-import { getBuyerCart } from "../../src/modules/checkout";
+import { getBuyerCart, getBuyerOrder } from "../../src/modules/checkout";
+import { renderChannelView } from "../../src/modules/channels/render-telegram";
 import { uploadMedia } from "../../src/modules/media";
 import {
   acceptInvitation,
@@ -244,13 +246,7 @@ class FixtureProvider implements TelegramProvider {
     return { messageId: id };
   }
 
-  async editMessageText(input: {
-    token: string;
-    chatId: string;
-    messageId: number;
-    text: string;
-    keyboard?: TelegramKeyboard;
-  }): Promise<void> {
+  async editMessageText(input: Parameters<TelegramProvider["editMessageText"]>[0]): Promise<void> {
     this.checkGuard();
     this.state.calls.push({
       method: "editMessageText",
@@ -2087,6 +2083,100 @@ function orderMessages(provider: FixtureProvider, chatId: string, orderNumber: s
   );
 }
 
+test("paginates Compact My Orders and preserves the page while viewing and refreshing historical details", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { priceMinor: 12_575 });
+  const from = "500001";
+  const checkout = await checkoutToReview(tenant, provider, from);
+  await clickButton(tenant, provider, from, checkout.reviewMessageId, (text) => text.includes("Confirm order"));
+
+  const [original] = await db.select().from(orders).where(eq(orders.buyerId, checkout.buyerId));
+  const receiptId = orderMessages(provider, from, original.orderNumber)[0]!.id;
+  const createdAt = new Date("2026-12-03T22:30:00Z");
+  const updatedAt = new Date("2026-12-05T12:00:00Z");
+  const { id, ...snapshot } = original;
+  await db.update(orders).set({ createdAt, updatedAt, fulfillmentStatus: "delivery_failed", shippedAt: createdAt })
+    .where(eq(orders.id, id));
+  await db.update(products).set({ nameEn: "Renamed tea", nameAr: "اسم جديد" }).where(eq(products.id, tenant.product.id));
+  await db.update(productSkus).set({ priceMinor: 100_000 }).where(eq(productSkus.productId, tenant.product.id));
+  const recent = Array.from({ length: 6 }, (_, i) => ({
+    ...snapshot,
+    id: `e0000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+    orderNumber: `NK-10000${i + 1}`,
+    checkoutKey: randomUUID(),
+    createdAt: updatedAt,
+    updatedAt,
+    fulfillmentStatus: "shipped" as const,
+  }));
+  await db.insert(orders).values(recent);
+
+  await clickButton(tenant, provider, from, receiptId, (text) => text === "View my orders");
+  const { session } = await buyerSession(tenant.connectionId, from);
+  const activeId = session.activeMessageId!;
+  const orderButtons = () => provider.message(activeId)?.keyboard?.flat()
+    .filter((entry) => entry.callbackData?.startsWith("od:")).map((entry) => entry.text);
+  const labels = () => provider.message(activeId)?.keyboard?.flat().map((entry) => entry.text);
+  expect(provider.message(activeId)?.text).toBe("【 📦 My orders 】\n\nChoose an order to see its details.");
+  expect(orderButtons()).toEqual(recent.slice(1).reverse().map((order) => `🚚 ${order.orderNumber} · 5 Dec`));
+  expect(labels()).toContain("Older orders");
+  expect(labels()).not.toContain("Newer orders");
+  expect(labels()).not.toContain("📦 My orders");
+
+  const staleSelection = callbackButton(provider, activeId, (text) => text.includes(recent[5].orderNumber));
+  await clickButton(tenant, provider, from, activeId, (text) => text === "Older orders");
+  const secondPage = [`🚚 ${recent[0].orderNumber} · 5 Dec`, `⚠️ ${original.orderNumber} · 4 Dec`];
+  expect(orderButtons()).toEqual(secondPage);
+  expect(labels()).toContain("Newer orders");
+  expect(labels()).not.toContain("Older orders");
+  await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: activeId, data: staleSelection,
+  }), provider);
+  expect((await buyerSession(tenant.connectionId, from)).session.lastOrderId).toBeNull();
+
+  const editMessage = vi.spyOn(provider, "editMessageText");
+  await clickButton(tenant, provider, from, activeId, (text) => text.includes(original.orderNumber));
+  const details = provider.message(activeId)!;
+  expect(details.text).toContain("【 📦 Order details 】");
+  expect(details.text).toContain("Delivery failed");
+  expect(details.text).toContain("Payment status: Cash on delivery — pending");
+  expect(details.text).toContain("Order date: 4 Dec 2026");
+  expect(details.text).toContain("Classic tea\n1 × 🏷️ \u2066125.75 EGP\u2069 = \u2066125.75 EGP\u2069");
+  expect(details.text).toContain("🚚 Shipping: \u206625 EGP\u2069");
+  expect(details.text).toContain("💰 Total: \u2066150.75 EGP\u2069");
+  expect(details.text).toContain("Last updated:");
+  expect(details.text).not.toContain("Renamed tea");
+  expect(details.text).not.toContain("1,000 EGP");
+  expect(details.text).not.toMatch(/[○●]/);
+  const code = editMessage.mock.lastCall?.[0].entities?.find(({ type }) => type === "code");
+  expect(code && details.text?.slice(code.offset, code.offset + code.length)).toBe(original.orderNumber);
+  const ask = details.keyboard?.flat().find(({ text }) => text === "💬 Ask about this order");
+  const url = new URL(ask!.url!);
+  expect(url.pathname).toBe("/seller_a");
+  expect(url.searchParams.get("text")).toContain(original.orderNumber);
+  editMessage.mockRestore();
+
+  await clickButton(tenant, provider, from, activeId, (text) => text === "Refresh status");
+  await clickButton(tenant, provider, from, activeId, (text) => text === "My orders");
+  expect(orderButtons()).toEqual(secondPage);
+  expect(provider.message(receiptId)?.deleted).toBe(false);
+
+  const stored = await getBuyerOrder(db, { storeId: tenant.storeId, buyerId: checkout.buyerId }, id);
+  const arInput = { locale: "ar", revision: 7, appOrigin: ORIGIN } as const;
+  const arList = renderChannelView({
+    kind: "orders", items: [stored!], hasPrevious: true, hasNext: true,
+  }, arInput);
+  expect(arList).toMatchObject({ text: "【 📦 طلباتي 】\n\nاختر طلبًا لعرض تفاصيله." });
+  expect(arList.keyboard[0][0].text).toBe(`⚠️ \u2066${original.orderNumber}\u2069 · 4 ديسمبر`);
+  expect(arList.keyboard[1].map(({ text }) => text)).toEqual(["الطلبات الأحدث", "الطلبات الأقدم"]);
+  const arDetail = renderChannelView({ kind: "order_detail", order: stored! }, arInput);
+  expect(arDetail).toMatchObject({ text: expect.stringContaining("شاي كلاسيك") });
+  expect(arDetail).toMatchObject({ text: expect.stringContaining("تعذّر التسليم") });
+  expect(arDetail.keyboard.flat().some(({ url }) => url)).toBe(false);
+  const empty = renderChannelView({ kind: "orders", items: [], hasPrevious: false, hasNext: false }, arInput);
+  expect(empty.keyboard.flat().some(({ callbackData }) => callbackData?.startsWith("od:"))).toBe(false);
+});
+
 test("places one COD order from Telegram with a durable receipt, replay and Home", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
@@ -2201,8 +2291,10 @@ test("places one COD order from Telegram with a durable receipt, replay and Home
   const ordersSession = await buyerSession(tenant.connectionId, "500001");
   expect(ordersSession.session.view).toBe("orders");
   const ordersMessage = provider.message(ordersSession.session.activeMessageId!);
-  expect(ordersMessage?.text).toContain(order.orderNumber);
-  expect(ordersMessage?.text).toContain("Cash on delivery — pending");
+  expect(ordersMessage?.text).not.toContain(order.orderNumber);
+  expect(ordersMessage?.keyboard?.flat()).toContainEqual(expect.objectContaining({
+    text: expect.stringContaining(`🚚 ${order.orderNumber} · `),
+  }));
 
   expect(
     await clickButton(tenant, provider, "500001", receiptId, (text) => text === "Home"),

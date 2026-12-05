@@ -20,7 +20,7 @@ import {
 } from "../checkout";
 import { getCheckoutPaymentOptions } from "../payments";
 import type { ChannelView } from "./view-models";
-import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT } from "./notices";
+import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT, ORDERS_PAGE_SIZE } from "./notices";
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
 import { channelBotCopy } from "./copy";
 import { matchShippingZones, SHIPPING_ZONE_BUTTON_LIMIT } from "./shipping-zone-search";
@@ -250,11 +250,11 @@ export async function loadChannelView(
   if (session.view === "orders") {
     if (session.lastOrderId) {
       const order = await getBuyerOrder(executor, actor, session.lastOrderId);
-      if (order) return { view: { kind: "order_detail", order }, unavailableProduct: false };
+      if (order) return { view: { kind: "order_detail", order, contactUsername }, unavailableProduct: false };
     }
     const stack = ordersCursorStackOf(session);
     const page = await listBuyerOrders(executor, actor, {
-      limit: 5,
+      limit: ORDERS_PAGE_SIZE,
       cursor: stack.at(-1),
     });
     return {
