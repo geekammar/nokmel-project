@@ -1691,12 +1691,22 @@ async function checkoutToReview(
     expect(await clickButton(tenant, provider, buyerId, active, (text) => text === "+")).toBe("processed");
   }
   expect(await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Cart ("))).toBe("processed");
-  active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
+  return finishCheckoutFromCart(tenant, provider, buyerId, input);
+}
+
+async function finishCheckoutFromCart(
+  tenant: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  buyerId: string,
+  input: { wallet?: boolean; cod?: boolean; hideZoneChooser?: boolean } = {},
+) {
+  const { session } = await buyerSession(tenant.connectionId, buyerId);
+  expect(session).toMatchObject({ view: "cart", activeMessageKind: "text" });
   expect(
-    await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout"),
+    await clickButton(tenant, provider, buyerId, session.activeMessageId!, (text) => text === "Continue to checkout"),
   ).toBe("processed");
-  buyer = await buyerSession(tenant.connectionId, buyerId);
-  active = buyer.session.activeMessageId!;
+  let buyer = await buyerSession(tenant.connectionId, buyerId);
+  let active = buyer.session.activeMessageId!;
   if (!input.hideZoneChooser) {
     expect(buyer.session.checkoutStep).toBe("zone");
     expect(
@@ -2835,6 +2845,62 @@ test("a quantity widget rejects an old message and applies one absolute cart upd
     if (previousFlag === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousFlag;
   }
+});
+
+test("disabling the pilot mid-journey preserves Widget quantities through Classic checkout and receipt", async () => {
+  vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", "true");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(await adminPrincipal(), provider, { onHand: 5 });
+  await allowPilot(tenant);
+  const from = "500001";
+  const { widget } = await openQuantityWidget(tenant, provider, from);
+  expect(widget.activeMessageKind).toBe("widget");
+  const run = (raw: string) => webhook(tenant.connectionId, tenant.secret, raw, provider);
+  expect(await run(quantityQuery({
+    from, messageId: widget.activeMessageId!, revision: widget.navigationRevision,
+    priceMinor: 12_500, quantity: 2,
+  }))).toBe("processed");
+  expect(provider.calls("answerQuantityWidget").at(-1)?.text).toBe("ok");
+  const { buyer, session: product } = await buyerSession(tenant.connectionId, from);
+  const actor = { storeId: tenant.storeId, buyerId: buyer.id };
+  const before = await getBuyerCart(db, actor);
+  expect(before.items.map(({ quantity }) => quantity)).toEqual([2]);
+
+  expect(await clickButton(tenant, provider, from, product.activeMessageId!, (text) => text === "Choose quantity"))
+    .toBe("processed");
+  const { session: pending } = await buyerSession(tenant.connectionId, from);
+  expect(pending.activeMessageKind).toBe("widget");
+  const widgetSends = provider.calls("sendQuantityWidget").length;
+  vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", "false");
+  vi.stubEnv("TELEGRAM_RICH_STOREFRONT_ENABLED", "false");
+  const delayed = quantityQuery({
+    from, messageId: pending.activeMessageId!, revision: pending.navigationRevision,
+    priceMinor: 12_500, quantity: 3,
+  });
+  expect(await run(delayed)).toBe("processed");
+  expect(provider.calls("answerQuantityWidget").at(-1)?.text).toBe("unavailable");
+  expect(await run(delayed)).toBe("duplicate");
+  expect(await getBuyerCart(db, actor)).toEqual(before);
+
+  expect(await sendText(tenant, provider, from, "/cart")).toBe("processed");
+  const { session: cart } = await buyerSession(tenant.connectionId, from);
+  expect(provider.message(cart.activeMessageId!)?.text).toContain("Your cart (2)");
+  const checkout = await finishCheckoutFromCart(tenant, provider, from);
+  expect(provider.message(checkout.reviewMessageId)?.text).toContain("Total: \u2066275 EGP\u2069");
+  const confirm = callbackQuery({
+    updateId: nextUpdateId(), from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  });
+  expect(await run(confirm)).toBe("processed");
+  expect(await run(confirm)).toBe("duplicate");
+  const placed = await db.select().from(orders).where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, buyer.id)));
+  expect(placed).toHaveLength(1);
+  expect(placed[0]).toMatchObject({ totalMinor: 27_500, paymentStatus: "cod_pending" });
+  const receipts = orderMessages(provider, from, placed[0].orderNumber);
+  expect(receipts).toHaveLength(1);
+  await sendText(tenant, provider, from, "/start classic");
+  expect(receipts[0].deleted).toBe(false);
+  expect(provider.calls("sendQuantityWidget")).toHaveLength(widgetSends);
+  expect(provider.calls("sendRichMessage")).toHaveLength(0);
 });
 
 test("a price change between widget render and save refreshes the card without writing the cart", async () => {
