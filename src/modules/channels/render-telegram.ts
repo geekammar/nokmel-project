@@ -12,7 +12,6 @@ import { encodeChannelCallback, type ChannelCallback } from "./validation";
 export type RenderedChannelView = {
   keyboard: TelegramKeyboard;
   entities?: TelegramBoldEntity[];
-  richProductText?: string;
 } & (
   | { kind: "text"; text: string }
   | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string }
@@ -104,7 +103,7 @@ function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
   ];
 }
 
-function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+export function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
   const copy = channelBotCopy[locale];
   if (item.saleEnabled === false) return locale === "ar" ? "البيع متوقف مؤقتًا" : "Sale temporarily paused";
   return item.inStock ? copy.inStock : copy.outOfStock;
@@ -650,9 +649,6 @@ export function renderChannelView(
       button(copy.language, { action: "languages", revision })],
   );
   const text = [product.name, price, ...status, ...(preview ? ["", preview] : [])].join("\n");
-  const details = [product.category.name, ...(product.description ? ["", product.description] : [])];
-  // Rich retains its existing description layout.
-  const richProductText = truncateTelegramText([product.name, "", ...details, "", price, ...status].join("\n"), photoId ? 1_000 : 3_800);
   if (photoId) {
     return {
       kind: "photo",
@@ -661,10 +657,9 @@ export function renderChannelView(
       caption: text,
       keyboard,
       entities,
-      richProductText,
     };
   }
-  return { kind: "text", text, keyboard, entities, richProductText };
+  return { kind: "text", text, keyboard, entities };
 }
 
 export function renderWalletInstructions(

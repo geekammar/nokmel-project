@@ -27,7 +27,7 @@ import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
 import { quantityWidgetCaption, renderQuantityWidget } from "./quantity-widget";
-import { renderRichView } from "./render-rich";
+import { renderRichProduct } from "./render-rich";
 import { loadChannelView } from "./load-view";
 import type { ChannelNotice } from "./notices";
 import { DELIVERY_LEASE_MS, MAX_UPDATE_ATTEMPTS } from "./notices";
@@ -287,16 +287,18 @@ async function renderAndDeliverView(
       ? { ...rendered, caption: text, entities }
       : { ...rendered, text, entities };
 
-  let photo: Blob | undefined;
-  if (payload.kind === "photo" && !options.omitPhoto && payload.mediaId) {
-    const media = await readMediaForViewer(db, null, payload.mediaId).catch((error: unknown) => {
+  async function readPhoto(id: string): Promise<Blob | null> {
+    const media = await readMediaForViewer(db, null, id).catch((error: unknown) => {
       if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
       throw error;
     });
-    if (media && media.storeId === connection.storeId) {
-      photo = new Blob([new Uint8Array(media.bytes)], { type: media.contentType });
-    }
+    return media?.storeId === connection.storeId
+      ? new Blob([new Uint8Array(media.bytes)], { type: media.contentType })
+      : null;
   }
+
+  const selectedMediaId = rendered.kind === "photo" ? rendered.mediaId : undefined;
+  const photo = selectedMediaId && !options.omitPhoto ? await readPhoto(selectedMediaId) ?? undefined : undefined;
   if (payload.kind === "photo" && (options.omitPhoto || (payload.mediaId && !photo))) {
     const mediaNotice = session.locale === "ar" ? "تعذّر عرض الصورة." : "The image could not be displayed.";
     payload = {
@@ -304,7 +306,6 @@ async function renderAndDeliverView(
       text: loaded.view.kind === "product" ? `${text}\n\n${mediaNotice}` : text,
       keyboard: payload.keyboard,
       entities,
-      richProductText: payload.richProductText,
     };
   }
   const view = loaded.view;
@@ -316,29 +317,23 @@ async function renderAndDeliverView(
     if (!(await saveView({ view: "product" }))) return;
     return renderAgain({}, { ...session, view: "product" });
   }
-  const useRich = !options.forceNative && notice !== "product_details" && view.kind === "product" && !prefix &&
-    presentation.rich &&
-    !!provider.sendRichMessage && !!provider.editRichMessage;
-  let gallery: Blob[] | undefined;
-  if (useRich && view.kind === "product" && (view.imageMediaIds?.length ?? 0) > 1) {
-    const photos = await Promise.all(view.imageMediaIds!.map(async (id) => {
-      if (payload.kind === "photo" && id === payload.mediaId && photo) return photo;
-      try {
-        const media = await readMediaForViewer(db, null, id);
-        return media.storeId === connection.storeId
-          ? new Blob([new Uint8Array(media.bytes)], { type: media.contentType })
-          : null;
-      } catch (error) {
-        if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
-        throw error;
-      }
-    }));
-    if (photos.every((image) => image !== null)) gallery = photos;
+  let rich: { html: string; photo?: Blob; gallery?: Blob[] } | undefined;
+  if (
+    view.kind === "product" && !showWidget && !options.forceNative && notice !== "product_details" &&
+    !prefix && presentation.rich && provider.sendRichMessage && provider.editRichMessage
+  ) {
+    const ids = view.imageMediaIds ?? (view.product.imageMediaId ? [view.product.imageMediaId] : []);
+    const selected = Math.max(0, ids.indexOf(selectedMediaId ?? ""));
+    const ordered = [...ids.slice(selected), ...ids.slice(0, selected)];
+    const photos = options.omitPhoto ? [] : (await Promise.all(
+      ordered.map((id) => id === selectedMediaId ? photo ?? null : readPhoto(id)),
+    )).filter((image): image is Blob => image !== null);
+    rich = {
+      html: renderRichProduct(view, session.locale, { count: photos.length, missing: photos.length < ids.length }),
+      ...(photos.length > 1 ? { gallery: photos } : { photo: photos[0] }),
+    };
   }
-  const richHtml = useRich
-    ? renderRichView(payload.kind === "photo" && photo ? { ...payload, photoUrl: "tg://photo?id=storefront" } : payload, session.locale, gallery?.length)
-    : undefined;
-  const displayKind = showWidget ? "widget" : richHtml ? "rich" : payload.kind;
+  const displayKind = showWidget ? "widget" : rich ? "rich" : payload.kind;
   const surface = displayKind === "rich" || displayKind === "widget" ? displayKind : "classic";
   const fallBackToNative = async () => {
     recordPresentationEvent({ event: "api_delivery", surface, outcome: "rejected" });
@@ -355,10 +350,10 @@ async function renderAndDeliverView(
   let activeMessageId = edit ? previousMessageId : null;
   if (activeMessageId !== null) {
     try {
-      if (richHtml && provider.editRichMessage) {
+      if (rich && provider.editRichMessage) {
         await provider.editRichMessage({
           token, chatId: update.telegramChatId, messageId: activeMessageId,
-          html: richHtml, keyboard: payload.keyboard, photo, gallery, rtl: session.locale === "ar",
+          ...rich, keyboard: payload.keyboard, rtl: session.locale === "ar",
         });
       } else if (payload.kind === "photo") {
         await provider.editMessageMedia({
@@ -414,9 +409,9 @@ async function renderAndDeliverView(
           keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
         });
         activeMessageId = sent.messageId;
-      } else if (richHtml && provider.sendRichMessage) {
+      } else if (rich && provider.sendRichMessage) {
         const sent = await provider.sendRichMessage({
-          token, chatId: update.telegramChatId, html: richHtml, keyboard: payload.keyboard, photo, gallery, rtl: session.locale === "ar",
+          token, chatId: update.telegramChatId, ...rich, keyboard: payload.keyboard, rtl: session.locale === "ar",
         });
         activeMessageId = sent.messageId;
       } else if (payload.kind === "photo") {

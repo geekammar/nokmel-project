@@ -1,4 +1,6 @@
-import type { RenderedChannelView } from "./render-telegram";
+import { channelBotCopy, formatChannelPrice } from "./copy";
+import { productAvailability } from "./render-telegram";
+import type { ChannelProductView } from "./view-models";
 
 const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 
@@ -6,22 +8,34 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"]/g, (character) => escapes[character]);
 }
 
-export function renderRichView(
-  native: RenderedChannelView,
+export function renderRichProduct(
+  view: ChannelProductView,
   locale: "ar" | "en",
-  gallerySize = 0,
+  media: { count: number; missing: boolean },
 ): string {
-  const text = native.richProductText ?? (native.kind === "photo" ? native.caption : native.text);
-  const [heading, ...lines] = text.split("\n");
-  const directionMark = locale === "ar" ? "\u200F" : "";
-  const image = gallerySize > 1
-    ? `<tg-slideshow>${Array.from({ length: gallerySize }, (_, index) =>
+  const { product, cartQuantity } = view;
+  const copy = channelBotCopy[locale];
+  const inStock = product.inStock && product.availableQuantity !== 0;
+  const availability = productAvailability({ ...product, inStock }, locale);
+  const status = cartQuantity > 0 ? [availability, copy.inCart(cartQuantity)] : [availability];
+  const description = product.description.trim().split(/\n\s*\n/)
+    .filter(Boolean)
+    .map((paragraph) => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`)
+    .join("");
+  const image = media.count > 1
+    ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>
         `<img src="tg://photo?id=gallery${index}"/>`).join("")}</tg-slideshow>`
-    : native.kind === "photo"
-    ? `<figure><img src="${escapeHtml(native.photoUrl)}"/></figure>`
+    : media.count === 1 ? '<figure><img src="tg://photo?id=storefront"/></figure>' : "";
+  const missing = media.missing
+    ? `<p>${locale === "ar" ? "بعض الصور غير متاحة." : "Some images are unavailable."}</p>`
     : "";
-  const sections = lines.join("\n").trim().split(/\n{2,}/).filter(Boolean).map((section) =>
-    `<p>${directionMark}${section.split("\n").map(escapeHtml).join("<br>")}</p>`,
-  );
-  return `${image}<h1>${directionMark}${escapeHtml(heading)}</h1>${sections.join("")}`;
+
+  return [
+    `<h1>${escapeHtml(product.name)}</h1>`,
+    `<h2>${escapeHtml(formatChannelPrice(product.priceMinor, locale))}</h2>`,
+    `<p>${status.map(escapeHtml).join("<br>")}</p>`,
+    image,
+    missing,
+    description,
+  ].join("");
 }
