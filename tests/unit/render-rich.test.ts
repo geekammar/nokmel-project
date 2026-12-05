@@ -23,8 +23,8 @@ const product: ChannelProductView = {
 it("renders product, formatted price and stock before the escaped summary", () => {
   const html = renderRichProduct(product, "en", { count: 0, missing: false });
   expect(html).toBe(
-    "<h1>Tea &lt;b&gt;</h1><h2>🏷️ \u2066125 EGP\u2069</h2><p>In stock<br>In cart (2)</p>" +
-    "<p>Fresh &amp; strong Serve warm Second paragraph.</p>",
+    "<h1>Tea &lt;b&gt;</h1><h2>🏷️ \u2066125 EGP\u2069</h2><p>In stock</p>" +
+    "<p>Fresh &amp; strong Serve warm Second paragraph.</p><hr/><p>✅ In your cart: 2<br>Product total: \u2066250 EGP\u2069</p><hr/>",
   );
 });
 
@@ -42,7 +42,7 @@ it("summarizes long Arabic copy and offers the full description in Classic", () 
   const { keyboard } = renderChannelView(arabic, input);
   expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "g:5" }));
   expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "pd:5" }));
-  expect(keyboard.flat().map(({ text }) => text)).not.toContain("+");
+  expect(keyboard.flat().map(({ text }) => text)).not.toContain("زيادة إلى 3");
   expect(renderChannelView(arabic, { ...input, productDetails: true })).toMatchObject({
     kind: "text",
     text: expect.stringContaining(description),
