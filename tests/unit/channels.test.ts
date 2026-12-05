@@ -321,12 +321,15 @@ describe("channel-owned renderers", () => {
       .toEqual(["سلة الطلب (2)", "1. شاي 🍵 Tea", "ملخص السلة"]);
     expect(cart.keyboard).toEqual([
       [{ text: "✅ إتمام الطلب", callbackData: "o:9", style: "success" }],
-      [{ text: "تعديل السلة", callbackData: "ge:9" }],
-      [{ text: "متابعة التسوق", callbackData: "rs:9" }],
+      [
+        { text: "تعديل السلة", callbackData: "ge:9" },
+        { text: "متابعة التسوق", callbackData: "rs:9" },
+      ],
     ]);
 
     const knownShipping = renderChannelView({ ...view, items: [item], shippingFeeMinor: 5000 }, input);
-    expect(knownShipping).toMatchObject({ text: expect.stringContaining("الإجمالي للدفع: \u20663,250.5 ج.م\u2069") });
+    expect(cart.text).toContain("\n\nملخص السلة");
+    expect(knownShipping).toMatchObject({ text: expect.stringContaining("\n\nالإجمالي للدفع: \u20663,250.5 ج.م\u2069") });
 
     const single = { ...item, quantity: 1, lineTotalMinor: item.unitPriceMinor };
     const freeShipping = renderChannelView({ ...view, items: [single], subtotalMinor: single.lineTotalMinor, shippingFeeMinor: 0 }, input);

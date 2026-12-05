@@ -314,7 +314,6 @@ export function renderChannelView(
     const start = page * CART_PAGE_SIZE;
     const items = view.items.slice(start, start + CART_PAGE_SIZE);
     const selected = items.find(({ skuId }) => skuId === view.editor?.skuId);
-    const divider = "──────────";
     let text = "";
     const entities: TelegramBoldEntity[] = [];
     function line(value: string, bold = false) {
@@ -338,7 +337,7 @@ export function renderChannelView(
     } else {
       for (const [index, item] of items.entries()) {
         if (selected && item !== selected) continue;
-        if (!selected && index > 0) line(divider);
+        if (!selected && index > 0) line("");
         line(truncateTelegramText(heading(item, index), 100), true);
         const amount = formatChannelPrice(item.lineTotalMinor, locale);
         line(item.quantity === 1
@@ -349,7 +348,7 @@ export function renderChannelView(
         if (item.priceChanged) line(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
       }
     }
-    line(divider);
+    line("");
     line(pageCount > 1
       ? (ar ? "ملخص السلة بالكامل" : "Entire cart summary")
       : (ar ? "ملخص السلة" : "Cart summary"), true);
@@ -359,6 +358,7 @@ export function renderChannelView(
       line(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
     } else {
       line(`${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
+      line("");
       line(`${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
     }
 
@@ -391,7 +391,7 @@ export function renderChannelView(
       keyboard.push([button(ar ? "تم" : "Done", { action: "cart_done", revision })]);
     } else {
       if (!blocked) keyboard.push([button(ar ? "إتمام الطلب" : copy.checkout, { action: "checkout_start", revision })]);
-      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision })], [resume]);
+      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision }), resume]);
     }
     return { kind: "text", text, keyboard, entities };
   }

@@ -349,8 +349,11 @@ export function StoreSettingsForm({
               <option value="smart">{ar ? "ذكي" : "Smart"}</option>
             </select>
             <p className="form-note" id="telegram-display-hint">
-              {ar ? "يسمح الوضع الذكي بالعرض المحسّن فقط ضمن الطرح المعتمد. ويظل بإمكان المشتري اختيار العرض الكلاسيكي."
-                : "Smart allows enhanced views in an approved rollout. Buyers can always choose Classic."}
+              {telegramStorefrontMode === "smart"
+                ? ar ? "قد تظهر بطاقات منتجات محسّنة إذا كان البوت مشاركًا في التجربة. عند عدم إتاحة التحسين، يظهر العرض الكلاسيكي. تظل السلة وإتمام الطلب كلاسيكيين."
+                  : "Enhanced product cards may appear for bots in the pilot. When enhancements are unavailable, buyers see Classic. Cart and checkout use Classic."
+                : ar ? "يستخدم المتجر رسائل وأزرار تيليجرام العادية في صفحات المنتجات والسلة وإتمام الطلب."
+                  : "The store uses standard Telegram messages and buttons for products, cart, and checkout."}
             </p>
           </div>
           <div className="field">
