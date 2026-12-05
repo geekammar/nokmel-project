@@ -360,7 +360,10 @@ export async function confirmCheckoutTx(
     now,
   });
 
-  await createOrderReceiptIntent(tx, {
+  const createBuyerIntent = order.paymentMethod === "manual_wallet"
+    ? createWalletInstructionsIntent
+    : createOrderReceiptIntent;
+  await createBuyerIntent(tx, {
     storeId: actor.storeId,
     buyerId: actor.buyerId,
     orderId: order.id,
@@ -371,19 +374,6 @@ export async function confirmCheckoutTx(
     paymentStatus: order.paymentStatus,
     now,
   });
-  if (order.paymentMethod === "manual_wallet") {
-    await createWalletInstructionsIntent(tx, {
-      storeId: actor.storeId,
-      buyerId: actor.buyerId,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      totalMinor: order.totalMinor,
-      currency: "EGP",
-      paymentMethod: order.paymentMethod,
-      paymentStatus: order.paymentStatus,
-      now,
-    });
-  }
 
   await enqueueOrderPlacedTx(tx, { order, now });
 

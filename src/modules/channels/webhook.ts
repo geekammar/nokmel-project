@@ -347,6 +347,7 @@ export async function handleTelegramWebhook(
     startMessageId,
     buyerTextMessageId,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
+    confirmationMessageId: callback?.action === "confirm_cod" ? update.callbackQuery?.messageId : undefined,
     provider: input.provider,
     appOrigin: input.appOrigin,
     now,

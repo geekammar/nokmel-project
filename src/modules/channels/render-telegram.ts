@@ -339,12 +339,12 @@ export function renderChannelView(
       const heading = position ? `${start + index + 1}. ${item.name}` : item.name;
       const controls: TelegramInlineButton[] = [];
       if (!item.unavailable) {
-        controls.push(button(`−${position}`, {
+        controls.push(button("−", {
           action: "qty", revision, id: item.skuId, quantity: item.quantity - 1,
         }));
         const limit = Math.min(CART_QUANTITY_MAX, item.quantityLimit ?? CART_QUANTITY_MAX);
         if (item.availableQuantity === null && item.quantity < limit) {
-          controls.push(button(`+${position}`, {
+          controls.push(button("+", {
             action: "qty", revision, id: item.skuId, quantity: item.quantity + 1,
           }));
         }
@@ -671,6 +671,7 @@ export function renderWalletInstructions(
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
   const lines = [
+    copy.receiptTitle,
     copy.walletInstructionsTitle,
     "",
     `${copy.walletOrderNumber}: ${order.orderNumber}`,
@@ -694,6 +695,9 @@ export function renderWalletInstructions(
   return {
     text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
+      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
+        action: "receipt_order", revision: input.revision, id: order.id,
+      })],
       [
         button(copy.sendTransferProof, {
           action: "pay_start",
@@ -729,6 +733,9 @@ export function renderPaymentAcknowledgement(
   return {
     text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
+      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
+        action: "receipt_order", revision: input.revision, id: order.id,
+      })],
       [
         button(copy.returnAction, {
           action: "receipt_home",

@@ -221,7 +221,7 @@ const ar: ChannelBotCopy = {
   proofInvalid: "لم نتمكن من قراءة إثبات التحويل. أرسل رقمًا أو صورة واضحة.",
   paymentAckTitle: "استلمنا إثبات التحويل",
   paymentAckBody: (orderNumber, amount) =>
-    `رقم الطلب: ${orderNumber}\nالمبلغ: ${amount}\n\nطلبك ما زال بانتظار مراجعة التاجر. لا يُعد التحويل مؤكدًا حتى يعتمده المتجر.`,
+    `رقم الطلب: ${orderNumber}\nإجمالي الطلب: ${amount}\n\nالمتجر هيراجع إثبات التحويل. تقدر تتابع حالة طلبك من زر «متابعة الطلب».`,
   paymentLateAck: "وصل الإثبات بعد إغلاق الطلب. سيراجعه المتجر كاستثناء مالي دون إعادة فتح الطلب.",
   paymentAlreadySubmitted: "أرسلت إثباتًا لهذا الطلب بالفعل وهو بانتظار المراجعة.",
   paymentAlreadyVerified: "تم التحقق من تحويل هذا الطلب بالفعل.",
@@ -339,7 +339,7 @@ const en: ChannelBotCopy = {
   proofInvalid: "We could not read that transfer proof. Send a reference or a clear screenshot.",
   paymentAckTitle: "Transfer proof received",
   paymentAckBody: (orderNumber, amount) =>
-    `Order number: ${orderNumber}\nAmount: ${amount}\n\nYour order is waiting for merchant review. The transfer is not verified until the store approves it.`,
+    `Order number: ${orderNumber}\nOrder total: ${amount}\n\nThe store will review your transfer proof. Use Track order to check the status.`,
   paymentLateAck: "The proof arrived after the order closed. The store will review it as a financial exception without reopening the order.",
   paymentAlreadySubmitted: "You already submitted proof for this order and it is waiting for review.",
   paymentAlreadyVerified: "The transfer for this order is already verified.",
