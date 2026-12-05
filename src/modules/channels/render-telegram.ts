@@ -314,6 +314,8 @@ export function renderChannelView(
     const start = page * CART_PAGE_SIZE;
     const items = view.items.slice(start, start + CART_PAGE_SIZE);
     const selected = items.find(({ skuId }) => skuId === view.editor?.skuId);
+    // A neutral line needs a direction mark to follow the surrounding RTL text.
+    const divider = `${ar ? "\u200F" : ""}────────────────`;
     let text = "";
     const entities: TelegramBoldEntity[] = [];
     function line(value: string, bold = false) {
@@ -337,7 +339,7 @@ export function renderChannelView(
     } else {
       for (const [index, item] of items.entries()) {
         if (selected && item !== selected) continue;
-        if (!selected && index > 0) line("");
+        if (!selected && index > 0) line(divider);
         line(truncateTelegramText(heading(item, index), 100), true);
         const amount = formatChannelPrice(item.lineTotalMinor, locale);
         line(item.quantity === 1
@@ -348,7 +350,7 @@ export function renderChannelView(
         if (item.priceChanged) line(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
       }
     }
-    line("");
+    line(divider);
     line(pageCount > 1
       ? (ar ? "ملخص السلة بالكامل" : "Entire cart summary")
       : (ar ? "ملخص السلة" : "Cart summary"), true);
