@@ -20,7 +20,7 @@ export function requirePlatformAdmin(principal: Principal | null): Principal {
 
 async function loadMerchantAccess(
   db: Executor,
-  principal: Principal | null,
+  principal: Pick<Principal, "userId"> | null,
   storeId: string,
   lock = false,
 ): Promise<MerchantAccess> {
@@ -53,7 +53,7 @@ async function loadMerchantAccess(
 
 export async function requireMerchantAccess(
   db: Executor,
-  principal: Principal | null,
+  principal: Pick<Principal, "userId"> | null,
   storeId: string,
   mode: "read" | "write",
   options?: { lock: true },

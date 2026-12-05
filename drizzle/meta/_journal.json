@@ -134,6 +134,13 @@
       "when": 1796476824768,
       "tag": "0018_telegram_cart_editor",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796513045805,
+      "tag": "0019_conversations_core",
+      "breakpoints": true
     }
   ]
 }

@@ -5,9 +5,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { migrateDatabase } from "../../src/db/migrate";
+import { notificationIntents, orders } from "../../src/db/schema";
+import { openOrReuseAndAppend } from "../../src/modules/conversations";
+import { conversationSource, seedConversationFixture } from "../fixtures/conversations";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
+const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
 let disposable: DisposableDatabase;
+
+async function copyLegacyMigrations(legacy: string, through: number) {
+  const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8"));
+  journal.entries = journal.entries.filter(({ idx }: { idx: number }) => idx <= through);
+  await mkdir(join(legacy, "meta"));
+  await writeFile(join(legacy, "meta/_journal.json"), JSON.stringify(journal));
+  await Promise.all(journal.entries.map(({ tag }: { tag: string }) =>
+    copyFile(join(migrations, `${tag}.sql`), join(legacy, `${tag}.sql`)),
+  ));
+}
 
 beforeAll(async () => {
   disposable = await createDisposableDatabase("migrations");
@@ -37,6 +51,15 @@ test("migrations create the identity schema once on a clean database", async () 
       "checkout_cart_items",
       "checkout_carts",
       "checkout_quotes",
+      "conversation_deliveries",
+      "conversation_message_sources",
+      "conversation_messages",
+      "conversation_telegram_bindings",
+      "conversation_telegram_challenges",
+      "conversation_telegram_messages",
+      "conversation_telegram_policies",
+      "conversation_telegram_prompts",
+      "conversations",
       "inventory",
       "inventory_reservations",
       "invitations",
@@ -74,7 +97,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(19);
+    expect(Number(before[0].count)).toBe(20);
   } finally {
     await firstConnection.close();
   }
@@ -86,7 +109,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(19);
+    expect(Number(after[0].count)).toBe(20);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -97,16 +120,9 @@ test("migrations create the identity schema once on a clean database", async () 
 });
 
 test("P06 upgrades populated 0016 data while keeping the buyer and unfinished checkout", async () => {
-  const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
   const legacy = await mkdtemp(join(tmpdir(), "nokmel-p06-"));
   try {
-    const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8"));
-    journal.entries = journal.entries.filter(({ idx }: { idx: number }) => idx <= 16);
-    await mkdir(join(legacy, "meta"));
-    await writeFile(join(legacy, "meta/_journal.json"), JSON.stringify(journal));
-    await Promise.all(journal.entries.map(({ tag }: { tag: string }) =>
-      copyFile(join(migrations, `${tag}.sql`), join(legacy, `${tag}.sql`)),
-    ));
+    await copyLegacyMigrations(legacy, 16);
     const database = await createDisposableDatabase("adaptive_upgrade", legacy);
     const { db, close } = openDatabase(database.url);
     try {
@@ -152,6 +168,55 @@ test("P06 upgrades populated 0016 data while keeping the buyer and unfinished ch
         simple_view: true, locale: "en", view: "checkout", checkout_step: "address", navigation_revision: 9,
         update_bot: "900001", update_status: "processed", cart_revision: 4,
       });
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0019 upgrades populated 0018, retains checkout/order/payment/notification state and remains readable by old queries", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-conversations-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 18);
+    const database = await createDisposableDatabase("conversations_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const [intent] = await db.insert(notificationIntents).values({
+        storeId: fixture.first.storeId, buyerId: fixture.buyer.buyerId, orderId: fixture.order.id,
+        payload: { fixture: true }, status: "sent", attempts: 1, deliveryMessageId: 42, sentAt: new Date(),
+      }).returning();
+      const legacyColumns = () => db.execute(sql`
+        select table_name, column_name, ordinal_position, is_nullable, udt_name, column_default
+          from information_schema.columns
+          where table_schema = 'public' and table_name not like 'conversation%'
+          order by table_name, ordinal_position
+      `);
+      const legacyConstraints = () => db.execute(sql`
+        select c.relname, con.conname, pg_get_constraintdef(con.oid) as definition
+          from pg_constraint con join pg_class c on c.oid = con.conrelid
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'public' and c.relname not like 'conversation%'
+          order by c.relname, con.conname
+      `);
+      const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      expect(await legacyColumns()).toEqual(columns);
+      expect(await legacyConstraints()).toEqual(constraints);
+      expect(await db.select().from(orders)).toEqual([fixture.order]);
+      expect(await db.select().from(notificationIntents)).toEqual([intent]);
+      expect(await openOrReuseAndAppend(db, {
+        storeId: fixture.first.storeId, actor: fixture.buyer, source: conversationSource(),
+        route: { kind: "unavailable" }, context: { kind: "order", id: fixture.order.id }, text: "Fixture question",
+      })).toMatchObject({ message: { seq: 1 } });
+      // The old migration set sees a newer record and does not roll it back.
+      await migrateDatabase(database.url, legacy);
+      expect(await db.select().from(orders)).toEqual([fixture.order]);
+      expect(await db.select().from(notificationIntents)).toEqual([intent]);
     } finally {
       await close();
       await database.drop();
