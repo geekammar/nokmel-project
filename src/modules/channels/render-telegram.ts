@@ -2,7 +2,7 @@ import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX, type BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
-import type { TelegramBoldEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
+import type { TelegramTextEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
 import { CART_PAGE_SIZE } from "./notices";
 import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
@@ -11,14 +11,14 @@ import { encodeChannelCallback, type ChannelCallback } from "./validation";
 
 export type RenderedChannelView = {
   keyboard: TelegramKeyboard;
-  entities?: TelegramBoldEntity[];
+  entities?: TelegramTextEntity[];
 } & (
   | { kind: "text"; text: string }
   | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string }
 );
 
 export type RenderedReceipt = {
-  entities?: TelegramBoldEntity[];
+  entities?: TelegramTextEntity[];
   text: string;
   keyboard: TelegramKeyboard;
 };
@@ -100,12 +100,12 @@ function button(text: string, callback: ChannelCallback, labelLimit = 40): Teleg
   };
 }
 
-function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
+function commonRows(locale: "ar" | "en", revision: number, includeOrders = true): TelegramKeyboard {
   const copy = channelBotCopy[locale];
   return [
     [
       button(copy.home, { action: "home", revision }),
-      button(copy.myOrders, { action: "orders", revision }),
+      ...(includeOrders ? [button(copy.myOrders, { action: "orders", revision })] : []),
       button(copy.search, { action: "search", revision }),
     ],
     [button(copy.language, { action: "languages", revision })],
@@ -122,7 +122,7 @@ function screenTitle(icon: string, title: string): string {
   return `【 ${icon} ${title} 】`;
 }
 
-function boldTitle(title: string): TelegramBoldEntity[] {
+function boldTitle(title: string): TelegramTextEntity[] {
   return [{ type: "bold", offset: 0, length: title.length }];
 }
 
@@ -204,6 +204,27 @@ const fulfillmentLabels = {
   cancelled: ["ملغي", "Cancelled"],
   returned: ["مرتجع", "Returned"],
 } satisfies Record<BuyerOrder["fulfillmentStatus"], readonly [string, string]>;
+
+const fulfillmentIcons = {
+  pending: storefrontIcon.pending,
+  accepted: storefrontIcon.confirmed,
+  preparing: storefrontIcon.pending,
+  shipped: storefrontIcon.shipping,
+  delivered: storefrontIcon.confirmed,
+  collected: storefrontIcon.confirmed,
+  delivery_failed: storefrontIcon.attention,
+  cancelled: storefrontIcon.cancelled,
+  returned: storefrontIcon.back,
+} satisfies Record<BuyerOrder["fulfillmentStatus"], string>;
+
+const orderTimeZone = "Africa/Cairo";
+
+function formatOrderDate(value: Date, locale: "ar" | "en", short = false): string {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
+    timeZone: orderTimeZone,
+    ...(short ? { day: "numeric", month: "short" } : { dateStyle: "medium", timeStyle: "short" }),
+  }).format(value);
+}
 
 function fulfillmentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
   return fulfillmentLabels[order.fulfillmentStatus][locale === "ar" ? 0 : 1];
@@ -400,7 +421,7 @@ function renderClassicView(
     // A neutral line needs a direction mark to follow the surrounding RTL text.
     const divider = `${ar ? "\u200F" : ""}────────────────`;
     let text = "";
-    const entities: TelegramBoldEntity[] = [];
+    const entities: TelegramTextEntity[] = [];
     function line(value: string, bold = false) {
       if (text) text += "\n";
       if (bold) entities.push({ type: "bold", offset: text.length, length: value.length });
@@ -640,58 +661,83 @@ function renderClassicView(
   }
 
   if (view.kind === "order_detail") {
-    const { order } = view;
-    const ar = input.locale === "ar";
+    const { order, contactUsername } = view;
+    const { locale, revision } = input;
+    const ar = locale === "ar";
+    const title = screenTitle(storefrontIcon.orders, ar ? "تفاصيل الطلب" : "Order details");
+    const numberLabel = `${copy.orderNumberLabel}: `;
+    const detailHeading = `${title}\n\n${numberLabel}`;
     const lines = [
-      `${copy.orderNumberLabel}: ${order.orderNumber}`,
-      `${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)}`,
-      `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, input.locale)}`,
-      `${copy.total}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+      `${detailHeading}${order.orderNumber}`,
+      `${ar ? "تاريخ الطلب" : "Order date"}: ${formatOrderDate(order.createdAt, locale)}`,
+      `${copy.orderStatusLabel}: ${fulfillmentStatus(order, locale)}`,
+      `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, locale)}`,
+      "",
+      ar ? "المنتجات" : "Items",
+      ...order.lines.flatMap((line) => [
+        ar ? line.nameAr : line.nameEn,
+        `${line.quantity} × ${formatProductPrice(line.unitPriceMinor, locale)} = ${formatChannelPrice(line.lineTotalMinor, locale)}`,
+      ]),
+      "",
+      ...summaryLines(order.subtotalMinor, order.shippingFeeMinor, order.totalMinor, locale),
+      "",
+      ar ? "مسار الطلب" : "Order progress",
+      ...renderOrderProgress(order, locale),
+      `${ar ? "آخر تحديث" : "Last updated"}: ${formatOrderDate(order.updatedAt, locale)}`,
     ];
-    lines.push("", ...renderOrderProgress(order, input.locale));
-    lines.push(`${ar ? "آخر تحديث" : "Last updated"}: ${formatPaymentDate(order.updatedAt, input.locale)}`);
     if (order.carrier) lines.push(`${ar ? "شركة الشحن" : "Carrier"}: ${order.carrier}`);
     if (order.trackingNumber) lines.push(`${ar ? "رقم التتبع" : "Tracking number"}: ${order.trackingNumber}`);
+    const keyboard: TelegramKeyboard = [];
+    if (contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(contactUsername)) {
+      const draft = ar ? `مرحبًا، أود الاستفسار عن الطلب ${order.orderNumber}.`
+        : `Hello, I have a question about order ${order.orderNumber}.`;
+      const query = new URLSearchParams({ text: draft });
+      keyboard.push([{
+        text: `${storefrontIcon.support} ${ar ? "استفسر عن هذا الطلب" : "Ask about this order"}`,
+        url: `https://t.me/${contactUsername}?${query}`,
+      }]);
+    }
+    keyboard.push(
+      [button(ar ? "تحديث الحالة" : "Refresh status", { action: "order_detail", revision, id: order.id })],
+      [
+        button(copy.myOrders, { action: "orders", revision }),
+        button(copy.home, { action: "home", revision }),
+      ],
+    );
     return {
       kind: "text",
       text: lines.join("\n"),
-      keyboard: [
-        [button(ar ? "تحديث الحالة" : "Refresh status", { action: "order_detail", revision: input.revision, id: order.id })],
-        [
-          button(copy.myOrders, { action: "orders", revision: input.revision }),
-          button(copy.home, { action: "home", revision: input.revision }),
-        ],
-      ],
+      entities: [...boldTitle(title), { type: "code", offset: detailHeading.length, length: order.orderNumber.length }],
+      keyboard,
     };
   }
 
   if (view.kind === "orders") {
-    const lines = [copy.ordersTitle, ""];
-    if (view.items.length === 0) lines.push(copy.noOrders);
-    for (const order of view.items) {
-      lines.push(
-        `• ${copy.orderNumberLabel}: ${order.orderNumber} — ${formatChannelPrice(order.totalMinor, input.locale)}`,
-        `  ${copy.orderStatusLabel}: ${fulfillmentStatus(order, input.locale)} · ${paymentStatus(order, input.locale)}`,
-      );
-    }
+    const { locale, revision } = input;
+    const ar = locale === "ar";
+    const title = screenTitle(storefrontIcon.orders, copy.ordersTitle);
+    const hint = ar ? "اختر طلبًا لعرض تفاصيله." : "Choose an order to see its details.";
     const keyboard: TelegramKeyboard = view.items.map((order) => [
       button(
-        `${input.locale === "ar" ? "متابعة" : "Track"} ${order.orderNumber}`,
-        { action: "order_detail", revision: input.revision, id: order.id },
+        `${fulfillmentIcons[order.fulfillmentStatus]} ${ar ? `\u2066${order.orderNumber}\u2069` : order.orderNumber} · ${formatOrderDate(order.createdAt, locale, true)}`,
+        { action: "order_detail", revision, id: order.id },
       ),
     ]);
-    const navigation: ReturnType<typeof button>[] = [];
+    const navigation: TelegramInlineButton[] = [];
     if (view.hasPrevious) {
-      navigation.push(
-        button(copy.previous, { action: "orders_previous", revision: input.revision }),
-      );
+      navigation.push(button(ar ? "الطلبات الأحدث" : "Newer orders", { action: "orders_previous", revision }));
     }
     if (view.hasNext) {
-      navigation.push(button(copy.next, { action: "orders_next", revision: input.revision }));
+      navigation.push(button(ar ? "الطلبات الأقدم" : "Older orders", { action: "orders_next", revision }));
     }
-    if (navigation.length > 0) keyboard.push(navigation);
-    keyboard.push(...commonRows(input.locale, input.revision));
-    return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
+    if (navigation.length > 0) keyboard.push(ar ? navigation : navigation.reverse());
+    keyboard.push(...commonRows(locale, revision, false));
+    return {
+      kind: "text",
+      text: `${title}\n\n${view.items.length ? hint : copy.noOrders}`,
+      entities: boldTitle(title),
+      keyboard,
+    };
   }
 
   const product = view.product;
@@ -703,7 +749,7 @@ function renderClassicView(
   const divider = ar ? "\u200F────────────────" : "────────────────";
   const cartStatus = productCartStatus(view.cartQuantity, input.locale);
   const cartSection = cartStatus ? ["", divider, cartStatus] : [];
-  const entities: TelegramBoldEntity[] = [
+  const entities: TelegramTextEntity[] = [
     { type: "bold", offset: 0, length: product.name.length },
     { type: "bold", offset: product.name.length + 1, length: price.length },
   ];

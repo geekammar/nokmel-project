@@ -8,7 +8,7 @@ export type TelegramInlineButton = {
 export type TelegramKeyboard = TelegramInlineButton[][];
 
 // Telegram counts entity offsets and lengths in UTF-16 code units.
-export type TelegramBoldEntity = { type: "bold"; offset: number; length: number };
+export type TelegramTextEntity = { type: "bold" | "code"; offset: number; length: number };
 
 export type TelegramBotIdentity = {
   canManageBots?: boolean;
@@ -56,7 +56,7 @@ export type TelegramProvider = {
     token: string;
     chatId: string;
     text: string;
-    entities?: TelegramBoldEntity[];
+    entities?: TelegramTextEntity[];
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
   editMessageText(input: {
@@ -64,7 +64,7 @@ export type TelegramProvider = {
     chatId: string;
     messageId: number;
     text: string;
-    entities?: TelegramBoldEntity[];
+    entities?: TelegramTextEntity[];
     keyboard?: TelegramKeyboard;
   }): Promise<void>;
   sendRichMessage?(input: {
@@ -103,7 +103,7 @@ export type TelegramProvider = {
     chatId: string;
     photoUrl: string;
     photo?: Blob;
-    entities?: TelegramBoldEntity[];
+    entities?: TelegramTextEntity[];
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<{ messageId: number }>;
@@ -113,7 +113,7 @@ export type TelegramProvider = {
     messageId: number;
     photoUrl: string;
     photo?: Blob;
-    entities?: TelegramBoldEntity[];
+    entities?: TelegramTextEntity[];
     caption: string;
     keyboard?: TelegramKeyboard;
   }): Promise<void>;

@@ -1,6 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import type { PaymentMethodValue } from "../payments";
-import type { BuyerOrder, CheckoutStepValue } from "../checkout";
+import type { BuyerOrder, BuyerOrderWithLines, CheckoutStepValue } from "../checkout";
 
 export type ChannelNavigationAction = "home" | "back";
 
@@ -125,7 +125,7 @@ export type ChannelView =
   | ChannelCartView
   | ChannelCheckoutView
   | ChannelOrdersView
-  | { kind: "order_detail"; order: BuyerOrder };
+  | { kind: "order_detail"; order: BuyerOrderWithLines; contactUsername?: string | null };
 
 export type ChannelViewNavigation = {
   home: ChannelNavigationAction;

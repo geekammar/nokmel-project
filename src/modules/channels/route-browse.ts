@@ -46,6 +46,7 @@ import {
 import {
   CATEGORY_PAGE_SIZE,
   CART_PAGE_SIZE,
+  ORDERS_PAGE_SIZE,
   CHANNEL_PAGE_LIMIT,
   type ChannelNotice,
 } from "./notices";
@@ -263,7 +264,7 @@ function ordersPatch(
     checkoutInputUpdateId: null,
     ...NO_PAYMENT,
     lastOrderId: null,
-    ordersCursorStack: cursorStack.slice(-20),
+    ordersCursorStack: cursorStack,
     navigationRevision: session.navigationRevision + 1,
   });
 }
@@ -855,9 +856,9 @@ export async function routeCallback(
     case "orders":
       return { patch: ordersPatch(session, session.view === "orders" ? ordersCursorStackOf(session) : []), notice: "none" };
     case "orders_next": {
-      if (session.view !== "orders") return { patch: {}, notice: "stale_menu" };
+      if (session.view !== "orders" || session.lastOrderId) return { patch: {}, notice: "stale_menu" };
       const stack = ordersCursorStackOf(session);
-      const page = await listOrdersPage(executor, actor, stack.at(-1));
+      const page = await listBuyerOrders(executor, actor, { limit: ORDERS_PAGE_SIZE, cursor: stack.at(-1) });
       if (!page.nextCursor) {
         return { patch: patchOf(session, { navigationRevision: nextRevision }), notice: "none" };
       }
@@ -867,7 +868,7 @@ export async function routeCallback(
       };
     }
     case "orders_previous": {
-      if (session.view !== "orders") return { patch: {}, notice: "stale_menu" };
+      if (session.view !== "orders" || session.lastOrderId) return { patch: {}, notice: "stale_menu" };
       const stack = ordersCursorStackOf(session);
       if (stack.length === 0) {
         return { patch: patchOf(session, { navigationRevision: nextRevision }), notice: "none" };
@@ -877,14 +878,6 @@ export async function routeCallback(
     default:
       return { patch: {}, notice: "stale_menu" };
   }
-}
-
-async function listOrdersPage(
-  executor: Executor,
-  actor: BuyerActor,
-  cursor: string | undefined,
-) {
-  return listBuyerOrders(executor, actor, { limit: 5, cursor });
 }
 
 export function routeCallbackData(value: unknown): ChannelCallback | null {
