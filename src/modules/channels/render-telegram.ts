@@ -126,47 +126,24 @@ function boldTitle(title: string): TelegramBoldEntity[] {
   return [{ type: "bold", offset: 0, length: title.length }];
 }
 
+const productChoiceLabelLimit = 64;
+
 function productChoices(
-  items: { name: string; priceMinor: number; quantity?: number; status?: string }[],
+  choices: { label: string; callback: ChannelCallback }[],
   locale: "ar" | "en",
 ) {
-  const names = items.map(({ name }) => name.replace(/\s+/g, " ").trim());
-  const prices = items.map(({ priceMinor }) => formatProductPrice(priceMinor, locale));
-  const labels = items.map(({ quantity }, index) =>
-    `${names[index]}${quantity === undefined ? "" : ` ×${quantity}`} · ${prices[index]}`);
-  const fallback = labels.some((label) => label.length > 40)
-    || new Set(names.map((name) => name.normalize("NFKC").toLowerCase())).size !== names.length
-    || items.some(({ status }) => status);
-  return {
-    rows: fallback ? items.flatMap(({ quantity, status }, index) => [
-      `${index + 1}. ${names[index]}${quantity === undefined ? "" : ` ×${quantity}`}`,
-      `${prices[index]}${status ? ` · ${status}` : ""}`,
-    ]) : [],
-    labels: fallback ? items.map((_, index) => locale === "ar" ? `عرض ${index + 1}` : `View ${index + 1}`) : labels,
-  };
-}
-
-const catalogLabelLimit = 64;
-
-function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision: number) {
-  const labels = items.map((item) => {
-    const status = productAvailability(item, locale);
-    const availability = item.inStock && item.saleEnabled !== false ? "" : ` · ${status}`;
-    return `${item.name.replace(/\s+/g, " ").trim()} · ${formatProductPrice(item.priceMinor, locale)}${availability}`;
-  });
-  const identity = labels.map((label) => label.normalize("NFKC").toLowerCase());
+  const identity = choices.map(({ label }) => label.normalize("NFKC").toLowerCase());
   const rows: string[] = [];
   const keyboard: TelegramKeyboard = [];
   let numbered: TelegramInlineButton[] = [];
-  for (const [index, item] of items.entries()) {
-    const callback = { action: "product", revision, id: item.id } as const;
-    if (labels[index].length <= catalogLabelLimit && identity.indexOf(identity[index]) === identity.lastIndexOf(identity[index])) {
+  for (const [index, { label, callback }] of choices.entries()) {
+    if (label.length <= productChoiceLabelLimit && identity.indexOf(identity[index]) === identity.lastIndexOf(identity[index])) {
       if (numbered.length) keyboard.push(numbered);
       numbered = [];
-      keyboard.push([button(labels[index], callback, catalogLabelLimit)]);
+      keyboard.push([button(label, callback, productChoiceLabelLimit)]);
     } else {
       const number = rows.length + 1;
-      rows.push(`${number}. ${labels[index]}`);
+      rows.push(`${number}. ${label}`);
       numbered.push(button(locale === "ar" ? `عرض ${number}` : `View ${number}`, callback));
       if (numbered.length === 3) {
         keyboard.push(numbered);
@@ -176,6 +153,22 @@ function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision
   }
   if (numbered.length) keyboard.push(numbered);
   return { rows, keyboard };
+}
+
+function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision: number) {
+  return productChoices(items.map((item) => {
+    const status = productAvailability(item, locale);
+    const availability = item.inStock && item.saleEnabled !== false ? "" : ` · ${status}`;
+    const name = productChoiceName(item.name);
+    return {
+      label: `${name} · ${formatProductPrice(item.priceMinor, locale)}${availability}`,
+      callback: { action: "product", revision, id: item.id },
+    };
+  }), locale);
+}
+
+function productChoiceName(name: string): string {
+  return name.replace(/\s+/g, " ").trim();
 }
 
 export function productCartStatus(quantity: number, locale: "ar" | "en"): string | null {
@@ -426,12 +419,11 @@ function renderClassicView(
     if (view.editor && !selected) {
       line(ar ? "اختر الصنف الذي تريد تعديله." : "Choose an item to edit.");
       const choices = productChoices(items.map((item) => ({
-        name: item.name, priceMinor: item.unitPriceMinor, quantity: item.quantity,
+        label: `${productChoiceName(item.name)} ×${item.quantity} · ${formatProductPrice(item.unitPriceMinor, locale)}`,
+        callback: { action: "cart_select", revision, id: item.skuId },
       })), locale);
       for (const row of choices.rows) line(row);
-      for (const [index, item] of items.entries()) {
-        keyboard.push([button(choices.labels[index], { action: "cart_select", revision, id: item.skuId })]);
-      }
+      keyboard.push(...choices.keyboard);
     } else {
       for (const [index, item] of items.entries()) {
         if (selected && item !== selected) continue;
