@@ -1,4 +1,7 @@
 import { sql } from "drizzle-orm";
+import type {
+  ContextRef, ContextSnapshot, ConversationStatus, DeliveryFailure, DeliveryStatus, SenderRole,
+} from "@/modules/conversations";
 import {
   bigint,
   boolean,
@@ -1582,6 +1585,293 @@ export const manualPaymentEvents = pgTable(
 );
 
 export type User = typeof users.$inferSelect;
+export const conversations = pgTable("conversations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull(),
+  buyerId: uuid("buyer_id").notNull(),
+  contextKind: text("context_kind").$type<ContextRef["kind"]>().notNull(),
+  contextId: uuid("context_id"),
+  context: jsonb("context").$type<ContextSnapshot>().notNull(),
+  status: text("status").$type<ConversationStatus>().notNull(),
+  version: integer("version").notNull().default(0),
+  lastSeq: integer("last_seq").notNull().default(0),
+  lastActivityAt: timestamp("last_activity_at", { withTimezone: true, precision: 3 }).notNull(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+}, (t) => [
+  unique("conversations_store_id_unique").on(t.storeId, t.id),
+  unique("conversations_store_thread_buyer_unique").on(t.storeId, t.id, t.buyerId),
+  foreignKey({
+    name: "conversations_store_buyer_fk",
+    columns: [t.storeId, t.buyerId],
+    foreignColumns: [channelBuyers.storeId, channelBuyers.id],
+  }).onDelete("cascade"),
+  uniqueIndex("conversations_open_context_unique")
+    .on(t.storeId, t.buyerId, t.contextKind, sql`coalesce(${t.contextId}, '00000000-0000-0000-0000-000000000000'::uuid)`)
+    .where(sql`${t.status} <> 'closed'`),
+  index("conversations_inbox_idx").on(
+    t.storeId, sql`(case when ${t.status} = 'waiting_for_merchant' then 0 else 1 end)`,
+    t.lastActivityAt.desc(), t.id.desc(),
+  ),
+  check("conversations_context_valid", sql`
+    ((${t.contextKind} in ('store', 'cart') and ${t.contextId} is null) or
+      (${t.contextKind} in ('product', 'order') and ${t.contextId} is not null))
+    and (${t.context}->>'kind' = ${t.contextKind}) is true
+  `),
+  check("conversations_status_valid", sql`${t.status} in ('waiting_for_merchant', 'waiting_for_buyer', 'closed')
+    and (${t.status} = 'closed') = (${t.closedAt} is not null)`),
+  check("conversations_version_valid", sql`${t.version} >= ${t.lastSeq} and ${t.lastSeq} >= 0`),
+]);
+
+export const conversationMessages = pgTable("conversation_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull(),
+  conversationId: uuid("conversation_id").notNull(),
+  seq: integer("seq").notNull(),
+  senderRole: text("sender_role").$type<SenderRole>().notNull(),
+  senderBuyerId: uuid("sender_buyer_id"),
+  senderUserId: uuid("sender_user_id").references(() => users.id, { onDelete: "restrict" }),
+  text: text("text").notNull(),
+  parentId: uuid("parent_id"),
+  fingerprint: text("fingerprint").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+}, (t) => [
+  unique("conversation_messages_thread_id_unique").on(t.storeId, t.conversationId, t.id),
+  unique("conversation_messages_thread_seq_unique").on(t.storeId, t.conversationId, t.seq),
+  index("conversation_messages_actor_rate_idx").on(t.storeId, t.senderRole,
+    sql`coalesce(${t.senderBuyerId}, ${t.senderUserId})`, t.createdAt),
+  foreignKey({
+    name: "conversation_messages_thread_fk",
+    columns: [t.storeId, t.conversationId],
+    foreignColumns: [conversations.storeId, conversations.id],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_messages_thread_buyer_fk",
+    columns: [t.storeId, t.conversationId, t.senderBuyerId],
+    foreignColumns: [conversations.storeId, conversations.id, conversations.buyerId],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_messages_parent_fk",
+    columns: [t.storeId, t.conversationId, t.parentId],
+    foreignColumns: [t.storeId, t.conversationId, t.id],
+  }),
+  check("conversation_messages_sender_valid", sql`
+    (${t.senderRole} = 'buyer' and ${t.senderBuyerId} is not null and ${t.senderUserId} is null) or
+    (${t.senderRole} = 'merchant' and ${t.senderUserId} is not null and ${t.senderBuyerId} is null)
+  `),
+  check("conversation_messages_content_valid", sql`${t.seq} > 0 and char_length(${t.text}) between 1 and 1500
+    and ${t.parentId} is distinct from ${t.id} and char_length(${t.fingerprint}) = 64`),
+]);
+
+export const conversationMessageSources = pgTable("conversation_message_sources", {
+  storeId: uuid("store_id").notNull(),
+  key: text("key").notNull(),
+  conversationId: uuid("conversation_id").notNull(),
+  messageId: uuid("message_id").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.storeId, t.key] }),
+  index("conversation_message_sources_message_idx").on(t.storeId, t.conversationId, t.messageId),
+  foreignKey({
+    name: "conversation_message_sources_message_fk",
+    columns: [t.storeId, t.conversationId, t.messageId],
+    foreignColumns: [conversationMessages.storeId, conversationMessages.conversationId, conversationMessages.id],
+  }).onDelete("cascade"),
+  check("conversation_message_sources_key_valid", sql`char_length(${t.key}) = 64`),
+]);
+
+export const conversationDeliveries = pgTable("conversation_deliveries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull(),
+  conversationId: uuid("conversation_id").notNull(),
+  messageId: uuid("message_id").notNull(),
+  recipientRole: text("recipient_role").$type<SenderRole>().notNull(),
+  destination: text("destination"),
+  routeStamp: text("route_stamp"),
+  status: text("status").$type<DeliveryStatus>().notNull(),
+  failure: text("failure").$type<DeliveryFailure>(),
+  attempts: integer("attempts").notNull().default(0),
+  fallbackUsed: boolean("fallback_used").notNull().default(false),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  claimToken: uuid("claim_token"),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  externalMessageId: text("external_message_id"),
+}, (t) => [
+  unique("conversation_deliveries_message_unique").on(t.storeId, t.conversationId, t.messageId),
+  foreignKey({
+    name: "conversation_deliveries_message_fk",
+    columns: [t.storeId, t.conversationId, t.messageId],
+    foreignColumns: [conversationMessages.storeId, conversationMessages.conversationId, conversationMessages.id],
+  }).onDelete("cascade"),
+  index("conversation_deliveries_ready_idx").on(t.storeId, t.nextAttemptAt, t.id)
+    .where(sql`${t.status} = 'pending'`),
+  index("conversation_deliveries_leases_idx").on(t.storeId, t.leaseUntil, t.id)
+    .where(sql`${t.status} = 'claimed'`),
+  index("conversation_deliveries_expiry_idx").on(t.storeId, t.expiresAt, t.id)
+    .where(sql`${t.status} in ('pending', 'claimed')`),
+  check("conversation_deliveries_state_valid", sql`
+    ${t.status} in ('pending', 'claimed', 'sent', 'failed', 'unknown')
+    and ${t.recipientRole} in ('buyer', 'merchant') and ${t.attempts} >= 0
+    and (${t.status} = 'claimed') = (${t.claimToken} is not null)
+    and (${t.status} = 'claimed') = (${t.leaseUntil} is not null)
+    and (${t.startedAt} is null or ${t.status} = 'claimed')
+    and (${t.status} = 'sent') = (${t.externalMessageId} is not null)
+    and (${t.status} in ('failed', 'unknown')) = (${t.failure} is not null)
+    and (${t.destination} is null) = (${t.routeStamp} is null)
+    and (${t.status} = 'failed' or ${t.destination} is not null)
+  `),
+]);
+
+export const conversationTelegramPolicies = pgTable("conversation_telegram_policies", {
+  storeId: uuid("store_id").primaryKey().references(() => stores.id, { onDelete: "cascade" }),
+  storeBotFallbackEnabled: boolean("store_bot_fallback_enabled").notNull().default(false),
+  merchantRelayDisabledAt: timestamp("merchant_relay_disabled_at", { withTimezone: true }),
+});
+
+// The channel adapter owns interpretation of the provider identity and activation stamp.
+export const conversationTelegramBindings = pgTable("conversation_telegram_bindings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull(),
+  storeBotId: uuid("store_bot_id"),
+  notificationBotId: uuid("notification_bot_id"),
+  providerBotId: text("provider_bot_id").notNull(),
+  activationStamp: text("activation_stamp").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  chatId: text("chat_id").notNull(),
+  telegramUserId: text("telegram_user_id").notNull(),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
+  testedAt: timestamp("tested_at", { withTimezone: true }),
+  consentedAt: timestamp("consented_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, (t) => [
+  unique("conversation_telegram_bindings_store_id_unique").on(t.storeId, t.id),
+  uniqueIndex("conversation_telegram_bindings_store_bot_unique").on(t.storeId, t.storeBotId)
+    .where(sql`${t.revokedAt} is null and ${t.storeBotId} is not null`),
+  uniqueIndex("conversation_telegram_bindings_notification_unique").on(t.storeId, t.notificationBotId)
+    .where(sql`${t.revokedAt} is null and ${t.notificationBotId} is not null`),
+  foreignKey({
+    name: "conversation_telegram_bindings_store_bot_fk",
+    columns: [t.storeId, t.storeBotId],
+    foreignColumns: [channelConnections.storeId, channelConnections.id],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_telegram_bindings_notification_bot_fk",
+    columns: [t.storeId, t.notificationBotId],
+    foreignColumns: [notificationBots.storeId, notificationBots.id],
+  }).onDelete("cascade"),
+  check("conversation_telegram_bindings_one_bot", sql`num_nonnulls(${t.storeBotId}, ${t.notificationBotId}) = 1`),
+]);
+
+export const conversationTelegramChallenges = pgTable("conversation_telegram_challenges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull(),
+  storeBotId: uuid("store_bot_id"),
+  notificationBotId: uuid("notification_bot_id"),
+  providerBotId: text("provider_bot_id").notNull(),
+  activationStamp: text("activation_stamp").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  tokenHash: text("token_hash").notNull(),
+  expectedTelegramUserId: text("expected_telegram_user_id"),
+  confirmationHash: text("confirmation_hash"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  observedChatId: text("observed_chat_id"),
+  observedTelegramUserId: text("observed_telegram_user_id"),
+  observedAt: timestamp("observed_at", { withTimezone: true }),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  testedAt: timestamp("tested_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("conversation_telegram_challenges_token_unique").on(t.tokenHash),
+  index("conversation_telegram_challenges_bot_idx").on(t.storeId, t.storeBotId, t.createdAt),
+  index("conversation_telegram_challenges_notification_idx").on(t.storeId, t.notificationBotId, t.createdAt),
+  foreignKey({
+    name: "conversation_telegram_challenges_store_bot_fk",
+    columns: [t.storeId, t.storeBotId],
+    foreignColumns: [channelConnections.storeId, channelConnections.id],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_telegram_challenges_notification_bot_fk",
+    columns: [t.storeId, t.notificationBotId],
+    foreignColumns: [notificationBots.storeId, notificationBots.id],
+  }).onDelete("cascade"),
+  check("conversation_telegram_challenges_one_bot", sql`num_nonnulls(${t.storeBotId}, ${t.notificationBotId}) = 1`),
+  check("conversation_telegram_challenges_state_valid", sql`
+    ${t.expiresAt} > ${t.createdAt}
+    and num_nonnulls(${t.observedChatId}, ${t.observedTelegramUserId}, ${t.observedAt}, ${t.confirmationHash}) in (0, 4)
+    and (${t.confirmedAt} is null or ${t.observedAt} is not null)
+    and (${t.testedAt} is null) = (${t.confirmedAt} is null)
+  `),
+]);
+
+export const conversationTelegramMessages = pgTable("conversation_telegram_messages", {
+  storeId: uuid("store_id").notNull(),
+  endpointKey: text("endpoint_key").notNull(),
+  chatId: text("chat_id").notNull(),
+  telegramMessageId: text("telegram_message_id").notNull(),
+  conversationId: uuid("conversation_id").notNull(),
+  messageId: uuid("message_id").notNull(),
+  recipientBindingId: uuid("recipient_binding_id"),
+  viewerRole: text("viewer_role").$type<SenderRole>().notNull(),
+  direction: text("direction").$type<"inbound" | "delivered">().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.storeId, t.endpointKey, t.chatId, t.telegramMessageId] }),
+  index("conversation_telegram_messages_parent_idx")
+    .on(t.storeId, t.conversationId, t.messageId, t.endpointKey, t.chatId),
+  index("conversation_telegram_messages_binding_idx").on(t.storeId, t.recipientBindingId),
+  foreignKey({
+    name: "conversation_telegram_messages_canonical_fk",
+    columns: [t.storeId, t.conversationId, t.messageId],
+    foreignColumns: [conversationMessages.storeId, conversationMessages.conversationId, conversationMessages.id],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_telegram_messages_binding_fk",
+    columns: [t.storeId, t.recipientBindingId],
+    foreignColumns: [conversationTelegramBindings.storeId, conversationTelegramBindings.id],
+  }).onDelete("cascade"),
+  check("conversation_telegram_messages_role_valid", sql`${t.viewerRole} in ('buyer', 'merchant')
+    and ${t.direction} in ('inbound', 'delivered')
+    and (${t.recipientBindingId} is null or ${t.viewerRole} = 'merchant')`),
+]);
+
+export const conversationTelegramPrompts = pgTable("conversation_telegram_prompts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+  endpointKey: text("endpoint_key").notNull(),
+  chatId: text("chat_id").notNull(),
+  telegramMessageId: text("telegram_message_id").notNull(),
+  telegramUserId: text("telegram_user_id").notNull(),
+  actorRole: text("actor_role").$type<SenderRole>().notNull(),
+  recipientBindingId: uuid("recipient_binding_id"),
+  conversationId: uuid("conversation_id"),
+  parentId: uuid("parent_id"),
+  context: jsonb("context").$type<ContextRef>(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+}, (t) => [
+  unique("conversation_telegram_prompts_locator_unique").on(t.storeId, t.endpointKey, t.chatId, t.telegramMessageId),
+  index("conversation_telegram_prompts_expiry_idx").on(t.expiresAt),
+  index("conversation_telegram_prompts_binding_idx").on(t.storeId, t.recipientBindingId),
+  foreignKey({
+    name: "conversation_telegram_prompts_parent_fk",
+    columns: [t.storeId, t.conversationId, t.parentId],
+    foreignColumns: [conversationMessages.storeId, conversationMessages.conversationId, conversationMessages.id],
+  }).onDelete("cascade"),
+  foreignKey({
+    name: "conversation_telegram_prompts_binding_fk",
+    columns: [t.storeId, t.recipientBindingId],
+    foreignColumns: [conversationTelegramBindings.storeId, conversationTelegramBindings.id],
+  }).onDelete("cascade"),
+  check("conversation_telegram_prompts_target_valid", sql`
+    ((${t.actorRole} = 'buyer' and ${t.context} is not null and ${t.conversationId} is null and ${t.parentId} is null)
+      or (${t.actorRole} in ('buyer', 'merchant') and ${t.context} is null and ${t.conversationId} is not null
+        and ${t.parentId} is not null))
+    and num_nonnulls(${t.consumedAt}, ${t.cancelledAt}) <= 1
+    and (${t.recipientBindingId} is null or ${t.actorRole} = 'merchant')
+  `),
+]);
+
 export type Store = typeof stores.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type Invitation = typeof invitations.$inferSelect;
