@@ -805,7 +805,7 @@ export async function routeCallback(
       }
     }
     case "checkout_start": {
-      const canContinue = session.view === "cart" || session.view === "checkout";
+      const canContinue = session.view === "cart" || session.view === "checkout" || session.view === "product";
       if (!canContinue || input.messageId !== session.activeMessageId) return { patch: {}, notice: "stale_menu" };
       return advanceCheckout(executor, session, actor, now);
     }

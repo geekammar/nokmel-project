@@ -303,7 +303,7 @@ describe("channel-owned renderers", () => {
         { text: "🛒 Cart (4)", callbackData: "g:5", style: "primary" },
         { text: "💬 Ask seller", callbackData: "a:5" },
         { text: "Back", callbackData: "k:5" },
-        { text: "📦 My orders", callbackData: "m:5" },
+        { text: "🌐 Languages", callbackData: "ls:5" },
       ]));
     }
   });
@@ -429,7 +429,11 @@ test("keeps the cart total separate from the selected product's quantity", () =>
   const after = renderChannelView({ ...view, cartQuantity: 1, cartCount: 5 }, input);
   expect(after.keyboard[0]?.map(({ callbackData }) => callbackData))
     .toEqual([`q:5:${product.skuId}:0`, `q:5:${product.skuId}:2`]);
-  expect(after.keyboard[1]?.map(({ text }) => text)).toEqual(["🛒 Cart (5)"]);
+  expect(after.keyboard[0]?.map(({ text, style }) => [text, style]))
+    .toEqual([["🗑️ Remove item", "danger"], ["Increase to 2", undefined]]);
+  expect(after.keyboard[1]).toEqual([{ text: "✅ Checkout", callbackData: "o:5", style: "success" }]);
+  expect(after.keyboard[2]?.map(({ text }) => text)).toEqual(["🛒 Cart (5)"]);
+  expect(after).toMatchObject({ caption: expect.stringContaining("In your cart: 1\nProduct total: \u2066125 EGP\u2069") });
   expect(after.keyboard.flat().some(({ url }) => url && new URL(url).searchParams.get("url")
     === `https://t.me/NokmelTestBot?start=p_${product.id}`)).toBe(true);
 });
@@ -455,6 +459,21 @@ test("keeps the Android catalog product names in actionable rows when one item n
   expect(view.keyboard[5]).toEqual([{ text: "عرض 1", callbackData: `p:9:${exceptional.id}` }]);
 });
 
+test("keeps the visible dot direction and physical photo button slots consistent by locale", () => {
+  const item = { kind: "product" as const, product, cartQuantity: 0, cartCount: 0,
+    imageMediaIds: ["first", "second", "third"], photoIndex: 1 };
+  const options = { revision: 5, appOrigin: "https://nokmel.test" };
+  const ar = renderChannelView(item, { ...options, locale: "ar" });
+  const en = renderChannelView(item, { ...options, locale: "en" });
+  expect(ar.keyboard[0].map(({ callbackData }) => callbackData)).toEqual(["pg:5:0", "pg:5:2"]);
+  expect(en.keyboard[0].map(({ callbackData }) => callbackData)).toEqual(["pg:5:2", "pg:5:0"]);
+  for (const locale of ["ar", "en"] as const) {
+    const next = renderChannelView({ ...item, photoIndex: 2 }, { ...options, locale });
+    const dots = locale === "ar" ? "○ ○ ●" : "● ○ ○";
+    expect(next).toMatchObject({ mediaId: "third", caption: expect.stringContaining(`\u20663/3\u2069\n${locale === "ar" ? "\u200F" : "\u200E"}\u2066${dots}\u2069`) });
+  }
+});
+
 test("sends and edits a truncated photo product with native caption spans and saved bytes", async () => {
   const descriptionStart = "x".repeat(218);
   const rendered = renderChannelView({
@@ -466,12 +485,12 @@ test("sends and edits a truncated photo product with native caption spans and sa
   }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
   if (rendered.kind !== "photo") throw new Error("Expected a product photo.");
   expect(rendered.caption).toContain(descriptionStart + "…");
-  expect(rendered.caption).toMatch(/معرض الصور · \u20661\/2\u2069\n\u200F● ○$/u);
+  expect(rendered.caption).toMatch(/معرض الصور · \u20661\/2\u2069\n\u200F\u2066● ○\u2069$/u);
   expect(rendered.keyboard.flat()).toContainEqual({ text: "الوصف الكامل", callbackData: "pd:5" });
   expect(rendered.entities).toEqual(productEntities);
   expect(rendered.keyboard[0]).toEqual([
-    { text: "› الصورة السابقة", callbackData: "pg:5:1" },
-    { text: "الصورة التالية ‹", callbackData: "pg:5:1" },
+    { text: "‹ الصورة السابقة", callbackData: "pg:5:1" },
+    { text: "الصورة التالية ›", callbackData: "pg:5:1" },
   ]);
 
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -494,8 +513,8 @@ test("sends and edits a truncated photo product with native caption spans and sa
     expect(body.get("caption")).toBe(rendered.caption);
     expect(JSON.parse(String(body.get("caption_entities")))).toEqual(productEntities);
     expect(JSON.parse(String(body.get("reply_markup"))).inline_keyboard[0]).toEqual([
-      { text: "› الصورة السابقة", callback_data: "pg:5:1" },
-      { text: "الصورة التالية ‹", callback_data: "pg:5:1" },
+      { text: "‹ الصورة السابقة", callback_data: "pg:5:1" },
+      { text: "الصورة التالية ›", callback_data: "pg:5:1" },
     ]);
     const file = body.get("image");
     if (!(file instanceof Blob)) throw new Error("Expected image bytes.");

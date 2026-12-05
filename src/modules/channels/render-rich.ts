@@ -1,5 +1,5 @@
-import { channelBotCopy, formatProductPrice } from "./copy";
-import { productAvailability, productDescriptionPreview } from "./render-telegram";
+import { formatProductPrice } from "./copy";
+import { productAvailability, productDescriptionPreview, productCartSummary } from "./render-telegram";
 import type { ChannelProductView } from "./view-models";
 
 const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -14,10 +14,9 @@ export function renderRichProduct(
   media: { count: number; missing: boolean },
 ): string {
   const { product, cartQuantity } = view;
-  const copy = channelBotCopy[locale];
   const inStock = product.inStock && product.availableQuantity !== 0;
   const availability = productAvailability({ ...product, inStock }, locale);
-  const status = cartQuantity > 0 ? [availability, copy.inCart(cartQuantity)] : [availability];
+  const cart = productCartSummary(cartQuantity, product.priceMinor, locale);
   const preview = productDescriptionPreview(product.description);
   const image = media.count > 1
     ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>
@@ -30,9 +29,10 @@ export function renderRichProduct(
   return [
     `<h1>${escapeHtml(product.name)}</h1>`,
     `<h2>${escapeHtml(formatProductPrice(product.priceMinor, locale))}</h2>`,
-    `<p>${status.map(escapeHtml).join("<br>")}</p>`,
+    `<p>${escapeHtml(availability)}</p>`,
     image,
     missing,
     preview ? `<p>${escapeHtml(preview)}</p>` : "",
+    cart.length ? `<hr/><p>${cart.map(escapeHtml).join("<br>")}</p><hr/>` : "",
   ].join("");
 }

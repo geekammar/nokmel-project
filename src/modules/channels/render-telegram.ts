@@ -178,6 +178,15 @@ function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision
   return { rows, keyboard };
 }
 
+export function productCartSummary(quantity: number, unitPriceMinor: number, locale: "ar" | "en"): string[] {
+  if (!quantity) return [];
+  const ar = locale === "ar";
+  return [
+    `${storefrontIcon.confirmed} ${ar ? "في سلتك" : "In your cart"}: ${quantity}`,
+    `${ar ? "إجمالي المنتج" : "Product total"}: ${formatChannelPrice(unitPriceMinor * quantity, locale)}`,
+  ];
+}
+
 function summaryLines(
   subtotalMinor: number,
   shippingFeeMinor: number,
@@ -700,7 +709,9 @@ function renderClassicView(
   const price = `${storefrontIcon.price} ${ar ? "السعر" : "Price"}: ${formatChannelPrice(product.priceMinor, input.locale)}`;
   const inStock = product.inStock && product.availableQuantity !== 0;
   const status = [productAvailability({ ...product, inStock }, input.locale)];
-  if (view.cartQuantity > 0) status.push(copy.inCart(view.cartQuantity));
+  const divider = ar ? "\u200F────────────────" : "────────────────";
+  const cartSummary = productCartSummary(view.cartQuantity, product.priceMinor, input.locale);
+  const cartSection = cartSummary.length ? ["", divider, ...cartSummary, divider] : [];
   const entities: TelegramBoldEntity[] = [
     { type: "bold", offset: 0, length: product.name.length },
     { type: "bold", offset: product.name.length + 1, length: price.length },
@@ -709,7 +720,7 @@ function renderClassicView(
   if (input.productDetails) {
     return {
       kind: "text",
-      text: [product.name, price, ...status, "", product.description].join("\n"),
+      text: [product.name, price, ...status, ...cartSection, "", product.description].join("\n"),
       entities,
       keyboard: [
         [button(ar ? "العودة للمنتج" : "Back to product", { action: "product_compact", revision })],
@@ -722,15 +733,20 @@ function renderClassicView(
   if (inStock && view.cartQuantity === 0) {
     keyboard.push([button(copy.addToCart, { action: "add_to_cart", revision, id: product.id })]);
   } else if (view.cartQuantity > 0) {
-    const canReduce = product.saleEnabled !== false;
-    const decrement = button(canReduce ? "−" : copy.remove, {
-      action: "qty", revision, id: product.skuId, quantity: canReduce ? view.cartQuantity - 1 : 0,
+    const quantity = view.cartQuantity;
+    const target = product.saleEnabled === false ? 0 : quantity - 1;
+    const decrement = button(target === 0
+      ? `${storefrontIcon.remove} ${ar ? "حذف المنتج" : "Remove item"}`
+      : ar ? `تقليل إلى ${target}` : `Decrease to ${target}`, {
+      action: "qty", revision, id: product.skuId, quantity: target,
     });
     const quantityLimit = Math.min(product.availableQuantity ?? CART_QUANTITY_MAX, CART_QUANTITY_MAX);
-    const canIncrease = inStock && view.cartQuantity < quantityLimit;
-    keyboard.push([decrement, ...(canIncrease ? [
-      button("+", { action: "qty", revision, id: product.skuId, quantity: view.cartQuantity + 1 }),
+    const canIncrease = inStock && quantity < quantityLimit;
+    keyboard.push([target === 0 ? { ...decrement, style: "danger" } : decrement, ...(canIncrease ? [
+      button(ar ? `زيادة إلى ${quantity + 1}` : `Increase to ${quantity + 1}`,
+        { action: "qty", revision, id: product.skuId, quantity: quantity + 1 }),
     ] : [])]);
+    keyboard.push([button(ar ? "إتمام الطلب" : "Checkout", { action: "checkout_start", revision })]);
   }
   keyboard.push([cart]);
 
@@ -745,15 +761,22 @@ function renderClassicView(
   const galleryFooter: string[] = [];
   if (photoId && available.length > 1) {
     const count = available.length;
-    galleryFooter.push("", ar ? "\u200F────────────────" : "────────────────",
+    galleryFooter.push("", ...(cartSection.length ? [] : [divider]),
       `🖼️ ${ar ? "معرض الصور" : "Product gallery"} · \u2066${position + 1}/${count}\u2069`);
     if (count <= 8) {
-      galleryFooter.push(`${ar ? "\u200F" : ""}${available.map((_, index) => index === position ? "●" : "○").join(" ")}`);
+      const dots = available.map((_, index) => index === position ? "●" : "○");
+      if (!ar) dots.reverse();
+      galleryFooter.push(`${ar ? "\u200F" : "\u200E"}\u2066${dots.join(" ")}\u2069`);
     }
-    keyboard.unshift([
-      button(ar ? "› الصورة السابقة" : "‹ Previous photo", { action: "gallery", index: available[(position + count - 1) % count], revision }),
-      button(ar ? "الصورة التالية ‹" : "Next photo ›", { action: "gallery", index: available[(position + 1) % count], revision }),
-    ]);
+    const previous = available[(position + count - 1) % count];
+    const next = available[(position + 1) % count];
+    const left = button(ar ? "‹ الصورة السابقة" : "‹ Next photo", {
+      action: "gallery", index: ar ? previous : next, revision,
+    });
+    const right = button(ar ? "الصورة التالية ›" : "Previous photo ›", {
+      action: "gallery", index: ar ? next : previous, revision,
+    });
+    keyboard.unshift([left, right]);
   }
   const preview = productDescriptionPreview(product.description);
   if (preview !== product.description.trim()) {
@@ -768,10 +791,9 @@ function renderClassicView(
   keyboard.push(
     contact,
     [button(copy.back, { action: "back", revision }), button(copy.home, { action: "home", revision })],
-    [button(copy.myOrders, { action: "orders", revision }), button(copy.search, { action: "search", revision }),
-      button(copy.language, { action: "languages", revision })],
+    [button(copy.language, { action: "languages", revision })],
   );
-  const text = [product.name, price, ...status, ...(preview ? ["", preview] : []), ...galleryFooter].join("\n");
+  const text = [product.name, price, ...status, ...(preview ? ["", preview] : []), ...cartSection, ...galleryFooter].join("\n");
   if (photoId) {
     return {
       kind: "photo",
