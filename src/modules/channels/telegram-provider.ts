@@ -23,6 +23,9 @@ export type TelegramProviderErrorCode =
   | "widget_rejected"
   | "provider_unavailable"
   | "ambiguous"
+  | "reply_anchor_missing"
+  | "destination_rejected"
+  | "rate_limited"
   | "message_not_found"
   | "message_not_modified";
 
@@ -43,6 +46,53 @@ export class TelegramProviderError extends Error {
   }
 }
 
+export type TelegramSendMarkup =
+  | { keyboard?: TelegramKeyboard; forceReply?: never }
+  | { keyboard?: never; forceReply: { placeholder?: string } };
+
+export type TelegramSendMessage = {
+  token: string;
+  chatId: string;
+  text: string;
+  entities?: TelegramTextEntity[];
+  replyToMessageId?: number;
+} & TelegramSendMarkup;
+
+export type TelegramDeliveryResult =
+  | { status: "sent"; messageId: number }
+  | { status: "safe_retry"; retryAfterSeconds: number | null }
+  | { status: "reply_anchor_missing" }
+  | { status: "permanent_failure"; fallbackAllowed: boolean }
+  | { status: "unknown" };
+
+export async function sendTelegramDelivery(
+  provider: Pick<TelegramProvider, "sendMessage" | "sendClassifiedMessage">,
+  input: TelegramSendMessage,
+): Promise<TelegramDeliveryResult> {
+  try {
+    const { messageId } = await (provider.sendClassifiedMessage
+      ? provider.sendClassifiedMessage(input)
+      : provider.sendMessage(input));
+    return Number.isSafeInteger(messageId) && messageId > 0
+      ? { status: "sent", messageId }
+      : { status: "unknown" };
+  } catch (error) {
+    if (error instanceof TelegramProviderError) {
+      switch (error.code) {
+        case "rate_limited":
+          return { status: "safe_retry", retryAfterSeconds: error.retryAfterSeconds };
+        case "reply_anchor_missing":
+          return { status: "reply_anchor_missing" };
+        case "destination_rejected":
+          return { status: "permanent_failure", fallbackAllowed: true };
+        case "provider_rejected":
+          return { status: "permanent_failure", fallbackAllowed: false };
+      }
+    }
+    return { status: "unknown" };
+  }
+}
+
 export type TelegramProvider = {
   getMe(input: { token: string }): Promise<TelegramBotIdentity>;
   getWebhookUrl(input: { token: string }): Promise<string>;
@@ -52,13 +102,8 @@ export type TelegramProvider = {
     languageCode?: "ar";
     commands: { command: string; description: string }[];
   }): Promise<void>;
-  sendMessage(input: {
-    token: string;
-    chatId: string;
-    text: string;
-    entities?: TelegramTextEntity[];
-    keyboard?: TelegramKeyboard;
-  }): Promise<{ messageId: number }>;
+  sendMessage(input: TelegramSendMessage): Promise<{ messageId: number }>;
+  sendClassifiedMessage?(input: TelegramSendMessage): Promise<{ messageId: number }>;
   editMessageText(input: {
     token: string;
     chatId: string;

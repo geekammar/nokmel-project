@@ -27,6 +27,7 @@ export type TelegramMessage = {
   text: string | null;
   mediaKind: "photo" | "document" | "video" | "sticker" | "other" | null;
   fileId: string | null;
+  replyToMessageId?: number;
 };
 
 export type TelegramCallbackQuery = {
@@ -76,6 +77,15 @@ function senderOf(value: unknown): TelegramSender | null {
   } catch {
     return null;
   }
+}
+
+function replyToMessageIdOf(message: Record<string, unknown>, chat: TelegramChat, sender: TelegramSender) {
+  if (chat.type !== "private" || sender.isBot || sender.id !== chat.id) return undefined;
+  const parent = objectOf(message.reply_to_message);
+  const parentChat = parent && chatOf(parent.chat);
+  const id = parent?.message_id;
+  if (parentChat?.type !== "private" || parentChat.id !== chat.id) return undefined;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647 ? id : undefined;
 }
 
 function textOf(value: unknown): string | null {
@@ -130,6 +140,7 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
     const chat = chatOf(rawMessage.chat);
     const from = senderOf(rawMessage.from);
     if (!chat || !from) throw new AppError("webhook_invalid", 400);
+    const replyToMessageId = replyToMessageIdOf(rawMessage, chat, from);
     message = {
       messageId: assertTelegramMessageId(rawMessage.message_id),
       chat,
@@ -137,6 +148,7 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
       text: textOf(rawMessage.text),
       mediaKind: mediaKindOf(rawMessage),
       fileId: photoFileIdOf(rawMessage),
+      ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
     };
   }
 
