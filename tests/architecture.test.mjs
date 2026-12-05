@@ -154,3 +154,14 @@ test("notification events stay transport-neutral and merchant bots stay outside 
     }
   }
 });
+
+test("conversations keep transport identity and rendering behind adapters", () => {
+  const files = readdirSync(new URL("modules/conversations/", root)).filter((file) => file.endsWith(".ts"));
+  assert.ok(files.includes("index.ts"));
+  for (const file of files) {
+    const source = readFileSync(new URL(`modules/conversations/${file}`, root), "utf8");
+    assert.doesNotMatch(source, /\b(?:TelegramProvider|telegramChatId|telegramMessageId|providerBotId|botTokenCiphertext)\b/);
+    assert.ok(!dependencies(`modules/conversations/${file}`).some((dependency) =>
+      /^(?:modules\/channels|app\/|ui\/)/.test(dependency)));
+  }
+});
