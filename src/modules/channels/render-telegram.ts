@@ -12,7 +12,6 @@ import { encodeChannelCallback, type ChannelCallback } from "./validation";
 export type RenderedChannelView = {
   keyboard: TelegramKeyboard;
   entities?: TelegramBoldEntity[];
-  richProductText?: string;
 } & (
   | { kind: "text"; text: string }
   | { kind: "photo"; photoUrl: string; mediaId?: string; caption: string }
@@ -33,6 +32,10 @@ export function truncateTelegramText(value: string, maximum: number): string {
   // If a price crosses the limit, omit the partial amount and its unclosed isolate.
   if (isolateStart > clipped.lastIndexOf("\u2069")) return `${clipped.slice(0, isolateStart).trimEnd()}…`;
   return `${clipped}…`;
+}
+
+export function productDescriptionPreview(description: string): string {
+  return truncateTelegramText(description.replace(/\s+/g, " ").trim(), 220);
 }
 
 type ChannelActionRole = "primary" | "secondary" | "navigation" | "destructive" | "informational";
@@ -104,7 +107,7 @@ function commonRows(locale: "ar" | "en", revision: number): TelegramKeyboard {
   ];
 }
 
-function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
+export function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en"): string {
   const copy = channelBotCopy[locale];
   if (item.saleEnabled === false) return locale === "ar" ? "البيع متوقف مؤقتًا" : "Sale temporarily paused";
   return item.inStock ? copy.inStock : copy.outOfStock;
@@ -632,9 +635,8 @@ export function renderChannelView(
     ]);
   }
 
-  const description = product.description.replace(/\s+/g, " ").trim();
-  const preview = truncateTelegramText(description, 220);
-  if (preview !== description || (product.description.includes("\n") && description !== product.description)) {
+  const preview = productDescriptionPreview(product.description);
+  if (preview !== product.description.trim()) {
     keyboard.push([button(ar ? "الوصف الكامل" : "Full description", { action: "product_details", revision })]);
   }
   const contact = [button(copy.askSeller, { action: "ask_seller", revision })];
@@ -650,9 +652,6 @@ export function renderChannelView(
       button(copy.language, { action: "languages", revision })],
   );
   const text = [product.name, price, ...status, ...(preview ? ["", preview] : [])].join("\n");
-  const details = [product.category.name, ...(product.description ? ["", product.description] : [])];
-  // Rich retains its existing description layout.
-  const richProductText = truncateTelegramText([product.name, "", ...details, "", price, ...status].join("\n"), photoId ? 1_000 : 3_800);
   if (photoId) {
     return {
       kind: "photo",
@@ -661,10 +660,9 @@ export function renderChannelView(
       caption: text,
       keyboard,
       entities,
-      richProductText,
     };
   }
-  return { kind: "text", text, keyboard, entities, richProductText };
+  return { kind: "text", text, keyboard, entities };
 }
 
 export function renderWalletInstructions(

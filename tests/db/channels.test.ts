@@ -12,6 +12,7 @@ import {
   channelUpdates,
   inventoryReservations,
   manualPaymentEvidence,
+  mediaBlobs,
   notificationIntents,
   orders,
   storeShippingZones,
@@ -1977,6 +1978,16 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     const rich = (await buyerSession(tenant.connectionId, buyerId)).session;
     expect(provider.message(rich.activeMessageId!)?.text).toContain("<tg-slideshow>");
     expect(provider.message(rich.activeMessageId!)?.text).toContain("tg://photo?id=gallery1");
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next ›");
+    expect((await buyerSession(tenant.connectionId, buyerId)).session.productPhotoIndex).toBe(1);
+    await db.delete(mediaBlobs).where(eq(mediaBlobs.mediaId, images[0].id));
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next ›");
+    const reduced = provider.message(rich.activeMessageId!)?.text;
+    expect(reduced).toContain('src="tg://photo?id=storefront"');
+    expect(reduced).toContain("Some images are unavailable.");
+    expect(reduced).not.toContain("<tg-slideshow>");
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Add to cart");
+    expect(provider.message(rich.activeMessageId!)?.text).toContain("In cart (1)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
     else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousFlag;

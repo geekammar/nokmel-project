@@ -1,114 +1,58 @@
 import { expect, it } from "vitest";
+import { renderRichProduct } from "../../src/modules/channels/render-rich";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
-import { renderRichView } from "../../src/modules/channels/render-rich";
+import type { ChannelProductView } from "../../src/modules/channels/view-models";
 
-it("escapes merchant text and photo URLs in the Rich product card", () => {
-  const rich = renderRichView({
-    kind: "photo",
-    photoUrl: "https://nokmel.test/image?a=1&b=2",
-    caption: "Tea <b>\n\nA & B",
-    keyboard: [],
-  }, "en");
-  expect(rich).toContain('src="https://nokmel.test/image?a=1&amp;b=2"');
-  expect(rich).toContain("<h1>Tea &lt;b&gt;</h1><p>A &amp; B</p>");
+const product: ChannelProductView = {
+  kind: "product",
+  product: {
+    id: "11111111-1111-4111-8111-111111111111",
+    skuId: "44444444-4444-4444-8444-444444444444",
+    slug: "tea",
+    name: "Tea <b>",
+    description: "Fresh & strong\nServe warm\n\nSecond paragraph.",
+    category: { id: "22222222-2222-4222-8222-222222222222", slug: "drinks", name: "Drinks" },
+    priceMinor: 12_500,
+    inStock: true,
+    imageMediaId: null,
+  },
+  cartQuantity: 2,
+  cartCount: 5,
+};
+
+it("renders product, formatted price and stock before the escaped summary", () => {
+  const html = renderRichProduct(product, "en", { count: 0, missing: false });
+  expect(html).toBe(
+    "<h1>Tea &lt;b&gt;</h1><h2>\u2066125 EGP\u2069</h2><p>In stock<br>In cart (2)</p>" +
+    "<p>Fresh &amp; strong Serve warm Second paragraph.</p>",
+  );
 });
 
-it("keeps the Native product price and availability in the Rich product card", () => {
-  const native = renderChannelView(
-    {
-      kind: "product",
-      product: {
-        id: "11111111-1111-4111-8111-111111111111",
-        skuId: "44444444-4444-4444-8444-444444444444",
-        slug: "tea",
-        name: "Tea",
-        description: "Fresh & strong <b>",
-        category: {
-          id: "22222222-2222-4222-8222-222222222222",
-          slug: "drinks",
-          name: "Drinks",
-        },
-        priceMinor: 12_500,
-        inStock: true,
-        imageMediaId: null,
-      },
-      cartQuantity: 2,
-      cartCount: 2,
-    },
-    { locale: "en", revision: 4, appOrigin: "https://nokmel.test" },
-  );
-  expect(native.kind).toBe("text");
-  if (native.kind !== "text") throw new Error("Expected a text product card.");
+it("summarizes long Arabic copy and offers the full description in Classic", () => {
+  const description = `السطر الأول\n${"وصف ".repeat(230)}آخر سطر`;
+  const arabic = { ...product, product: { ...product.product, name: "شاي", description, availableQuantity: 0 } };
+  const html = renderRichProduct(arabic, "ar", { count: 1, missing: true });
+  expect(html).toContain("<h1>شاي</h1><h2>\u2066125 ج.م\u2069</h2><p>غير متوفر");
+  expect(html).toContain('<figure><img src="tg://photo?id=storefront"/></figure>');
+  expect(html).toContain("بعض الصور غير متاحة.");
+  expect(html).not.toContain("آخر سطر");
+  expect(html).toContain("…</p>");
 
-  const rich = renderRichView(native, "en");
-  expect(rich).toContain("<h1>Tea</h1>");
-  expect(rich).toContain("<p>Drinks</p><p>Fresh &amp; strong &lt;b&gt;</p><p>\u2066125 EGP\u2069<br>In stock<br>In cart (2)</p>");
-  expect(rich).not.toContain("undefined");
+  const input = { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" } as const;
+  const { keyboard } = renderChannelView(arabic, input);
+  expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "g:5" }));
+  expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "pd:5" }));
+  expect(keyboard.flat().map(({ text }) => text)).not.toContain("+");
+  expect(renderChannelView(arabic, { ...input, productDetails: true })).toMatchObject({
+    kind: "text",
+    text: expect.stringContaining(description),
+  });
 });
 
-it("keeps the Native review totals, payment state and customer lines in Rich", () => {
-  const native = renderChannelView(
-    {
-      kind: "checkout",
-      step: "review",
-      items: [],
-      subtotalMinor: 25_000,
-      shippingFeeMinor: 2_500,
-      totalMinor: 27_500,
-      currency: "EGP",
-      customerName: "Buyer",
-      customerPhone: "01000000000",
-      addressText: "Cairo",
-      zoneId: "33333333-3333-4333-8333-333333333333",
-      zoneName: "Cairo",
-      paymentMethod: "cod",
-      paymentMethods: ["cod"],
-      zones: [],
-      quote: {
-        id: "44444444-4444-4444-8444-444444444444",
-        version: 2,
-        checkoutKey: "A".repeat(24),
-        paymentMethod: "cod",
-        paymentRecipientName: null,
-        paymentRecipientPhone: null,
-        paymentInstructions: null,
-        paymentExpiresAt: null,
-        customerName: "Buyer",
-        customerPhone: "01000000000",
-        addressText: "Cairo",
-        zoneName: "Cairo",
-        shippingFeeMinor: 2_500,
-        subtotalMinor: 25_000,
-        totalMinor: 27_500,
-        currency: "EGP",
-        lines: [
-          {
-            skuId: "55555555-5555-4555-8555-555555555555",
-            name: "Tea",
-            unitPriceMinor: 12_500,
-            quantity: 2,
-            lineTotalMinor: 25_000,
-          },
-        ],
-      },
-    },
-    { locale: "en", revision: 5, appOrigin: "https://nokmel.test" },
-  );
-  expect(native.kind).toBe("text");
-  if (native.kind !== "text") throw new Error("Expected a text review.");
-
-  const rich = renderRichView(native, "en");
-  expect(rich).toContain("<h1>Review your order before confirming</h1>");
-  expect(rich).toContain("Tea × 2 — \u2066250 EGP\u2069");
-  expect(rich).toContain("Subtotal: \u2066250 EGP\u2069");
-  expect(rich).toContain("Shipping: \u206625 EGP\u2069");
-  expect(rich).toContain("Total: \u2066275 EGP\u2069");
-  expect(rich).toContain("Cash on delivery — pending");
-  expect(rich).toContain("Name: Buyer");
-  expect(rich).toContain("Phone: 01000000000");
-  const buttons = native.keyboard.flat();
-  expect(buttons.map((button) => button.callbackData)).toEqual([
-    "e:5:n", "e:5:p", "e:5:a", "e:5:z", `f:5:${"A".repeat(24)}:2`, "g:5", "h:5",
-  ]);
-  expect(buttons[4]).toMatchObject({ text: expect.stringContaining("Confirm order"), style: "success" });
+it("references each gallery attachment in order and keeps a text-only empty fallback", () => {
+  const html = renderRichProduct(product, "en", { count: 2, missing: false });
+  expect(html).toContain('<tg-slideshow><img src="tg://photo?id=gallery0"/><img src="tg://photo?id=gallery1"/></tg-slideshow>');
+  const missing = renderRichProduct(product, "en", { count: 0, missing: true });
+  expect(missing).toContain("Some images are unavailable.");
+  expect(missing).not.toContain("<img");
 });
