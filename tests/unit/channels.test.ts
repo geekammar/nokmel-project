@@ -275,12 +275,12 @@ describe("channel-owned renderers", () => {
       expect(results.text).not.toContain("Tea");
       expect(results.text).toContain("【 🛍️ Products 】");
       expect(results.keyboard[0]).toEqual([{ text: "Tea · 🏷️ \u2066125 ج.م\u2069", callbackData: `p:4:${product.id}` }]);
-      const longName = "Very long mixed title شاي 2026 with details";
+      const longName = "Very long mixed title شاي 2026 with details in an extra large package size SKU 0007";
       const fallback = renderChannelView({
         kind: "results", title: "Products", cartCount: 0, hasPrevious: false, hasNext: false,
         items: [{ ...product, name: longName }],
       }, { locale: "en", revision: 4, appOrigin: "https://nokmel.test" });
-      expect(fallback).toMatchObject({ text: expect.stringContaining(`1. ${longName}\n🏷️ \u2066125 EGP\u2069`) });
+      expect(fallback).toMatchObject({ text: expect.stringContaining(`1. ${longName} · 🏷️ \u2066125 EGP\u2069`) });
       expect(fallback.keyboard[0]).toEqual([{ text: "View 1", callbackData: `p:4:${product.id}` }]);
     }
     expect(results.keyboard.flat().some((button) => button.text === "التالي")).toBe(true);
@@ -376,7 +376,7 @@ describe("channel-owned renderers", () => {
 });
 
 const mixedTitle = "شاي 🍵 <Tea>";
-const groupedPrice = "🏷️ \u20663,200.75 ج.م\u2069";
+const groupedPrice = "🏷️ السعر: \u20663,200.75 ج.م\u2069";
 const productEntities = [
   { type: "bold", offset: 0, length: mixedTitle.length },
   { type: "bold", offset: mixedTitle.length + 1, length: groupedPrice.length },
@@ -434,6 +434,27 @@ test("keeps the cart total separate from the selected product's quantity", () =>
     === `https://t.me/NokmelTestBot?start=p_${product.id}`)).toBe(true);
 });
 
+test("keeps the Android catalog product names in actionable rows when one item needs a fallback", () => {
+  const names = ["منتج QA-MEDIA-01 التجريبي", "باكارا روج 540", "لطافة خمرة", "لانكوم لا في إي بيل",
+    "إيف سان لوران ليبر أو دو بارفان"];
+  const normal = names.map((name, index) => ({
+    ...product, id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, name, priceMinor: 350_000,
+  }));
+  const exceptional = { ...product, name: "عطر ".repeat(25) + "إصدار 2026 سعة 100 مل" };
+  const view = renderChannelView({
+    kind: "results", catalogKind: "search", title: "النتائج", cartCount: 2, page: 2,
+    items: [...normal, exceptional], hasNext: true, hasPrevious: true,
+  }, { locale: "ar", revision: 9, appOrigin: "https://nokmel.test" });
+  if (view.kind !== "text") throw new Error("Expected a catalog text message.");
+  for (const [index, item] of normal.entries()) {
+    expect(view.text).not.toContain(item.name);
+    expect(view.keyboard[index]).toEqual([{ text: `${item.name} · 🏷️ \u20663,500 ج.م\u2069`, callbackData: `p:9:${item.id}` }]);
+  }
+  expect(view.text).toContain("الصفحة 2");
+  expect(view.text).toContain(exceptional.name);
+  expect(view.keyboard[5]).toEqual([{ text: "عرض 1", callbackData: `p:9:${exceptional.id}` }]);
+});
+
 test("sends and edits a truncated photo product with native caption spans and saved bytes", async () => {
   const descriptionStart = "x".repeat(218);
   const rendered = renderChannelView({
@@ -444,12 +465,13 @@ test("sends and edits a truncated photo product with native caption spans and sa
     cartCount: 0,
   }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
   if (rendered.kind !== "photo") throw new Error("Expected a product photo.");
-  expect(rendered.caption).toMatch(new RegExp(`الصورة 1 من 2\\n\\n${descriptionStart}…$`));
+  expect(rendered.caption).toContain(descriptionStart + "…");
+  expect(rendered.caption).toMatch(/معرض الصور · \u20661\/2\u2069\n\u200F● ○$/u);
   expect(rendered.keyboard.flat()).toContainEqual({ text: "الوصف الكامل", callbackData: "pd:5" });
   expect(rendered.entities).toEqual(productEntities);
   expect(rendered.keyboard[0]).toEqual([
-    { text: "› السابقة", callbackData: "pg:5:1" },
-    { text: "التالية ‹", callbackData: "pg:5:1" },
+    { text: "› الصورة السابقة", callbackData: "pg:5:1" },
+    { text: "الصورة التالية ‹", callbackData: "pg:5:1" },
   ]);
 
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -472,8 +494,8 @@ test("sends and edits a truncated photo product with native caption spans and sa
     expect(body.get("caption")).toBe(rendered.caption);
     expect(JSON.parse(String(body.get("caption_entities")))).toEqual(productEntities);
     expect(JSON.parse(String(body.get("reply_markup"))).inline_keyboard[0]).toEqual([
-      { text: "› السابقة", callback_data: "pg:5:1" },
-      { text: "التالية ‹", callback_data: "pg:5:1" },
+      { text: "› الصورة السابقة", callback_data: "pg:5:1" },
+      { text: "الصورة التالية ‹", callback_data: "pg:5:1" },
     ]);
     const file = body.get("image");
     if (!(file instanceof Blob)) throw new Error("Expected image bytes.");

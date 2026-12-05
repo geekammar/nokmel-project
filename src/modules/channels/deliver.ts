@@ -245,6 +245,22 @@ async function renderAndDeliverView(
   });
   const quantityWidgetEnabled = !options.forceNative && presentation.widget &&
     !!provider.sendQuantityWidget && !!provider.answerQuantityWidget;
+  async function readPhoto(id: string): Promise<Blob | null> {
+    const media = await readMediaForViewer(db, null, id).catch((error: unknown) => {
+      if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
+      throw error;
+    });
+    return media?.storeId === connection.storeId
+      ? new Blob([new Uint8Array(media.bytes)], { type: media.contentType })
+      : null;
+  }
+
+  const view = loaded.view;
+  const imageIds = view.kind === "product"
+    ? view.imageMediaIds ?? (view.product.imageMediaId ? [view.product.imageMediaId] : []) : [];
+  const galleryPhotos = options.omitPhoto || notice === "product_details"
+    ? [] : await Promise.all(imageIds.map(readPhoto));
+  const availablePhotoIndexes = galleryPhotos.flatMap((photo, index) => photo ? [index] : []);
   const rendered = renderChannelView(loaded.view, {
     locale: session.locale,
     revision: session.navigationRevision,
@@ -252,6 +268,7 @@ async function renderAndDeliverView(
     botUsername: connection.botUsername,
     quantityWidgetEnabled,
     productDetails: notice === "product_details",
+    availablePhotoIndexes,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct
@@ -273,13 +290,15 @@ async function renderAndDeliverView(
     ? session.locale === "ar" ? "العرض الكلاسيكي · /cart · /orders · /product · /checkout"
       : "Classic view · /cart · /orders · /product · /checkout"
     : "";
-  const content = prefix + (rendered.kind === "photo" ? rendered.caption : rendered.text) +
-    (recoveryHint ? `\n\n${recoveryHint}` : "");
+  const recoveryPrefix = recoveryHint && view.kind === "product" ? `${recoveryHint}\n\n` : "";
+  const contentPrefix = prefix + recoveryPrefix;
+  const content = contentPrefix + (rendered.kind === "photo" ? rendered.caption : rendered.text) +
+    (recoveryHint && !recoveryPrefix ? `\n\n${recoveryHint}` : "");
   const text = truncateTelegramText(content, rendered.kind === "photo" ? 1_000 : 3_800);
   const preservedLength = text === content ? text.length : text.length - 1;
   const headingLength = prefix ? 0 : text.split("\n", 1)[0].length;
   const entities: TelegramBoldEntity[] | undefined = rendered.entities
-    ?.map((entity) => ({ ...entity, offset: prefix.length + entity.offset }))
+    ?.map((entity) => ({ ...entity, offset: contentPrefix.length + entity.offset }))
     .filter((entity) => entity.offset + entity.length <= preservedLength)
     ?? (headingLength ? [{ type: "bold", offset: 0, length: headingLength }] : undefined);
   let payload: RenderedChannelView =
@@ -287,18 +306,10 @@ async function renderAndDeliverView(
       ? { ...rendered, caption: text, entities }
       : { ...rendered, text, entities };
 
-  async function readPhoto(id: string): Promise<Blob | null> {
-    const media = await readMediaForViewer(db, null, id).catch((error: unknown) => {
-      if (error instanceof AppError && [401, 403, 404].includes(error.status)) return null;
-      throw error;
-    });
-    return media?.storeId === connection.storeId
-      ? new Blob([new Uint8Array(media.bytes)], { type: media.contentType })
-      : null;
-  }
-
   const selectedMediaId = rendered.kind === "photo" ? rendered.mediaId : undefined;
-  const photo = selectedMediaId && !options.omitPhoto ? await readPhoto(selectedMediaId) ?? undefined : undefined;
+  const photo = selectedMediaId && !options.omitPhoto
+    ? (view.kind === "product" ? galleryPhotos[imageIds.indexOf(selectedMediaId)] : await readPhoto(selectedMediaId)) ?? undefined
+    : undefined;
   if (payload.kind === "photo" && (options.omitPhoto || (payload.mediaId && !photo))) {
     const mediaNotice = session.locale === "ar" ? "تعذّر عرض الصورة." : "The image could not be displayed.";
     payload = {
@@ -308,7 +319,9 @@ async function renderAndDeliverView(
       entities,
     };
   }
-  const view = loaded.view;
+  if (payload.kind === "text" && imageIds.length && !availablePhotoIndexes.length && notice !== "product_details") {
+    payload.text += session.locale === "ar" ? "\n\nتعذّر عرض الصورة." : "\n\nThe image could not be displayed.";
+  }
   const showWidget = quantityWidgetEnabled && view.kind === "product" &&
     view.selectingQuantity && view.product.inStock;
   const renderAgain = (overrides: Partial<typeof options>, current = session) =>
@@ -322,14 +335,11 @@ async function renderAndDeliverView(
     view.kind === "product" && !showWidget && !options.forceNative && notice !== "product_details" &&
     !prefix && presentation.rich && provider.sendRichMessage && provider.editRichMessage
   ) {
-    const ids = view.imageMediaIds ?? (view.product.imageMediaId ? [view.product.imageMediaId] : []);
-    const selected = Math.max(0, ids.indexOf(selectedMediaId ?? ""));
-    const ordered = [...ids.slice(selected), ...ids.slice(0, selected)];
-    const photos = options.omitPhoto ? [] : (await Promise.all(
-      ordered.map((id) => id === selectedMediaId ? photo ?? null : readPhoto(id)),
-    )).filter((image): image is Blob => image !== null);
+    const selected = Math.max(0, imageIds.indexOf(selectedMediaId ?? ""));
+    const photos = [...galleryPhotos.slice(selected), ...galleryPhotos.slice(0, selected)]
+      .filter((image): image is Blob => image !== null);
     rich = {
-      html: renderRichProduct(view, session.locale, { count: photos.length, missing: photos.length < ids.length }),
+      html: renderRichProduct(view, session.locale, { count: photos.length, missing: photos.length < imageIds.length }),
       ...(photos.length > 1 ? { gallery: photos } : { photo: photos[0] }),
     };
   }

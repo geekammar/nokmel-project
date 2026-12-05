@@ -1944,12 +1944,13 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     const view = (await buyerSession(tenant.connectionId, buyerId)).session;
     const messageId = view.activeMessageId!;
     expect(provider.message(messageId)?.photoUrl).toContain(images[0].id);
-    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next ›");
+    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next photo ›");
     expect(provider.message(messageId)?.photoUrl).toContain(images[1].id);
+    expect(provider.message(messageId)?.text).toMatch(/Product gallery · \u20662\/2\u2069\n○ ●$/u);
     expect((await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId).toBe(messageId);
-    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next ›");
+    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next photo ›");
     expect(provider.message(messageId)?.photoUrl).toContain(images[0].id);
-    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Previous");
+    await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Previous photo");
     expect(provider.message(messageId)?.photoUrl).toContain(images[1].id);
     await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Full description");
     const details = (await buyerSession(tenant.connectionId, buyerId)).session;
@@ -1984,8 +1985,8 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     const fallback = (await buyerSession(tenant.connectionId, "500002")).session;
     expect(fallback.activeMessageKind).toBe("text");
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      text: expect.stringContaining("Classic tea\n🏷️ \u2066125 EGP\u2069"),
-      entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 13 }],
+      text: expect.stringContaining("Classic tea\n🏷️ Price: \u2066125 EGP\u2069"),
+      entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 20 }],
     }));
     expect(provider.message(fallback.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Add to cart");
     sendMessage.mockRestore();
@@ -1996,16 +1997,23 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     const rich = (await buyerSession(tenant.connectionId, buyerId)).session;
     expect(provider.message(rich.activeMessageId!)?.text).toContain("<tg-slideshow>");
     expect(provider.message(rich.activeMessageId!)?.text).toContain("tg://photo?id=gallery1");
-    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next ›");
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next photo ›");
     expect((await buyerSession(tenant.connectionId, buyerId)).session.productPhotoIndex).toBe(1);
     await db.delete(mediaBlobs).where(eq(mediaBlobs.mediaId, images[0].id));
-    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next ›");
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Next photo ›");
     const reduced = provider.message(rich.activeMessageId!)?.text;
     expect(reduced).toContain('src="tg://photo?id=storefront"');
     expect(reduced).toContain("Some images are unavailable.");
     expect(reduced).not.toContain("<tg-slideshow>");
     await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Add to cart");
     expect(provider.message(rich.activeMessageId!)?.text).toContain("In cart (1)");
+    await sendText(tenant, provider, buyerId, "/simple");
+    const native = (await buyerSession(tenant.connectionId, buyerId)).session;
+    const remaining = provider.message(native.activeMessageId!);
+    expect(remaining?.photoUrl).toContain(images[1].id);
+    expect(remaining?.text).not.toContain("Product gallery");
+    expect(remaining?.keyboard?.flat().some((entry) => entry.callbackData?.startsWith("pg:"))).toBe(false);
+    expect(remaining?.text).toContain("In cart (1)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
     else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousFlag;
@@ -2778,7 +2786,7 @@ test("a quantity widget above available stock is rejected and refreshed to a Nat
     expect(nativeCall).toMatchObject({
       entities: [
         { type: "bold", offset: titleOffset, length: 11 },
-        { type: "bold", offset: titleOffset + 12, length: 13 },
+        { type: "bold", offset: titleOffset + 12, length: 20 },
       ],
     });
     expect(refreshed?.text).not.toContain("Choose quantity");
