@@ -23,7 +23,7 @@ const product: ChannelProductView = {
 it("renders product, formatted price and stock before the escaped summary", () => {
   const html = renderRichProduct(product, "en", { count: 0, missing: false });
   expect(html).toBe(
-    "<h1>Tea &lt;b&gt;</h1><h2>\u2066125 EGP\u2069</h2><p>In stock<br>In cart (2)</p>" +
+    "<h1>Tea &lt;b&gt;</h1><h2>🏷️ \u2066125 EGP\u2069</h2><p>In stock<br>In cart (2)</p>" +
     "<p>Fresh &amp; strong Serve warm Second paragraph.</p>",
   );
 });
@@ -32,7 +32,7 @@ it("summarizes long Arabic copy and offers the full description in Classic", () 
   const description = `السطر الأول\n${"وصف ".repeat(230)}آخر سطر`;
   const arabic = { ...product, product: { ...product.product, name: "شاي", description, availableQuantity: 0 } };
   const html = renderRichProduct(arabic, "ar", { count: 1, missing: true });
-  expect(html).toContain("<h1>شاي</h1><h2>\u2066125 ج.م\u2069</h2><p>غير متوفر");
+  expect(html).toContain("<h1>شاي</h1><h2>🏷️ \u2066125 ج.م\u2069</h2><p>غير متوفر");
   expect(html).toContain('<figure><img src="tg://photo?id=storefront"/></figure>');
   expect(html).toContain("بعض الصور غير متاحة.");
   expect(html).not.toContain("آخر سطر");

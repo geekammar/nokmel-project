@@ -356,7 +356,7 @@ const en: ChannelBotCopy = {
 
 export const channelBotCopy: Record<"ar" | "en", ChannelBotCopy> = { ar, en };
 
-// EGP is the only storefront currency. Keep the established Latin digits and suffix.
+// Keep the established Latin digits and currency-specific suffix.
 export const channelPriceNumber = {
   minorPerMajor: 100,
   locale: "en",
@@ -365,8 +365,21 @@ export const channelPriceNumber = {
 
 const priceNumber = new Intl.NumberFormat(channelPriceNumber.locale, channelPriceNumber.options);
 
-export function formatChannelPrice(minor: number, locale: "ar" | "en"): string {
+export function formatChannelPrice(minor: number, locale: "ar" | "en", currency: "EGP" | "SAR" = "EGP"): string {
   const amount = priceNumber.format(minor / channelPriceNumber.minorPerMajor);
   // Keep the price and suffix together in both LTR and RTL surroundings.
-  return `\u2066${amount} ${channelBotCopy[locale].currency}\u2069`;
+  const suffix = currency === "EGP" ? channelBotCopy[locale].currency : locale === "ar" ? "ر.س" : "SAR";
+  return `\u2066${amount} ${suffix}\u2069`;
+}
+
+export const storefrontIcon = {
+  home: "🏠", products: "🛍️", categories: "🗂️", search: "🔍", cart: "🛒",
+  edit: "✏️", price: "🏷️", total: "💰", shipping: "🚚", payment: "💳",
+  cash: "💵", orders: "📦", review: "📋", address: "📍", language: "🌐",
+  support: "💬", confirmed: "✅", pending: "⏳", attention: "⚠️",
+  cancelled: "❌", remove: "🗑️", discount: "🎟️", back: "↩",
+} as const;
+
+export function formatProductPrice(minor: number, locale: "ar" | "en", currency: "EGP" | "SAR" = "EGP"): string {
+  return `${storefrontIcon.price} ${formatChannelPrice(minor, locale, currency)}`;
 }

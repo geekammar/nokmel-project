@@ -135,6 +135,7 @@ export function createNotificationTransport(
           token: botTokenFor(connection),
           chatId: buyer.providerUserId,
           text: rendered.text,
+          entities: rendered.entities,
           keyboard: rendered.keyboard,
         });
         return { outcome: "sent", providerMessageId: sent.messageId };

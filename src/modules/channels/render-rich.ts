@@ -1,4 +1,4 @@
-import { channelBotCopy, formatChannelPrice } from "./copy";
+import { channelBotCopy, formatProductPrice } from "./copy";
 import { productAvailability, productDescriptionPreview } from "./render-telegram";
 import type { ChannelProductView } from "./view-models";
 
@@ -29,7 +29,7 @@ export function renderRichProduct(
 
   return [
     `<h1>${escapeHtml(product.name)}</h1>`,
-    `<h2>${escapeHtml(formatChannelPrice(product.priceMinor, locale))}</h2>`,
+    `<h2>${escapeHtml(formatProductPrice(product.priceMinor, locale))}</h2>`,
     `<p>${status.map(escapeHtml).join("<br>")}</p>`,
     image,
     missing,

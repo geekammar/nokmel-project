@@ -113,6 +113,8 @@ export async function loadChannelView(
     return {
       view: {
         kind: "results",
+        page: stack.length + 1,
+        catalogKind: session.searchQuery ? "search" : "browse",
         cartCount: countCartUnits(cart),
         title,
         items: page.items,
