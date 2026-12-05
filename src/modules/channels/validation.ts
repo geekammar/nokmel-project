@@ -154,6 +154,9 @@ export type ChannelCallback =
         | "cart"
         | "cart_next"
         | "cart_previous"
+        | "cart_edit"
+        | "cart_edit_list"
+        | "cart_done"
         | "checkout_start"
         | "orders"
         | "orders_next"
@@ -163,7 +166,7 @@ export type ChannelCallback =
       revision: number;
     }
   | { action: "locale"; revision: number; locale: "ar" | "en" }
-  | { action: "category" | "product" | "add_to_cart" | "remove_item" | "zone"; revision: number; id: string }
+  | { action: "category" | "product" | "add_to_cart" | "remove_item" | "cart_select" | "zone"; revision: number; id: string }
   | { action: "gallery"; revision: number; index: number }
   | { action: "qty"; revision: number; id: string; quantity: number }
   | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
@@ -190,6 +193,9 @@ const CALLBACK_ACTIONS = {
   g: "cart",
   gn: "cart_next",
   gp: "cart_previous",
+  ge: "cart_edit",
+  gl: "cart_edit_list",
+  gd: "cart_done",
   o: "checkout_start",
   m: "orders",
   w: "orders_next",
@@ -217,6 +223,7 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
   if (callback.action === "add_to_cart") {
     return `t:${callback.revision}:${callback.id}`;
   }
+  if (callback.action === "cart_select") return `gs:${callback.revision}:${callback.id}`;
   if (callback.action === "remove_item") {
     return `r:${callback.revision}:${callback.id}`;
   }
@@ -274,6 +281,9 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
   ) {
     const action = prefix === "t" ? "add_to_cart" : prefix === "r" ? "remove_item" : "zone";
     return { action, revision, id: argument.toLowerCase() };
+  }
+  if (prefix === "gs" && isUuid(argument) && extra === undefined) {
+    return { action: "cart_select", revision, id: argument.toLowerCase() };
   }
   if (prefix === "pg" && argument && /^[0-5]$/.test(argument) && extra === undefined) {
     return { action: "gallery", revision, index: Number(argument) };
