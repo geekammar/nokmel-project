@@ -2328,6 +2328,7 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
   const tenant = await checkoutTenant(admin, provider, { wallet: true, onHand: 5 });
   const first = await checkoutToReview(tenant, provider, "500001", { wallet: true });
+  const beforeConfirm = provider.state.nextMessageId;
   expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
     updateId: nextUpdateId(),
     from: "500001",
@@ -2351,6 +2352,17 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(instructions?.text).toContain("EGP");
   expect(instructions?.text).toContain("Nokmel Wallet");
   expect(instructions?.text).toContain("01000000000");
+  expect(instructions?.text).toContain("We received your order");
+  expect([...provider.state.messages.values()].filter((message) =>
+    message.chatId === "500001" && message.id >= beforeConfirm && !message.deleted,
+  )).toEqual([instructions]);
+  expect(provider.message(first.reviewMessageId)?.deleted).toBe(true);
+  expect((await db.select().from(notificationIntents).where(eq(notificationIntents.orderId, walletOrder.id)))
+    .map(({ kind }) => kind)).toEqual(["wallet_instructions"]);
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from: "500001", messageId: first.reviewMessageId, data: first.confirmData,
+  }), provider)).toBe("processed");
+  expect(orderMessages(provider, "500001", walletOrder.orderNumber)).toEqual([instructions]);
 
   const sessionAfterConfirm = await buyerSession(tenant.connectionId, "500001");
   expect(sessionAfterConfirm.session.paymentOrderId).toBe(walletOrder.id);
@@ -2385,7 +2397,10 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   );
   expect(ack).toBeTruthy();
   expect(ack?.keyboard?.flat().map((button) => button.text)).toContain("Return");
-  expect(ack?.text).toContain("not verified until the store approves it");
+  expect(ack?.text).toContain("The store will review your transfer proof.");
+  expect(ack?.keyboard?.flat()).toContainEqual(expect.objectContaining({ text: "Track order" }));
+  expect(await clickButton(tenant, provider, "500001", ack!.id, (text) => text === "Track order")).toBe("processed");
+  expect((await buyerSession(tenant.connectionId, "500001")).session.lastOrderId).toBe(walletOrder.id);
   const [referenced] = await db
     .select()
     .from(manualPaymentEvidence)
@@ -2936,6 +2951,13 @@ test("pages the same Classic cart and shows changed prices without altering quan
   const { buyer } = await buyerSession(tenant.connectionId, buyerId);
   const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
   expect(cart.items.map(({ quantity }) => quantity)).toEqual([1, 1, 1, 1, 1]);
+  expect(provider.message(activeId)?.keyboard?.flat().map(({ text }) => text)).toEqual(expect.arrayContaining(["+", "−"]));
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "+");
+  expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items.map(({ quantity }) => quantity))
+    .toEqual([1, 1, 1, 1, 2]);
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "−");
+  expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items.map(({ quantity }) => quantity))
+    .toEqual([1, 1, 1, 1, 1]);
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Remove 5");
   expect(provider.message(activeId)?.text).toContain("Your cart (4)");
   expect(provider.message(activeId)?.text).not.toContain("Page 2");
