@@ -1801,7 +1801,10 @@ test("shows reserved stock shortages without looping and confirms after reducing
   expect(provider.message(cartMessageId)?.keyboard?.flat().some((button) => checkoutButton(button.text))).toBe(false);
   expect(await confirm()).toBe("processed");
 
+  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "Edit cart");
+  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "1. Classic tea");
   await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "−");
+  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "Done");
   await clickButton(tenant, provider, buyerId, cartMessageId, checkoutButton);
   const review = (await buyerSession(tenant.connectionId, buyerId)).session;
   expect(review.checkoutStep).toBe("review");
@@ -2951,6 +2954,12 @@ test("pages the same Classic cart and shows changed prices without altering quan
   const { buyer } = await buyerSession(tenant.connectionId, buyerId);
   const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
   expect(cart.items.map(({ quantity }) => quantity)).toEqual([1, 1, 1, 1, 1]);
+  expect(provider.message(activeId)?.text).toContain("Entire cart summary");
+  expect(provider.message(activeId)?.keyboard?.flat().map(({ text }) => text)).not.toContain("+");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Edit cart");
+  expect(provider.message(activeId)?.text).toContain("Page 2 of 2");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "5. Tea 5");
+  expect((await session()).activeMessageId).toBe(activeId);
   expect(provider.message(activeId)?.keyboard?.flat().map(({ text }) => text)).toEqual(expect.arrayContaining(["+", "−"]));
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "+");
   expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items.map(({ quantity }) => quantity))
@@ -2958,7 +2967,10 @@ test("pages the same Classic cart and shows changed prices without altering quan
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "−");
   expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items.map(({ quantity }) => quantity))
     .toEqual([1, 1, 1, 1, 1]);
-  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Remove 5");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Remove");
+  expect(provider.message(activeId)?.text).toContain("Choose an item to edit.");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Done");
+  expect((await session()).activeMessageId).toBe(activeId);
   expect(provider.message(activeId)?.text).toContain("Your cart (4)");
   expect(provider.message(activeId)?.text).not.toContain("Page 2");
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Continue to checkout");

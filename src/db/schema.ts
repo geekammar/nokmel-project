@@ -713,6 +713,7 @@ export const channelBuyerSessions = pgTable(
     checkoutQuoteId: uuid("checkout_quote_id"),
     checkoutZoneQuery: text("checkout_zone_query"),
     cartPage: integer("cart_page").notNull().default(0),
+    cartEditor: jsonb("cart_editor").$type<{ skuId: string | null }>(),
     productPhotoIndex: integer("product_photo_index").notNull().default(0),
     checkoutInputUpdateId: bigint("checkout_input_update_id", { mode: "number" }),
     paymentOrderId: uuid("payment_order_id"),

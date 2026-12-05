@@ -50,6 +50,10 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   cart: { role: "primary", icon: "🛒" },
   cart_next: { role: "navigation" },
   cart_previous: { role: "navigation" },
+  cart_edit: { role: "secondary" },
+  cart_edit_list: { role: "navigation" },
+  cart_select: { role: "navigation" },
+  cart_done: { role: "navigation" },
   quantity: { role: "primary", icon: "➕" },
   add_to_cart: { role: "primary", icon: "🛒", style: "success" },
   checkout_start: { role: "primary", icon: "✅", style: "success" },
@@ -309,66 +313,87 @@ export function renderChannelView(
     const page = Math.min(view.page ?? 0, pageCount - 1);
     const start = page * CART_PAGE_SIZE;
     const items = view.items.slice(start, start + CART_PAGE_SIZE);
-    const lines = [`${copy.cartTitle} (${pieces})`, ""];
-    if (pageCount > 1) lines.push(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`, "");
-    for (const [index, item] of items.entries()) {
-      lines.push(
-        `${start + index + 1}. ${truncateTelegramText(item.name, 100)}`,
-        `${item.quantity} × ${formatChannelPrice(item.unitPriceMinor, locale)} = ${formatChannelPrice(item.lineTotalMinor, locale)}`,
-      );
-      if (item.unavailable) lines.push(ar ? "الصنف غير متاح الآن. أزله للمتابعة." : "Unavailable. Remove this item to continue.");
-      else if (item.availableQuantity !== null) lines.push(copy.cartAvailableQuantity(item.availableQuantity));
-      if (item.priceChanged) lines.push(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
+    const selected = items.find(({ skuId }) => skuId === view.editor?.skuId);
+    const divider = "──────────";
+    let text = "";
+    const entities: TelegramBoldEntity[] = [];
+    function line(value: string, bold = false) {
+      if (text) text += "\n";
+      if (bold) entities.push({ type: "bold", offset: text.length, length: value.length });
+      text += value;
     }
-    const shipping = view.shippingFeeMinor;
-    lines.push("", `${copy.subtotal}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
-    if (shipping == null) {
-      lines.push(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+    const heading = (item: typeof items[number], index: number) => `${start + index + 1}. ${item.name}`;
+
+    line(view.editor ? (ar ? "تعديل السلة" : "Edit cart") : `${copy.cartTitle} (${pieces})`, true);
+    if (!selected && pageCount > 1) {
+      line(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`);
+    }
+    line("");
+    const keyboard: TelegramKeyboard = [];
+    if (view.editor && !selected) {
+      line(ar ? "اختر الصنف الذي تريد تعديله." : "Choose an item to edit.");
+      for (const [index, item] of items.entries()) {
+        keyboard.push([button(heading(item, index), { action: "cart_select", revision, id: item.skuId })]);
+      }
     } else {
-      lines.push(
-        `${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`,
-        `${copy.total}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`,
-      );
+      for (const [index, item] of items.entries()) {
+        if (selected && item !== selected) continue;
+        if (!selected && index > 0) line(divider);
+        line(truncateTelegramText(heading(item, index), 100), true);
+        const amount = formatChannelPrice(item.lineTotalMinor, locale);
+        line(item.quantity === 1
+          ? `${ar ? "قطعة واحدة" : "1 unit"} · ${amount}`
+          : `${item.quantity} × ${formatChannelPrice(item.unitPriceMinor, locale)} = ${amount}`);
+        if (item.unavailable) line(ar ? "الصنف غير متاح الآن. أزله للمتابعة." : "Unavailable. Remove this item to continue.");
+        else if (item.availableQuantity !== null) line(copy.cartAvailableQuantity(item.availableQuantity));
+        if (item.priceChanged) line(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
+      }
     }
+    line(divider);
+    line(pageCount > 1
+      ? (ar ? "ملخص السلة بالكامل" : "Entire cart summary")
+      : (ar ? "ملخص السلة" : "Cart summary"), true);
+    line(`${ar ? "مجموع المنتجات" : "Items subtotal"}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
+    const shipping = view.shippingFeeMinor;
+    if (shipping == null) {
+      line(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+    } else {
+      line(`${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
+      line(`${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
+    }
+
     const blocked = view.items.some((item) => item.unavailable || item.availableQuantity !== null);
-    if (blocked && !items.some((item) => item.unavailable || item.availableQuantity !== null)) {
-      lines.push(ar ? "راجع الأصناف غير المتاحة أو الناقصة في الصفحات الأخرى." : "Review unavailable items or stock shortages on the other pages.");
+    if (!view.editor && blocked && !items.some((item) => item.unavailable || item.availableQuantity !== null)) {
+      line(ar ? "راجع الأصناف غير المتاحة أو الناقصة في الصفحات الأخرى." : "Review unavailable items or stock shortages on the other pages.");
     }
-    const keyboard: TelegramKeyboard = items.flatMap((item, index) => {
-      const position = view.items.length > 1 ? ` ${start + index + 1}` : "";
-      const heading = position ? `${start + index + 1}. ${item.name}` : item.name;
+    if (selected) {
       const controls: TelegramInlineButton[] = [];
-      if (!item.unavailable) {
-        controls.push(button("−", {
-          action: "qty", revision, id: item.skuId, quantity: item.quantity - 1,
-        }));
-        const limit = Math.min(CART_QUANTITY_MAX, item.quantityLimit ?? CART_QUANTITY_MAX);
-        if (item.availableQuantity === null && item.quantity < limit) {
-          controls.push(button("+", {
-            action: "qty", revision, id: item.skuId, quantity: item.quantity + 1,
-          }));
+      const id = selected.skuId;
+      if (!selected.unavailable) {
+        controls.push(button("−", { action: "qty", revision, id, quantity: selected.quantity - 1 }));
+        const limit = Math.min(CART_QUANTITY_MAX, selected.quantityLimit ?? CART_QUANTITY_MAX);
+        if (selected.availableQuantity === null && selected.quantity < limit) {
+          controls.push(button("+", { action: "qty", revision, id, quantity: selected.quantity + 1 }));
         }
       }
-      controls.push(button(`${copy.remove}${position}`, { action: "remove_item", revision, id: item.skuId }));
-      if (item.unavailable) return [controls];
-      return [[button(heading, { action: "product", revision, id: item.productId })], controls];
-    });
-    if (pageCount > 1) {
+      controls.push(button(copy.remove, { action: "remove_item", revision, id }));
+      keyboard.push(controls);
+      if (view.items.length > 1) {
+        keyboard.push([button(ar ? "اختيار صنف آخر" : "Choose another item", { action: "cart_edit_list", revision })]);
+      }
+    } else if (pageCount > 1) {
       keyboard.push([
         ...(page > 0 ? [button(ar ? "السابق" : "Previous", { action: "cart_previous", revision })] : []),
         ...(page + 1 < pageCount ? [button(ar ? "التالي" : "Next", { action: "cart_next", revision })] : []),
       ]);
     }
-    if (!blocked) {
-      keyboard.push([button(copy.checkout, { action: "checkout_start", revision: input.revision })]);
+    if (view.editor) {
+      keyboard.push([button(ar ? "تم" : "Done", { action: "cart_done", revision })]);
+    } else {
+      if (!blocked) keyboard.push([button(ar ? "إتمام الطلب" : copy.checkout, { action: "checkout_start", revision })]);
+      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision })], [resume]);
     }
-    keyboard.push([resume]);
-    keyboard.push(...commonRows(input.locale, input.revision));
-    return {
-      kind: "text",
-      text: truncateTelegramText(lines.join("\n"), 3_800),
-      keyboard,
-    };
+    return { kind: "text", text, keyboard, entities };
   }
 
   if (view.kind === "checkout") {

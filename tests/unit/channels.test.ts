@@ -299,39 +299,57 @@ describe("channel-owned renderers", () => {
     }
   });
 
-  test("cart roles preserve remove, quantity and checkout availability", () => {
+  test("separates the cart summary from item controls and shows the final total only with known shipping", () => {
     const item = {
       skuId: product.skuId,
       productId: product.id,
-      name: "شاي Tea",
+      name: "شاي 🍵 Tea",
       unitPriceMinor: 160_025,
       quantity: 2,
       lineTotalMinor: 320_050,
       availableQuantity: null,
     };
     const input = { locale: "ar", revision: 9, appOrigin: "https://nokmel.test" } as const;
-    const cart = renderChannelView({ kind: "cart", items: [item], subtotalMinor: 320_050, currency: "EGP" }, input);
-    expect(cart).toMatchObject({ kind: "text", text: expect.stringContaining("المجموع الفرعي: \u20663,200.5 ج.م\u2069") });
-    expect(cart).toMatchObject({ text: expect.stringContaining("يُحسب عند إتمام الطلب") });
-    const knownShipping = renderChannelView({
-      kind: "cart", items: [item], subtotalMinor: 320_050, shippingFeeMinor: 5000, currency: "EGP",
-    }, input);
-    expect(knownShipping).toMatchObject({ text: expect.stringContaining("الإجمالي: \u20663,250.5 ج.م\u2069") });
-    expect(cart.keyboard.slice(0, 3)).toEqual([
-      [{ text: "شاي Tea", callbackData: `p:9:${product.id}` }],
-      [
-        { text: "−", callbackData: `q:9:${product.skuId}:1` },
-        { text: "+", callbackData: `q:9:${product.skuId}:3` },
-        { text: "🗑️ إزالة", callbackData: `r:9:${product.skuId}`, style: "danger" },
-      ],
-      [{ text: "✅ متابعة الطلب", callbackData: "o:9", style: "success" }],
+    const view = { kind: "cart", subtotalMinor: 320_050, currency: "EGP" } as const;
+    const cart = renderChannelView({ ...view, items: [item] }, input);
+    if (cart.kind !== "text") throw new Error("Expected a text cart.");
+    expect(cart.text).toContain("2 × \u20661,600.25 ج.م\u2069 = \u20663,200.5 ج.م\u2069");
+    expect(cart.text).toContain("مجموع المنتجات: \u20663,200.5 ج.م\u2069");
+    expect(cart.text).toContain("يُحسب عند إتمام الطلب");
+    expect(cart.text).not.toContain("الإجمالي للدفع");
+    expect(cart.entities?.map(({ offset, length }) => cart.text.slice(offset, offset + length)))
+      .toEqual(["سلة الطلب (2)", "1. شاي 🍵 Tea", "ملخص السلة"]);
+    expect(cart.keyboard).toEqual([
+      [{ text: "✅ إتمام الطلب", callbackData: "o:9", style: "success" }],
+      [{ text: "تعديل السلة", callbackData: "ge:9" }],
+      [{ text: "متابعة التسوق", callbackData: "rs:9" }],
     ]);
-    const shortStock = renderChannelView({
-      kind: "cart", items: [{ ...item, availableQuantity: 1 }], subtotalMinor: 320_050, currency: "EGP",
-    }, input);
-    expect(shortStock.keyboard.flat().map((entry) => entry.callbackData)).not.toContain("o:9");
-    expect(shortStock.keyboard[1]).toEqual([cart.keyboard[1][0], cart.keyboard[1][2]]);
-    expect(shortStock.keyboard.flat()).toContainEqual({ text: "متابعة التسوق", callbackData: "rs:9" });
+
+    const knownShipping = renderChannelView({ ...view, items: [item], shippingFeeMinor: 5000 }, input);
+    expect(knownShipping).toMatchObject({ text: expect.stringContaining("الإجمالي للدفع: \u20663,250.5 ج.م\u2069") });
+
+    const single = { ...item, quantity: 1, lineTotalMinor: item.unitPriceMinor };
+    const freeShipping = renderChannelView({ ...view, items: [single], subtotalMinor: single.lineTotalMinor, shippingFeeMinor: 0 }, input);
+    expect(freeShipping).toMatchObject({ text: expect.stringContaining("قطعة واحدة · \u20661,600.25 ج.م\u2069") });
+    expect(freeShipping).toMatchObject({ text: expect.not.stringContaining("1 ×") });
+    expect(freeShipping).toMatchObject({ text: expect.stringContaining("الإجمالي للدفع: \u20661,600.25 ج.م\u2069") });
+
+    const picker = renderChannelView({ ...view, items: [item], editor: { skuId: null } }, input);
+    expect(picker.keyboard.flat()).toEqual([
+      { text: "1. شاي 🍵 Tea", callbackData: `gs:9:${item.skuId}` },
+      { text: "تم", callbackData: "gd:9" },
+    ]);
+    const editor = renderChannelView({ ...view, items: [item], editor: { skuId: item.skuId } }, input);
+    expect(editor.keyboard[0]).toEqual([
+      { text: "−", callbackData: `q:9:${item.skuId}:1` },
+      { text: "+", callbackData: `q:9:${item.skuId}:3` },
+      { text: "🗑️ إزالة", callbackData: `r:9:${item.skuId}`, style: "danger" },
+    ]);
+    const shortStock = { ...item, availableQuantity: 1 };
+    const blocked = renderChannelView({ ...view, items: [shortStock] }, input);
+    expect(blocked.keyboard.flat().map((entry) => entry.callbackData)).not.toContain("o:9");
+    const shortStockEditor = renderChannelView({ ...view, items: [shortStock], editor: { skuId: item.skuId } }, input);
+    expect(shortStockEditor.keyboard[0]).toEqual([editor.keyboard[0][0], editor.keyboard[0][2]]);
   });
 });
 

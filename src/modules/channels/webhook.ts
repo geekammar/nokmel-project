@@ -127,6 +127,7 @@ function patchValues(patch: SessionPatch): SessionPatch {
     productId: patch.productId,
     productPhotoIndex: patch.productPhotoIndex,
     cartPage: patch.cartPage,
+    cartEditor: patch.view === "cart" ? patch.cartEditor : null,
     inputState: patch.inputState,
     pendingProductId: patch.pendingProductId,
     navigationRevision: patch.navigationRevision,

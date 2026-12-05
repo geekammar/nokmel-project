@@ -145,6 +145,7 @@ export async function loadChannelView(
           };
         }),
         page: session.cartPage,
+        editor: session.cartEditor,
         shippingFeeMinor: zones.find(({ id }) => id === zoneId)?.feeMinor ?? null,
         subtotalMinor: cart.subtotalMinor,
         currency: "EGP",
