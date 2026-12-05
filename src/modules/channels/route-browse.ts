@@ -421,6 +421,7 @@ export async function routeCallback(
     session: ChannelBuyerSession;
     callback: ChannelCallback;
     messageId: number;
+    widgetEnabled: boolean;
     now?: Date;
   },
 ): Promise<RouteResult> {
@@ -476,7 +477,8 @@ export async function routeCallback(
   }
   if (callback.action === "receipt_order" || callback.action === "order_detail") {
     if (callback.action === "order_detail" &&
-        (session.view !== "orders" || callback.revision !== session.navigationRevision)) {
+        (session.view !== "orders" || input.messageId !== session.activeMessageId ||
+          callback.revision !== session.navigationRevision)) {
       return { patch: {}, notice: "stale_menu" };
     }
     const order = await getBuyerOrder(executor, actor, callback.id);
@@ -496,7 +498,7 @@ export async function routeCallback(
     return { patch: ordersPatch(session, []), notice: "none" };
   }
 
-  if (callback.revision !== session.navigationRevision) {
+  if (callback.revision !== session.navigationRevision || input.messageId !== session.activeMessageId) {
     return { patch: {}, notice: "stale_menu" };
   }
   const nextRevision = session.navigationRevision + 1;
@@ -707,8 +709,7 @@ export async function routeCallback(
       return { patch: { cartPage: target, navigationRevision: nextRevision }, notice: "none" };
     }
     case "quantity":
-      if (session.view !== "product" || !session.productId || session.simpleView ||
-          process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED !== "true") {
+      if (session.view !== "product" || !session.productId || !input.widgetEnabled) {
         return { patch: {}, notice: "stale_menu" };
       }
       return { patch: { view: "quantity", navigationRevision: nextRevision }, notice: "none" };
@@ -858,7 +859,6 @@ export async function routeText(
   executor: Executor,
   input: {
     storeId: string;
-    connectionId: string;
     updateId: number;
     buyer: ChannelBuyer;
     session: ChannelBuyerSession;
@@ -870,15 +870,30 @@ export async function routeText(
   const actor = actorOf(session);
 
   if (isCommand(text)) {
+    const classic = /^\/(simple|cart|product|orders|checkout)(?:@[A-Za-z0-9_]+)?\s*$/.exec(text.trim())?.[1]
+      ?? (/^\/start(?:@[A-Za-z0-9_]+)?\s+classic\s*$/.test(text.trim()) ? "simple" : undefined);
+    if (classic) {
+      const patch: Partial<SessionPatch> = {
+        simpleView: true,
+        navigationRevision: session.navigationRevision + 1,
+        view: session.view === "quantity" ? "product" : session.view,
+      };
+      if (classic === "cart" || classic === "orders") patch.view = classic;
+      if (classic === "product" && session.productId) {
+        const product = await getBuyerProduct(executor, session.storeId, {
+          productId: session.productId, locale: session.locale,
+        });
+        if (product) patch.view = "product";
+      }
+      if (classic === "checkout" && session.checkoutStep) patch.view = "checkout";
+      return { patch, notice: "classic_recovery" };
+    }
     const productId = /^\/start(?:@[A-Za-z0-9_]+)?\s+p_(\S*)\s*$/i.exec(text.trim())?.[1];
     if (productId !== undefined) {
       if (!isUuid(productId)) return { patch: homePatch(session), notice: "product_unavailable" };
       const product = await getBuyerProduct(executor, input.storeId, { locale: session.locale, productId });
       if (!product) return { patch: homePatch(session), notice: "product_unavailable" };
       return { patch: { ...resultsPatch(session), view: "product", productId: product.id }, notice: "none" };
-    }
-    if (/^\/simple(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
-      return { patch: { simpleView: true, view: session.view === "quantity" ? "product" : session.view, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
     }
     if (/^\/rich(?:@[A-Za-z0-9_]+)?\s*$/.test(text.trim())) {
       return { patch: { simpleView: false, navigationRevision: session.navigationRevision + 1 }, notice: "none" };
@@ -969,7 +984,7 @@ export async function routeText(
     try {
       const submitted = await submitManualPaymentEvidenceTx(executor, actor, {
         orderId: session.paymentOrderId,
-        submissionKey: `t:${input.connectionId}:${input.updateId}`,
+        submissionKey: `t:${input.buyer.id}:${input.updateId}`,
         evidence: { kind: "reference", reference: text },
         now: input.now,
       });
@@ -993,7 +1008,7 @@ export async function routeText(
     }
   }
 
-  if (session.inputState === "checkout" || (session.view === "checkout" && session.checkoutStep === "zone")) {
+  if (session.view === "checkout" && (session.inputState === "checkout" || session.checkoutStep === "zone")) {
     if (session.checkoutInputUpdateId === input.updateId) {
       return { patch: {}, notice: "none" };
     }
@@ -1071,7 +1086,7 @@ export async function routeText(
       .insert(channelInquiries)
       .values({
         storeId: input.storeId,
-        connectionId: input.connectionId,
+        connectionId: input.buyer.connectionId,
         buyerId: input.buyer.id,
         sourceUpdateId: input.updateId,
         productId: product.id,
@@ -1115,6 +1130,6 @@ export function routeMedia(
   }
   if (session.inputState === "search") return { patch: {}, notice: "search_prompt" };
   if (session.inputState === "ask_seller") return { patch: {}, notice: "seller_prompt" };
-  if (session.inputState === "checkout") return { patch: {}, notice: "checkout_invalid" };
+  if (session.view === "checkout" && session.inputState === "checkout") return { patch: {}, notice: "checkout_invalid" };
   return { patch: {}, notice: "invalid_input" };
 }

@@ -148,6 +148,7 @@ export async function startTelegramBotLink(
         .set({
           status: "linking",
           providerBotId: null,
+          classicCommandsReady: false,
           botUsername: null,
           botTokenCiphertext,
           webhookSecretHash,

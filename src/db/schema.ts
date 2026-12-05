@@ -65,7 +65,8 @@ export const channelInputState = pgEnum("channel_input_state", [
   "ask_seller",
   "checkout",
 ]);
-export const channelMessageKind = pgEnum("channel_message_kind", ["text", "photo", "widget"]);
+export const channelMessageKind = pgEnum("channel_message_kind", ["text", "photo", "widget", "rich"]);
+export const telegramStorefrontMode = pgEnum("telegram_storefront_mode", ["classic", "smart"]);
 export const channelInquiryStatus = pgEnum("channel_inquiry_status", [
   "pending",
   "sent",
@@ -238,6 +239,7 @@ export const stores = pgTable(
     storefrontOrder: text("storefront_order").array().notNull().default(sql`ARRAY[]::text[]`),
     categoryLayout: text("category_layout").$type<"grouped" | "expanded">().notNull().default("grouped"),
     telegramDefaultZoneId: uuid("telegram_default_zone_id"),
+    telegramStorefrontMode: telegramStorefrontMode("telegram_storefront_mode").notNull().default("classic"),
     cashOnDeliveryEnabled: boolean("cash_on_delivery_enabled").notNull().default(true),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
@@ -592,6 +594,7 @@ export const channelConnections = pgTable(
     status: channelConnectionStatus("status").notNull().default("linking"),
     providerBotId: text("provider_bot_id"),
     botUsername: text("bot_username"),
+    classicCommandsReady: boolean("classic_commands_ready").notNull().default(false),
     botTokenCiphertext: text("bot_token_ciphertext").notNull(),
     webhookSecretHash: text("webhook_secret_hash").notNull(),
     webhookSecretCiphertext: text("webhook_secret_ciphertext").notNull(),
@@ -660,6 +663,7 @@ export const channelBuyers = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     storeId: uuid("store_id").notNull(),
     connectionId: uuid("connection_id").notNull(),
+    providerBotId: text("provider_bot_id").notNull(),
     providerUserId: text("provider_user_id").notNull(),
     username: text("username"),
     displayName: text("display_name"),
@@ -668,8 +672,9 @@ export const channelBuyers = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("channel_buyers_connection_provider_user_unique").on(
+    uniqueIndex("channel_buyers_bot_user_unique").on(
       table.connectionId,
+      table.providerBotId,
       table.providerUserId,
     ),
     unique("channel_buyers_store_id_unique").on(table.storeId, table.id),
@@ -702,6 +707,7 @@ export const channelBuyerSessions = pgTable(
     navigationRevision: integer("navigation_revision").notNull().default(0),
     activeMessageId: integer("active_message_id"),
     activeMessageKind: channelMessageKind("active_message_kind"),
+    viewDeliveryUntil: timestamp("view_delivery_until", { withTimezone: true }),
     promptMessageId: integer("prompt_message_id"),
     checkoutStep: checkoutStep("checkout_step"),
     checkoutQuoteId: uuid("checkout_quote_id"),
@@ -731,11 +737,13 @@ export const channelUpdates = pgTable(
   "channel_updates",
   {
     connectionId: uuid("connection_id").notNull(),
+    providerBotId: text("provider_bot_id").notNull(),
     updateId: bigint("update_id", { mode: "number" }).notNull(),
     storeId: uuid("store_id").notNull(),
     kind: channelUpdateKind("kind").notNull(),
     status: channelUpdateStatus("status").notNull().default("delivering"),
     notice: text("notice").notNull().default("none"),
+    viewRevision: integer("view_revision"),
     buyerId: uuid("buyer_id"),
     telegramChatId: text("telegram_chat_id").notNull(),
     callbackQueryId: text("callback_query_id"),
@@ -749,7 +757,7 @@ export const channelUpdates = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    primaryKey({ columns: [table.connectionId, table.updateId] }),
+    primaryKey({ columns: [table.connectionId, table.providerBotId, table.updateId] }),
     check("channel_updates_attempts_positive", sql`${table.attempts} >= 1`),
     index("channel_updates_connection_status_idx").on(table.connectionId, table.status),
     foreignKey({
@@ -783,7 +791,7 @@ export const channelInquiries = pgTable(
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
   },
   (table) => [
-    uniqueIndex("channel_inquiries_source_unique").on(table.connectionId, table.sourceUpdateId),
+    uniqueIndex("channel_inquiries_buyer_source_unique").on(table.buyerId, table.sourceUpdateId),
     index("channel_inquiries_connection_created_idx").on(table.connectionId, table.createdAt),
     foreignKey({
       name: "channel_inquiries_connection_store_fk",

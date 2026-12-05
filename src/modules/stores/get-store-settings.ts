@@ -22,6 +22,7 @@ export type StoreSettings = {
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
+  telegramStorefrontMode: "classic" | "smart";
   telegramFlatFeeMinor: number | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
@@ -53,6 +54,7 @@ export async function getStoreSettings(
       storefrontOrder: stores.storefrontOrder,
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
+      telegramStorefrontMode: stores.telegramStorefrontMode,
       telegramFlatFeeMinor: storeShippingZones.feeMinor,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,

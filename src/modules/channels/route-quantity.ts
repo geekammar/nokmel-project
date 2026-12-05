@@ -13,12 +13,16 @@ export async function routeQuantityRequest(
   session: ChannelBuyerSession,
   query: TelegramCallbackQuery,
   now: Date,
+  widgetEnabled: boolean,
 ): Promise<RouteResult> {
   const stale = { patch: {}, notice: "stale_menu" } as const;
   // The query belongs to the current widget, so the same update can safely
   // restore a fresh Native card instead of leaving the buyer on stale data.
-  const refresh = { patch: {}, notice: "quantity_stale" } as const;
-  if (process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED !== "true" || session.simpleView ||
+  const refresh = {
+    patch: { view: "product", navigationRevision: session.navigationRevision + 1 },
+    notice: "quantity_stale",
+  } as const;
+  if (!widgetEnabled ||
       session.view !== "quantity" || !session.productId || session.activeMessageKind !== "widget" ||
       session.activeMessageId !== query.messageId) return stale;
 

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import {
   channelBuyers,
   channelBuyerSessions,
+  channelConnections,
   channelInquiries,
   channelLinkAttempts,
   channelUpdates,
@@ -113,6 +114,8 @@ beforeEach(async () => {
   updateSequence = 10_000;
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 type FixtureMessage = {
   id: number;
   chatId: string;
@@ -211,6 +214,12 @@ class FixtureProvider implements TelegramProvider {
     this.state.calls.push({ method: "setWebhook", allowWidgetQueries: input.allowWidgetQueries });
     this.maybeFail("setWebhook");
     this.state.webhooks.push(input);
+  }
+
+  async setPrivateCommands(input: Parameters<NonNullable<TelegramProvider["setPrivateCommands"]>>[0]) {
+    this.checkGuard();
+    this.state.calls.push({ method: "setPrivateCommands", text: input.languageCode });
+    this.maybeFail("setPrivateCommands");
   }
 
   async sendMessage(input: {
@@ -652,7 +661,7 @@ async function activeTenant(
   return { ...tenant, connectionId: connection.id, secret, started };
 }
 
-async function buyerSession(connectionId: string, providerUserId = "500001") {
+async function buyerSession(connectionId: string, providerUserId = "500001", providerBotId?: string) {
   const [buyer] = await db
     .select()
     .from(channelBuyers)
@@ -660,6 +669,7 @@ async function buyerSession(connectionId: string, providerUserId = "500001") {
       and(
         eq(channelBuyers.connectionId, connectionId),
         eq(channelBuyers.providerUserId, providerUserId),
+        providerBotId === undefined ? undefined : eq(channelBuyers.providerBotId, providerBotId),
       ),
     );
   if (!buyer) throw new Error("Buyer was not found.");
@@ -1564,6 +1574,31 @@ async function checkoutTenant(
   return { ...tenant, category, product, zone };
 }
 
+async function setMerchantDisplayMode(
+  tenant: { storeId: string; merchant: Principal },
+  mode: "classic" | "smart",
+) {
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  await updateStoreSettings(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    nameAr: settings.nameAr,
+    nameEn: settings.nameEn,
+    greetingAr: settings.greetingAr,
+    greetingEn: settings.greetingEn,
+    supportPhone: settings.supportPhone,
+    defaultLocale: settings.defaultLocale,
+    currency: settings.currency,
+    telegramStorefrontMode: mode,
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+}
+
+async function allowPilot(tenant: Parameters<typeof setMerchantDisplayMode>[0]) {
+  vi.stubEnv("TELEGRAM_STOREFRONT_PILOT_BOT_IDS", BOT_A.id);
+  await setMerchantDisplayMode(tenant, "smart");
+}
+
 async function sendText(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
@@ -1937,6 +1972,7 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     sendMessage.mockRestore();
 
     process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
+    await allowPilot(tenant);
     await sendText(tenant, provider, buyerId, `/start p_${tenant.product.id}`);
     const rich = (await buyerSession(tenant.connectionId, buyerId)).session;
     expect(provider.message(rich.activeMessageId!)?.text).toContain("<tg-slideshow>");
@@ -2309,6 +2345,14 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(sessionAfterConfirm.session.paymentOrderId).toBe(walletOrder.id);
   expect(sessionAfterConfirm.session.paymentStep).toBe("sender_phone");
 
+  const durableIds = orderMessages(provider, "500001", walletOrder.orderNumber).map(({ id }) => id);
+  expect(await sendText(tenant, provider, "500001", "/orders")).toBe("processed");
+  expect((await buyerSession(tenant.connectionId)).session.paymentStep).toBe("sender_phone");
+  expect(durableIds.every((id) => provider.message(id)?.deleted === false)).toBe(true);
+  expect(orderMessages(provider, "500001", walletOrder.orderNumber)
+    .filter((message) => message.text?.includes("Vodafone Cash transfer instructions")))
+    .toEqual([instructions]);
+
   expect(await sendText(tenant, provider, "500001", "01100000007")).toBe("processed");
   let buyer = await buyerSession(tenant.connectionId, "500001");
   expect(buyer.session.paymentStep).toBe("proof");
@@ -2403,16 +2447,17 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
 });
 
 
-test("Rich product and review keep Native prices, totals and action buttons", async () => {
+test("a Rich product keeps its actions and checkout is always Classic", async () => {
   const previousFlag = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
   process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
   try {
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     const { session: product } = await buyerSession(tenant.connectionId, "500001");
-    expect(product.activeMessageKind).toBe("text");
+    expect(product.activeMessageKind).toBe("rich");
     expect(provider.calls("sendRichMessage")).toHaveLength(1);
     const productHtml = provider.message(product.activeMessageId!)?.text ?? "";
     expect(productHtml).toContain("<h1>Classic tea</h1>");
@@ -2423,7 +2468,8 @@ test("Rich product and review keep Native prices, totals and action buttons", as
 
     const checkout = await checkoutToReview(tenant, provider, "500001");
     const reviewHtml = provider.message(checkout.reviewMessageId)?.text ?? "";
-    expect(reviewHtml).toContain("<h1>Review your order before confirming</h1>");
+    expect(reviewHtml).toContain("Review your order before confirming");
+    expect(reviewHtml).not.toContain("<h1>");
     expect(reviewHtml).toContain("Classic tea × 1 — \u2066125 EGP\u2069");
     expect(reviewHtml).toContain("Subtotal: \u2066125 EGP\u2069");
     expect(reviewHtml).toContain("Shipping: \u206625 EGP\u2069");
@@ -2448,6 +2494,145 @@ test("Rich product and review keep Native prices, totals and action buttons", as
   }
 });
 
+test("the menu recovers a hidden product even when a Rich send loses its response", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const menu = vi.spyOn(provider, "setPrivateCommands");
+  const telemetry = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    vi.stubEnv("TELEGRAM_RICH_STOREFRONT_ENABLED", "true");
+    await allowPilot(tenant);
+    // The API menu must be acknowledged before even an approved bot exposes Rich.
+    provider.queueFailure("setPrivateCommands", "provider_rejected");
+    await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`);
+    expect(provider.calls("sendRichMessage")).toHaveLength(0);
+    expect(menu.mock.calls.flatMap(([input]) => input.commands.map(({ command }) => command))).toContain("simple");
+    expect(menu.mock.calls.map(([input]) => input.languageCode)).toEqual([undefined, "ar"]);
+
+    const before = (await buyerSession(tenant.connectionId)).session;
+    const sendRich = provider.sendRichMessage.bind(provider);
+    const send = vi.spyOn(provider, "sendRichMessage").mockImplementationOnce(async (input) => {
+      await sendRich(input);
+      throw new TelegramProviderError("ambiguous");
+    });
+    const raw = privateMessage({ updateId: nextUpdateId(), from: "500001", text: `/start p_${tenant.product.id}` });
+    const classicSends = provider.calls("sendMessage").length;
+    expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("abandoned");
+    expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("abandoned");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(provider.calls("sendMessage")).toHaveLength(classicSends);
+    expect(provider.message(before.activeMessageId!)?.deleted).toBe(false);
+    const unconfirmed = provider.lastMessageFor("500001")!;
+    expect(unconfirmed.id).not.toBe(before.activeMessageId);
+    expect(telemetry).toHaveBeenCalledWith("telegram_storefront", {
+      event: "api_delivery", surface: "rich", outcome: "unknown",
+    });
+    expect(telemetry.mock.calls.some(([, event]) => event?.event === "buyer_interaction")).toBe(false);
+
+    expect(await sendText(tenant, provider, "500001", "/simple")).toBe("processed");
+    const recovered = (await buyerSession(tenant.connectionId)).session;
+    expect(recovered).toMatchObject({ simpleView: true, view: "product", productId: tenant.product.id });
+    expect(provider.message(recovered.activeMessageId!)?.text).toContain("Classic view");
+    await clickButton(tenant, provider, "500001", unconfirmed.id, (text) => text === "Add to cart");
+    const { buyer } = await buyerSession(tenant.connectionId);
+    expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items).toEqual([]);
+    expect(telemetry).toHaveBeenCalledWith("telegram_storefront", {
+      event: "buyer_interaction", surface: "classic_command",
+    });
+  } finally {
+    telemetry.mockRestore();
+  }
+});
+
+test("concurrent recovery preserves checkout and fences stale and repeated confirmation", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+  const from = "500001";
+  const checkout = await checkoutToReview(tenant, provider, from, { quantity: 2 });
+  const original = (await buyerSession(tenant.connectionId)).session;
+  const cartActor = { storeId: tenant.storeId, buyerId: checkout.buyerId };
+  const before = await getBuyerCart(db, cartActor);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = provider.sendMessage.bind(provider);
+  vi.spyOn(provider, "sendMessage").mockImplementationOnce(async (input) => {
+    entered.resolve();
+    await release.promise;
+    return send(input);
+  });
+  const recover = sendText(tenant, provider, from, "/simple");
+  await entered.promise;
+  const cartCommand = privateMessage({ updateId: nextUpdateId(), from, text: "/cart" });
+  const run = (raw: string) => webhook(tenant.connectionId, tenant.secret, raw, provider);
+  try {
+    expect(await run(cartCommand)).toBe("retry");
+    expect(await run(callbackQuery({
+      updateId: nextUpdateId(), from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+    }))).toBe("processed");
+    expect(await db.select().from(orders)).toHaveLength(0);
+  } finally {
+    release.resolve();
+    await recover;
+  }
+  expect(await run(cartCommand)).toBe("processed");
+  expect(await run(cartCommand)).toBe("duplicate");
+  expect((await buyerSession(tenant.connectionId)).session.view).toBe("cart");
+  await sendText(tenant, provider, from, "/product");
+  expect((await buyerSession(tenant.connectionId)).session.productId).toBe(tenant.product.id);
+  await sendText(tenant, provider, from, "/orders");
+  expect((await buyerSession(tenant.connectionId)).session.view).toBe("orders");
+  await sendText(tenant, provider, from, "/checkout");
+  const resumed = (await buyerSession(tenant.connectionId)).session;
+  expect(resumed).toMatchObject({
+    view: "checkout", checkoutStep: "review", checkoutQuoteId: original.checkoutQuoteId,
+    locale: original.locale, simpleView: true, productId: original.productId,
+  });
+  expect(await getBuyerCart(db, cartActor)).toEqual(before);
+  const confirmData = callbackButton(provider, resumed.activeMessageId!, (text) => text.includes("Confirm order"));
+  const confirm = callbackQuery({ updateId: nextUpdateId(), from, messageId: resumed.activeMessageId!, data: confirmData });
+  const repeat = callbackQuery({ updateId: nextUpdateId(), from, messageId: resumed.activeMessageId!, data: confirmData });
+  await Promise.all([run(confirm), run(repeat)]);
+  await run(confirm);
+  const placed = await db.select().from(orders);
+  expect(placed).toHaveLength(1);
+  const receipts = orderMessages(provider, from, placed[0].orderNumber);
+  expect(receipts).toHaveLength(1);
+  await sendText(tenant, provider, from, "/start classic");
+  expect(receipts[0].deleted).toBe(false);
+});
+
+test("a Classic preference stays with its buyer, store and bot across a bot replacement", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const other = await activeTenant(admin, "B", TOKEN_B, BOT_B, provider);
+  const from = "500001";
+  const updateId = nextUpdateId();
+  const recovery = privateMessage({ updateId, from, text: "/simple" });
+  const product = privateMessage({ updateId, from, text: `/start p_${tenant.product.id}` });
+  await webhook(tenant.connectionId, tenant.secret, recovery, provider);
+  await sendText(tenant, provider, "500002", "/start");
+  await sendText(other, provider, from, "/start");
+  expect((await buyerSession(tenant.connectionId, "500002")).session.simpleView).toBe(false);
+  expect((await buyerSession(other.connectionId, from)).session.simpleView).toBe(false);
+
+  const replacementBotId = "900003";
+  await db.update(channelConnections).set({ providerBotId: replacementBotId, classicCommandsReady: false })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  expect(await webhook(tenant.connectionId, tenant.secret, product, provider)).toBe("processed");
+  const replacement = await buyerSession(tenant.connectionId, from, replacementBotId);
+  const original = await buyerSession(tenant.connectionId, from, BOT_A.id);
+  expect(replacement.buyer.id).not.toBe(original.buyer.id);
+  expect(replacement.session.simpleView).toBe(false);
+  expect(original.session.simpleView).toBe(true);
+  await db.update(channelConnections).set({ providerBotId: BOT_A.id, classicCommandsReady: false })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  await sendText(tenant, provider, from, `/start p_${tenant.product.id}`);
+  expect((await buyerSession(tenant.connectionId, from, BOT_A.id)).session.simpleView).toBe(true);
+});
+
 test("Rich rejection falls back to Native for send and edit without degrading the session", async () => {
   const previousFlag = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
   process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
@@ -2455,6 +2640,7 @@ test("Rich rejection falls back to Native for send and edit without degrading th
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     provider.queueFailure("sendRichMessage", "rich_rejected");
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     let { session } = await buyerSession(tenant.connectionId, "500001");
@@ -2468,23 +2654,20 @@ test("Rich rejection falls back to Native for send and edit without degrading th
     )).toBe("processed");
     ({ session } = await buyerSession(tenant.connectionId, "500001"));
     expect(session.simpleView).toBe(false);
-    expect(session.activeMessageKind).toBe("text");
+    expect(session.activeMessageKind).toBe("rich");
     expect(session.view).toBe("product");
-    expect(await clickButton(tenant, provider, "500001", session.activeMessageId!, (text) => text === "Cart (1)")).toBe("processed");
-    ({ session } = await buyerSession(tenant.connectionId, "500001"));
-    expect(provider.message(session.activeMessageId!)?.text).toContain("Your cart (1)");
 
     provider.queueFailure("editRichMessage", "rich_rejected");
     expect(await clickButton(tenant, provider, "500001", session.activeMessageId!, (text) =>
-      text === "Classic tea",
+      text === "+",
     )).toBe("processed");
     ({ session } = await buyerSession(tenant.connectionId, "500001"));
     expect(session.simpleView).toBe(false);
     expect(session.activeMessageKind).toBe("text");
     expect(session.view).toBe("product");
-    expect(provider.message(session.activeMessageId!)?.text).toContain("In cart (1)");
+    expect(provider.message(session.activeMessageId!)?.text).toContain("In cart (2)");
     expect(provider.message(session.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("🛒 Cart (1)");
+      .toContain("🛒 Cart (2)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
     else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousFlag;
@@ -2498,6 +2681,7 @@ test("Rich Arabic sets is_rtl on the provider message", async () => {
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     expect(await sendText(tenant, provider, "500001", "/lang ar")).toBe("processed");
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     const richCall = [...provider.state.calls]
@@ -2519,6 +2703,7 @@ test("a quantity widget above available stock is rejected and refreshed to a Nat
     const sendPhoto = vi.spyOn(provider, "sendPhoto");
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 3 });
+    await allowPilot(tenant);
     const { widget } = await openQuantityWidget(tenant, provider);
     expect(widget.activeMessageKind).toBe("widget");
     const widgetMessage = provider.message(widget.activeMessageId!);
@@ -2568,6 +2753,7 @@ test("a quantity widget rejects an old message and applies one absolute cart upd
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     const { product, widget } = await openQuantityWidget(tenant, provider);
 
     const oldMessage = quantityQuery({
@@ -2629,6 +2815,7 @@ test("a price change between widget render and save refreshes the card without w
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     const { widget } = await openQuantityWidget(tenant, provider);
     const [current] = await db
       .select({ revision: products.revision })
@@ -2676,6 +2863,7 @@ test("a widget provider rejection falls back to Native without losing the cart o
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const admin = await adminPrincipal();
     const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+    await allowPilot(tenant);
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     const { session: product } = await buyerSession(tenant.connectionId, "500001");
     expect(await clickButton(tenant, provider, "500001", product.activeMessageId!, (text) =>

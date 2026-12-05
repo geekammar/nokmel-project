@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { BuyerCatalogItem } from "../../src/modules/catalog";
 import { formatChannelPrice } from "../../src/modules/channels/copy";
 import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
+import { storefrontPresentation } from "../../src/modules/channels/storefront-presentation";
 import {
   decryptChannelSecret,
   encryptChannelSecret,
@@ -32,6 +33,65 @@ beforeAll(() => {
 afterAll(() => {
   if (previousKey === undefined) delete process.env.CHANNEL_SECRET_KEY;
   else process.env.CHANNEL_SECRET_KEY = previousKey;
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("adaptive presentation", () => {
+  const eligible = { merchantMode: "smart", buyerClassic: false, botId: "900001", recoveryReady: true } as const;
+
+  test.each([
+    ["merchant Classic", { merchantMode: "classic" } as const],
+    ["buyer Classic", { buyerClassic: true }],
+    ["unknown bot", { botId: null }],
+    ["outside the pilot", { botId: "900002" }],
+    ["unconfirmed menu", { recoveryReady: false }],
+  ])("%s takes precedence over both enabled surface flags", (_label, override) => {
+    vi.stubEnv("TELEGRAM_STOREFRONT_PILOT_BOT_IDS", "900001");
+    vi.stubEnv("TELEGRAM_RICH_STOREFRONT_ENABLED", "true");
+    vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", "true");
+    expect(storefrontPresentation(eligible)).toEqual({ rich: true, widget: true });
+    expect(storefrontPresentation({ ...eligible, ...override })).toEqual({ rich: false, widget: false });
+  });
+
+  test("both the pilot and the individual surface must be enabled", () => {
+    vi.stubEnv("TELEGRAM_STOREFRONT_PILOT_BOT_IDS", "");
+    vi.stubEnv("TELEGRAM_RICH_STOREFRONT_ENABLED", "true");
+    vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", "true");
+    expect(storefrontPresentation(eligible)).toEqual({ rich: false, widget: false });
+    vi.stubEnv("TELEGRAM_STOREFRONT_PILOT_BOT_IDS", "900001");
+    vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", "false");
+    expect(storefrontPresentation(eligible)).toEqual({ rich: true, widget: false });
+  });
+
+  test("registers commands through the standard private-chat menu", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true, result: true }));
+    const commands = [{ command: "simple", description: "استعادة العرض الكلاسيكي" }];
+    await createTelegramProvider().setPrivateCommands!({ token: "fixture", languageCode: "ar", commands });
+    expect(fetch.mock.calls[0][0]).toMatch(/\/setMyCommands$/);
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).toEqual({
+      language_code: "ar", scope: { type: "all_private_chats" }, commands,
+    });
+  });
+
+  test("only explicit Telegram rejection allows a Rich fallback", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ ok: false, description: "Unsupported rich content" }, { status: 400 }))
+      .mockRejectedValueOnce(new DOMException("Timeout", "TimeoutError"))
+      .mockResolvedValueOnce(Response.json({}, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ ok: false }, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ ok: true, result: {} }));
+    const provider = createTelegramProvider();
+    const send = () => provider.sendRichMessage!({ token: "fixture", chatId: "1", html: "<b>Tea</b>", keyboard: [] });
+    await expect(send()).rejects.toMatchObject({ code: "rich_rejected" });
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await expect(send()).rejects.toMatchObject({ code: "ambiguous" });
+    }
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
 });
 
 const product: BuyerCatalogItem = {
