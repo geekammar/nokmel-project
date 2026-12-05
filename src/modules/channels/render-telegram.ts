@@ -314,7 +314,8 @@ export function renderChannelView(
     const start = page * CART_PAGE_SIZE;
     const items = view.items.slice(start, start + CART_PAGE_SIZE);
     const selected = items.find(({ skuId }) => skuId === view.editor?.skuId);
-    const divider = "──────────";
+    // A neutral line needs a direction mark to follow the surrounding RTL text.
+    const divider = `${ar ? "\u200F" : ""}────────────────`;
     let text = "";
     const entities: TelegramBoldEntity[] = [];
     function line(value: string, bold = false) {
@@ -359,6 +360,7 @@ export function renderChannelView(
       line(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
     } else {
       line(`${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
+      line("");
       line(`${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
     }
 
@@ -391,7 +393,7 @@ export function renderChannelView(
       keyboard.push([button(ar ? "تم" : "Done", { action: "cart_done", revision })]);
     } else {
       if (!blocked) keyboard.push([button(ar ? "إتمام الطلب" : copy.checkout, { action: "checkout_start", revision })]);
-      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision })], [resume]);
+      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision }), resume]);
     }
     return { kind: "text", text, keyboard, entities };
   }
