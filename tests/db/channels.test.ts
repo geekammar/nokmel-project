@@ -1688,14 +1688,14 @@ async function checkoutToReview(
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
   expect(
-    await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to cart"),
+    await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to your cart"),
   ).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
   for (let quantity = 1; quantity < (input.quantity ?? 1); quantity++) {
-    expect(await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Increase to "))).toBe("processed");
+    expect(await clickButton(tenant, provider, buyerId, active, (text) => text === "Add one +")).toBe("processed");
   }
-  expect(await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Cart ("))).toBe("processed");
+  expect(await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Continue to cart ("))).toBe("processed");
   return finishCheckoutFromCart(tenant, provider, buyerId, input);
 }
 
@@ -1755,9 +1755,9 @@ test("places each new checkout prompt below the buyer reply and expires the prev
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
   await clickButton(tenant, provider, buyerId, active, (text) => text === "Classic tea");
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
-  await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to cart");
+  await clickButton(tenant, provider, buyerId, active, (text) => text === "Add to your cart");
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
-  await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Cart ("));
+  await clickButton(tenant, provider, buyerId, active, (text) => text.startsWith("Continue to cart ("));
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
   await clickButton(tenant, provider, buyerId, active, (text) => text === "Continue to checkout");
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
@@ -1852,8 +1852,8 @@ test("finds a regional rate by covered destination before accepting the address"
   await sendText(tenant, provider, buyerId, "/start");
   await click("All products");
   await click("Classic tea");
-  await click("Add to cart");
-  await click("Cart (");
+  await click("Add to your cart");
+  await click("Continue to cart (");
   await click("Continue to checkout");
   expect((await current()).checkoutStep).toBe("zone");
   expect(provider.message((await current()).activeMessageId!)?.keyboard?.flat()).not.toContainEqual(
@@ -1946,7 +1946,7 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     expect(provider.message(messageId)?.photoUrl).toContain(images[0].id);
     await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next photo");
     expect(provider.message(messageId)?.photoUrl).toContain(images[1].id);
-    expect(provider.message(messageId)?.text).toMatch(/Product gallery · \u20662\/2\u2069\n\u200E\u2066● ○\u2069$/u);
+    expect(provider.message(messageId)?.text).not.toMatch(/Product gallery|[●○]/u);
     expect((await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId).toBe(messageId);
     await clickButton(tenant, provider, buyerId, messageId, (text) => text === "Next photo");
     expect(provider.message(messageId)?.photoUrl).toContain(images[0].id);
@@ -1968,7 +1968,7 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     await sendText(tenant, provider, buyerId, "/lang en");
     const english = (await buyerSession(tenant.connectionId, buyerId)).session;
     expect(english).toMatchObject({ locale: "en", productPhotoIndex: 1, productId: tenant.product.id });
-    const add = callbackButton(provider, english.activeMessageId!, (text) => text === "Add to cart");
+    const add = callbackButton(provider, english.activeMessageId!, (text) => text === "Add to your cart");
     const addUpdate = callbackQuery({ updateId: nextUpdateId(), from: buyerId, messageId: english.activeMessageId!, data: add });
     await webhook(tenant.connectionId, tenant.secret, addUpdate, provider);
     await webhook(tenant.connectionId, tenant.secret, addUpdate, provider);
@@ -1976,18 +1976,25 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     expect(withCart.activeMessageId).toBe(english.activeMessageId);
     expect(provider.message(withCart.activeMessageId!)?.text).toContain("In your cart: 1");
     for (const quantity of [2, 3]) {
-      await clickButton(tenant, provider, buyerId, withCart.activeMessageId!, (text) => text === `Increase to ${quantity}`);
+      await clickButton(tenant, provider, buyerId, withCart.activeMessageId!, (text) => text === "Add one +");
       expect(provider.message(withCart.activeMessageId!)?.text).toContain(`In your cart: ${quantity}`);
       expect(provider.message(withCart.activeMessageId!)?.photoUrl).toContain(images[1].id);
     }
-    expect(provider.message(withCart.activeMessageId!)?.keyboard?.flat().map(({ text }) => text)).not.toContain("Increase to 4");
+    expect(provider.message(withCart.activeMessageId!)?.keyboard?.flat().map(({ text }) => text)).not.toContain("Add one +");
     for (const quantity of [2, 1, 0]) {
-      await clickButton(tenant, provider, buyerId, withCart.activeMessageId!, (text) => text === (quantity ? `Decrease to ${quantity}` : "Remove item"));
+      await clickButton(tenant, provider, buyerId, withCart.activeMessageId!, (text) => text === (quantity ? "Remove one −" : "Remove from cart"));
       const buyer = (await buyerSession(tenant.connectionId, buyerId)).buyer;
       const cart = await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId });
       expect(cart.items[0]?.quantity ?? 0).toBe(quantity);
+      expect(provider.message(withCart.activeMessageId!)?.photoUrl).toContain(images[1].id);
+      const labels = provider.message(withCart.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text);
+      if (quantity === 1) expect(labels).toContain("🗑️ Remove from cart");
+      if (!quantity) {
+        expect(labels).toContain("🛒 View cart (0)");
+        expect(provider.message(withCart.activeMessageId!)?.text).not.toContain("In your cart:");
+      }
     }
-    expect(provider.message(withCart.activeMessageId!)?.keyboard?.flat().map(({ text }) => text)).toContain("🛒 Add to cart");
+    expect(provider.message(withCart.activeMessageId!)?.keyboard?.flat().map(({ text }) => text)).toContain("🛒 Add to your cart");
 
     const sendMessage = vi.spyOn(provider, "sendMessage");
     provider.queueFailure("sendPhoto", "photo_rejected");
@@ -1998,7 +2005,7 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
       text: expect.stringContaining("Classic tea\n🏷️ Price: \u2066125 EGP\u2069"),
       entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 20 }],
     }));
-    expect(provider.message(fallback.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Add to cart");
+    expect(provider.message(fallback.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Add to your cart");
     sendMessage.mockRestore();
 
     process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
@@ -2015,7 +2022,7 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     expect(reduced).toContain('src="tg://photo?id=storefront"');
     expect(reduced).toContain("Some images are unavailable.");
     expect(reduced).not.toContain("<tg-slideshow>");
-    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Add to cart");
+    await clickButton(tenant, provider, buyerId, rich.activeMessageId!, (text) => text === "Add to your cart");
     expect(provider.message(rich.activeMessageId!)?.text).toContain("In your cart: 1");
     await sendText(tenant, provider, buyerId, "/simple");
     const native = (await buyerSession(tenant.connectionId, buyerId)).session;
@@ -2024,9 +2031,9 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     expect(remaining?.text).not.toContain("Product gallery");
     expect(remaining?.keyboard?.flat().some((entry) => entry.callbackData?.startsWith("pg:"))).toBe(false);
     expect(remaining?.text).toContain("In your cart: 1");
-    await clickButton(tenant, provider, buyerId, native.activeMessageId!, (label) => label === "Checkout");
-    const checkout = (await buyerSession(tenant.connectionId, buyerId)).session;
-    expect(checkout).toMatchObject({ view: "checkout", checkoutStep: "zone" });
+    await clickButton(tenant, provider, buyerId, native.activeMessageId!, (label) => label === "Continue to cart (1)");
+    const cartView = (await buyerSession(tenant.connectionId, buyerId)).session;
+    expect(cartView).toMatchObject({ view: "cart", checkoutStep: null, cartEditor: null });
     expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toHaveLength(0);
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
@@ -2347,8 +2354,8 @@ test("pauses checkout with no enabled payment method and retains existing COD or
   await sendText(tenant, provider, buyerId, "/start");
   await click("All products");
   await click("Classic tea");
-  await click("Add to cart");
-  await click("Cart (");
+  await click("Add to your cart");
+  await click("Continue to cart (");
   await click("Continue to checkout");
   expect((await current()).checkoutStep).toBe("payment");
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("Your cart is saved");
@@ -2529,7 +2536,7 @@ test("a Rich product keeps its actions and checkout is always Classic", async ()
     expect(productHtml).toContain("<h1>Classic tea</h1>");
     expect(productHtml).toContain("125 EGP");
     expect(provider.message(product.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("🛒 Add to cart");
+      .toContain("🛒 Add to your cart");
     expect(provider.calls("sendRichMessage").at(-1)?.rtl).toBe(false);
 
     const checkout = await checkoutToReview(tenant, provider, "500001");
@@ -2600,7 +2607,7 @@ test("the menu recovers a hidden product even when a Rich send loses its respons
     const recovered = (await buyerSession(tenant.connectionId)).session;
     expect(recovered).toMatchObject({ simpleView: true, view: "product", productId: tenant.product.id });
     expect(provider.message(recovered.activeMessageId!)?.text).toContain("Classic view");
-    await clickButton(tenant, provider, "500001", unconfirmed.id, (text) => text === "Add to cart");
+    await clickButton(tenant, provider, "500001", unconfirmed.id, (text) => text === "Add to your cart");
     const { buyer } = await buyerSession(tenant.connectionId);
     expect((await getBuyerCart(db, { buyerId: buyer.id, storeId: tenant.storeId })).items).toEqual([]);
     expect(telemetry).toHaveBeenCalledWith("telegram_storefront", {
@@ -2716,7 +2723,7 @@ test("Rich rejection falls back to Native for send and edit without degrading th
     expect(provider.message(session.activeMessageId!)?.text).toContain("Classic tea");
 
     expect(await clickButton(tenant, provider, "500001", session.activeMessageId!, (text) =>
-      text === "Add to cart",
+      text === "Add to your cart",
     )).toBe("processed");
     ({ session } = await buyerSession(tenant.connectionId, "500001"));
     expect(session.simpleView).toBe(false);
@@ -2725,7 +2732,7 @@ test("Rich rejection falls back to Native for send and edit without degrading th
 
     provider.queueFailure("editRichMessage", "rich_rejected");
     expect(await clickButton(tenant, provider, "500001", session.activeMessageId!, (text) =>
-      text === "Increase to 2",
+      text === "Add one +",
     )).toBe("processed");
     ({ session } = await buyerSession(tenant.connectionId, "500001"));
     expect(session.simpleView).toBe(false);
@@ -2733,7 +2740,7 @@ test("Rich rejection falls back to Native for send and edit without degrading th
     expect(session.view).toBe("product");
     expect(provider.message(session.activeMessageId!)?.text).toContain("In your cart: 2");
     expect(provider.message(session.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("🛒 Cart (2)");
+      .toContain("🛒 Continue to cart (2)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
     else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousFlag;
@@ -2867,7 +2874,7 @@ test("a quantity widget rejects an old message and applies one absolute cart upd
     expect(cart.items).toHaveLength(1);
     expect(cart.items[0]?.quantity).toBe(2);
     expect(provider.message(after.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("🛒 Cart (2)");
+      .toContain("🛒 Continue to cart (2)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousFlag;
@@ -2989,12 +2996,12 @@ test("a widget provider rejection falls back to Native without losing the cart o
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     const { session: product } = await buyerSession(tenant.connectionId, "500001");
     expect(await clickButton(tenant, provider, "500001", product.activeMessageId!, (text) =>
-      text === "Add to cart",
+      text === "Add to your cart",
     )).toBe("processed");
     expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
     const { session: withCart } = await buyerSession(tenant.connectionId, "500001");
     expect(provider.message(withCart.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text))
-      .toContain("🛒 Cart (1)");
+      .toContain("🛒 Continue to cart (1)");
     provider.queueFailure("sendQuantityWidget", "widget_rejected");
     expect(await clickButton(tenant, provider, "500001", withCart.activeMessageId!, (text) =>
       text.includes("Choose quantity"),
@@ -3006,7 +3013,7 @@ test("a widget provider rejection falls back to Native without losing the cart o
     expect(after.activeMessageKind).not.toBe("widget");
     const fallback = provider.message(after.activeMessageId!);
     expect(fallback?.text).toContain("Classic tea");
-    expect(fallback?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Cart (1)");
+    expect(fallback?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Continue to cart (1)");
   } finally {
     if (previousFlag === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousFlag;
@@ -3026,7 +3033,7 @@ test("pages the same Classic cart and shows changed prices without altering quan
   const session = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
   for (const product of chosen) {
     await sendText(tenant, provider, buyerId, `/start p_${product.id}`);
-    await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Add to cart");
+    await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Add to your cart");
   }
   const last = chosen[4];
   const [row] = await db.select({ revision: products.revision }).from(products).where(eq(products.id, last.id));
@@ -3035,7 +3042,7 @@ test("pages the same Classic cart and shows changed prices without altering quan
     slug: "tea-5", nameAr: "شاي 5", nameEn: "Tea 5", priceMinor: 13_000, onHand: 4,
     expectedRevision: row.revision, operationKey: randomUUID(),
   });
-  await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Cart (5)");
+  await clickButton(tenant, provider, buyerId, (await session()).activeMessageId!, (text) => text === "Continue to cart (5)");
   const activeId = (await session()).activeMessageId!;
   expect(provider.message(activeId)?.text).toContain("Page 1 of 2");
   expect(provider.message(activeId)?.text).toContain("Calculated at checkout");

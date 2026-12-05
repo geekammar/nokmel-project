@@ -178,13 +178,12 @@ function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision
   return { rows, keyboard };
 }
 
-export function productCartSummary(quantity: number, unitPriceMinor: number, locale: "ar" | "en"): string[] {
-  if (!quantity) return [];
-  const ar = locale === "ar";
-  return [
-    `${storefrontIcon.confirmed} ${ar ? "في سلتك" : "In your cart"}: ${quantity}`,
-    `${ar ? "إجمالي المنتج" : "Product total"}: ${formatChannelPrice(unitPriceMinor * quantity, locale)}`,
-  ];
+export function productCartStatus(quantity: number, locale: "ar" | "en"): string | null {
+  if (!quantity) return null;
+  if (locale === "ar") {
+    return `${storefrontIcon.confirmed} في سلتك: ${quantity === 1 ? "قطعة واحدة" : quantity}`;
+  }
+  return `${storefrontIcon.confirmed} In your cart: ${quantity === 1 ? "1 item" : quantity}`;
 }
 
 function summaryLines(
@@ -710,13 +709,17 @@ function renderClassicView(
   const inStock = product.inStock && product.availableQuantity !== 0;
   const status = [productAvailability({ ...product, inStock }, input.locale)];
   const divider = ar ? "\u200F────────────────" : "────────────────";
-  const cartSummary = productCartSummary(view.cartQuantity, product.priceMinor, input.locale);
-  const cartSection = cartSummary.length ? ["", divider, ...cartSummary, divider] : [];
+  const cartStatus = productCartStatus(view.cartQuantity, input.locale);
+  const cartSection = cartStatus ? ["", divider, cartStatus] : [];
   const entities: TelegramBoldEntity[] = [
     { type: "bold", offset: 0, length: product.name.length },
     { type: "bold", offset: product.name.length + 1, length: price.length },
   ];
-  const cart = button(cartLabel, { action: "cart", revision });
+  const cartAction = view.cartQuantity > 0
+    ? (ar ? "متابعة إلى السلة" : "Continue to cart")
+    : (ar ? "عرض السلة" : "View cart");
+  const cartButton = button(`${cartAction} (${view.cartCount})`, { action: "cart", revision });
+  const cart = view.cartQuantity > 0 ? { ...cartButton, style: "success" as const } : cartButton;
   if (input.productDetails) {
     return {
       kind: "text",
@@ -731,24 +734,23 @@ function renderClassicView(
 
   const keyboard: TelegramKeyboard = [];
   if (inStock && view.cartQuantity === 0) {
-    keyboard.push([button(copy.addToCart, { action: "add_to_cart", revision, id: product.id })]);
-  } else if (view.cartQuantity > 0) {
+    keyboard.push([button(ar ? "أضف إلى سلتك" : "Add to your cart", { action: "add_to_cart", revision, id: product.id })]);
+  }
+  keyboard.push([cart]);
+  if (view.cartQuantity > 0) {
     const quantity = view.cartQuantity;
     const target = product.saleEnabled === false ? 0 : quantity - 1;
     const decrement = button(target === 0
-      ? `${storefrontIcon.remove} ${ar ? "حذف المنتج" : "Remove item"}`
-      : ar ? `تقليل إلى ${target}` : `Decrease to ${target}`, {
+      ? `${storefrontIcon.remove} ${ar ? "حذف من السلة" : "Remove from cart"}`
+      : ar ? "قلل قطعة −" : "Remove one −", {
       action: "qty", revision, id: product.skuId, quantity: target,
     });
     const quantityLimit = Math.min(product.availableQuantity ?? CART_QUANTITY_MAX, CART_QUANTITY_MAX);
     const canIncrease = inStock && quantity < quantityLimit;
-    keyboard.push([target === 0 ? { ...decrement, style: "danger" } : decrement, ...(canIncrease ? [
-      button(ar ? `زيادة إلى ${quantity + 1}` : `Increase to ${quantity + 1}`,
-        { action: "qty", revision, id: product.skuId, quantity: quantity + 1 }),
-    ] : [])]);
-    keyboard.push([button(ar ? "إتمام الطلب" : "Checkout", { action: "checkout_start", revision })]);
+    keyboard.push([...(canIncrease ? [
+      button(ar ? "أضف قطعة +" : "Add one +", { action: "qty", revision, id: product.skuId, quantity: quantity + 1 }),
+    ] : []), target === 0 ? { ...decrement, style: "danger" } : decrement]);
   }
-  keyboard.push([cart]);
 
   if (inStock && input.quantityWidgetEnabled) {
     keyboard.push([button(ar ? "اختيار الكمية" : "Choose quantity", { action: "quantity", revision })]);
@@ -758,16 +760,8 @@ function renderClassicView(
   const available = input.availablePhotoIndexes ?? gallery.map((_, index) => index);
   const position = Math.max(0, available.indexOf(view.photoIndex ?? 0));
   const photoId = gallery[available[position]];
-  const galleryFooter: string[] = [];
   if (photoId && available.length > 1) {
     const count = available.length;
-    galleryFooter.push("", ...(cartSection.length ? [] : [divider]),
-      `🖼️ ${ar ? "معرض الصور" : "Product gallery"} · \u2066${position + 1}/${count}\u2069`);
-    if (count <= 8) {
-      const dots = available.map((_, index) => index === position ? "●" : "○");
-      if (!ar) dots.reverse();
-      galleryFooter.push(`${ar ? "\u200F" : "\u200E"}\u2066${dots.join(" ")}\u2069`);
-    }
     const previous = available[(position + count - 1) % count];
     const next = available[(position + 1) % count];
     const left = button(ar ? "‹ الصورة السابقة" : "‹ Next photo", {
@@ -793,7 +787,7 @@ function renderClassicView(
     [button(copy.back, { action: "back", revision }), button(copy.home, { action: "home", revision })],
     [button(copy.language, { action: "languages", revision })],
   );
-  const text = [product.name, price, ...status, ...(preview ? ["", preview] : []), ...cartSection, ...galleryFooter].join("\n");
+  const text = [product.name, price, ...status, ...(preview ? ["", preview] : []), ...cartSection].join("\n");
   if (photoId) {
     return {
       kind: "photo",

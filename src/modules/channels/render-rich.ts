@@ -1,5 +1,5 @@
 import { formatProductPrice } from "./copy";
-import { productAvailability, productDescriptionPreview, productCartSummary } from "./render-telegram";
+import { productAvailability, productDescriptionPreview, productCartStatus } from "./render-telegram";
 import type { ChannelProductView } from "./view-models";
 
 const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -16,7 +16,7 @@ export function renderRichProduct(
   const { product, cartQuantity } = view;
   const inStock = product.inStock && product.availableQuantity !== 0;
   const availability = productAvailability({ ...product, inStock }, locale);
-  const cart = productCartSummary(cartQuantity, product.priceMinor, locale);
+  const cart = productCartStatus(cartQuantity, locale);
   const preview = productDescriptionPreview(product.description);
   const image = media.count > 1
     ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>
@@ -33,6 +33,6 @@ export function renderRichProduct(
     image,
     missing,
     preview ? `<p>${escapeHtml(preview)}</p>` : "",
-    cart.length ? `<hr/><p>${cart.map(escapeHtml).join("<br>")}</p><hr/>` : "",
+    cart ? `<hr/><p>${escapeHtml(cart)}</p>` : "",
   ].join("");
 }

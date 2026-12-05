@@ -299,8 +299,8 @@ describe("channel-owned renderers", () => {
       );
       expect(photo.photoUrl).toBe(`https://nokmel.test/api/media/${product.imageMediaId}`);
       expect(photo.keyboard.flat()).toEqual(expect.arrayContaining([
-        { text: "🛒 Add to cart", callbackData: `t:5:${product.id}`, style: "success" },
-        { text: "🛒 Cart (4)", callbackData: "g:5", style: "primary" },
+        { text: "🛒 Add to your cart", callbackData: `t:5:${product.id}`, style: "success" },
+        { text: "🛒 View cart (4)", callbackData: "g:5", style: "primary" },
         { text: "💬 Ask seller", callbackData: "a:5" },
         { text: "Back", callbackData: "k:5" },
         { text: "🌐 Languages", callbackData: "ls:5" },
@@ -416,26 +416,40 @@ test("sends and edits a no-image product with two native text spans", async () =
   }
 });
 
-test("keeps the cart total separate from the selected product's quantity", () => {
+test.each([
+  { locale: "ar", add: "أضف إلى سلتك", view: "عرض السلة", proceed: "متابعة إلى السلة",
+    increase: "أضف قطعة +", remove: "حذف من السلة", decrease: "قلل قطعة −", one: "في سلتك: قطعة واحدة", two: "في سلتك: 2" },
+  { locale: "en", add: "Add to your cart", view: "View cart", proceed: "Continue to cart",
+    increase: "Add one +", remove: "Remove from cart", decrease: "Remove one −", one: "In your cart: 1 item", two: "In your cart: 2" },
+] as const)("renders the zero, one and two-unit product states in $locale", (labels) => {
   const view = {
     kind: "product" as const, product, cartQuantity: 0, cartCount: 4,
     imageMediaIds: [product.imageMediaId!],
   };
-  const input = { locale: "en" as const, revision: 5, appOrigin: "https://nokmel.test", botUsername: "NokmelTestBot" };
-  const before = renderChannelView(view, input);
-  expect(before.keyboard[0]?.map(({ callbackData }) => callbackData)).toEqual([`t:5:${product.id}`]);
-  expect(before.keyboard[1]?.map(({ text }) => text)).toEqual(["🛒 Cart (4)"]);
-  expect(before.keyboard.flat().some(({ callbackData }) => callbackData?.startsWith("pg:"))).toBe(false);
-  const after = renderChannelView({ ...view, cartQuantity: 1, cartCount: 5 }, input);
-  expect(after.keyboard[0]?.map(({ callbackData }) => callbackData))
-    .toEqual([`q:5:${product.skuId}:0`, `q:5:${product.skuId}:2`]);
-  expect(after.keyboard[0]?.map(({ text, style }) => [text, style]))
-    .toEqual([["🗑️ Remove item", "danger"], ["Increase to 2", undefined]]);
-  expect(after.keyboard[1]).toEqual([{ text: "✅ Checkout", callbackData: "o:5", style: "success" }]);
-  expect(after.keyboard[2]?.map(({ text }) => text)).toEqual(["🛒 Cart (5)"]);
-  expect(after).toMatchObject({ caption: expect.stringContaining("In your cart: 1\nProduct total: \u2066125 EGP\u2069") });
-  expect(after.keyboard.flat().some(({ url }) => url && new URL(url).searchParams.get("url")
-    === `https://t.me/NokmelTestBot?start=p_${product.id}`)).toBe(true);
+  const input = { locale: labels.locale, revision: 5, appOrigin: "https://nokmel.test", botUsername: "NokmelTestBot" };
+  const zero = renderChannelView(view, input);
+  expect(zero.keyboard.slice(0, 2)).toEqual([
+    [{ text: `🛒 ${labels.add}`, callbackData: `t:5:${product.id}`, style: "success" }],
+    [{ text: `🛒 ${labels.view} (4)`, callbackData: "g:5", style: "primary" }],
+  ]);
+  expect(zero.keyboard.flat().some(({ callbackData }) => callbackData?.startsWith("pg:"))).toBe(false);
+  for (const quantity of [1, 2]) {
+    const state = renderChannelView({ ...view, cartQuantity: quantity, cartCount: 4 + quantity }, input);
+    expect(state.keyboard[0]).toEqual([
+      { text: `🛒 ${labels.proceed} (${4 + quantity})`, callbackData: "g:5", style: "success" },
+    ]);
+    expect(state.keyboard[1]).toEqual([
+      { text: labels.increase, callbackData: `q:5:${product.skuId}:${quantity + 1}` },
+      quantity === 1
+        ? { text: `🗑️ ${labels.remove}`, callbackData: `q:5:${product.skuId}:0`, style: "danger" }
+        : { text: labels.decrease, callbackData: `q:5:${product.skuId}:1` },
+    ]);
+    expect(state).toMatchObject({ caption: expect.stringContaining(quantity === 1 ? labels.one : labels.two) });
+    expect(state.keyboard.flat().filter(({ callbackData }) => callbackData === "g:5")).toHaveLength(1);
+    expect(state.keyboard.flat().some(({ callbackData }) => callbackData === "o:5")).toBe(false);
+    expect(state.keyboard.flat().some(({ url }) => url && new URL(url).searchParams.get("url")
+      === `https://t.me/NokmelTestBot?start=p_${product.id}`)).toBe(true);
+  }
 });
 
 test("keeps the Android catalog product names in actionable rows when one item needs a fallback", () => {
@@ -459,7 +473,7 @@ test("keeps the Android catalog product names in actionable rows when one item n
   expect(view.keyboard[5]).toEqual([{ text: "عرض 1", callbackData: `p:9:${exceptional.id}` }]);
 });
 
-test("keeps the visible dot direction and physical photo button slots consistent by locale", () => {
+test("keeps the ordered photo actions and selected image without a progress footer", () => {
   const item = { kind: "product" as const, product, cartQuantity: 0, cartCount: 0,
     imageMediaIds: ["first", "second", "third"], photoIndex: 1 };
   const options = { revision: 5, appOrigin: "https://nokmel.test" };
@@ -469,8 +483,7 @@ test("keeps the visible dot direction and physical photo button slots consistent
   expect(en.keyboard[0].map(({ callbackData }) => callbackData)).toEqual(["pg:5:2", "pg:5:0"]);
   for (const locale of ["ar", "en"] as const) {
     const next = renderChannelView({ ...item, photoIndex: 2 }, { ...options, locale });
-    const dots = locale === "ar" ? "○ ○ ●" : "● ○ ○";
-    expect(next).toMatchObject({ mediaId: "third", caption: expect.stringContaining(`\u20663/3\u2069\n${locale === "ar" ? "\u200F" : "\u200E"}\u2066${dots}\u2069`) });
+    expect(next).toMatchObject({ mediaId: "third", caption: expect.not.stringMatching(/3\/3|معرض الصور|Product gallery|[●○]/u) });
   }
 });
 
@@ -485,7 +498,7 @@ test("sends and edits a truncated photo product with native caption spans and sa
   }, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
   if (rendered.kind !== "photo") throw new Error("Expected a product photo.");
   expect(rendered.caption).toContain(descriptionStart + "…");
-  expect(rendered.caption).toMatch(/معرض الصور · \u20661\/2\u2069\n\u200F\u2066● ○\u2069$/u);
+  expect(rendered.caption.endsWith(descriptionStart + "…")).toBe(true);
   expect(rendered.keyboard.flat()).toContainEqual({ text: "الوصف الكامل", callbackData: "pd:5" });
   expect(rendered.entities).toEqual(productEntities);
   expect(rendered.keyboard[0]).toEqual([
