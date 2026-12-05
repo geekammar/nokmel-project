@@ -34,6 +34,10 @@ export function truncateTelegramText(value: string, maximum: number): string {
   return `${clipped}…`;
 }
 
+export function productDescriptionPreview(description: string): string {
+  return truncateTelegramText(description.replace(/\s+/g, " ").trim(), 220);
+}
+
 type ChannelActionRole = "primary" | "secondary" | "navigation" | "destructive" | "informational";
 
 const roleStyles: Partial<Record<ChannelActionRole, TelegramInlineButton["style"]>> = {
@@ -631,9 +635,8 @@ export function renderChannelView(
     ]);
   }
 
-  const description = product.description.replace(/\s+/g, " ").trim();
-  const preview = truncateTelegramText(description, 220);
-  if (preview !== description || (product.description.includes("\n") && description !== product.description)) {
+  const preview = productDescriptionPreview(product.description);
+  if (preview !== product.description.trim()) {
     keyboard.push([button(ar ? "الوصف الكامل" : "Full description", { action: "product_details", revision })]);
   }
   const contact = [button(copy.askSeller, { action: "ask_seller", revision })];

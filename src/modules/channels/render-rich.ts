@@ -1,5 +1,5 @@
 import { channelBotCopy, formatChannelPrice } from "./copy";
-import { productAvailability } from "./render-telegram";
+import { productAvailability, productDescriptionPreview } from "./render-telegram";
 import type { ChannelProductView } from "./view-models";
 
 const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -18,10 +18,7 @@ export function renderRichProduct(
   const inStock = product.inStock && product.availableQuantity !== 0;
   const availability = productAvailability({ ...product, inStock }, locale);
   const status = cartQuantity > 0 ? [availability, copy.inCart(cartQuantity)] : [availability];
-  const description = product.description.trim().split(/\n\s*\n/)
-    .filter(Boolean)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`)
-    .join("");
+  const preview = productDescriptionPreview(product.description);
   const image = media.count > 1
     ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>
         `<img src="tg://photo?id=gallery${index}"/>`).join("")}</tg-slideshow>`
@@ -36,6 +33,6 @@ export function renderRichProduct(
     `<p>${status.map(escapeHtml).join("<br>")}</p>`,
     image,
     missing,
-    description,
+    preview ? `<p>${escapeHtml(preview)}</p>` : "",
   ].join("");
 }

@@ -20,26 +20,33 @@ const product: ChannelProductView = {
   cartCount: 5,
 };
 
-it("renders product, formatted price and stock before the full escaped description", () => {
+it("renders product, formatted price and stock before the escaped summary", () => {
   const html = renderRichProduct(product, "en", { count: 0, missing: false });
   expect(html).toBe(
     "<h1>Tea &lt;b&gt;</h1><h2>\u2066125 EGP\u2069</h2><p>In stock<br>In cart (2)</p>" +
-    "<p>Fresh &amp; strong<br>Serve warm</p><p>Second paragraph.</p>",
+    "<p>Fresh &amp; strong Serve warm Second paragraph.</p>",
   );
 });
 
-it("keeps a long Arabic description and describes partial media without hiding stock", () => {
+it("summarizes long Arabic copy and offers the full description in Classic", () => {
   const description = `السطر الأول\n${"وصف ".repeat(230)}آخر سطر`;
   const arabic = { ...product, product: { ...product.product, name: "شاي", description, availableQuantity: 0 } };
   const html = renderRichProduct(arabic, "ar", { count: 1, missing: true });
   expect(html).toContain("<h1>شاي</h1><h2>\u2066125 ج.م\u2069</h2><p>غير متوفر");
   expect(html).toContain('<figure><img src="tg://photo?id=storefront"/></figure>');
   expect(html).toContain("بعض الصور غير متاحة.");
-  expect(html).toContain("آخر سطر</p>");
+  expect(html).not.toContain("آخر سطر");
+  expect(html).toContain("…</p>");
 
-  const { keyboard } = renderChannelView(arabic, { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" });
+  const input = { locale: "ar", revision: 5, appOrigin: "https://nokmel.test" } as const;
+  const { keyboard } = renderChannelView(arabic, input);
   expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "g:5" }));
+  expect(keyboard.flat()).toContainEqual(expect.objectContaining({ callbackData: "pd:5" }));
   expect(keyboard.flat().map(({ text }) => text)).not.toContain("+");
+  expect(renderChannelView(arabic, { ...input, productDetails: true })).toMatchObject({
+    kind: "text",
+    text: expect.stringContaining(description),
+  });
 });
 
 it("references each gallery attachment in order and keeps a text-only empty fallback", () => {
