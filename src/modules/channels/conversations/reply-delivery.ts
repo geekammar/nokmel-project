@@ -15,10 +15,11 @@ function truncateText(text: string, limit: number): string {
 export async function sendConversationReply(
   provider: Pick<TelegramProvider, "sendMessage" | "sendClassifiedMessage">,
   destination: BotActivation & { telegramChatId: string },
-  message: { token: string; text: string } & TelegramSendMarkup,
+  message: { text: string } & TelegramSendMarkup,
   parent: { anchor: ReplyAnchor | null; excerpt: string } | null,
-  // Worker reserves each attempt before network I/O and revalidates its active destination.
-  beginAttempt: (phase: "initial" | "reply_anchor_missing") => Promise<boolean>,
+  // The worker fences before network I/O, rechecking the exact destination and
+  // fetching its current credential. Null stops the attempt without a send.
+  beginAttempt: (phase: "initial" | "reply_anchor_missing") => Promise<string | null>,
 ): Promise<TelegramDeliveryResult | { status: "fenced" }> {
   if (!message.text.trim() || message.text.length > MAX_MESSAGE) {
     return { status: "permanent_failure", fallbackAllowed: false };
@@ -28,12 +29,14 @@ export async function sendConversationReply(
   const excerpt = truncateText(parent?.excerpt.replace(/\s+/gu, " ").trim() ?? "", MAX_EXCERPT);
   const prefix = excerpt ? `«${excerpt}»\n\n` : "";
   const excerptText = prefix + message.text;
-  if (!(await beginAttempt("initial"))) return { status: "fenced" };
+  let token = await beginAttempt("initial");
+  if (!token) return { status: "fenced" };
   if (anchor && sameActivation(destination, anchor) && anchor.telegramChatId === chatId &&
     Number.isSafeInteger(anchor.messageId) && anchor.messageId > 0) {
-    const result = await sendTelegramDelivery(provider, { ...message, chatId, replyToMessageId: anchor.messageId });
+    const result = await sendTelegramDelivery(provider, { ...message, token, chatId, replyToMessageId: anchor.messageId });
     if (result.status !== "reply_anchor_missing") return result;
-    if (!(await beginAttempt("reply_anchor_missing"))) return { status: "fenced" };
+    token = await beginAttempt("reply_anchor_missing");
+    if (!token) return { status: "fenced" };
   }
-  return sendTelegramDelivery(provider, { ...message, chatId, text: excerptText });
+  return sendTelegramDelivery(provider, { ...message, token, chatId, text: excerptText });
 }

@@ -18,23 +18,16 @@ export type TelegramEndpoint = {
   telegramChatId: string;
 };
 
-export type RecipientConsent = {
-  receiveOptIn: boolean;
-  replyOptIn: boolean;
-  fallbackOptIn: boolean;
-};
-
-export type RecipientBinding = BotActivation & TelegramEndpoint & RecipientConsent & {
+export type RecipientBinding = BotActivation & TelegramEndpoint & {
   id: string;
-  version: number;
-  preferenceVersion: number;
   ownerUserId: string;
-  confirmedAt: Date;
+  verifiedAt: Date;
+  consentedAt: Date;
   testedAt: Date | null;
   revokedAt: Date | null;
 };
 
-export type RecipientPreference = { storeId: string; enabled: boolean; version: number; ownerUserId: string };
+export type RecipientPreference = { storeId: string; enabled: boolean; storeBotFallbackEnabled: boolean };
 
 export type RecipientState = {
   storeId: string;
@@ -45,6 +38,8 @@ export type RecipientState = {
     activeBot: BotActivation;
     binding: RecipientBinding | null;
     ownerActive: boolean;
+    // Only a current, confirmed unreachable result for this exact binding.
+    deliveryUnreachable?: boolean;
   }[];
 };
 
@@ -56,7 +51,6 @@ export type RecipientReader = {
 
 export type VerifiedDestination = BotActivation & TelegramEndpoint & {
   bindingId: string;
-  bindingVersion: number;
   ownerUserId: string;
 };
 
@@ -86,20 +80,27 @@ function evaluateEndpoint(
   route: RecipientRoute,
   purpose: "receive" | "reply",
 ): { status: EndpointStatus; destination?: VerifiedDestination } {
-  if (state?.storeId !== storeId || !state.storeUsable || !state.featureEnabled || !state.preference?.enabled ||
-    state.preference.storeId !== storeId) return { status: "disabled" };
+  if (state?.storeId !== storeId || !state.storeUsable || !state.featureEnabled ||
+    (state.preference && (state.preference.storeId !== storeId || !state.preference.enabled)) ||
+    (route === "store_bot" && purpose === "receive" && !state.preference?.storeBotFallbackEnabled)) {
+    return { status: "disabled" };
+  }
   const endpoint = state.endpoints.find(({ activeBot }) => activeBot.route === route);
   if (!endpoint || endpoint.activeBot.storeId !== storeId) return { status: "unavailable" };
   const { activeBot, binding, ownerActive } = endpoint;
   if (binding?.revokedAt) return { status: "revoked" };
-  if (!binding || !ownerActive || state.preference.ownerUserId !== binding.ownerUserId ||
-    state.preference.version !== binding.preferenceVersion || !sameActivation(activeBot, binding) ||
+  if (!binding || !ownerActive || !sameActivation(activeBot, binding) ||
     binding.telegramChatId !== binding.telegramUserId || !/^[1-9]\d{0,19}$/.test(binding.telegramUserId) ||
-    !(binding.confirmedAt >= activeBot.activatedAt)) return { status: "unpaired" };
-  if (!(purpose === "reply" ? binding.replyOptIn : binding.receiveOptIn && (
-    route === "notification_bot" || binding.fallbackOptIn
-  ))) return { status: "disabled" };
-  if (!binding.testedAt || !(binding.testedAt >= binding.confirmedAt)) return { status: "untested" };
+    !(binding.verifiedAt >= activeBot.activatedAt) || !(binding.consentedAt >= binding.verifiedAt)) return { status: "unpaired" };
+  if (purpose === "receive" && endpoint.deliveryUnreachable) return { status: "unavailable" };
+  if (route === "notification_bot" && purpose === "receive" &&
+    (!binding.testedAt || !(binding.testedAt >= binding.verifiedAt))) return { status: "untested" };
+  if (route === "store_bot" && purpose === "receive") {
+    const primary = evaluateEndpoint(state, storeId, "notification_bot", "reply").destination;
+    if (primary && (primary.ownerUserId !== binding.ownerUserId || primary.telegramUserId !== binding.telegramUserId)) {
+      return { status: "unavailable" };
+    }
+  }
   return {
     status: "ready",
     destination: {
@@ -108,7 +109,6 @@ function evaluateEndpoint(
       telegramChatId: binding.telegramChatId,
       ownerUserId: binding.ownerUserId,
       bindingId: binding.id,
-      bindingVersion: binding.version,
     },
   };
 }
@@ -137,7 +137,8 @@ export async function revalidateRecipient(
   const state = await reader.loadRecipientState(planned.storeId);
   const current = evaluateEndpoint(state, planned.storeId, planned.route, "receive").destination;
   return current && sameActivation(current, planned) && current.bindingId === planned.bindingId &&
-    current.bindingVersion === planned.bindingVersion && current.telegramChatId === planned.telegramChatId
+    current.ownerUserId === planned.ownerUserId && current.telegramUserId === planned.telegramUserId &&
+    current.telegramChatId === planned.telegramChatId
     ? current : null;
 }
 
@@ -150,13 +151,14 @@ export async function resolveRecipientFallback(
     return null;
   }
   const state = await reader.loadRecipientState(primary.storeId);
-  return evaluateEndpoint(state, primary.storeId, "store_bot", "receive").destination ?? null;
+  const fallback = evaluateEndpoint(state, primary.storeId, "store_bot", "receive").destination;
+  return fallback && fallback.ownerUserId === primary.ownerUserId && fallback.telegramUserId === primary.telegramUserId
+    ? fallback : null;
 }
 
 export type MerchantReplyReference = BotActivation & {
   role: "merchant";
   bindingId: string;
-  bindingVersion: number;
   telegramChatId: string;
 };
 
@@ -172,7 +174,7 @@ export async function authorizeMerchantReply(
   const state = await reader.loadRecipientState(webhook.storeId);
   const destination = evaluateEndpoint(state, webhook.storeId, webhook.route, "reply").destination;
   return destination && sameActivation(destination, webhook) && destination.bindingId === reference.bindingId &&
-    destination.bindingVersion === reference.bindingVersion && endpoint.telegramChatId === reference.telegramChatId &&
+    endpoint.telegramChatId === reference.telegramChatId &&
     endpoint.telegramChatId === destination.telegramChatId && endpoint.telegramUserId === destination.telegramUserId
     ? { actorUserId: destination.ownerUserId } : null;
 }

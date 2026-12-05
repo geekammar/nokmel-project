@@ -42,3 +42,19 @@ export {
 export { handleManagedBotWebhook } from "./managed-bot-webhook";
 
 export { disconnectStorefrontBot } from "./disconnect-storefront-bot";
+
+export {
+  activeNotificationBot, activeStoreBot, loadConfirmedOwnerEvidence,
+} from "./conversations/existing-owner-proof";
+export {
+  authorizeMerchantReply, getRecipientEligibility, resolveRecipient, resolveRecipientFallback, revalidateRecipient,
+  type BotActivation, type MerchantReplyReference, type RecipientBinding, type RecipientPreference,
+  type RecipientReader, type RecipientRoute, type RecipientState, type VerifiedDestination,
+} from "./conversations/recipients";
+export {
+  confirmRecipientPairing, consentToPairedRecipient, getRecipientPairingStatus, issueRecipientPairing,
+  observeRecipientPairing, registerExistingOwnerProof, revokeTelegramRecipient, setTelegramRecipientPreference,
+  testRecipientBinding, type PairingTransaction, type RecipientPairingPort,
+} from "./conversations/pairing";
+export { sendConversationReply } from "./conversations/reply-delivery";
+export { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramSendMarkup } from "./telegram-provider";
