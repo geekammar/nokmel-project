@@ -375,6 +375,46 @@ describe("channel-owned renderers", () => {
   });
 });
 
+test.each([
+  { locale: "ar", currency: "ج.م", fallback: "عرض 1" },
+  { locale: "en", currency: "EGP", fallback: "View 1" },
+] as const)("edit cart uses named product buttons and isolates long-name fallback ($locale)", ({ locale, currency, fallback }) => {
+  const first = {
+    skuId: product.skuId,
+    productId: product.id,
+    name: "منتج QA-MEDIA-01 التجريبي",
+    unitPriceMinor: 19_900,
+    quantity: 1,
+    lineTotalMinor: 19_900,
+    availableQuantity: null,
+  };
+  const second = {
+    ...first,
+    skuId: "f8ca5465-8a26-4a45-a93f-71793335f963",
+    name: "باكارا روج 540",
+    unitPriceMinor: 350_000,
+    lineTotalMinor: 350_000,
+  };
+  const long = {
+    ...first,
+    skuId: "9f39cf43-00b9-4d43-be4a-e667d36dd7f7",
+    name: "Extra large collector edition with a mixed Arabic name مجموعة خاصة 2026",
+  };
+  const view = renderChannelView({
+    kind: "cart", items: [first, long, second], subtotalMinor: 389_800,
+    currency: "EGP", editor: { skuId: null },
+  }, { locale, revision: 9, appOrigin: "https://nokmel.test" });
+  if (view.kind !== "text") throw new Error("Expected a text cart.");
+  expect(view.text).not.toContain(first.name);
+  expect(view.text).not.toContain(second.name);
+  expect(view.text).toContain(`1. ${long.name} ×1 · 🏷️ \u2066199 ${currency}\u2069`);
+  expect(view.keyboard.slice(0, 3)).toEqual([
+    [{ text: `${first.name} ×1 · 🏷️ \u2066199 ${currency}\u2069`, callbackData: `gs:9:${first.skuId}` }],
+    [{ text: fallback, callbackData: `gs:9:${long.skuId}` }],
+    [{ text: `${second.name} ×1 · 🏷️ \u20663,500 ${currency}\u2069`, callbackData: `gs:9:${second.skuId}` }],
+  ]);
+});
+
 const mixedTitle = "شاي 🍵 <Tea>";
 const groupedPrice = "🏷️ السعر: \u20663,200.75 ج.م\u2069";
 const productEntities = [
