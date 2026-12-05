@@ -56,8 +56,8 @@ test("renders Arabic direction and a fallback caption with the live price", () =
   expect(html).toContain('<html lang="ar" dir="rtl">');
   expect(html).toContain("سعر القطعة");
   expect(html).toContain("أضف للسلة");
-  expect(quantityWidgetCaption(product, "ar")).toBe("Tea <b> — \u2066125 ج.م\u2069");
-  expect(quantityWidgetCaption(product, "en")).toBe("Tea <b> — \u2066125 EGP\u2069");
+  expect(quantityWidgetCaption(product, "ar")).toBe("Tea <b> — 🏷️ \u2066125 ج.م\u2069");
+  expect(quantityWidgetCaption(product, "en")).toBe("Tea <b> — 🏷️ \u2066125 EGP\u2069");
 });
 
 test.each([["ar", "ج.م"], ["en", "EGP"]] as const)("formats the changing %s widget total", (locale, label) => {

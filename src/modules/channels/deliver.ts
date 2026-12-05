@@ -703,6 +703,7 @@ async function deliverPaymentInstructions(
     token: botTokenFor(connection),
     chatId: update.telegramChatId,
     text: rendered.text,
+    entities: rendered.entities,
     keyboard: rendered.keyboard,
   });
   await markUpdate(db, update, "processed", undefined, now);
@@ -732,6 +733,7 @@ async function deliverPaymentAcknowledgement(
     token: botTokenFor(connection),
     chatId: update.telegramChatId,
     text: rendered.text,
+    entities: rendered.entities,
     keyboard: rendered.keyboard,
   });
   await db.update(channelBuyerSessions)

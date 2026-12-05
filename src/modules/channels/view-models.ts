@@ -21,6 +21,8 @@ export type ChannelHomeView = {
 
 export type ChannelResultsView = {
   kind: "results";
+  page?: number;
+  catalogKind?: "search" | "browse";
   cartCount: number;
   title: string;
   items: BuyerCatalogItem[];

@@ -689,7 +689,12 @@ function callbackButton(
 ): string {
   const message = provider.message(messageId);
   if (!message?.keyboard) throw new Error("Expected a keyboard.");
-  const button = message.keyboard.flat().find((item) => predicate(item.text.replace(/^[^\p{L}\p{N}]+\s/u, "")));
+  const button = message.keyboard.flat().find((item) => {
+    const text = item.text.replace(/^[^\p{L}\p{N}]+\s/u, "");
+    if (predicate(text)) return true;
+    if (!/^p:|^gs:/.test(item.callbackData ?? "")) return false;
+    return predicate(text.split(" · 🏷️ ")[0].replace(/ ×\d+$/, ""));
+  });
   if (!button?.callbackData) throw new Error("Expected a callback button.");
   return button.callbackData;
 }
@@ -1041,7 +1046,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(homeSession.view).toBe("home");
   const homeMessage = provider.message(homeSession.activeMessageId!);
   expect(homeMessage?.text).toContain("Store A");
-  expect(homeMessage?.keyboard?.flat().map((button) => button.text)).toContain("📂 Categories");
+  expect(homeMessage?.keyboard?.flat().map((button) => button.text)).toContain("🗂️ Categories");
 
   await webhook(
     tenant.connectionId,
@@ -1064,7 +1069,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   const { session: browseSession } = await buyerSession(tenant.connectionId, buyerId);
   expect(browseSession.view).toBe("results");
   const firstPage = provider.message(browseSession.activeMessageId!);
-  expect(firstPage?.text).toContain("Other product");
+  expect(firstPage?.keyboard?.flat().some((button) => button.text.startsWith("Other product · 🏷️ "))).toBe(true);
   const nextData = callbackButton(provider, browseSession.activeMessageId!, (text) => text === "Next");
   await webhook(
     tenant.connectionId,
@@ -1079,7 +1084,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   );
   const { session: secondPageSession } = await buyerSession(tenant.connectionId, buyerId);
   expect(secondPageSession.cursorStack).toHaveLength(1);
-  expect(provider.message(secondPageSession.activeMessageId!)?.text).toContain("Tea 1");
+  expect(provider.message(secondPageSession.activeMessageId!)?.keyboard?.flat().some((button) => button.text.startsWith("Tea 1 · 🏷️ "))).toBe(true);
   const cartData = callbackButton(provider, secondPageSession.activeMessageId!, (text) => text === "Cart");
   expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
     updateId: nextUpdateId(),
@@ -1105,7 +1110,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(resumedSession.view).toBe("results");
   expect(resumedSession.cursorStack).toEqual(secondPageSession.cursorStack);
   expect(resumedSession.simpleView).toBe(true);
-  expect(provider.message(resumedSession.activeMessageId!)?.text).toContain("Tea 1");
+  expect(provider.message(resumedSession.activeMessageId!)?.keyboard?.flat().some((button) => button.text.startsWith("Tea 1 · 🏷️ "))).toBe(true);
 
   const previousData = callbackButton(
     provider,
@@ -1193,7 +1198,7 @@ test("browses categories, searches, paginates, switches locale and reconciles me
   expect(searchSession.searchQuery).toBe("Alpha");
   expect(provider.message(promptId!)?.deleted).toBe(true);
   const searchMessage = provider.message(searchSession.activeMessageId!);
-  expect(searchMessage?.text).toContain("Tea 1");
+  expect(searchMessage?.keyboard?.flat().some((button) => button.text.startsWith("Tea 1 · 🏷️ "))).toBe(true);
   expect(searchMessage?.text).not.toContain("Other product");
 
   expect(await clickButton(tenant, provider, buyerId, searchSession.activeMessageId!, (text) => text === "Languages")).toBe("processed");
@@ -1802,7 +1807,7 @@ test("shows reserved stock shortages without looping and confirms after reducing
   expect(await confirm()).toBe("processed");
 
   await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "Edit cart");
-  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "1. Classic tea");
+  await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "Classic tea");
   await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "−");
   await clickButton(tenant, provider, buyerId, cartMessageId, (text) => text === "Done");
   await clickButton(tenant, provider, buyerId, cartMessageId, checkoutButton);
@@ -1969,8 +1974,8 @@ test("an ordered product gallery can be browsed in Native and sent as a Rich sli
     const fallback = (await buyerSession(tenant.connectionId, "500002")).session;
     expect(fallback.activeMessageKind).toBe("text");
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      text: expect.stringContaining("Classic tea\n\u2066125 EGP\u2069"),
-      entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 9 }],
+      text: expect.stringContaining("Classic tea\n🏷️ \u2066125 EGP\u2069"),
+      entities: [{ type: "bold", offset: 0, length: 11 }, { type: "bold", offset: 12, length: 13 }],
     }));
     expect(provider.message(fallback.activeMessageId!)?.keyboard?.flat().map((entry) => entry.text)).toContain("🛒 Add to cart");
     sendMessage.mockRestore();
@@ -2763,7 +2768,7 @@ test("a quantity widget above available stock is rejected and refreshed to a Nat
     expect(nativeCall).toMatchObject({
       entities: [
         { type: "bold", offset: titleOffset, length: 11 },
-        { type: "bold", offset: titleOffset + 12, length: 9 },
+        { type: "bold", offset: titleOffset + 12, length: 13 },
       ],
     });
     expect(refreshed?.text).not.toContain("Choose quantity");
@@ -2958,7 +2963,7 @@ test("pages the same Classic cart and shows changed prices without altering quan
   expect(provider.message(activeId)?.keyboard?.flat().map(({ text }) => text)).not.toContain("+");
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Edit cart");
   expect(provider.message(activeId)?.text).toContain("Page 2 of 2");
-  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "5. Tea 5");
+  await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Tea 5");
   expect((await session()).activeMessageId).toBe(activeId);
   expect(provider.message(activeId)?.keyboard?.flat().map(({ text }) => text)).toEqual(expect.arrayContaining(["+", "−"]));
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "+");

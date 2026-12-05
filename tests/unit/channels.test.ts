@@ -272,7 +272,16 @@ describe("channel-owned renderers", () => {
     );
     expect(results.kind).toBe("text");
     if (results.kind === "text") {
-      expect(results.text).toContain("Tea — \u2066125 ج.م\u2069 (متوفر)");
+      expect(results.text).not.toContain("Tea");
+      expect(results.text).toContain("【 🛍️ Products 】");
+      expect(results.keyboard[0]).toEqual([{ text: "Tea · 🏷️ \u2066125 ج.م\u2069", callbackData: `p:4:${product.id}` }]);
+      const longName = "Very long mixed title شاي 2026 with details";
+      const fallback = renderChannelView({
+        kind: "results", title: "Products", cartCount: 0, hasPrevious: false, hasNext: false,
+        items: [{ ...product, name: longName }],
+      }, { locale: "en", revision: 4, appOrigin: "https://nokmel.test" });
+      expect(fallback).toMatchObject({ text: expect.stringContaining(`1. ${longName}\n🏷️ \u2066125 EGP\u2069`) });
+      expect(fallback.keyboard[0]).toEqual([{ text: "View 1", callbackData: `p:4:${product.id}` }]);
     }
     expect(results.keyboard.flat().some((button) => button.text === "التالي")).toBe(true);
 
@@ -313,12 +322,12 @@ describe("channel-owned renderers", () => {
     const view = { kind: "cart", subtotalMinor: 320_050, currency: "EGP" } as const;
     const cart = renderChannelView({ ...view, items: [item] }, input);
     if (cart.kind !== "text") throw new Error("Expected a text cart.");
-    expect(cart.text).toContain("2 × \u20661,600.25 ج.م\u2069 = \u20663,200.5 ج.م\u2069");
+    expect(cart.text).toContain("2 × 🏷️ \u20661,600.25 ج.م\u2069 = \u20663,200.5 ج.م\u2069");
     expect(cart.text).toContain("مجموع المنتجات: \u20663,200.5 ج.م\u2069");
     expect(cart.text).toContain("يُحسب عند إتمام الطلب");
     expect(cart.text).not.toContain("الإجمالي للدفع");
     expect(cart.entities?.map(({ offset, length }) => cart.text.slice(offset, offset + length)))
-      .toEqual(["سلة الطلب (2)", "1. شاي 🍵 Tea", "ملخص السلة"]);
+      .toEqual(["【 🛒 سلة الطلب (2) 】", "1. شاي 🍵 Tea", "ملخص السلة"]);
     expect(cart.keyboard).toEqual([
       [{ text: "✅ إتمام الطلب", callbackData: "o:9", style: "success" }],
       [
@@ -339,17 +348,17 @@ describe("channel-owned renderers", () => {
     expect(englishCart).toMatchObject({
       text: expect.stringContaining("\n────────────────\n2. Mint Tea"),
     });
-    expect(knownShipping).toMatchObject({ text: expect.stringContaining("\n\nالإجمالي للدفع: \u20663,250.5 ج.م\u2069") });
+    expect(knownShipping).toMatchObject({ text: expect.stringContaining("\n\u200F━━━━━━━━━━━━━━━━\n💰 الإجمالي للدفع: \u20663,250.5 ج.م\u2069") });
 
     const single = { ...item, quantity: 1, lineTotalMinor: item.unitPriceMinor };
     const freeShipping = renderChannelView({ ...view, items: [single], subtotalMinor: single.lineTotalMinor, shippingFeeMinor: 0 }, input);
-    expect(freeShipping).toMatchObject({ text: expect.stringContaining("قطعة واحدة · \u20661,600.25 ج.م\u2069") });
+    expect(freeShipping).toMatchObject({ text: expect.stringContaining("قطعة واحدة · 🏷️ \u20661,600.25 ج.م\u2069") });
     expect(freeShipping).toMatchObject({ text: expect.not.stringContaining("1 ×") });
     expect(freeShipping).toMatchObject({ text: expect.stringContaining("الإجمالي للدفع: \u20661,600.25 ج.م\u2069") });
 
     const picker = renderChannelView({ ...view, items: [item], editor: { skuId: null } }, input);
     expect(picker.keyboard.flat()).toEqual([
-      { text: "1. شاي 🍵 Tea", callbackData: `gs:9:${item.skuId}` },
+      { text: "شاي 🍵 Tea ×2 · 🏷️ \u20661,600.25 ج.م\u2069", callbackData: `gs:9:${item.skuId}` },
       { text: "تم", callbackData: "gd:9" },
     ]);
     const editor = renderChannelView({ ...view, items: [item], editor: { skuId: item.skuId } }, input);
@@ -367,7 +376,7 @@ describe("channel-owned renderers", () => {
 });
 
 const mixedTitle = "شاي 🍵 <Tea>";
-const groupedPrice = "\u20663,200.75 ج.م\u2069";
+const groupedPrice = "🏷️ \u20663,200.75 ج.م\u2069";
 const productEntities = [
   { type: "bold", offset: 0, length: mixedTitle.length },
   { type: "bold", offset: mixedTitle.length + 1, length: groupedPrice.length },

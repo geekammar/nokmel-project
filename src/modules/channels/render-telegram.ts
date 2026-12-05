@@ -6,7 +6,7 @@ import type { TelegramBoldEntity, TelegramInlineButton, TelegramKeyboard } from 
 import { CART_PAGE_SIZE } from "./notices";
 import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
-import { channelBotCopy, formatChannelPrice } from "./copy";
+import { channelBotCopy, formatChannelPrice, formatProductPrice, storefrontIcon } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
 
 export type RenderedChannelView = {
@@ -18,6 +18,7 @@ export type RenderedChannelView = {
 );
 
 export type RenderedReceipt = {
+  entities?: TelegramBoldEntity[];
   text: string;
   keyboard: TelegramKeyboard;
 };
@@ -46,8 +47,8 @@ const roleStyles: Partial<Record<ChannelActionRole, TelegramInlineButton["style"
 };
 
 const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionRole; icon?: string; style?: "success" }> = {
-  browse: { role: "primary", icon: "🛍️" },
-  cart: { role: "primary", icon: "🛒" },
+  browse: { role: "primary", icon: storefrontIcon.products },
+  cart: { role: "primary", icon: storefrontIcon.cart },
   cart_next: { role: "navigation" },
   cart_previous: { role: "navigation" },
   cart_edit: { role: "secondary" },
@@ -55,22 +56,22 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   cart_select: { role: "navigation" },
   cart_done: { role: "navigation" },
   quantity: { role: "primary", icon: "➕" },
-  add_to_cart: { role: "primary", icon: "🛒", style: "success" },
-  checkout_start: { role: "primary", icon: "✅", style: "success" },
-  confirm_cod: { role: "primary", icon: "✅", style: "success" },
-  pay_start: { role: "primary", icon: "💳", style: "success" },
-  remove_item: { role: "destructive", icon: "🗑️" },
-  search: { role: "secondary", icon: "🔎" },
-  ask_seller: { role: "secondary", icon: "💬" },
+  add_to_cart: { role: "primary", icon: storefrontIcon.cart, style: "success" },
+  checkout_start: { role: "primary", icon: storefrontIcon.confirmed, style: "success" },
+  confirm_cod: { role: "primary", icon: storefrontIcon.confirmed, style: "success" },
+  pay_start: { role: "primary", icon: storefrontIcon.payment, style: "success" },
+  remove_item: { role: "destructive", icon: storefrontIcon.remove },
+  search: { role: "secondary", icon: storefrontIcon.search },
+  ask_seller: { role: "secondary", icon: storefrontIcon.support },
   locale: { role: "secondary" },
   qty: { role: "secondary" },
   checkout_edit: { role: "secondary" },
   payment_method: { role: "secondary" },
-  zone: { role: "secondary", icon: "📍" },
-  home: { role: "navigation", icon: "🏠" },
-  categories: { role: "navigation", icon: "📂" },
+  zone: { role: "secondary", icon: storefrontIcon.address },
+  home: { role: "navigation", icon: storefrontIcon.home },
+  categories: { role: "navigation", icon: storefrontIcon.categories },
   category: { role: "navigation", icon: "📁" },
-  languages: { role: "navigation", icon: "🌐" },
+  languages: { role: "navigation", icon: storefrontIcon.language },
   offers: { role: "navigation", icon: "🏷️" },
   product: { role: "navigation" },
   gallery: { role: "navigation" },
@@ -84,7 +85,7 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   orders_next: { role: "navigation" },
   orders_previous: { role: "navigation" },
   receipt_home: { role: "navigation" },
-  orders: { role: "informational", icon: "📦" },
+  orders: { role: "informational", icon: storefrontIcon.orders },
   order_detail: { role: "informational" },
   receipt_order: { role: "informational" },
   receipt_orders: { role: "informational" },
@@ -117,9 +118,32 @@ export function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en")
   return item.inStock ? copy.inStock : copy.outOfStock;
 }
 
-function itemLine(item: BuyerCatalogItem, locale: "ar" | "en"): string {
-  const stock = productAvailability(item, locale);
-  return `• ${item.name} — ${formatChannelPrice(item.priceMinor, locale)} (${stock})`;
+function screenTitle(icon: string, title: string): string {
+  return `【 ${icon} ${title} 】`;
+}
+
+function boldTitle(title: string): TelegramBoldEntity[] {
+  return [{ type: "bold", offset: 0, length: title.length }];
+}
+
+function productChoices(
+  items: { name: string; priceMinor: number; quantity?: number; status?: string }[],
+  locale: "ar" | "en",
+) {
+  const names = items.map(({ name }) => name.replace(/\s+/g, " ").trim());
+  const prices = items.map(({ priceMinor }) => formatProductPrice(priceMinor, locale));
+  const labels = items.map(({ quantity }, index) =>
+    `${names[index]}${quantity === undefined ? "" : ` ×${quantity}`} · ${prices[index]}`);
+  const fallback = labels.some((label) => label.length > 40)
+    || new Set(names.map((name) => name.normalize("NFKC").toLowerCase())).size !== names.length
+    || items.some(({ status }) => status);
+  return {
+    rows: fallback ? items.flatMap(({ quantity, status }, index) => [
+      `${index + 1}. ${names[index]}${quantity === undefined ? "" : ` ×${quantity}`}`,
+      `${prices[index]}${status ? ` · ${status}` : ""}`,
+    ]) : [],
+    labels: fallback ? items.map((_, index) => locale === "ar" ? `عرض ${index + 1}` : `View ${index + 1}`) : labels,
+  };
 }
 
 function summaryLines(
@@ -131,8 +155,8 @@ function summaryLines(
   const copy = channelBotCopy[locale];
   return [
     `${copy.subtotal}: ${formatChannelPrice(subtotalMinor, locale)}`,
-    `${copy.shipping}: ${shippingFeeMinor === 0 ? copy.freeShipping : formatChannelPrice(shippingFeeMinor, locale)}`,
-    `${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
+    `${storefrontIcon.shipping} ${copy.shipping}: ${shippingFeeMinor === 0 ? copy.freeShipping : formatChannelPrice(shippingFeeMinor, locale)}`,
+    `${storefrontIcon.total} ${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
   ];
 }
 
@@ -186,6 +210,29 @@ function formatPaymentDate(value: Date, locale: "ar" | "en"): string {
 }
 
 export function renderChannelView(
+  view: ChannelView,
+  input: Parameters<typeof renderClassicView>[1],
+): RenderedChannelView {
+  const rendered = renderClassicView(view, input);
+  if (view.kind === "product" || view.kind === "cart" || rendered.entities) return rendered;
+  const content = rendered.kind === "text" ? rendered.text : rendered.caption;
+  const first = content.split("\n", 1)[0];
+  const icon = view.kind === "home" ? storefrontIcon.home
+    : view.kind === "categories" ? storefrontIcon.categories
+    : view.kind === "languages" ? storefrontIcon.language
+    : view.kind === "checkout" ? view.step === "payment" ? storefrontIcon.payment
+      : view.step === "address" || view.step === "zone" ? storefrontIcon.address : storefrontIcon.review
+    : storefrontIcon.orders;
+  const title = screenTitle(icon, first);
+  const formatted = truncateTelegramText(title + content.slice(first.length), rendered.kind === "photo" ? 1_000 : 3_800);
+  return {
+    ...rendered,
+    ...(rendered.kind === "text" ? { text: formatted } : { caption: formatted }),
+    entities: boldTitle(formatted.split("\n", 1)[0]),
+  };
+}
+
+function renderClassicView(
   view: ChannelView,
   input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean; productDetails?: boolean },
 ): RenderedChannelView {
@@ -265,14 +312,18 @@ export function renderChannelView(
   }
 
   if (view.kind === "results") {
-    const lines = [view.title];
-    if (view.items.length === 0) {
-      lines.push("", copy.empty);
-    } else {
-      lines.push("", ...view.items.map((item) => itemLine(item, input.locale)));
-    }
-    const keyboard: TelegramKeyboard = view.items.map((item) => [
-      button(item.name, { action: "product", revision: input.revision, id: item.id }),
+    const ar = input.locale === "ar";
+    const title = screenTitle(view.catalogKind === "search" ? storefrontIcon.search : storefrontIcon.products, view.title);
+    const choices = productChoices(view.items.map((item) => ({
+      ...item, status: !item.inStock || item.saleEnabled === false ? productAvailability(item, input.locale) : undefined,
+    })), input.locale);
+    const lines = view.items.length
+      ? [title, "", ar ? "اختر المنتج لعرض تفاصيله." : "Choose a product to see its details.",
+          ar ? `الصفحة ${view.page ?? 1}` : `Page ${view.page ?? 1}`,
+          ...(choices.rows.length ? ["", ...choices.rows] : [])]
+      : [title, "", copy.empty];
+    const keyboard: TelegramKeyboard = view.items.map((item, index) => [
+      button(choices.labels[index], { action: "product", revision: input.revision, id: item.id }),
     ]);
     const navigation: ReturnType<typeof button>[] = [];
     if (view.hasPrevious) {
@@ -288,6 +339,7 @@ export function renderChannelView(
       kind: "text",
       text: truncateTelegramText(lines.join("\n"), 3_800),
       keyboard,
+      entities: boldTitle(title),
     };
   }
 
@@ -297,9 +349,11 @@ export function renderChannelView(
       revision: input.revision,
     });
     if (view.items.length === 0) {
+      const title = screenTitle(storefrontIcon.cart, copy.cartTitle);
       return {
         kind: "text",
-        text: `${copy.cartTitle}\n\n${copy.cartEmpty}`,
+        entities: boldTitle(title),
+        text: `${title}\n\n${copy.cartEmpty}`,
         keyboard: [
           [resume],
           ...commonRows(input.locale, input.revision),
@@ -325,7 +379,9 @@ export function renderChannelView(
     }
     const heading = (item: typeof items[number], index: number) => `${start + index + 1}. ${item.name}`;
 
-    line(view.editor ? (ar ? "تعديل السلة" : "Edit cart") : `${copy.cartTitle} (${pieces})`, true);
+    line(screenTitle(view.editor ? storefrontIcon.edit : storefrontIcon.cart,
+      selected ? (ar ? "تعديل المنتج" : "Edit product")
+        : view.editor ? (ar ? "تعديل السلة" : "Edit cart") : `${copy.cartTitle} (${pieces})`), true);
     if (!selected && pageCount > 1) {
       line(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`);
     }
@@ -333,8 +389,12 @@ export function renderChannelView(
     const keyboard: TelegramKeyboard = [];
     if (view.editor && !selected) {
       line(ar ? "اختر الصنف الذي تريد تعديله." : "Choose an item to edit.");
+      const choices = productChoices(items.map((item) => ({
+        name: item.name, priceMinor: item.unitPriceMinor, quantity: item.quantity,
+      })), locale);
+      for (const row of choices.rows) line(row);
       for (const [index, item] of items.entries()) {
-        keyboard.push([button(heading(item, index), { action: "cart_select", revision, id: item.skuId })]);
+        keyboard.push([button(choices.labels[index], { action: "cart_select", revision, id: item.skuId })]);
       }
     } else {
       for (const [index, item] of items.entries()) {
@@ -343,8 +403,8 @@ export function renderChannelView(
         line(truncateTelegramText(heading(item, index), 100), true);
         const amount = formatChannelPrice(item.lineTotalMinor, locale);
         line(item.quantity === 1
-          ? `${ar ? "قطعة واحدة" : "1 unit"} · ${amount}`
-          : `${item.quantity} × ${formatChannelPrice(item.unitPriceMinor, locale)} = ${amount}`);
+          ? `${ar ? "قطعة واحدة" : "1 unit"} · ${formatProductPrice(item.unitPriceMinor, locale)}`
+          : `${item.quantity} × ${formatProductPrice(item.unitPriceMinor, locale)} = ${amount}`);
         if (item.unavailable) line(ar ? "الصنف غير متاح الآن. أزله للمتابعة." : "Unavailable. Remove this item to continue.");
         else if (item.availableQuantity !== null) line(copy.cartAvailableQuantity(item.availableQuantity));
         if (item.priceChanged) line(ar ? "تغيّر سعر الوحدة. راجع السعر الحالي قبل الطلب." : "Unit price changed. Review the current price before ordering.");
@@ -357,11 +417,11 @@ export function renderChannelView(
     line(`${ar ? "مجموع المنتجات" : "Items subtotal"}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
     const shipping = view.shippingFeeMinor;
     if (shipping == null) {
-      line(`${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+      line(`${storefrontIcon.shipping} ${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
     } else {
-      line(`${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
-      line("");
-      line(`${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
+      line(`${storefrontIcon.shipping} ${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
+      line(`${ar ? "\u200F" : ""}━━━━━━━━━━━━━━━━`);
+      line(`${storefrontIcon.total} ${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
     }
 
     const blocked = view.items.some((item) => item.unavailable || item.availableQuantity !== null);
@@ -416,7 +476,7 @@ export function renderChannelView(
             : view.addressText;
       return {
         kind: "text",
-        text: `${copy.checkoutTitle}\n\n${prompt}${current ? `\n\n${current}` : ""}`,
+        text: `${view.step === "address" ? (input.locale === "ar" ? "عنوان التوصيل" : "Delivery address") : copy.checkoutTitle}\n\n${prompt}${current ? `\n\n${current}` : ""}`,
         keyboard: [
           [
             button(copy.back, { action: "back", revision: input.revision }),
@@ -429,9 +489,8 @@ export function renderChannelView(
     if (view.step === "payment") {
       const hasMethods = view.paymentMethods.length > 0;
       const lines = [
-        copy.checkoutTitle,
-        "",
-        hasMethods ? copy.paymentChoiceTitle : copy.noCheckoutPayments,
+        copy.paymentChoiceTitle,
+        ...(!hasMethods ? ["", copy.noCheckoutPayments] : []),
         ...(hasMethods && view.zoneId ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`] : []),
       ];
       const methodLabels = { cod: copy.payCod, manual_wallet: copy.payWallet };
@@ -610,7 +669,7 @@ export function renderChannelView(
   const product = view.product;
   const ar = input.locale === "ar";
   const { revision } = input;
-  const price = formatChannelPrice(product.priceMinor, input.locale);
+  const price = formatProductPrice(product.priceMinor, input.locale);
   const inStock = product.inStock && product.availableQuantity !== 0;
   const status = [productAvailability({ ...product, inStock }, input.locale)];
   if (view.cartQuantity > 0) status.push(copy.inCart(view.cartQuantity));
@@ -697,12 +756,13 @@ export function renderWalletInstructions(
   input: { locale: "ar" | "en"; revision: number },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
+  const title = screenTitle(storefrontIcon.payment, copy.walletInstructionsTitle);
   const lines = [
+    title,
     copy.receiptTitle,
-    copy.walletInstructionsTitle,
     "",
     `${copy.walletOrderNumber}: ${order.orderNumber}`,
-    `${copy.walletAmount}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
+    `${storefrontIcon.payment} ${copy.walletAmount}: ${formatChannelPrice(order.totalMinor, input.locale)}`,
   ];
   if (order.paymentRecipientName) {
     lines.push(`${copy.walletRecipient}: ${order.paymentRecipientName}`);
@@ -720,6 +780,7 @@ export function renderWalletInstructions(
   if (instructions) lines.push("", `${copy.walletCustomInstructions}: ${instructions}`);
   lines.push("", copy.senderPhonePrompt);
   return {
+    entities: boldTitle(title),
     text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
       [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
@@ -746,8 +807,9 @@ export function renderPaymentAcknowledgement(
   input: { locale: "ar" | "en"; revision: number },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
+  const title = screenTitle(storefrontIcon.confirmed, copy.paymentAckTitle);
   const lines = [
-    copy.paymentAckTitle,
+    title,
     "",
     copy.paymentAckBody(
       order.orderNumber,
@@ -758,6 +820,7 @@ export function renderPaymentAcknowledgement(
     lines.push("", copy.paymentLateAck);
   }
   return {
+    entities: boldTitle(title),
     text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
       [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
@@ -785,8 +848,10 @@ export function renderReceipt(
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
   const status = paymentStatus(order, input.locale);
+  const title = screenTitle(storefrontIcon.confirmed, copy.receiptTitle);
   return {
-    text: `${copy.receiptTitle}\n\n${copy.receiptBody(
+    entities: boldTitle(title),
+    text: `${title}\n\n${copy.receiptBody(
       order.orderNumber,
       formatChannelPrice(order.totalMinor, input.locale),
       status,

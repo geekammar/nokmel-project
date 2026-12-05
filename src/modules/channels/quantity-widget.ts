@@ -1,6 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
-import { channelBotCopy, channelPriceNumber, formatChannelPrice } from "./copy";
+import { channelBotCopy, channelPriceNumber, formatProductPrice } from "./copy";
 
 export function decodeQuantityRequest(data: string) {
   const match = /^set:(\d{1,10}):(\d{1,10}):(\d{1,2})$/.exec(data);
@@ -16,7 +16,7 @@ export function quantityWidgetCaption(
   product: BuyerCatalogItem,
   locale: "ar" | "en",
 ): string {
-  return `${product.name} — ${formatChannelPrice(product.priceMinor, locale)}`;
+  return `${product.name} — ${formatProductPrice(product.priceMinor, locale)}`;
 }
 
 export function renderQuantityWidget(
@@ -45,7 +45,7 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
 #status{min-height:1.5em}
 </style>
 <h1>${escape(product.name)}</h1>
-<p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${formatChannelPrice(product.priceMinor, locale)}</p>
+<p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${formatProductPrice(product.priceMinor, locale)}</p>
 <div class="controls" role="group" aria-label="${ar ? "اختيار الكمية" : "Choose quantity"}">
 <button id="minus" type="button" aria-label="${ar ? "تقليل الكمية" : "Decrease quantity"}">−</button>
 <span id="quantity" aria-live="polite">${initialQuantity}</span>
