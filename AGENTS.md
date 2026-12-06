@@ -1,3 +1,7 @@
+# Agent instructions
+
+Start with the [task reading map](docs/README.md). Open only the docs and code relevant to the task. Treat archived reports as dated evidence.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
