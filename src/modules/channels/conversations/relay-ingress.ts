@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   channelBuyers, channelBuyerSessions, channelUpdates, notificationBotUpdates,
   conversationTelegramMessages as mappings, conversationTelegramPrompts as prompts, conversations, stores,
@@ -13,7 +13,7 @@ import { AppError } from "@/modules/identity";
 import { getBuyerOrder } from "@/modules/checkout";
 import { getBuyerProduct } from "@/modules/catalog";
 import { decryptChannelSecret } from "../secret-box";
-import { sendTelegramDelivery, type TelegramProvider } from "../telegram-provider";
+import { sendTelegramDelivery, TelegramProviderError, type TelegramProvider, type TelegramKeyboard } from "../telegram-provider";
 import type { TelegramUpdate } from "../telegram-update";
 import { decodeChannelCallback } from "../validation";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
@@ -36,9 +36,54 @@ function locator(bot: BotActivation, chatId: string, messageId: number): Locator
   return { storeId: bot.storeId, endpointKey: activationKey(bot), chatId, telegramMessageId: String(messageId) };
 }
 
+// History is a UI card in the same authenticated activation, not a delivery
+// anchor. The separate locator suffix keeps it out of the worker's exact match.
+function historyEndpointKey(endpointKey: string): string {
+  return `${endpointKey}:history`;
+}
+
+function matchesMappingEndpoint(key: string, scope: Locator): boolean {
+  return key === scope.endpointKey || key === historyEndpointKey(scope.endpointKey);
+}
+
 function mappingScope(scope: Locator) {
-  return and(eq(mappings.storeId, scope.storeId), eq(mappings.endpointKey, scope.endpointKey),
+  return and(eq(mappings.storeId, scope.storeId),
+    inArray(mappings.endpointKey, [scope.endpointKey, historyEndpointKey(scope.endpointKey)]),
     eq(mappings.chatId, scope.chatId), eq(mappings.telegramMessageId, scope.telegramMessageId));
+}
+
+async function showHistory(
+  db: Database, provider: TelegramProvider, scope: Locator, mapping: typeof mappings.$inferSelect,
+  token: string, text: string, keyboard: TelegramKeyboard,
+) {
+  const { storeId, chatId, conversationId, viewerRole, recipientBindingId } = mapping;
+  const endpointKey = historyEndpointKey(scope.endpointKey);
+  const key = JSON.stringify(["conversation-history", storeId, endpointKey, chatId, conversationId, viewerRole, recipientBindingId]);
+  return db.transaction(async (tx) => {
+    // Serialize history opens for this conversation and recipient only.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    const [history] = await tx.select({ id: mappings.telegramMessageId }).from(mappings).where(and(
+      eq(mappings.storeId, storeId), eq(mappings.endpointKey, endpointKey), eq(mappings.chatId, chatId),
+      eq(mappings.conversationId, conversationId), eq(mappings.viewerRole, viewerRole),
+      recipientBindingId ? eq(mappings.recipientBindingId, recipientBindingId) : isNull(mappings.recipientBindingId),
+    )).orderBy(sql`${mappings.telegramMessageId}::bigint desc`).limit(1);
+    if (history) {
+      try {
+        await provider.editMessageText({ token, chatId, messageId: Number(history.id), text, keyboard });
+        return true;
+      } catch (error) {
+        if (!(error instanceof TelegramProviderError)) throw error;
+        if (error.code === "message_not_modified") return true;
+        if (error.code !== "message_not_found") return false;
+      }
+    }
+    const sent = await sendTelegramDelivery(provider, { token, chatId, text, keyboard });
+    if (sent.status !== "sent") return false;
+    await tx.insert(mappings).values({
+      ...mapping, endpointKey, telegramMessageId: String(sent.messageId), direction: "delivered",
+    });
+    return true;
+  });
 }
 
 function promptScope(scope: Locator) {
@@ -165,7 +210,7 @@ export async function interceptConversationUpdate(
         eq(mappings.telegramMessageId, String(native)), sql`starts_with(${mappings.endpointKey}, ${namespace})`)),
     ]);
     prompt = promptRows.find((row) => row.endpointKey === scope?.endpointKey) ?? promptRows[0];
-    mapping = mappingRows.find((row) => row.endpointKey === scope?.endpointKey) ?? mappingRows[0];
+    mapping = mappingRows.find((row) => scope && matchesMappingEndpoint(row.endpointKey, scope)) ?? mappingRows[0];
   }
   if (native && !marked && !mapping && !prompt && !entry && !data.startsWith("cv:")) return null;
   if (!bot || !scope) return "processed";
@@ -209,7 +254,7 @@ export async function interceptConversationUpdate(
       ? { role: prompt.actorRole, bindingId: prompt.recipientBindingId }
       : mapping ? { role: mapping.viewerRole, bindingId: mapping.recipientBindingId } : null;
     if (!viewer || (prompt && (prompt.endpointKey !== scope.endpointKey || prompt.telegramUserId !== endpoint.telegramUserId))
-      || (!prompt && mapping && mapping.endpointKey !== scope.endpointKey)) throw badReply();
+      || (!prompt && mapping && !matchesMappingEndpoint(mapping.endpointKey, scope))) throw badReply();
     const current = await db.transaction((tx) => readViewer(tx, bot, action, viewer));
     ({ locale, ciphertext } = current);
     const copy = relayCopy[locale];
@@ -245,14 +290,9 @@ export async function interceptConversationUpdate(
           lines.unshift(line);
           remaining -= line.length + 2;
         }
-        const sent = await sendTelegramDelivery(provider, { token, chatId,
-          text: [heading, ...lines].join("\n\n"),
-          keyboard: conversationKeyboard(locale, viewer.role, next),
-        });
-        if (sent.status === "sent") {
-          await db.insert(mappings).values({ ...mapping, telegramMessageId: String(sent.messageId) });
-        }
-        await respond(sent.status === "sent" ? undefined : copy.invalid);
+        const shown = await showHistory(db, provider, scope, mapping, token, [heading, ...lines].join("\n\n"),
+          conversationKeyboard(locale, viewer.role, { olderPage: Boolean(before), nextCursor: next ?? undefined }));
+        await respond(shown ? undefined : copy.invalid);
         return "processed";
       }
       if (mapping && continueShopping && actor.kind === "buyer") {

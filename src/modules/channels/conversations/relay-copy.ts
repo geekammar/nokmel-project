@@ -1,15 +1,16 @@
 import type { ContextSnapshot, SenderRole } from "@/modules/conversations";
+import type { TelegramKeyboard } from "../telegram-provider";
 
 // Also lets ingress recognize bot-authored prompts/deliveries whose Telegram
 // outcome was unknown, without treating their contents as authorization.
-export const conversationTitlePrefix = "💬 Nokmel · ";
+export const conversationTitlePrefix = "💬 ";
 
 export const relayCopy = {
   ar: {
     customer: "العميل", seller: "البائع", inquiry: "محادثة مع عميل", history: "سجل المحادثة",
     replyBuyer: "↩️ رد على البائع", replyMerchant: "↩️ الرد على العميل",
-    historyButton: "عرض المحادثة", older: "رسائل أقدم", cancel: "إلغاء",
-    continue: "متابعة التسوق", saved: "تم حفظ رسالتك. يمكنك متابعة التسوق.",
+    historyButton: "عرض المحادثة", latest: "أحدث الرسائل", older: "رسائل أقدم", cancel: "إلغاء",
+    continue: "متابعة التسوق", saved: "تم حفظ رسالتك في صندوق وارد المتجر.",
     merchantSaved: "تم حفظ ردك.", invalid: "تعذّر استخدام هذا الرد. استخدم زر الرد في المحادثة مجددًا.",
     prompt: "اكتب رسالتك كردّ على هذه الرسالة فقط.",
     cancelPrompt: "يمكنك إلغاء هذا الطلب أو العودة إلى التسوق.",
@@ -18,8 +19,8 @@ export const relayCopy = {
   en: {
     customer: "Customer", seller: "Seller", inquiry: "Customer conversation", history: "Conversation history",
     replyBuyer: "↩️ Reply to seller", replyMerchant: "↩️ Reply to customer",
-    historyButton: "View conversation", older: "Older messages", cancel: "Cancel",
-    continue: "Continue shopping", saved: "Your message was saved. You can keep shopping.",
+    historyButton: "View conversation", latest: "Latest messages", older: "Older messages", cancel: "Cancel",
+    continue: "Continue shopping", saved: "Your message was saved in the store inbox.",
     merchantSaved: "Your reply was saved.", invalid: "This reply could not be used. Try the conversation’s Reply button again.",
     prompt: "Write your message as a reply to this prompt only.",
     cancelPrompt: "You can cancel this prompt or return to shopping.",
@@ -43,13 +44,20 @@ export function contextLabel(context: ContextSnapshot, locale: RelayLocale) {
   }
 }
 
-export function conversationKeyboard(locale: RelayLocale, viewer: SenderRole, before?: number) {
+export function conversationKeyboard(
+  locale: RelayLocale, viewer: SenderRole,
+  history?: { olderPage: boolean; nextCursor?: number },
+) {
   const copy = relayCopy[locale];
+  const actions: TelegramKeyboard[number] = [{ text: viewer === "buyer" ? copy.replyBuyer : copy.replyMerchant, callbackData: "cv:r" }];
+  if (!history || history.olderPage) {
+    actions.push({ text: history ? copy.latest : copy.historyButton, callbackData: "cv:h" });
+  }
+  if (history?.nextCursor) {
+    actions.push({ text: copy.older, callbackData: `cv:h:${history.nextCursor}` });
+  }
   return [
-    [{ text: viewer === "buyer" ? copy.replyBuyer : copy.replyMerchant, callbackData: "cv:r" }, {
-      text: before ? copy.older : copy.historyButton,
-      callbackData: before ? `cv:h:${before}` : "cv:h",
-    }],
+    actions,
     ...(viewer === "buyer" ? [[{ text: copy.continue, callbackData: "cv:s" }]] : []),
   ];
 }

@@ -280,25 +280,43 @@ test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use e
     .orderBy(conversationMessages.seq);
   expect(messages).toHaveLength(12);
   expect(messages.slice(1).map((item) => item.parentId)).toEqual(messages.slice(0, -1).map((item) => item.id));
-  await callback(first, buyer.providerUserId, parent.id, "cv:h");
+  const sentBeforeHistory = sent.length;
+  await Promise.all([
+    callback(first, buyer.providerUserId, parent.id, "cv:h"),
+    callback(first, buyer.providerUserId, firstAnswer.id, "cv:h"),
+  ]);
+  expect(sent).toHaveLength(sentBeforeHistory + 1);
   const page = record(tokenFor(first, false), "Conversation history", buyer.providerUserId);
+  expect(page.text).not.toContain("Nokmel");
   expect(page.text).not.toContain("Question A");
+  const readHistory = () => vi.mocked(provider.editMessageText).mock.calls.at(-1)![0];
+  expect(readHistory().messageId).toBe(page.id);
   const older = page.keyboard!.flat().find((button) => button.callbackData === "cv:h:3")!;
   expect(older).toBeDefined();
   await callback(first, buyer.providerUserId, page.id, older.callbackData!);
-  expect(sent.at(-1)?.text).toContain("Question A");
-  expect(sent.at(-1)?.text).not.toContain("Seller reply 6");
+  expect(readHistory()).toMatchObject({ messageId: page.id, text: expect.stringContaining("Question A") });
+  expect(readHistory().text).not.toContain("Seller reply 6");
+  expect(readHistory().keyboard?.flat()).toContainEqual({ text: "Latest messages", callbackData: "cv:h" });
   const longMessages = ["x", "y", "z"].map((character) => character.repeat(1_500));
   for (const text of longMessages) await message(first, buyer.providerUserId, text, { reply: parent });
-  await callback(first, buyer.providerUserId, parent.id, "cv:h");
-  const bounded = sent.at(-1)!;
+  await callback(first, buyer.providerUserId, page.id, "cv:h");
+  const bounded = readHistory();
+  expect(bounded.messageId).toBe(page.id);
   expect(bounded.text.length).toBeLessThanOrEqual(3_800);
   expect(bounded.text).toContain(longMessages[2]);
   expect(bounded.text).toContain(longMessages[1]);
   expect(bounded.text).not.toContain(longMessages[0]);
   const previous = bounded.keyboard!.flat().find((button) => button.callbackData?.startsWith("cv:h:"))!;
-  await callback(first, buyer.providerUserId, bounded.id, previous.callbackData!);
-  expect(sent.at(-1)?.text).toContain(longMessages[0]);
+  await callback(first, buyer.providerUserId, page.id, previous.callbackData!);
+  expect(readHistory().text).toContain(longMessages[0]);
+  expect(sent).toHaveLength(sentBeforeHistory + 1);
+
+  vi.mocked(provider.editMessageText).mockRejectedValueOnce(new TelegramProviderError("message_not_found"));
+  await callback(first, buyer.providerUserId, parent.id, "cv:h");
+  expect(sent).toHaveLength(sentBeforeHistory + 2);
+  await callback(first, buyer.providerUserId, parent.id, "cv:h");
+  expect(readHistory().messageId).toBe(sent.at(-1)?.id);
+  expect(sent).toHaveLength(sentBeforeHistory + 2);
 });
 
 test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter commerce", async () => {
@@ -438,7 +456,7 @@ test("C10: known unreachable routes are skipped for queued and new inquiries unt
   expect(targetTokens("Recovered primary")).toEqual([primary]);
 });
 
-test("C12: continue shopping restores only a missing storefront and preserves the checkout", async () => {
+test("C12: continue shopping opens the store home below the conversation and preserves the persisted cart", async () => {
   const { first } = fixture;
   const buyer = first.buyers[0];
   const scope = eq(channelBuyerSessions.buyerId, buyer.id);
@@ -454,8 +472,8 @@ test("C12: continue shopping restores only a missing storefront and preserves th
   const restored = await session(buyer.id);
   expect(sent).toHaveLength(sendCount + 1);
   expect(restored).toMatchObject({
-    activeMessageId: sent.at(-1)?.id, view: before.view, locale: before.locale,
-    inputState: before.inputState, checkoutStep: before.checkoutStep, navigationRevision: before.navigationRevision,
+    activeMessageId: sent.at(-1)?.id, view: "home", locale: before.locale,
+    inputState: "none", checkoutStep: null, navigationRevision: before.navigationRevision + 1,
   });
   expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
   expect(sent).toHaveLength(sendCount + 1);
@@ -464,8 +482,10 @@ test("C12: continue shopping restores only a missing storefront and preserves th
   expect(provider.deleteMessage).not.toHaveBeenCalled();
 
   vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  await db.update(channelBuyerSessions).set({ view: "checkout", inputState: "checkout", checkoutStep: "address" }).where(scope);
   const beforeDisableReply = await session(buyer.id);
-  await message(first, buyer.providerUserId, "A reply to the retained conversation card", { reply: card });
+  const legacy = { ...card, text: card.text.replace("💬 ", "💬 Nokmel · ") };
+  await message(first, buyer.providerUserId, "A reply to the retained conversation card", { reply: legacy });
   expect(await session(buyer.id)).toEqual(beforeDisableReply);
   expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([cart]);
   for (const patch of [
@@ -479,6 +499,22 @@ test("C12: continue shopping restores only a missing storefront and preserves th
   }
   expect(await db.select().from(conversationMessages)).toHaveLength(1);
   expect(await runTelegramConversationWorker(db, provider)).toBeUndefined();
+});
+
+test("Continue shopping moves an existing storefront below the card and leaves the card intact", async () => {
+  const { first } = fixture;
+  const buyer = first.buyers[0];
+  await ask(first, "Question on an active screen");
+  const card = record(tokenFor(first, false), "Your message was saved", buyer.providerUserId);
+  const before = await session(buyer.id);
+  const sendCount = sent.length;
+  expect(card.text).not.toContain("Nokmel");
+  expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
+  expect(sent).toHaveLength(sendCount + 1);
+  expect(await session(buyer.id)).toMatchObject({ view: "home", activeMessageId: sent.at(-1)?.id });
+  expect((await session(buyer.id)).activeMessageId).toBeGreaterThan(card.id);
+  expect(provider.deleteMessage).toHaveBeenCalledWith(expect.objectContaining({ messageId: before.activeMessageId }));
+  expect(provider.deleteMessage).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: card.id }));
 });
 
 test("F: a configured Store Bot does not confer consent or a successful test on an absent Notification Bot", async () => {

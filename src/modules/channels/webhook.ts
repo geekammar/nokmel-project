@@ -17,7 +17,7 @@ import {
   MAX_UPDATE_ATTEMPTS,
   type ChannelNotice,
 } from "./notices";
-import { routeCallback, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
+import { routeCallback, routeStorefrontHome, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
 import { routeQuantityRequest } from "./route-quantity";
 import { verifyChannelSecret } from "./secret-box";
 import type { TelegramProvider } from "./telegram-provider";
@@ -269,7 +269,7 @@ export async function handleTelegramWebhook(
         });
         let result;
         if (recoverStorefront) {
-          result = { patch: {}, notice: "conversation_storefront_recovery" as const };
+          result = routeStorefrontHome(resolved.session);
         } else if (update.widgetQuery) {
           result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now, widget);
           if (result.notice === "none") interaction = "widget_query";
@@ -358,6 +358,7 @@ export async function handleTelegramWebhook(
     update: row as ChannelUpdate,
     widgetQueryId: update.widgetQuery?.id,
     startMessageId,
+    returnFromConversationMessageId: recoverStorefront ? update.callbackQuery?.messageId : undefined,
     buyerTextMessageId,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     confirmationMessageId: callback?.action === "confirm_cod" ? update.callbackQuery?.messageId : undefined,
