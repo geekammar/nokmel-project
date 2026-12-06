@@ -11,11 +11,14 @@ import { loadBuyerSession } from "../buyer-session";
 import { decryptChannelSecret } from "../secret-box";
 import type { TelegramProvider } from "../telegram-provider";
 import { resolveRecipientFallback } from "./recipients";
-import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy } from "./relay-copy";
+import { contextLabel, deliveredConversationKeyboard, relayCopy } from "./relay-copy";
 import {
   activationKey, buyerRouteFor, buyerTelegramDestination, loadRelayBots, markRecipientUnreachable, merchantRelayRoute,
   plannedMerchant, recipientReader,
 } from "./relay-storage";
+import { boldTitle, screenTitle, semanticSeparator } from "../message-format";
+import { formatProductPrice } from "../copy";
+import { getBuyerProduct } from "@/modules/catalog";
 import { sendConversationReply } from "./reply-delivery";
 
 // A classified provider request times out after eight seconds. Leave time to
@@ -30,7 +33,7 @@ async function resolveDestination(tx: Transaction, job: DeliveryClaim) {
     const planned = buyerRouteFor(buyer);
     if (job.route.destination !== planned.destination || job.route.stamp !== planned.stamp) return null;
     const session = await loadBuyerSession(tx, job.buyerId, job.storeId);
-    return { ...buyer, locale: session?.locale ?? buyer.locale, merchant: null };
+    return { ...buyer, locale: session?.locale ?? buyer.locale, merchant: null, storeBotUsername: buyer.username };
   }
   const planned = await plannedMerchant(tx, job.storeId, job.route);
   if (!planned || planned.deliveryUnreachable) return null;
@@ -38,7 +41,7 @@ async function resolveDestination(tx: Transaction, job: DeliveryClaim) {
   const rows = await loadRelayBots(tx, job.storeId);
   const row = merchant.route === "notification_bot" ? rows?.notificationBot : rows?.storeBot;
   if (!rows || !row || row.id !== merchant.botId) return null;
-  return { ...merchant, ciphertext: row.botTokenCiphertext, locale: rows.store.locale, merchant };
+  return { ...merchant, ciphertext: row.botTokenCiphertext, locale: rows.store.locale, merchant, storeBotUsername: rows.storeBot?.botUsername };
 }
 
 async function finishUnavailable(db: Database, job: DeliveryClaim) {
@@ -62,7 +65,7 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
   if (!destination) return finishUnavailable(db, job);
   const endpointKey = activationKey(destination);
   const chatId = destination.telegramChatId;
-  const [thread] = await db.select({ context: conversations.context }).from(conversations)
+  const [thread] = await db.select({ context: conversations.context, contextId: conversations.contextId }).from(conversations)
     .where(and(eq(conversations.storeId, job.storeId), eq(conversations.id, job.conversationId)));
   if (!thread) return false;
   const parent = job.parent;
@@ -76,14 +79,27 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
     ? await db.transaction((tx) => buyerTelegramDestination(tx, job.storeId, job.buyerId)) : null;
   const { locale } = destination;
   const copy = relayCopy[locale];
-  const title = destination.merchant
-    ? `${copy.inquiry}\n${buyer?.buyer.displayName ?? copy.customer} · #${job.conversationId.slice(0, 8)}`
-    : copy.seller;
+  const title = screenTitle("💬", destination.merchant ? (job.message.seq === 1 ? copy.inquiry : copy.followUp) : copy.seller);
+  const buyerName = buyer?.buyer.displayName?.replace(/\s+/gu, " ").trim().slice(0, 120).toWellFormed() || copy.customer;
+  const price = thread.context.kind === "product" && thread.context.priceMinor !== undefined
+    ? formatProductPrice(thread.context.priceMinor, locale) : undefined;
+  const product = thread.context.kind === "product" && thread.contextId && destination.storeBotUsername
+    ? await getBuyerProduct(db, job.storeId, { productId: thread.contextId, locale }) : null;
+  const productUrl = product && destination.storeBotUsername
+    ? `https://t.me/${destination.storeBotUsername}?start=p_${product.id}` : null;
+  const header = [
+    title,
+    ...(destination.merchant ? [`👤 ${buyerName} · #${job.conversationId.slice(0, 8)}`] : []),
+    contextLabel(thread.context, locale),
+    ...(destination.merchant && price ? [price] : []),
+    ...(destination.merchant ? [semanticSeparator] : []),
+  ].join("\n\n");
   let revoked = false;
   const result = await sendConversationReply(provider, destination, {
-    header: `${conversationTitlePrefix}${title}\n${contextLabel(thread.context, locale)}`,
+    header,
+    entities: boldTitle(title),
     text: job.message.text,
-    keyboard: conversationKeyboard(locale, job.recipientRole),
+    keyboard: deliveredConversationKeyboard(locale, job.recipientRole, productUrl ?? undefined),
   }, parent && {
     excerpt: parent.excerpt,
     anchor: anchor ? { ...destination, messageId: Number(anchor.id) } : null,

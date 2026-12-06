@@ -97,7 +97,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(21);
+    expect(Number(before[0].count)).toBe(22);
   } finally {
     await firstConnection.close();
   }
@@ -109,7 +109,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(21);
+    expect(Number(after[0].count)).toBe(22);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -217,6 +217,34 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       await migrateDatabase(database.url, legacy);
       expect(await db.select().from(orders)).toEqual([fixture.order]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0021 preserves a legacy prompt and leaves it native-reply only", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-conversation-prompts-"));
+  try {
+    await copyLegacyMigrations(legacy, 20);
+    const database = await createDisposableDatabase("conversation_prompt_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const { first } = await seedConversationFixture(db);
+      await db.execute(sql`
+        insert into conversation_telegram_prompts
+          (store_id, endpoint_key, chat_id, telegram_message_id, telegram_user_id, actor_role, context, expires_at)
+        values (${first.storeId}, 'legacy', '1000', '100', '1000', 'buyer', '{"kind":"store"}', now() + interval '1 minute')
+      `);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      const [row] = await db.execute(sql`
+        select context, telegram_message_id, input_revision from conversation_telegram_prompts where endpoint_key = 'legacy'
+      `);
+      expect(row).toEqual({ context: { kind: "store" }, telegram_message_id: "100", input_revision: null });
     } finally {
       await close();
       await database.drop();

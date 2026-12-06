@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/types";
 import {
   channelBuyerSessions,
@@ -17,9 +17,9 @@ import {
   MAX_UPDATE_ATTEMPTS,
   type ChannelNotice,
 } from "./notices";
-import { routeCallback, routeStorefrontHome, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
+import { routeCallback, resumeConversationShopping, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
 import { routeQuantityRequest } from "./route-quantity";
-import { verifyChannelSecret } from "./secret-box";
+import { decryptChannelSecret, verifyChannelSecret } from "./secret-box";
 import type { TelegramProvider } from "./telegram-provider";
 import { parseStartCommand, parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
 import {
@@ -35,6 +35,8 @@ import { interceptConversationUpdate } from "./conversations/relay-ingress";
 import type { ScheduleConversationDelivery } from "./conversations/relay-worker";
 import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
 import { activeStoreBot } from "./conversations/existing-owner-proof";
+import { relayPromptScope, removePromptMessages, retirePrompts } from "./conversations/relay-prompts";
+import { conversationsEnabled } from "@/modules/conversations";
 
 export type WebhookOutcome =
   | "processed"
@@ -208,7 +210,7 @@ export async function handleTelegramWebhook(
     bot: { route: "store_bot", row: connection }, update, provider: input.provider,
     scheduleConversationDelivery: input.scheduleConversationDelivery,
   });
-  const recoverStorefront = conversation === "recover_storefront";
+  const recoverStorefront = conversation === "recover_storefront" || conversation === "restore_inquiry_origin";
   if (conversation === "processed" || conversation === "duplicate") return conversation;
   if (await interceptConversationPairing(db, activeStoreBot(connection), update, input.provider)) return "processed";
 
@@ -236,6 +238,7 @@ export async function handleTelegramWebhook(
     let paymentOrderId: string | null = null;
     let paymentEvidenceId: string | null = null;
     let paymentProofFileId: string | null = null;
+    let retired: { telegramMessageId: string }[] = [];
     let viewRevision: number | null = null;
     let interaction: "classic_command" | "rich_message_button" | "widget_query" | undefined;
 
@@ -272,7 +275,7 @@ export async function handleTelegramWebhook(
         });
         let result;
         if (recoverStorefront) {
-          result = routeStorefrontHome(resolved.session);
+          result = await resumeConversationShopping(tx, resolved.session);
         } else if (update.widgetQuery) {
           result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now, widget);
           if (result.notice === "none") interaction = "widget_query";
@@ -324,6 +327,10 @@ export async function handleTelegramWebhook(
         paymentProofFileId = result.paymentProofFileId ?? null;
         viewRevision = result.patch.navigationRevision ?? resolved.session.navigationRevision;
         await applySessionPatch(tx, resolved.session, result.patch, now);
+        if (viewRevision !== resolved.session.navigationRevision && conversationsEnabled(connection.storeId)) {
+          const bot = activeStoreBot(connection);
+          if (bot) retired = await retirePrompts(tx, relayPromptScope(bot, chat.id), sql`input_revision <> ${viewRevision}`);
+        }
       }
     }
 
@@ -339,9 +346,12 @@ export async function handleTelegramWebhook(
         updatedAt: now,
       })
       .where(channelUpdateKey(key));
-    return { outcome: "deliver" as const, interaction };
+    return { outcome: "deliver" as const, interaction, retired };
   });
   if (decision.outcome !== "deliver") return decision.outcome;
+  if (decision.retired?.length) {
+    await removePromptMessages(input.provider, decryptChannelSecret(connection.botTokenCiphertext), chat.id, decision.retired);
+  }
   if (decision.interaction) recordPresentationEvent({ event: "buyer_interaction", surface: decision.interaction });
 
   const [row] = await db
@@ -361,7 +371,7 @@ export async function handleTelegramWebhook(
     update: row as ChannelUpdate,
     widgetQueryId: update.widgetQuery?.id,
     startMessageId,
-    returnFromConversationMessageId: recoverStorefront ? update.callbackQuery?.messageId : undefined,
+    returnFromConversationMessageId: conversation === "recover_storefront" ? update.callbackQuery?.messageId : undefined,
     buyerTextMessageId,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     confirmationMessageId: callback?.action === "confirm_cod" ? update.callbackQuery?.messageId : undefined,

@@ -9,7 +9,7 @@ export type ContextRef =
 export type ContextSnapshot =
   | { kind: "store" }
   | { kind: "cart"; itemCount: number }
-  | { kind: "product"; nameAr: string; nameEn: string }
+  | { kind: "product"; nameAr: string; nameEn: string; priceMinor?: number }
   | { kind: "order"; number: string };
 
 /** Construct at a trusted boundary, never deserialize an actor from a request body. */

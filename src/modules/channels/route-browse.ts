@@ -160,8 +160,25 @@ function homePatch(session: ChannelBuyerSession): SessionPatch {
   });
 }
 
-export function routeStorefrontHome(session: ChannelBuyerSession): RouteResult {
-  return { patch: homePatch(session), notice: "conversation_storefront_recovery" };
+export async function resumeConversationShopping(executor: Executor, session: ChannelBuyerSession): Promise<RouteResult> {
+  const recovery: RouteResult = {
+    patch: { navigationRevision: session.navigationRevision + 1 },
+    notice: "conversation_storefront_recovery",
+  };
+  if (session.inputState !== "none" || session.paymentStep || session.view === "checkout") return recovery;
+  if (session.view === "product" && session.productId) {
+    const product = await getBuyerProduct(executor, session.storeId, { productId: session.productId, locale: session.locale });
+    if (!product) return { ...await resumeShopping(executor, session), notice: recovery.notice };
+  }
+  if (session.view === "results" && session.categoryId &&
+      !(await getBuyerCategory(executor, session.storeId, { categoryId: session.categoryId, locale: session.locale }))) {
+    return { ...recovery, patch: { ...recovery.patch, categoryId: null, cursorStack: [] } };
+  }
+  if (session.view === "orders" && session.lastOrderId &&
+      !(await getBuyerOrder(executor, actorOf(session), session.lastOrderId))) {
+    return { ...recovery, patch: { ...recovery.patch, lastOrderId: null } };
+  }
+  return recovery;
 }
 
 function resultsPatch(

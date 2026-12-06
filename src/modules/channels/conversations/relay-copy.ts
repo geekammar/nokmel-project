@@ -1,36 +1,67 @@
 import type { ContextSnapshot, SenderRole } from "@/modules/conversations";
+import { boldTitle, screenTitle, semanticSeparator } from "../message-format";
 import type { TelegramKeyboard } from "../telegram-provider";
 
 // Also lets ingress recognize bot-authored prompts/deliveries whose Telegram
 // outcome was unknown, without treating their contents as authorization.
 export const conversationTitlePrefix = "💬 ";
+export function isConversationCard(text: string) {
+  return text.startsWith(conversationTitlePrefix) || text.startsWith("【 💬 ") ||
+    Object.values(relayCopy).some((copy) =>
+      [copy.firstSent, copy.saved, copy.followUpSent, copy.merchantSent, copy.merchantFailed, copy.merchantPending].some((message) => message === text));
+}
 
 export const relayCopy = {
   ar: {
-    customer: "العميل", seller: "البائع", inquiry: "محادثة مع عميل", history: "سجل المحادثة",
-    replyBuyer: "↩️ رد على البائع", replyMerchant: "↩️ الرد على العميل",
+    customer: "العميل", seller: "البائع", inquiry: "استفسار جديد من عميل", followUp: "رسالة جديدة من العميل",
+    history: "سجل المحادثة", replyBuyer: "↩ رد على البائع", replyMerchant: "↩ الرد على العميل",
     historyButton: "عرض المحادثة", latest: "أحدث الرسائل", older: "رسائل أقدم", cancel: "إلغاء",
-    continue: "متابعة التسوق", saved: "تم حفظ رسالتك في صندوق وارد المتجر.",
-    merchantSaved: "تم حفظ ردك.", invalid: "تعذّر استخدام هذا الرد. استخدم زر الرد في المحادثة مجددًا.",
-    prompt: "اكتب رسالتك كردّ على هذه الرسالة فقط.",
-    cancelPrompt: "يمكنك إلغاء هذا الطلب أو العودة إلى التسوق.",
+    continue: "متابعة التسوق", viewProduct: "عرض المنتج", retry: "إعادة المحاولة", ask: "اسأل البائع",
+    productQuestion: "ما الذي تريد معرفته عن هذا المنتج؟", orderQuestion: "كيف يمكن للبائع مساعدتك بخصوص طلبك؟",
+    generalQuestion: "كيف يمكننا مساعدتك؟", hint: "اكتب سؤالك وسنرسله إلى البائع.",
+    firstSent: "✅ تم إرسال رسالتك بنجاح.\n\nسيصلك رد البائع هنا في أقرب وقت ممكن.\n\nيمكنك متابعة التسوق أثناء انتظار الرد.",
+    saved: "✅ تم تسجيل رسالتك لدى المتجر. سيصلك الرد هنا بمجرد أن يرد البائع.",
+    followUpSent: "✓ تم إرسال رسالتك.", prompt: "💬 اكتب ردك على البائع.",
+    merchantPrompt: "💬 اكتب ردك على العميل.", cancelled: "تم إلغاء كتابة الرسالة.",
+    expired: "يمكنك الضغط على «اسأل البائع» لكتابة سؤالك من جديد.",
+    expiredReply: "اضغط زر الرد مجددًا لكتابة رسالتك.",
+    saveFailed: "تعذّر إرسال رسالتك. يرجى المحاولة مرة أخرى.",
+    empty: "اكتب سؤالك حتى نتمكن من إرساله إلى البائع.", attachment: "يرجى كتابة رسالتك نصيًا في الوقت الحالي.",
+    closed: "يمكنك التواصل مع البائع مجددًا في أي وقت.",
+    merchantSent: "✓ تم إرسال ردك إلى العميل.", merchantFailed: "تعذّر توصيل ردك إلى العميل.",
+    merchantPending: "تم حفظ ردك. لم يتأكد إرساله إلى العميل بعد.",
+    invalid: "تعذّر استخدام هذا الرد. استخدم زر الرد في المحادثة مجددًا.",
+    explicitInput: "استخدم «رد» على هذه الرسالة حتى يبقى إدخال التسوق الحالي كما هو.",
+    cancelReturn: { product: "↩ إلغاء والعودة للمنتج", cart: "↩ إلغاء والعودة للسلة", order: "↩ إلغاء والعودة للطلب", store: "↩ إلغاء والعودة للتسوق" },
     store: "استفسار عام", cart: "استفسار عن السلة", order: "الطلب",
   },
   en: {
-    customer: "Customer", seller: "Seller", inquiry: "Customer conversation", history: "Conversation history",
-    replyBuyer: "↩️ Reply to seller", replyMerchant: "↩️ Reply to customer",
+    customer: "Customer", seller: "Seller", inquiry: "New customer inquiry", followUp: "New message from the customer",
+    history: "Conversation history", replyBuyer: "↩ Reply to seller", replyMerchant: "↩ Reply to customer",
     historyButton: "View conversation", latest: "Latest messages", older: "Older messages", cancel: "Cancel",
-    continue: "Continue shopping", saved: "Your message was saved in the store inbox.",
-    merchantSaved: "Your reply was saved.", invalid: "This reply could not be used. Try the conversation’s Reply button again.",
-    prompt: "Write your message as a reply to this prompt only.",
-    cancelPrompt: "You can cancel this prompt or return to shopping.",
+    continue: "Continue shopping", viewProduct: "View product", retry: "Retry", ask: "Ask the seller",
+    productQuestion: "What would you like to know about this product?", orderQuestion: "How can the seller help with your order?",
+    generalQuestion: "How can we help?", hint: "Write your question and we'll send it to the seller.",
+    firstSent: "✅ Message sent.\n\nThe seller will reply here as soon as possible.\n\nFeel free to keep shopping while you wait.",
+    saved: "✅ Your message has been saved for the store. You'll receive the seller's reply here.",
+    followUpSent: "✓ Message sent.", prompt: "💬 Write your reply to the seller.",
+    merchantPrompt: "💬 Write your reply to the customer.", cancelled: "Message cancelled.",
+    expired: "Tap Ask the seller to start again.", expiredReply: "Tap Reply again to write your message.",
+    saveFailed: "Couldn't send your message. Please try again.",
+    empty: "Please write a question to send to the seller.", attachment: "Please send a text message for now.",
+    closed: "You can contact the seller again at any time.",
+    merchantSent: "✓ Reply sent to the customer.", merchantFailed: "Couldn't deliver your reply to the customer.",
+    merchantPending: "Your reply was saved. Delivery to the customer hasn't been confirmed yet.",
+    invalid: "This reply could not be used. Try the conversation’s Reply button again.",
+    explicitInput: "Use Telegram Reply on this message to keep your current shopping input.",
+    cancelReturn: { product: "↩ Cancel and return to product", cart: "↩ Cancel and return to cart", order: "↩ Cancel and return to order", store: "↩ Cancel and return to shopping" },
     store: "General inquiry", cart: "Cart inquiry", order: "Order",
   },
 } as const;
 
 export type RelayLocale = keyof typeof relayCopy;
 
-export function conversationEntry(scope: "cart" | "order", revision: number) {
+export function conversationEntry(scope: "store" | "cart" | "order", revision: number) {
   return `cv:e:${scope}:${revision}`;
 }
 
@@ -60,4 +91,38 @@ export function conversationKeyboard(
     actions,
     ...(viewer === "buyer" ? [[{ text: copy.continue, callbackData: "cv:s" }]] : []),
   ];
+}
+
+export function conversationPrompt(locale: RelayLocale, viewer: SenderRole, kind?: ContextSnapshot["kind"], label?: string, explicit = false) {
+  const copy = relayCopy[locale];
+  const keyboard: TelegramKeyboard = [[{ text: kind ? copy.cancelReturn[kind] : copy.cancel, callbackData: "cv:c" }]];
+  if (!kind) return {
+    text: [viewer === "buyer" ? copy.prompt : copy.merchantPrompt, ...(explicit ? [copy.explicitInput] : [])].join("\n"),
+    keyboard,
+  };
+  const title = screenTitle("💬", copy.ask);
+  const question = kind === "product" ? copy.productQuestion : kind === "order" ? copy.orderQuestion : copy.generalQuestion;
+  return {
+    text: [title, label, semanticSeparator, `${question}\n${copy.hint}`].filter(Boolean).join("\n\n"),
+    keyboard,
+    entities: boldTitle(title),
+  };
+}
+
+export function continueShoppingKeyboard(locale: RelayLocale): TelegramKeyboard {
+  return [[{ text: `🛍️ ${relayCopy[locale].continue}`, callbackData: "cv:s", style: "success" }]];
+}
+
+export function deliveredConversationKeyboard(locale: RelayLocale, viewer: SenderRole, productUrl?: string) {
+  const copy = relayCopy[locale];
+  const productButton = productUrl ? [{ text: copy.viewProduct, url: productUrl }] : [];
+  const keyboard: TelegramKeyboard = [[{
+    text: viewer === "buyer" ? copy.replyBuyer : copy.replyMerchant, callbackData: "cv:r", style: "success",
+  }]];
+  if (viewer === "merchant") {
+    keyboard.push([{ text: copy.historyButton, callbackData: "cv:h" }, ...productButton]);
+  } else {
+    keyboard.push([...productButton, { text: copy.continue, callbackData: "cv:s" }]);
+  }
+  return keyboard;
 }

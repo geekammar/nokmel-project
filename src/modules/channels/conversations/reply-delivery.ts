@@ -1,4 +1,4 @@
-import { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramProvider, type TelegramSendMarkup } from "../telegram-provider";
+import { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramProvider, type TelegramSendMarkup, type TelegramTextEntity } from "../telegram-provider";
 import { sameActivation, type BotActivation } from "./recipients";
 
 type ReplyAnchor = BotActivation & { telegramChatId: string; messageId: number };
@@ -15,7 +15,7 @@ function truncateText(text: string, limit: number): string {
 export async function sendConversationReply(
   provider: Pick<TelegramProvider, "sendMessage" | "sendClassifiedMessage">,
   destination: BotActivation & { telegramChatId: string },
-  message: { text: string; header?: string } & TelegramSendMarkup,
+  message: { text: string; header?: string; entities?: TelegramTextEntity[] } & TelegramSendMarkup,
   parent: { anchor: ReplyAnchor | null; excerpt: string } | null,
   // The worker fences before network I/O, rechecking the exact destination and
   // fetching its current credential. Null stops the attempt without a send.

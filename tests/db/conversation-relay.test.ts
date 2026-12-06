@@ -155,9 +155,9 @@ async function ask(store: StoreFixture, text: string, buyer = store.buyers[0]) {
   if ((await session(buyer.id)).view !== "cart") await message(store, buyer.providerUserId, "/cart");
   const view = await session(buyer.id);
   await callback(store, buyer.providerUserId, view.activeMessageId!, `cv:e:cart:${view.navigationRevision}`);
-  const prompt = sent.findLast((item) => item.forceReply && item.chatId === buyer.providerUserId)!;
+  const prompt = sent.findLast((item) => item.keyboard?.[0]?.[0]?.callbackData === "cv:c" && item.chatId === buyer.providerUserId)!;
   expect(prompt).toBeDefined();
-  expect(await message(store, buyer.providerUserId, text, { reply: prompt })).toBe("processed");
+  expect(await message(store, buyer.providerUserId, text)).toBe("processed");
 }
 
 async function drain() {
@@ -181,16 +181,33 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   const select = async (data: string, question: string) => {
     const view = await session(buyer.id);
     const deletions = vi.mocked(provider.deleteMessage).mock.calls.length;
+    const before = sent.length;
     await callback(first, buyer.providerUserId, view.activeMessageId!, data);
-    const prompt = sent.findLast((item) => item.forceReply)!;
-    expect(prompt.text).toContain("Write your message");
-    await message(first, buyer.providerUserId, question, { reply: prompt });
+    const prompt = sent.findLast((item) => item.keyboard?.[0]?.[0]?.callbackData === "cv:c")!;
+    expect(sent).toHaveLength(before + 1);
+    expect(prompt.text).toContain("Write your question");
+    expect(prompt.forceReply).toBeUndefined();
+    expect(prompt.keyboard?.flat()).toHaveLength(1);
+    await message(first, buyer.providerUserId, question);
     expect(await session(buyer.id)).toEqual(view);
-    expect(provider.deleteMessage).toHaveBeenCalledTimes(deletions);
+    expect(provider.deleteMessage).toHaveBeenCalledTimes(deletions + 1);
+    expect(provider.deleteMessage).toHaveBeenLastCalledWith(expect.objectContaining({ messageId: prompt.id }));
   };
   const productView = await session(buyer.id);
   expect(productView.view).toBe("product");
-  await select(encodeChannelCallback({ action: "ask_seller", revision: productView.navigationRevision }), "Product question");
+  const productEntry = encodeChannelCallback({ action: "ask_seller", revision: productView.navigationRevision });
+  await callback(first, buyer.providerUserId, productView.activeMessageId!, productEntry);
+  const cancelled = sent.at(-1)!;
+  expect(cancelled.keyboard?.flat()).toEqual([{ text: "↩ Cancel and return to product", callbackData: "cv:c" }]);
+  await callback(first, buyer.providerUserId, cancelled.id, "cv:c");
+  const returned = await session(buyer.id);
+  expect(returned).toMatchObject({ view: "product", productId: product.id, productPhotoIndex: productView.productPhotoIndex });
+  expect(await db.select().from(conversationMessages)).toHaveLength(0);
+  await select(encodeChannelCallback({ action: "ask_seller", revision: returned.navigationRevision }), "Product question");
+  const productReceipt = sent.at(-1)!;
+  expect(productReceipt.keyboard?.flat().map((action) => action.callbackData)).toEqual(["cv:s"]);
+  await callback(first, buyer.providerUserId, productReceipt.id, "cv:s");
+  expect(await session(buyer.id)).toMatchObject({ view: "product", productId: product.id, productPhotoIndex: productView.productPhotoIndex });
   await message(first, buyer.providerUserId, "/cart");
   await select(`cv:e:cart:${(await session(buyer.id)).navigationRevision}`, "Cart question");
   await message(first, buyer.providerUserId, "/orders");
@@ -201,16 +218,83 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   const orderView = await session(buyer.id);
   expect(orderView.lastOrderId).toBe(order.id);
   await select(`cv:e:order:${orderView.navigationRevision}`, "Order question");
-  await ask(second, "سؤال عام");
+  await message(second, second.buyers[0].providerUserId, "/browse");
+  const general = await session(second.buyers[0].id);
+  await callback(second, second.buyers[0].providerUserId, general.activeMessageId!, `cv:e:store:${general.navigationRevision}`);
+  expect(sent.at(-1)?.text).toContain("كيف يمكننا مساعدتك؟");
+  await message(second, second.buyers[0].providerUserId, "سؤال عام");
   expect((await db.select().from(conversations)).map((thread) => thread.contextKind).sort())
-    .toEqual(["cart", "cart", "order", "product"]);
+    .toEqual(["cart", "order", "product", "store"]);
   const deletions = vi.mocked(provider.deleteMessage).mock.calls.length;
   await drain();
-  expect(record(tokenFor(first, true), "Fixture product", merchantId).text).toContain("Product question");
-  expect(record(tokenFor(second, false), "سؤال عام", merchantId).text).toContain("محادثة مع عميل");
+  const productAlert = record(tokenFor(first, true), "Fixture product", merchantId);
+  expect(productAlert.text).toContain("Product question");
+  expect(productAlert.text).toContain("🏷️");
+  expect(productAlert.keyboard?.flat()).toEqual([
+    { text: "↩ Reply to customer", callbackData: "cv:r", style: "success" },
+    { text: "View conversation", callbackData: "cv:h" },
+    { text: "View product", url: `https://t.me/store_fixture_0_bot?start=p_${product.id}` },
+  ]);
+  expect(record(tokenFor(second, false), "سؤال عام", merchantId).text).toContain("استفسار جديد من عميل");
   expect((await session(buyer.id)).simpleView).toBe(true);
   expect(await db.select().from(orders)).toEqual([order]);
   expect(provider.deleteMessage).toHaveBeenCalledTimes(deletions);
+});
+
+test("single inline session supersedes old Cancel and confirms only after Telegram accepts", async () => {
+  const { first } = fixture;
+  const buyer = first.buyers[0];
+  await message(first, buyer.providerUserId, "/browse");
+  const origin = await session(buyer.id);
+  const entry = `cv:e:store:${origin.navigationRevision}`;
+  const before = sent.length;
+  await callback(first, buyer.providerUserId, origin.activeMessageId!, entry);
+  const firstPrompt = sent.at(-1)!;
+  expect(sent).toHaveLength(before + 1);
+  expect(firstPrompt.keyboard?.flat()).toEqual([{ text: "↩ Cancel and return to shopping", callbackData: "cv:c" }]);
+  await callback(first, buyer.providerUserId, origin.activeMessageId!, entry);
+  const current = sent.at(-1)!;
+  expect(current.id).not.toBe(firstPrompt.id);
+  await callback(first, buyer.providerUserId, firstPrompt.id, "cv:c");
+  await message(first, buyer.providerUserId, "  ");
+  expect(sent.at(-1)?.text).toContain("Please write a question");
+  await sendUpdate(first, { update_id: ++seq, message: {
+    message_id: seq, chat: { id: Number(buyer.providerUserId), type: "private" },
+    from: { id: Number(buyer.providerUserId), first_name: "Buyer" }, photo: [{ file_id: "fixture" }],
+  } }, false);
+  expect(sent.at(-1)?.text).toContain("Please send a text message");
+  expect(await session(buyer.id)).toEqual(origin);
+  expect(await db.select().from(conversationMessages)).toHaveLength(0);
+
+  scheduled = [];
+  const input = { updateId: ++seq, messageId: seq };
+  await message(first, buyer.providerUserId, "General question accepted", input);
+  expect(await message(first, buyer.providerUserId, "General question accepted", input)).toBe("duplicate");
+  expect(scheduled).toHaveLength(1);
+  expect(sent.some((item) => item.text.startsWith("✅ Message sent"))).toBe(false);
+  await scheduled[0]();
+  const receipt = record(tokenFor(first, false), "✅ Message sent", buyer.providerUserId);
+  expect(receipt.keyboard?.flat().map((button) => button.callbackData)).toEqual(["cv:s"]);
+  expect(provider.deleteMessage).toHaveBeenCalledWith(expect.objectContaining({ messageId: current.id }));
+  expect(await db.select().from(conversationMessages)).toHaveLength(1);
+  await callback(first, buyer.providerUserId, receipt.id, "cv:s");
+  expect(await session(buyer.id)).toMatchObject({ view: "results", searchQuery: origin.searchQuery });
+});
+
+test("navigation retires a conversation prompt and leaves the new commerce input untouched", async () => {
+  const { first } = fixture;
+  const [buyer] = first.buyers;
+  const view = await session(buyer.id);
+  await callback(first, buyer.providerUserId, view.activeMessageId!, `cv:e:cart:${view.navigationRevision}`);
+  const prompt = sent.at(-1)!;
+  await message(first, buyer.providerUserId, "/search");
+  const search = await session(buyer.id);
+  expect(search.inputState).toBe("search");
+  await message(first, buyer.providerUserId, "Stale conversation reply", { reply: prompt });
+  expect(await session(buyer.id)).toEqual(search);
+  await message(first, buyer.providerUserId, "perfume");
+  expect(await session(buyer.id)).toMatchObject({ view: "results", searchQuery: "perfume" });
+  expect(await db.select().from(conversationMessages)).toHaveLength(0);
 });
 
 test("home Contact us stays a direct Telegram link while Preview opens inquiry routes for every store", async () => {
@@ -253,8 +337,8 @@ test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use e
   const arabic = record(tokenFor(second, false), "سؤال منفصل", merchantId);
   expect(sent.filter((item) => item.chatId === merchantId && item.text.includes("Question A"))).toEqual([a]);
   await callback(first, merchantId, b.id, "cv:r", true);
-  const explicit = sent.findLast((item) => item.forceReply)!;
-  await message(first, merchantId, "Answer B", { reply: explicit, merchantBot: true });
+  expect(sent.at(-1)?.text).toBe("💬 Write your reply to the customer.");
+  await message(first, merchantId, "Answer B", { merchantBot: true });
   await message(second, merchantId, "رد منفصل", { reply: arabic });
   await message(first, merchantId, "Answer A", { reply: a, merchantBot: true });
   faults.push((item) => item.text.includes("Answer A") && item.replyToMessageId
@@ -302,6 +386,7 @@ test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use e
   expect(readHistory().keyboard?.flat()).toContainEqual({ text: "Latest messages", callbackData: "cv:h" });
   const longMessages = ["x", "y", "z"].map((character) => character.repeat(1_500));
   for (const text of longMessages) await message(first, buyer.providerUserId, text, { reply: parent });
+  const sentAfterFollowUps = sent.length;
   await callback(first, buyer.providerUserId, page.id, "cv:h");
   const bounded = readHistory();
   expect(bounded.messageId).toBe(page.id);
@@ -312,14 +397,14 @@ test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use e
   const previous = bounded.keyboard!.flat().find((button) => button.callbackData?.startsWith("cv:h:"))!;
   await callback(first, buyer.providerUserId, page.id, previous.callbackData!);
   expect(readHistory().text).toContain(longMessages[0]);
-  expect(sent).toHaveLength(sentBeforeHistory + 1);
+  expect(sent).toHaveLength(sentAfterFollowUps);
 
   vi.mocked(provider.editMessageText).mockRejectedValueOnce(new TelegramProviderError("message_not_found"));
   await callback(first, buyer.providerUserId, parent.id, "cv:h");
-  expect(sent).toHaveLength(sentBeforeHistory + 2);
+  expect(sent).toHaveLength(sentAfterFollowUps + 1);
   await callback(first, buyer.providerUserId, parent.id, "cv:h");
   expect(readHistory().messageId).toBe(sent.at(-1)?.id);
-  expect(sent).toHaveLength(sentBeforeHistory + 2);
+  expect(sent).toHaveLength(sentAfterFollowUps + 1);
 });
 
 test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter commerce", async () => {
@@ -342,7 +427,7 @@ test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter
   expect(await message(first, buyer.providerUserId, "Follow in checkout", update)).toBe("duplicate");
   expect(await session(buyer.id)).toEqual(checkout);
   await callback(first, buyer.providerUserId, live.id, "cv:r");
-  const forceReply = sent.findLast((item) => item.forceReply)!;
+  const forceReply = sent.findLast((item) => item.keyboard?.[0]?.[0]?.callbackData === "cv:c")!;
   const cancel = sent.at(-1)!;
   await callback(first, buyer.providerUserId, cancel.id, cancel.keyboard![0][0].callbackData!);
   await message(first, buyer.providerUserId, "Cancelled text", { reply: forceReply });
@@ -368,7 +453,39 @@ test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter
   expect((await db.select().from(conversationMessages)).map((item) => item.text)).toEqual([
     "Initial", "Live reply", "Follow in checkout",
   ]);
-  expect(provider.deleteMessage).not.toHaveBeenCalled();
+  for (const id of [live.id, checkout.activeMessageId, checkout.promptMessageId]) {
+    expect(provider.deleteMessage).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: id }));
+  }
+});
+
+test("merchant retries a definitively blocked reply in place and an unknown result offers no retry", async () => {
+  const { first } = fixture;
+  await ask(first, "Is delivery available?");
+  await drain();
+  const inquiry = record(tokenFor(first, true), "Is delivery available?", merchantId);
+  scheduled = [];
+  faults.push((item) => item.text.includes("Blocked once") ? new TelegramProviderError("bot_blocked") : undefined);
+  await message(first, merchantId, "Blocked once", { reply: inquiry, merchantBot: true });
+  await scheduled.shift()!();
+  const failed = record(tokenFor(first, true), "Couldn't deliver your reply", merchantId);
+  expect(failed.keyboard?.flat()).toEqual([{ text: "Retry", callbackData: "cv:t" }]);
+  await callback(first, merchantId, failed.id, "cv:t", true);
+  await scheduled.shift()!();
+  expect(provider.editMessageText).toHaveBeenCalledWith(expect.objectContaining({
+    messageId: failed.id, text: "✓ Reply sent to the customer.", keyboard: [],
+  }));
+  expect(record(tokenFor(first, false), "Blocked once", first.buyers[0].providerUserId)).toBeDefined();
+  await callback(first, merchantId, failed.id, "cv:t", true);
+  expect(scheduled).toHaveLength(0);
+  expect((await db.select().from(conversationMessages)).filter((item) => item.text === "Blocked once")).toHaveLength(1);
+
+  faults.push((item) => item.text.includes("Unknown once") ? new TelegramProviderError("ambiguous") : undefined);
+  await message(first, merchantId, "Unknown once", { reply: inquiry, merchantBot: true });
+  await scheduled.shift()!();
+  const unknown = record(tokenFor(first, true), "hasn't been confirmed yet", merchantId);
+  expect(unknown.keyboard).toBeUndefined();
+  await callback(first, merchantId, unknown.id, "cv:t", true);
+  expect(scheduled).toHaveLength(0);
 });
 
 test("C10/C14/C18: definitive fallback, rate limits and blocked/unknown delivery are independent", async () => {
@@ -459,12 +576,12 @@ test("C10: known unreachable routes are skipped for queued and new inquiries unt
   expect(targetTokens("Recovered primary")).toEqual([primary]);
 });
 
-test("C12: continue shopping opens the store home below the conversation and preserves the persisted cart", async () => {
+test("C12: continue shopping restores a missing checkout view without clearing its input", async () => {
   const { first } = fixture;
   const buyer = first.buyers[0];
   const scope = eq(channelBuyerSessions.buyerId, buyer.id);
   await ask(first, "Can I place an order?");
-  const card = record(tokenFor(first, false), "Your message was saved", buyer.providerUserId);
+  const card = record(tokenFor(first, false), "Your message has been saved", buyer.providerUserId);
   await db.update(channelBuyerSessions).set({
     view: "checkout", inputState: "checkout", checkoutStep: "address", activeMessageId: null,
   }).where(scope);
@@ -475,19 +592,19 @@ test("C12: continue shopping opens the store home below the conversation and pre
   const restored = await session(buyer.id);
   expect(sent).toHaveLength(sendCount + 1);
   expect(restored).toMatchObject({
-    activeMessageId: sent.at(-1)?.id, view: "home", locale: before.locale,
-    inputState: "none", checkoutStep: null, navigationRevision: before.navigationRevision + 1,
+    activeMessageId: sent.at(-1)?.id, view: "checkout", locale: before.locale,
+    inputState: "checkout", checkoutStep: "address", navigationRevision: before.navigationRevision + 1,
   });
   expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
   expect(sent).toHaveLength(sendCount + 1);
   expect((await session(buyer.id)).activeMessageId).toBe(restored.activeMessageId);
   expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([cart]);
-  expect(provider.deleteMessage).not.toHaveBeenCalled();
+  expect(provider.deleteMessage).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: restored.activeMessageId }));
 
   vi.stubEnv("CONVERSATIONS_ENABLED", "false");
   await db.update(channelBuyerSessions).set({ view: "checkout", inputState: "checkout", checkoutStep: "address" }).where(scope);
   const beforeDisableReply = await session(buyer.id);
-  const legacy = { ...card, text: card.text.replace("💬 ", "💬 Nokmel · ") };
+  const legacy = { ...card, text: "💬 Nokmel · Old confirmation" };
   await message(first, buyer.providerUserId, "A reply to the retained conversation card", { reply: legacy });
   expect(await session(buyer.id)).toEqual(beforeDisableReply);
   expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([cart]);
@@ -508,13 +625,13 @@ test("Continue shopping moves an existing storefront below the card and leaves t
   const { first } = fixture;
   const buyer = first.buyers[0];
   await ask(first, "Question on an active screen");
-  const card = record(tokenFor(first, false), "Your message was saved", buyer.providerUserId);
+  const card = record(tokenFor(first, false), "Your message has been saved", buyer.providerUserId);
   const before = await session(buyer.id);
   const sendCount = sent.length;
   expect(card.text).not.toContain("Nokmel");
   expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
   expect(sent).toHaveLength(sendCount + 1);
-  expect(await session(buyer.id)).toMatchObject({ view: "home", activeMessageId: sent.at(-1)?.id });
+  expect(await session(buyer.id)).toMatchObject({ view: "cart", activeMessageId: sent.at(-1)?.id });
   expect((await session(buyer.id)).activeMessageId).toBeGreaterThan(card.id);
   expect(provider.deleteMessage).toHaveBeenCalledWith(expect.objectContaining({ messageId: before.activeMessageId }));
   expect(provider.deleteMessage).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: card.id }));
@@ -645,7 +762,7 @@ test("C08/C09: merchant browsing stays a buyer action; an older eligible route s
   });
   await ask(second, "New primary");
   await callback(second, merchantId, old.id, "cv:r");
-  const olderPrompt = sent.findLast((item) => item.forceReply)!;
+  const olderPrompt = sent.findLast((item) => item.keyboard?.[0]?.[0]?.callbackData === "cv:c")!;
   await message(second, merchantId, "Still eligible", { reply: olderPrompt });
   await drain();
   expect(record(tokenFor(second, true), "New primary", merchantId)).toBeDefined();
