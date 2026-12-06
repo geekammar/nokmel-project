@@ -29,7 +29,6 @@ import { GET as inboxRoute } from "../../src/app/api/stores/[storeId]/conversati
 import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/route";
 import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
 import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
-import { runTelegramConversationWorker, type TelegramProvider } from "../../src/modules/channels";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
 import { seedConversationFixture } from "../fixtures/conversations";
 import {
@@ -39,8 +38,15 @@ import {
   type DisposableDatabase,
 } from "./support";
 
-const state = vi.hoisted(() => ({ db: undefined as unknown as Database }));
+const state = vi.hoisted(() => ({
+  db: undefined as unknown as Database,
+  send: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ database: () => state.db }));
+vi.mock("@/modules/channels/telegram-api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/modules/channels/telegram-api")>(),
+  createTelegramProvider: () => ({ sendMessage: state.send }),
+}));
 
 const ORIGIN = "http://localhost";
 let disposable: DisposableDatabase;
@@ -66,6 +72,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  state.send.mockReset().mockResolvedValue({ messageId: 42 });
   await truncateIdentityTables(state.db);
   f = await seedConversationFixture(state.db);
   vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
@@ -242,7 +249,7 @@ test("inbox API sorts waiting first, keeps a stable cursor and protects the stor
   expect(disabled.status).toBe(404);
 });
 
-test("C05: dashboard reply reaches the buyer via the worker without a merchant bot", async () => {
+test("C05: dashboard reply reaches the buyer immediately without a merchant bot or scheduler", async () => {
   await state.db.delete(notificationBots).where(eq(notificationBots.id, f.first.merchantBot.id));
   const { message } = await buyerConversation(f.buyer);
   const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}/messages`;
@@ -270,7 +277,7 @@ test("C05: dashboard reply reaches the buyer via the worker without a merchant b
     senderRole: "merchant",
     parentId: message.id,
     text: body.text,
-    delivery: { status: "pending", failure: null },
+    delivery: { status: "sent", failure: null },
   });
   expect(payload.conversation.status).toBe("waiting_for_buyer");
 
@@ -288,20 +295,12 @@ test("C05: dashboard reply reaches the buyer via the worker without a merchant b
   expect(rows).toHaveLength(2);
   const [delivery] = await state.db.select().from(conversationDeliveries)
     .where(eq(conversationDeliveries.messageId, payload.message.id));
-  expect(delivery).toMatchObject({ status: "pending", recipientRole: "buyer", attempts: 0 });
+  expect(delivery).toMatchObject({ status: "sent", recipientRole: "buyer", attempts: 1 });
   expect(JSON.parse(delivery.destination!)).toMatchObject({
     v: 1, kind: "buyer", connectionId: f.first.storeBot.id,
   });
 
-  const send = vi.fn<TelegramProvider["sendMessage"]>().mockResolvedValue({ messageId: 42 });
-  const provider = {
-    sendMessage: send,
-    getMe: vi.fn(), getWebhookUrl: vi.fn(), setWebhook: vi.fn(),
-    editMessageText: vi.fn(), editMessageMedia: vi.fn(), sendPhoto: vi.fn(),
-    deleteMessage: vi.fn(), downloadFile: vi.fn(), answerCallbackQuery: vi.fn(),
-  };
-  expect(await runTelegramConversationWorker(state.db, provider)).toMatchObject({ completed: 1, errors: 0 });
-  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+  expect(state.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     token: "synthetic-store-bot-token",
     chatId: f.first.buyers[0].providerUserId,
     text: expect.stringContaining(body.text),

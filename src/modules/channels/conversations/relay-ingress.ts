@@ -18,6 +18,7 @@ import type { TelegramUpdate } from "../telegram-update";
 import { decodeChannelCallback } from "../validation";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
 import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy, type RelayLocale } from "./relay-copy";
+import { deliverTelegramConversationMessage, type ScheduleConversationDelivery } from "./relay-worker";
 import { authorizeMerchantReply, privateEndpoint, resolveRecipient, sameActivation, type BotActivation } from "./recipients";
 import {
   activationKey, buyerRelayRoute, endpointNamespace, loadRelayBots, merchantRelayRoute,
@@ -177,7 +178,12 @@ async function entryTarget(
 }
 
 export async function interceptConversationUpdate(
-  db: Database, input: { bot: BotInput; update: TelegramUpdate; provider: TelegramProvider },
+  db: Database, input: {
+    bot: BotInput;
+    update: TelegramUpdate;
+    provider: TelegramProvider;
+    scheduleConversationDelivery?: ScheduleConversationDelivery;
+  },
 ): Promise<"processed" | "duplicate" | "recover_storefront" | null> {
   const { update, provider } = input;
   const { row, route } = input.bot;
@@ -357,6 +363,10 @@ export async function interceptConversationUpdate(
       ? await openOrReuseAndAppend(db, { ...append, actor, context: prompt.context })
       : conversationId && parentId ? await appendReply(db, { ...append, conversationId, parentId }) : null;
     if (!result) throw badReply();
+    if (result.message.delivery.status === "pending") {
+      input.scheduleConversationDelivery?.(() =>
+        deliverTelegramConversationMessage(db, provider, storeId, result.message.id));
+    }
     if (result.replayed) return "duplicate";
     if (prompt?.context) {
       const saved = await sendTelegramDelivery(provider, { token, chatId,

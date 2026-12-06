@@ -10,6 +10,7 @@ import { verifyChannelSecret, hashChannelSecret } from "./secret-box";
 import { createTelegramProvider } from "./telegram-api";
 import type { TelegramProvider } from "./telegram-provider";
 import { interceptConversationUpdate } from "./conversations/relay-ingress";
+import type { ScheduleConversationDelivery } from "./conversations/relay-worker";
 import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
 import { activeNotificationBot } from "./conversations/existing-owner-proof";
 import {
@@ -53,6 +54,7 @@ export async function handleNotificationBotWebhook(
     secretHeader: string | undefined;
     rawBody: string | Buffer;
     provider?: TelegramProvider;
+    scheduleConversationDelivery?: ScheduleConversationDelivery;
     now?: Date;
   },
 ): Promise<NotificationWebhookOutcome> {
@@ -85,6 +87,7 @@ export async function handleNotificationBotWebhook(
   const provider = input.provider ?? createTelegramProvider();
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "notification_bot", row: bot }, update, provider,
+    scheduleConversationDelivery: input.scheduleConversationDelivery,
   });
   if (conversation === "processed" || conversation === "duplicate") return conversation;
   if (await interceptConversationPairing(db, activeNotificationBot(bot), update, provider)) return "processed";

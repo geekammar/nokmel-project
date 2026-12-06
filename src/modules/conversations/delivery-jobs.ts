@@ -33,9 +33,10 @@ export async function listStoresWithDueDeliveries(db: Database, limit: number): 
   return rows.map(({ storeId }) => storeId);
 }
 
-async function expireDeliveries(tx: Transaction, storeId: string) {
+async function expireDeliveries(tx: Transaction, storeId: string, messageId?: string) {
   const expired = await tx.select().from(deliveries)
-    .where(and(eq(deliveries.storeId, storeId), needsReconciliation))
+    .where(and(eq(deliveries.storeId, storeId),
+      messageId ? eq(deliveries.messageId, messageId) : undefined, needsReconciliation))
     .orderBy(asc(deliveries.expiresAt), asc(deliveries.id))
     .limit(20).for("update", { skipLocked: true });
   for (const row of expired) {
@@ -47,13 +48,15 @@ async function expireDeliveries(tx: Transaction, storeId: string) {
   }
 }
 
-/** Trusted worker entry point. One claim per call, plus bounded expiry reconciliation for that store. */
-export function claimDelivery(db: Database, input: { storeId: string }): Promise<DeliveryClaim | null> {
+/** Claim one due job, optionally restricted to an exact message. */
+export function claimDelivery(db: Database, input: { storeId: string; messageId?: string }): Promise<DeliveryClaim | null> {
   const storeId = id(input.storeId);
+  const messageId = input.messageId === undefined ? undefined : id(input.messageId);
   return db.transaction(async (tx) => {
-    await expireDeliveries(tx, storeId);
+    await expireDeliveries(tx, storeId, messageId);
     const [job] = await tx.select().from(deliveries)
-      .where(and(eq(deliveries.storeId, storeId), readyToClaim))
+      .where(and(eq(deliveries.storeId, storeId),
+        messageId ? eq(deliveries.messageId, messageId) : undefined, readyToClaim))
       .orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.id)).limit(1).for("update", { skipLocked: true });
     if (!job?.destination || !job.routeStamp) return null;
     const token = randomUUID();

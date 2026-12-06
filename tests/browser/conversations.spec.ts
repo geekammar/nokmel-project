@@ -193,7 +193,7 @@ test("AR mobile: waiting count, ordering, history pagination and a saved reply",
   await sendReply(page, "ar", "هذا رد تجريبي من لوحة التحكم");
   await expect(page.locator(".message")).toHaveCount(32);
   await expect(page.locator(".message").last()).toContainText("هذا رد تجريبي من لوحة التحكم");
-  await expect(page.locator(".message").last()).toContainText("قيد الإرسال");
+  await expect(page.locator(".message").last()).toContainText("أُرسلت إلى تيليجرام");
   await expect(page.locator(".conversation-toolbar-state")).toContainText("بانتظار العميل");
   await page.screenshot({
     path: "docs/evidence/conversations/reply-ar-360.png",
@@ -229,7 +229,7 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
 
   await sendReply(page, "en", "A dashboard reply without a merchant bot");
   await expect(page.locator(".message").last()).toContainText("A dashboard reply without a merchant bot");
-  await expect(page.locator(".message").last()).toContainText("Sending");
+  await expect(page.locator(".message").last()).toContainText("Sent to Telegram");
   await expect(page.locator(".conversation-toolbar-state")).toContainText("Waiting for customer");
 
   await page.getByRole("button", { name: labels.en.close }).click();

@@ -19,6 +19,7 @@ export function isRecipientPairingStart(text: string) {
 type ActivePairingBot = BotActivation & { username: string };
 type OwnerInput = { storeId: string; ownerUserId: string };
 
+type ConsentInput = OwnerInput & { route: RecipientRoute; consent: true; enableStoreBotFallback?: boolean };
 type NewChallenge = BotActivation & OwnerInput & {
   secretHash: string;
   expectedTelegramUserId: string | null;
@@ -129,7 +130,7 @@ export async function revokeTelegramRecipient(
 
 export async function registerExistingOwnerProof(
   port: RecipientPairingPort,
-  input: OwnerInput & { route: RecipientRoute; consent: true },
+  input: ConsentInput,
   now = new Date(),
 ): Promise<boolean> {
   return port.transaction(async (tx) => {
@@ -144,6 +145,9 @@ export async function registerExistingOwnerProof(
       ...bot, ...endpoint, ownerUserId: input.ownerUserId,
       verifiedAt: bot.activatedAt, consentedAt: now, testedAt: evidence?.testedAt ?? null,
     });
+    if (input.route === "store_bot" && input.enableStoreBotFallback) {
+      await tx.setPreference({ ...input, enabled: true, storeBotFallbackEnabled: true, now });
+    }
     return true;
   });
 }
@@ -255,7 +259,7 @@ export async function confirmRecipientPairing(
 
 export async function consentToPairedRecipient(
   port: RecipientPairingPort,
-  input: OwnerInput & { id: string; route: RecipientRoute; consent: true },
+  input: ConsentInput & { id: string },
   now = new Date(),
 ): Promise<boolean> {
   return port.transaction(async (tx) => {
@@ -274,6 +278,9 @@ export async function consentToPairedRecipient(
       ...bot, ...proof.candidate, ownerUserId: input.ownerUserId,
       verifiedAt: proof.confirmedAt, testedAt: proof.confirmedAt, consentedAt: now,
     });
+    if (input.route === "store_bot" && input.enableStoreBotFallback) {
+      await tx.setPreference({ ...input, enabled: true, storeBotFallbackEnabled: true, now });
+    }
     return true;
   });
 }
