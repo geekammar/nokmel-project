@@ -244,7 +244,7 @@ const ar: ConversationsCopy = {
     unknown: "غير معروف",
     noRecipient: "لا يوجد مسار إشعار للتاجر الآن. المحادثات تبقى محفوظة، والرد من لوحة التحكم متاح ما دام مسار العميل جاهزًا.",
     openSettings: "فتح إعدادات تيليجرام",
-    setupHint: "أكمل اقتران بوت الإشعارات أو بوت المتجر من إعدادات تيليجرام. لا تُنشئ هذه الصفحة اقترانًا وهميًا.",
+    setupHint: "لاستقبال رسائل العملاء على تيليجرام، اربط أحد البوتين من إعدادات تيليجرام.",
     fallbackOffHint: "بوت المتجر لن يُستخدم كاحتياطي حتى تُسجّل الموافقة وتُفعّل سياسة الاحتياطي من إعدادات تيليجرام.",
   },
   composer: {
@@ -397,7 +397,7 @@ const en: ConversationsCopy = {
     unknown: "Unknown",
     noRecipient: "No merchant notification route is available right now. Conversations remain saved, and dashboard replies work while the customer route is ready.",
     openSettings: "Open Telegram settings",
-    setupHint: "Pair the notification bot or store bot from Telegram settings. This page does not create a fake pairing.",
+    setupHint: "To receive customer messages in Telegram, pair a bot in Telegram settings.",
     fallbackOffHint: "The store bot will not be used as fallback until consent and the fallback policy are recorded in Telegram settings.",
   },
   composer: {

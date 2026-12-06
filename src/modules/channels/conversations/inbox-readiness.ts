@@ -1,19 +1,18 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
-  channelBuyers,
   channelConnections,
   conversationDeliveries,
   conversationTelegramBindings,
   conversationTelegramPolicies,
-  memberships,
   notificationBots,
   stores,
-  users,
 } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { conversationsEnabled, type DeliveryRoute } from "@/modules/conversations";
+import { conversationsEnabled } from "@/modules/conversations";
+import { activeManagedOwner } from "../managed-bot-binding";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
-import type { BotActivation, RecipientRoute } from "./recipients";
+import { getRecipientEligibility, type BotActivation, type RecipientRoute } from "./recipients";
+import { buyerTelegramDestination, recipientReader } from "./relay-storage";
 
 /**
  * A redacted destination summary for the authenticated inbox. It never exposes
@@ -68,21 +67,6 @@ function count(value: unknown): number {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-async function activeBindingUser(db: Database, storeId: string, binding: BindingRow): Promise<boolean> {
-  const [row] = await db.select({ id: memberships.id })
-    .from(memberships)
-    .innerJoin(stores, eq(stores.id, memberships.storeId))
-    .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(
-      eq(memberships.storeId, storeId),
-      eq(memberships.userId, binding.userId),
-      eq(memberships.status, "active"),
-      eq(users.status, "active"),
-      sql`${stores.status} <> 'suspended'`,
-    )).limit(1);
-  return Boolean(row);
-}
-
 function bindingMatches(binding: BindingRow, bot: BotActivation): boolean {
   return binding.activationStamp === bot.activationStamp &&
     binding.providerBotId === bot.providerBotId &&
@@ -98,7 +82,8 @@ async function endpointStatus(
   route: RecipientRoute,
   bot: BotActivation | null,
   binding: BindingRow | null,
-  options: { fallbackEnabled: boolean; tested: boolean },
+  configured: boolean,
+  fallbackEnabled: boolean,
 ): Promise<{
   status: ConversationEndpointStatus;
   configured: boolean;
@@ -106,7 +91,6 @@ async function endpointStatus(
   consented: boolean;
   tested: boolean;
 }> {
-  const configured = Boolean(bot);
   const active = Boolean(bot);
   const consented = Boolean(binding && !binding.revokedAt && binding.consentedAt);
   if (!bot) {
@@ -117,74 +101,19 @@ async function endpointStatus(
   }
   if (!binding) return { status: "unpaired", configured, active, consented, tested: false };
   if (binding.revokedAt) return { status: "revoked", configured, active, consented, tested: Boolean(binding.testedAt) };
-  if (route === "store_bot" && !options.fallbackEnabled) {
+  if (route === "store_bot" && !fallbackEnabled) {
     return { status: "fallback_off", configured, active, consented, tested: Boolean(binding.testedAt) };
   }
   if (!bindingMatches(binding, bot)) {
     return { status: "stale", configured, active, consented: false, tested: Boolean(binding.testedAt) };
   }
-  if (!(await activeBindingUser(db, storeId, binding))) {
+  if (!(await activeManagedOwner(db, storeId, binding.userId))) {
     return { status: "unavailable", configured, active, consented, tested: Boolean(binding.testedAt) };
   }
   if (route === "notification_bot" && (!binding.testedAt || binding.testedAt < binding.verifiedAt)) {
     return { status: "untested", configured, active, consented, tested: false };
   }
   return { status: "ready", configured, active, consented, tested: Boolean(binding.testedAt) };
-}
-
-async function loadBuyerStoreBot(
-  db: Database,
-  storeId: string,
-  buyerId?: string,
-): Promise<{ bot: BotActivation; buyer: typeof channelBuyers.$inferSelect } | null> {
-  if (!buyerId) return null;
-  const [row] = await db.select({
-    buyer: channelBuyers,
-    connection: channelConnections,
-  }).from(channelBuyers)
-    .innerJoin(channelConnections, and(
-      eq(channelConnections.storeId, channelBuyers.storeId),
-      eq(channelConnections.id, channelBuyers.connectionId),
-    ))
-    .where(and(
-      eq(channelBuyers.storeId, storeId),
-      eq(channelBuyers.id, buyerId),
-      eq(channelConnections.provider, "telegram"),
-    )).limit(1);
-  if (!row) return null;
-  const bot = activeStoreBot(row.connection);
-  if (!bot || bot.botId !== row.buyer.connectionId || bot.providerBotId !== row.buyer.providerBotId) return null;
-  return { bot, buyer: row.buyer };
-}
-
-/**
- * Opaque delivery destination for a buyer reply on the current Store Bot.
- * The worker owns transport interpretation; the payload is versioned so D can
- * hand C a stable, self-describing route without sharing DB rows.
- */
-export async function resolveBuyerDeliveryRoute(
-  db: Database,
-  storeId: string,
-  buyerId: string,
-): Promise<DeliveryRoute> {
-  if (!conversationsEnabled(storeId)) return { kind: "unavailable" };
-  const selected = await loadBuyerStoreBot(db, storeId, buyerId);
-  if (!selected) return { kind: "unavailable" };
-  const { bot, buyer } = selected;
-  if (!/^[1-9]\d{0,19}$/.test(buyer.providerUserId)) return { kind: "unavailable" };
-  const destination = JSON.stringify({
-    v: 1,
-    kind: "buyer",
-    connectionId: bot.botId,
-    providerBotId: bot.providerBotId,
-    chatId: buyer.providerUserId,
-  });
-  if (destination.length > 200) return { kind: "unavailable" };
-  return {
-    kind: "relay",
-    destination,
-    stamp: `${bot.providerBotId}:${bot.activationStamp}`,
-  };
 }
 
 export async function loadConversationRouteReadiness(
@@ -210,7 +139,7 @@ export async function loadConversationRouteReadiness(
   const merchantBot = notificationBot ? activeNotificationBot(notificationBot) : null;
   const bindings = await db.select().from(conversationTelegramBindings)
     .where(eq(conversationTelegramBindings.storeId, storeId))
-    .orderBy(desc(conversationTelegramBindings.consentedAt));
+    .orderBy(sql`${conversationTelegramBindings.revokedAt} is not null`, desc(conversationTelegramBindings.consentedAt));
 
   const latestBinding = (route: RecipientRoute, botId: string | null) => bindings.find((binding) =>
     (route === "store_bot" ? binding.storeBotId === botId : binding.notificationBotId === botId)) ??
@@ -219,23 +148,23 @@ export async function loadConversationRouteReadiness(
 
   const merchantRelayDisabled = Boolean(policy?.merchantRelayDisabledAt);
   const storeBotFallbackEnabled = policy?.storeBotFallbackEnabled === true;
-  const disabled = !featureEnabled || merchantRelayDisabled || store?.status === "suspended";
+  const disabled = !featureEnabled || merchantRelayDisabled || store?.status !== "active";
 
   const notification = disabled
-    ? { status: "disabled" as const, configured: Boolean(merchantBot), active: Boolean(merchantBot), consented: false, tested: false }
+    ? { status: "disabled" as const, configured: Boolean(notificationBot), active: Boolean(merchantBot), consented: false, tested: false }
     : await endpointStatus(db, storeId, "notification_bot", merchantBot,
       latestBinding("notification_bot", merchantBot?.botId ?? null),
-      { fallbackEnabled: true, tested: false });
+      Boolean(notificationBot), true);
   const storeResult = disabled
-    ? { status: "disabled" as const, configured: Boolean(storeBot), active: Boolean(storeBot), consented: false, tested: false }
+    ? { status: "disabled" as const, configured: Boolean(connection), active: Boolean(storeBot), consented: false, tested: false }
     : await endpointStatus(db, storeId, "store_bot", storeBot,
       latestBinding("store_bot", storeBot?.botId ?? null),
-      { fallbackEnabled: storeBotFallbackEnabled, tested: false });
+      Boolean(connection), storeBotFallbackEnabled);
 
-  const buyer = await loadBuyerStoreBot(db, storeId, buyerId);
-  const buyerReply = featureEnabled && buyer && buyer.buyer.storeId === storeId
-    ? "ready" as const
-    : "unavailable" as const;
+  const { eligibility, buyer } = await db.transaction(async (tx) => ({
+    eligibility: await getRecipientEligibility(recipientReader(tx), storeId),
+    buyer: buyerId ? await buyerTelegramDestination(tx, storeId, buyerId) : null,
+  }));
 
   const [delivery] = await db.select({
     pending: sql<number>`count(*) filter (where ${conversationDeliveries.status} in ('pending', 'claimed'))`,
@@ -248,11 +177,10 @@ export async function loadConversationRouteReadiness(
     featureEnabled,
     merchantRelayDisabled,
     storeBotFallbackEnabled,
-    primary: notification.status === "ready" ? "notification_bot"
-      : storeResult.status === "ready" ? "store_bot" : "dashboard",
-    notificationBot: notification,
-    storeBot: storeResult,
-    buyerReply: { status: buyerReply },
+    primary: eligibility.primary,
+    notificationBot: notification.status === "ready" ? { ...notification, status: eligibility.notificationBot } : notification,
+    storeBot: storeResult.status === "ready" ? { ...storeResult, status: eligibility.storeBot } : storeResult,
+    buyerReply: { status: buyer ? "ready" : "unavailable" },
     deliveryHealth: {
       pending: count(delivery?.pending),
       sent: count(delivery?.sent),

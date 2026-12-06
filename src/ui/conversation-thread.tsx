@@ -96,7 +96,7 @@ export function ConversationThread({
   const [pending, setPending] = useState<"send" | "close" | "reopen" | "older" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "success" | "info" | "warning"; text: string } | null>(null);
-  const operationKey = useRef<string | null>(null);
+  const submission = useRef<{ text: string; parentId: string; operationKey: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
 
   const closed = conversation.status === "closed";
@@ -109,20 +109,20 @@ export function ConversationThread({
     setError(errorMessage(copy.errors, caught instanceof ApiClientError ? caught.code : "internal"));
   }
 
-  function resetOperationKey() {
-    operationKey.current = null;
+  function resetSubmission() {
+    submission.current = null;
   }
 
   function changeDraft(value: string) {
     setDraft(value);
-    if (!pending) resetOperationKey();
+    if (!pending) resetSubmission();
     setError(null);
     setNotice(null);
   }
 
   function chooseReply(message: MessageDto) {
     setReplyToId(message.id);
-    resetOperationKey();
+    resetSubmission();
     setError(null);
     setNotice(null);
     textarea.current?.focus();
@@ -143,20 +143,15 @@ export function ConversationThread({
     setPending("send");
     setError(null);
     setNotice(null);
-    operationKey.current ??= crypto.randomUUID();
+    submission.current ??= { text, parentId, operationKey: crypto.randomUUID() };
     try {
-      const result = await postJson<SendResponse>(`${baseUrl}/messages`, {
-        text,
-        parentId,
-        operationKey: operationKey.current,
-      }, { csrf });
+      const result = await postJson<SendResponse>(`${baseUrl}/messages`, submission.current, { csrf });
       setConversation(result.conversation);
-      setMessages((current) => current.some((message) => message.id === result.message.id)
-        ? current
-        : [...current, result.message]);
+      setMessages((current) => [...current.filter((message) => message.id !== result.message.id), result.message]
+        .sort((left, right) => left.seq - right.seq));
       setDraft("");
       setReplyToId(null);
-      resetOperationKey();
+      resetSubmission();
       setNotice(replyNotice(result.message, copy));
     } catch (caught) {
       // Keep the draft and the operation key so a retry of the same request
@@ -196,6 +191,7 @@ export function ConversationThread({
       const page = await getJson<HistoryResponse>(baseUrl);
       setConversation(page.conversation);
       setMessages(page.messages);
+      setReplyToId((id) => page.messages.some((message) => message.id === id) ? id : null);
       setNextCursor(page.nextCursor);
       setBuyerRouteReady(page.readiness.buyerReply.status === "ready");
       if (page.conversation.status === "closed") setReplyToId(null);
@@ -219,7 +215,7 @@ export function ConversationThread({
       setConversation(result.conversation);
       if (action === "close") {
         setReplyToId(null);
-        resetOperationKey();
+        resetSubmission();
         setNotice({ kind: "success", text: copy.actions.closedNotice });
       } else {
         setNotice({ kind: "success", text: copy.actions.reopenedNotice });
@@ -333,6 +329,7 @@ export function ConversationThread({
                       className="text-link message-reply"
                       type="button"
                       onClick={() => chooseReply(message)}
+                      disabled={pending !== null}
                     >
                       {copy.composer.reply}
                     </button>
@@ -380,7 +377,11 @@ export function ConversationThread({
               <button
                 className="text-link"
                 type="button"
-                onClick={() => setReplyToId(null)}
+                disabled={pending !== null}
+                onClick={() => {
+                  setReplyToId(null);
+                  resetSubmission();
+                }}
                 aria-label={copy.composer.cancelReply}
               >
                 {copy.composer.cancelReply}

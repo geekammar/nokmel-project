@@ -15,7 +15,7 @@ function truncateText(text: string, limit: number): string {
 export async function sendConversationReply(
   provider: Pick<TelegramProvider, "sendMessage" | "sendClassifiedMessage">,
   destination: BotActivation & { telegramChatId: string },
-  message: { text: string } & TelegramSendMarkup,
+  message: { text: string; header?: string } & TelegramSendMarkup,
   parent: { anchor: ReplyAnchor | null; excerpt: string } | null,
   // The worker fences before network I/O, rechecking the exact destination and
   // fetching its current credential. Null stops the attempt without a send.
@@ -28,15 +28,18 @@ export async function sendConversationReply(
   const anchor = parent?.anchor;
   const excerpt = truncateText(parent?.excerpt.replace(/\s+/gu, " ").trim() ?? "", MAX_EXCERPT);
   const prefix = excerpt ? `«${excerpt}»\n\n` : "";
-  const excerptText = prefix + message.text;
+  const { header, text, ...markup } = message;
+  const body = header ? `${header}\n\n${text}` : text;
+  const excerptText = header ? `${header}\n\n${prefix}${text}` : `${prefix}${text}`;
   let token = await beginAttempt("initial");
   if (!token) return { status: "fenced" };
   if (anchor && sameActivation(destination, anchor) && anchor.telegramChatId === chatId &&
     Number.isSafeInteger(anchor.messageId) && anchor.messageId > 0) {
-    const result = await sendTelegramDelivery(provider, { ...message, token, chatId, replyToMessageId: anchor.messageId });
+    const result = await sendTelegramDelivery(provider, { ...markup, text: body, token, chatId, replyToMessageId: anchor.messageId });
     if (result.status !== "reply_anchor_missing") return result;
     token = await beginAttempt("reply_anchor_missing");
-    if (!token) return { status: "fenced" };
+    // Telegram definitively rejected the anchored send. A later claim can retry safely.
+    if (!token) return { status: "safe_retry", retryAfterSeconds: null };
   }
-  return sendTelegramDelivery(provider, { ...message, token, chatId, text: excerptText });
+  return sendTelegramDelivery(provider, { ...markup, token, chatId, text: excerptText });
 }

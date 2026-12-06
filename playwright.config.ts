@@ -76,9 +76,9 @@ if (conversationsDatabaseUrl) {
       VERCEL_GIT_COMMIT_SHA: "",
       NOKMEL_E2E: "1",
       CONVERSATIONS_ENABLED: "true",
-      CONVERSATIONS_PILOT_STORE_IDS: "",
+      CONVERSATIONS_PILOT_STORE_IDS: process.env.CONVERSATIONS_PILOT_STORE_IDS ?? "",
     },
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
   });
 }

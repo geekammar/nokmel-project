@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
-import { resolveBuyerDeliveryRoute } from "@/modules/channels";
+import { buyerRelayRoute } from "@/modules/channels";
 import { appendReply, conversationsEnabled, getConversation } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
 
@@ -19,7 +19,7 @@ export async function POST(
     const body = await readJsonObject(request, 8_192);
     const actor = { kind: "dashboard" as const, principal };
     const conversation = await getConversation(db, { storeId, actor, conversationId });
-    const route = await resolveBuyerDeliveryRoute(db, storeId, conversation.buyerId);
+    const route = await db.transaction((tx) => buyerRelayRoute(tx, storeId, conversation.buyerId));
     const result = await appendReply(db, {
       storeId,
       actor,

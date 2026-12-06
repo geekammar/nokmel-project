@@ -53,7 +53,7 @@ export function RouteReadinessPanel({
           <h2 id="readiness-title">{copy.readiness.title}</h2>
           <p className="muted">{copy.readiness.description}</p>
         </div>
-        <Link className="text-link" href={`/${locale}/app/stores/${storeId}/settings/telegram`}>
+        <Link className="text-link" href={`/${locale}/app/stores/${storeId}/settings/telegram#conversation-pairing`}>
           {copy.readiness.openSettings}
         </Link>
       </div>

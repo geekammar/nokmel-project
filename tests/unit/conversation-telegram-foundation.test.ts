@@ -382,7 +382,7 @@ describe("Telegram conversation reply transport", () => {
 
   it.each([
     [400, "Bad Request: chat not found", { status: "permanent_failure", fallbackAllowed: true }],
-    [403, "Forbidden: bot was blocked by the user", { status: "permanent_failure", fallbackAllowed: true }],
+    [403, "Forbidden: bot was blocked by the user", { status: "permanent_failure", fallbackAllowed: true, blocked: true }],
     [400, "Bad Request: message to be replied not found", { status: "reply_anchor_missing" }],
     [429, "Too Many Requests: retry after 7", { status: "safe_retry", retryAfterSeconds: 7 }],
     [500, "Server error", { status: "unknown" }],
@@ -430,7 +430,7 @@ describe("Telegram conversation reply transport", () => {
     }, begin)).toEqual(sent);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ text: "«Parent»\n\n" + input.text });
     expect(JSON.parse(fetch.mock.calls[0][1].body)).not.toHaveProperty("reply_parameters");
-    expect(await sendConversationReply(provider, destination, input, parent, begin)).toEqual({ status: "fenced" });
+    expect(await sendConversationReply(provider, destination, input, parent, begin)).toEqual({ status: "safe_retry", retryAfterSeconds: null });
     expect(begin).toHaveBeenLastCalledWith("reply_anchor_missing");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await sendConversationReply(provider, destination, input, parent, async () => "synthetic")).toEqual(sent);

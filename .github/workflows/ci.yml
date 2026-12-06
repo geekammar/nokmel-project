@@ -159,7 +159,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm db:migrate
-      - run: pnpm e2e:seed:conversations
+      - name: Seed and allowlist synthetic pilot stores
+        run: |
+          seed=$(pnpm --silent e2e:seed:conversations)
+          stores=$(jq -er '.stores | [.inbox, .other, .readOnly] | join(",")' <<< "$seed")
+          echo "CONVERSATIONS_PILOT_STORE_IDS=$stores" >> "$GITHUB_ENV"
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser:conversations
 

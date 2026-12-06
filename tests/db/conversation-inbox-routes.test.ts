@@ -6,7 +6,9 @@ import {
   channelConnections,
   conversationDeliveries,
   conversationMessages,
+  conversationTelegramMessages,
   conversations,
+  notificationBots,
   stores,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
@@ -27,6 +29,8 @@ import { GET as inboxRoute } from "../../src/app/api/stores/[storeId]/conversati
 import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/route";
 import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
 import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
+import { runTelegramConversationWorker, type TelegramProvider } from "../../src/modules/channels";
+import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
 import { seedConversationFixture } from "../fixtures/conversations";
 import {
   createDisposableDatabase,
@@ -55,6 +59,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   delete process.env.CONVERSATIONS_ENABLED;
   await close();
   await disposable.drop();
@@ -63,9 +68,12 @@ afterAll(async () => {
 beforeEach(async () => {
   await truncateIdentityTables(state.db);
   f = await seedConversationFixture(state.db);
+  vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", `${f.first.storeId},${f.second.storeId}`);
   const now = new Date();
   await state.db.update(channelConnections).set({
     status: "active",
+    botTokenCiphertext: encryptChannelSecret("synthetic-store-bot-token"),
     botUsername: "fixture_store_bot",
     providerVerifiedAt: now,
     activatedAt: now,
@@ -214,6 +222,18 @@ test("inbox API sorts waiting first, keeps a stable cursor and protects the stor
   expect(crossStore.status).toBe(403);
   expect((await crossStore.json()).error.code).toBe("forbidden");
 
+  const malformed = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations?cursor=bnVsbA`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(malformed.status).toBe(400);
+
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", "");
+  expect((await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  )).status).toBe(404);
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", f.first.storeId);
   process.env.CONVERSATIONS_ENABLED = "false";
   const disabled = await inboxRoute(
     request(`/api/stores/${f.first.storeId}/conversations`, { auth: firstAuth.cookie }),
@@ -222,7 +242,8 @@ test("inbox API sorts waiting first, keeps a stable cursor and protects the stor
   expect(disabled.status).toBe(404);
 });
 
-test("C05: dashboard reply persists and enqueues to the buyer without a merchant bot", async () => {
+test("C05: dashboard reply reaches the buyer via the worker without a merchant bot", async () => {
+  await state.db.delete(notificationBots).where(eq(notificationBots.id, f.first.merchantBot.id));
   const { message } = await buyerConversation(f.buyer);
   const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}/messages`;
   const body = {
@@ -271,6 +292,30 @@ test("C05: dashboard reply persists and enqueues to the buyer without a merchant
   expect(JSON.parse(delivery.destination!)).toMatchObject({
     v: 1, kind: "buyer", connectionId: f.first.storeBot.id,
   });
+
+  const send = vi.fn<TelegramProvider["sendMessage"]>().mockResolvedValue({ messageId: 42 });
+  const provider = {
+    sendMessage: send,
+    getMe: vi.fn(), getWebhookUrl: vi.fn(), setWebhook: vi.fn(),
+    editMessageText: vi.fn(), editMessageMedia: vi.fn(), sendPhoto: vi.fn(),
+    deleteMessage: vi.fn(), downloadFile: vi.fn(), answerCallbackQuery: vi.fn(),
+  };
+  expect(await runTelegramConversationWorker(state.db, provider)).toMatchObject({ completed: 1, errors: 0 });
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    token: "synthetic-store-bot-token",
+    chatId: f.first.buyers[0].providerUserId,
+    text: expect.stringContaining(body.text),
+  }));
+  expect(await state.db.select().from(conversationTelegramMessages)
+    .where(eq(conversationTelegramMessages.messageId, payload.message.id))).toEqual([
+    expect.objectContaining({ viewerRole: "buyer", direction: "delivered", telegramMessageId: "42" }),
+  ]);
+  const delivered = await detailRoute(
+    request(path.replace(/\/messages$/, ""), { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(delivered.status).toBe(200);
+  expect((await delivered.json()).messages.at(-1)).toMatchObject({ delivery: { status: "sent" } });
 });
 
 test("C17: history pages by immutable seq and close/reopen keeps the transcript", async () => {

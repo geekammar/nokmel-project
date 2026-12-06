@@ -8,7 +8,9 @@ import { dashboardCopy } from "@/i18n/dashboard";
 import { directCreationCopy } from "@/i18n/direct-creation";
 import { identityCopy } from "@/i18n/identity";
 import { notificationsCopy } from "@/i18n/notifications";
-import { getTelegramChannelStatus, managedBotsEnabled } from "@/modules/channels";
+import { getTelegramChannelStatus, loadConversationRouteReadiness, managedBotsEnabled } from "@/modules/channels";
+import { conversationsEnabled } from "@/modules/conversations";
+import { ConversationPairing } from "@/ui/conversation-pairing";
 import { AppError } from "@/modules/identity";
 import { directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
@@ -70,6 +72,10 @@ export default async function MerchantTelegramSettingsPage({
   const directCreationAvailable = directCreationEnabled() && managedBotsEnabled() &&
     (telegramApproved || notificationBotApproved);
 
+  const conversationReadiness = isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId)
+    ? await loadConversationRouteReadiness(db, storeId)
+    : null;
+
   return (
     <div className="workspace-stack">
       <div className="section-heading store-heading">
@@ -106,6 +112,9 @@ export default async function MerchantTelegramSettingsPage({
         approved={notificationBotApproved}
         disabled={readOnly}
       />
+      {conversationReadiness ? (
+        <ConversationPairing csrf={csrf} locale={locale} readiness={conversationReadiness} storeId={storeId} />
+      ) : null}
       {/* The closed TG-01 experiment stays available but after the expected
           linking actions, so each destination opens with its main action. */}
       {directCreationAvailable && isStoreOwner && !readOnly ? (

@@ -365,3 +365,18 @@ test("C22: user text is rendered as plain text, not HTML", async ({ page }) => {
   await expect(page.locator(".message-text", { hasText: "<img src=x" })).toHaveCount(1);
   expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
 });
+
+test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  await openConversations(page, "en");
+  await page.locator('a[href$="#conversation-pairing"]').click();
+  const settings = page.locator("#conversation-pairing");
+  await expect(settings.getByRole("heading", { name: "Customer conversations" })).toBeVisible();
+  const storeBot = settings.getByRole("group", { name: "Store Bot", exact: true });
+  await expect(storeBot.getByRole("button", { name: "Use existing link" })).toBeDisabled();
+  await storeBot.getByRole("button", { name: "Pair through Telegram" }).click();
+  await expect(storeBot.getByRole("link", { name: "Open Telegram" }))
+    .toHaveAttribute("href", /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=conv_/);
+  await expect(storeBot.getByRole("button", { name: "Confirm pairing and consent" })).toBeDisabled();
+});

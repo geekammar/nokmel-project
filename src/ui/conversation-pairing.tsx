@@ -1,0 +1,149 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import type { RouteReadinessDto } from "./conversation-types";
+import { postJson } from "./api";
+
+const labels = {
+  ar: {
+    title: "استلام محادثات العملاء", notification_bot: "بوت الإشعارات", store_bot: "بوت المتجر",
+    consent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بهذا البوت.",
+    reuse: "استخدام الربط الحالي", start: "ربط عبر تيليجرام", open: "فتح تيليجرام",
+    code: "رمز التأكيد من البوت", confirm: "تأكيد الربط والموافقة", revoke: "إلغاء الموافقة",
+    enable: "استقبال المحادثات في تيليجرام", fallback: "استخدام بوت المتجر عند تعذّر بوت الإشعارات",
+    save: "حفظ إعدادات الاستلام", saved: "تم الحفظ.",
+    failed: "تعذّر حفظ التغيير. تحقق من اتصال البوت أو اطلب رابط ربط جديد.",
+  },
+  en: {
+    title: "Customer conversations", notification_bot: "Notification Bot", store_bot: "Store Bot",
+    consent: "I agree to receive customer messages on the Telegram account linked to this bot.",
+    reuse: "Use existing link", start: "Pair through Telegram", open: "Open Telegram",
+    code: "Confirmation code from the bot", confirm: "Confirm pairing and consent", revoke: "Revoke consent",
+    enable: "Receive conversations in Telegram", fallback: "Use the Store Bot when the Notification Bot is unavailable",
+    save: "Save delivery settings", saved: "Saved.",
+    failed: "Could not save the change. Check the bot connection or request a new pairing link.",
+  },
+} as const;
+
+type Route = "notification_bot" | "store_bot";
+type Challenge = { id: string; url: string };
+type Result = { updated: true } | { challenge: Challenge };
+
+export function ConversationPairing({ csrf, locale, readiness, storeId }: {
+  csrf: string;
+  locale: "ar" | "en";
+  readiness: RouteReadinessDto;
+  storeId: string;
+}) {
+  const copy = labels[locale];
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [enabled, setEnabled] = useState(!readiness.merchantRelayDisabled);
+  const [fallback, setFallback] = useState(readiness.storeBotFallbackEnabled);
+
+  async function submit(body: object) {
+    setPending(true);
+    setNotice(null);
+    try {
+      const result = await postJson<Result>(`/api/stores/${storeId}/conversations/telegram-pairing`, body, { csrf });
+      if ("updated" in result) {
+        router.refresh();
+        setNotice({ ok: true, text: copy.saved });
+      }
+      return result;
+    } catch {
+      setNotice({ ok: false, text: copy.failed });
+      return null;
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="panel workspace-stack" id="conversation-pairing" aria-labelledby="conversation-pairing-title">
+      <h2 id="conversation-pairing-title">{copy.title}</h2>
+      <form className="workspace-stack" onSubmit={(event) => {
+        event.preventDefault();
+        void submit({ action: "policy", enabled, storeBotFallbackEnabled: fallback });
+      }}>
+        <label><input type="checkbox" checked={enabled} disabled={pending}
+          onChange={(event) => setEnabled(event.target.checked)} /> {copy.enable}</label>
+        <label><input type="checkbox" checked={fallback} disabled={pending}
+          onChange={(event) => setFallback(event.target.checked)} /> {copy.fallback}</label>
+        <div><button type="submit" className="button button-secondary" disabled={pending}>{copy.save}</button></div>
+      </form>
+      {(["notification_bot", "store_bot"] as const).map((route) => (
+        <PairingRoute key={route} route={route} copy={copy} pending={pending} submit={submit}
+          active={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).active}
+          disabled={readiness.merchantRelayDisabled} />
+      ))}
+      {notice ? <p role={notice.ok ? "status" : "alert"}>{notice.text}</p> : null}
+    </section>
+  );
+}
+
+function PairingRoute({ active, copy, disabled, pending, route, submit }: {
+  active: boolean;
+  copy: (typeof labels)[keyof typeof labels];
+  disabled: boolean;
+  pending: boolean;
+  route: Route;
+  submit: (body: object) => Promise<Result | null>;
+}) {
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [code, setCode] = useState("");
+  const [consent, setConsent] = useState(false);
+
+  return (
+    <fieldset className="workspace-stack" disabled={pending}>
+      <legend>{copy[route]}</legend>
+      {active && !disabled ? (
+        <>
+          <label><input type="checkbox" checked={consent}
+            onChange={(event) => setConsent(event.target.checked)} /> {copy.consent}</label>
+          <div className="inline-action">
+            <button type="button" className="button button-secondary" disabled={!consent} onClick={async () => {
+              const result = await submit({ action: "reuse", route, consent });
+              if (result && "updated" in result) setConsent(false);
+            }}>{copy.reuse}</button>
+            <button type="button" className="button button-secondary" onClick={async () => {
+              const result = await submit({ action: "start", route });
+              if (result && "challenge" in result) {
+                setCode("");
+                setChallenge(result.challenge);
+              }
+            }}>{copy.start}</button>
+          </div>
+          {challenge ? (
+            <form className="workspace-stack" onSubmit={async (event) => {
+              event.preventDefault();
+              const result = await submit({
+                action: "confirm", route, consent, challengeId: challenge.id, confirmationCode: code.trim(),
+              });
+              if (result && "updated" in result) {
+                setChallenge(null);
+                setCode("");
+                setConsent(false);
+              }
+            }}>
+              <a href={challenge.url} target="_blank" rel="noreferrer">{copy.open}</a>
+              <label>{copy.code}<input dir="ltr" required maxLength={22} autoComplete="off"
+                value={code} onChange={(event) => setCode(event.target.value)} /></label>
+              <div><button type="submit" className="button" disabled={!consent}>{copy.confirm}</button></div>
+            </form>
+          ) : null}
+        </>
+      ) : null}
+      <div><button type="button" className="button button-secondary" onClick={async () => {
+        const result = await submit({ action: "revoke", route });
+        if (result && "updated" in result) {
+          setChallenge(null);
+          setCode("");
+          setConsent(false);
+        }
+      }}>{copy.revoke}</button></div>
+    </fieldset>
+  );
+}
