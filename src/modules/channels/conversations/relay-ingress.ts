@@ -1,7 +1,7 @@
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import {
   channelBuyers, channelBuyerSessions, channelUpdates, notificationBotUpdates,
-  conversationTelegramMessages as mappings, conversationTelegramPrompts as prompts, conversations,
+  conversationTelegramMessages as mappings, conversationTelegramPrompts as prompts, conversations, stores,
   type ChannelConnection, type NotificationBot,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
@@ -18,7 +18,7 @@ import { sendTelegramDelivery, type TelegramProvider } from "../telegram-provide
 import type { TelegramUpdate } from "../telegram-update";
 import { decodeChannelCallback } from "../validation";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
-import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy } from "./relay-copy";
+import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy, type RelayLocale } from "./relay-copy";
 import { authorizeMerchantReply, privateEndpoint, resolveRecipient, sameActivation, type BotActivation } from "./recipients";
 import {
   activationKey, buyerRelayRoute, endpointNamespace, loadRelayBots, merchantRelayRoute,
@@ -89,6 +89,17 @@ async function claimCallback(db: Database, bot: ActiveBot, update: TelegramUpdat
     botId: bot.botId, updateId: update.updateId, storeId: bot.storeId,
   }).onConflictDoNothing().returning({ id: notificationBotUpdates.updateId });
   return Boolean(claim);
+}
+
+async function rejectionLocale(db: Database, bot: ActiveBot, chatId: string): Promise<RelayLocale> {
+  const [row] = await db.select({ storeLocale: stores.defaultLocale, buyerLocale: channelBuyerSessions.locale })
+    .from(stores).leftJoin(channelBuyers, and(
+      eq(channelBuyers.storeId, stores.id), eq(channelBuyers.connectionId, bot.botId),
+      eq(channelBuyers.providerBotId, bot.providerBotId), eq(channelBuyers.providerUserId, chatId),
+    )).leftJoin(channelBuyerSessions, and(
+      eq(channelBuyerSessions.storeId, stores.id), eq(channelBuyerSessions.buyerId, channelBuyers.id),
+    )).where(eq(stores.id, bot.storeId));
+  return row?.buyerLocale ?? row?.storeLocale ?? "ar";
 }
 
 async function entryTarget(
@@ -166,7 +177,7 @@ export async function interceptConversationUpdate(
   if (native && !marked && !mapping && !prompt && !entry && !data.startsWith("cv:")) return null;
   if (!bot || !scope) return "processed";
   const callback = update.callbackQuery;
-  let locale = "ar" as "ar" | "en";
+  let locale: RelayLocale | undefined;
   let ciphertext = bot.ciphertext;
   const respond = async (text?: string) => {
     const token = decryptChannelSecret(ciphertext);
@@ -223,16 +234,26 @@ export async function interceptConversationUpdate(
         const thread = await getConversation(db, { storeId, actor, conversationId });
         const page = await listMessages(db, { storeId, actor, conversationId,
           cursor: before ? { conversationId, beforeSeq: Number(before) } : undefined });
-        const lines = page.messages.map((item) => {
+        const heading = `${conversationTitlePrefix}${copy.history}\n\n${contextLabel(thread.context, locale)}`;
+        const lines: string[] = [];
+        let remaining = 3_800 - heading.length;
+        let next = page.nextCursor?.beforeSeq;
+        for (const item of page.messages.toReversed()) {
           const who = item.senderRole === "buyer" ? copy.customer : copy.seller;
           const time = new Intl.DateTimeFormat(locale, {
             dateStyle: "short", timeStyle: "short", timeZone: "Africa/Cairo",
           }).format(item.createdAt);
-          return `${who} · ${time}\n${item.text.slice(0, 280).toWellFormed()}${item.text.length > 280 ? "…" : ""}`;
-        });
+          const line = `${who} · ${time}\n${item.text}`;
+          if (line.length + 2 > remaining) {
+            next = item.seq + 1;
+            break;
+          }
+          lines.unshift(line);
+          remaining -= line.length + 2;
+        }
         const sent = await sendTelegramDelivery(provider, { token, chatId,
-          text: [`${conversationTitlePrefix}${copy.history}`, contextLabel(thread.context, locale), ...lines].join("\n\n"),
-          keyboard: conversationKeyboard(locale, viewer.role, page.nextCursor?.beforeSeq),
+          text: [heading, ...lines].join("\n\n"),
+          keyboard: conversationKeyboard(locale, viewer.role, next),
         });
         if (sent.status === "sent") {
           await db.insert(mappings).values({ ...mapping, telegramMessageId: String(sent.messageId) });
@@ -321,7 +342,8 @@ export async function interceptConversationUpdate(
     return "processed";
   } catch (error) {
     if (!(error instanceof AppError) || error.status >= 500) throw error;
-    await respond(callback ? relayCopy[locale].invalid : `${conversationTitlePrefix}${relayCopy[locale].invalid}`);
+    const copy = relayCopy[locale ?? await rejectionLocale(db, bot, chatId)];
+    await respond(callback ? copy.invalid : `${conversationTitlePrefix}${copy.invalid}`);
     return "processed";
   }
 }

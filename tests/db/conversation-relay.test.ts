@@ -258,6 +258,17 @@ test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use e
   await callback(first, buyer.providerUserId, page.id, older.callbackData!);
   expect(sent.at(-1)?.text).toContain("Question A");
   expect(sent.at(-1)?.text).not.toContain("Seller reply 6");
+  const longMessages = ["x", "y", "z"].map((character) => character.repeat(1_500));
+  for (const text of longMessages) await message(first, buyer.providerUserId, text, { reply: parent });
+  await callback(first, buyer.providerUserId, parent.id, "cv:h");
+  const bounded = sent.at(-1)!;
+  expect(bounded.text.length).toBeLessThanOrEqual(3_800);
+  expect(bounded.text).toContain(longMessages[2]);
+  expect(bounded.text).toContain(longMessages[1]);
+  expect(bounded.text).not.toContain(longMessages[0]);
+  const previous = bounded.keyboard!.flat().find((button) => button.callbackData?.startsWith("cv:h:"))!;
+  await callback(first, buyer.providerUserId, bounded.id, previous.callbackData!);
+  expect(sent.at(-1)?.text).toContain(longMessages[0]);
 });
 
 test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter commerce", async () => {
@@ -294,6 +305,9 @@ test("C09/C13/C14/C15: stale, cancelled, unknown and forged replies cannot enter
   expect(await session(buyer.id)).toEqual(search);
   expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([beforeCart]);
   await callback(first, other.providerUserId, live.id, "cv:r");
+  expect(provider.answerCallbackQuery).toHaveBeenLastCalledWith(expect.objectContaining({
+    text: "This reply could not be used. Try the conversation’s Reply button again.",
+  }));
   await callback(second, second.buyers[0].providerUserId, live.id, "cv:h");
   await callback(first, buyer.providerUserId, checkout.activeMessageId!, "cv:e:store:999");
   await db.update(conversationTelegramBindings).set({ revokedAt: new Date() })
