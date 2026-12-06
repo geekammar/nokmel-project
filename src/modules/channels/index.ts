@@ -52,6 +52,10 @@ export {
   type RecipientReader, type RecipientRoute, type RecipientState, type VerifiedDestination,
 } from "./conversations/recipients";
 export {
+  loadConversationRouteReadiness, resolveBuyerDeliveryRoute,
+  type ConversationEndpointStatus, type ConversationRouteReadiness,
+} from "./conversations/inbox-readiness";
+export {
   confirmRecipientPairing, consentToPairedRecipient, getRecipientPairingStatus, issueRecipientPairing,
   observeRecipientPairing, registerExistingOwnerProof, revokeTelegramRecipient, setTelegramRecipientPreference,
   testRecipientBinding, type PairingTransaction, type RecipientPairingPort,

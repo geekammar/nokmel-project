@@ -5,6 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
+import { conversationsEnabled } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { CSRF_COOKIE } from "@/shared/cookies";
@@ -70,7 +71,12 @@ export default async function StoreWorkspaceLayout({
         backToStores={copy.header.backToStores}
       />
       <div className="store-body">
-        <StoreNav locale={locale} storeId={storeId} copy={copy} />
+        <StoreNav
+          locale={locale}
+          storeId={storeId}
+          copy={copy}
+          showConversations={conversationsEnabled(storeId)}
+        />
         <main id="store-main" className="store-main" tabIndex={-1}>
           {children}
         </main>

@@ -5,6 +5,7 @@ export type DashboardCopy = {
     label: string;
     home: string;
     orders: string;
+    conversations: string;
     products: string;
     settings: string;
   };
@@ -64,6 +65,7 @@ const ar: DashboardCopy = {
     label: "التنقل في المتجر",
     home: "الرئيسية",
     orders: "الطلبات",
+    conversations: "الوارد",
     products: "المنتجات",
     settings: "المزيد",
   },
@@ -186,6 +188,7 @@ const en: DashboardCopy = {
     label: "Store navigation",
     home: "Home",
     orders: "Orders",
+    conversations: "Inbox",
     products: "Products",
     settings: "More",
   },

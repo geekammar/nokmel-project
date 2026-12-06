@@ -334,7 +334,7 @@ describe("rebuild Staging publisher", () => {
     const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
     const job = workflow.slice(workflow.indexOf("  deploy-rebuild-staging:"));
     expect(job).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(job).toContain("needs: [verify, postgres, catalog, managed-bot]");
+    expect(job).toContain("needs: [verify, postgres, catalog, managed-bot, conversations]");
     expect(job).toContain("environment: rebuild-staging");
     expect(job).toContain("node scripts/deploy-rebuild-staging.mjs");
     expect(job).not.toMatch(/--prod|target:\s*production|PRODUCTION/i);

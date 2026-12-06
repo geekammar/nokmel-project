@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { CSSProperties } from "react";
 import type { DashboardCopy } from "@/i18n/dashboard";
 
 type NavKey = keyof DashboardCopy["nav"];
@@ -36,6 +37,13 @@ function NavIcon({ name }: { name: NavKey }) {
           <path d="M9 11h2M13 11h2M9 15h2M13 15h2" />
         </svg>
       );
+    case "conversations":
+      return (
+        <svg {...common}>
+          <path d="M4 5.5h16v10H9l-4 3v-13z" />
+          <path d="M8 9h8M8 12h5" />
+        </svg>
+      );
     case "products":
       return (
         <svg {...common}>
@@ -60,10 +68,12 @@ export function StoreNav({
   locale,
   storeId,
   copy,
+  showConversations,
 }: {
   locale: "ar" | "en";
   storeId: string;
   copy: DashboardCopy;
+  showConversations: boolean;
 }) {
   const pathname = usePathname();
   const base = `/${locale}/app/stores/${storeId}`;
@@ -78,6 +88,13 @@ export function StoreNav({
       href: `${base}/orders`,
       current: pathname === `${base}/orders` || pathname.startsWith(`${base}/orders/`),
     },
+    ...(showConversations
+      ? [{
+          key: "conversations" as const,
+          href: `${base}/conversations`,
+          current: pathname === `${base}/conversations` || pathname.startsWith(`${base}/conversations/`),
+        }]
+      : []),
     {
       key: "products",
       href: `${base}/products`,
@@ -91,7 +108,11 @@ export function StoreNav({
   ];
 
   return (
-    <nav className="store-nav" aria-label={copy.nav.label}>
+    <nav
+      className="store-nav"
+      aria-label={copy.nav.label}
+      style={{ "--nav-count": items.length } as CSSProperties}
+    >
       {items.map((item) => (
         <Link
           key={item.key}
