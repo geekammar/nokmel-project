@@ -382,7 +382,7 @@ describe("Telegram conversation reply transport", () => {
 
   it.each([
     [400, "Bad Request: chat not found", { status: "permanent_failure", fallbackAllowed: true }],
-    [403, "Forbidden: bot was blocked by the user", { status: "permanent_failure", fallbackAllowed: true }],
+    [403, "Forbidden: bot was blocked by the user", { status: "permanent_failure", fallbackAllowed: true, blocked: true }],
     [400, "Bad Request: message to be replied not found", { status: "reply_anchor_missing" }],
     [429, "Too Many Requests: retry after 7", { status: "safe_retry", retryAfterSeconds: 7 }],
     [500, "Server error", { status: "unknown" }],

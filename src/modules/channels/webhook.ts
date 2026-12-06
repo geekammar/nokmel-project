@@ -31,6 +31,9 @@ import {
 import { loadConnection } from "./connections";
 import { channelUpdateKey } from "./update-key";
 import { recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
+import { interceptConversationUpdate } from "./conversations/relay-ingress";
+import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
+import { activeStoreBot } from "./conversations/existing-owner-proof";
 
 export type WebhookOutcome =
   | "processed"
@@ -198,6 +201,12 @@ export async function handleTelegramWebhook(
     return "ignored";
   }
   assertTelegramProviderUserId(sender.id, "from");
+
+  const conversation = await interceptConversationUpdate(db, {
+    bot: { route: "store_bot", row: connection }, update, provider: input.provider,
+  });
+  if (conversation) return conversation;
+  if (await interceptConversationPairing(db, activeStoreBot(connection), update, input.provider)) return "processed";
 
   const kind: "link" | "browse" = connection.status === "linking" ? "link" : "browse";
   if (update.widgetQuery && kind !== "browse") return "ignored";

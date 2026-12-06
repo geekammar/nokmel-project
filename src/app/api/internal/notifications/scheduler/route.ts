@@ -8,6 +8,7 @@ import { runNotificationScheduler } from "@/modules/notifications";
 import {
   createNotificationTransport,
   createTelegramProvider,
+  runTelegramConversationWorker,
 } from "@/modules/channels";
 
 export const dynamic = "force-dynamic";
@@ -32,16 +33,22 @@ async function run(request: NextRequest) {
       throw new AppError("forbidden", 403);
     }
     const db = database();
+    const provider = createTelegramProvider();
     const transport = createNotificationTransport(db, {
-      provider: createTelegramProvider(),
+      provider,
       appOrigin: process.env.APP_ORIGIN ?? "",
     });
-    const result = await runNotificationScheduler(db, {
-      transport,
-      runExpiry: (input) => expireManualPayments(db, input),
-      owner: "vercel-cron",
-    });
-    return apiJson(result);
+    const [notifications, relay] = await Promise.allSettled([
+      runNotificationScheduler(db, {
+        transport,
+        runExpiry: (input) => expireManualPayments(db, input),
+        owner: "vercel-cron",
+      }),
+      runTelegramConversationWorker(db, provider),
+    ]);
+    if (notifications.status === "rejected") throw notifications.reason;
+    const conversations = relay.status === "fulfilled" ? relay.value : { errors: 1 };
+    return apiJson(conversations ? { ...notifications.value, conversations } : notifications.value);
   } catch (error) {
     return apiError(error);
   }

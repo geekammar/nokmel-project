@@ -7,6 +7,11 @@ import {
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
 import { verifyChannelSecret, hashChannelSecret } from "./secret-box";
+import { createTelegramProvider } from "./telegram-api";
+import type { TelegramProvider } from "./telegram-provider";
+import { interceptConversationUpdate } from "./conversations/relay-ingress";
+import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
+import { activeNotificationBot } from "./conversations/existing-owner-proof";
 import {
   parseStartCommand,
   parseTelegramUpdate,
@@ -47,6 +52,7 @@ export async function handleNotificationBotWebhook(
     botId: unknown;
     secretHeader: string | undefined;
     rawBody: string | Buffer;
+    provider?: TelegramProvider;
     now?: Date;
   },
 ): Promise<NotificationWebhookOutcome> {
@@ -76,6 +82,12 @@ export async function handleNotificationBotWebhook(
   }
 
   const update = parseTelegramUpdate(input.rawBody);
+  const provider = input.provider ?? createTelegramProvider();
+  const conversation = await interceptConversationUpdate(db, {
+    bot: { route: "notification_bot", row: bot }, update, provider,
+  });
+  if (conversation) return conversation;
+  if (await interceptConversationPairing(db, activeNotificationBot(bot), update, provider)) return "processed";
   if (update.callbackQuery) return "ignored";
   const message = update.message;
   if (!message || message.from.isBot || message.chat.type !== "private") {

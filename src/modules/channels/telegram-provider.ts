@@ -25,6 +25,7 @@ export type TelegramProviderErrorCode =
   | "ambiguous"
   | "reply_anchor_missing"
   | "destination_rejected"
+  | "bot_blocked"
   | "rate_limited"
   | "message_not_found"
   | "message_not_modified";
@@ -62,7 +63,7 @@ export type TelegramDeliveryResult =
   | { status: "sent"; messageId: number }
   | { status: "safe_retry"; retryAfterSeconds: number | null }
   | { status: "reply_anchor_missing" }
-  | { status: "permanent_failure"; fallbackAllowed: boolean }
+  | { status: "permanent_failure"; fallbackAllowed: boolean; blocked?: true }
   | { status: "unknown" };
 
 export async function sendTelegramDelivery(
@@ -85,6 +86,8 @@ export async function sendTelegramDelivery(
           return { status: "reply_anchor_missing" };
         case "destination_rejected":
           return { status: "permanent_failure", fallbackAllowed: true };
+        case "bot_blocked":
+          return { status: "permanent_failure", fallbackAllowed: true, blocked: true };
         case "provider_rejected":
           return { status: "permanent_failure", fallbackAllowed: false };
       }
