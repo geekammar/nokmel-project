@@ -8,6 +8,7 @@ import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice, formatProductPrice, storefrontIcon } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
+import { conversationEntry } from "./conversations/relay-copy";
 
 export type RenderedChannelView = {
   keyboard: TelegramKeyboard;
@@ -288,7 +289,7 @@ export function renderChannelView(
 
 function renderClassicView(
   view: ChannelView,
-  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean; productDetails?: boolean; availablePhotoIndexes?: readonly number[] },
+  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean; productDetails?: boolean; availablePhotoIndexes?: readonly number[]; conversationsEnabled?: boolean },
 ): RenderedChannelView {
   const copy = channelBotCopy[input.locale];
   const cartLabel = "cartCount" in view && view.cartCount > 0
@@ -315,8 +316,10 @@ function renderClassicView(
       cart: [[button(cartLabel, { action: "cart", revision })]],
       offers: view.hasOffers ? [[button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision })]] : [],
       categories: categoryRows,
-      contact: view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
-        ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
+      contact: input.conversationsEnabled
+        ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", callbackData: conversationEntry("store", revision) }]]
+        : view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
+          ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
       orders: [[button(copy.myOrders, { action: "orders", revision })]],
       search: [[button(copy.search, { action: "search", revision })]],
       locale: [[button(copy.language, { action: "languages", revision })]],
@@ -394,6 +397,8 @@ function renderClassicView(
   }
 
   if (view.kind === "cart") {
+    const ask = { text: input.locale === "ar" ? "💬 استفسر عن السلة" : "💬 Ask about this cart",
+      callbackData: conversationEntry("cart", input.revision) };
     const resume = button(input.locale === "ar" ? "متابعة التسوق" : "Continue shopping", {
       action: "resume",
       revision: input.revision,
@@ -406,6 +411,7 @@ function renderClassicView(
         text: `${title}\n\n${copy.cartEmpty}`,
         keyboard: [
           [resume],
+          ...(input.conversationsEnabled ? [[ask]] : []),
           ...commonRows(input.locale, input.revision),
         ],
       };
@@ -503,6 +509,9 @@ function renderClassicView(
     } else {
       if (!blocked) keyboard.push([button(ar ? "إتمام الطلب" : copy.checkout, { action: "checkout_start", revision })]);
       keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision }), resume]);
+    }
+    if (input.conversationsEnabled) {
+      keyboard.push([ask]);
     }
     return { kind: "text", text, keyboard, entities };
   }
@@ -688,7 +697,12 @@ function renderClassicView(
     if (order.carrier) lines.push(`${ar ? "شركة الشحن" : "Carrier"}: ${order.carrier}`);
     if (order.trackingNumber) lines.push(`${ar ? "رقم التتبع" : "Tracking number"}: ${order.trackingNumber}`);
     const keyboard: TelegramKeyboard = [];
-    if (contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(contactUsername)) {
+    if (input.conversationsEnabled) {
+      keyboard.push([{
+        text: `${storefrontIcon.support} ${ar ? "استفسر عن هذا الطلب" : "Ask about this order"}`,
+        callbackData: conversationEntry("order", revision),
+      }]);
+    } else if (contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(contactUsername)) {
       const draft = ar ? `مرحبًا، أود الاستفسار عن الطلب ${order.orderNumber}.`
         : `Hello, I have a question about order ${order.orderNumber}.`;
       const query = new URLSearchParams({ text: draft });

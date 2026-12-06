@@ -4,6 +4,7 @@ import { runNotificationScheduler } from "../src/modules/notifications";
 import {
   createNotificationTransport,
   createTelegramProvider,
+  runTelegramConversationWorker,
 } from "../src/modules/channels";
 
 async function main() {
@@ -25,16 +26,22 @@ async function main() {
   }
   const connection = createDatabase(url);
   try {
+    const provider = createTelegramProvider();
     const transport = createNotificationTransport(connection.db, {
-      provider: createTelegramProvider(),
+      provider,
       appOrigin,
     });
-    const result = await runNotificationScheduler(connection.db, {
-      transport,
-      runExpiry: (input) => expireManualPayments(connection.db, input),
-      owner: `cli-${process.pid}`,
-    });
-    console.log(JSON.stringify(result));
+    const [notifications, relay] = await Promise.allSettled([
+      runNotificationScheduler(connection.db, {
+        transport,
+        runExpiry: (input) => expireManualPayments(connection.db, input),
+        owner: `cli-${process.pid}`,
+      }),
+      runTelegramConversationWorker(connection.db, provider),
+    ]);
+    if (notifications.status === "rejected") throw notifications.reason;
+    const conversations = relay.status === "fulfilled" ? relay.value : { errors: 1 };
+    console.log(JSON.stringify(conversations ? { ...notifications.value, conversations } : notifications.value));
   } finally {
     await connection.close();
   }

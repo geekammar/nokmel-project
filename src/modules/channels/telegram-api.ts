@@ -150,11 +150,14 @@ async function call(
         /^bad request: (message to be replied not found|reply message not found)$/.test(description)) {
         throw new TelegramProviderError("reply_anchor_missing");
       }
+      if (response.status === 403 && description === "forbidden: bot was blocked by the user") {
+        throw new TelegramProviderError("bot_blocked");
+      }
       if (
         response.status === 401 ||
         (response.status === 400 && description === "bad request: chat not found") ||
         (response.status === 403 &&
-          /^forbidden: (bot was blocked by the user|user is deactivated|bot can't initiate conversation with a user)$/.test(description))
+          /^forbidden: (user is deactivated|bot can't initiate conversation with a user)$/.test(description))
       ) {
         throw new TelegramProviderError("destination_rejected");
       }
