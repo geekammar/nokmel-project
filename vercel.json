@@ -2,7 +2,8 @@
   "git": {
     "deploymentEnabled": {
       "feat/adaptive-storefront-p06-recovery": false,
-      "feat/conversations-telegram-relay": false
+      "feat/conversations-telegram-relay": false,
+      "feat/conversations-inbox": false
     }
   }
 }

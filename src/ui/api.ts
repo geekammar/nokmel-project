@@ -19,6 +19,41 @@ export function readCookie(name: string): string | undefined {
   return undefined;
 }
 
+async function parseResponse<T>(response: Response): Promise<T> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiClientError("internal");
+  }
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: unknown; field?: unknown } }).error;
+    throw new ApiClientError(
+      typeof error?.code === "string" ? error.code : "internal",
+      typeof error?.field === "string" ? error.field : undefined,
+    );
+  }
+  return payload as T;
+}
+
+export async function getJson<T>(
+  url: string,
+  options: { timeoutMs?: number } = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
+    });
+  } catch {
+    throw new ApiClientError("network");
+  }
+  return parseResponse<T>(response);
+}
+
 export async function postJson<T>(
   url: string,
   body: unknown,
@@ -41,18 +76,5 @@ export async function postJson<T>(
     // or timeout). Callers keep the form input; the message says so.
     throw new ApiClientError("network");
   }
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new ApiClientError("internal");
-  }
-  if (!response.ok) {
-    const error = (payload as { error?: { code?: unknown; field?: unknown } }).error;
-    throw new ApiClientError(
-      typeof error?.code === "string" ? error.code : "internal",
-      typeof error?.field === "string" ? error.field : undefined,
-    );
-  }
-  return payload as T;
+  return parseResponse<T>(response);
 }

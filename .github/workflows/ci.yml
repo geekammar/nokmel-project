@@ -131,9 +131,45 @@ jobs:
       - run: pnpm build
       - run: pnpm test:browser:managed-bot
 
+  conversations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nokmel_ci
+          POSTGRES_PASSWORD: nokmel_ci
+          POSTGRES_DB: nokmel_conversations
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nokmel_ci -d nokmel_conversations"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONVERSATIONS_E2E_DATABASE_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_conversations
+      DATABASE_MIGRATION_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_conversations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - name: Seed and allowlist synthetic pilot stores
+        run: |
+          seed=$(pnpm --silent e2e:seed:conversations)
+          stores=$(jq -er '.stores | [.inbox, .other, .readOnly] | join(",")' <<< "$seed")
+          echo "CONVERSATIONS_PILOT_STORE_IDS=$stores" >> "$GITHUB_ENV"
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser:conversations
+
   deploy-rebuild-staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, postgres, catalog, managed-bot]
+    needs: [verify, postgres, catalog, managed-bot, conversations]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: rebuild-staging

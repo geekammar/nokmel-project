@@ -1,0 +1,447 @@
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import {
+  channelConnections,
+  conversationDeliveries,
+  conversationMessages,
+  conversationTelegramMessages,
+  conversations,
+  notificationBots,
+  stores,
+} from "../../src/db/schema";
+import type { Database } from "../../src/db/types";
+import {
+  issueSession,
+  type IssuedSession,
+} from "../../src/modules/identity";
+import {
+  openOrReuseAndAppend,
+  type ConversationActor,
+} from "../../src/modules/conversations";
+import {
+  CSRF_COOKIE,
+  CSRF_HEADER,
+  SESSION_COOKIE,
+} from "../../src/shared/cookies";
+import { GET as inboxRoute } from "../../src/app/api/stores/[storeId]/conversations/route";
+import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/route";
+import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
+import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
+import { runTelegramConversationWorker, type TelegramProvider } from "../../src/modules/channels";
+import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { seedConversationFixture } from "../fixtures/conversations";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+
+const state = vi.hoisted(() => ({ db: undefined as unknown as Database }));
+vi.mock("@/db/client", () => ({ database: () => state.db }));
+
+const ORIGIN = "http://localhost";
+let disposable: DisposableDatabase;
+let close: () => Promise<void>;
+let f: Awaited<ReturnType<typeof seedConversationFixture>>;
+let firstAuth: { session: IssuedSession; cookie: { session: string; csrf: string } };
+let secondAuth: { session: IssuedSession; cookie: { session: string; csrf: string } };
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("conversation_inbox_routes");
+  const connection = openDatabase(disposable.url);
+  state.db = connection.db;
+  close = connection.close;
+  delete process.env.APP_ORIGIN;
+  process.env.CONVERSATIONS_ENABLED = "true";
+});
+
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  delete process.env.CONVERSATIONS_ENABLED;
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(state.db);
+  f = await seedConversationFixture(state.db);
+  vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", `${f.first.storeId},${f.second.storeId}`);
+  const now = new Date();
+  await state.db.update(channelConnections).set({
+    status: "active",
+    botTokenCiphertext: encryptChannelSecret("synthetic-store-bot-token"),
+    botUsername: "fixture_store_bot",
+    providerVerifiedAt: now,
+    activatedAt: now,
+  }).where(and(
+    eq(channelConnections.storeId, f.first.storeId),
+    eq(channelConnections.id, f.first.storeBot.id),
+  ));
+  const firstSession = await issueSession(state.db, f.first.user.id);
+  const secondSession = await issueSession(state.db, f.second.user.id);
+  firstAuth = {
+    session: firstSession,
+    cookie: { session: firstSession.sessionToken, csrf: firstSession.csrfToken },
+  };
+  secondAuth = {
+    session: secondSession,
+    cookie: { session: secondSession.sessionToken, csrf: secondSession.csrfToken },
+  };
+  process.env.CONVERSATIONS_ENABLED = "true";
+});
+
+function request(
+  path: string,
+  options: {
+    method?: "GET" | "POST";
+    body?: unknown;
+    auth?: { session: string; csrf: string };
+    csrf?: string | null;
+  } = {},
+): NextRequest {
+  const headers = new Headers();
+  if (options.method === "POST") {
+    headers.set("origin", ORIGIN);
+    headers.set("content-type", "application/json");
+    if (options.csrf !== null) headers.set(CSRF_HEADER, options.csrf ?? options.auth?.csrf ?? "");
+  }
+  const req = new NextRequest(`${ORIGIN}${path}`, {
+    method: options.method ?? "GET",
+    headers,
+    ...(options.method === "POST" ? { body: JSON.stringify(options.body ?? {}) } : {}),
+  });
+  if (options.auth) {
+    req.cookies.set(SESSION_COOKIE, options.auth.session);
+    req.cookies.set(CSRF_COOKIE, options.auth.csrf);
+  }
+  return req;
+}
+
+async function buyerConversation(
+  buyer: Extract<ConversationActor, { kind: "buyer" }>,
+  context: { kind: "store" } | { kind: "product"; id: string } = { kind: "store" },
+  text = "A customer question",
+) {
+  return openOrReuseAndAppend(state.db, {
+    storeId: f.first.storeId,
+    actor: buyer,
+    context,
+    text,
+    route: { kind: "unavailable" },
+    source: { kind: "channel", endpoint: "fixture", updateKey: randomUUID(), messageKey: randomUUID() },
+  });
+}
+
+async function addSyntheticHistory(conversationId: string, count: number) {
+  await state.db.transaction(async (tx) => {
+    const [thread] = await tx.select().from(conversations).where(eq(conversations.id, conversationId));
+    const existing = await tx.select({ id: conversationMessages.id, seq: conversationMessages.seq })
+      .from(conversationMessages).where(eq(conversationMessages.conversationId, conversationId))
+      .orderBy(conversationMessages.seq);
+    let lastId = existing[existing.length - 1]?.id ?? null;
+    let seq = existing[existing.length - 1]?.seq ?? 0;
+    const timestamp = new Date(thread.lastActivityAt.getTime() + 60_000);
+    for (let index = 0; index < count; index++) {
+      seq += 1;
+      const id = randomUUID();
+      await tx.insert(conversationMessages).values({
+        id,
+        storeId: f.first.storeId,
+        conversationId,
+        seq,
+        senderRole: "buyer",
+        senderBuyerId: f.buyer.buyerId,
+        senderUserId: null,
+        text: `Synthetic history ${seq}`,
+        parentId: lastId,
+        fingerprint: "a".repeat(64),
+        createdAt: timestamp,
+      });
+      await tx.insert(conversationDeliveries).values({
+        storeId: f.first.storeId,
+        conversationId,
+        messageId: id,
+        recipientRole: "merchant",
+        status: "failed",
+        failure: "no_route",
+        nextAttemptAt: timestamp,
+        expiresAt: new Date(timestamp.getTime() + 3_600_000),
+      });
+      lastId = id;
+    }
+    await tx.update(conversations).set({
+      lastSeq: seq,
+      version: seq,
+      lastActivityAt: timestamp,
+      status: "waiting_for_merchant",
+      closedAt: null,
+    }).where(eq(conversations.id, conversationId));
+  });
+}
+
+test("inbox API sorts waiting first, keeps a stable cursor and protects the store boundary", async () => {
+  const first = await buyerConversation(f.buyer, { kind: "store" }, "First question");
+  const second = await buyerConversation(f.otherBuyer, { kind: "store" }, "Second question");
+  await state.db.update(conversations).set({ lastActivityAt: new Date(Date.now() - 60_000) })
+    .where(eq(conversations.id, first.message.conversationId));
+
+  const page = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations?limit=1`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(page.status).toBe(200);
+  const body = await page.json();
+  expect(body.waitingForMerchant).toBe(2);
+  expect(body.readOnly).toBe(false);
+  expect(body.items).toHaveLength(1);
+  expect(body.items[0].id).toBe(second.message.conversationId);
+  expect(body.readiness).toMatchObject({
+    primary: "dashboard",
+    buyerReply: { status: "unavailable" },
+    deliveryHealth: { failed: 2 },
+  });
+  expect(body.nextCursor).toEqual(expect.any(String));
+
+  const next = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations?cursor=${encodeURIComponent(body.nextCursor)}`, {
+      auth: firstAuth.cookie,
+    }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(next.status).toBe(200);
+  expect((await next.json()).items[0].id).toBe(first.message.conversationId);
+
+  const crossStore = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations`, { auth: secondAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(crossStore.status).toBe(403);
+  expect((await crossStore.json()).error.code).toBe("forbidden");
+
+  const malformed = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations?cursor=bnVsbA`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(malformed.status).toBe(400);
+
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", "");
+  expect((await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  )).status).toBe(404);
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", f.first.storeId);
+  process.env.CONVERSATIONS_ENABLED = "false";
+  const disabled = await inboxRoute(
+    request(`/api/stores/${f.first.storeId}/conversations`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId }) },
+  );
+  expect(disabled.status).toBe(404);
+});
+
+test("C05: dashboard reply reaches the buyer via the worker without a merchant bot", async () => {
+  await state.db.delete(notificationBots).where(eq(notificationBots.id, f.first.merchantBot.id));
+  const { message } = await buyerConversation(f.buyer);
+  const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}/messages`;
+  const body = {
+    text: "هذا رد من لوحة التحكم دون بوت إشعارات",
+    parentId: message.id,
+    operationKey: randomUUID(),
+  };
+
+  const missingCsrf = await messageRoute(
+    request(path, { method: "POST", body, auth: firstAuth.cookie, csrf: null }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(missingCsrf.status).toBe(403);
+  expect((await missingCsrf.json()).error.code).toBe("csrf_rejected");
+
+  const saved = await messageRoute(
+    request(path, { method: "POST", body, auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(saved.status).toBe(200);
+  const payload = await saved.json();
+  expect(payload.replayed).toBe(false);
+  expect(payload.message).toMatchObject({
+    senderRole: "merchant",
+    parentId: message.id,
+    text: body.text,
+    delivery: { status: "pending", failure: null },
+  });
+  expect(payload.conversation.status).toBe("waiting_for_buyer");
+
+  const replay = await messageRoute(
+    request(path, { method: "POST", body, auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(replay.status).toBe(200);
+  const replayPayload = await replay.json();
+  expect(replayPayload.replayed).toBe(true);
+  expect(replayPayload.message.id).toBe(payload.message.id);
+
+  const rows = await state.db.select().from(conversationMessages)
+    .where(eq(conversationMessages.conversationId, message.conversationId));
+  expect(rows).toHaveLength(2);
+  const [delivery] = await state.db.select().from(conversationDeliveries)
+    .where(eq(conversationDeliveries.messageId, payload.message.id));
+  expect(delivery).toMatchObject({ status: "pending", recipientRole: "buyer", attempts: 0 });
+  expect(JSON.parse(delivery.destination!)).toMatchObject({
+    v: 1, kind: "buyer", connectionId: f.first.storeBot.id,
+  });
+
+  const send = vi.fn<TelegramProvider["sendMessage"]>().mockResolvedValue({ messageId: 42 });
+  const provider = {
+    sendMessage: send,
+    getMe: vi.fn(), getWebhookUrl: vi.fn(), setWebhook: vi.fn(),
+    editMessageText: vi.fn(), editMessageMedia: vi.fn(), sendPhoto: vi.fn(),
+    deleteMessage: vi.fn(), downloadFile: vi.fn(), answerCallbackQuery: vi.fn(),
+  };
+  expect(await runTelegramConversationWorker(state.db, provider)).toMatchObject({ completed: 1, errors: 0 });
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    token: "synthetic-store-bot-token",
+    chatId: f.first.buyers[0].providerUserId,
+    text: expect.stringContaining(body.text),
+  }));
+  expect(await state.db.select().from(conversationTelegramMessages)
+    .where(eq(conversationTelegramMessages.messageId, payload.message.id))).toEqual([
+    expect.objectContaining({ viewerRole: "buyer", direction: "delivered", telegramMessageId: "42" }),
+  ]);
+  const delivered = await detailRoute(
+    request(path.replace(/\/messages$/, ""), { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(delivered.status).toBe(200);
+  expect((await delivered.json()).messages.at(-1)).toMatchObject({ delivery: { status: "sent" } });
+});
+
+test("C17: history pages by immutable seq and close/reopen keeps the transcript", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  await addSyntheticHistory(message.conversationId, 30);
+  const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}`;
+
+  const latest = await detailRoute(
+    request(`${path}?limit=10`, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(latest.status).toBe(200);
+  const latestBody = await latest.json();
+  expect(latestBody.messages.map((item: { seq: number }) => item.seq)).toEqual(
+    Array.from({ length: 10 }, (_, index) => 22 + index),
+  );
+  expect(latestBody.nextCursor).toEqual(expect.any(String));
+
+  const older = await detailRoute(
+    request(`${path}?limit=10&cursor=${encodeURIComponent(latestBody.nextCursor)}`, {
+      auth: firstAuth.cookie,
+    }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(older.status).toBe(200);
+  expect((await older.json()).messages.map((item: { seq: number }) => item.seq)).toEqual(
+    Array.from({ length: 10 }, (_, index) => 12 + index),
+  );
+
+  const version = latestBody.conversation.version;
+  const statusPath = `${path}/status`;
+  const closed = await statusRoute(
+    request(statusPath, { method: "POST", body: { action: "close", expectedVersion: version }, auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(closed.status).toBe(200);
+  expect((await closed.json()).status).toBe("closed");
+
+  const stale = await statusRoute(
+    request(statusPath, { method: "POST", body: { action: "reopen", expectedVersion: version }, auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).error.code).toBe("stale_revision");
+
+  const reopened = await statusRoute(
+    request(statusPath, { method: "POST", body: { action: "reopen", expectedVersion: version + 1 }, auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(reopened.status).toBe(200);
+  expect((await reopened.json()).status).toBe("waiting_for_merchant");
+  const transcript = await state.db.select({ seq: conversationMessages.seq }).from(conversationMessages)
+    .where(eq(conversationMessages.conversationId, message.conversationId))
+    .orderBy(conversationMessages.seq);
+  expect(transcript).toHaveLength(31);
+});
+
+test("C15/C16/C18: cross-store reads, suspended writes and unknown delivery stay explicit", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  const detailPath = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}`;
+
+  const crossStore = await detailRoute(
+    request(detailPath, { auth: secondAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(crossStore.status).toBe(403);
+
+  await state.db.update(conversations).set({ status: "waiting_for_buyer" })
+    .where(eq(conversations.id, message.conversationId));
+  await state.db.update(conversationDeliveries).set({
+    status: "unknown", failure: "ambiguous",
+    destination: JSON.stringify({ v: 1, kind: "buyer", chatId: "1000" }),
+    routeStamp: "fixture:stamp",
+  }).where(eq(conversationDeliveries.messageId, message.id));
+  const unknown = await detailRoute(
+    request(detailPath, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(unknown.status).toBe(200);
+  expect((await unknown.json()).messages[0].delivery).toEqual({
+    status: "unknown", failure: "ambiguous",
+  });
+
+  await state.db.update(stores).set({ status: "suspended" })
+    .where(eq(stores.id, f.first.storeId));
+  const readOnly = await detailRoute(
+    request(detailPath, { auth: firstAuth.cookie }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(readOnly.status).toBe(200);
+  expect((await readOnly.json()).readOnly).toBe(true);
+  const denied = await messageRoute(
+    request(`${detailPath}/messages`, {
+      method: "POST",
+      body: { text: "blocked", parentId: message.id, operationKey: randomUUID() },
+      auth: firstAuth.cookie,
+    }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(denied.status).toBe(403);
+  expect((await denied.json()).error.code).toBe("store_suspended");
+});
+
+test("C22: dashboard text stays plain, bounded, and escapes nothing at the API boundary", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}/messages`;
+  const text = "<script>alert('xss')</script>\nسطر ثانٍ";
+  const saved = await messageRoute(
+    request(path, {
+      method: "POST",
+      body: { text, parentId: message.id, operationKey: randomUUID() },
+      auth: firstAuth.cookie,
+    }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(saved.status).toBe(200);
+  expect((await saved.json()).message.text).toBe(text);
+
+  const tooLong = await messageRoute(
+    request(path, {
+      method: "POST",
+      body: { text: "a".repeat(1501), parentId: message.id, operationKey: randomUUID() },
+      auth: firstAuth.cookie,
+    }),
+    { params: Promise.resolve({ storeId: f.first.storeId, conversationId: message.conversationId }) },
+  );
+  expect(tooLong.status).toBe(400);
+  expect((await tooLong.json()).error.code).toBe("invalid_input");
+});

@@ -9,7 +9,7 @@ import {
 import type { Database } from "../../src/db/types";
 import {
   activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook,
-  runTelegramConversationWorker, TelegramProviderError, type TelegramProvider,
+  runTelegramConversationWorker, TelegramProviderError, updateConversationPairing, type TelegramProvider,
 } from "../../src/modules/channels";
 import { conversationTitlePrefix } from "../../src/modules/channels/conversations/relay-copy";
 import { encryptChannelSecret, hashChannelSecret } from "../../src/modules/channels/secret-box";
@@ -361,23 +361,46 @@ test("C10/C14/C18: definitive fallback, rate limits and blocked/unknown delivery
   expect(record(tokenFor(first, false), "Dashboard reply", buyer.providerUserId)).toBeDefined();
 });
 
-test("C21: authenticated pairing start matches the current bot, private user and challenge once", async () => {
+test("C21: owner issues, confirms, consents and revokes an authenticated Telegram pairing", async () => {
   const { first, second } = fixture;
-  const opaque = `conv_${"X".repeat(43)}`;
-  await db.insert(conversationTelegramChallenges).values({
-    storeId: first.storeId, storeBotId: first.storeBot.id, ownerUserId: first.user.id,
-    providerBotId: first.storeBot.providerBotId!, activationStamp: first.storeBot.activatedAt!.toISOString(),
-    expiresAt: new Date(Date.now() + 600_000), tokenHash: hashChannelSecret(opaque), expectedTelegramUserId: merchantId,
-  });
-  await message(second, merchantId, `/start ${opaque}`);
-  await message(first, "3999", `/start ${opaque}`);
-  await message(first, merchantId, `/start ${opaque}`);
-  await message(first, merchantId, `/start ${opaque}`);
+  await db.update(conversationTelegramBindings).set({ revokedAt: new Date() })
+    .where(eq(conversationTelegramBindings.storeBotId, first.storeBot.id));
+
+  const change = (body: Record<string, unknown>, ownerUserId = first.user.id) =>
+    updateConversationPairing(db, { storeId: first.storeId, ownerUserId, body: { route: "store_bot", ...body } });
+
+  await expect(change({ action: "start" }, second.user.id)).rejects.toMatchObject({ status: 403 });
+  const issued = await change({ action: "start" });
+  if (!issued.challenge) throw new Error("Missing fixture challenge");
+  const { id, url } = issued.challenge;
+  const payload = new URL(url).searchParams.get("start");
+  expect(payload).toMatch(/^conv_/);
+
+  await message(second, merchantId, `/start ${payload}`);
+  await message(first, "3999", `/start ${payload}`);
+  expect(sent).toHaveLength(0);
+  await message(first, merchantId, `/start ${payload}`);
+  await message(first, merchantId, `/start ${payload}`);
   expect(sent).toHaveLength(1);
-  expect(sent[0].text).not.toContain(opaque);
+  const confirmationCode = sent[0].text.split("\n").at(-1)!;
   const [challenge] = await db.select().from(conversationTelegramChallenges);
-  expect(challenge.confirmationHash).toBe(hashChannelSecret(sent[0].text.split("\n").at(-1)!));
+  expect(challenge.tokenHash).toBe(hashChannelSecret(payload!));
+  expect(challenge.confirmationHash).toBe(hashChannelSecret(confirmationCode));
   expect(challenge.confirmedAt).toBeNull();
+  const confirm = { action: "confirm", challengeId: id, confirmationCode, consent: true };
+  await expect(change({ ...confirm, consent: false })).rejects.toMatchObject({ status: 400 });
+  await expect(change({ ...confirm, confirmationCode: "A".repeat(22) })).rejects.toMatchObject({ status: 409 });
+  await expect(change(confirm)).resolves.toEqual({ updated: true });
+  await expect(change(confirm)).rejects.toMatchObject({ status: 409 });
+  const [binding] = await db.select().from(conversationTelegramBindings)
+    .where(and(eq(conversationTelegramBindings.storeBotId, first.storeBot.id),
+      sql`${conversationTelegramBindings.revokedAt} is null`));
+  expect(binding).toMatchObject({ userId: first.user.id, chatId: merchantId, telegramUserId: merchantId });
+  expect(binding.testedAt).toBeInstanceOf(Date);
+  await change({ action: "revoke" });
+  const [revoked] = await db.select().from(conversationTelegramBindings)
+    .where(eq(conversationTelegramBindings.id, binding.id));
+  expect(revoked.revokedAt).toBeInstanceOf(Date);
 });
 
 test("C08/C09: merchant browsing stays a buyer action; an older eligible route stays replyable", async () => {
