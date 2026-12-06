@@ -12,6 +12,10 @@ const START_PREFIX = "conv_";
 const START_PATTERN = /^\/start(?:@[A-Za-z0-9_]+)?\s+(conv_[A-Za-z0-9_-]{43})$/;
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 
+export function isRecipientPairingStart(text: string) {
+  return START_PATTERN.test(text.trim());
+}
+
 type ActivePairingBot = BotActivation & { username: string };
 type OwnerInput = { storeId: string; ownerUserId: string };
 
@@ -79,7 +83,11 @@ export type RecipientPairingPort = {
   transaction<T>(callback: (tx: PairingTransaction) => Promise<T>): Promise<T>;
 };
 
-async function pairingContext(tx: PairingTransaction, owner: OwnerInput, route: RecipientRoute) {
+type PairingRead = Pick<PairingTransaction, "ownerIsActive" | "loadActiveBot" | "loadFeatureEnabled"
+  | "loadPreference" | "loadOwnerEvidence" | "loadBinding">;
+type PairingObservation = PairingRead & Pick<PairingTransaction, "loadChallenge" | "observeChallenge">;
+
+async function pairingContext(tx: PairingRead, owner: OwnerInput, route: RecipientRoute) {
   if (!(await tx.loadFeatureEnabled(owner.storeId)) || !(await tx.ownerIsActive(owner))) return null;
   const preference = await tx.loadPreference(owner.storeId);
   if (preference && (!preference.enabled || preference.storeId !== owner.storeId)) return null;
@@ -140,7 +148,7 @@ export async function registerExistingOwnerProof(
   });
 }
 
-async function knownAccount(tx: PairingTransaction, input: OwnerInput, bot: BotActivation) {
+async function knownAccount(tx: PairingRead, input: OwnerInput, bot: BotActivation) {
   const otherRoute = bot.route === "store_bot" ? "notification_bot" : "store_bot";
   const otherBot = await tx.loadActiveBot(bot.storeId, otherRoute);
   if (otherBot?.storeId !== bot.storeId || otherBot.route !== otherRoute) return null;
@@ -175,7 +183,7 @@ export async function issueRecipientPairing(
 }
 
 export async function observeRecipientPairing(
-  port: RecipientPairingPort,
+  port: { transaction<T>(callback: (tx: PairingObservation) => Promise<T>): Promise<T> },
   webhook: BotActivation,
   update: TelegramUpdate,
   now = new Date(),

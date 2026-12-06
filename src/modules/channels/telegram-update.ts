@@ -1,4 +1,5 @@
 import { AppError } from "../identity";
+import { conversationTitlePrefix } from "./conversations/relay-copy";
 import {
   assertTelegramDisplayName,
   assertTelegramMessageId,
@@ -28,6 +29,7 @@ export type TelegramMessage = {
   mediaKind: "photo" | "document" | "video" | "sticker" | "other" | null;
   fileId: string | null;
   replyToMessageId?: number;
+  conversationReplyBotId?: string;
 };
 
 export type TelegramCallbackQuery = {
@@ -141,6 +143,9 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
     const from = senderOf(rawMessage.from);
     if (!chat || !from) throw new AppError("webhook_invalid", 400);
     const replyToMessageId = replyToMessageIdOf(rawMessage, chat, from);
+    const reply = replyToMessageId && objectOf(rawMessage.reply_to_message);
+    const replyFrom = reply && objectOf(reply.from);
+    const replyFromId = replyFrom && String(replyFrom.id ?? "");
     message = {
       messageId: assertTelegramMessageId(rawMessage.message_id),
       chat,
@@ -149,6 +154,9 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
       mediaKind: mediaKindOf(rawMessage),
       fileId: photoFileIdOf(rawMessage),
       ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
+      ...(reply && replyFrom && replyFromId && replyFrom.is_bot === true && /^[1-9]\d{0,19}$/.test(replyFromId)
+        && typeof reply.text === "string" && reply.text.startsWith(conversationTitlePrefix)
+        ? { conversationReplyBotId: replyFromId } : {}),
     };
   }
 
