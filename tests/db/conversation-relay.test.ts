@@ -103,7 +103,7 @@ beforeEach(async () => {
     for (const buyer of store.buyers) {
       await db.insert(channelBuyerSessions).values({
         buyerId: buyer.id, storeId: store.storeId, connectionId: storefront.botId,
-        locale: index === 0 ? "en" : "ar", simpleView: true, activeMessageId: ++seq,
+        locale: index === 0 ? "en" : "ar", view: "cart", simpleView: true, activeMessageId: ++seq,
       });
     }
   }
@@ -149,8 +149,9 @@ function message(store: StoreFixture, user: string, text: string, options: {
 }
 
 async function ask(store: StoreFixture, text: string, buyer = store.buyers[0]) {
+  if ((await session(buyer.id)).view !== "cart") await message(store, buyer.providerUserId, "/cart");
   const view = await session(buyer.id);
-  await callback(store, buyer.providerUserId, view.activeMessageId!, `cv:e:store:${view.navigationRevision}`);
+  await callback(store, buyer.providerUserId, view.activeMessageId!, `cv:e:cart:${view.navigationRevision}`);
   const prompt = sent.findLast((item) => item.forceReply && item.chatId === buyer.providerUserId)!;
   expect(prompt).toBeDefined();
   expect(await message(store, buyer.providerUserId, text, { reply: prompt })).toBe("processed");
@@ -199,7 +200,7 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   await select(`cv:e:order:${orderView.navigationRevision}`, "Order question");
   await ask(second, "سؤال عام");
   expect((await db.select().from(conversations)).map((thread) => thread.contextKind).sort())
-    .toEqual(["cart", "order", "product", "store"]);
+    .toEqual(["cart", "cart", "order", "product"]);
   const deletions = vi.mocked(provider.deleteMessage).mock.calls.length;
   await drain();
   expect(record(tokenFor(first, true), "Fixture product", merchantId).text).toContain("Product question");
@@ -207,6 +208,35 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   expect((await session(buyer.id)).simpleView).toBe(true);
   expect(await db.select().from(orders)).toEqual([order]);
   expect(provider.deleteMessage).toHaveBeenCalledTimes(deletions);
+});
+
+test("home Contact us stays a direct Telegram link while Preview opens inquiry routes for every store", async () => {
+  const { first, second } = fixture;
+  const buyer = first.buyers[0];
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", "*");
+  vi.stubEnv("VERCEL_ENV", "preview");
+  await db.update(channelConnections).set({
+    linkedTelegramChatId: merchantId, linkedTelegramUserId: merchantId, linkedTelegramUsername: "fixture_seller",
+  }).where(eq(channelConnections.id, first.storeBot.id));
+
+  await message(first, buyer.providerUserId, "/start");
+  const home = await session(buyer.id);
+  const edit = vi.mocked(provider.editMessageText).mock.calls.at(-1)?.[0];
+  const keyboard = (edit?.keyboard ?? sent.at(-1)?.keyboard)?.flat();
+  expect(keyboard).toContainEqual({ text: "💬 Contact us", url: "https://t.me/fixture_seller" });
+  expect(keyboard?.some((button) => button.callbackData?.startsWith("cv:e:"))).toBe(false);
+  const count = sent.length;
+  await callback(first, buyer.providerUserId, home.activeMessageId!, `cv:e:store:${home.navigationRevision}`);
+  expect(sent).toHaveLength(count);
+
+  await ask(first, "Preview inquiry to notification bot");
+  await ask(second, "Preview inquiry to store bot");
+  vi.stubEnv("VERCEL_ENV", "production");
+  expect(await runTelegramConversationWorker(db, provider)).toBeUndefined();
+  vi.stubEnv("VERCEL_ENV", "preview");
+  await drain();
+  expect(record(tokenFor(first, true), "Preview inquiry to notification bot", merchantId)).toBeDefined();
+  expect(record(tokenFor(second, false), "Preview inquiry to store bot", merchantId)).toBeDefined();
 });
 
 test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use exact parents", async () => {

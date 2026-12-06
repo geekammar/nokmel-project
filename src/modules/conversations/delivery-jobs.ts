@@ -13,15 +13,30 @@ const maxAttempts = conversationLimits.maxDeliveryAttempts;
 const wallClock = sql`clock_timestamp()`;
 const parentMessage = alias(conversationMessages, "delivery_parent");
 
+const pastDeadline = and(lte(deliveries.expiresAt, wallClock), or(
+  eq(deliveries.status, "pending"), eq(deliveries.status, "claimed"),
+));
+const expiredStartedClaim = and(eq(deliveries.status, "claimed"),
+  lte(deliveries.leaseUntil, wallClock), isNotNull(deliveries.startedAt));
+const needsReconciliation = or(pastDeadline, expiredStartedClaim);
+const readyToClaim = and(gt(deliveries.expiresAt, wallClock), lt(deliveries.attempts, maxAttempts), or(
+  and(eq(deliveries.status, "pending"), lte(deliveries.nextAttemptAt, wallClock)),
+  and(eq(deliveries.status, "claimed"), lte(deliveries.leaseUntil, wallClock), isNull(deliveries.startedAt)),
+));
+
+export async function listStoresWithDueDeliveries(db: Database, limit: number): Promise<string[]> {
+  const rows = await db.select({ storeId: deliveries.storeId }).from(deliveries)
+    .where(or(readyToClaim, needsReconciliation))
+    .groupBy(deliveries.storeId)
+    .orderBy(sql`min(${deliveries.nextAttemptAt})`, asc(deliveries.storeId))
+    .limit(limit);
+  return rows.map(({ storeId }) => storeId);
+}
+
 async function expireDeliveries(tx: Transaction, storeId: string) {
   const expired = await tx.select().from(deliveries)
-    .where(and(eq(deliveries.storeId, storeId), or(
-      and(eq(deliveries.status, "pending"), lte(deliveries.expiresAt, wallClock)),
-      and(eq(deliveries.status, "claimed"), or(
-        lte(deliveries.expiresAt, wallClock),
-        and(lte(deliveries.leaseUntil, wallClock), isNotNull(deliveries.startedAt)),
-      )),
-    ))).orderBy(asc(deliveries.expiresAt), asc(deliveries.id))
+    .where(and(eq(deliveries.storeId, storeId), needsReconciliation))
+    .orderBy(asc(deliveries.expiresAt), asc(deliveries.id))
     .limit(20).for("update", { skipLocked: true });
   for (const row of expired) {
     await tx.update(deliveries).set({
@@ -38,11 +53,7 @@ export function claimDelivery(db: Database, input: { storeId: string }): Promise
   return db.transaction(async (tx) => {
     await expireDeliveries(tx, storeId);
     const [job] = await tx.select().from(deliveries)
-      .where(and(eq(deliveries.storeId, storeId), gt(deliveries.expiresAt, wallClock),
-        lt(deliveries.attempts, maxAttempts), or(
-          and(eq(deliveries.status, "pending"), lte(deliveries.nextAttemptAt, wallClock)),
-          and(eq(deliveries.status, "claimed"), lte(deliveries.leaseUntil, wallClock), isNull(deliveries.startedAt)),
-        )))
+      .where(and(eq(deliveries.storeId, storeId), readyToClaim))
       .orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.id)).limit(1).for("update", { skipLocked: true });
     if (!job?.destination || !job.routeStamp) return null;
     const token = randomUUID();

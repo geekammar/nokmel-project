@@ -3,7 +3,10 @@ import {
   conversationDeliveries as deliveries, conversationTelegramMessages as mappings, conversations,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
-import { claimDelivery, conversationPilotStores, completeDelivery, startDelivery, type DeliveryClaim } from "@/modules/conversations";
+import {
+  allPreviewStoresEnabled, claimDelivery, completeDelivery, conversationPilotStores,
+  listStoresWithDueDeliveries, startDelivery, type DeliveryClaim,
+} from "@/modules/conversations";
 import { loadBuyerSession } from "../buyer-session";
 import { decryptChannelSecret } from "../secret-box";
 import type { TelegramProvider } from "../telegram-provider";
@@ -152,14 +155,20 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
 
 class RevokedDestination extends Error {}
 
+async function nextStores(db: Database) {
+  if (allPreviewStoresEnabled()) return listStoresWithDueDeliveries(db, MAX_JOBS_PER_RUN);
+  const stores = conversationPilotStores();
+  if (!stores.length) return null;
+  const offset = Math.floor(Date.now() / 60_000) % stores.length;
+  return [...stores.slice(offset), ...stores.slice(0, offset)].slice(0, MAX_JOBS_PER_RUN);
+}
+
 /** A budget independent of checkout expiry and the order-notification scheduler. */
 export async function runTelegramConversationWorker(db: Database, provider: TelegramProvider) {
-  const stores = conversationPilotStores();
-  if (!stores.length) return undefined;
+  const stores = await nextStores(db);
+  if (!stores) return undefined;
   const result = { claimed: 0, completed: 0, errors: 0 };
-  // Rotate starting store so busy pilot tenants do not always win the budget.
-  const offset = Math.floor(Date.now() / 60_000) % stores.length;
-  for (const storeId of [...stores.slice(offset), ...stores.slice(0, offset)].slice(0, MAX_JOBS_PER_RUN)) {
+  for (const storeId of stores) {
     try {
       const job = await claimDelivery(db, { storeId });
       if (!job) continue;
