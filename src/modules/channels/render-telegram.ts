@@ -316,10 +316,8 @@ function renderClassicView(
       cart: [[button(cartLabel, { action: "cart", revision })]],
       offers: view.hasOffers ? [[button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision })]] : [],
       categories: categoryRows,
-      contact: input.conversationsEnabled
-        ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", callbackData: conversationEntry("store", revision) }]]
-        : view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
-          ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
+      contact: view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
+        ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
       orders: [[button(copy.myOrders, { action: "orders", revision })]],
       search: [[button(copy.search, { action: "search", revision })]],
       locale: [[button(copy.language, { action: "languages", revision })]],

@@ -227,10 +227,10 @@ async function renderAndDeliverView(
     return;
   }
 
-  const needsContact = (session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")) ||
-    (session.view === "orders" && session.lastOrderId !== null);
   const relayEnabled = conversationsEnabled(connection.storeId);
-  const contact = needsContact && !relayEnabled
+  const needsContact = (session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")) ||
+    (session.view === "orders" && session.lastOrderId !== null && !relayEnabled);
+  const contact = needsContact
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
   let loaded = await loadChannelView(db, storefront, session, contact?.username);

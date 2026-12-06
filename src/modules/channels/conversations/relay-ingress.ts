@@ -12,7 +12,6 @@ import {
 import { AppError } from "@/modules/identity";
 import { getBuyerOrder } from "@/modules/checkout";
 import { getBuyerProduct } from "@/modules/catalog";
-import { getPublicStorefront } from "@/modules/stores";
 import { decryptChannelSecret } from "../secret-box";
 import { sendTelegramDelivery, type TelegramProvider } from "../telegram-provider";
 import type { TelegramUpdate } from "../telegram-update";
@@ -108,17 +107,11 @@ async function entryTarget(
   const [session] = await tx.select().from(channelBuyerSessions).where(and(
     eq(channelBuyerSessions.storeId, storeId), eq(channelBuyerSessions.buyerId, buyerId),
   )).for("share");
-  const entry = /^cv:e:(store|cart|order):(\d+)$/.exec(data);
+  const entry = /^cv:e:(cart|order):(\d+)$/.exec(data);
   const legacy = decodeChannelCallback(data);
   const revision = entry ? Number(entry[2]) : legacy?.action === "ask_seller" ? legacy.revision : null;
   if (!session || session.navigationRevision !== revision || session.activeMessageId !== messageId) throw badReply();
   switch (entry?.[1] ?? "product") {
-    case "store": {
-      const storefront = await getPublicStorefront(tx, storeId);
-      if (session.view !== "home" || storefront.status !== "active"
-        || storefront.hiddenStorefrontEntries.includes("contact")) throw badReply();
-      return { target: { context: { kind: "store" } }, label: relayCopy[session.locale].store };
-    }
     case "cart":
       if (session.view !== "cart") throw badReply();
       return { target: { context: { kind: "cart" } } };

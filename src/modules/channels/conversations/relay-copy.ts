@@ -29,7 +29,7 @@ export const relayCopy = {
 
 export type RelayLocale = keyof typeof relayCopy;
 
-export function conversationEntry(scope: "store" | "cart" | "order", revision: number) {
+export function conversationEntry(scope: "cart" | "order", revision: number) {
   return `cv:e:${scope}:${revision}`;
 }
 
