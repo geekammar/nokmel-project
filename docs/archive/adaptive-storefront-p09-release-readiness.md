@@ -1,6 +1,6 @@
 # P09 — Integration, compatibility and release readiness
 
-**Status: PARTIAL.** Classic passed the automated purchase and recovery suites. Live Classic acceptance is open. Keep advanced rendering off by default. Cart Widget implementation remains deferred under [P08](adaptive-storefront-p08-cart-widget.md).
+**Status: PARTIAL.** Classic passed the automated purchase and recovery suites. Live Classic acceptance is open. Keep advanced rendering off by default. Cart Widget implementation remains deferred under [P08](../product/storefront/adaptive-storefront-p08-cart-widget.md).
 
 ## Release baseline
 
