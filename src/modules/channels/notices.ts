@@ -7,6 +7,7 @@ export const DELIVERY_LEASE_MS = 120_000;
 export const channelNotices = [
   "none",
   "classic_recovery",
+  "conversation_storefront_recovery",
   "link_waiting",
   "link_expired",
   "link_ambiguous",

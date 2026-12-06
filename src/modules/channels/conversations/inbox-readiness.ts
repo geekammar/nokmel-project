@@ -142,7 +142,7 @@ export async function loadConversationRouteReadiness(
     .orderBy(sql`${conversationTelegramBindings.revokedAt} is not null`, desc(conversationTelegramBindings.consentedAt));
 
   const latestBinding = (route: RecipientRoute, botId: string | null) => bindings.find((binding) =>
-    (route === "store_bot" ? binding.storeBotId === botId : binding.notificationBotId === botId)) ??
+    botId !== null && (route === "store_bot" ? binding.storeBotId === botId : binding.notificationBotId === botId)) ??
     bindings.find((binding) => route === "store_bot" ? binding.storeBotId !== null : binding.notificationBotId !== null) ??
     null;
 

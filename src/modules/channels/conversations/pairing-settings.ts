@@ -2,14 +2,20 @@ import type { Database } from "@/db/types";
 import { conversationsEnabled } from "@/modules/conversations";
 import { AppError, assertUuid } from "@/modules/identity";
 import { activeManagedOwner } from "../managed-bot-binding";
+import { decryptChannelSecret } from "../secret-box";
+import { createTelegramProvider } from "../telegram-api";
+import { sendTelegramDelivery } from "../telegram-provider";
 import {
   confirmRecipientPairing, consentToPairedRecipient, issueRecipientPairing, registerExistingOwnerProof,
-  revokeTelegramRecipient, setTelegramRecipientPreference,
+  revokeTelegramRecipient, setTelegramRecipientPreference, testRecipientBinding,
 } from "./pairing";
-import { pairingStorage } from "./pairing-storage";
+import { activePairingRow, pairingStorage } from "./pairing-storage";
+import { sameActivation } from "./recipients";
+import { recipientReader } from "./relay-storage";
 
 export async function updateConversationPairing(
   db: Database, input: { storeId: string; ownerUserId: string; body: Record<string, unknown> },
+  provider = createTelegramProvider(),
 ) {
   const { storeId, ownerUserId, body } = input;
   if (!conversationsEnabled(storeId)) throw new AppError("not_found", 404);
@@ -57,6 +63,26 @@ export async function updateConversationPairing(
           throw new AppError("conflict", 409);
         }
       });
+      break;
+    }
+    case "test": {
+      const result = await testRecipientBinding(port, selected, async (binding, endpoint) => {
+        const delivery = await db.transaction(async (tx) => {
+          const active = await activePairingRow(tx, storeId, route);
+          const state = await recipientReader(tx).loadRecipientState(storeId);
+          const grant = state?.endpoints.find((entry) =>
+            entry.ownerActive && entry.binding?.id === binding.id)?.binding;
+          if (!active || !grant || state?.preference?.enabled === false || !sameActivation(active.bot, binding)) return null;
+          return { token: decryptChannelSecret(active.row.botTokenCiphertext), locale: active.locale };
+        });
+        if (!delivery) return { status: "permanent_failure", fallbackAllowed: false };
+        return sendTelegramDelivery(provider, {
+          token: delivery.token, chatId: endpoint.telegramChatId,
+          text: delivery.locale === "ar" ? "رسالة اختبار لاستلام محادثات العملاء من نكمل."
+            : "Nokmel customer conversations test message.",
+        });
+      });
+      if (result.status !== "sent") throw new AppError("conflict", 409);
       break;
     }
     case "revoke":

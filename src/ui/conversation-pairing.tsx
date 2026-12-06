@@ -9,6 +9,7 @@ const labels = {
   ar: {
     title: "استلام محادثات العملاء", notification_bot: "بوت الإشعارات", store_bot: "بوت المتجر",
     consent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بهذا البوت.",
+    test: "إرسال رسالة اختبار", tested: "قبل تيليجرام رسالة الاختبار.",
     reuse: "استخدام الربط الحالي", start: "ربط عبر تيليجرام", open: "فتح تيليجرام",
     code: "رمز التأكيد من البوت", confirm: "تأكيد الربط والموافقة", revoke: "إلغاء الموافقة",
     enable: "استقبال المحادثات في تيليجرام", fallback: "استخدام بوت المتجر عند تعذّر بوت الإشعارات",
@@ -18,6 +19,7 @@ const labels = {
   en: {
     title: "Customer conversations", notification_bot: "Notification Bot", store_bot: "Store Bot",
     consent: "I agree to receive customer messages on the Telegram account linked to this bot.",
+    test: "Send test message", tested: "Telegram accepted the test message.",
     reuse: "Use existing link", start: "Pair through Telegram", open: "Open Telegram",
     code: "Confirmation code from the bot", confirm: "Confirm pairing and consent", revoke: "Revoke consent",
     enable: "Receive conversations in Telegram", fallback: "Use the Store Bot when the Notification Bot is unavailable",
@@ -43,14 +45,14 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
   const [enabled, setEnabled] = useState(!readiness.merchantRelayDisabled);
   const [fallback, setFallback] = useState(readiness.storeBotFallbackEnabled);
 
-  async function submit(body: object) {
+  async function submit(body: Record<string, unknown>) {
     setPending(true);
     setNotice(null);
     try {
       const result = await postJson<Result>(`/api/stores/${storeId}/conversations/telegram-pairing`, body, { csrf });
       if ("updated" in result) {
         router.refresh();
-        setNotice({ ok: true, text: copy.saved });
+        setNotice({ ok: true, text: body.action === "test" ? copy.tested : copy.saved });
       }
       return result;
     } catch {
@@ -77,6 +79,7 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
       {(["notification_bot", "store_bot"] as const).map((route) => (
         <PairingRoute key={route} route={route} copy={copy} pending={pending} submit={submit}
           active={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).active}
+          consented={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).consented}
           disabled={readiness.merchantRelayDisabled} />
       ))}
       {notice ? <p role={notice.ok ? "status" : "alert"}>{notice.text}</p> : null}
@@ -84,13 +87,14 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
   );
 }
 
-function PairingRoute({ active, copy, disabled, pending, route, submit }: {
+function PairingRoute({ active, consented, copy, disabled, pending, route, submit }: {
   active: boolean;
+  consented: boolean;
   copy: (typeof labels)[keyof typeof labels];
   disabled: boolean;
   pending: boolean;
   route: Route;
-  submit: (body: object) => Promise<Result | null>;
+  submit: (body: Record<string, unknown>) => Promise<Result | null>;
 }) {
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [code, setCode] = useState("");
@@ -115,6 +119,10 @@ function PairingRoute({ active, copy, disabled, pending, route, submit }: {
                 setChallenge(result.challenge);
               }
             }}>{copy.start}</button>
+            {consented ? (
+              <button type="button" className="button button-secondary"
+                onClick={() => void submit({ action: "test", route })}>{copy.test}</button>
+            ) : null}
           </div>
           {challenge ? (
             <form className="workspace-stack" onSubmit={async (event) => {

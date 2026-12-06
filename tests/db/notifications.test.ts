@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import {
+  channelConnections,
+  conversationTelegramBindings,
+  conversationTelegramPolicies,
   inventoryReservations,
   notificationBotAttempts,
   notificationDeliveryAttempts,
@@ -50,6 +53,7 @@ import {
   type NotificationTransport,
 } from "../../src/modules/notifications";
 import {
+  activeStoreBot,
   confirmNotificationBotLink,
   createNotificationTransport,
   disconnectNotificationBot,
@@ -64,6 +68,9 @@ import {
   type TelegramKeyboard,
   type TelegramProvider,
 } from "../../src/modules/channels";
+import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { recipientReader } from "../../src/modules/channels/conversations/relay-storage";
+import { resolveRecipient } from "../../src/modules/channels/conversations/recipients";
 import {
   dispatchBuyerIntents,
   dispatchNotificationEvents,
@@ -1335,6 +1342,60 @@ test("disconnecting the notification bot retires its target and recovery is refu
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "notification_target_inactive" });
+});
+
+test("QA C23: a verified conversation fallback does not inherit order and payment events", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "conversation-fallback", { wallet: true });
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+  const at = new Date();
+  const [connection] = await db.insert(channelConnections).values({
+    storeId: setup.storeId, linkedByUserId: setup.merchant.userId, providerBotId: BOT_B.id,
+    status: "active", activatedAt: at, providerVerifiedAt: at, botUsername: BOT_B.username,
+    botTokenCiphertext: encryptChannelSecret(TOKEN_B), webhookSecretHash: "fixture",
+    webhookSecretCiphertext: "fixture", webhookUrl: ORIGIN,
+  }).returning();
+  const bot = activeStoreBot(connection)!;
+  expect(bot).not.toBeNull();
+  await db.insert(conversationTelegramPolicies).values({ storeId: setup.storeId, storeBotFallbackEnabled: true });
+  await db.insert(conversationTelegramBindings).values({
+    storeId: setup.storeId, userId: setup.merchant.userId, storeBotId: bot.botId,
+    providerBotId: bot.providerBotId, activationStamp: bot.activationStamp, chatId: "880099",
+    telegramUserId: "880099", verifiedAt: at, consentedAt: at, testedAt: at,
+  });
+  vi.stubEnv("CONVERSATIONS_ENABLED", "true");
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", setup.storeId);
+  try {
+    const placed = await placeOrder(setup, { paymentMethod: "manual_wallet" });
+    const proof = await submitReference(placed.actor, placed.order.id);
+    const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+    const beforeDisconnect = provider.calls.length;
+    const dispatched = await dispatchNotificationEvents(db, { transport, now: new Date(Date.now() + 1_000) });
+    expect(dispatched.eventsSent).toBe(2);
+    expect(provider.calls.slice(beforeDisconnect).filter(({ method }) => method === "sendMessage")
+      .map(({ token, chatId }) => ({ token, chatId }))).toEqual([
+      { token: TOKEN_A, chatId: "880001" }, { token: TOKEN_A, chatId: "880001" },
+    ]);
+    expect((await eventFor(setup.storeId, `order.placed:${placed.order.id}`))?.status).toBe("sent");
+    expect((await eventFor(setup.storeId, `payment.transfer_review:${proof.evidence.id}`))?.status).toBe("sent");
+
+    await disconnectNotificationBot(db, setup.merchant, { storeId: setup.storeId, operationKey: randomUUID() });
+    const fallback = await db.transaction((tx) => resolveRecipient(recipientReader(tx), setup.storeId));
+    expect(fallback).toMatchObject({ route: "store_bot", telegramChatId: "880099" });
+    const after = await placeOrder(setup, { paymentMethod: "manual_wallet" });
+    const secondProof = await submitReference(after.actor, after.order.id);
+    const beforeDispatch = provider.calls.length;
+    const disconnected = await dispatchNotificationEvents(db, { transport, now: new Date(Date.now() + 2_000) });
+    expect(disconnected.eventsSent).toBe(0);
+    expect(provider.calls.slice(beforeDispatch).filter(({ method }) => method === "sendMessage")).toEqual([]);
+    const orderWithoutTarget = await eventFor(setup.storeId, `order.placed:${after.order.id}`);
+    const proofWithoutTarget = await eventFor(setup.storeId, `payment.transfer_review:${secondProof.evidence.id}`);
+    expect(orderWithoutTarget).toBeNull();
+    expect(proofWithoutTarget).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test("the delivery overview is bounded, store-scoped and hides proof material", async () => {

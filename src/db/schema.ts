@@ -1742,6 +1742,7 @@ export const conversationTelegramBindings = pgTable("conversation_telegram_bindi
   verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
   testedAt: timestamp("tested_at", { withTimezone: true }),
   consentedAt: timestamp("consented_at", { withTimezone: true }).notNull(),
+  unreachableAt: timestamp("unreachable_at", { withTimezone: true }),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
 }, (t) => [
   unique("conversation_telegram_bindings_store_id_unique").on(t.storeId, t.id),

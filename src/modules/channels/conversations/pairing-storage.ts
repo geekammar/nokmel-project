@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { conversationTelegramBindings as bindings, conversationTelegramChallenges as challenges,
   conversationTelegramPolicies as policies } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
@@ -111,16 +111,24 @@ export function pairingStorage(db: Database, storeId: string, route: RecipientRo
             return Boolean(confirmed);
           },
           writeBinding: async (binding) => {
+            // Reusing an old verified link must not erase a more recent rejection.
+            const [previous] = await tx.select({ unreachableAt: bindings.unreachableAt }).from(bindings).where(and(
+              eq(bindings.storeId, storeId), eq(bindings.userId, binding.ownerUserId),
+              eq(routeColumn(binding.route, bindings), binding.botId), eq(bindings.providerBotId, binding.providerBotId),
+              eq(bindings.activationStamp, binding.activationStamp), eq(bindings.chatId, binding.telegramChatId),
+            )).orderBy(desc(bindings.consentedAt)).limit(1);
+            const unreachableAt = previous?.unreachableAt &&
+              (!binding.testedAt || previous.unreachableAt >= binding.testedAt) ? previous.unreachableAt : null;
             await tx.update(bindings).set({ revokedAt: wallClock }).where(and(eq(bindings.storeId, storeId),
               eq(routeColumn(binding.route, bindings), binding.botId), isNull(bindings.revokedAt)));
             await tx.insert(bindings).values({
               ...botValues(binding), storeId, userId: binding.ownerUserId,
               chatId: binding.telegramChatId, telegramUserId: binding.telegramUserId,
-              verifiedAt: binding.verifiedAt, consentedAt: wallClock, testedAt: binding.testedAt,
+              verifiedAt: binding.verifiedAt, consentedAt: wallClock, testedAt: binding.testedAt, unreachableAt,
             });
           },
           markTested: async (binding) => {
-            const [updated] = await tx.update(bindings).set({ testedAt: wallClock }).where(and(
+            const [updated] = await tx.update(bindings).set({ testedAt: wallClock, unreachableAt: null }).where(and(
               eq(bindings.storeId, storeId), eq(bindings.id, binding.id), isNull(bindings.revokedAt),
             )).returning({ id: bindings.id });
             return Boolean(updated);

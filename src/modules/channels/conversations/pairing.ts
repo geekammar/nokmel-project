@@ -281,7 +281,7 @@ export async function consentToPairedRecipient(
 export async function testRecipientBinding(
   port: RecipientPairingPort,
   input: OwnerInput & { route: RecipientRoute },
-  sendTest: (bot: BotActivation, endpoint: TelegramEndpoint) => Promise<TelegramDeliveryResult>,
+  sendTest: (binding: RecipientBinding, endpoint: TelegramEndpoint) => Promise<TelegramDeliveryResult>,
   clock = () => new Date(),
 ): Promise<TelegramDeliveryResult | { status: "fenced" } | { status: "sent_binding_changed" }> {
   const binding = await port.transaction(async (tx) => {
