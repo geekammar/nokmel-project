@@ -26,6 +26,22 @@ export function getConversation(db: Database, input: ReadInput) {
   });
 }
 
+export function getConversationMessage(db: Database, input: ReadInput & { messageId: string }) {
+  const storeId = id(input.storeId);
+  const conversationId = id(input.conversationId);
+  const messageId = id(input.messageId);
+  return db.transaction(async (tx) => {
+    const { buyerId } = await authorize(tx, storeId, input.actor, "read");
+    const [row] = await tx.select(messageFields).from(conversationMessages)
+      .innerJoin(conversationDeliveries, messageDeliveryJoin)
+      .innerJoin(conversations, and(eq(conversations.storeId, conversationMessages.storeId),
+        eq(conversations.id, conversationMessages.conversationId)))
+      .where(and(scope(storeId, conversationId, buyerId), eq(conversationMessages.id, messageId)));
+    if (!row) throw new AppError("not_found", 404);
+    return toMessageView(row);
+  });
+}
+
 export function listMessages(db: Database, input: ReadInput & { cursor?: HistoryCursor; limit?: number }) {
   const storeId = id(input.storeId);
   const conversationId = id(input.conversationId);

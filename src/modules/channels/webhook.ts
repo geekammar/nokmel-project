@@ -32,6 +32,7 @@ import { loadConnection } from "./connections";
 import { channelUpdateKey } from "./update-key";
 import { recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
 import { interceptConversationUpdate } from "./conversations/relay-ingress";
+import type { ScheduleConversationDelivery } from "./conversations/relay-worker";
 import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
 import { activeStoreBot } from "./conversations/existing-owner-proof";
 
@@ -174,6 +175,7 @@ export async function handleTelegramWebhook(
     rawBody: string | Buffer;
     provider: TelegramProvider;
     appOrigin: string;
+    scheduleConversationDelivery?: ScheduleConversationDelivery;
     now?: Date;
   },
 ): Promise<WebhookOutcome> {
@@ -204,6 +206,7 @@ export async function handleTelegramWebhook(
 
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "store_bot", row: connection }, update, provider: input.provider,
+    scheduleConversationDelivery: input.scheduleConversationDelivery,
   });
   const recoverStorefront = conversation === "recover_storefront";
   if (conversation === "processed" || conversation === "duplicate") return conversation;

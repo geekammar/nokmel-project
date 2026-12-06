@@ -38,6 +38,7 @@ export async function updateConversationPairing(
   }
   const port = pairingStorage(db, storeId, route);
   const selected = { ...owner, route } as const;
+  const consent = { ...selected, consent: true as const, enableStoreBotFallback: body.enableStoreBotFallback === true };
   switch (action) {
     case "start": {
       const challenge = await issueRecipientPairing(port, selected);
@@ -46,7 +47,7 @@ export async function updateConversationPairing(
     }
     case "reuse":
       if (body.consent !== true) throw new AppError("invalid_input", 400, { field: "consent" });
-      if (!(await registerExistingOwnerProof(port, { ...selected, consent: true }))) {
+      if (!(await registerExistingOwnerProof(port, consent))) {
         throw new AppError("conflict", 409);
       }
       break;
@@ -59,7 +60,7 @@ export async function updateConversationPairing(
       await port.transaction(async (tx) => {
         const current = { transaction: async <T>(fn: (p: typeof tx) => Promise<T>) => fn(tx) };
         if (!(await confirmRecipientPairing(current, { ...selected, id, confirmationCode })) ||
-          !(await consentToPairedRecipient(current, { ...selected, id, consent: true }))) {
+          !(await consentToPairedRecipient(current, { ...consent, id }))) {
           throw new AppError("conflict", 409);
         }
       });

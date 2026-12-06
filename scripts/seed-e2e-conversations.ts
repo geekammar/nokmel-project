@@ -11,6 +11,7 @@ import {
   notificationBots,
 } from "../src/db/schema";
 import type { Transaction } from "../src/db/types";
+import { encryptChannelSecret } from "../src/modules/channels/secret-box";
 import type {
   ContextRef,
   ConversationStatus,
@@ -46,6 +47,8 @@ const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery sta
 const url = process.env.CONVERSATIONS_E2E_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!url) throw new Error("CONVERSATIONS_E2E_DATABASE_URL or DATABASE_URL is required.");
 
+// Synthetic key shared with the conversations-only Playwright server.
+process.env.CHANNEL_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
 const connection = createDatabase(url);
 const db = connection.db;
 
@@ -77,7 +80,7 @@ async function createBot(
     providerBotId,
     botUsername: `fixture_${providerBotId}_bot`,
     classicCommandsReady: true,
-    botTokenCiphertext: "fixture",
+    botTokenCiphertext: encryptChannelSecret(`${providerBotId}:${"A".repeat(35)}`),
     webhookSecretHash: "fixture",
     webhookSecretCiphertext: "fixture",
     webhookUrl: "https://example.test/webhook",

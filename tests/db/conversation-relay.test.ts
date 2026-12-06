@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
-  channelBuyerSessions, channelConnections, checkoutCarts, conversationDeliveries, conversationMessages,
+  channelBuyerSessions, channelConnections, channelLinkAttempts, checkoutCarts, conversationDeliveries, conversationMessages,
   conversationTelegramBindings, conversationTelegramChallenges, conversationTelegramMessages, conversationTelegramPolicies,
   conversationTelegramPrompts, conversations, inventory, notificationBots, orders, productSkus, stores,
 } from "../../src/db/schema";
@@ -32,6 +32,7 @@ let sent: Sent[];
 let attempts: TelegramSendMessage[];
 let faults: ((input: TelegramSendMessage) => TelegramProviderError | undefined)[];
 let provider: TelegramProvider;
+let scheduled: (() => Promise<void>)[] | undefined;
 
 beforeAll(async () => {
   disposable = await createDisposableDatabase("conversation_relay");
@@ -61,6 +62,7 @@ beforeEach(async () => {
   sent = [];
   attempts = [];
   faults = [];
+  scheduled = undefined;
   const send = vi.fn(async (input: TelegramSendMessage) => {
     attempts.push(input);
     const faultIndex = faults.findIndex((fault) => fault(input));
@@ -117,10 +119,11 @@ function record(token: string, text: string, chatId?: string) {
 
 function sendUpdate(store: StoreFixture, update: unknown, merchantBot: boolean) {
   const rawBody = JSON.stringify(update);
+  const scheduleConversationDelivery = scheduled?.push.bind(scheduled);
   return merchantBot
-    ? handleNotificationBotWebhook(db, { botId: store.merchantBot.id, rawBody, provider, secretHeader: secret })
+    ? handleNotificationBotWebhook(db, { botId: store.merchantBot.id, rawBody, provider, secretHeader: secret, scheduleConversationDelivery })
     : handleTelegramWebhook(db, { connectionId: store.storeBot.id, rawBody, provider, secretHeader: secret,
-      appOrigin: "https://nokmel.test" });
+      appOrigin: "https://nokmel.test", scheduleConversationDelivery });
 }
 
 function callback(store: StoreFixture, user: string, messageId: number, data: string, merchantBot = false) {
@@ -527,8 +530,38 @@ test("F: a configured Store Bot does not confer consent or a successful test on 
   });
 });
 
+test("existing owner link enables Store Bot fallback only with explicit conversation consent", async () => {
+  const { second } = fixture;
+  await db.delete(notificationBots).where(eq(notificationBots.id, second.merchantBot.id));
+  await db.delete(conversationTelegramBindings).where(eq(conversationTelegramBindings.storeBotId, second.storeBot.id));
+  await db.delete(conversationTelegramPolicies).where(eq(conversationTelegramPolicies.storeId, second.storeId));
+  const [bot] = await db.update(channelConnections).set({
+    linkedTelegramUserId: merchantId, linkedTelegramChatId: merchantId,
+  }).where(eq(channelConnections.id, second.storeBot.id)).returning();
+  const reuse = (consent: boolean) => updateConversationPairing(db, {
+    storeId: second.storeId, ownerUserId: second.user.id,
+    body: { route: "store_bot", action: "reuse", consent, enableStoreBotFallback: true },
+  });
+
+  await expect(reuse(true)).rejects.toMatchObject({ status: 409 });
+  await db.insert(channelLinkAttempts).values({
+    connectionId: bot.id, storeId: second.storeId, state: "confirmed",
+    secretHash: hashChannelSecret("fixture-owner-link"), confirmedAt: bot.activatedAt,
+    confirmedByUserId: second.user.id, expiresAt: new Date(Date.now() + 60_000),
+    candidateTelegramUserId: merchantId, candidateChatId: merchantId,
+  });
+  await expect(reuse(false)).rejects.toMatchObject({ status: 400 });
+  expect(await loadConversationRouteReadiness(db, second.storeId)).toMatchObject({ primary: "dashboard" });
+  await expect(reuse(true)).resolves.toEqual({ updated: true });
+  expect(await loadConversationRouteReadiness(db, second.storeId)).toMatchObject({
+    primary: "store_bot", storeBotFallbackEnabled: true, storeBot: { consented: true },
+  });
+});
+
 test("C21: owner issues, confirms, consents and revokes an authenticated Telegram pairing", async () => {
   const { first, second } = fixture;
+  await db.update(conversationTelegramPolicies).set({ storeBotFallbackEnabled: false })
+    .where(eq(conversationTelegramPolicies.storeId, first.storeId));
   await db.update(conversationTelegramBindings).set({ revokedAt: new Date() })
     .where(eq(conversationTelegramBindings.storeBotId, first.storeBot.id));
 
@@ -553,9 +586,10 @@ test("C21: owner issues, confirms, consents and revokes an authenticated Telegra
   expect(challenge.tokenHash).toBe(hashChannelSecret(payload!));
   expect(challenge.confirmationHash).toBe(hashChannelSecret(confirmationCode));
   expect(challenge.confirmedAt).toBeNull();
-  const confirm = { action: "confirm", challengeId: id, confirmationCode, consent: true };
+  const confirm = { action: "confirm", challengeId: id, confirmationCode, consent: true, enableStoreBotFallback: true };
   await expect(change({ ...confirm, consent: false })).rejects.toMatchObject({ status: 400 });
   await expect(change({ ...confirm, confirmationCode: "A".repeat(22) })).rejects.toMatchObject({ status: 409 });
+  expect(await loadConversationRouteReadiness(db, first.storeId)).toMatchObject({ storeBotFallbackEnabled: false });
   await expect(change(confirm)).resolves.toEqual({ updated: true });
   await expect(change(confirm)).rejects.toMatchObject({ status: 409 });
   const [binding] = await db.select().from(conversationTelegramBindings)
@@ -563,6 +597,27 @@ test("C21: owner issues, confirms, consents and revokes an authenticated Telegra
       sql`${conversationTelegramBindings.revokedAt} is null`));
   expect(binding).toMatchObject({ userId: first.user.id, chatId: merchantId, telegramUserId: merchantId });
   expect(binding.testedAt).toBeInstanceOf(Date);
+  await db.delete(notificationBots).where(eq(notificationBots.id, first.merchantBot.id));
+  expect(await loadConversationRouteReadiness(db, first.storeId)).toMatchObject({
+    primary: "store_bot", storeBotFallbackEnabled: true,
+  });
+
+  // Simulate the webhook's post-response execution. No scheduler drains the queue.
+  await ask(second, "Older unrelated pending inquiry");
+  scheduled = [];
+  await ask(first, "New question for the owner");
+  expect(scheduled).toHaveLength(1);
+  expect(sent.some((item) => item.text.includes("New question for the owner"))).toBe(false);
+  const [delivery] = scheduled;
+  await Promise.all([delivery(), delivery()]);
+  expect(sent.filter((item) => item.text.includes("New question for the owner"))).toEqual([
+    expect.objectContaining({ token: tokenFor(first, false), chatId: merchantId }),
+  ]);
+  expect(attempts.some((item) => item.text.includes("Older unrelated pending inquiry"))).toBe(false);
+  const [saved] = await db.select().from(conversationMessages)
+    .where(eq(conversationMessages.text, "New question for the owner"));
+  expect(saved).toMatchObject({ storeId: first.storeId, senderRole: "buyer" });
+
   await change({ action: "revoke" });
   const [revoked] = await db.select().from(conversationTelegramBindings)
     .where(eq(conversationTelegramBindings.id, binding.id));

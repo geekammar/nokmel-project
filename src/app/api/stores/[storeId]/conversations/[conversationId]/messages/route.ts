@@ -2,8 +2,8 @@ import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
-import { buyerRelayRoute } from "@/modules/channels";
-import { appendReply, conversationsEnabled, getConversation } from "@/modules/conversations";
+import { buyerRelayRoute, createTelegramProvider, deliverTelegramConversationMessage } from "@/modules/channels";
+import { appendReply, conversationsEnabled, getConversation, getConversationMessage } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
 
 export const dynamic = "force-dynamic";
@@ -32,8 +32,13 @@ export async function POST(
       },
       route,
     });
+    let message = result.message;
+    if (message.delivery.status === "pending") {
+      await deliverTelegramConversationMessage(db, createTelegramProvider(), storeId, message.id);
+      message = await getConversationMessage(db, { storeId, actor, conversationId, messageId: message.id });
+    }
     const current = await getConversation(db, { storeId, actor, conversationId });
-    return apiJson({ message: result.message, replayed: result.replayed, conversation: current });
+    return apiJson({ message, replayed: result.replayed, conversation: current });
   } catch (error) {
     return apiError(error);
   }

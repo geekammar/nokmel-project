@@ -4,7 +4,7 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import {
-  allPreviewStoresEnabled, claimDelivery, completeDelivery, conversationPilotStores,
+  allPreviewStoresEnabled, claimDelivery, completeDelivery, conversationPilotStores, conversationsEnabled,
   listStoresWithDueDeliveries, startDelivery, type DeliveryClaim,
 } from "@/modules/conversations";
 import { loadBuyerSession } from "../buyer-session";
@@ -154,6 +154,24 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
 }
 
 class RevokedDestination extends Error {}
+
+export type ScheduleConversationDelivery = (task: () => Promise<void>) => void;
+
+/** Run the durable worker for this message only, with room for one immediate safe fallback. */
+export async function deliverTelegramConversationMessage(
+  db: Database, provider: TelegramProvider, storeId: string, messageId: string,
+) {
+  if (!conversationsEnabled(storeId)) return;
+  try {
+    for (let index = 0; index < 2; index++) {
+      const job = await claimDelivery(db, { storeId, messageId });
+      if (!job || !(await dispatch(db, provider, job))) return;
+    }
+  } catch {
+    // The saved message remains durable. A started attempt is fenced until reconciliation.
+    console.warn("Conversation delivery worker could not finish a message.");
+  }
+}
 
 async function nextStores(db: Database) {
   if (allPreviewStoresEnabled()) return listStoresWithDueDeliveries(db, MAX_JOBS_PER_RUN);

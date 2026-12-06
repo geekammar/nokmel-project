@@ -9,6 +9,7 @@ const labels = {
   ar: {
     title: "استلام محادثات العملاء", notification_bot: "بوت الإشعارات", store_bot: "بوت المتجر",
     consent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بهذا البوت.",
+    storeBotConsent: "أوافق على استقبال رسائل العملاء في محادثتي الخاصة مع بوت المتجر عند عدم توفر بوت الإشعارات.",
     test: "إرسال رسالة اختبار", tested: "قبل تيليجرام رسالة الاختبار.",
     reuse: "استخدام الربط الحالي", start: "ربط عبر تيليجرام", open: "فتح تيليجرام",
     code: "رمز التأكيد من البوت", confirm: "تأكيد الربط والموافقة", revoke: "إلغاء الموافقة",
@@ -19,6 +20,7 @@ const labels = {
   en: {
     title: "Customer conversations", notification_bot: "Notification Bot", store_bot: "Store Bot",
     consent: "I agree to receive customer messages on the Telegram account linked to this bot.",
+    storeBotConsent: "I agree to receive customer messages in my private Store Bot chat when the Notification Bot is unavailable.",
     test: "Send test message", tested: "Telegram accepted the test message.",
     reuse: "Use existing link", start: "Pair through Telegram", open: "Open Telegram",
     code: "Confirmation code from the bot", confirm: "Confirm pairing and consent", revoke: "Revoke consent",
@@ -51,6 +53,7 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
     try {
       const result = await postJson<Result>(`/api/stores/${storeId}/conversations/telegram-pairing`, body, { csrf });
       if ("updated" in result) {
+        if (body.enableStoreBotFallback === true) setFallback(true);
         router.refresh();
         setNotice({ ok: true, text: body.action === "test" ? copy.tested : copy.saved });
       }
@@ -99,6 +102,7 @@ function PairingRoute({ active, consented, copy, disabled, pending, route, submi
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [code, setCode] = useState("");
   const [consent, setConsent] = useState(false);
+  const enableStoreBotFallback = route === "store_bot";
 
   return (
     <fieldset className="workspace-stack" disabled={pending}>
@@ -106,10 +110,10 @@ function PairingRoute({ active, consented, copy, disabled, pending, route, submi
       {active && !disabled ? (
         <>
           <label><input type="checkbox" checked={consent}
-            onChange={(event) => setConsent(event.target.checked)} /> {copy.consent}</label>
+            onChange={(event) => setConsent(event.target.checked)} /> {enableStoreBotFallback ? copy.storeBotConsent : copy.consent}</label>
           <div className="inline-action">
             <button type="button" className="button button-secondary" disabled={!consent} onClick={async () => {
-              const result = await submit({ action: "reuse", route, consent });
+              const result = await submit({ action: "reuse", route, consent, enableStoreBotFallback });
               if (result && "updated" in result) setConsent(false);
             }}>{copy.reuse}</button>
             <button type="button" className="button button-secondary" onClick={async () => {
@@ -128,7 +132,7 @@ function PairingRoute({ active, consented, copy, disabled, pending, route, submi
             <form className="workspace-stack" onSubmit={async (event) => {
               event.preventDefault();
               const result = await submit({
-                action: "confirm", route, consent, challengeId: challenge.id, confirmationCode: code.trim(),
+                action: "confirm", route, consent, enableStoreBotFallback, challengeId: challenge.id, confirmationCode: code.trim(),
               });
               if (result && "updated" in result) {
                 setChallenge(null);

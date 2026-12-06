@@ -76,6 +76,8 @@ if (conversationsDatabaseUrl) {
       VERCEL_GIT_COMMIT_SHA: "",
       NOKMEL_E2E: "1",
       CONVERSATIONS_ENABLED: "true",
+      CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=./tests/browser/fixtures/conversation-telegram.mjs`.trim(),
       CONVERSATIONS_PILOT_STORE_IDS: process.env.CONVERSATIONS_PILOT_STORE_IDS ?? "",
     },
     reuseExistingServer: false,

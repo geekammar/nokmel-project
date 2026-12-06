@@ -62,6 +62,6 @@ export {
 } from "./conversations/pairing";
 export { sendConversationReply } from "./conversations/reply-delivery";
 export { buyerRelayRoute } from "./conversations/relay-storage";
-export { runTelegramConversationWorker } from "./conversations/relay-worker";
+export { deliverTelegramConversationMessage, runTelegramConversationWorker } from "./conversations/relay-worker";
 export { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramSendMarkup } from "./telegram-provider";
 export { updateConversationPairing } from "./conversations/pairing-settings";
