@@ -1,3 +1,4 @@
+import { conversationsEnabled } from "@/modules/conversations";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { conversationTelegramChallenges as challenges } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
@@ -8,7 +9,7 @@ import type { TelegramUpdate } from "../telegram-update";
 import { activeNotificationBot, activeStoreBot, loadConfirmedOwnerEvidence } from "./existing-owner-proof";
 import { isRecipientPairingStart, observeRecipientPairing } from "./pairing";
 import { privateEndpoint, sameActivation, type BotActivation, type RecipientRoute } from "./recipients";
-import { loadRelayBots, recipientReader, telegramConversationsEnabled } from "./relay-storage";
+import { loadRelayBots, recipientReader } from "./relay-storage";
 
 async function activeRow(tx: Transaction, storeId: string, route: RecipientRoute) {
   const rows = await loadRelayBots(tx, storeId);
@@ -30,7 +31,7 @@ export async function interceptConversationPairing(
 ) {
   const message = update.message;
   if (!message?.text || !isRecipientPairingStart(message.text)) return false;
-  if (!bot || !telegramConversationsEnabled(bot.storeId)) return false;
+  if (!bot || !conversationsEnabled(bot.storeId)) return false;
   const sender = message && privateEndpoint(message);
   if (!sender) return true;
   const reader = (tx: Transaction) => recipientReader(tx).loadRecipientState(bot.storeId);
@@ -41,7 +42,7 @@ export async function interceptConversationPairing(
       await loadRelayBots(tx, bot.storeId);
       return callback({
         ownerIsActive: ({ storeId, ownerUserId }) => activeManagedOwner(tx, storeId, ownerUserId),
-        loadFeatureEnabled: async (storeId) => telegramConversationsEnabled(storeId),
+        loadFeatureEnabled: async (storeId) => conversationsEnabled(storeId),
         loadActiveBot: async (storeId, route) => (await activeRow(tx, storeId, route))?.bot ?? null,
         loadPreference: async () => (await reader(tx))?.preference ?? null,
         loadOwnerEvidence: async (activation, ownerId) => {

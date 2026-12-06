@@ -44,7 +44,7 @@ import { createNotificationTransport } from "./notification-transport";
 import { TelegramProviderError, type TelegramTextEntity, type TelegramProvider } from "./telegram-provider";
 import { channelUpdateKey } from "./update-key";
 import { ensureClassicCommands, recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
-import { telegramConversationsEnabled } from "./conversations/relay-storage";
+import { conversationsEnabled } from "@/modules/conversations";
 
 export type DeliveryOutcome = "processed" | "retry" | "abandoned";
 
@@ -228,8 +228,8 @@ async function renderAndDeliverView(
 
   const needsContact = (session.view === "home" && !storefront.hiddenStorefrontEntries.includes("contact")) ||
     (session.view === "orders" && session.lastOrderId !== null);
-  const conversationsEnabled = telegramConversationsEnabled(connection.storeId);
-  const contact = needsContact && !conversationsEnabled
+  const relayEnabled = conversationsEnabled(connection.storeId);
+  const contact = needsContact && !relayEnabled
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
   let loaded = await loadChannelView(db, storefront, session, contact?.username);
@@ -273,7 +273,7 @@ async function renderAndDeliverView(
     quantityWidgetEnabled,
     productDetails: notice === "product_details",
     availablePhotoIndexes,
-    conversationsEnabled,
+    conversationsEnabled: relayEnabled,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct

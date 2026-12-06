@@ -430,7 +430,7 @@ describe("Telegram conversation reply transport", () => {
     }, begin)).toEqual(sent);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ text: "«Parent»\n\n" + input.text });
     expect(JSON.parse(fetch.mock.calls[0][1].body)).not.toHaveProperty("reply_parameters");
-    expect(await sendConversationReply(provider, destination, input, parent, begin)).toEqual({ status: "fenced" });
+    expect(await sendConversationReply(provider, destination, input, parent, begin)).toEqual({ status: "safe_retry", retryAfterSeconds: null });
     expect(begin).toHaveBeenLastCalledWith("reply_anchor_missing");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await sendConversationReply(provider, destination, input, parent, async () => "synthetic")).toEqual(sent);

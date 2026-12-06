@@ -57,6 +57,6 @@ export {
   testRecipientBinding, type PairingTransaction, type RecipientPairingPort,
 } from "./conversations/pairing";
 export { sendConversationReply } from "./conversations/reply-delivery";
-export { buyerRelayRoute, telegramConversationsEnabled } from "./conversations/relay-storage";
+export { buyerRelayRoute } from "./conversations/relay-storage";
 export { runTelegramConversationWorker } from "./conversations/relay-worker";
 export { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramSendMarkup } from "./telegram-provider";

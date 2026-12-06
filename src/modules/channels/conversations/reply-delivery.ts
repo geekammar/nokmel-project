@@ -38,7 +38,8 @@ export async function sendConversationReply(
     const result = await sendTelegramDelivery(provider, { ...markup, text: body, token, chatId, replyToMessageId: anchor.messageId });
     if (result.status !== "reply_anchor_missing") return result;
     token = await beginAttempt("reply_anchor_missing");
-    if (!token) return { status: "fenced" };
+    // Telegram definitively rejected the anchored send. A later claim can retry safely.
+    if (!token) return { status: "safe_retry", retryAfterSeconds: null };
   }
   return sendTelegramDelivery(provider, { ...markup, token, chatId, text: excerptText });
 }

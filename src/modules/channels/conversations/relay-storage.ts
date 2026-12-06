@@ -4,23 +4,13 @@ import {
   conversationTelegramPolicies as policies, notificationBots, stores,
 } from "@/db/schema";
 import type { Transaction } from "@/db/types";
-import type { DeliveryRoute, RelayRoute } from "@/modules/conversations";
+import { conversationsEnabled, type DeliveryRoute, type RelayRoute } from "@/modules/conversations";
 import { activeManagedOwner } from "../managed-bot-binding";
 import { isUuid } from "../validation";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
 import {
   revalidateRecipient, type BotActivation, type RecipientReader, type VerifiedDestination,
 } from "./recipients";
-
-export function conversationPilotStores() {
-  if (process.env.CONVERSATIONS_ENABLED !== "true") return [];
-  return [...new Set((process.env.CONVERSATIONS_PILOT_STORE_IDS ?? "")
-    .split(",").map((id) => id.trim().toLowerCase()).filter(isUuid))];
-}
-
-export function telegramConversationsEnabled(storeId: string) {
-  return conversationPilotStores().includes(storeId);
-}
 
 export function endpointNamespace(bot: Pick<BotActivation, "route" | "botId" | "providerBotId">) {
   return `${bot.route}:${bot.botId}:${bot.providerBotId}`;
@@ -33,7 +23,7 @@ export function activationKey(bot: BotActivation) {
 export async function loadRelayBots(tx: Transaction, storeId: string) {
   const [store] = await tx.select({ status: stores.status, locale: stores.defaultLocale })
     .from(stores).where(eq(stores.id, storeId)).for("share");
-  if (store?.status !== "active" || !telegramConversationsEnabled(storeId)) return null;
+  if (store?.status !== "active" || !conversationsEnabled(storeId)) return null;
   const [storeBot] = await tx.select().from(channelConnections)
     .where(and(eq(channelConnections.storeId, storeId), eq(channelConnections.provider, "telegram"))).for("share");
   const [notificationBot] = await tx.select().from(notificationBots)

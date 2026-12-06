@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import {
-  appendReply, conversationLimits, getConversation, listMessages, openOrReuseAndAppend,
+  appendReply, conversationLimits, conversationsEnabled, getConversation, listMessages, openOrReuseAndAppend,
   type ContextRef, type ConversationActor, type MessageView, type SenderRole,
 } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
@@ -22,7 +22,7 @@ import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy,
 import { authorizeMerchantReply, privateEndpoint, resolveRecipient, sameActivation, type BotActivation } from "./recipients";
 import {
   activationKey, buyerRelayRoute, endpointNamespace, loadRelayBots, merchantRelayRoute,
-  recipientReader, telegramConversationsEnabled,
+  recipientReader,
 } from "./relay-storage";
 
 type BotInput = { route: "store_bot"; row: ChannelConnection } | { route: "notification_bot"; row: NotificationBot };
@@ -147,7 +147,7 @@ export async function interceptConversationUpdate(
   const action = update.callbackQuery ?? update.message;
   const endpoint = action && privateEndpoint(action);
   if (!action || !endpoint || !providerBotId) return null;
-  const enabled = telegramConversationsEnabled(storeId);
+  const enabled = conversationsEnabled(storeId);
   const data = update.callbackQuery?.data ?? "";
   const productEntry = enabled && route === "store_bot" && decodeChannelCallback(data)?.action === "ask_seller";
   const entry = productEntry || data.startsWith("cv:e:");

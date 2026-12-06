@@ -3,14 +3,14 @@ import {
   conversationDeliveries as deliveries, conversationTelegramMessages as mappings, conversations,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
-import { claimDelivery, completeDelivery, startDelivery, type DeliveryClaim } from "@/modules/conversations";
+import { claimDelivery, conversationPilotStores, completeDelivery, startDelivery, type DeliveryClaim } from "@/modules/conversations";
 import { loadBuyerSession } from "../buyer-session";
 import { decryptChannelSecret } from "../secret-box";
 import type { TelegramProvider } from "../telegram-provider";
 import { resolveRecipientFallback } from "./recipients";
 import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy } from "./relay-copy";
 import {
-  activationKey, buyerRouteFor, buyerTelegramDestination, conversationPilotStores, loadRelayBots, merchantRelayRoute,
+  activationKey, buyerRouteFor, buyerTelegramDestination, loadRelayBots, merchantRelayRoute,
   plannedMerchant, recipientReader,
 } from "./relay-storage";
 import { sendConversationReply } from "./reply-delivery";
@@ -96,6 +96,7 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
       throw error;
     }
   });
+  if (revoked) return completeDelivery(db, job, { kind: "failed", failure: "route_revoked" });
   switch (result.status) {
     case "sent":
       return completeDelivery(db, job, {
@@ -113,7 +114,7 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
     case "unknown":
       return completeDelivery(db, job, { kind: "unknown" });
     case "fenced":
-      return revoked && completeDelivery(db, job, { kind: "failed", failure: "route_revoked" });
+      return false;
     case "reply_anchor_missing":
       return completeDelivery(db, job, { kind: "failed", failure: "rejected" });
     case "permanent_failure": {
