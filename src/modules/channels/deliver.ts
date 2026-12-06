@@ -183,7 +183,6 @@ async function deliverView(
     return;
   }
   try {
-    if (notice === "conversation_storefront_recovery" && session.activeMessageId !== null) return;
     const recoveryReady = await ensureClassicCommands(db, connection, provider);
     await renderAndDeliverView(db, provider, connection, update, notice, appOrigin, now, session, {
       ...options, recoveryReady,
@@ -865,6 +864,7 @@ export async function deliverUpdate(
     confirmationMessageId?: number;
     widgetQueryId?: string;
     startMessageId?: number;
+    returnFromConversationMessageId?: number;
     buyerTextMessageId?: number;
     provider: TelegramProvider;
     appOrigin: string;
@@ -903,11 +903,6 @@ export async function deliverUpdate(
           token,
           callbackQueryId: update.callbackQueryId,
           ...(notice === "stale_menu" ? { text: copy.staleMenu } : {}),
-          ...(notice === "conversation_storefront_recovery" && buyerSession?.activeMessageId != null
-            ? { text: buyerSession.locale === "ar"
-              ? "تابع من واجهة المتجر. لو اختفت، أرسل /simple لاستعادتها."
-              : "Continue in the storefront. If it is missing, send /simple to restore it." }
-            : {}),
         });
       } catch {
         // Answering the callback is a UI convenience; the durable message state still applies.
@@ -1013,7 +1008,7 @@ export async function deliverUpdate(
       now,
       {
         forceNative: notice === "classic_recovery" || notice === "quantity_stale",
-        replyAfterMessageId: input.startMessageId ??
+        replyAfterMessageId: input.returnFromConversationMessageId ?? input.startMessageId ??
           (buyerSession?.checkoutInputUpdateId === update.updateId ? input.buyerTextMessageId : undefined),
       },
     );

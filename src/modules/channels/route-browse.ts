@@ -160,6 +160,10 @@ function homePatch(session: ChannelBuyerSession): SessionPatch {
   });
 }
 
+export function routeStorefrontHome(session: ChannelBuyerSession): RouteResult {
+  return { patch: homePatch(session), notice: "conversation_storefront_recovery" };
+}
+
 function resultsPatch(
   session: ChannelBuyerSession,
   overrides: Partial<SessionPatch> = {},
