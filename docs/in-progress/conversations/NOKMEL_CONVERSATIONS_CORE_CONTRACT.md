@@ -27,6 +27,12 @@ A owns `src/db/schema.ts` and the single additive `0019_conversations_core` migr
 
 ## Migration and retention
 
-`0019` creates conversation and adapter tables only. There is no backfill from legacy inquiries and no rewrite of commerce rows. The previous app SHA can run with the added tables left in place; rolling back app code does not undo conversation writes. Do not drop tables as an application rollback.
+`0019` creates conversation and adapter tables only. There is no backfill from legacy inquiries and no rewrite of commerce rows. Migration `0020` adds a nullable reachability timestamp to each Telegram recipient binding. Definitive Telegram destination rejections suppress that binding for future relay deliveries. Ambiguous sends and rate limits preserve routing priority. The owner can restore a reachable binding from Telegram settings with a successful **Send test message**. A fresh activation has its own reachability state.
+
+### Recovery after Telegram messages have been sent
+
+1. Turn off `CONVERSATIONS_ENABLED` in the affected environment, or remove the affected store from `CONVERSATIONS_PILOT_STORE_IDS`. Verify the deployed revision still includes the Telegram conversation reply guard and that new conversations and pending dispatch are disabled for that scope.
+2. Keep the database schema and stored conversations. If reverting application code, use a verified build that includes the reply guard, with the pilot disabled. A prior build such as `503a0052` lacks this protection for replies to cards already in Telegram.
+3. Verify that replies to retained cards are ignored by checkout, search and payment inputs, and that order and payment notifications still use their established routes. Review pending and `unknown` deliveries before re-enabling a store.
 
 A does not schedule deletion. Before a pilot, approve a retention window for closed content (the proposal is 90 days after the later of close or activity), a replay window for source digests and prompt tombstones, and a handling policy for `unknown` deliveries. Retention for DB rows does not remove copies already delivered to a device.

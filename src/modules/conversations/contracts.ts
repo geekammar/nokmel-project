@@ -95,4 +95,9 @@ export type DeliveryOutcome =
   | { kind: "sent"; externalMessageId: string; map?: (tx: Transaction) => Promise<void> }
   | { kind: "retry"; delaySeconds: number }
   | { kind: "unknown" }
-  | { kind: "failed"; failure: "blocked" | "route_revoked" | "rejected"; fallback?: RelayRoute };
+  | {
+    kind: "failed";
+    failure: "blocked" | "route_revoked" | "rejected";
+    fallback?: RelayRoute;
+    recordFailure?: (tx: Transaction, startedAt: Date) => Promise<void>;
+  };

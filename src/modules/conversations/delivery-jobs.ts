@@ -149,6 +149,7 @@ export function completeDelivery(db: Database, input: DeliveryFence, outcome: De
     const [completed] = await tx.update(deliveries).set(next).where(scope).returning({ id: deliveries.id });
     if (!completed) return false;
     if (outcome.kind === "sent") await outcome.map?.(tx);
+    if (outcome.kind === "failed" && job.startedAt) await outcome.recordFailure?.(tx, job.startedAt);
     return true;
   });
 }

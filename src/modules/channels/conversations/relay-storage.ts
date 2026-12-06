@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 import {
   channelBuyers, channelConnections, conversationTelegramBindings as bindings,
   conversationTelegramPolicies as policies, notificationBots, stores,
@@ -50,6 +50,8 @@ export function recipientReader(tx: Transaction): RecipientReader {
           (bot.route === "store_bot" ? row.storeBotId : row.notificationBotId) === bot.botId);
         endpoints.push({
           activeBot: bot,
+          deliveryUnreachable: Boolean(grant?.unreachableAt &&
+            (!grant.testedAt || grant.unreachableAt >= grant.testedAt)),
           ownerActive: grant ? await activeManagedOwner(tx, storeId, grant.userId) : false,
           binding: grant ? {
             ...bot, id: grant.id, ownerUserId: grant.userId,
@@ -111,7 +113,24 @@ export async function plannedMerchant(tx: Transaction, storeId: string, route: R
   if (!route.destination.startsWith("merchant:") || !isUuid(bindingId)) return null;
   const reader = recipientReader(tx);
   const state = await reader.loadRecipientState(storeId);
-  const binding = state?.endpoints.find(({ binding }) => binding?.id === bindingId)?.binding;
-  if (!binding || activationKey(binding) !== route.stamp) return null;
-  return revalidateRecipient({ loadRecipientState: async () => state }, { ...binding, bindingId });
+  const endpoint = state?.endpoints.find(({ binding }) => binding?.id === bindingId);
+  const binding = endpoint?.binding;
+  if (!state || !endpoint || !binding || activationKey(binding) !== route.stamp) return null;
+  // Validate the planned recipient even when it is unreachable, so queued
+  // jobs can use a currently authorized fallback without retrying that bot.
+  const deliveryUnreachable = endpoint.deliveryUnreachable === true;
+  const eligibility = { ...state, endpoints: state.endpoints.map((candidate) =>
+    candidate === endpoint ? { ...candidate, deliveryUnreachable: false } : candidate) };
+  const destination = await revalidateRecipient({ loadRecipientState: async () => eligibility }, { ...binding, bindingId });
+  return destination ? { destination, deliveryUnreachable } : null;
+}
+
+export async function markRecipientUnreachable(tx: Transaction, destination: VerifiedDestination, startedAt: Date) {
+  await tx.update(bindings).set({ unreachableAt: startedAt }).where(and(
+    eq(bindings.storeId, destination.storeId), eq(bindings.id, destination.bindingId),
+    eq(bindings.providerBotId, destination.providerBotId), eq(bindings.activationStamp, destination.activationStamp),
+    isNull(bindings.revokedAt),
+    or(isNull(bindings.unreachableAt), lt(bindings.unreachableAt, startedAt)),
+    or(isNull(bindings.testedAt), lt(bindings.testedAt, startedAt)),
+  ));
 }

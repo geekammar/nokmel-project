@@ -8,7 +8,7 @@ import {
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
-  activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook,
+  activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook, loadConversationRouteReadiness,
   runTelegramConversationWorker, TelegramProviderError, updateConversationPairing, type TelegramProvider,
 } from "../../src/modules/channels";
 import { conversationTitlePrefix } from "../../src/modules/channels/conversations/relay-copy";
@@ -359,6 +359,106 @@ test("C10/C14/C18: definitive fallback, rate limits and blocked/unknown delivery
   });
   await drain();
   expect(record(tokenFor(first, false), "Dashboard reply", buyer.providerUserId)).toBeDefined();
+});
+
+test("C10: known unreachable routes are skipped for queued and new inquiries until an explicit test succeeds", async () => {
+  const { first, second } = fixture;
+  const primary = tokenFor(first, true);
+  const fallback = tokenFor(first, false);
+  const targetTokens = (text: string) => attempts
+    .filter((attempt) => attempt.chatId === merchantId && attempt.text.includes(text))
+    .map((attempt) => attempt.token);
+
+  for (const [text, failure] of [
+    ["Unknown stays primary", new TelegramProviderError("ambiguous")],
+    ["Rate limited stays primary", new TelegramProviderError("rate_limited", 45)],
+  ] as const) {
+    await ask(first, text);
+    faults.push((item) => item.text.includes(text) ? failure : undefined);
+    await drain();
+    expect(targetTokens(text)).toEqual([primary]);
+  }
+
+  await ask(first, "First definitive failure");
+  await ask(first, "Already queued");
+  faults.push((item) => item.text.includes("First definitive failure") ? new TelegramProviderError("bot_blocked") : undefined);
+  await drain();
+  expect(targetTokens("First definitive failure")).toEqual([primary, fallback]);
+  expect(targetTokens("Already queued")).toEqual([fallback]);
+  expect(await loadConversationRouteReadiness(db, first.storeId)).toMatchObject({
+    primary: "store_bot", notificationBot: { status: "unavailable" },
+  });
+
+  await ask(first, "Next inquiry");
+  await drain();
+  expect(targetTokens("Next inquiry")).toEqual([fallback]);
+
+  const testInput = {
+    storeId: first.storeId, ownerUserId: first.user.id,
+    body: { action: "test", route: "notification_bot" },
+  };
+  await expect(updateConversationPairing(db, { ...testInput, ownerUserId: second.user.id }, provider))
+    .rejects.toMatchObject({ status: 403 });
+  faults.push((item) => item.text.includes("test message") ? new TelegramProviderError("ambiguous") : undefined);
+  await expect(updateConversationPairing(db, testInput, provider)).rejects.toMatchObject({ status: 409 });
+  expect((await loadConversationRouteReadiness(db, first.storeId)).primary).toBe("store_bot");
+  await expect(updateConversationPairing(db, testInput, provider)).resolves.toEqual({ updated: true });
+  await ask(first, "Recovered primary");
+  await drain();
+  expect(targetTokens("Recovered primary")).toEqual([primary]);
+});
+
+test("C12: continue shopping restores only a missing storefront and preserves the checkout", async () => {
+  const { first } = fixture;
+  const buyer = first.buyers[0];
+  const scope = eq(channelBuyerSessions.buyerId, buyer.id);
+  await ask(first, "Can I place an order?");
+  const card = record(tokenFor(first, false), "Your message was saved", buyer.providerUserId);
+  await db.update(channelBuyerSessions).set({
+    view: "checkout", inputState: "checkout", checkoutStep: "address", activeMessageId: null,
+  }).where(scope);
+  const before = await session(buyer.id);
+  const [cart] = await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id));
+  const sendCount = sent.length;
+  expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
+  const restored = await session(buyer.id);
+  expect(sent).toHaveLength(sendCount + 1);
+  expect(restored).toMatchObject({
+    activeMessageId: sent.at(-1)?.id, view: before.view, locale: before.locale,
+    inputState: before.inputState, checkoutStep: before.checkoutStep, navigationRevision: before.navigationRevision,
+  });
+  expect(await callback(first, buyer.providerUserId, card.id, "cv:s")).toBe("processed");
+  expect(sent).toHaveLength(sendCount + 1);
+  expect((await session(buyer.id)).activeMessageId).toBe(restored.activeMessageId);
+  expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([cart]);
+  expect(provider.deleteMessage).not.toHaveBeenCalled();
+
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  const beforeDisableReply = await session(buyer.id);
+  await message(first, buyer.providerUserId, "A reply to the retained conversation card", { reply: card });
+  expect(await session(buyer.id)).toEqual(beforeDisableReply);
+  expect(await db.select().from(checkoutCarts).where(eq(checkoutCarts.buyerId, buyer.id))).toEqual([cart]);
+  for (const patch of [
+    { paymentOrderId: fixture.order.id, paymentStep: "proof" },
+    { inputState: "search", view: "home", checkoutStep: null, paymentOrderId: null, paymentStep: null },
+  ] as const) {
+    await db.update(channelBuyerSessions).set(patch).where(scope);
+    const pending = await session(buyer.id);
+    await message(first, buyer.providerUserId, "Another reply to the retained card", { reply: card });
+    expect(await session(buyer.id)).toEqual(pending);
+  }
+  expect(await db.select().from(conversationMessages)).toHaveLength(1);
+  expect(await runTelegramConversationWorker(db, provider)).toBeUndefined();
+});
+
+test("F: a configured Store Bot does not confer consent or a successful test on an absent Notification Bot", async () => {
+  const { second } = fixture;
+  await db.delete(notificationBots).where(eq(notificationBots.id, second.merchantBot.id));
+  expect(await loadConversationRouteReadiness(db, second.storeId)).toMatchObject({
+    primary: "store_bot",
+    storeBot: { status: "ready", consented: true },
+    notificationBot: { status: "not_configured", configured: false, consented: false, tested: false },
+  });
 });
 
 test("C21: owner issues, confirms, consents and revokes an authenticated Telegram pairing", async () => {

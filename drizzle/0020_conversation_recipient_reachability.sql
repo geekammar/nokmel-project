@@ -1,0 +1,1 @@
+ALTER TABLE "conversation_telegram_bindings" ADD COLUMN "unreachable_at" timestamp with time zone;

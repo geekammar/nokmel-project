@@ -205,7 +205,8 @@ export async function handleTelegramWebhook(
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "store_bot", row: connection }, update, provider: input.provider,
   });
-  if (conversation) return conversation;
+  const recoverStorefront = conversation === "recover_storefront";
+  if (conversation === "processed" || conversation === "duplicate") return conversation;
   if (await interceptConversationPairing(db, activeStoreBot(connection), update, input.provider)) return "processed";
 
   const kind: "link" | "browse" = connection.status === "linking" ? "link" : "browse";
@@ -267,7 +268,9 @@ export async function handleTelegramWebhook(
           recoveryReady: connection.classicCommandsReady,
         });
         let result;
-        if (update.widgetQuery) {
+        if (recoverStorefront) {
+          result = { patch: {}, notice: "conversation_storefront_recovery" as const };
+        } else if (update.widgetQuery) {
           result = await routeQuantityRequest(tx, resolved.session, update.widgetQuery, now, widget);
           if (result.notice === "none") interaction = "widget_query";
         } else if (update.callbackQuery) {

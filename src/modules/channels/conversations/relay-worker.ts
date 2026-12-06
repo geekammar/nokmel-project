@@ -10,7 +10,7 @@ import type { TelegramProvider } from "../telegram-provider";
 import { resolveRecipientFallback } from "./recipients";
 import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy } from "./relay-copy";
 import {
-  activationKey, buyerRouteFor, buyerTelegramDestination, loadRelayBots, merchantRelayRoute,
+  activationKey, buyerRouteFor, buyerTelegramDestination, loadRelayBots, markRecipientUnreachable, merchantRelayRoute,
   plannedMerchant, recipientReader,
 } from "./relay-storage";
 import { sendConversationReply } from "./reply-delivery";
@@ -29,17 +29,34 @@ async function resolveDestination(tx: Transaction, job: DeliveryClaim) {
     const session = await loadBuyerSession(tx, job.buyerId, job.storeId);
     return { ...buyer, locale: session?.locale ?? buyer.locale, merchant: null };
   }
-  const merchant = await plannedMerchant(tx, job.storeId, job.route);
-  if (!merchant) return null;
+  const planned = await plannedMerchant(tx, job.storeId, job.route);
+  if (!planned || planned.deliveryUnreachable) return null;
+  const merchant = planned.destination;
   const rows = await loadRelayBots(tx, job.storeId);
   const row = merchant.route === "notification_bot" ? rows?.notificationBot : rows?.storeBot;
   if (!rows || !row || row.id !== merchant.botId) return null;
   return { ...merchant, ciphertext: row.botTokenCiphertext, locale: rows.store.locale, merchant };
 }
 
+async function finishUnavailable(db: Database, job: DeliveryClaim) {
+  const known = job.recipientRole === "merchant" ? await db.transaction(async (tx) => {
+    const planned = await plannedMerchant(tx, job.storeId, job.route);
+    if (!planned?.deliveryUnreachable) return null;
+    const fallback = await resolveRecipientFallback(recipientReader(tx), planned.destination, {
+      status: "permanent_failure", fallbackAllowed: true,
+    });
+    return { fallback };
+  }) : null;
+  if (!known) return completeDelivery(db, job, { kind: "failed", failure: "route_revoked" });
+  const route = merchantRelayRoute(known.fallback);
+  return completeDelivery(db, job, {
+    kind: "failed", failure: "rejected", fallback: route.kind === "relay" ? route : undefined,
+  });
+}
+
 async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryClaim) {
   const destination = await db.transaction((tx) => resolveDestination(tx, job));
-  if (!destination) return completeDelivery(db, job, { kind: "failed", failure: "route_revoked" });
+  if (!destination) return finishUnavailable(db, job);
   const endpointKey = activationKey(destination);
   const chatId = destination.telegramChatId;
   const [thread] = await db.select({ context: conversations.context }).from(conversations)
@@ -96,7 +113,7 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
       throw error;
     }
   });
-  if (revoked) return completeDelivery(db, job, { kind: "failed", failure: "route_revoked" });
+  if (revoked) return finishUnavailable(db, job);
   switch (result.status) {
     case "sent":
       return completeDelivery(db, job, {
@@ -118,12 +135,16 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
     case "reply_anchor_missing":
       return completeDelivery(db, job, { kind: "failed", failure: "rejected" });
     case "permanent_failure": {
-      const fallback = destination.merchant && await db.transaction((tx) =>
-        resolveRecipientFallback(recipientReader(tx), destination.merchant!, result));
+      const merchant = destination.merchant;
+      const fallback = merchant && await db.transaction((tx) =>
+        resolveRecipientFallback(recipientReader(tx), merchant, result));
       const route = merchantRelayRoute(fallback);
       return completeDelivery(db, job, {
         kind: "failed", failure: result.blocked ? "blocked" : "rejected",
         fallback: route.kind === "relay" ? route : undefined,
+        recordFailure: merchant && result.fallbackAllowed
+          ? (tx, startedAt) => markRecipientUnreachable(tx, merchant, startedAt)
+          : undefined,
       });
     }
   }

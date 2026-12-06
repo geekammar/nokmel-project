@@ -140,7 +140,7 @@ async function entryTarget(
 
 export async function interceptConversationUpdate(
   db: Database, input: { bot: BotInput; update: TelegramUpdate; provider: TelegramProvider },
-): Promise<"processed" | "duplicate" | null> {
+): Promise<"processed" | "duplicate" | "recover_storefront" | null> {
   const { update, provider } = input;
   const { row, route } = input.bot;
   const { storeId, providerBotId } = row;
@@ -189,7 +189,8 @@ export async function interceptConversationUpdate(
   };
 
   try {
-    if (callback && enabled && !(await claimCallback(db, bot, update))) return "duplicate";
+    const continueShopping = route === "store_bot" && data === "cv:s";
+    if (callback && enabled && !continueShopping && !(await claimCallback(db, bot, update))) return "duplicate";
     if (!enabled) throw badReply();
     if (callback && !entry && !data.startsWith("cv:c:")) {
       [mapping] = await db.select().from(mappings).where(mappingScope(scope));
@@ -261,11 +262,10 @@ export async function interceptConversationUpdate(
         await respond(sent.status === "sent" ? undefined : copy.invalid);
         return "processed";
       }
-      if (mapping && data === "cv:s" && viewer.role === "buyer") {
-        // The relay never replaces or navigates the active storefront.
-        await respond(locale === "ar" ? "يمكنك متابعة التسوق من واجهة المتجر الموجودة في المحادثة."
-          : "Continue from the storefront already open in this chat.");
-        return "processed";
+      if (mapping && continueShopping && actor.kind === "buyer") {
+        await getConversation(db, { storeId, actor, conversationId: mapping.conversationId });
+        // The commerce delivery path owns the webhook claim and view lease.
+        return "recover_storefront";
       }
       if (!entry && (data !== "cv:r" || !mapping)) throw badReply();
       const { target, label } = entry

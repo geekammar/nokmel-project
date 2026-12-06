@@ -86,7 +86,7 @@ export async function handleNotificationBotWebhook(
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "notification_bot", row: bot }, update, provider,
   });
-  if (conversation) return conversation;
+  if (conversation === "processed" || conversation === "duplicate") return conversation;
   if (await interceptConversationPairing(db, activeNotificationBot(bot), update, provider)) return "processed";
   if (update.callbackQuery) return "ignored";
   const message = update.message;
