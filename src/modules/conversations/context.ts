@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { checkoutCartItems, checkoutCarts, orders, products } from "@/db/schema";
+import { checkoutCartItems, checkoutCarts, orders, products, productSkus } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { AppError } from "@/modules/identity";
 import type { ContextRef, ContextSnapshot } from "./contracts";
@@ -22,11 +22,15 @@ export async function snapshot(
       return { kind: "cart", itemCount: row.count };
     }
     case "product": {
-      const [product] = await tx.select({ nameAr: products.nameAr, nameEn: products.nameEn }).from(products)
-        .where(and(eq(products.storeId, storeId), eq(products.id, context.id), eq(products.status, "published")));
+      const [product] = await tx.select({
+        nameAr: products.nameAr, nameEn: products.nameEn, priceMinor: productSkus.priceMinor,
+      }).from(products).leftJoin(productSkus, and(
+        eq(productSkus.storeId, products.storeId), eq(productSkus.productId, products.id), eq(productSkus.isDefault, true),
+      )).where(and(eq(products.storeId, storeId), eq(products.id, context.id), eq(products.status, "published")));
       if (!product) throw new AppError("not_found", 404);
       return { kind: "product", nameAr: product.nameAr.slice(0, 160).toWellFormed(),
-        nameEn: product.nameEn.slice(0, 160).toWellFormed() };
+        nameEn: product.nameEn.slice(0, 160).toWellFormed(),
+        ...(product.priceMinor === null ? {} : { priceMinor: product.priceMinor }) };
     }
     case "order": {
       const [order] = await tx.select({ number: orders.orderNumber }).from(orders)

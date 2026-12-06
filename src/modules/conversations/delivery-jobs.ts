@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { conversationDeliveries as deliveries, conversationMessages, conversations } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { AppError } from "@/modules/identity";
-import type { DeliveryClaim, DeliveryFence, DeliveryOutcome } from "./contracts";
+import type { DeliveryClaim, DeliveryFence, DeliveryOutcome, DeliveryRoute } from "./contracts";
 import { messageDeliveryJoin, messageFields, toMessageView } from "./projections";
 import { boundedKey, conversationLimits, databaseNow, id, validateRoute } from "./validation";
 
@@ -166,4 +166,21 @@ export function completeDelivery(db: Database, input: DeliveryFence, outcome: De
     if (outcome.kind === "failed" && job.startedAt) await outcome.recordFailure?.(tx, job.startedAt);
     return true;
   });
+}
+
+/** Only an explicitly rejected merchant reply can be queued again within its original budget. */
+export async function retryRejectedReply(
+  tx: Transaction, input: { storeId: string; conversationId: string; messageId: string; route: DeliveryRoute },
+) {
+  if (input.route.kind !== "relay") return false;
+  validateRoute(input.route);
+  const [row] = await tx.update(deliveries).set({
+    status: "pending", failure: null, destination: input.route.destination, routeStamp: input.route.stamp,
+    nextAttemptAt: wallClock,
+  }).where(and(eq(deliveries.storeId, id(input.storeId)), eq(deliveries.conversationId, id(input.conversationId)),
+    eq(deliveries.messageId, id(input.messageId)), eq(deliveries.recipientRole, "buyer"),
+    eq(deliveries.status, "failed"), inArray(deliveries.failure, ["no_route", "blocked", "route_revoked", "rejected"]),
+    gt(deliveries.expiresAt, wallClock), lt(deliveries.attempts, maxAttempts)))
+    .returning({ id: deliveries.id });
+  return Boolean(row);
 }

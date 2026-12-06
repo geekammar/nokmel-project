@@ -4,7 +4,8 @@
       "feat/adaptive-storefront-p06-recovery": false,
       "feat/conversations-telegram-relay": false,
       "feat/conversations-inbox": false,
-      "fix/conversations-e-acceptance": false
+      "fix/conversations-e-acceptance": false,
+      "feat/conversation-ux-refinement": false
     }
   }
 }

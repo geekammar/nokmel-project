@@ -1842,6 +1842,7 @@ export const conversationTelegramPrompts = pgTable("conversation_telegram_prompt
   chatId: text("chat_id").notNull(),
   telegramMessageId: text("telegram_message_id").notNull(),
   telegramUserId: text("telegram_user_id").notNull(),
+  inputRevision: integer("input_revision"),
   actorRole: text("actor_role").$type<SenderRole>().notNull(),
   recipientBindingId: uuid("recipient_binding_id"),
   conversationId: uuid("conversation_id"),
@@ -1852,6 +1853,8 @@ export const conversationTelegramPrompts = pgTable("conversation_telegram_prompt
   cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
 }, (t) => [
   unique("conversation_telegram_prompts_locator_unique").on(t.storeId, t.endpointKey, t.chatId, t.telegramMessageId),
+  index("conversation_telegram_prompts_open_chat_idx").on(t.storeId, t.endpointKey, t.chatId, t.telegramUserId)
+    .where(sql`${t.consumedAt} is null and ${t.cancelledAt} is null and ${t.inputRevision} is not null`),
   index("conversation_telegram_prompts_expiry_idx").on(t.expiresAt),
   index("conversation_telegram_prompts_binding_idx").on(t.storeId, t.recipientBindingId),
   foreignKey({

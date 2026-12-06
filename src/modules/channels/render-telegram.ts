@@ -8,7 +8,8 @@ import type { ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice, formatProductPrice, storefrontIcon } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
-import { conversationEntry } from "./conversations/relay-copy";
+import { boldTitle, screenTitle } from "./message-format";
+import { conversationEntry, relayCopy } from "./conversations/relay-copy";
 
 export type RenderedChannelView = {
   keyboard: TelegramKeyboard;
@@ -117,14 +118,6 @@ export function productAvailability(item: BuyerCatalogItem, locale: "ar" | "en")
   const copy = channelBotCopy[locale];
   if (item.saleEnabled === false) return locale === "ar" ? "البيع متوقف مؤقتًا" : "Sale temporarily paused";
   return item.inStock ? copy.inStock : copy.outOfStock;
-}
-
-function screenTitle(icon: string, title: string): string {
-  return `【 ${icon} ${title} 】`;
-}
-
-function boldTitle(title: string): TelegramTextEntity[] {
-  return [{ type: "bold", offset: 0, length: title.length }];
 }
 
 const productChoiceLabelLimit = 64;
@@ -385,6 +378,9 @@ function renderClassicView(
     }
     if (navigation.length > 0) keyboard.push(navigation);
     keyboard.push([button(cartLabel, { action: "cart", revision: input.revision })]);
+    if (input.conversationsEnabled) {
+      keyboard.push([{ text: `💬 ${relayCopy[input.locale].ask}`, callbackData: conversationEntry("store", input.revision) }]);
+    }
     keyboard.push(...commonRows(input.locale, input.revision));
     return {
       kind: "text",

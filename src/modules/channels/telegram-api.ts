@@ -207,8 +207,14 @@ function sendOptions(input: TelegramSendMessage): Record<string, unknown> {
 }
 
 function sendMessage(input: TelegramSendMessage, classifyDelivery: boolean) {
+  const heading = input.entities?.[0];
+  const headingLength = input.text.split("\n", 1)[0].length;
+  // Classified delivery accepts one bounded, literal heading. User text remains plain.
+  const validHeading = input.entities === undefined || (input.entities.length === 1 &&
+    heading?.type === "bold" && heading.offset === 0 &&
+    Number.isSafeInteger(heading.length) && heading.length > 0 && heading.length <= headingLength);
   if (classifyDelivery && (
-    !input.text.trim() || input.text.length > 4096 || input.entities !== undefined ||
+    !input.text.trim() || input.text.length > 4096 || !validHeading ||
     (input.keyboard && (input.keyboard.length > 8 || input.keyboard.some((row) =>
       row.length < 1 || row.length > 8 || row.some((button) =>
         !button.text.trim() || button.text.length > 64 ||

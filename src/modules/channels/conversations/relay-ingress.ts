@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   channelBuyers, channelBuyerSessions, channelUpdates, notificationBotUpdates,
   conversationTelegramMessages as mappings, conversationTelegramPrompts as prompts, conversations, stores,
@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import {
-  appendReply, conversationLimits, conversationsEnabled, getConversation, listMessages, openOrReuseAndAppend,
+  appendReply, conversationsEnabled, getConversation, getConversationMessage, listMessages, openOrReuseAndAppend, retryRejectedReply,
   type ContextRef, type ConversationActor, type MessageView, type SenderRole,
 } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
@@ -14,11 +14,16 @@ import { getBuyerOrder } from "@/modules/checkout";
 import { getBuyerProduct } from "@/modules/catalog";
 import { decryptChannelSecret } from "../secret-box";
 import { sendTelegramDelivery, TelegramProviderError, type TelegramProvider, type TelegramKeyboard } from "../telegram-provider";
-import type { TelegramUpdate } from "../telegram-update";
+import { isCommand, type TelegramUpdate } from "../telegram-update";
 import { decodeChannelCallback } from "../validation";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
-import { contextLabel, conversationKeyboard, conversationTitlePrefix, relayCopy, type RelayLocale } from "./relay-copy";
-import { deliverTelegramConversationMessage, type ScheduleConversationDelivery } from "./relay-worker";
+import { contextLabel, conversationKeyboard, conversationPrompt, conversationTitlePrefix, relayCopy, type RelayLocale } from "./relay-copy";
+import type { ScheduleConversationDelivery } from "./relay-worker";
+import { confirmRelaySend, controlEndpoint, followUpControlEndpoint } from "./relay-feedback";
+import {
+  cancelRelayPrompt, consumeRelayPrompt, findPlainPrompt, openRelayPrompt, relayPromptScope,
+  removePromptMessages, retirePrompts, shoppingInput,
+} from "./relay-prompts";
 import { authorizeMerchantReply, privateEndpoint, resolveRecipient, sameActivation, type BotActivation } from "./recipients";
 import {
   activationKey, buyerRelayRoute, endpointNamespace, loadRelayBots, merchantRelayRoute,
@@ -47,9 +52,9 @@ function matchesMappingEndpoint(key: string, scope: Locator): boolean {
   return key === scope.endpointKey || key === historyEndpointKey(scope.endpointKey);
 }
 
-function mappingScope(scope: Locator) {
+function mappingScope(scope: Locator, allowControl: boolean) {
   return and(eq(mappings.storeId, scope.storeId),
-    inArray(mappings.endpointKey, [scope.endpointKey, historyEndpointKey(scope.endpointKey)]),
+    inArray(mappings.endpointKey, [scope.endpointKey, historyEndpointKey(scope.endpointKey), ...(allowControl ? [controlEndpoint(scope.endpointKey), followUpControlEndpoint(scope.endpointKey)] : [])]),
     eq(mappings.chatId, scope.chatId), eq(mappings.telegramMessageId, scope.telegramMessageId));
 }
 
@@ -87,11 +92,6 @@ async function showHistory(
   });
 }
 
-function promptScope(scope: Locator) {
-  return and(eq(prompts.storeId, scope.storeId), eq(prompts.endpointKey, scope.endpointKey),
-    eq(prompts.chatId, scope.chatId), eq(prompts.telegramMessageId, scope.telegramMessageId));
-}
-
 async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<TelegramUpdate["message"] | TelegramUpdate["callbackQuery"]>, viewer: Viewer) {
   const endpoint = privateEndpoint(action);
   if (!endpoint) throw badReply();
@@ -121,12 +121,14 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
   return { actorId: buyer.id, locale: buyer.locale, ciphertext: live.botTokenCiphertext };
 }
 
-async function claimCallback(db: Database, bot: ActiveBot, update: TelegramUpdate) {
-  const callback = update.callbackQuery!;
+async function claimInteraction(db: Database, bot: ActiveBot, update: TelegramUpdate) {
+  const callback = update.callbackQuery;
+  const sender = callback ?? update.message;
+  if (!sender) return false;
   if (bot.route === "store_bot") {
     const [claim] = await db.insert(channelUpdates).values({
       connectionId: bot.botId, providerBotId: bot.providerBotId, updateId: update.updateId, storeId: bot.storeId,
-      status: "processed", kind: "browse", telegramChatId: callback.chat.id, callbackQueryId: callback.id,
+      status: "processed", kind: "browse", telegramChatId: sender.chat.id, callbackQueryId: callback?.id ?? null,
     }).onConflictDoNothing().returning({ id: channelUpdates.updateId });
     return Boolean(claim);
   }
@@ -153,11 +155,14 @@ async function entryTarget(
   const [session] = await tx.select().from(channelBuyerSessions).where(and(
     eq(channelBuyerSessions.storeId, storeId), eq(channelBuyerSessions.buyerId, buyerId),
   )).for("share");
-  const entry = /^cv:e:(cart|order):(\d+)$/.exec(data);
+  const entry = /^cv:e:(store|cart|order):(\d+)$/.exec(data);
   const legacy = decodeChannelCallback(data);
   const revision = entry ? Number(entry[2]) : legacy?.action === "ask_seller" ? legacy.revision : null;
   if (!session || session.navigationRevision !== revision || session.activeMessageId !== messageId) throw badReply();
   switch (entry?.[1] ?? "product") {
+    case "store":
+      if (session.view !== "results") throw badReply();
+      return { target: { context: { kind: "store" } } };
     case "cart":
       if (session.view !== "cart") throw badReply();
       return { target: { context: { kind: "cart" } } };
@@ -184,7 +189,7 @@ export async function interceptConversationUpdate(
     provider: TelegramProvider;
     scheduleConversationDelivery?: ScheduleConversationDelivery;
   },
-): Promise<"processed" | "duplicate" | "recover_storefront" | null> {
+): Promise<"processed" | "duplicate" | "recover_storefront" | "restore_inquiry_origin" | null> {
   const { update, provider } = input;
   const { row, route } = input.bot;
   const { storeId, providerBotId } = row;
@@ -197,11 +202,13 @@ export async function interceptConversationUpdate(
   const entry = productEntry || data.startsWith("cv:e:");
   const native = update.message?.replyToMessageId;
   const marked = native && update.message?.conversationReplyBotId === providerBotId;
-  if (!entry && !data.startsWith("cv:") && !marked && !(enabled && native)) return null;
+  const message = update.message;
+  const plain = enabled && message && !native && !isCommand(message.text ?? "");
+  if (!entry && !data.startsWith("cv:") && !marked && !(enabled && native) && !plain) return null;
   const chatId = endpoint.telegramChatId;
   const activation = input.bot.route === "store_bot" ? activeStoreBot(input.bot.row) : activeNotificationBot(input.bot.row);
   const bot = activation && { ...activation, ciphertext: row.botTokenCiphertext };
-  const anchorId = update.callbackQuery?.messageId ?? native;
+  const anchorId = update.callbackQuery?.messageId ?? native ?? message?.messageId;
   const scope = bot && anchorId ? locator(bot, chatId, anchorId) : null;
 
   let mapping: typeof mappings.$inferSelect | undefined;
@@ -218,7 +225,18 @@ export async function interceptConversationUpdate(
     prompt = promptRows.find((row) => row.endpointKey === scope?.endpointKey) ?? promptRows[0];
     mapping = mappingRows.find((row) => scope && matchesMappingEndpoint(row.endpointKey, scope)) ?? mappingRows[0];
   }
+  if (plain && bot && scope) {
+    // A retry of an already accepted plain text message cannot fall through to commerce.
+    const [inbound] = await db.select({ id: mappings.messageId }).from(mappings)
+      .where(and(mappingScope(scope, false), eq(mappings.direction, "inbound")));
+    if (inbound) return "duplicate";
+    prompt = await findPlainPrompt(db, relayPromptScope(bot, chatId), message.messageId);
+    if (!prompt) return null;
+    const shopping = await shoppingInput(db, bot, chatId);
+    if (shopping.busy || shopping.revision !== prompt.inputRevision) return null;
+  }
   if (native && !marked && !mapping && !prompt && !entry && !data.startsWith("cv:")) return null;
+  if (plain && !bot) return null;
   if (!bot || !scope) return "processed";
   const callback = update.callbackQuery;
   let locale: RelayLocale | undefined;
@@ -234,33 +252,45 @@ export async function interceptConversationUpdate(
 
   try {
     const continueShopping = route === "store_bot" && data === "cv:s";
-    if (callback && enabled && !continueShopping && !(await claimCallback(db, bot, update))) return "duplicate";
+    const cancel = data === "cv:c" || data.startsWith("cv:c:");
+    if (callback && enabled && !continueShopping && !cancel && !(await claimInteraction(db, bot, update))) return "duplicate";
     if (!enabled) throw badReply();
-    if (callback && !entry && !data.startsWith("cv:c:")) {
-      [mapping] = await db.select().from(mappings).where(mappingScope(scope));
+    const allowControl = continueShopping || data === "cv:t" || data === "cv:h";
+    if (callback && !entry && !cancel) {
+      [mapping] = await db.select().from(mappings).where(mappingScope(scope, allowControl));
     }
-    if (callback && data.startsWith("cv:c:")) {
-      const promptId = /^cv:c:([1-9]\d{0,9})$/.exec(data)?.[1];
+    if (callback && cancel) {
+      const promptId = data === "cv:c" ? scope.telegramMessageId : /^cv:c:([1-9]\d{0,9})$/.exec(data)?.[1];
       if (!promptId) throw badReply();
       const cancelled = await db.transaction(async (tx) => {
-        const target = { ...scope, telegramMessageId: promptId };
-        const [existing] = await tx.select().from(prompts).where(promptScope(target));
-        if (!existing || existing.telegramUserId !== endpoint.telegramUserId) throw badReply();
-        const viewer = await readViewer(tx, bot, action, { role: existing.actorRole, bindingId: existing.recipientBindingId });
-        await tx.update(prompts).set({ cancelledAt: sql`clock_timestamp()` }).where(and(
-          promptScope(target), isNull(prompts.consumedAt), isNull(prompts.cancelledAt),
+        const [existing] = await tx.select().from(prompts).where(and(
+          eq(prompts.storeId, storeId), eq(prompts.endpointKey, scope.endpointKey), eq(prompts.chatId, chatId),
+          eq(prompts.telegramMessageId, promptId), eq(prompts.telegramUserId, endpoint.telegramUserId),
         ));
-        return viewer;
+        if (!existing) throw badReply();
+        const viewer = await readViewer(tx, bot, action, { role: existing.actorRole, bindingId: existing.recipientBindingId });
+        const retired = await cancelRelayPrompt(tx, relayPromptScope(bot, chatId), promptId);
+        return { existing, viewer, retired };
       });
-      ciphertext = cancelled.ciphertext;
-      await respond(relayCopy[cancelled.locale].cancel);
+      ({ ciphertext } = cancelled.viewer);
+      const copy = relayCopy[cancelled.viewer.locale];
+      if (!cancelled.retired.length) {
+        await respond(cancelled.existing.context ? copy.expired : copy.expiredReply);
+        return "processed";
+      }
+      await removePromptMessages(provider, decryptChannelSecret(ciphertext), chatId, cancelled.retired);
+      await respond(copy.cancelled);
+      if (cancelled.existing.context && (await shoppingInput(db, bot, chatId)).revision === cancelled.existing.inputRevision) {
+        return "restore_inquiry_origin";
+      }
       return "processed";
     }
     const viewer: Viewer | null = entry ? { role: "buyer", bindingId: null } : prompt
       ? { role: prompt.actorRole, bindingId: prompt.recipientBindingId }
       : mapping ? { role: mapping.viewerRole, bindingId: mapping.recipientBindingId } : null;
     if (!viewer || (prompt && (prompt.endpointKey !== scope.endpointKey || prompt.telegramUserId !== endpoint.telegramUserId))
-      || (!prompt && mapping && !matchesMappingEndpoint(mapping.endpointKey, scope))) throw badReply();
+      || (!prompt && mapping && !matchesMappingEndpoint(mapping.endpointKey, scope) &&
+        !(allowControl && [controlEndpoint(scope.endpointKey), followUpControlEndpoint(scope.endpointKey)].includes(mapping.endpointKey)))) throw badReply();
     const current = await db.transaction((tx) => readViewer(tx, bot, action, viewer));
     ({ locale, ciphertext } = current);
     const copy = relayCopy[locale];
@@ -273,6 +303,25 @@ export async function interceptConversationUpdate(
     const token = decryptChannelSecret(ciphertext);
 
     if (callback) {
+      if (data === "cv:t" && mapping?.endpointKey === controlEndpoint(scope.endpointKey) && viewer.role === "merchant") {
+        const conversationId = mapping.conversationId;
+        const thread = await getConversation(db, { storeId, actor, conversationId });
+        const message = await getConversationMessage(db, { storeId, actor, conversationId, messageId: mapping.messageId });
+        const queued = message.senderRole === "merchant" && await db.transaction(async (tx) => {
+          await authorize(tx, storeId);
+          const route = await buyerRelayRoute(tx, storeId, thread.buyerId);
+          return retryRejectedReply(tx, { storeId, conversationId, messageId: message.id, route });
+        });
+        if (!queued) {
+          await respond(copy.merchantFailed);
+          return "processed";
+        }
+        await respond();
+        await confirmRelaySend(db, { bot, chatId, token, provider, locale, actor, viewer, first: false,
+          schedule: input.scheduleConversationDelivery, feedbackId: callback.messageId,
+          message: { ...message, delivery: { status: "pending", failure: null } } });
+        return "processed";
+      }
       const before = /^cv:h:([1-9]\d{0,9})$/.exec(data)?.[1];
       if (mapping && (data === "cv:h" || before)) {
         const conversationId = mapping.conversationId;
@@ -307,30 +356,41 @@ export async function interceptConversationUpdate(
         return "recover_storefront";
       }
       if (!entry && (data !== "cv:r" || !mapping)) throw badReply();
-      const { target, label } = entry
-        ? await db.transaction((tx) => entryTarget(tx, storeId, current.actorId, callback.messageId, data))
-        : { target: { conversationId: mapping!.conversationId, parentId: mapping!.messageId }, label: undefined };
-      const opened = await sendTelegramDelivery(provider, { token, chatId,
-        text: `${conversationTitlePrefix}${copy.prompt}${label ? `\n${label}` : ""}`, forceReply: {},
+      const opened = await openRelayPrompt(db, {
+        bot, chatId, token, provider,
+        prepare: async (tx) => {
+          await authorize(tx, storeId);
+          const { target, label } = entry
+            ? await entryTarget(tx, storeId, current.actorId, callback.messageId, data)
+            : { target: { conversationId: mapping!.conversationId, parentId: mapping!.messageId, context: undefined }, label: undefined };
+          const state = await shoppingInput(tx, bot, chatId);
+          return {
+            target: { ...target, actorRole: viewer.role, recipientBindingId: viewer.bindingId },
+            message: conversationPrompt(current.locale, viewer.role, target.context?.kind, label, state.busy),
+          };
+        },
       });
-      if (opened.status !== "sent") {
-        await respond(copy.invalid);
-        return "processed";
-      }
-      await db.insert(prompts).values({
-        ...locator(bot, chatId, opened.messageId), ...target, telegramUserId: endpoint.telegramUserId,
-        actorRole: viewer.role, recipientBindingId: viewer.bindingId,
-        expiresAt: sql`clock_timestamp() + ${conversationLimits.promptMinutes} * interval '1 minute'`,
-      });
-      await sendTelegramDelivery(provider, { token, chatId, text: `${conversationTitlePrefix}${copy.cancelPrompt}`,
-        keyboard: [[{ text: copy.cancel, callbackData: `cv:c:${opened.messageId}` }]],
-      });
-      await respond();
+      await respond(opened ? undefined : copy.saveFailed);
       return "processed";
     }
 
-    const message = update.message;
-    if (!message?.text || message.mediaKind) throw badReply();
+    if (!message) throw badReply();
+    if (prompt && (prompt.cancelledAt || (!prompt.consumedAt && prompt.expiresAt <= new Date()))) {
+      if (!(await claimInteraction(db, bot, update))) return "duplicate";
+      if (!prompt.cancelledAt) {
+        const promptId = prompt.id;
+        const retired = await db.transaction((tx) => retirePrompts(tx, relayPromptScope(bot, chatId),
+          sql`${prompts.id} = ${promptId}`));
+        await removePromptMessages(provider, token, chatId, retired);
+      }
+      await respond(prompt.context ? copy.expired : copy.expiredReply);
+      return "processed";
+    }
+    if (message.mediaKind || !message.text?.trim()) {
+      if (!(await claimInteraction(db, bot, update))) return "duplicate";
+      await respond(message.mediaKind ? copy.attachment : copy.empty);
+      return "processed";
+    }
     const conversationId = prompt?.conversationId ?? mapping?.conversationId;
     const parentId = prompt?.parentId ?? mapping?.messageId;
     const delivery = await db.transaction(async (tx) => {
@@ -341,17 +401,16 @@ export async function interceptConversationUpdate(
       if (!thread) throw badReply();
       return buyerRelayRoute(tx, storeId, thread.buyerId);
     });
+    let retired: { telegramMessageId: string }[] = [];
     const append = {
       storeId, actor, route: delivery, text: message.text,
       source: { kind: "channel" as const, endpoint: endpointNamespace(bot), updateKey: String(update.updateId),
         messageKey: `${chatId}:${message.messageId}` },
       afterAppend: async (tx: Transaction, canonical: MessageView) => {
-        if (prompt) {
-          const [consumed] = await tx.update(prompts).set({ consumedAt: sql`clock_timestamp()` }).where(and(
-            promptScope(scope), eq(prompts.id, prompt.id), isNull(prompts.cancelledAt), isNull(prompts.consumedAt),
-            gt(prompts.expiresAt, sql`clock_timestamp()`),
-          )).returning({ id: prompts.id });
-          if (!consumed) throw badReply();
+        if (prompt) await consumeRelayPrompt(tx, bot, prompt, Boolean(native));
+        else if (native) {
+          retired = await retirePrompts(tx, relayPromptScope(bot, chatId),
+            sql`${prompts.telegramMessageId}::bigint < ${message.messageId}`);
         }
         await tx.insert(mappings).values({
           ...locator(bot, chatId, message.messageId), conversationId: canonical.conversationId, messageId: canonical.id,
@@ -363,30 +422,20 @@ export async function interceptConversationUpdate(
       ? await openOrReuseAndAppend(db, { ...append, actor, context: prompt.context })
       : conversationId && parentId ? await appendReply(db, { ...append, conversationId, parentId }) : null;
     if (!result) throw badReply();
-    if (result.message.delivery.status === "pending") {
-      input.scheduleConversationDelivery?.(() =>
-        deliverTelegramConversationMessage(db, provider, storeId, result.message.id));
-    }
     if (result.replayed) return "duplicate";
-    if (prompt?.context) {
-      const saved = await sendTelegramDelivery(provider, { token, chatId,
-        text: `${conversationTitlePrefix}${copy.saved}`,
-        keyboard: conversationKeyboard(locale, "buyer"),
-      });
-      if (saved.status === "sent") {
-        await db.insert(mappings).values({
-          ...locator(bot, chatId, saved.messageId), conversationId: result.message.conversationId,
-          messageId: result.message.id, viewerRole: "buyer", direction: "delivered",
-        });
-      }
-    } else if (viewer.role === "merchant") {
-      await respond(`${conversationTitlePrefix}${copy.merchantSaved}`);
-    }
+    await removePromptMessages(provider, token, chatId, prompt ? [prompt] : retired);
+    await confirmRelaySend(db, {
+      bot, chatId, token, provider, locale, actor, viewer, message: result.message,
+      first: result.message.seq === 1, schedule: input.scheduleConversationDelivery,
+    });
     return "processed";
   } catch (error) {
-    if (!(error instanceof AppError) || error.status >= 500) throw error;
+    if (!(error instanceof AppError)) throw error;
     const copy = relayCopy[locale ?? await rejectionLocale(db, bot, chatId)];
-    await respond(callback ? copy.invalid : `${conversationTitlePrefix}${copy.invalid}`);
+    const text = error.status === 409 && prompt ? (prompt.context ? copy.expired : copy.expiredReply)
+      : error.status === 409 && !callback ? copy.closed
+        : error.status >= 500 || error.status === 429 || error.status === 400 ? copy.saveFailed : copy.invalid;
+    await respond(callback ? text : `${conversationTitlePrefix}${text}`);
     return "processed";
   }
 }

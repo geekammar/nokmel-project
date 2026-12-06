@@ -1,0 +1,2 @@
+ALTER TABLE "conversation_telegram_prompts" ADD COLUMN "input_revision" integer;--> statement-breakpoint
+CREATE INDEX "conversation_telegram_prompts_open_chat_idx" ON "conversation_telegram_prompts" USING btree ("store_id","endpoint_key","chat_id","telegram_user_id") WHERE "conversation_telegram_prompts"."consumed_at" is null and "conversation_telegram_prompts"."cancelled_at" is null and "conversation_telegram_prompts"."input_revision" is not null;

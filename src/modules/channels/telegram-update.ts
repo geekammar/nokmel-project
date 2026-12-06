@@ -1,5 +1,5 @@
 import { AppError } from "../identity";
-import { conversationTitlePrefix } from "./conversations/relay-copy";
+import { isConversationCard } from "./conversations/relay-copy";
 import {
   assertTelegramDisplayName,
   assertTelegramMessageId,
@@ -155,7 +155,7 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
       fileId: photoFileIdOf(rawMessage),
       ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
       ...(reply && replyFrom && replyFromId && replyFrom.is_bot === true && /^[1-9]\d{0,19}$/.test(replyFromId)
-        && typeof reply.text === "string" && reply.text.startsWith(conversationTitlePrefix)
+        && typeof reply.text === "string" && isConversationCard(reply.text)
         ? { conversationReplyBotId: replyFromId } : {}),
     };
   }
