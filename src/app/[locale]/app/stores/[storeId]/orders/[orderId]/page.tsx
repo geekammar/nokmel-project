@@ -99,6 +99,7 @@ export default async function MerchantOrderPage({
               fulfillmentMethod={order.fulfillmentMethod}
               nextAction={order.nextAction}
               availableCommands={order.availableCommands}
+              inventoryTracking={order.inventoryTracking}
               csrf={csrf}
               copy={copy}
               errors={identity.errors}
@@ -204,7 +205,9 @@ export default async function MerchantOrderPage({
                 <dd className="order-total">{formatMoneyMinor(order.totalMinor, locale, "EGP")}</dd>
               </div>
             </dl>
-            <p className="form-note">{copy.notices.returnRequiresPhysicalStock}</p>
+            {order.inventoryTracking ? (
+              <p className="form-note">{copy.notices.returnRequiresPhysicalStock}</p>
+            ) : null}
           </section>
         </div>
 

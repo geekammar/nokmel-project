@@ -99,6 +99,7 @@ data.
 
 After the first untracked order exists, the previous application revision cannot
 process that order: it expects a reservation for shipping, handover, cancellation
-and return. Application rollback is therefore limited to the window before the
-first untracked order. The migration columns must not be dropped to emulate a
-rollback.
+and return. Before rolling back to the previous application revision, verify
+that every store has tracking enabled, every existing order is tracked, and no
+untracked quote can still be confirmed. Keep the migration columns during
+application rollback.
