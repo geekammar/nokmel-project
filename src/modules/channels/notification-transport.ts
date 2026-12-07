@@ -71,6 +71,12 @@ export function createNotificationTransport(
         typeof event.payload.totalMinor === "number" ? event.payload.totalMinor : 0;
       const currency =
         typeof event.payload.currency === "string" ? event.payload.currency : "EGP";
+      const fulfillmentMethod =
+        event.payload.fulfillmentMethod === "pickup"
+          ? "pickup"
+          : event.payload.fulfillmentMethod === "delivery"
+            ? "delivery"
+            : null;
       const locale = store?.locale === "en" ? "en" : "ar";
       const message = merchantNotificationMessage({
         locale,
@@ -78,6 +84,7 @@ export function createNotificationTransport(
         orderNumber,
         totalMinor,
         currency,
+        fulfillmentMethod,
       });
       const deepLink = `${appOrigin}/${locale}/app/stores/${event.storeId}/orders/${event.aggregateId}`;
       try {

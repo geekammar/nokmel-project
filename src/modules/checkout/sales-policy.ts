@@ -4,22 +4,30 @@ import {
   resolveCheckoutPaymentMethod,
   type PaymentMethodValue,
 } from "../payments";
-import type { CheckoutStepValue } from "./validation";
+import { CART_QUANTITY_MAX, type CheckoutStepValue } from "./validation";
 
-export const SALES_FLOW_POLICY_VERSION = 1 as const;
+export const SALES_FLOW_POLICY_VERSION = 2 as const;
 
 export type CheckoutRequirement = "required" | "optional" | "hidden";
+export type CheckoutFulfillmentMethod = "delivery" | "pickup";
 export type CheckoutField =
   | "customerName"
   | "customerPhone"
   | "addressText"
   | "zoneId";
 
+export type PickupPaymentReason = "wallet_disabled" | "wallet_incomplete" | null;
+
 export type SalesFlowPolicy = {
   version: typeof SALES_FLOW_POLICY_VERSION;
+  fulfillment: {
+    method: CheckoutFulfillmentMethod;
+    pickupInstructionsAr: string;
+    pickupInstructionsEn: string;
+  };
   delivery: {
-    mode: "shipping";
-    zoneSelection: "store_default" | "buyer_selection";
+    mode: "shipping" | "pickup";
+    zoneSelection: "store_default" | "buyer_selection" | "none";
     defaultZoneId: string | null;
     address: CheckoutRequirement;
     zone: CheckoutRequirement;
@@ -28,24 +36,46 @@ export type SalesFlowPolicy = {
     name: CheckoutRequirement;
     phone: CheckoutRequirement;
   };
+  quantity: {
+    maxPerSku: number;
+  };
   payments: {
     availableMethods: readonly PaymentMethodValue[];
+    pickupPaymentReason: PickupPaymentReason;
   };
 };
 
 type CartCheckoutFields = Pick<
   CheckoutCart,
   "customerName" | "customerPhone" | "addressText" | "zoneId" | "paymentMethod"
->;
+> & Partial<Pick<CheckoutCart, "customerNameSkipped" | "customerPhoneSkipped">>;
 
 type QuoteCheckoutFields = Pick<
   CheckoutQuote,
-  "customerName" | "customerPhone" | "addressText" | "zoneId" | "paymentMethod"
+  | "customerName"
+  | "customerPhone"
+  | "customerNameRequirement"
+  | "customerPhoneRequirement"
+  | "addressText"
+  | "zoneId"
+  | "fulfillmentMethod"
+  | "pickupInstructionsAr"
+  | "pickupInstructionsEn"
+  | "quantityLimit"
+  | "paymentMethod"
 >;
+
+export type EffectiveCheckoutFields = {
+  customerName: string | null;
+  customerPhone: string | null;
+  addressText: string | null;
+  zoneId: string | null;
+};
 
 export type MissingCheckoutField = {
   field: CheckoutField;
   step: CheckoutStepValue;
+  requirement: CheckoutRequirement;
 };
 
 export type CheckoutDecision = {
@@ -56,39 +86,177 @@ export type CheckoutDecision = {
 };
 
 /**
- * Resolves the sales policy that the current checkout journey actually uses:
- * shipping only, buyer details in the established order, and the payment
- * methods the store currently exposes. The zone default is read from the
- * store setting, not duplicated here.
+ * Resolves the single sales policy used by checkout steps, validation, pricing
+ * and confirmation. Delivery remains the default. Pickup deliberately filters
+ * payment methods to a valid manual wallet and hides delivery fields.
  */
 export function resolveSalesFlowPolicy(input: {
   defaultZoneId: string | null;
   paymentMethods: readonly PaymentMethodValue[];
+  fulfillmentMethod?: CheckoutFulfillmentMethod;
+  pickupInstructionsAr?: string;
+  pickupInstructionsEn?: string;
+  pickupCustomerNameRequirement?: CheckoutRequirement;
+  pickupCustomerPhoneRequirement?: CheckoutRequirement;
+  quantitySelectionEnabled?: boolean;
+  walletReady?: boolean;
 }): SalesFlowPolicy {
+  const fulfillmentMethod = input.fulfillmentMethod ?? "delivery";
+  const quantitySelectionEnabled = input.quantitySelectionEnabled ?? true;
+  const walletEnabled = input.paymentMethods.includes("manual_wallet");
+  const walletReady = input.walletReady ?? walletEnabled;
+  const pickupPaymentReason: PickupPaymentReason =
+    fulfillmentMethod !== "pickup" || (walletEnabled && walletReady)
+      ? null
+      : walletEnabled
+        ? "wallet_incomplete"
+        : "wallet_disabled";
+  const methods = fulfillmentMethod === "pickup"
+    ? input.paymentMethods.filter((method) => method === "manual_wallet" && walletReady)
+    : input.paymentMethods;
   return {
     version: SALES_FLOW_POLICY_VERSION,
-    delivery: {
-      mode: "shipping",
-      zoneSelection: input.defaultZoneId ? "store_default" : "buyer_selection",
-      defaultZoneId: input.defaultZoneId,
-      address: "required",
-      zone: "required",
+    fulfillment: {
+      method: fulfillmentMethod,
+      pickupInstructionsAr: input.pickupInstructionsAr ?? "",
+      pickupInstructionsEn: input.pickupInstructionsEn ?? "",
     },
+    delivery: fulfillmentMethod === "pickup"
+      ? {
+          mode: "pickup",
+          zoneSelection: "none",
+          defaultZoneId: null,
+          address: "hidden",
+          zone: "hidden",
+        }
+      : {
+          mode: "shipping",
+          zoneSelection: input.defaultZoneId ? "store_default" : "buyer_selection",
+          defaultZoneId: input.defaultZoneId,
+          address: "required",
+          zone: "required",
+        },
     customer: {
-      name: "required",
-      phone: "required",
+      name: fulfillmentMethod === "pickup"
+        ? input.pickupCustomerNameRequirement ?? "required"
+        : "required",
+      phone: fulfillmentMethod === "pickup"
+        ? input.pickupCustomerPhoneRequirement ?? "required"
+        : "required",
+    },
+    quantity: {
+      maxPerSku: quantitySelectionEnabled ? CART_QUANTITY_MAX : 1,
     },
     payments: {
-      availableMethods: [...new Set(input.paymentMethods)],
+      availableMethods: [...new Set(methods)],
+      pickupPaymentReason,
     },
   };
 }
 
-function isMissing(
+/** Applies hidden-field rules before a value can reach a quote or order. */
+export function effectiveCheckoutFields(
+  cart: CartCheckoutFields,
+  policy: SalesFlowPolicy,
+): EffectiveCheckoutFields {
+  return {
+    customerName: policy.customer.name === "hidden" ? null : cart.customerName,
+    customerPhone: policy.customer.phone === "hidden" ? null : cart.customerPhone,
+    addressText: policy.delivery.address === "hidden" ? null : cart.addressText,
+    zoneId: policy.delivery.zone === "hidden" ? null : cart.zoneId,
+  };
+}
+
+function isMissingField(
   value: string | null,
   requirement: CheckoutRequirement,
 ): boolean {
   return requirement === "required" && !value;
+}
+
+function promptFor(
+  cart: CartCheckoutFields,
+  policy: SalesFlowPolicy,
+  field: CheckoutField,
+  value: string | null,
+  requirement: CheckoutRequirement,
+  step: CheckoutStepValue,
+): MissingCheckoutField | null {
+  if (requirement === "hidden") return null;
+  if (requirement === "required" && !value) {
+    return { field, step, requirement };
+  }
+  if (
+    requirement === "optional" &&
+    !value &&
+    !(field === "customerName" ? cart.customerNameSkipped : cart.customerPhoneSkipped)
+  ) {
+    return { field, step, requirement };
+  }
+  return null;
+}
+
+function checkoutFieldPrompt(
+  cart: CartCheckoutFields,
+  policy: SalesFlowPolicy,
+  options: { shippingZoneFirst?: boolean; promptOptional?: boolean },
+): MissingCheckoutField | null {
+  const fields = effectiveCheckoutFields(cart, policy);
+  const zoneRequired = policy.delivery.zone === "required";
+  if (
+    options.shippingZoneFirst &&
+    policy.delivery.mode === "shipping" &&
+    zoneRequired &&
+    !fields.zoneId
+  ) {
+    return { field: "zoneId", step: "zone", requirement: "required" };
+  }
+  if (options.promptOptional) {
+    const name = promptFor(
+      cart,
+      policy,
+      "customerName",
+      fields.customerName,
+      policy.customer.name,
+      "name",
+    );
+    if (name) return name;
+    const phone = promptFor(
+      cart,
+      policy,
+      "customerPhone",
+      fields.customerPhone,
+      policy.customer.phone,
+      "phone",
+    );
+    if (phone) return phone;
+  } else {
+    if (isMissingField(fields.customerName, policy.customer.name)) {
+      return {
+        field: "customerName",
+        step: "name",
+        requirement: policy.customer.name,
+      };
+    }
+    if (isMissingField(fields.customerPhone, policy.customer.phone)) {
+      return {
+        field: "customerPhone",
+        step: "phone",
+        requirement: policy.customer.phone,
+      };
+    }
+  }
+  if (isMissingField(fields.addressText, policy.delivery.address)) {
+    return {
+      field: "addressText",
+      step: "address",
+      requirement: policy.delivery.address,
+    };
+  }
+  if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId) {
+    return { field: "zoneId", step: "zone", requirement: "required" };
+  }
+  return null;
 }
 
 export function firstMissingCheckoutField(
@@ -96,23 +264,16 @@ export function firstMissingCheckoutField(
   policy: SalesFlowPolicy,
   options: { shippingZoneFirst?: boolean } = {},
 ): MissingCheckoutField | null {
-  const zoneRequired = policy.delivery.zone === "required";
-  if (options.shippingZoneFirst && zoneRequired && !cart.zoneId) {
-    return { field: "zoneId", step: "zone" };
-  }
-  if (isMissing(cart.customerName, policy.customer.name)) {
-    return { field: "customerName", step: "name" };
-  }
-  if (isMissing(cart.customerPhone, policy.customer.phone)) {
-    return { field: "customerPhone", step: "phone" };
-  }
-  if (isMissing(cart.addressText, policy.delivery.address)) {
-    return { field: "addressText", step: "address" };
-  }
-  if (zoneRequired && !cart.zoneId) {
-    return { field: "zoneId", step: "zone" };
-  }
-  return null;
+  return checkoutFieldPrompt(cart, policy, options);
+}
+
+/** UI prompt includes one explicit optional-field decision per buyer. */
+export function firstCheckoutPrompt(
+  cart: CartCheckoutFields,
+  policy: SalesFlowPolicy,
+  options: { shippingZoneFirst?: boolean } = {},
+): MissingCheckoutField | null {
+  return checkoutFieldPrompt(cart, policy, { ...options, promptOptional: true });
 }
 
 export function isPaymentMethodAvailable(
@@ -125,7 +286,7 @@ export function isPaymentMethodAvailable(
 export function decideCheckout(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
-  options: { shippingZoneFirst?: boolean } = {},
+  options: { shippingZoneFirst?: boolean; promptOptional?: boolean } = {},
 ): CheckoutDecision {
   if (policy.payments.availableMethods.length === 0) {
     return {
@@ -135,7 +296,7 @@ export function decideCheckout(
       paymentMethod: null,
     };
   }
-  const missing = firstMissingCheckoutField(cart, policy, options);
+  const missing = checkoutFieldPrompt(cart, policy, options);
   if (missing) {
     return {
       version: policy.version,
@@ -160,11 +321,22 @@ export function isDeliveryZoneAllowed(
   policy: SalesFlowPolicy,
   zone: { id: string; enabled: boolean } | null,
 ): boolean {
+  if (policy.delivery.mode !== "shipping") return false;
   if (!zone || !zone.enabled) return false;
   return (
     policy.delivery.zoneSelection === "buyer_selection" ||
     zone.id === policy.delivery.defaultZoneId
   );
+}
+
+export function quantityLimitExceeded(
+  items: readonly { skuId: string; quantity: number }[],
+  policy: SalesFlowPolicy,
+): { skuId: string; quantity: number; limit: number } | null {
+  const item = items.find((candidate) => candidate.quantity > policy.quantity.maxPerSku);
+  return item
+    ? { skuId: item.skuId, quantity: item.quantity, limit: policy.quantity.maxPerSku }
+    : null;
 }
 
 function incompleteCheckout(
@@ -173,40 +345,117 @@ function incompleteCheckout(
   return new AppError("checkout_incomplete", 409, { field });
 }
 
+function paymentUnavailable(policy: SalesFlowPolicy): AppError {
+  return policy.fulfillment.method === "pickup"
+    ? new AppError("pickup_payment_unavailable", 409, { field: "paymentMethod" })
+    : new AppError("payment_method_unavailable", 409);
+}
+
+export function assertCheckoutFieldsAllowed(
+  cart: CartCheckoutFields,
+  policy: SalesFlowPolicy,
+): void {
+  if (policy.customer.name === "hidden" && cart.customerName) {
+    throw new AppError("checkout_field_unavailable", 409, { field: "customerName" });
+  }
+  if (policy.customer.phone === "hidden" && cart.customerPhone) {
+    throw new AppError("checkout_field_unavailable", 409, { field: "customerPhone" });
+  }
+  if (policy.delivery.address === "hidden" && cart.addressText) {
+    throw new AppError("checkout_field_unavailable", 409, { field: "addressText" });
+  }
+  if (policy.delivery.zone === "hidden" && cart.zoneId) {
+    throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+  }
+}
+
 /**
- * Shared quote-time gate. It preserves the established field order and error
- * codes while keeping the step decision in one policy.
+ * Shared quote-time gate. Hidden fields are dropped, optional fields may be
+ * empty, and only a compatible payment method can produce a quote.
  */
 export function assertCheckoutCanQuote(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
 ) {
-  const { customerName, customerPhone, addressText, zoneId } = cart;
-  if (!customerName) throw incompleteCheckout("customerName");
-  if (!customerPhone) throw incompleteCheckout("customerPhone");
-  if (!addressText) throw incompleteCheckout("addressText");
+  const fields = effectiveCheckoutFields(cart, policy);
+  if (isMissingField(fields.customerName, policy.customer.name)) {
+    throw incompleteCheckout("customerName");
+  }
+  if (isMissingField(fields.customerPhone, policy.customer.phone)) {
+    throw incompleteCheckout("customerPhone");
+  }
+  if (isMissingField(fields.addressText, policy.delivery.address)) {
+    throw incompleteCheckout("addressText");
+  }
   if (
     policy.delivery.mode === "shipping" &&
     policy.delivery.zoneSelection === "store_default" &&
-    cart.zoneId !== policy.delivery.defaultZoneId
+    fields.zoneId !== policy.delivery.defaultZoneId
   ) {
     throw new AppError("zone_unavailable", 409);
   }
-  if (!zoneId) throw incompleteCheckout("zoneId");
+  if (policy.delivery.zone === "required" && !fields.zoneId) {
+    throw incompleteCheckout("zoneId");
+  }
   if (policy.payments.availableMethods.length === 0) {
-    throw new AppError("payment_method_unavailable", 409);
+    throw paymentUnavailable(policy);
   }
   const paymentMethod = resolveCheckoutPaymentMethod(
     policy.payments.availableMethods,
     cart.paymentMethod,
   );
   if (!paymentMethod) throw incompleteCheckout("paymentMethod");
-  return { customerName, customerPhone, addressText, zoneId, paymentMethod };
+  return { ...fields, paymentMethod };
+}
+
+function quoteFieldsMatchPolicy(
+  quote: QuoteCheckoutFields,
+  policy: SalesFlowPolicy,
+): boolean {
+  if (quote.fulfillmentMethod !== policy.fulfillment.method) return false;
+  if (
+    quote.pickupInstructionsAr !== policy.fulfillment.pickupInstructionsAr ||
+    quote.pickupInstructionsEn !== policy.fulfillment.pickupInstructionsEn
+  ) {
+    return false;
+  }
+  if (
+    quote.customerNameRequirement !== policy.customer.name ||
+    quote.customerPhoneRequirement !== policy.customer.phone
+  ) {
+    return false;
+  }
+  if (quote.quantityLimit !== policy.quantity.maxPerSku) return false;
+  if (policy.customer.name === "hidden" && quote.customerName !== null) return false;
+  if (policy.customer.phone === "hidden" && quote.customerPhone !== null) return false;
+  if (policy.delivery.address === "hidden" && quote.addressText !== null) return false;
+  if (policy.delivery.zone === "hidden" && quote.zoneId !== null) return false;
+  return true;
+}
+
+export function isQuoteCurrent(
+  quote: QuoteCheckoutFields,
+  policy: SalesFlowPolicy,
+): boolean {
+  if (!quoteFieldsMatchPolicy(quote, policy)) return false;
+  if (!isPaymentMethodAvailable(policy, quote.paymentMethod)) return false;
+  if (policy.delivery.mode === "shipping") {
+    if (policy.delivery.zoneSelection === "store_default" &&
+        quote.zoneId !== policy.delivery.defaultZoneId) {
+      return false;
+    }
+    if (policy.delivery.zone === "required" && !quote.zoneId) return false;
+  }
+  if (isMissingField(quote.customerName, policy.customer.name)) return false;
+  if (isMissingField(quote.customerPhone, policy.customer.phone)) return false;
+  if (isMissingField(quote.addressText, policy.delivery.address)) return false;
+  return true;
 }
 
 /**
- * Shared confirmation gate. It validates the quote against current store
- * policy and the cart snapshot, preserving payment and stale-trip errors.
+ * Shared confirmation gate. Every sale rule that affects the buyer decision is
+ * compared with the quote snapshot, while labels and presentation stay free to
+ * change without invalidating a quote.
  */
 export function assertCheckoutCanConfirm(input: {
   cart: CartCheckoutFields;
@@ -214,15 +463,14 @@ export function assertCheckoutCanConfirm(input: {
   policy: SalesFlowPolicy;
 }): void {
   const { cart, quote, policy } = input;
-  if (
-    policy.delivery.mode === "shipping" &&
-    policy.delivery.zoneSelection === "store_default" &&
-    quote.zoneId !== policy.delivery.defaultZoneId
-  ) {
+  if (quote.fulfillmentMethod !== policy.fulfillment.method) {
     throw new AppError("checkout_stale", 409);
   }
   if (!isPaymentMethodAvailable(policy, quote.paymentMethod)) {
-    throw new AppError("payment_method_unavailable", 409);
+    throw paymentUnavailable(policy);
+  }
+  if (!isQuoteCurrent(quote, policy)) {
+    throw new AppError("checkout_stale", 409);
   }
   if (
     cart.paymentMethod &&
@@ -231,16 +479,21 @@ export function assertCheckoutCanConfirm(input: {
   ) {
     throw new AppError("checkout_stale", 409);
   }
-  const decision = decideCheckout(
-    { ...cart, paymentMethod: quote.paymentMethod },
-    policy,
-  );
-  if (decision.missing) throw new AppError("checkout_stale", 409);
+  const fields = effectiveCheckoutFields(cart, policy);
+  if (isMissingField(fields.customerName, policy.customer.name)) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (isMissingField(fields.customerPhone, policy.customer.phone)) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (isMissingField(fields.addressText, policy.delivery.address)) {
+    throw new AppError("checkout_stale", 409);
+  }
   if (
-    cart.customerName !== quote.customerName ||
-    cart.customerPhone !== quote.customerPhone ||
-    cart.addressText !== quote.addressText ||
-    cart.zoneId !== quote.zoneId
+    fields.customerName !== quote.customerName ||
+    fields.customerPhone !== quote.customerPhone ||
+    fields.addressText !== quote.addressText ||
+    fields.zoneId !== quote.zoneId
   ) {
     throw new AppError("checkout_stale", 409);
   }

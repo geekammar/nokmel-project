@@ -11,6 +11,7 @@ type NextAction = {
   action:
     | "accept"
     | "prepare"
+    | "ready_for_pickup"
     | "ship"
     | "retry_delivery"
     | "deliver"
@@ -24,6 +25,7 @@ type NextAction = {
 type CommandName =
   | "accept"
   | "prepare"
+  | "ready_for_pickup"
   | "ship"
   | "deliver"
   | "collect"
@@ -51,6 +53,7 @@ export function OrderActions({
   revision,
   status,
   addressText: initialAddress,
+  fulfillmentMethod,
   nextAction,
   availableCommands,
   csrf,
@@ -62,6 +65,7 @@ export function OrderActions({
   revision: number;
   status: string;
   addressText: string;
+  fulfillmentMethod: "delivery" | "pickup";
   nextAction: NextAction;
   availableCommands: CommandName[];
   csrf: string;
@@ -186,6 +190,7 @@ export function OrderActions({
   const primaryIsSimple =
     primary.action === "accept" ||
     primary.action === "prepare" ||
+    primary.action === "ready_for_pickup" ||
     primary.action === "deliver" ||
     primary.action === "collect";
 
@@ -234,7 +239,11 @@ export function OrderActions({
           disabled={allDisabled}
           onClick={() => void run("primary", primary.action as CommandName)}
         >
-          {pending === "primary" ? copy.actions.saving : copy.next.actions[primary.action]}
+          {pending === "primary"
+            ? copy.actions.saving
+            : primary.action === "collect" && fulfillmentMethod === "pickup"
+              ? copy.actions.collectPickup
+              : copy.next.actions[primary.action]}
         </button>
       ) : null}
 

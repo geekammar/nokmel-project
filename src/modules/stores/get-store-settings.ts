@@ -26,6 +26,12 @@ export type StoreSettings = {
   telegramDefaultZoneId: string | null;
   telegramStorefrontMode: "classic" | "smart";
   telegramFlatFeeMinor: number | null;
+  fulfillmentMethod: "delivery" | "pickup";
+  pickupInstructionsAr: string;
+  pickupInstructionsEn: string;
+  pickupCustomerNameRequirement: "required" | "optional" | "hidden";
+  pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
+  quantitySelectionEnabled: boolean;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -59,6 +65,12 @@ export async function getStoreSettings(
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
       telegramStorefrontMode: stores.telegramStorefrontMode,
       telegramFlatFeeMinor: storeShippingZones.feeMinor,
+      fulfillmentMethod: stores.fulfillmentMethod,
+      pickupInstructionsAr: stores.pickupInstructionsAr,
+      pickupInstructionsEn: stores.pickupInstructionsEn,
+      pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
+      pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
+      quantitySelectionEnabled: stores.quantitySelectionEnabled,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,

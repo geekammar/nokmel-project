@@ -1,0 +1,123 @@
+import type { Locale } from "./locale";
+
+export type SalesProcessCopy = {
+  intro: string;
+  methodTitle: string;
+  methodHint: string;
+  delivery: string;
+  deliveryDetail: string;
+  pickup: string;
+  pickupDetail: string;
+  instructionsTitle: string;
+  instructionsAr: string;
+  instructionsEn: string;
+  instructionsHint: string;
+  customerTitle: string;
+  customerHint: string;
+  name: string;
+  phone: string;
+  required: string;
+  optional: string;
+  hidden: string;
+  quantityTitle: string;
+  quantityEnabled: string;
+  quantityHint: string;
+  paymentTitle: string;
+  walletReady: string;
+  walletDisabled: string;
+  walletIncomplete: string;
+  verificationNote: string;
+  managePayments: string;
+  impactTitle: string;
+  deliveryImpact: string;
+  pickupImpact: string;
+  save: string;
+  saving: string;
+  saved: string;
+  readOnly: string;
+  fixPayment: string;
+  instructionsError: string;
+  fieldError: string;
+};
+
+const ar: SalesProcessCopy = {
+  intro: "طريقة واحدة لكل متجر في هذه المرحلة. يحدد الاختيار الخطوات والحقول وطريقة الدفع. راجع الأثر قبل الحفظ.",
+  methodTitle: "طريقة تنفيذ الطلب",
+  methodHint: "التوصيل يحفظ العنوان والمنطقة ورسوم الشحن ووسائل الدفع الحالية كما هي.",
+  delivery: "التوصيل",
+  deliveryDetail: "العنوان والمنطقة ورسوم الشحن مطلوبة، ووسائل الدفع الحالية متاحة كما هي.",
+  pickup: "الاستلام من المتجر",
+  pickupDetail: "لا عنوان ولا منطقة ولا رسوم شحن. تظهر تعليمات الاستلام للمشتري، والدفع المتاح هو المحفظة اليدوية فقط.",
+  instructionsTitle: "تعليمات الاستلام",
+  instructionsAr: "تعليمات الاستلام بالعربية",
+  instructionsEn: "تعليمات الاستلام بالإنجليزية",
+  instructionsHint: "تظهر في مراجعة الطلب وإيصاله وتعليمات الدفع. اكتب المكان والوقت وما يحتاجه المشتري.",
+  customerTitle: "بيانات العميل في الاستلام",
+  customerHint: "في التوصيل تظل البيانات مطلوبة كما هي. في الاستلام يمكن اختيار مطلوب أو اختياري أو مخفي. الحقول المخفية لا تُحفظ في عرض السعر أو الطلب.",
+  name: "اسم العميل",
+  phone: "هاتف التواصل",
+  required: "مطلوب",
+  optional: "اختياري مع زر تخطٍّ",
+  hidden: "مخفي",
+  quantityTitle: "اختيار الكمية",
+  quantityEnabled: "السماح بأكثر من وحدة لكل صنف",
+  quantityHint: "عند التعطيل تُسمح بوحدة واحدة لكل SKU. الإضافة مرة أخرى تحافظ على الوحدة الحالية، والسلال القديمة تعرض مسار تصحيح قبل التأكيد.",
+  paymentTitle: "توافق الدفع مع الاستلام",
+  walletReady: "المحفظة اليدوية مفعّلة وجاهزة لاستلام الطلبات.",
+  walletDisabled: "المحفظة اليدوية معطّلة. لا يمكن حفظ الاستلام أو إتمام طلبات استلام جديدة قبل تفعيلها.",
+  walletIncomplete: "المحفظة مفعّلة لكن بيانات المستلم غير مكتملة. أكمل اسم ورقم مستلم التحويل أولًا.",
+  verificationNote: "يُطلب التحقق من تحويل المحفظة قبل تعليم الطلب جاهزًا للاستلام وقبل التسليم.",
+  managePayments: "فتح إعدادات الدفع",
+  impactTitle: "ما الذي يتغير بعد الحفظ؟",
+  deliveryImpact: "تظل رحلة التوصيل والدفع عند الاستلام والمحفظة كما هي. الطلبات القائمة لا تتأثر.",
+  pickupImpact: "تُخفى خطوات العنوان والمنطقة، وتصبح رسوم الشحن صفرًا، ويُعرض الدفع بالمحفظة فقط. الطلبات القائمة تظل قابلة للمعالجة.",
+  save: "حفظ طريقة البيع",
+  saving: "جارٍ الحفظ…",
+  saved: "حُفظت طريقة البيع. الطلبات الجديدة ستستخدم الإعداد الجديد.",
+  readOnly: "المتجر موقوف. يمكنك مراجعة الإعداد فقط.",
+  fixPayment: "فعّل المحفظة اليدوية وأكمل بيانات المستلم ثم أعد المحاولة.",
+  instructionsError: "اكتب تعليمات استلام عربية وإنجليزية عند اختيار الاستلام.",
+  fieldError: "راجع الحقول المحددة ثم أعد المحاولة.",
+};
+
+const en: SalesProcessCopy = {
+  intro: "One fulfillment method per store at this stage. The choice drives steps, fields and payment. Review the impact before saving.",
+  methodTitle: "Order fulfillment method",
+  methodHint: "Delivery keeps the current address, zone, shipping fee and payment methods.",
+  delivery: "Delivery",
+  deliveryDetail: "Address, zone and shipping fee are required. Current payment methods remain available.",
+  pickup: "Store pickup",
+  pickupDetail: "No address, zone or shipping fee. Buyers see pickup instructions, and the only payment method is the manual wallet.",
+  instructionsTitle: "Pickup instructions",
+  instructionsAr: "Pickup instructions in Arabic",
+  instructionsEn: "Pickup instructions in English",
+  instructionsHint: "Shown in order review, the receipt and payment instructions. Include the place, time and anything the buyer needs.",
+  customerTitle: "Customer fields for pickup",
+  customerHint: "Delivery keeps both fields required. Pickup allows required, optional or hidden. Hidden fields are never copied to a quote or order from a stale cart.",
+  name: "Customer name",
+  phone: "Contact phone",
+  required: "Required",
+  optional: "Optional with an explicit skip",
+  hidden: "Hidden",
+  quantityTitle: "Quantity selection",
+  quantityEnabled: "Allow more than one unit per SKU",
+  quantityHint: "When disabled, one unit per SKU is allowed. Adding again keeps the current unit, and older carts show a correction path before confirmation.",
+  paymentTitle: "Pickup payment compatibility",
+  walletReady: "The manual wallet is enabled and ready to receive pickup orders.",
+  walletDisabled: "The manual wallet is disabled. Pickup cannot be saved or new pickup orders completed until it is enabled.",
+  walletIncomplete: "The wallet is enabled but recipient details are incomplete. Complete the recipient name and phone first.",
+  verificationNote: "A verified wallet transfer is required before the order can be marked ready for pickup and handed over.",
+  managePayments: "Open payment settings",
+  impactTitle: "What changes after saving?",
+  deliveryImpact: "Delivery and existing COD or wallet payment stay unchanged. Existing orders are not affected.",
+  pickupImpact: "Address and zone steps are hidden, shipping becomes zero, and only wallet payment is shown. Existing orders remain processable.",
+  save: "Save sales process",
+  saving: "Saving…",
+  saved: "Sales process saved. New orders will use the new setting.",
+  readOnly: "The store is suspended. You can review this setting only.",
+  fixPayment: "Enable the manual wallet and complete the recipient details, then try again.",
+  instructionsError: "Add Arabic and English pickup instructions when pickup is selected.",
+  fieldError: "Review the highlighted fields and try again.",
+};
+
+export const salesProcessCopy: Record<Locale, SalesProcessCopy> = { ar, en };

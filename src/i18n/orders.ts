@@ -4,6 +4,7 @@ type FulfillmentStatus =
   | "pending"
   | "accepted"
   | "preparing"
+  | "ready_for_pickup"
   | "shipped"
   | "delivered"
   | "collected"
@@ -24,6 +25,7 @@ type PaymentStatus =
 type NextAction =
   | "accept"
   | "prepare"
+  | "ready_for_pickup"
   | "ship"
   | "retry_delivery"
   | "deliver"
@@ -33,6 +35,8 @@ type NextAction =
 type NextReason =
   | "awaiting_acceptance"
   | "awaiting_preparation"
+  | "awaiting_pickup_ready"
+  | "pickup_ready"
   | "awaiting_shipment"
   | "delivery_in_progress"
   | "delivery_failed"
@@ -101,6 +105,11 @@ export type OrdersCopy = {
     readOnly: string;
     orderUnavailable: string;
     returnedStockNotice: string;
+    fulfillmentMethod: string;
+    pickupInstructions: string;
+    deliveryMethod: string;
+    pickupMethod: string;
+    pickupCollected: string;
   };
   labels: {
     fulfillment: Record<FulfillmentStatus, string>;
@@ -111,6 +120,7 @@ export type OrdersCopy = {
     command: Record<
       | "accept"
       | "prepare"
+      | "ready_for_pickup"
       | "ship"
       | "deliver"
       | "collect"
@@ -130,10 +140,12 @@ export type OrdersCopy = {
   actions: {
     accept: string;
     prepare: string;
+    readyForPickup: string;
     ship: string;
     shipNow: string;
     deliver: string;
     collect: string;
+    collectPickup: string;
     retryDelivery: string;
     saving: string;
     cancelTitle: string;
@@ -223,12 +235,18 @@ const ar: OrdersCopy = {
     readOnly: "المتجر موقوف. يمكنك مراجعة الطلبات فقط.",
     orderUnavailable: "الطلب غير متاح.",
     returnedStockNotice: "أُعيد المخزون لهذا الطلب بعد إرجاع فعلي.",
+    fulfillmentMethod: "طريقة التنفيذ",
+    pickupInstructions: "تعليمات الاستلام",
+    deliveryMethod: "توصيل",
+    pickupMethod: "استلام من المتجر",
+    pickupCollected: "تم الاستلام",
   },
   labels: {
     fulfillment: {
       pending: "بانتظار القبول",
       accepted: "مقبول",
       preparing: "قيد التجهيز",
+      ready_for_pickup: "جاهز للاستلام",
       shipped: "تم الشحن",
       delivered: "تم التوصيل",
       collected: "مكتمل",
@@ -261,6 +279,7 @@ const ar: OrdersCopy = {
     command: {
       accept: "قبول الطلب",
       prepare: "بدء التجهيز",
+      ready_for_pickup: "تحديد جاهز للاستلام",
       ship: "شحن",
       deliver: "تأكيد التوصيل",
       collect: "تحصيل COD",
@@ -275,6 +294,7 @@ const ar: OrdersCopy = {
     actions: {
       accept: "اقبل الطلب",
       prepare: "ابدأ التجهيز",
+      ready_for_pickup: "حدّد الطلب جاهزًا للاستلام",
       ship: "اشحن الطلب",
       retry_delivery: "أعد محاولة التوصيل",
       deliver: "أكّد التوصيل",
@@ -284,6 +304,8 @@ const ar: OrdersCopy = {
     reasons: {
       awaiting_acceptance: "الطلب جديد ويحتاج قرار القبول.",
       awaiting_preparation: "تم قبول الطلب وينتظر بدء التجهيز.",
+      awaiting_pickup_ready: "التجهيز جارٍ وينتظر تعليم الطلب كجاهز للاستلام.",
+      pickup_ready: "الطلب جاهز للاستلام وينتظر تسليمه للعميل.",
       awaiting_shipment: "التجهيز جارٍ وينتظر الشحن.",
       delivery_in_progress: "الطلب مع شركة التوصيل وينتظر تأكيد التوصيل.",
       delivery_failed: "فشلت محاولة التوصيل ويحتاج الطلب محاولة جديدة.",
@@ -304,10 +326,12 @@ const ar: OrdersCopy = {
   actions: {
     accept: "قبول الطلب",
     prepare: "بدء التجهيز",
+    readyForPickup: "تحديد جاهز للاستلام",
     ship: "شحن الطلب",
     shipNow: "تأكيد الشحن",
     deliver: "تأكيد التوصيل",
     collect: "تأكيد تحصيل COD",
+    collectPickup: "تأكيد تسليم الطلب للعميل",
     retryDelivery: "إعادة محاولة التوصيل",
     saving: "جارٍ الحفظ…",
     cancelTitle: "إلغاء قبل الشحن",
@@ -397,12 +421,18 @@ const en: OrdersCopy = {
     readOnly: "The store is suspended. Orders are read only.",
     orderUnavailable: "The order is unavailable.",
     returnedStockNotice: "Stock was returned after an explicit physical return.",
+    fulfillmentMethod: "Fulfillment method",
+    pickupInstructions: "Pickup instructions",
+    deliveryMethod: "Delivery",
+    pickupMethod: "Store pickup",
+    pickupCollected: "Collected",
   },
   labels: {
     fulfillment: {
       pending: "Awaiting acceptance",
       accepted: "Accepted",
       preparing: "Preparing",
+      ready_for_pickup: "Ready for pickup",
       shipped: "Shipped",
       delivered: "Delivered",
       collected: "Completed",
@@ -435,6 +465,7 @@ const en: OrdersCopy = {
     command: {
       accept: "Accept order",
       prepare: "Start preparing",
+      ready_for_pickup: "Mark ready for pickup",
       ship: "Ship",
       deliver: "Confirm delivery",
       collect: "Collect COD",
@@ -449,6 +480,7 @@ const en: OrdersCopy = {
     actions: {
       accept: "Accept the order",
       prepare: "Start preparing",
+      ready_for_pickup: "Mark ready for pickup",
       ship: "Ship the order",
       retry_delivery: "Retry delivery",
       deliver: "Confirm delivery",
@@ -458,6 +490,8 @@ const en: OrdersCopy = {
     reasons: {
       awaiting_acceptance: "The order is new and needs an acceptance decision.",
       awaiting_preparation: "The order was accepted and is waiting to be prepared.",
+      awaiting_pickup_ready: "Preparing is in progress and the order is waiting to be marked ready for pickup.",
+      pickup_ready: "The order is ready and waiting for the buyer to collect it.",
       awaiting_shipment: "Preparing is in progress and the order is waiting to ship.",
       delivery_in_progress: "The order is with the carrier and needs delivery confirmation.",
       delivery_failed: "The delivery attempt failed and the order needs another attempt.",
@@ -478,10 +512,12 @@ const en: OrdersCopy = {
   actions: {
     accept: "Accept order",
     prepare: "Start preparing",
+    readyForPickup: "Mark ready for pickup",
     ship: "Ship order",
     shipNow: "Confirm shipment",
     deliver: "Confirm delivery",
     collect: "Confirm COD collected",
+    collectPickup: "Confirm buyer pickup",
     retryDelivery: "Retry delivery",
     saving: "Saving…",
     cancelTitle: "Cancel before shipping",

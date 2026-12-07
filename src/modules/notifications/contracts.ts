@@ -13,6 +13,8 @@ export const NOTIFICATION_RETRY_MAX_MS = 60 * 60_000;
 
 export const merchantEventTypes = [
   "order.placed",
+  "order.ready_for_pickup",
+  "order.collected",
   "payment.transfer_review",
   "payment.verified",
 ] as const;

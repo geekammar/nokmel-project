@@ -16,6 +16,11 @@ export default async function MerchantSettingsPage({
   const copy = dashboardCopy[locale];
   const entries = [
     {
+      key: "fulfillment",
+      href: `/${locale}/app/stores/${storeId}/settings/fulfillment`,
+      ...copy.settings.salesProcess,
+    },
+    {
       key: "storefront",
       href: `/${locale}/app/stores/${storeId}/settings/storefront`,
       ...copy.settings.storefront,

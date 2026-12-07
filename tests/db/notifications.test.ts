@@ -772,6 +772,7 @@ test("order placement writes the domain event in the same transaction and a fail
     orderNumber: placed.order.orderNumber,
     totalMinor: placed.order.totalMinor,
     currency: "EGP",
+    fulfillmentMethod: "delivery",
   });
 
   const transport = new FixtureTransport();

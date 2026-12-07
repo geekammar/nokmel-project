@@ -293,11 +293,12 @@ function OrderCard({
           needsAttention={order.needsAttention}
           hasNextAction={order.nextAction.action !== null}
           fulfillmentStatus={order.fulfillmentStatus}
+          fulfillmentMethod={order.fulfillmentMethod}
           paymentStatus={order.paymentStatus}
           copy={copy}
         />
         <p className="muted" dir="auto">
-          {order.customerName} · {placedAt}
+          {order.customerName ?? copy.common.notSet} · {placedAt}
         </p>
         <p className="order-next">
           <strong>{copy.common.nextStep}:</strong>{" "}

@@ -4,18 +4,17 @@ import type { Database, Executor } from "@/db/types";
 import {
   checkoutQuotes,
   storeShippingZones,
-  stores,
   type CheckoutQuote,
   type CheckoutQuoteLineSnapshot,
 } from "@/db/schema";
 import { AppError } from "../identity";
-import { getCheckoutPaymentOptions } from "../payments";
 import { assertBuyerActor } from "./actor";
 import { ensureOpenCartTx, loadCartItems } from "./cart";
+import { loadCheckoutPolicy } from "./policy";
 import {
   assertCheckoutCanQuote,
   isDeliveryZoneAllowed,
-  resolveSalesFlowPolicy,
+  quantityLimitExceeded,
 } from "./sales-policy";
 import { assertCheckoutKeyToken, assertQuoteId } from "./validation";
 
@@ -32,12 +31,8 @@ export async function prepareCheckoutQuoteTx(
 ): Promise<CheckoutQuote> {
   const actor = assertBuyerActor(actorInput);
   const now = input.now ?? new Date();
-  const [store] = await tx
-    .select({ status: stores.status, telegramDefaultZoneId: stores.telegramDefaultZoneId })
-    .from(stores)
-    .where(eq(stores.id, actor.storeId))
-    .limit(1);
-  if (!store || store.status !== "active") throw new AppError("store_inactive", 409);
+  const { store, wallet, policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (store.status !== "active") throw new AppError("store_inactive", 409);
   const cart = await ensureOpenCartTx(tx, actor, now);
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
@@ -48,13 +43,16 @@ export async function prepareCheckoutQuoteTx(
     }
   }
 
-  const { methods, wallet } = await getCheckoutPaymentOptions(tx, actor.storeId);
-  const policy = resolveSalesFlowPolicy({
-    defaultZoneId: store.telegramDefaultZoneId,
-    paymentMethods: methods,
-  });
+  const excess = quantityLimitExceeded(items, policy);
+  if (excess) {
+    throw new AppError("quantity_limit_exceeded", 409, {
+      field: "quantity",
+    });
+  }
+
   const { customerName, customerPhone, addressText, zoneId, paymentMethod } =
     assertCheckoutCanQuote(cart, policy);
+  const pickup = policy.fulfillment.method === "pickup";
   const paymentRecipientName =
     paymentMethod === "manual_wallet" ? wallet.recipientName : null;
   const paymentRecipientPhone =
@@ -71,26 +69,39 @@ export async function prepareCheckoutQuoteTx(
     paymentMethod === "manual_wallet" &&
     (!paymentRecipientName || !paymentRecipientPhone)
   ) {
-    throw new AppError("payment_method_unavailable", 409);
+    throw policy.fulfillment.method === "pickup"
+      ? new AppError("pickup_payment_unavailable", 409, { field: "paymentMethod" })
+      : new AppError("payment_method_unavailable", 409);
   }
 
-  const [zone] = await tx
-    .select({
-      id: storeShippingZones.id,
-      nameAr: storeShippingZones.nameAr,
-      nameEn: storeShippingZones.nameEn,
-      feeMinor: storeShippingZones.feeMinor,
-      enabled: storeShippingZones.enabled,
-    })
-    .from(storeShippingZones)
-    .where(
-      and(
-        eq(storeShippingZones.id, zoneId),
-        eq(storeShippingZones.storeId, actor.storeId),
-      ),
-    )
-    .limit(1);
-  if (!isDeliveryZoneAllowed(policy, zone)) throw new AppError("zone_unavailable", 409);
+  let zone: {
+    id: string;
+    nameAr: string;
+    nameEn: string;
+    feeMinor: number;
+  } | null = null;
+  if (!pickup) {
+    const [selected] = await tx
+      .select({
+        id: storeShippingZones.id,
+        nameAr: storeShippingZones.nameAr,
+        nameEn: storeShippingZones.nameEn,
+        feeMinor: storeShippingZones.feeMinor,
+        enabled: storeShippingZones.enabled,
+      })
+      .from(storeShippingZones)
+      .where(
+        and(
+          eq(storeShippingZones.id, zoneId ?? ""),
+          eq(storeShippingZones.storeId, actor.storeId),
+        ),
+      )
+      .limit(1);
+    if (!isDeliveryZoneAllowed(policy, selected ?? null)) {
+      throw new AppError("zone_unavailable", 409);
+    }
+    zone = selected;
+  }
 
   const lines: CheckoutQuoteLineSnapshot[] = items.map((item) => ({
     skuId: item.skuId,
@@ -103,7 +114,8 @@ export async function prepareCheckoutQuoteTx(
     lineTotalMinor: item.lineTotalMinor,
   }));
   const subtotalMinor = lines.reduce((sum, line) => sum + line.lineTotalMinor, 0);
-  const totalMinor = subtotalMinor + zone.feeMinor;
+  const shippingFeeMinor = zone?.feeMinor ?? 0;
+  const totalMinor = subtotalMinor + shippingFeeMinor;
   if (!Number.isSafeInteger(totalMinor)) throw new AppError("cart_unavailable", 409);
 
   await tx
@@ -125,21 +137,27 @@ export async function prepareCheckoutQuoteTx(
     version,
     status: "pending",
     checkoutKey: newCheckoutKey(),
+    fulfillmentMethod: policy.fulfillment.method,
+    pickupInstructionsAr: policy.fulfillment.pickupInstructionsAr,
+    pickupInstructionsEn: policy.fulfillment.pickupInstructionsEn,
     customerName,
     customerPhone,
+    customerNameRequirement: policy.customer.name,
+    customerPhoneRequirement: policy.customer.phone,
     addressText,
-    zoneId: zone.id,
-    zoneNameAr: zone.nameAr,
-    zoneNameEn: zone.nameEn,
+    zoneId: zone?.id ?? null,
+    zoneNameAr: zone?.nameAr ?? null,
+    zoneNameEn: zone?.nameEn ?? null,
     paymentMethod,
     paymentRecipientName,
     paymentRecipientPhone,
     paymentInstructionsAr,
     paymentInstructionsEn,
     paymentExpiresAt,
-    shippingFeeMinor: zone.feeMinor,
+    shippingFeeMinor,
     subtotalMinor,
     totalMinor,
+    quantityLimit: policy.quantity.maxPerSku,
     currency: "EGP",
     lines,
     createdAt: now,

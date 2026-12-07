@@ -103,6 +103,7 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   locale: { role: "secondary" },
   qty: { role: "secondary" },
   checkout_edit: { role: "secondary" },
+  checkout_skip: { role: "navigation" },
   payment_method: { role: "secondary" },
   zone: { role: "secondary", icon: storefrontIcon.address },
   home: { role: "navigation", icon: storefrontIcon.home },
@@ -222,11 +223,14 @@ function summaryLines(
   shippingFeeMinor: number,
   totalMinor: number,
   locale: "ar" | "en",
+  options: { includeShipping?: boolean } = {},
 ): string[] {
   const copy = channelBotCopy[locale];
   return [
     `${copy.subtotal}: ${formatChannelPrice(subtotalMinor, locale)}`,
-    `${storefrontIcon.shipping} ${copy.shipping}: ${shippingFeeMinor === 0 ? copy.freeShipping : formatChannelPrice(shippingFeeMinor, locale)}`,
+    ...(options.includeShipping === false
+      ? []
+      : [`${storefrontIcon.shipping} ${copy.shipping}: ${shippingFeeMinor === 0 ? copy.freeShipping : formatChannelPrice(shippingFeeMinor, locale)}`]),
     `${storefrontIcon.total} ${copy.total}: ${formatChannelPrice(totalMinor, locale)}`,
   ];
 }
@@ -235,6 +239,7 @@ const fulfillmentLabels = {
   pending: ["تم تسجيل الطلب", "Order placed"],
   accepted: ["قبله التاجر", "Accepted by merchant"],
   preparing: ["قيد التجهيز", "Preparing"],
+  ready_for_pickup: ["جاهز للاستلام", "Ready for pickup"],
   shipped: ["تم الشحن", "Shipped"],
   delivered: ["تم التسليم", "Delivered"],
   collected: ["تم التسليم", "Delivered"],
@@ -247,6 +252,7 @@ const fulfillmentIcons = {
   pending: storefrontIcon.pending,
   accepted: storefrontIcon.confirmed,
   preparing: storefrontIcon.pending,
+  ready_for_pickup: storefrontIcon.confirmed,
   shipped: storefrontIcon.shipping,
   delivered: storefrontIcon.confirmed,
   collected: storefrontIcon.confirmed,
@@ -265,6 +271,9 @@ function formatOrderDate(value: Date, locale: "ar" | "en", short = false): strin
 }
 
 function fulfillmentStatus(order: BuyerOrder, locale: "ar" | "en"): string {
+  if (order.fulfillmentStatus === "collected" && order.fulfillmentMethod === "pickup") {
+    return locale === "ar" ? "تم الاستلام" : "Collected";
+  }
   return fulfillmentLabels[order.fulfillmentStatus][locale === "ar" ? 0 : 1];
 }
 
@@ -519,16 +528,30 @@ function renderClassicView(
       ? (ar ? `ملخص ${labels.cart} بالكامل` : `Entire ${lowerFirst(labels.cart)} summary`)
       : (ar ? `ملخص ${labels.cart}` : `${labels.cart} summary`), true);
     line(`${ar ? "مجموع المنتجات" : "Items subtotal"}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
-    const shipping = view.shippingFeeMinor;
-    if (shipping == null) {
-      line(`${storefrontIcon.shipping} ${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+    if (view.fulfillmentMethod === "pickup") {
+      line(`${storefrontIcon.address} ${ar ? "طريقة التنفيذ" : "Fulfillment"}: ${ar ? "استلام من المتجر" : "Store pickup"}`);
+      if (view.pickupInstructions) {
+        line(`${copy.pickupInstructionsTitle}: ${view.pickupInstructions}`);
+      }
+      line(`${storefrontIcon.total} ${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor, locale)}`, true);
     } else {
-      line(`${storefrontIcon.shipping} ${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
-      line(`${ar ? "\u200F" : ""}━━━━━━━━━━━━━━━━`);
-      line(`${storefrontIcon.total} ${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
+      const shipping = view.shippingFeeMinor;
+      if (shipping == null) {
+        line(`${storefrontIcon.shipping} ${copy.shipping}: ${ar ? "يُحسب عند إتمام الطلب" : "Calculated at checkout"}`);
+      } else {
+        line(`${storefrontIcon.shipping} ${copy.shipping}: ${shipping === 0 ? copy.freeShipping : formatChannelPrice(shipping, locale)}`);
+        line(`${ar ? "\u200F" : ""}━━━━━━━━━━━━━━━━`);
+        line(`${storefrontIcon.total} ${ar ? "الإجمالي للدفع" : "Total to pay"}: ${formatChannelPrice(view.subtotalMinor + shipping, locale)}`, true);
+      }
+    }
+    if (view.quantityLimitExceeded) {
+      line(copy.checkoutQuantityLimit);
+    }
+    if (view.paymentUnavailable) {
+      line(copy.checkoutPickupPaymentUnavailable);
     }
 
-    const blocked = view.items.some((item) => item.unavailable || item.availableQuantity !== null);
+    const blocked = view.paymentUnavailable || view.quantityLimitExceeded || view.items.some((item) => item.unavailable || item.availableQuantity !== null);
     if (!view.editor && blocked && !items.some((item) => item.unavailable || item.availableQuantity !== null)) {
       line(ar ? "راجع الأصناف غير المتاحة أو الناقصة في الصفحات الأخرى." : "Review unavailable items or stock shortages on the other pages.");
     }
@@ -581,10 +604,23 @@ function renderClassicView(
           : view.step === "phone"
             ? view.customerPhone
             : view.addressText;
+      const requirement =
+        view.step === "name"
+          ? view.customerNameRequirement
+          : view.step === "phone"
+            ? view.customerPhoneRequirement
+            : "required";
       return {
         kind: "text",
         text: `${view.step === "address" ? (input.locale === "ar" ? "عنوان التوصيل" : "Delivery address") : copy.checkoutTitle}\n\n${prompt}${current ? `\n\n${current}` : ""}`,
         keyboard: [
+          ...(requirement === "optional"
+            ? [[button(copy.skipField, {
+                action: "checkout_skip",
+                revision: input.revision,
+                field: view.step === "name" ? "name" : "phone",
+              })]]
+            : []),
           [
             button(copy.back, { action: "back", revision: input.revision }),
             button(labels.cart, { action: "cart", revision: input.revision }),
@@ -597,8 +633,13 @@ function renderClassicView(
       const hasMethods = view.paymentMethods.length > 0;
       const lines = [
         copy.paymentChoiceTitle,
-        ...(!hasMethods ? ["", copy.noCheckoutPayments] : []),
+        ...(!hasMethods
+          ? ["", view.fulfillmentMethod === "pickup" ? copy.checkoutPickupPaymentUnavailable : copy.noCheckoutPayments]
+          : []),
         ...(hasMethods && view.zoneId ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`] : []),
+        ...(hasMethods && view.fulfillmentMethod === "pickup"
+          ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`]
+          : []),
       ];
       const methodLabels = { cod: copy.payCod, manual_wallet: copy.payWallet };
       const keyboard: TelegramKeyboard = view.paymentMethods.map((method) => [
@@ -643,7 +684,7 @@ function renderClassicView(
     if (!view.quote) {
       return {
         kind: "text",
-        text: `${copy.checkoutTitle}\n\n${copy.checkoutStale}`,
+        text: `${copy.checkoutTitle}\n\n${copy.checkoutStale}${view.quantityLimitExceeded ? `\n\n${copy.checkoutQuantityLimit}` : ""}`,
         keyboard: [
           [button(copy.checkout, { action: "checkout_start", revision: input.revision })],
           [
@@ -654,13 +695,24 @@ function renderClassicView(
       };
     }
     const quote = view.quote;
+    const pickup = quote.fulfillmentMethod === "pickup";
     const lines = [copy.reviewTitle, ""];
     for (const line of quote.lines) {
       lines.push(
         `• ${line.name} × ${line.quantity} — ${formatChannelPrice(line.lineTotalMinor, input.locale)}`,
       );
     }
-    lines.push("", ...summaryLines(quote.subtotalMinor, quote.shippingFeeMinor, quote.totalMinor, input.locale));
+    lines.push(
+      "",
+      ...summaryLines(quote.subtotalMinor, quote.shippingFeeMinor, quote.totalMinor, input.locale, {
+        includeShipping: !pickup,
+      }),
+      "",
+      `${copy.fulfillmentMethodLabel}: ${pickup ? copy.pickupMethod : copy.deliveryMethod}`,
+    );
+    if (pickup && quote.pickupInstructions) {
+      lines.push(`${copy.pickupInstructionsTitle}: ${quote.pickupInstructions}`);
+    }
     if (quote.paymentMethod === "manual_wallet") {
       lines.push("", copy.payWallet);
       if (quote.paymentRecipientName) {
@@ -680,41 +732,54 @@ function renderClassicView(
     } else {
       lines.push("", copy.codPending);
     }
-    lines.push(
-      "",
-      `${copy.nameLabel}: ${quote.customerName}`,
-      `${copy.phoneLabel}: ${quote.customerPhone}`,
-      `${copy.addressLabel}: ${quote.addressText}`,
-      ...(view.hideZoneChooser ? [] : [`${copy.zoneLabel}: ${quote.zoneName}`]),
-    );
-    const keyboard: TelegramKeyboard = [
-      [
-        button(copy.editName, { action: "checkout_edit", revision: input.revision, field: "name" }),
-        button(copy.editPhone, { action: "checkout_edit", revision: input.revision, field: "phone" }),
-      ],
-      [
-        button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" }),
-        ...(view.hideZoneChooser ? [] : [button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" })]),
-        ...(view.paymentMethods.length > 1
-          ? [button(copy.editPaymentMethod, { action: "checkout_edit", revision: input.revision, field: "payment" })]
-          : []),
-      ],
-      [
-        button(
-          quote.paymentMethod === "manual_wallet" ? copy.confirmWalletOrder : copy.confirmCod,
-          {
-            action: "confirm_cod",
-            revision: input.revision,
-            key: quote.checkoutKey,
-            version: quote.version,
-          },
-        ),
-      ],
-      [
-        button(labels.cart, { action: "cart", revision: input.revision }),
-        button(copy.home, { action: "home", revision: input.revision }),
-      ],
+    lines.push("");
+    if (quote.customerNameRequirement !== "hidden") {
+      lines.push(`${copy.nameLabel}: ${quote.customerName ?? copy.skippedField}`);
+    }
+    if (quote.customerPhoneRequirement !== "hidden") {
+      lines.push(`${copy.phoneLabel}: ${quote.customerPhone ?? copy.skippedField}`);
+    }
+    if (!pickup) {
+      lines.push(`${copy.addressLabel}: ${quote.addressText}`);
+      if (!view.hideZoneChooser) lines.push(`${copy.zoneLabel}: ${quote.zoneName}`);
+    }
+    const keyboard: TelegramKeyboard = [];
+    const identityButtons = [
+      ...(quote.customerNameRequirement !== "hidden"
+        ? [button(copy.editName, { action: "checkout_edit", revision: input.revision, field: "name" })]
+        : []),
+      ...(quote.customerPhoneRequirement !== "hidden"
+        ? [button(copy.editPhone, { action: "checkout_edit", revision: input.revision, field: "phone" })]
+        : []),
     ];
+    if (identityButtons.length) keyboard.push(identityButtons);
+    const deliveryButtons = [
+      ...(!pickup
+        ? [button(copy.editAddress, { action: "checkout_edit", revision: input.revision, field: "address" })]
+        : []),
+      ...(!pickup && !view.hideZoneChooser
+        ? [button(copy.changeZone, { action: "checkout_edit", revision: input.revision, field: "zone" })]
+        : []),
+      ...(view.paymentMethods.length > 1
+        ? [button(copy.editPaymentMethod, { action: "checkout_edit", revision: input.revision, field: "payment" })]
+        : []),
+    ];
+    if (deliveryButtons.length) keyboard.push(deliveryButtons);
+    keyboard.push([
+      button(
+        quote.paymentMethod === "manual_wallet" ? copy.confirmWalletOrder : copy.confirmCod,
+        {
+          action: "confirm_cod",
+          revision: input.revision,
+          key: quote.checkoutKey,
+          version: quote.version,
+        },
+      ),
+    ]);
+    keyboard.push([
+      button(labels.cart, { action: "cart", revision: input.revision }),
+      button(copy.home, { action: "home", revision: input.revision }),
+    ]);
     return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
   }
 
@@ -730,6 +795,10 @@ function renderClassicView(
       `${ar ? "تاريخ الطلب" : "Order date"}: ${formatOrderDate(order.createdAt, locale)}`,
       `${copy.orderStatusLabel}: ${fulfillmentStatus(order, locale)}`,
       `${ar ? "حالة الدفع" : "Payment status"}: ${paymentStatus(order, locale)}`,
+      `${copy.fulfillmentMethodLabel}: ${order.fulfillmentMethod === "pickup" ? copy.pickupMethod : copy.deliveryMethod}`,
+      ...(order.fulfillmentMethod === "pickup" && (locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn)
+        ? [`${copy.pickupInstructionsTitle}: ${locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn}`]
+        : []),
       "",
       ar ? "المنتجات" : "Items",
       ...order.lines.flatMap((line) => [
@@ -737,7 +806,9 @@ function renderClassicView(
         `${line.quantity} × ${formatProductPrice(line.unitPriceMinor, locale)} = ${formatChannelPrice(line.lineTotalMinor, locale)}`,
       ]),
       "",
-      ...summaryLines(order.subtotalMinor, order.shippingFeeMinor, order.totalMinor, locale),
+      ...summaryLines(order.subtotalMinor, order.shippingFeeMinor, order.totalMinor, locale, {
+        includeShipping: order.fulfillmentMethod !== "pickup",
+      }),
       "",
       ar ? "مسار الطلب" : "Order progress",
       ...renderOrderProgress(order, locale),
@@ -844,7 +915,11 @@ function renderClassicView(
       : ar ? "قلل قطعة −" : "Remove one −", {
       action: "qty", revision, id: product.skuId, quantity: target,
     });
-    const quantityLimit = Math.min(product.availableQuantity ?? CART_QUANTITY_MAX, CART_QUANTITY_MAX);
+    const quantityLimit = Math.min(
+      product.availableQuantity ?? CART_QUANTITY_MAX,
+      CART_QUANTITY_MAX,
+      view.maxUnitsPerSku ?? CART_QUANTITY_MAX,
+    );
     const canIncrease = inStock && quantity < quantityLimit;
     keyboard.push([...(canIncrease ? [
       button(ar ? "أضف قطعة +" : "Add one +", { action: "qty", revision, id: product.skuId, quantity: quantity + 1 }),
@@ -928,6 +1003,11 @@ export function renderWalletInstructions(
   const instructions =
     input.locale === "ar" ? order.paymentInstructionsAr : order.paymentInstructionsEn;
   if (instructions) lines.push("", `${copy.walletCustomInstructions}: ${instructions}`);
+  if (order.fulfillmentMethod === "pickup") {
+    lines.push("", `${copy.fulfillmentMethodLabel}: ${copy.pickupMethod}`);
+    const pickup = input.locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn;
+    if (pickup) lines.push(`${copy.pickupInstructionsTitle}: ${pickup}`);
+  }
   lines.push("", copy.senderPhonePrompt);
   return {
     entities: boldTitle(title),
@@ -1001,13 +1081,18 @@ export function renderReceipt(
   const labels = input.labels ?? resolveStorefrontLabels(undefined, input.locale);
   const status = paymentStatus(order, input.locale);
   const title = screenTitle(storefrontIcon.confirmed, copy.receiptTitle);
+  const pickup = order.fulfillmentMethod === "pickup"
+    ? input.locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn
+    : "";
   return {
     entities: boldTitle(title),
     text: `${title}\n\n${copy.receiptBody(
       order.orderNumber,
       formatChannelPrice(order.totalMinor, input.locale),
       status,
-    )}`,
+    )}${order.fulfillmentMethod === "pickup"
+      ? `\n\n${copy.fulfillmentMethodLabel}: ${copy.pickupMethod}${pickup ? `\n${copy.pickupInstructionsTitle}: ${pickup}` : ""}`
+      : ""}`,
     keyboard: [
       [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
         action: "receipt_order", revision: input.revision, id: order.id,

@@ -4,7 +4,9 @@ import {
   assertCheckoutCanConfirm,
   assertCheckoutCanQuote,
   decideCheckout,
+  firstCheckoutPrompt,
   isDeliveryZoneAllowed,
+  quantityLimitExceeded,
   resolveSalesFlowPolicy,
   type SalesFlowPolicy,
 } from "../../src/modules/checkout";
@@ -15,6 +17,8 @@ const ZONE_B = "22222222-2222-4222-8222-222222222222";
 type CartInput = {
   customerName: string | null;
   customerPhone: string | null;
+  customerNameSkipped: boolean;
+  customerPhoneSkipped: boolean;
   addressText: string | null;
   zoneId: string | null;
   paymentMethod: "cod" | "manual_wallet" | null;
@@ -24,6 +28,8 @@ function cart(overrides: Partial<CartInput> = {}): CartInput {
   return {
     customerName: "Buyer One",
     customerPhone: "+201000000001",
+    customerNameSkipped: false,
+    customerPhoneSkipped: false,
     addressText: "12 Nile Street, Cairo",
     zoneId: ZONE_A,
     paymentMethod: null,
@@ -34,8 +40,48 @@ function cart(overrides: Partial<CartInput> = {}): CartInput {
 function policy(
   methods: SalesFlowPolicy["payments"]["availableMethods"] = ["cod"],
   defaultZoneId: string | null = null,
+  overrides: Parameters<typeof resolveSalesFlowPolicy>[0] extends infer Input
+    ? Partial<Omit<Input, "defaultZoneId" | "paymentMethods">>
+    : never = {},
 ): SalesFlowPolicy {
-  return resolveSalesFlowPolicy({ defaultZoneId, paymentMethods: methods });
+  return resolveSalesFlowPolicy({ defaultZoneId, paymentMethods: methods, ...overrides });
+}
+
+function pickupPolicy(overrides: Record<string, unknown> = {}): SalesFlowPolicy {
+  return resolveSalesFlowPolicy({
+    defaultZoneId: null,
+    paymentMethods: ["manual_wallet", "cod"],
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من الفرع يوميًا من ١٠ إلى ٦.",
+    pickupInstructionsEn: "Pick up from the branch daily from 10 to 6.",
+    walletReady: true,
+    ...overrides,
+  });
+}
+
+function quote(
+  current: SalesFlowPolicy,
+  fields: {
+    customerName?: string | null;
+    customerPhone?: string | null;
+    addressText?: string | null;
+    zoneId?: string | null;
+    paymentMethod?: "cod" | "manual_wallet";
+  } = {},
+) {
+  return {
+    customerName: fields.customerName === undefined ? "Buyer One" : fields.customerName,
+    customerPhone: fields.customerPhone === undefined ? "+201000000001" : fields.customerPhone,
+    customerNameRequirement: current.customer.name,
+    customerPhoneRequirement: current.customer.phone,
+    addressText: fields.addressText === undefined ? "12 Nile Street, Cairo" : fields.addressText,
+    zoneId: fields.zoneId === undefined ? ZONE_A : fields.zoneId,
+    fulfillmentMethod: current.fulfillment.method,
+    pickupInstructionsAr: current.fulfillment.pickupInstructionsAr,
+    pickupInstructionsEn: current.fulfillment.pickupInstructionsEn,
+    quantityLimit: current.quantity.maxPerSku,
+    paymentMethod: fields.paymentMethod ?? current.payments.availableMethods[0],
+  };
 }
 
 function expectAppError(
@@ -51,10 +97,11 @@ function expectAppError(
   throw new Error("Expected the sales policy to reject the checkout.");
 }
 
-test("resolves the current shipping-only policy from store and payment sources", () => {
+test("resolves the delivery policy as the default for existing stores", () => {
   const storeDefault = policy(["manual_wallet", "cod", "cod"], ZONE_A);
   expect(storeDefault).toMatchObject({
     version: SALES_FLOW_POLICY_VERSION,
+    fulfillment: { method: "delivery", pickupInstructionsAr: "", pickupInstructionsEn: "" },
     delivery: {
       mode: "shipping",
       zoneSelection: "store_default",
@@ -63,7 +110,8 @@ test("resolves the current shipping-only policy from store and payment sources",
       zone: "required",
     },
     customer: { name: "required", phone: "required" },
-    payments: { availableMethods: ["manual_wallet", "cod"] },
+    quantity: { maxPerSku: 99 },
+    payments: { availableMethods: ["manual_wallet", "cod"], pickupPaymentReason: null },
   });
 
   expect(policy([], null)).toMatchObject({
@@ -72,7 +120,34 @@ test("resolves the current shipping-only policy from store and payment sources",
   });
 });
 
-test("keeps the established checkout step order and payment resolution", () => {
+test("resolves pickup with wallet-only payment, hidden delivery fields and configured customer rules", () => {
+  expect(pickupPolicy({
+    pickupCustomerNameRequirement: "optional",
+    pickupCustomerPhoneRequirement: "hidden",
+    quantitySelectionEnabled: false,
+  })).toMatchObject({
+    fulfillment: { method: "pickup" },
+    delivery: {
+      mode: "pickup",
+      zoneSelection: "none",
+      defaultZoneId: null,
+      address: "hidden",
+      zone: "hidden",
+    },
+    customer: { name: "optional", phone: "hidden" },
+    quantity: { maxPerSku: 1 },
+    payments: { availableMethods: ["manual_wallet"], pickupPaymentReason: null },
+  });
+
+  expect(pickupPolicy({ walletReady: false })).toMatchObject({
+    payments: { availableMethods: [], pickupPaymentReason: "wallet_incomplete" },
+  });
+  expect(pickupPolicy({ paymentMethods: ["cod"], walletReady: false })).toMatchObject({
+    payments: { availableMethods: [], pickupPaymentReason: "wallet_disabled" },
+  });
+});
+
+test("keeps the established delivery checkout step order", () => {
   const cod = policy();
   expect(decideCheckout(cart({ customerName: null }), cod)).toMatchObject({
     step: "name",
@@ -114,6 +189,51 @@ test("keeps the established checkout step order and payment resolution", () => {
   });
   expect(decideCheckout(cart({ customerName: null }), both)).toMatchObject({ step: "name" });
   expect(decideCheckout(cart({ customerName: null }), policy([]))).toMatchObject({ step: "payment" });
+});
+
+test("pickup skips address and zone and prompts optional fields until an explicit skip", () => {
+  const pickup = pickupPolicy({
+    pickupCustomerNameRequirement: "optional",
+    pickupCustomerPhoneRequirement: "optional",
+  });
+  const empty = cart({
+    customerName: null,
+    customerPhone: null,
+    customerNameSkipped: false,
+    customerPhoneSkipped: false,
+    addressText: null,
+    zoneId: null,
+  });
+  expect(firstCheckoutPrompt(empty, pickup)).toMatchObject({
+    field: "customerName",
+    requirement: "optional",
+  });
+  expect(decideCheckout({ ...empty, customerNameSkipped: true }, pickup, { promptOptional: true }))
+    .toMatchObject({ step: "phone" });
+  expect(decideCheckout({
+    ...empty,
+    customerNameSkipped: true,
+    customerPhoneSkipped: true,
+  }, pickup, { promptOptional: true })).toMatchObject({
+    step: "review",
+    paymentMethod: "manual_wallet",
+  });
+
+  const hidden = pickupPolicy({
+    pickupCustomerNameRequirement: "hidden",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
+  expect(decideCheckout(empty, hidden, { promptOptional: true })).toMatchObject({
+    step: "review",
+    paymentMethod: "manual_wallet",
+  });
+  expect(assertCheckoutCanQuote(empty, hidden)).toMatchObject({
+    customerName: null,
+    customerPhone: null,
+    addressText: null,
+    zoneId: null,
+    paymentMethod: "manual_wallet",
+  });
 });
 
 test("shares field, zone and payment validation between quote offers and server pricing", () => {
@@ -160,23 +280,20 @@ test("shares field, zone and payment validation between quote offers and server 
     code: "payment_method_unavailable",
   });
   expect(assertCheckoutCanQuote(cart(), policy(["manual_wallet"])).paymentMethod).toBe("manual_wallet");
+  expectAppError(() => assertCheckoutCanQuote(cart(), pickupPolicy({ walletReady: false })), {
+    code: "pickup_payment_unavailable",
+  });
 });
 
 test("confirms a quote against current policy and the cart snapshot", () => {
   const active = policy(["cod"], ZONE_A);
-  const quote = {
-    customerName: "Buyer One",
-    customerPhone: "+201000000001",
-    addressText: "12 Nile Street, Cairo",
-    zoneId: ZONE_A,
-    paymentMethod: "cod" as const,
-  };
-  expect(() => assertCheckoutCanConfirm({ cart: cart(), quote, policy: active })).not.toThrow();
+  const currentQuote = quote(active, { paymentMethod: "cod" });
+  expect(() => assertCheckoutCanConfirm({ cart: cart(), quote: currentQuote, policy: active })).not.toThrow();
 
   expectAppError(
     () => assertCheckoutCanConfirm({
       cart: cart(),
-      quote: { ...quote, zoneId: ZONE_B },
+      quote: { ...currentQuote, zoneId: ZONE_B },
       policy: active,
     }),
     { code: "checkout_stale" },
@@ -184,7 +301,7 @@ test("confirms a quote against current policy and the cart snapshot", () => {
   expectAppError(
     () => assertCheckoutCanConfirm({
       cart: cart(),
-      quote,
+      quote: currentQuote,
       policy: policy([], ZONE_A),
     }),
     { code: "payment_method_unavailable" },
@@ -192,7 +309,7 @@ test("confirms a quote against current policy and the cart snapshot", () => {
   expectAppError(
     () => assertCheckoutCanConfirm({
       cart: cart({ paymentMethod: "manual_wallet" }),
-      quote,
+      quote: currentQuote,
       policy: policy(["cod", "manual_wallet"], ZONE_A),
     }),
     { code: "checkout_stale" },
@@ -200,7 +317,7 @@ test("confirms a quote against current policy and the cart snapshot", () => {
   expectAppError(
     () => assertCheckoutCanConfirm({
       cart: cart({ addressText: "Another address" }),
-      quote,
+      quote: currentQuote,
       policy: active,
     }),
     { code: "checkout_stale" },
@@ -208,11 +325,87 @@ test("confirms a quote against current policy and the cart snapshot", () => {
   expectAppError(
     () => assertCheckoutCanConfirm({
       cart: cart({ customerName: null }),
-      quote,
+      quote: currentQuote,
       policy: active,
     }),
     { code: "checkout_stale" },
   );
+});
+
+test("invalidates a pickup quote when fulfillment, instructions or field rules change", () => {
+  const pickup = pickupPolicy();
+  const currentQuote = quote(pickup, {
+    addressText: null,
+    zoneId: null,
+    customerName: null,
+    paymentMethod: "manual_wallet",
+  });
+  const hiddenCart = cart({
+    customerName: null,
+    customerPhone: null,
+    customerNameSkipped: true,
+    customerPhoneSkipped: true,
+    addressText: null,
+    zoneId: null,
+    paymentMethod: "manual_wallet",
+  });
+  expect(() => assertCheckoutCanConfirm({
+    cart: hiddenCart,
+    quote: { ...currentQuote, customerName: null, customerPhone: null },
+    policy: pickupPolicy({
+      pickupCustomerNameRequirement: "hidden",
+      pickupCustomerPhoneRequirement: "hidden",
+    }),
+  })).toThrow();
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: hiddenCart,
+      quote: currentQuote,
+      policy: pickupPolicy({
+        pickupInstructionsEn: "A new pickup window.",
+      }),
+    }),
+    { code: "checkout_stale" },
+  );
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart({ addressText: null, zoneId: null, paymentMethod: "manual_wallet" }),
+      quote: currentQuote,
+      policy: pickupPolicy({ quantitySelectionEnabled: false }),
+    }),
+    { code: "checkout_stale" },
+  );
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart({ addressText: null, zoneId: null, paymentMethod: "manual_wallet" }),
+      quote: currentQuote,
+      policy: policy(["manual_wallet"], ZONE_A),
+    }),
+    { code: "checkout_stale" },
+  );
+});
+
+test("rejects hidden values and quantities above the server limit", () => {
+  const pickup = pickupPolicy({
+    pickupCustomerNameRequirement: "hidden",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
+  expect(assertCheckoutCanQuote(cart({
+    addressText: "Old delivery address",
+    zoneId: ZONE_A,
+    paymentMethod: "manual_wallet",
+  }), pickup)).toMatchObject({
+    customerName: null,
+    customerPhone: null,
+    addressText: null,
+    zoneId: null,
+  });
+  expect(quantityLimitExceeded([{ skuId: "sku", quantity: 2 }], pickupPolicy({
+    quantitySelectionEnabled: false,
+  }))).toEqual({ skuId: "sku", quantity: 2, limit: 1 });
+  expect(quantityLimitExceeded([{ skuId: "sku", quantity: 1 }], pickupPolicy({
+    quantitySelectionEnabled: false,
+  }))).toBeNull();
 });
 
 test("accepts only enabled zones from the active delivery selection", () => {
@@ -225,4 +418,5 @@ test("accepts only enabled zones from the active delivery selection", () => {
   expect(isDeliveryZoneAllowed(storeDefault, { id: ZONE_A, enabled: true })).toBe(true);
   expect(isDeliveryZoneAllowed(storeDefault, { id: ZONE_B, enabled: true })).toBe(false);
   expect(isDeliveryZoneAllowed(storeDefault, { id: ZONE_A, enabled: false })).toBe(false);
+  expect(isDeliveryZoneAllowed(pickupPolicy(), { id: ZONE_A, enabled: true })).toBe(false);
 });

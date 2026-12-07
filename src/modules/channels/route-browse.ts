@@ -20,20 +20,21 @@ import {
   getCartItemQuantity,
   getBuyerOrder,
   getCartStockShortages,
+  loadCheckoutPolicy,
   loadOrderByCheckoutKey,
   listBuyerOrders,
   nextCheckoutStep,
   prepareCheckoutQuoteTx,
-  resolveSalesFlowPolicy,
+  quantityLimitExceeded,
   setCartItemQuantityTx,
   setCartPaymentMethodTx,
   setCartZoneTx,
+  skipCartFieldTx,
   updateCartFieldTx,
   type BuyerActor,
   type CheckoutStepValue,
 } from "../checkout";
 import {
-  getCheckoutPaymentOptions,
   openManualPaymentAttemptTx,
   recordPaymentSenderPhoneTx,
   submitManualPaymentEvidenceTx,
@@ -353,6 +354,9 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
   if (error.code === "checkout_stale") {
     return { patch: cartPatch(session), notice: "checkout_stale" };
   }
+  if (error.code === "quantity_limit_exceeded") {
+    return { patch: cartPatch(session), notice: "checkout_quantity_limit" };
+  }
   if (error.code === "out_of_stock") {
     return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   }
@@ -360,6 +364,7 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
     error.code === "cart_empty" ||
     error.code === "cart_unavailable" ||
     error.code === "checkout_incomplete" ||
+    error.code === "checkout_field_unavailable" ||
     error.code === "zone_unavailable"
   ) {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
@@ -372,6 +377,9 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
   }
   if (error.code === "payment_method_unavailable") {
     return { patch: checkoutPatch(session, "payment", null), notice: "checkout_payment_unavailable" };
+  }
+  if (error.code === "pickup_payment_unavailable") {
+    return { patch: cartPatch(session), notice: "checkout_pickup_payment_unavailable" };
   }
   return null;
 }
@@ -412,9 +420,23 @@ async function advanceCheckout(
   }
   const shortages = await getCartStockShortages(executor, actor.storeId, cart.items);
   if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
-  const settings = await getPublicStorefront(executor, actor.storeId);
-  const { methods } = await getCheckoutPaymentOptions(executor, actor.storeId);
-  const zoneId = settings.telegramDefaultZoneId;
+  const { policy } = await loadCheckoutPolicy(executor, actor.storeId);
+  if (quantityLimitExceeded(cart.items, policy)) {
+    return { patch: cartPatch(session), notice: "checkout_quantity_limit" };
+  }
+  if (policy.payments.availableMethods.length === 0) {
+    if (policy.fulfillment.method === "pickup") {
+      return {
+        patch: cartPatch(session),
+        notice: "checkout_pickup_payment_unavailable",
+      };
+    }
+    return {
+      patch: checkoutPatch(session, "payment", null),
+      notice: "checkout_payment_unavailable",
+    };
+  }
+  const zoneId = policy.delivery.mode === "shipping" ? policy.delivery.defaultZoneId : null;
   if (zoneId && cart.cart.zoneId !== zoneId) {
     try {
       await setCartZoneTx(executor, actor, { zoneId, now });
@@ -428,10 +450,6 @@ async function advanceCheckout(
     ? await listEnabledShippingZones(executor, actor.storeId)
     : [];
   const currentZoneId = zoneId ?? regionalZones.find((zone) => zone.id === cart.cart?.zoneId)?.id ?? null;
-  const policy = resolveSalesFlowPolicy({
-    defaultZoneId: zoneId,
-    paymentMethods: methods,
-  });
   const step = nextCheckoutStep({ ...cart.cart, zoneId: currentZoneId }, policy, {
     shippingZoneFirst: true,
   });
@@ -475,6 +493,10 @@ export async function routeCallback(
         notice: "order_confirmed",
       };
     } catch (error) {
+      if (error instanceof AppError && error.code === "checkout_stale") {
+        const fresh = await advanceCheckout(executor, session, actor, now);
+        return { ...fresh, notice: fresh.notice === "none" ? "checkout_stale" : fresh.notice };
+      }
       const failure = checkoutFailure(error, session);
       if (failure) return failure;
       throw error;
@@ -837,7 +859,15 @@ export async function routeCallback(
     }
     case "checkout_edit": {
       if (session.view !== "checkout") return { patch: {}, notice: "stale_menu" };
-      if (callback.field === "zone" && (await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+      const { policy } = await loadCheckoutPolicy(executor, actor.storeId);
+      if (
+        (callback.field === "zone" && policy.delivery.mode !== "shipping") ||
+        (callback.field === "address" && policy.delivery.address === "hidden") ||
+        (callback.field === "name" && policy.customer.name === "hidden") ||
+        (callback.field === "phone" && policy.customer.phone === "hidden") ||
+        (callback.field === "payment" && policy.payments.availableMethods.length < 2) ||
+        (callback.field === "zone" && policy.delivery.defaultZoneId)
+      ) {
         return advanceCheckout(executor, session, actor, now);
       }
       const step = callback.field;
@@ -845,6 +875,22 @@ export async function routeCallback(
         patch: checkoutPatch(session, step, null),
         notice: "none",
       };
+    }
+    case "checkout_skip": {
+      if (session.view !== "checkout" || session.checkoutStep !== callback.field) {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      try {
+        await skipCartFieldTx(executor, actor, {
+          field: callback.field === "name" ? "customerName" : "customerPhone",
+          now,
+        });
+      } catch (error) {
+        const failure = checkoutFailure(error, session);
+        if (failure) return failure;
+        throw error;
+      }
+      return advanceCheckout(executor, session, actor, now);
     }
     case "payment_method": {
       if (session.view !== "checkout" || session.checkoutStep !== "payment") {

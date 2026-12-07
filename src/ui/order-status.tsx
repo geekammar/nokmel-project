@@ -8,6 +8,7 @@ const fulfillmentTone: Record<FulfillmentStatus, Tone> = {
   pending: "info",
   accepted: "progress",
   preparing: "progress",
+  ready_for_pickup: "warning",
   shipped: "info",
   delivered: "success",
   collected: "success",
@@ -65,12 +66,14 @@ export function OrderStatusFacts({
   needsAttention,
   hasNextAction,
   fulfillmentStatus,
+  fulfillmentMethod = "delivery",
   paymentStatus,
   copy,
 }: {
   needsAttention: boolean;
   hasNextAction: boolean;
   fulfillmentStatus: FulfillmentStatus;
+  fulfillmentMethod?: "delivery" | "pickup";
   paymentStatus: PaymentStatus;
   copy: OrdersCopy;
 }) {
@@ -97,7 +100,9 @@ export function OrderStatusFacts({
         <dd>
           <span className={`badge badge-tone-${fTone} badge-order-${fulfillmentStatus}`}>
             <ToneIcon tone={fTone} />
-            {copy.labels.fulfillment[fulfillmentStatus]}
+            {fulfillmentStatus === "collected" && fulfillmentMethod === "pickup"
+              ? copy.common.pickupCollected
+              : copy.labels.fulfillment[fulfillmentStatus]}
           </span>
         </dd>
       </div>

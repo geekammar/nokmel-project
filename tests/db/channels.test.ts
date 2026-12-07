@@ -42,6 +42,7 @@ import {
   issueInvitation,
   getStoreSettings,
   updateStoreSettings,
+  updateSalesProcessSettings,
 } from "../../src/modules/stores";
 import {
   confirmTelegramBotLink,
@@ -1688,6 +1689,174 @@ async function openQuantityWidget(
   return { product, widget };
 }
 
+async function enablePickup(
+  tenant: { storeId: string; merchant: Principal },
+  input: { name?: "required" | "optional" | "hidden"; phone?: "required" | "optional" | "hidden" } = {},
+) {
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  return updateSalesProcessSettings(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من فرع وسط البلد يوميًا من ١٠ إلى ٦.",
+    pickupInstructionsEn: "Pick up from the downtown branch daily from 10 to 6.",
+    pickupCustomerNameRequirement: input.name ?? "required",
+    pickupCustomerPhoneRequirement: input.phone ?? "required",
+    quantitySelectionEnabled: true,
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+}
+
+async function finishPickupCheckout(
+  tenant: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  buyerId: string,
+  input: { name?: string; phone?: string } = {},
+) {
+  const { session } = await buyerSession(tenant.connectionId, buyerId);
+  expect(session.view).toBe("cart");
+  expect(
+    await clickButton(tenant, provider, buyerId, session.activeMessageId!, (text) => text === "Continue to checkout"),
+  ).toBe("processed");
+  let buyer = await buyerSession(tenant.connectionId, buyerId);
+  expect(buyer.session.checkoutStep).toBe("name");
+  expect(await sendText(tenant, provider, buyerId, input.name ?? "Pickup Buyer")).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  expect(buyer.session.checkoutStep).toBe("phone");
+  expect(await sendText(tenant, provider, buyerId, input.phone ?? "+201000000001")).toBe("processed");
+  buyer = await buyerSession(tenant.connectionId, buyerId);
+  expect(buyer.session.checkoutStep).toBe("review");
+  const review = provider.message(buyer.session.activeMessageId!);
+  expect(review?.text).toContain("Fulfillment: Store pickup");
+  expect(review?.text).toContain("Pick up from the downtown branch daily from 10 to 6.");
+  expect(review?.text).not.toContain("Shipping:");
+  expect(review?.text).not.toContain("12 Nile Street");
+  const confirmData = callbackButton(provider, buyer.session.activeMessageId!, (text) =>
+    text.includes("Confirm order"),
+  );
+  return { buyerId: buyer.buyer.id, reviewMessageId: buyer.session.activeMessageId!, confirmData };
+}
+
+test("offers an explicit skip for optional pickup fields and hides the hidden phone", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { wallet: true, onHand: 2 });
+  await enablePickup(tenant, { name: "optional", phone: "hidden" });
+  const buyerId = "500001";
+  expect(await sendText(tenant, provider, buyerId, `/start p_${tenant.product.id}`)).toBe("processed");
+  expect(await clickButton(tenant, provider, buyerId, (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!, (text) => text === "Add to your cart")).toBe("processed");
+  expect(await clickButton(tenant, provider, buyerId, (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!, (text) => text.startsWith("Continue to cart ("))).toBe("processed");
+  expect(await clickButton(tenant, provider, buyerId, (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!, (text) => text === "Continue to checkout")).toBe("processed");
+  const nameStep = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(nameStep.checkoutStep).toBe("name");
+  expect(provider.message(nameStep.activeMessageId!)?.keyboard?.flat().map((button) => button.text)).toContain("Skip");
+  expect(await clickButton(tenant, provider, buyerId, nameStep.activeMessageId!, (text) => text === "Skip")).toBe("processed");
+  const review = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(review.checkoutStep).toBe("review");
+  expect(provider.message(review.activeMessageId!)?.text).toContain("Name: Skipped");
+  expect(provider.message(review.activeMessageId!)?.text).not.toContain("Phone:");
+  const confirmData = callbackButton(provider, review.activeMessageId!, (text) => text.includes("Confirm order"));
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(),
+    from: buyerId,
+    messageId: review.activeMessageId!,
+    data: confirmData,
+  }), provider)).toBe("processed");
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, review.buyerId)));
+  expect(order).toMatchObject({ customerName: null, customerPhone: null });
+});
+
+test("returns to a newly required pickup field when confirming an old review", async () => {
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(await adminPrincipal(), provider, { wallet: true, onHand: 2 });
+  const from = "500001";
+  const session = async () => (await buyerSession(tenant.connectionId, from)).session;
+  const click = async (matches: (text: string) => boolean) =>
+    clickButton(tenant, provider, from, (await session()).activeMessageId!, matches);
+
+  await enablePickup(tenant, { name: "hidden", phone: "hidden" });
+  expect(await sendText(tenant, provider, from, `/start p_${tenant.product.id}`)).toBe("processed");
+  expect(await click((text) => text === "Add to your cart")).toBe("processed");
+  expect(await click((text) => text.startsWith("Continue to cart ("))).toBe("processed");
+  expect(await click((text) => text === "Continue to checkout")).toBe("processed");
+  expect((await session()).checkoutStep).toBe("review");
+
+  await enablePickup(tenant, { name: "required", phone: "hidden" });
+  expect(await click((text) => text.includes("Confirm order"))).toBe("processed");
+  expect((await session()).checkoutStep).toBe("name");
+  expect(await sendText(tenant, provider, from, "Pickup Buyer")).toBe("processed");
+  expect((await session()).checkoutStep).toBe("review");
+  expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toHaveLength(0);
+});
+
+test("completes Classic and Smart pickup checkout without delivery fields and returns to Classic", async () => {
+  const previousFlag = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
+  process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
+  try {
+    const admin = await adminPrincipal();
+    const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+    const tenant = await checkoutTenant(admin, provider, { wallet: true, onHand: 5 });
+    await enablePickup(tenant);
+
+    expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
+    expect(await clickButton(tenant, provider, "500001", (await buyerSession(tenant.connectionId, "500001")).session.activeMessageId!, (text) => text === "Add to your cart")).toBe("processed");
+    expect(
+      await clickButton(tenant, provider, "500001", (await buyerSession(tenant.connectionId, "500001")).session.activeMessageId!, (text) => text.startsWith("Continue to cart (")),
+    ).toBe("processed");
+    const classic = await finishPickupCheckout(tenant, provider, "500001");
+    expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+      updateId: nextUpdateId(),
+      from: "500001",
+      messageId: classic.reviewMessageId,
+      data: classic.confirmData,
+    }), provider)).toBe("processed");
+    const [classicOrder] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, classic.buyerId)));
+    expect(classicOrder).toMatchObject({
+      fulfillmentMethod: "pickup",
+      addressText: null,
+      zoneId: null,
+      shippingFeeMinor: 0,
+      totalMinor: 12_500,
+    });
+
+    await allowPilot(tenant);
+    expect(await sendText(tenant, provider, "500002", `/start p_${tenant.product.id}`)).toBe("processed");
+    const smart = (await buyerSession(tenant.connectionId, "500002")).session;
+    expect(smart.activeMessageKind).toBe("rich");
+    expect(await clickButton(tenant, provider, "500002", smart.activeMessageId!, (text) => text.includes("Add to your cart"))).toBe("processed");
+    expect(
+      await clickButton(tenant, provider, "500002", (await buyerSession(tenant.connectionId, "500002")).session.activeMessageId!, (text) => text.startsWith("Continue to cart (")),
+    ).toBe("processed");
+    const smartCheckout = await finishPickupCheckout(tenant, provider, "500002");
+    expect(provider.message(smartCheckout.reviewMessageId)?.text).not.toContain("<h1>");
+    expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+      updateId: nextUpdateId(),
+      from: "500002",
+      messageId: smartCheckout.reviewMessageId,
+      data: smartCheckout.confirmData,
+    }), provider)).toBe("processed");
+    const [smartOrder] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.storeId, tenant.storeId), eq(orders.buyerId, smartCheckout.buyerId)));
+    expect(smartOrder.fulfillmentMethod).toBe("pickup");
+
+    expect(await sendText(tenant, provider, "500002", "/simple")).toBe("processed");
+    const recovered = (await buyerSession(tenant.connectionId, "500002")).session;
+    expect(recovered.simpleView).toBe(true);
+    expect(recovered.view).toBe("home");
+  } finally {
+    if (previousFlag === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
+    else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousFlag;
+  }
+});
+
 async function checkoutToReview(
   tenant: { connectionId: string; secret: string },
   provider: FixtureProvider,
@@ -1920,12 +2089,11 @@ test("applies a fixed or free fee without a regional option and rejects an outda
   const confirm = (text: string) => text.includes("Confirm order");
   await clickButton(tenant, provider, buyerId, review.reviewMessageId, confirm);
   expect(await db.select().from(orders)).toHaveLength(0);
-  const cart = (await buyerSession(tenant.connectionId, buyerId)).session;
-  expect(cart.view).toBe("cart");
-  await clickButton(tenant, provider, buyerId, cart.activeMessageId!, (text) => text === "Continue to checkout");
-  const updated = (await buyerSession(tenant.connectionId, buyerId)).session;
-  expect(provider.message(updated.activeMessageId!)?.text).toContain("Free shipping");
-  await clickButton(tenant, provider, buyerId, updated.activeMessageId!, confirm);
+  const refreshed = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(refreshed.view).toBe("checkout");
+  const refreshedMessage = provider.message(refreshed.activeMessageId!);
+  expect(refreshedMessage?.text).toContain("Free shipping");
+  await clickButton(tenant, provider, buyerId, refreshed.activeMessageId!, confirm);
   const [placed] = await db.select().from(orders);
   expect(placed.shippingFeeMinor).toBe(0);
   expect(placed.totalMinor).toBe(12_500);

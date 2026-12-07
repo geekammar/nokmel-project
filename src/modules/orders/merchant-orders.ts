@@ -67,7 +67,7 @@ function withAction(order: Order, paymentException = false): MerchantOrderListIt
   const nextAction = nextOrderAction(order.fulfillmentStatus, {
     ...order,
     paymentException,
-  });
+  }, order.fulfillmentMethod);
   return {
     ...order,
     nextAction,
@@ -87,6 +87,11 @@ function attentionOrderWhere() {
       eq(orders.paymentMethod, "cod"),
       eq(orders.paymentStatus, "cod_pending"),
       inArray(orders.fulfillmentStatus, ["pending", "delivery_failed", "delivered"]),
+    ),
+    and(
+      eq(orders.fulfillmentMethod, "pickup"),
+      eq(orders.fulfillmentStatus, "ready_for_pickup"),
+      eq(orders.paymentStatus, "wallet_verified"),
     ),
     and(
       eq(orders.paymentMethod, "manual_wallet"),
@@ -165,7 +170,7 @@ export async function loadOrderDetail(
   const nextAction = nextOrderAction(order.fulfillmentStatus, {
     ...order,
     paymentException: payment.exceptionOpen,
-  });
+  }, order.fulfillmentMethod);
   return {
     ...order,
     lines,
@@ -173,7 +178,7 @@ export async function loadOrderDetail(
     nextAction,
     needsAttention: nextAction.needsAttention,
     canOperate: true,
-    availableCommands: availableOrderCommands(order.fulfillmentStatus, order),
+    availableCommands: availableOrderCommands(order.fulfillmentStatus, order, order.fulfillmentMethod),
     payment,
     access: { role: "member", storeStatus: "active" },
   };

@@ -25,6 +25,7 @@ export {
 export {
   enqueueMerchantEventTx,
   enqueueOrderPlacedTx,
+  enqueueOrderStatusTx,
   enqueuePaymentVerifiedTx,
   enqueueTransferReviewTx,
   type EnqueuedNotificationEvent,

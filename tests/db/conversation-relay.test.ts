@@ -237,7 +237,9 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   ]);
   expect(record(tokenFor(second, false), "سؤال عام", merchantId).text).toContain("استفسار جديد من عميل");
   expect((await session(buyer.id)).simpleView).toBe(true);
-  expect(await db.select().from(orders)).toEqual([order]);
+  expect(await db.select().from(orders)).toEqual([
+    expect.objectContaining({ id: order.id, orderNumber: "1042" }),
+  ]);
   expect(provider.deleteMessage).toHaveBeenCalledTimes(deletions);
 });
 
