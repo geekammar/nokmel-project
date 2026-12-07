@@ -14,6 +14,7 @@ import {
   getCartStockAvailability,
   getQuoteForBuyer,
   listBuyerOrders,
+  isDeliveryZoneAllowed,
   isPaymentMethodAvailable,
   nextCheckoutStep,
   quoteLines,
@@ -171,9 +172,15 @@ export async function loadChannelView(
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
         : null;
     const zones = await listEnabledShippingZones(executor, storefront.id, { includeFlatRate: true });
-    const quote = loadedQuote?.status === "pending" && isPaymentMethodAvailable(policy, loadedQuote.paymentMethod) && (!defaultZone || loadedQuote.zoneId === defaultZone) &&
-      zones.some((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
-      ? loadedQuote : null;
+    const quotedZone = loadedQuote
+      ? zones.find((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
+      : undefined;
+    const quote =
+      loadedQuote?.status === "pending" &&
+      isPaymentMethodAvailable(policy, loadedQuote.paymentMethod) &&
+      isDeliveryZoneAllowed(policy, quotedZone ?? null)
+        ? loadedQuote
+        : null;
     const selectedZone = zones.find(
       (zone) => zone.id === (quote?.zoneId ?? cart.cart?.zoneId),
     );

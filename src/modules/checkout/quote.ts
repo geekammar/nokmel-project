@@ -53,15 +53,8 @@ export async function prepareCheckoutQuoteTx(
     defaultZoneId: store.telegramDefaultZoneId,
     paymentMethods: methods,
   });
-  const paymentMethod = assertCheckoutCanQuote(cart, policy);
-  const zoneId = cart.zoneId;
-  const customerName = cart.customerName;
-  const customerPhone = cart.customerPhone;
-  const addressText = cart.addressText;
-  if (!zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
-  if (!customerName) throw new AppError("checkout_incomplete", 409, { field: "customerName" });
-  if (!customerPhone) throw new AppError("checkout_incomplete", 409, { field: "customerPhone" });
-  if (!addressText) throw new AppError("checkout_incomplete", 409, { field: "addressText" });
+  const { customerName, customerPhone, addressText, zoneId, paymentMethod } =
+    assertCheckoutCanQuote(cart, policy);
   const paymentRecipientName =
     paymentMethod === "manual_wallet" ? wallet.recipientName : null;
   const paymentRecipientPhone =

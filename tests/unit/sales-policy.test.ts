@@ -138,7 +138,14 @@ test("shares field, zone and payment validation between quote offers and server 
     code: "checkout_incomplete",
     field: "paymentMethod",
   });
-  expect(assertCheckoutCanQuote(cart({ paymentMethod: "cod" }), noDefault)).toBe("cod");
+  const completedCart = cart({ paymentMethod: "cod" });
+  expect(assertCheckoutCanQuote(completedCart, noDefault)).toEqual({
+    customerName: completedCart.customerName,
+    customerPhone: completedCart.customerPhone,
+    addressText: completedCart.addressText,
+    zoneId: completedCart.zoneId,
+    paymentMethod: "cod",
+  });
 
   const defaulted = policy(["cod"], ZONE_A);
   expectAppError(() => assertCheckoutCanQuote(cart({ zoneId: ZONE_B }), defaulted), {
@@ -147,12 +154,12 @@ test("shares field, zone and payment validation between quote offers and server 
   expectAppError(() => assertCheckoutCanQuote(cart({ zoneId: null }), defaulted), {
     code: "zone_unavailable",
   });
-  expect(assertCheckoutCanQuote(cart(), defaulted)).toBe("cod");
+  expect(assertCheckoutCanQuote(cart(), defaulted).paymentMethod).toBe("cod");
 
   expectAppError(() => assertCheckoutCanQuote(cart(), policy([])), {
     code: "payment_method_unavailable",
   });
-  expect(assertCheckoutCanQuote(cart(), policy(["manual_wallet"]))).toBe("manual_wallet");
+  expect(assertCheckoutCanQuote(cart(), policy(["manual_wallet"])).paymentMethod).toBe("manual_wallet");
 });
 
 test("confirms a quote against current policy and the cart snapshot", () => {

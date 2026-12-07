@@ -180,11 +180,11 @@ function incompleteCheckout(
 export function assertCheckoutCanQuote(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
-): PaymentMethodValue {
-  const missing = firstMissingCheckoutField(cart, policy);
-  if (missing && missing.field !== "zoneId") {
-    throw incompleteCheckout(missing.field);
-  }
+) {
+  const { customerName, customerPhone, addressText, zoneId } = cart;
+  if (!customerName) throw incompleteCheckout("customerName");
+  if (!customerPhone) throw incompleteCheckout("customerPhone");
+  if (!addressText) throw incompleteCheckout("addressText");
   if (
     policy.delivery.mode === "shipping" &&
     policy.delivery.zoneSelection === "store_default" &&
@@ -192,7 +192,7 @@ export function assertCheckoutCanQuote(
   ) {
     throw new AppError("zone_unavailable", 409);
   }
-  if (missing) throw incompleteCheckout(missing.field);
+  if (!zoneId) throw incompleteCheckout("zoneId");
   if (policy.payments.availableMethods.length === 0) {
     throw new AppError("payment_method_unavailable", 409);
   }
@@ -201,7 +201,7 @@ export function assertCheckoutCanQuote(
     cart.paymentMethod,
   );
   if (!paymentMethod) throw incompleteCheckout("paymentMethod");
-  return paymentMethod;
+  return { customerName, customerPhone, addressText, zoneId, paymentMethod };
 }
 
 /**
