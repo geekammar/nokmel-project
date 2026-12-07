@@ -80,6 +80,7 @@ function quote(
     pickupInstructionsAr: current.fulfillment.pickupInstructionsAr,
     pickupInstructionsEn: current.fulfillment.pickupInstructionsEn,
     quantityLimit: current.quantity.maxPerSku,
+    inventoryTracking: current.inventory.trackingEnabled,
     paymentMethod: fields.paymentMethod ?? current.payments.availableMethods[0],
   };
 }
@@ -111,6 +112,7 @@ test("resolves the delivery policy as the default for existing stores", () => {
     },
     customer: { name: "required", phone: "required" },
     quantity: { maxPerSku: 99 },
+    inventory: { trackingEnabled: true },
     payments: { availableMethods: ["manual_wallet", "cod"], pickupPaymentReason: null },
   });
 
@@ -327,6 +329,45 @@ test("confirms a quote against current policy and the cart snapshot", () => {
       cart: cart({ customerName: null }),
       quote: currentQuote,
       policy: active,
+    }),
+    { code: "checkout_stale" },
+  );
+});
+
+test("pins inventory tracking in the quote and rejects a mode change at confirmation", () => {
+  const tracked = policy(["cod"], ZONE_A);
+  const untracked = policy(["cod"], ZONE_A, { inventoryTrackingEnabled: false });
+  expect(tracked.inventory.trackingEnabled).toBe(true);
+  expect(untracked.inventory.trackingEnabled).toBe(false);
+
+  const trackedQuote = quote(tracked);
+  expect(trackedQuote.inventoryTracking).toBe(true);
+  expect(() => assertCheckoutCanConfirm({
+    cart: cart(),
+    quote: trackedQuote,
+    policy: tracked,
+  })).not.toThrow();
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart(),
+      quote: trackedQuote,
+      policy: untracked,
+    }),
+    { code: "checkout_stale" },
+  );
+
+  const untrackedQuote = quote(untracked);
+  expect(untrackedQuote.inventoryTracking).toBe(false);
+  expect(() => assertCheckoutCanConfirm({
+    cart: cart(),
+    quote: untrackedQuote,
+    policy: untracked,
+  })).not.toThrow();
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart(),
+      quote: untrackedQuote,
+      policy: tracked,
     }),
     { code: "checkout_stale" },
   );

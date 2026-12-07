@@ -44,22 +44,62 @@ cart.
 
 ## Confirmation and inventory
 
-Quotes snapshot fulfillment, pickup instructions, customer requirements and the
-quantity limit. Confirmation compares those sale rules, the chosen payment method,
-the cart and current price/stock. Any material change invalidates the quote, keeps
-the cart, and the Telegram route immediately prepares a fresh review. Label-only
-storefront changes do not invalidate a quote.
+Quotes snapshot fulfillment, pickup instructions, customer requirements, the
+quantity limit and the inventory tracking mode. Confirmation compares those sale
+rules, the chosen payment method, the cart and current price/stock. Any material
+change invalidates the quote, keeps the cart, and the Telegram route immediately
+prepares a fresh review. Label-only storefront changes do not invalidate a quote.
 
 Pickup reserves stock at order creation and consumes the reservation at handover
 (`collect`). Cancellation before handover releases it. Delivery still consumes at
 `ship`. Payment status remains separate from fulfillment, so a pickup handover
 does not rewrite a verified wallet payment.
 
+## Optional inventory tracking
+
+"طريقة البيع والتنفيذ" owns one store-level `inventory_tracking_enabled` setting,
+enabled by default for existing and new stores. The save keeps store write
+permission, the shared settings revision and an operation key. A replay with the
+same key returns the same revision.
+
+While tracking is disabled:
+
+- Published, sale-enabled products are offered in catalog, product cards, Classic,
+  Smart and cart views without an available-quantity requirement. Archived
+  products, disabled categories and `sale_enabled = false` remain unbuyable, and
+  the quantity-selection limit still applies to every write path.
+- New quotes and orders are created without a stock check, reservation or
+  deduction. Shipping, pickup handover, cancellation, payment expiry and returns
+  do not touch stock or create a reservation. On-hand balances are left intact.
+- Existing orders use the tracking mode pinned on the order. A tracked order still
+  consumes, releases and restocks its reservation after the store setting changes.
+
+Re-enabling tracking requires an explicit `inventoryReviewConfirmed` acknowledgement
+from the merchant after reviewing on-hand stock and active reservations. The
+settings page shows the active reservation count and links to the existing product
+inventory editor. Re-enabling does not clear balances or reservations.
+
+The mode is pinned in `checkout_quotes.inventory_tracking` and
+`orders.inventory_tracking`. A quote created before a toggle is rejected with
+`checkout_stale` at confirmation, the cart is kept and a fresh review is prepared.
+Confirmation locks the store row for share and the setting update locks it for
+update, so the two decisions serialize at the same boundary.
+
 ## Schema and release
 
 Migration `0023` adds the fulfillment enums, store sales settings, nullable
 delivery fields on quotes/orders, customer skip flags and the
-`ready_for_pickup` status/command. New columns are nullable or have defaults so
-the application revision that is live before this batch can still read and write
-the schema during the migration window. Apply `0023` on Staging before shipping
-the application revision; the Staging deploy workflow does not migrate data.
+`ready_for_pickup` status/command. Migration `0024` adds only defaulted tracking
+columns: `stores.inventory_tracking_enabled = true`,
+`stores.inventory_tracking_reviewed_at` (nullable), and
+`checkout_quotes.inventory_tracking` / `orders.inventory_tracking = true`.
+Existing data therefore stays tracked. Apply the migration on Staging before
+shipping the application revision; the Staging deploy workflow does not migrate
+data.
+
+After the first untracked order exists, the previous application revision cannot
+process that order: it expects a reservation for shipping, handover, cancellation
+and return. Before rolling back to the previous application revision, verify
+that every store has tracking enabled, every existing order is tracked, and no
+untracked quote can still be confirmed. Keep the migration columns during
+application rollback.

@@ -1,7 +1,7 @@
 import type { ChannelBuyerSession } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import { getBuyerProduct } from "../catalog";
-import { setCartItemQuantityTx } from "../checkout";
+import { loadCheckoutPolicy, setCartItemQuantityTx } from "../checkout";
 import { AppError } from "../identity";
 import { lockStockForSkus, sumActiveReservations } from "../inventory";
 import { decodeQuantityRequest } from "./quantity-widget";
@@ -33,10 +33,13 @@ export async function routeQuantityRequest(
     productId: session.productId,
   });
   if (!product?.inStock || product.priceMinor !== request.priceMinor) return refresh;
+  const { policy } = await loadCheckoutPolicy(tx, session.storeId);
   // Match checkout's inventory availability policy. Adding to a cart creates no reservation.
-  const [stock] = await lockStockForSkus(tx, session.storeId, [product.skuId]);
-  const reserved = await sumActiveReservations(tx, session.storeId, [product.skuId]);
-  if (!stock || stock.onHand - (reserved.get(product.skuId) ?? 0) < request.quantity) return refresh;
+  if (policy.inventory.trackingEnabled) {
+    const [stock] = await lockStockForSkus(tx, session.storeId, [product.skuId]);
+    const reserved = await sumActiveReservations(tx, session.storeId, [product.skuId]);
+    if (!stock || stock.onHand - (reserved.get(product.skuId) ?? 0) < request.quantity) return refresh;
+  }
 
   try {
     await setCartItemQuantityTx(tx, {

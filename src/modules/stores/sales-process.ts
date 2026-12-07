@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
-import { stores } from "@/db/schema";
+import { inventoryReservations, stores } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -20,6 +20,8 @@ export type SalesProcessSettings = {
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
   quantitySelectionEnabled: boolean;
+  inventoryTrackingEnabled: boolean;
+  inventoryTrackingReviewedAt: Date | null;
   settingsRevision: number;
 };
 
@@ -32,6 +34,10 @@ export type SalesProcessSettingsView = SalesProcessSettings & {
     recipientPhone: string;
   };
   pickupPaymentReady: boolean;
+  inventoryReservations: {
+    active: number;
+    units: number;
+  };
 };
 
 function requirement(value: unknown, field: string): SalesProcessSettings["pickupCustomerNameRequirement"] {
@@ -67,6 +73,8 @@ async function loadRow(executor: Executor, storeId: string) {
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
+      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
+      inventoryTrackingReviewedAt: stores.inventoryTrackingReviewedAt,
       settingsRevision: stores.settingsRevision,
       status: stores.status,
     })
@@ -85,7 +93,21 @@ export async function getSalesProcessSettings(
   const storeId = assertUuid(storeIdValue, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
   const row = await loadRow(db, storeId);
-  const wallet = await getManualWalletSettingsForCheckout(db, storeId);
+  const [wallet, reservationRows] = await Promise.all([
+    getManualWalletSettingsForCheckout(db, storeId),
+    db
+      .select({
+        active: sql<number>`count(*)::int`,
+        units: sql<number>`coalesce(sum(${inventoryReservations.quantity}), 0)::int`,
+      })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.storeId, storeId),
+          eq(inventoryReservations.status, "active"),
+        ),
+      ),
+  ]);
   const walletReady = wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
   return {
     fulfillmentMethod: row.fulfillmentMethod,
@@ -94,6 +116,8 @@ export async function getSalesProcessSettings(
     pickupCustomerNameRequirement: row.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: row.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: row.quantitySelectionEnabled,
+    inventoryTrackingEnabled: row.inventoryTrackingEnabled,
+    inventoryTrackingReviewedAt: row.inventoryTrackingReviewedAt,
     settingsRevision: row.settingsRevision,
     storeStatus: access.storeStatus,
     wallet: {
@@ -103,6 +127,10 @@ export async function getSalesProcessSettings(
       recipientPhone: wallet.recipientPhone,
     },
     pickupPaymentReady: row.fulfillmentMethod !== "pickup" || walletReady,
+    inventoryReservations: {
+      active: reservationRows[0]?.active ?? 0,
+      units: reservationRows[0]?.units ?? 0,
+    },
   };
 }
 
@@ -117,6 +145,8 @@ export async function updateSalesProcessSettings(
     pickupCustomerNameRequirement: unknown;
     pickupCustomerPhoneRequirement: unknown;
     quantitySelectionEnabled: unknown;
+    inventoryTrackingEnabled: unknown;
+    inventoryReviewConfirmed?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
     now?: Date;
@@ -150,6 +180,16 @@ export async function updateSalesProcessSettings(
     throw new AppError("invalid_input", 400, { field: "quantitySelectionEnabled" });
   }
   const quantitySelectionEnabled = input.quantitySelectionEnabled;
+  if (typeof input.inventoryTrackingEnabled !== "boolean") {
+    throw new AppError("invalid_input", 400, { field: "inventoryTrackingEnabled" });
+  }
+  const inventoryTrackingEnabled = input.inventoryTrackingEnabled;
+  if (
+    input.inventoryReviewConfirmed !== undefined &&
+    typeof input.inventoryReviewConfirmed !== "boolean"
+  ) {
+    throw new AppError("invalid_input", 400, { field: "inventoryReviewConfirmed" });
+  }
   const expectedRevision = assertRevision(input.expectedRevision);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.sales-process:${access.storeId}`;
@@ -165,7 +205,10 @@ export async function updateSalesProcessSettings(
       };
     }
     const current = await tx
-      .select({ settingsRevision: stores.settingsRevision })
+      .select({
+        settingsRevision: stores.settingsRevision,
+        inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
+      })
       .from(stores)
       .where(eq(stores.id, storeId))
       .for("update")
@@ -173,6 +216,13 @@ export async function updateSalesProcessSettings(
     if (!current[0]) throw new AppError("not_found", 404);
     if (current[0].settingsRevision !== expectedRevision) {
       throw new AppError("stale_revision", 409);
+    }
+    const enablingInventoryTracking =
+      inventoryTrackingEnabled && !current[0].inventoryTrackingEnabled;
+    if (enablingInventoryTracking && input.inventoryReviewConfirmed !== true) {
+      throw new AppError("inventory_review_required", 409, {
+        field: "inventoryTrackingEnabled",
+      });
     }
     if (fulfillmentMethod === "pickup") {
       const wallet = await getManualWalletSettingsForCheckout(tx, storeId, { lock: true });
@@ -192,6 +242,8 @@ export async function updateSalesProcessSettings(
         pickupCustomerNameRequirement,
         pickupCustomerPhoneRequirement,
         quantitySelectionEnabled,
+        inventoryTrackingEnabled,
+        inventoryTrackingReviewedAt: enablingInventoryTracking ? now : undefined,
         settingsRevision: current[0].settingsRevision + 1,
         updatedAt: now,
       })
@@ -204,6 +256,7 @@ export async function updateSalesProcessSettings(
       {
         storeId,
         fulfillmentMethod,
+        inventoryTrackingEnabled,
         settingsRevision: current[0].settingsRevision + 1,
       },
       now,

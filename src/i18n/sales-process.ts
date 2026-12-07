@@ -22,6 +22,16 @@ export type SalesProcessCopy = {
   quantityTitle: string;
   quantityEnabled: string;
   quantityHint: string;
+  inventoryTitle: string;
+  inventoryEnabled: string;
+  inventoryHint: string;
+  inventoryImpactOn: string;
+  inventoryImpactOff: string;
+  inventoryReviewRequired: string;
+  inventoryReviewConfirm: string;
+  inventoryReviewRecorded: string;
+  inventoryReservations: string;
+  inventoryManage: string;
   paymentTitle: string;
   walletReady: string;
   walletDisabled: string;
@@ -62,6 +72,16 @@ const ar: SalesProcessCopy = {
   quantityTitle: "اختيار الكمية",
   quantityEnabled: "السماح بأكثر من وحدة لكل صنف",
   quantityHint: "عند التعطيل تُسمح بوحدة واحدة لكل SKU. الإضافة مرة أخرى تحافظ على الوحدة الحالية، والسلال القديمة تعرض مسار تصحيح قبل التأكيد.",
+  inventoryTitle: "تتبّع المخزون",
+  inventoryEnabled: "تتبّع المخزون وخصمه عند التنفيذ",
+  inventoryHint: "مفعّل افتراضيًا. عند الإيقاف تُباع المنتجات المنشورة دون اشتراط كمية متاحة، ولا تُنشأ حجوزات أو خصومات للطلبات الجديدة. الرصيد الحالي لا يُمسح.",
+  inventoryImpactOn: "الطلبات الجديدة تفحص الرصيد المتاح وتحجز الكمية ثم تخصمها عند الشحن أو التسليم. الطلبات القائمة تحتفظ بوضع التتبّع المثبّت عند إنشائها.",
+  inventoryImpactOff: "الطلبات الجديدة لا تفحص الرصيد ولا تحجز ولا تخصم عند الشحن أو التسليم، ولا يضيف إلغاؤها أو إرجاعها مخزونًا. الطلبات المتتبّعة السابقة تظل تستهلك حجوزاتها وتحرّرها وتعيد مخزونها وفق وضعها المثبّت.",
+  inventoryReviewRequired: "قبل إعادة التفعيل راجع الرصيد الفعلي لكل منتج والحجوزات النشطة، ثم أكّد المراجعة صراحةً. لن تُمسح الأرصدة أو الحجوزات تلقائيًا.",
+  inventoryReviewConfirm: "راجعت الرصيد الفعلي والحجوزات النشطة وأؤكد إعادة تفعيل التتبّع",
+  inventoryReviewRecorded: "آخر مراجعة مسجلة",
+  inventoryReservations: "الحجوزات النشطة",
+  inventoryManage: "فتح إدارة المخزون",
   paymentTitle: "توافق الدفع مع الاستلام",
   walletReady: "المحفظة اليدوية مفعّلة وجاهزة لاستلام الطلبات.",
   walletDisabled: "المحفظة اليدوية معطّلة. لا يمكن حفظ الاستلام أو إتمام طلبات استلام جديدة قبل تفعيلها.",
@@ -102,6 +122,16 @@ const en: SalesProcessCopy = {
   quantityTitle: "Quantity selection",
   quantityEnabled: "Allow more than one unit per SKU",
   quantityHint: "When disabled, one unit per SKU is allowed. Adding again keeps the current unit, and older carts show a correction path before confirmation.",
+  inventoryTitle: "Inventory tracking",
+  inventoryEnabled: "Track inventory and deduct it on fulfillment",
+  inventoryHint: "Enabled by default. When disabled, published products are sold without an available-quantity requirement, and new orders create no reservations or deductions. Current balances are never cleared.",
+  inventoryImpactOn: "New orders check available stock, reserve the quantity and deduct it on shipment or handover. Existing orders keep the tracking mode pinned when they were created.",
+  inventoryImpactOff: "New orders skip stock checks, reservations and fulfillment deductions, and cancelling or returning them adds no stock. Earlier tracked orders still consume, release and restock their reservations under their pinned mode.",
+  inventoryReviewRequired: "Before re-enabling, review each product's on-hand stock and the active reservations, then confirm the review explicitly. Balances and reservations are not cleared automatically.",
+  inventoryReviewConfirm: "I reviewed on-hand stock and active reservations and confirm re-enabling tracking",
+  inventoryReviewRecorded: "Last recorded review",
+  inventoryReservations: "Active reservations",
+  inventoryManage: "Open inventory management",
   paymentTitle: "Pickup payment compatibility",
   walletReady: "The manual wallet is enabled and ready to receive pickup orders.",
   walletDisabled: "The manual wallet is disabled. Pickup cannot be saved or new pickup orders completed until it is enabled.",

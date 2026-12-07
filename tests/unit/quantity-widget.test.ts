@@ -60,6 +60,20 @@ test("renders Arabic direction and a fallback caption with the live price", () =
   expect(quantityWidgetCaption(product, "en")).toBe("Tea <b> — 🏷️ \u2066125 EGP\u2069");
 });
 
+test("caps the quantity widget at one unit when quantity selection is disabled", () => {
+  const html = renderQuantityWidget(product, "en", 7, 0, undefined, 1);
+  const script = html.match(/<script>([\s\S]+)<\/script>/)?.[1];
+  if (!script) throw new Error("Expected widget script.");
+  const elements: Record<string, { textContent?: string; onclick?: () => void }> = Object.fromEntries(
+    ["quantity", "save", "status", "total-amount", "minus", "plus"].map((id) => [id, {}]),
+  );
+  runInNewContext(script, { document: { getElementById: (id: string) => elements[id] } });
+  expect(html).toContain('id="quantity" aria-live="polite">1</span>');
+  expect(html).toContain("var quantity = 1");
+  elements.plus.onclick?.();
+  expect(elements.quantity.textContent).toBe("1");
+});
+
 test.each([["ar", "ج.م"], ["en", "EGP"]] as const)("formats the changing %s widget total", (locale, label) => {
   const html = renderQuantityWidget({ ...product, priceMinor: 160_025 }, locale, 5, 2);
   const script = html.match(/<script>([\s\S]+)<\/script>/)?.[1];

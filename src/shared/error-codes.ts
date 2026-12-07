@@ -55,6 +55,7 @@ export const errorCodes = [
   "checkout_stale",
   "checkout_field_unavailable",
   "pickup_payment_unavailable",
+  "inventory_review_required",
   "quantity_limit_exceeded",
   "out_of_stock",
   "zone_unavailable",

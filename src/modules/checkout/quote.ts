@@ -158,6 +158,7 @@ export async function prepareCheckoutQuoteTx(
     subtotalMinor,
     totalMinor,
     quantityLimit: policy.quantity.maxPerSku,
+    inventoryTracking: policy.inventory.trackingEnabled,
     currency: "EGP",
     lines,
     createdAt: now,

@@ -6,7 +6,7 @@ import {
 } from "../payments";
 import { CART_QUANTITY_MAX, type CheckoutStepValue } from "./validation";
 
-export const SALES_FLOW_POLICY_VERSION = 2 as const;
+export const SALES_FLOW_POLICY_VERSION = 3 as const;
 
 export type CheckoutRequirement = "required" | "optional" | "hidden";
 export type CheckoutFulfillmentMethod = "delivery" | "pickup";
@@ -39,6 +39,9 @@ export type SalesFlowPolicy = {
   quantity: {
     maxPerSku: number;
   };
+  inventory: {
+    trackingEnabled: boolean;
+  };
   payments: {
     availableMethods: readonly PaymentMethodValue[];
     pickupPaymentReason: PickupPaymentReason;
@@ -62,6 +65,7 @@ type QuoteCheckoutFields = Pick<
   | "pickupInstructionsAr"
   | "pickupInstructionsEn"
   | "quantityLimit"
+  | "inventoryTracking"
   | "paymentMethod"
 >;
 
@@ -99,10 +103,12 @@ export function resolveSalesFlowPolicy(input: {
   pickupCustomerNameRequirement?: CheckoutRequirement;
   pickupCustomerPhoneRequirement?: CheckoutRequirement;
   quantitySelectionEnabled?: boolean;
+  inventoryTrackingEnabled?: boolean;
   walletReady?: boolean;
 }): SalesFlowPolicy {
   const fulfillmentMethod = input.fulfillmentMethod ?? "delivery";
   const quantitySelectionEnabled = input.quantitySelectionEnabled ?? true;
+  const inventoryTrackingEnabled = input.inventoryTrackingEnabled ?? true;
   const walletEnabled = input.paymentMethods.includes("manual_wallet");
   const walletReady = input.walletReady ?? walletEnabled;
   const pickupPaymentReason: PickupPaymentReason =
@@ -146,6 +152,9 @@ export function resolveSalesFlowPolicy(input: {
     },
     quantity: {
       maxPerSku: quantitySelectionEnabled ? CART_QUANTITY_MAX : 1,
+    },
+    inventory: {
+      trackingEnabled: inventoryTrackingEnabled,
     },
     payments: {
       availableMethods: [...new Set(methods)],
@@ -426,6 +435,7 @@ function quoteFieldsMatchPolicy(
     return false;
   }
   if (quote.quantityLimit !== policy.quantity.maxPerSku) return false;
+  if (quote.inventoryTracking !== policy.inventory.trackingEnabled) return false;
   if (policy.customer.name === "hidden" && quote.customerName !== null) return false;
   if (policy.customer.phone === "hidden" && quote.customerPhone !== null) return false;
   if (policy.delivery.address === "hidden" && quote.addressText !== null) return false;

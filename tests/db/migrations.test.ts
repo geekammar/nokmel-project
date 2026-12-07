@@ -98,7 +98,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(24);
+    expect(Number(before[0].count)).toBe(25);
   } finally {
     await firstConnection.close();
   }
@@ -110,7 +110,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(24);
+    expect(Number(after[0].count)).toBe(25);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -199,7 +199,8 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and not (table_name = 'stores' and column_name in (
               'storefront_label_overrides', 'fulfillment_method', 'pickup_instructions_ar',
               'pickup_instructions_en', 'pickup_customer_name_requirement',
-              'pickup_customer_phone_requirement', 'quantity_selection_enabled'
+              'pickup_customer_phone_requirement', 'quantity_selection_enabled',
+              'inventory_tracking_enabled', 'inventory_tracking_reviewed_at'
             ))
             and not (table_name = 'checkout_carts' and column_name in (
               'customer_name_skipped', 'customer_phone_skipped'
@@ -208,12 +209,14 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'customer_name', 'customer_phone', 'address_text', 'zone_id',
               'zone_name_ar', 'zone_name_en', 'fulfillment_method',
               'pickup_instructions_ar', 'pickup_instructions_en',
-              'customer_name_requirement', 'customer_phone_requirement', 'quantity_limit'
+              'customer_name_requirement', 'customer_phone_requirement', 'quantity_limit',
+              'inventory_tracking'
             ))
             and not (table_name = 'orders' and column_name in (
               'customer_name', 'customer_phone', 'address_text', 'zone_id',
               'zone_name_ar', 'zone_name_en', 'fulfillment_method',
-              'pickup_instructions_ar', 'pickup_instructions_en', 'ready_for_pickup_at'
+              'pickup_instructions_ar', 'pickup_instructions_en', 'ready_for_pickup_at',
+              'inventory_tracking'
             ))
           order by table_name, ordinal_position
       `);
@@ -224,9 +227,9 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
-            and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit)_not_null$'
+            and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit|inventory_tracking)_not_null$'
             and con.conname !~ '^checkout_carts_customer_(name|phone)_skipped_not_null$'
-            and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled)_not_null$'
+            and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled|inventory_tracking_enabled)_not_null$'
           order by c.relname, con.conname
       `);
       const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
@@ -411,6 +414,94 @@ test("0023 upgrades populated 0022 checkout and orders with delivery defaults re
         fulfillment_status: "pending",
         payment_status: "cod_pending",
       });
+      await db.execute(sql`
+        update orders set fulfillment_status = 'accepted', revision = revision + 1
+        where id = ${legacyOrder.id}
+      `);
+      expect(await db.select().from(orders)).toHaveLength(2);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0024 upgrades populated 0023 stores, quotes and orders with tracking enabled and keeps legacy writes readable", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-inventory-tracking-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 23);
+    const database = await createDisposableDatabase("inventory_tracking_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+
+      const [storeDefaults] = await db.execute<{
+        inventory_tracking_enabled: boolean;
+        inventory_tracking_reviewed_at: Date | null;
+      }>(sql`
+        select inventory_tracking_enabled, inventory_tracking_reviewed_at
+        from stores where id = ${fixture.first.storeId}
+      `);
+      expect(storeDefaults).toEqual({
+        inventory_tracking_enabled: true,
+        inventory_tracking_reviewed_at: null,
+      });
+
+      const [quoteDefaults] = await db.execute<{ inventory_tracking: boolean }>(sql`
+        select q.inventory_tracking
+        from checkout_quotes q join orders o on o.quote_id = q.id
+        where o.id = ${fixture.order.id}
+      `);
+      expect(quoteDefaults).toEqual({ inventory_tracking: true });
+
+      const [orderDefaults] = await db.execute<{
+        id: string;
+        inventory_tracking: boolean;
+      }>(sql`
+        select id, inventory_tracking from orders where id = ${fixture.order.id}
+      `);
+      expect(orderDefaults).toEqual({
+        id: fixture.order.id,
+        inventory_tracking: true,
+      });
+
+      // The application revision deployed before 0024 does not know the new
+      // columns. Its inserts must still receive the tracked default and its
+      // reads must keep working against the migrated database.
+      const [scope] = await db.execute<{
+        quote_id: string;
+        cart_id: string;
+        store_id: string;
+        buyer_id: string;
+        zone_id: string;
+        zone_name_ar: string;
+        zone_name_en: string;
+      }>(sql`
+        select q.id as quote_id, q.cart_id, q.store_id, q.buyer_id, q.zone_id,
+          q.zone_name_ar, q.zone_name_en
+        from checkout_quotes q where q.id = (
+          select quote_id from orders where id = ${fixture.order.id}
+        )
+      `);
+      const [legacyOrder] = await db.execute<{
+        id: string;
+        inventory_tracking: boolean;
+      }>(sql`
+        insert into orders
+          (store_id, buyer_id, order_number, customer_name, customer_phone,
+           address_text, zone_id, zone_name_ar, zone_name_en, shipping_fee_minor,
+           subtotal_minor, total_minor, quote_id, quote_version, checkout_key)
+        values (${scope.store_id}, ${scope.buyer_id}, '1044', 'Legacy Buyer',
+          '+201000000003', 'Old address, Cairo', ${scope.zone_id},
+          ${scope.zone_name_ar}, ${scope.zone_name_en}, 2000, 3000, 5000,
+          ${scope.quote_id}, 1, ${randomUUID()})
+        returning id, inventory_tracking
+      `);
+      expect(legacyOrder.inventory_tracking).toBe(true);
       await db.execute(sql`
         update orders set fulfillment_status = 'accepted', revision = revision + 1
         where id = ${legacyOrder.id}

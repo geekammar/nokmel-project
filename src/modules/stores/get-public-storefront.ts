@@ -25,6 +25,7 @@ export type PublicStorefront = {
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
   quantitySelectionEnabled: boolean;
+  inventoryTrackingEnabled: boolean;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -58,6 +59,7 @@ export async function getPublicStorefront(
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
+      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,
       coverMediaId: stores.coverMediaId,

@@ -18,7 +18,13 @@ type Settings = {
   pickupCustomerNameRequirement: Requirement;
   pickupCustomerPhoneRequirement: Requirement;
   quantitySelectionEnabled: boolean;
+  inventoryTrackingEnabled: boolean;
+  inventoryTrackingReviewedAt: string | Date | null;
   settingsRevision: number;
+  inventoryReservations: {
+    active: number;
+    units: number;
+  };
   wallet: {
     enabled: boolean;
     ready: boolean;
@@ -65,6 +71,10 @@ export function SalesProcessForm({
   const [quantitySelectionEnabled, setQuantitySelectionEnabled] = useState(
     settings.quantitySelectionEnabled,
   );
+  const [inventoryTrackingEnabled, setInventoryTrackingEnabled] = useState(
+    settings.inventoryTrackingEnabled,
+  );
+  const [inventoryReviewConfirmed, setInventoryReviewConfirmed] = useState(false);
   const [revision, setRevision] = useState(settings.settingsRevision);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
@@ -72,6 +82,8 @@ export function SalesProcessForm({
   const [status, setStatus] = useState<string | null>(null);
 
   const pickupPaymentBlocked = fulfillmentMethod === "pickup" && !settings.pickupPaymentReady;
+  const enablingInventoryTracking =
+    inventoryTrackingEnabled && !settings.inventoryTrackingEnabled;
   const fieldError = (code: string) => errors[code];
 
   function requirementLabel(value: Requirement): string {
@@ -81,6 +93,11 @@ export function SalesProcessForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || pending || pickupPaymentBlocked) return;
+    if (enablingInventoryTracking && !inventoryReviewConfirmed) {
+      setError(fieldError("inventory_review_required") ?? copy.inventoryReviewRequired);
+      setStatus(null);
+      return;
+    }
     setPending(true);
     setError(null);
     setStatus(null);
@@ -94,6 +111,10 @@ export function SalesProcessForm({
           pickupCustomerNameRequirement: nameRequirement,
           pickupCustomerPhoneRequirement: phoneRequirement,
           quantitySelectionEnabled,
+          inventoryTrackingEnabled,
+          inventoryReviewConfirmed: enablingInventoryTracking
+            ? inventoryReviewConfirmed
+            : undefined,
           expectedRevision: revision,
           operationKey,
         },
@@ -101,6 +122,7 @@ export function SalesProcessForm({
       );
       setRevision(result.settings.settingsRevision);
       setOperationKey(crypto.randomUUID());
+      setInventoryReviewConfirmed(false);
       setStatus(copy.saved);
       router.refresh();
     } catch (caught) {
@@ -247,9 +269,63 @@ export function SalesProcessForm({
         <p className="form-note">{copy.quantityHint}</p>
       </section>
 
+      <section className="sales-process-section" aria-labelledby="inventory-title">
+        <h2 id="inventory-title">{copy.inventoryTitle}</h2>
+        <label className="sales-process-check">
+          <input
+            type="checkbox"
+            checked={inventoryTrackingEnabled}
+            disabled={disabled || pending}
+            onChange={(event) => {
+              setInventoryTrackingEnabled(event.target.checked);
+              if (!event.target.checked) setInventoryReviewConfirmed(false);
+            }}
+          />
+          {copy.inventoryEnabled}
+        </label>
+        <p className="form-note">{copy.inventoryHint}</p>
+        <p className={inventoryTrackingEnabled ? "form-note" : "form-notice"}>
+          {inventoryTrackingEnabled ? copy.inventoryImpactOn : copy.inventoryImpactOff}
+        </p>
+        {!settings.inventoryTrackingEnabled ? (
+          <div className="sales-process-impact" role="status">
+            <p>{copy.inventoryReviewRequired}</p>
+            <p>
+              {copy.inventoryReservations}: {settings.inventoryReservations.active} ·{" "}
+              {settings.inventoryReservations.units}
+            </p>
+            {settings.inventoryTrackingReviewedAt ? (
+              <p className="muted">
+                {copy.inventoryReviewRecorded}:{" "}
+                <span dir="ltr">
+                  {new Date(settings.inventoryTrackingReviewedAt).toISOString().slice(0, 10)}
+                </span>
+              </p>
+            ) : null}
+            {inventoryTrackingEnabled ? (
+              <label className="sales-process-check">
+                <input
+                  type="checkbox"
+                  checked={inventoryReviewConfirmed}
+                  disabled={disabled || pending}
+                  onChange={(event) => setInventoryReviewConfirmed(event.target.checked)}
+                />
+                {copy.inventoryReviewConfirm}
+              </label>
+            ) : null}
+            <p>
+              <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
+                {copy.inventoryManage}
+              </Link>
+            </p>
+          </div>
+        ) : null}
+      </section>
+
       <section className="sales-process-impact" aria-labelledby="impact-title">
         <h2 id="impact-title">{copy.impactTitle}</h2>
         <p>{fulfillmentMethod === "pickup" ? copy.pickupImpact : copy.deliveryImpact}</p>
+        <p>{inventoryTrackingEnabled ? copy.inventoryImpactOn : copy.inventoryImpactOff}</p>
       </section>
 
       {pickupPaymentBlocked ? (

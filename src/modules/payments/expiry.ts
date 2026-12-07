@@ -67,11 +67,13 @@ export async function expireLockedOrderTx(
     return false;
   }
 
-  await releaseOrderReservations(tx, {
-    storeId: current.storeId,
-    orderId: current.id,
-    now,
-  });
+  if (current.inventoryTracking) {
+    await releaseOrderReservations(tx, {
+      storeId: current.storeId,
+      orderId: current.id,
+      now,
+    });
+  }
   const nextRevision = current.revision + 1;
   const [updated] = await tx
     .update(orders)

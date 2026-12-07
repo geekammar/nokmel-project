@@ -54,6 +54,7 @@ export function OrderActions({
   status,
   addressText: initialAddress,
   fulfillmentMethod,
+  inventoryTracking,
   nextAction,
   availableCommands,
   csrf,
@@ -66,6 +67,7 @@ export function OrderActions({
   status: string;
   addressText: string;
   fulfillmentMethod: "delivery" | "pickup";
+  inventoryTracking: boolean;
   nextAction: NextAction;
   availableCommands: CommandName[];
   csrf: string;
@@ -185,6 +187,7 @@ export function OrderActions({
   const canFail = available.includes("fail_delivery");
   const canFollowUp = available.includes("cod_follow_up");
   const canReturn = available.includes("return_stock");
+  const returnTitle = inventoryTracking ? copy.actions.returnStockTitle : copy.actions.recordReturnTitle;
   const primaryIsShipForm =
     primary.action === "ship" || primary.action === "retry_delivery";
   const primaryIsSimple =
@@ -298,7 +301,7 @@ export function OrderActions({
             onClick={() => setOpenForm(openForm === "return" ? null : "return")}
             disabled={allDisabled}
           >
-            {openForm === "return" ? copy.actions.closeForm : copy.actions.returnStockTitle}
+            {openForm === "return" ? copy.actions.closeForm : returnTitle}
           </button>
         ) : null}
       </div>
@@ -393,7 +396,7 @@ export function OrderActions({
 
       {openForm === "return" && canReturn ? (
         <form className="subform" onSubmit={submitReturn} noValidate>
-          <p className="form-note">{copy.actions.returnStockHint}</p>
+          <p className="form-note">{inventoryTracking ? copy.actions.returnStockHint : copy.actions.recordReturnHint}</p>
           <div className="field">
             <label htmlFor="order-return-note">
               {copy.actions.note} ({copy.actions.optional})

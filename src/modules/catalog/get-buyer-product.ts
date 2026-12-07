@@ -1,10 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
-import { categories, inventory, productSkus, products } from "@/db/schema";
+import { categories, inventory, productSkus, products, stores } from "@/db/schema";
 import { assertUuid } from "../identity";
 import { sumActiveReservations } from "../inventory";
 import { getProductMediaForMerchant } from "../media";
-import type { BuyerCatalogItem } from "./buyer-catalog";
+import {
+  UNTRACKED_AVAILABILITY_MAX,
+  type BuyerCatalogItem,
+} from "./buyer-catalog";
 
 export async function getBuyerProduct(
   db: Executor,
@@ -28,9 +31,11 @@ export async function getBuyerProduct(
       categoryNameEn: categories.nameEn,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
+      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
       saleEnabled: products.saleEnabled,
     })
     .from(products)
+    .innerJoin(stores, eq(stores.id, products.storeId))
     .innerJoin(
       categories,
       and(eq(categories.id, products.categoryId), eq(categories.storeId, products.storeId)),
@@ -56,8 +61,15 @@ export async function getBuyerProduct(
   if (!row) return null;
   const [media, reserved] = await Promise.all([
     getProductMediaForMerchant(db, storeId, row.id, true),
-    sumActiveReservations(db, storeId, [row.skuId]),
+    row.inventoryTrackingEnabled
+      ? sumActiveReservations(db, storeId, [row.skuId])
+      : Promise.resolve(new Map<string, number>()),
   ]);
+  const availableQuantity = !row.saleEnabled
+    ? 0
+    : row.inventoryTrackingEnabled
+      ? Math.max(0, row.onHand - (reserved.get(row.skuId) ?? 0))
+      : UNTRACKED_AVAILABILITY_MAX;
   return {
     id: row.id,
     skuId: row.skuId,
@@ -70,8 +82,8 @@ export async function getBuyerProduct(
       name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
     },
     priceMinor: row.priceMinor,
-    inStock: row.saleEnabled && row.onHand > 0,
-    availableQuantity: row.saleEnabled ? Math.max(0, row.onHand - (reserved.get(row.skuId) ?? 0)) : 0,
+    inStock: row.saleEnabled && (!row.inventoryTrackingEnabled || row.onHand > 0),
+    availableQuantity,
     saleEnabled: row.saleEnabled,
     imageMediaId: media[0]?.id ?? null,
     imageMediaIds: media.map(({ id }) => id),

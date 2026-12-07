@@ -230,7 +230,7 @@ export async function executeOrderCommand(
         patch.readyForPickupAt = now;
         break;
       case "ship":
-        if (current.fulfillmentStatus === "preparing") {
+        if (current.inventoryTracking && current.fulfillmentStatus === "preparing") {
           await consumeOrderReservations(tx, {
             storeId: access.storeId,
             orderId,
@@ -245,7 +245,7 @@ export async function executeOrderCommand(
         patch.deliveredAt = now;
         break;
       case "collect":
-        if (current.fulfillmentMethod === "pickup") {
+        if (current.inventoryTracking && current.fulfillmentMethod === "pickup") {
           await consumeOrderReservations(tx, {
             storeId: access.storeId,
             orderId,
@@ -255,11 +255,13 @@ export async function executeOrderCommand(
         patch.collectedAt = now;
         break;
       case "cancel":
-        await releaseOrderReservations(tx, {
-          storeId: access.storeId,
-          orderId,
-          now,
-        });
+        if (current.inventoryTracking) {
+          await releaseOrderReservations(tx, {
+            storeId: access.storeId,
+            orderId,
+            now,
+          });
+        }
         patch.cancelledAt = now;
         patch.cancellationReason = command.reason;
         note = command.reason;
@@ -282,12 +284,14 @@ export async function executeOrderCommand(
       case "return_stock": {
         const items = await returnableItems(tx, access.storeId, orderId);
         if (items.length === 0) throw new AppError("order_return_not_allowed", 409);
-        await restockReturnedOrder(tx, {
-          storeId: access.storeId,
-          items,
-          now,
-        });
-        patch.stockReturnedAt = now;
+        if (current.inventoryTracking) {
+          await restockReturnedOrder(tx, {
+            storeId: access.storeId,
+            items,
+            now,
+          });
+          patch.stockReturnedAt = now;
+        }
         note = command.note;
         break;
       }
@@ -317,7 +321,8 @@ export async function executeOrderCommand(
       result.trackingNumber = command.trackingNumber ?? current.trackingNumber;
     }
     if (command.type === "return_stock") {
-      result.stockReturned = true;
+      result.stockReturned = current.inventoryTracking;
+      result.inventoryTracking = current.inventoryTracking;
     }
 
     await insertOrderEvent(tx, {

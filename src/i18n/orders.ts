@@ -164,6 +164,8 @@ export type OrdersCopy = {
     returnStockTitle: string;
     returnStock: string;
     returnStockHint: string;
+    recordReturnTitle: string;
+    recordReturnHint: string;
     carrier: string;
     carrierPlaceholder: string;
     tracking: string;
@@ -252,7 +254,7 @@ const ar: OrdersCopy = {
       collected: "مكتمل",
       delivery_failed: "فشل التوصيل",
       cancelled: "ملغى",
-      returned: "أُعيد المخزون",
+      returned: "مرتجع",
     },
     payment: {
       cod_pending: "COD بانتظار التحصيل",
@@ -287,7 +289,7 @@ const ar: OrdersCopy = {
       correct_address: "تصحيح العنوان",
       fail_delivery: "تسجيل فشل التوصيل",
       cod_follow_up: "متابعة COD",
-      return_stock: "إعادة مخزون مُرتجع",
+      return_stock: "تسجيل إرجاع فعلي",
     },
   },
   next: {
@@ -318,8 +320,8 @@ const ar: OrdersCopy = {
       late_transfer_exception: "وصل إثبات تحويل متأخر ويحتاج مراجعة كاستثناء مالي.",
       completed: "اكتمل الطلب وتحصيل COD.",
       wallet_completed: "تم تسليم الطلب والتحقق من تحويل المحفظة.",
-      cancelled: "أُلغي الطلب قبل الشحن وأُفرج عن الحجز.",
-      returned: "أُعيد المخزون بعد إرجاع فعلي.",
+      cancelled: "أُلغي الطلب قبل إتمامه.",
+      returned: "تم تسجيل الإرجاع الفعلي.",
     },
     none: "لا توجد خطوة مطلوبة.",
   },
@@ -350,6 +352,8 @@ const ar: OrdersCopy = {
     returnStockTitle: "إعادة مخزون مُرتجع",
     returnStock: "تأكيد الإرجاع الفعلي",
     returnStockHint: "استخدم هذا فقط بعد استلام المنتجات فعليًا. يعيد المخزون مرة واحدة ويغلق الطلب كمرتجع.",
+    recordReturnTitle: "تسجيل إرجاع فعلي",
+    recordReturnHint: "سجّل الإرجاع بعد استلام المنتجات فعليًا. رصيد المخزون لهذا الطلب غير متتبّع.",
     carrier: "شركة التوصيل (اختياري)",
     carrierPlaceholder: "مثال: أرامكس",
     tracking: "رقم التتبع (اختياري)",
@@ -438,7 +442,7 @@ const en: OrdersCopy = {
       collected: "Completed",
       delivery_failed: "Delivery failed",
       cancelled: "Cancelled",
-      returned: "Stock returned",
+      returned: "Returned",
     },
     payment: {
       cod_pending: "COD pending",
@@ -473,7 +477,7 @@ const en: OrdersCopy = {
       correct_address: "Correct address",
       fail_delivery: "Record failed delivery",
       cod_follow_up: "COD follow-up",
-      return_stock: "Restock physical return",
+      return_stock: "Record physical return",
     },
   },
   next: {
@@ -504,8 +508,8 @@ const en: OrdersCopy = {
       late_transfer_exception: "Late transfer proof arrived and needs financial exception review.",
       completed: "The order is complete and COD was collected.",
       wallet_completed: "The order was delivered and the wallet transfer was verified.",
-      cancelled: "The order was cancelled before shipping and its reservation was released.",
-      returned: "Stock was returned after an explicit physical return.",
+      cancelled: "The order was cancelled before fulfillment was completed.",
+      returned: "The physical return was recorded.",
     },
     none: "No action is required.",
   },
@@ -536,6 +540,8 @@ const en: OrdersCopy = {
     returnStockTitle: "Restock physical return",
     returnStock: "Confirm physical return",
     returnStockHint: "Use only after the products were physically received. Restocks once and closes the order as returned.",
+    recordReturnTitle: "Record physical return",
+    recordReturnHint: "Record the return once the products are physically received. Inventory is untracked for this order.",
     carrier: "Carrier (optional)",
     carrierPlaceholder: "For example, Aramex",
     tracking: "Tracking number (optional)",
