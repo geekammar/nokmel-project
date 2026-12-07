@@ -418,9 +418,11 @@ async function advanceCheckout(
   if (cart.items.some((item) => !item.saleEnabled || !item.categoryEnabled || item.productStatus !== "published")) {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
   }
-  const shortages = await getCartStockShortages(executor, actor.storeId, cart.items);
-  if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   const { policy } = await loadCheckoutPolicy(executor, actor.storeId);
+  const shortages = await getCartStockShortages(executor, actor.storeId, cart.items, {
+    trackingEnabled: policy.inventory.trackingEnabled,
+  });
+  if (shortages.size > 0) return { patch: cartPatch(session), notice: "checkout_out_of_stock" };
   if (quantityLimitExceeded(cart.items, policy)) {
     return { patch: cartPatch(session), notice: "checkout_quantity_limit" };
   }
@@ -795,7 +797,13 @@ export async function routeCallback(
         const item = cart.items.find(({ skuId }) => skuId === callback.id);
         if (!item) return { patch: {}, notice: "stale_menu" };
         if (callback.quantity > item.quantity) {
-          const shortages = await getCartStockShortages(executor, session.storeId, [{ ...item, quantity: callback.quantity }]);
+          const { policy } = await loadCheckoutPolicy(executor, session.storeId);
+          const shortages = await getCartStockShortages(
+            executor,
+            session.storeId,
+            [{ ...item, quantity: callback.quantity }],
+            { trackingEnabled: policy.inventory.trackingEnabled },
+          );
           if (shortages.size) return { patch: { navigationRevision: nextRevision }, notice: "checkout_out_of_stock" };
         }
       } else {

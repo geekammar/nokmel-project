@@ -79,6 +79,7 @@ export async function insertOrderTx(
     quoteId: string;
     quoteVersion: number;
     checkoutKey: string;
+    inventoryTracking: boolean;
     lines: NewOrderLine[];
     now: Date;
   },
@@ -113,6 +114,7 @@ export async function insertOrderTx(
       quoteId: input.quoteId,
       quoteVersion: input.quoteVersion,
       checkoutKey: input.checkoutKey,
+      inventoryTracking: input.inventoryTracking,
       revision: 0,
       createdAt: input.now,
       updatedAt: input.now,

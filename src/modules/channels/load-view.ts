@@ -144,7 +144,9 @@ export async function loadChannelView(
     const pickup = policy.fulfillment.method === "pickup";
     const zoneId = pickup ? null : storefront.telegramDefaultZoneId ?? cart.cart?.zoneId;
     const [availability, zones] = await Promise.all([
-      getCartStockAvailability(executor, storefront.id, cart.items),
+      getCartStockAvailability(executor, storefront.id, cart.items, {
+        trackingEnabled: policy.inventory.trackingEnabled,
+      }),
       zoneId && cart.items.length ? listEnabledShippingZones(executor, storefront.id, { includeFlatRate: !!storefront.telegramDefaultZoneId }) : [],
     ]);
     const excess = quantityLimitExceeded(cart.items, policy);

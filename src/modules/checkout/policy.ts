@@ -20,6 +20,7 @@ export type StoreSalesSettings = {
   pickupCustomerNameRequirement: (typeof stores.$inferSelect)["pickupCustomerNameRequirement"];
   pickupCustomerPhoneRequirement: (typeof stores.$inferSelect)["pickupCustomerPhoneRequirement"];
   quantitySelectionEnabled: boolean;
+  inventoryTrackingEnabled: boolean;
 };
 
 export async function loadSalesSettings(
@@ -37,6 +38,7 @@ export async function loadSalesSettings(
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
+      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
     })
     .from(stores)
     .where(eq(stores.id, storeId))
@@ -66,6 +68,7 @@ export function policyFromSalesSettings(
     pickupCustomerNameRequirement: store.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: store.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: store.quantitySelectionEnabled,
+    inventoryTrackingEnabled: store.inventoryTrackingEnabled,
     walletReady: walletIsReady(wallet),
   });
 }

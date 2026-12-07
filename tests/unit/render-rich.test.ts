@@ -49,6 +49,32 @@ it("summarizes long Arabic copy and offers the full description in Classic", () 
   });
 });
 
+it("keeps untracked products in stock while enforcing one unit in Classic and Smart", () => {
+  const untracked: ChannelProductView = {
+    ...product,
+    product: {
+      ...product.product,
+      inStock: true,
+      availableQuantity: 99,
+      saleEnabled: true,
+    },
+    cartQuantity: 1,
+    maxUnitsPerSku: 1,
+  };
+  const smart = renderRichProduct(untracked, "en", { count: 0, missing: false });
+  expect(smart).toContain("<p>In stock</p>");
+  expect(smart).not.toContain("Out of stock");
+
+  const { keyboard } = renderChannelView(untracked, {
+    locale: "en",
+    revision: 8,
+    appOrigin: "https://nokmel.test",
+  });
+  const labels = keyboard.flat().map(({ text }) => text);
+  expect(labels).not.toContain("Add one +");
+  expect(labels.some((label) => label.includes("Remove from cart"))).toBe(true);
+});
+
 it("references each gallery attachment in order and keeps a text-only empty fallback", () => {
   const html = renderRichProduct(product, "en", { count: 2, missing: false });
   expect(html).toContain('<tg-slideshow><img src="tg://photo?id=gallery0"/><img src="tg://photo?id=gallery1"/></tg-slideshow>');

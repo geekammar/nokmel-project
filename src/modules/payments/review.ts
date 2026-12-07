@@ -149,11 +149,13 @@ export async function reviewManualPayment(
         if (!["pending", "accepted", "preparing"].includes(order.fulfillmentStatus)) {
           throw new AppError("payment_not_reviewable", 409);
         }
-        await releaseOrderReservations(tx, {
-          storeId: access.storeId,
-          orderId,
-          now,
-        });
+        if (order.inventoryTracking) {
+          await releaseOrderReservations(tx, {
+            storeId: access.storeId,
+            orderId,
+            now,
+          });
+        }
         nextStatus = "wallet_rejected";
         nextRevision = order.revision + 1;
         const [updated] = await tx

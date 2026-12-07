@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
 import type { Executor } from "@/db/types";
-import { categories, inventory, productSkus, products } from "@/db/schema";
+import { categories, inventory, productSkus, products, stores } from "@/db/schema";
 import { assertUuid } from "../identity";
 import { getPublicProductMediaMap } from "../media";
 import {
@@ -28,6 +28,12 @@ export type BuyerCatalog = {
   items: BuyerCatalogItem[];
   nextCursor: string | null;
 };
+
+/**
+ * Untracked products still obey the cart quantity ceiling even though on-hand
+ * stock is not an availability constraint.
+ */
+export const UNTRACKED_AVAILABILITY_MAX = 99;
 
 function likePattern(query: string): string {
   return `%${query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
@@ -73,10 +79,12 @@ export async function getBuyerCatalog(
       categoryNameEn: categories.nameEn,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
+      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
       saleEnabled: products.saleEnabled,
       createdAt: products.createdAt,
     })
     .from(products)
+    .innerJoin(stores, eq(stores.id, products.storeId))
     .innerJoin(
       categories,
       and(eq(categories.id, products.categoryId), eq(categories.storeId, products.storeId)),
@@ -134,7 +142,7 @@ export async function getBuyerCatalog(
       name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
     },
     priceMinor: row.priceMinor,
-    inStock: row.saleEnabled && row.onHand > 0,
+    inStock: row.saleEnabled && (!row.inventoryTrackingEnabled || row.onHand > 0),
     saleEnabled: row.saleEnabled,
     imageMediaId: media.get(row.id)?.id ?? null,
   }));

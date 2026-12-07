@@ -1702,6 +1702,7 @@ async function enablePickup(
     pickupCustomerNameRequirement: input.name ?? "required",
     pickupCustomerPhoneRequirement: input.phone ?? "required",
     quantitySelectionEnabled: true,
+    inventoryTrackingEnabled: true,
     expectedRevision: settings.settingsRevision,
     operationKey: randomUUID(),
   });

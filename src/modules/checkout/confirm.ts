@@ -267,14 +267,16 @@ export async function confirmCheckoutTx(
     zone = selected;
   }
 
-  const skuIds = items.map((item) => item.skuId);
-  const stockRows = await lockStockForSkus(tx, actor.storeId, skuIds);
-  const stockBySku = new Map(stockRows.map((row) => [row.skuId, row.onHand]));
-  const reserved = await sumActiveReservations(tx, actor.storeId, skuIds);
-  for (const item of items) {
-    const onHand = stockBySku.get(item.skuId) ?? 0;
-    const available = onHand - (reserved.get(item.skuId) ?? 0);
-    if (available < item.quantity) throw new AppError("out_of_stock", 409);
+  if (quote.inventoryTracking) {
+    const skuIds = items.map((item) => item.skuId);
+    const stockRows = await lockStockForSkus(tx, actor.storeId, skuIds);
+    const stockBySku = new Map(stockRows.map((row) => [row.skuId, row.onHand]));
+    const reserved = await sumActiveReservations(tx, actor.storeId, skuIds);
+    for (const item of items) {
+      const onHand = stockBySku.get(item.skuId) ?? 0;
+      const available = onHand - (reserved.get(item.skuId) ?? 0);
+      if (available < item.quantity) throw new AppError("out_of_stock", 409);
+    }
   }
 
   const subtotalMinor = items.reduce(
@@ -358,16 +360,19 @@ export async function confirmCheckoutTx(
     quoteId: quote.id,
     quoteVersion: quote.version,
     checkoutKey,
+    inventoryTracking: quote.inventoryTracking,
     lines: orderLines,
     now,
   });
 
-  await reserveOrderStock(tx, {
-    storeId: actor.storeId,
-    orderId: order.id,
-    items: orderLines.map((line) => ({ skuId: line.skuId, quantity: line.quantity })),
-    now,
-  });
+  if (quote.inventoryTracking) {
+    await reserveOrderStock(tx, {
+      storeId: actor.storeId,
+      orderId: order.id,
+      items: orderLines.map((line) => ({ skuId: line.skuId, quantity: line.quantity })),
+      now,
+    });
+  }
 
   const createBuyerIntent = order.paymentMethod === "manual_wallet"
     ? createWalletInstructionsIntent

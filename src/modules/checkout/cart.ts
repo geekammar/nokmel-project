@@ -19,6 +19,7 @@ import {
 } from "../payments";
 import {
   CART_MAX_ITEMS,
+  CART_QUANTITY_MAX,
   assertAddressText,
   assertCartItemSku,
   assertCartQuantity,
@@ -179,7 +180,11 @@ export async function getCartStockAvailability(
   executor: Executor,
   storeId: string,
   items: CartItemView[],
+  options: { trackingEnabled?: boolean } = {},
 ): Promise<Map<string, number>> {
+  if (options.trackingEnabled === false) {
+    return new Map(items.map(({ skuId }) => [skuId, CART_QUANTITY_MAX]));
+  }
   const reserved = await sumActiveReservations(executor, storeId, items.map(({ skuId }) => skuId));
   return new Map(items.map(({ skuId, onHand }) => [skuId, Math.max(0, onHand - (reserved.get(skuId) ?? 0))]));
 }
@@ -188,8 +193,9 @@ export async function getCartStockShortages(
   executor: Executor,
   storeId: string,
   items: CartItemView[],
+  options: { trackingEnabled?: boolean } = {},
 ): Promise<Map<string, number>> {
-  const availability = await getCartStockAvailability(executor, storeId, items);
+  const availability = await getCartStockAvailability(executor, storeId, items, options);
   const shortages = new Map<string, number>();
   for (const item of items) {
     const available = availability.get(item.skuId) ?? 0;

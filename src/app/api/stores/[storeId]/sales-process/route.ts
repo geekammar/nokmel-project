@@ -20,6 +20,8 @@ export async function POST(
       pickupCustomerNameRequirement: body.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: body.pickupCustomerPhoneRequirement,
       quantitySelectionEnabled: body.quantitySelectionEnabled,
+      inventoryTrackingEnabled: body.inventoryTrackingEnabled,
+      inventoryReviewConfirmed: body.inventoryReviewConfirmed,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
     });

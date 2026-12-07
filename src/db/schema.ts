@@ -265,6 +265,8 @@ export const stores = pgTable(
       .notNull()
       .default("required"),
     quantitySelectionEnabled: boolean("quantity_selection_enabled").notNull().default(true),
+    inventoryTrackingEnabled: boolean("inventory_tracking_enabled").notNull().default(true),
+    inventoryTrackingReviewedAt: timestamp("inventory_tracking_reviewed_at", { withTimezone: true }),
     cashOnDeliveryEnabled: boolean("cash_on_delivery_enabled").notNull().default(true),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
     storefrontLabelOverrides: jsonb("storefront_label_overrides")
@@ -948,6 +950,7 @@ export const checkoutQuotes = pgTable(
     subtotalMinor: integer("subtotal_minor").notNull(),
     totalMinor: integer("total_minor").notNull(),
     quantityLimit: integer("quantity_limit").notNull().default(99),
+    inventoryTracking: boolean("inventory_tracking").notNull().default(true),
     currency: storeCurrency("currency").notNull().default("EGP"),
     lines: jsonb("lines").$type<CheckoutQuoteLineSnapshot[]>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1016,6 +1019,7 @@ export const orders = pgTable(
     quoteId: uuid("quote_id").notNull(),
     quoteVersion: integer("quote_version").notNull(),
     checkoutKey: text("checkout_key").notNull(),
+    inventoryTracking: boolean("inventory_tracking").notNull().default(true),
     revision: integer("revision").notNull().default(0),
     carrier: text("carrier"),
     trackingNumber: text("tracking_number"),

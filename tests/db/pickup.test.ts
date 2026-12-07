@@ -217,6 +217,7 @@ async function savePickup(
     pickupCustomerNameRequirement: overrides.name ?? "required",
     pickupCustomerPhoneRequirement: overrides.phone ?? "required",
     quantitySelectionEnabled: overrides.quantity ?? true,
+    inventoryTrackingEnabled: true,
     expectedRevision: current.settingsRevision,
     operationKey: randomUUID(),
   });
@@ -325,6 +326,7 @@ test("rejects pickup without a ready wallet and keeps delivery as the default", 
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
     quantitySelectionEnabled: true,
+    inventoryTrackingEnabled: true,
     expectedRevision: before.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "pickup_payment_unavailable" });
@@ -359,6 +361,7 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
     quantitySelectionEnabled: true,
+    inventoryTrackingEnabled: true,
     expectedRevision: saved.settings.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "forbidden" });
@@ -372,6 +375,7 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
       pickupCustomerNameRequirement: "required",
       pickupCustomerPhoneRequirement: "required",
       quantitySelectionEnabled: true,
+      inventoryTrackingEnabled: true,
       expectedRevision: saved.settings.settingsRevision,
       operationKey: randomUUID(),
     }),
@@ -383,6 +387,7 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
       pickupCustomerNameRequirement: "required",
       pickupCustomerPhoneRequirement: "required",
       quantitySelectionEnabled: true,
+      inventoryTrackingEnabled: true,
       expectedRevision: saved.settings.settingsRevision,
       operationKey: randomUUID(),
     }),
@@ -399,6 +404,7 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
     quantitySelectionEnabled: true,
+    inventoryTrackingEnabled: true,
     expectedRevision: saved.settings.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "stale_revision" });
@@ -459,6 +465,7 @@ test("creates a pickup order without address, zone or shipping, then verifies pa
     pickupCustomerNameRequirement: pickupSettings.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: pickupSettings.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: pickupSettings.quantitySelectionEnabled,
+    inventoryTrackingEnabled: true,
     expectedRevision: pickupSettings.settingsRevision,
     operationKey: randomUUID(),
   });
@@ -821,6 +828,7 @@ test("rejects a stale pickup quote when hidden field rules or quantity limits ch
     pickupCustomerNameRequirement: "hidden",
     pickupCustomerPhoneRequirement: "hidden",
     quantitySelectionEnabled: false,
+    inventoryTrackingEnabled: true,
     expectedRevision: current.settingsRevision,
     operationKey: randomUUID(),
   });
