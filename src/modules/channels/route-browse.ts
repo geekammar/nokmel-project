@@ -894,6 +894,9 @@ export async function routeCallback(
           now,
         });
       } catch (error) {
+        if (error instanceof AppError && error.code === "checkout_field_unavailable") {
+          return advanceCheckout(executor, session, actor, now);
+        }
         const failure = checkoutFailure(error, session);
         if (failure) return failure;
         throw error;
@@ -1147,6 +1150,10 @@ export async function routeText(
           patch: { navigationRevision: session.navigationRevision + 1, checkoutInputUpdateId: input.updateId },
           notice: "checkout_invalid",
         };
+      }
+      if (error instanceof AppError && error.code === "checkout_field_unavailable") {
+        const next = await advanceCheckout(executor, session, actor, input.now);
+        return { ...next, patch: { ...next.patch, checkoutInputUpdateId: input.updateId } };
       }
       const failure = checkoutFailure(error, session);
       if (!failure) throw error;
