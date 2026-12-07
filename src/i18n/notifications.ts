@@ -137,6 +137,8 @@ const ar: NotificationsCopy = {
   recovering: "جارٍ الإعادة…",
   eventTypes: {
     "order.placed": "طلب جديد",
+    "order.ready_for_pickup": "طلب جاهز للاستلام",
+    "order.collected": "تم استلام الطلب",
     "payment.transfer_review": "تحويل بانتظار المراجعة",
     "payment.verified": "تم التحقق من التحويل",
   },
@@ -213,6 +215,8 @@ const en: NotificationsCopy = {
   recovering: "Retrying…",
   eventTypes: {
     "order.placed": "New order",
+    "order.ready_for_pickup": "Order ready for pickup",
+    "order.collected": "Order collected",
     "payment.transfer_review": "Transfer awaiting review",
     "payment.verified": "Transfer verified",
   },

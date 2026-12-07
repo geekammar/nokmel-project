@@ -57,12 +57,15 @@ export async function insertOrderTx(
     storeId: string;
     buyerId: string;
     orderNumber: string;
-    customerName: string;
-    customerPhone: string;
-    addressText: string;
-    zoneId: string;
-    zoneNameAr: string;
-    zoneNameEn: string;
+    fulfillmentMethod: Order["fulfillmentMethod"];
+    pickupInstructionsAr: string;
+    pickupInstructionsEn: string;
+    customerName: string | null;
+    customerPhone: string | null;
+    addressText: string | null;
+    zoneId: string | null;
+    zoneNameAr: string | null;
+    zoneNameEn: string | null;
     paymentMethod: "cod" | "manual_wallet";
     paymentStatus: Order["paymentStatus"];
     paymentRecipientName: string | null;
@@ -89,6 +92,9 @@ export async function insertOrderTx(
       paymentMethod: input.paymentMethod,
       paymentStatus: input.paymentStatus,
       fulfillmentStatus: "pending",
+      fulfillmentMethod: input.fulfillmentMethod,
+      pickupInstructionsAr: input.pickupInstructionsAr,
+      pickupInstructionsEn: input.pickupInstructionsEn,
       customerName: input.customerName,
       customerPhone: input.customerPhone,
       addressText: input.addressText,

@@ -43,7 +43,12 @@ export async function routeQuantityRequest(
       storeId: session.storeId, buyerId: session.buyerId,
     }, { skuId: product.skuId, quantity: request.quantity, now });
   } catch (error) {
-    if (error instanceof AppError && error.code === "cart_unavailable") return refresh;
+    if (
+      error instanceof AppError &&
+      (error.code === "cart_unavailable" || error.code === "quantity_limit_exceeded")
+    ) {
+      return refresh;
+    }
     throw error;
   }
   return {

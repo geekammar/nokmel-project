@@ -170,6 +170,7 @@ export type ChannelCallback =
   | { action: "gallery"; revision: number; index: number }
   | { action: "qty"; revision: number; id: string; quantity: number }
   | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
+  | { action: "checkout_skip"; revision: number; field: "name" | "phone" }
   | { action: "payment_method"; revision: number; method: "cod" | "manual_wallet" }
   | { action: "pay_start" | "order_detail" | "receipt_order"; revision: number; id: string }
   | { action: "confirm_cod"; revision: number; key: string; version: number };
@@ -239,6 +240,9 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
     if (!code) throw new AppError("invalid_input", 400, { field: "callback" });
     return `e:${callback.revision}:${code}`;
   }
+  if (callback.action === "checkout_skip") {
+    return `ks:${callback.revision}:${callback.field === "name" ? "n" : "p"}`;
+  }
   if (callback.action === "payment_method") {
     return `d:${callback.revision}:${callback.method === "cod" ? "c" : "w"}`;
   }
@@ -297,6 +301,13 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
     const field = EDIT_FIELDS[argument as keyof typeof EDIT_FIELDS];
     if (!field) return null;
     return { action: "checkout_edit", revision, field };
+  }
+  if (prefix === "ks" && (argument === "n" || argument === "p") && extra === undefined) {
+    return {
+      action: "checkout_skip",
+      revision,
+      field: argument === "n" ? "name" : "phone",
+    };
   }
   if (prefix === "d" && (argument === "c" || argument === "w") && extra === undefined) {
     return {

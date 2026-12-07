@@ -15,7 +15,6 @@ import { sumActiveReservations } from "../inventory";
 import { assertBuyerActor, type BuyerActor } from "./actor";
 import {
   assertPaymentMethod,
-  getCheckoutPaymentOptions,
   type PaymentMethodValue,
 } from "../payments";
 import {
@@ -33,6 +32,7 @@ import {
   resolveSalesFlowPolicy,
   type SalesFlowPolicy,
 } from "./sales-policy";
+import { loadCheckoutPolicy } from "./policy";
 
 export type CartItemView = {
   skuId: string;
@@ -271,6 +271,12 @@ export async function setCartItemQuantityTx(
   const skuId = assertCartItemSku(input.skuId);
   const quantity = assertCartQuantity(input.quantity);
   const now = input.now ?? new Date();
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (quantity > policy.quantity.maxPerSku) {
+    throw new AppError("quantity_limit_exceeded", 409, {
+      field: "quantity",
+    });
+  }
   const cart = await ensureOpenCartTx(tx, actor, now);
 
   const currentPrice = quantity > 0 ? await assertSellableSku(tx, actor.storeId, skuId) : null;
@@ -397,6 +403,14 @@ export async function updateCartFieldTx(
 ): Promise<void> {
   const actor = assertBuyerActor(actorInput);
   const now = input.now ?? new Date();
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (
+    (input.field === "customerName" && policy.customer.name === "hidden") ||
+    (input.field === "customerPhone" && policy.customer.phone === "hidden") ||
+    (input.field === "addressText" && policy.delivery.address === "hidden")
+  ) {
+    throw new AppError("checkout_field_unavailable", 409, { field: input.field });
+  }
   const value =
     input.field === "customerName"
       ? assertCustomerName(input.value)
@@ -407,7 +421,13 @@ export async function updateCartFieldTx(
   if (cart[input.field] === value) return;
   await tx
     .update(checkoutCarts)
-    .set({ [input.field]: value, revision: cart.revision + 1, updatedAt: now })
+    .set({
+      [input.field]: value,
+      ...(input.field === "customerName" ? { customerNameSkipped: false } : {}),
+      ...(input.field === "customerPhone" ? { customerPhoneSkipped: false } : {}),
+      revision: cart.revision + 1,
+      updatedAt: now,
+    })
     .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
 }
 
@@ -419,6 +439,41 @@ export async function updateCartField(
   await db.transaction(async (tx) => updateCartFieldTx(tx, actor, input));
 }
 
+export async function skipCartFieldTx(
+  tx: Executor,
+  actorInput: unknown,
+  input: { field: "customerName" | "customerPhone"; now?: Date },
+): Promise<void> {
+  const actor = assertBuyerActor(actorInput);
+  const now = input.now ?? new Date();
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  const requirement =
+    input.field === "customerName" ? policy.customer.name : policy.customer.phone;
+  if (requirement !== "optional") {
+    throw new AppError("checkout_field_unavailable", 409, { field: input.field });
+  }
+  const cart = await ensureOpenCartTx(tx, actor, now);
+  await tx
+    .update(checkoutCarts)
+    .set({
+      [input.field]: null,
+      ...(input.field === "customerName"
+        ? { customerNameSkipped: true }
+        : { customerPhoneSkipped: true }),
+      revision: cart.revision + 1,
+      updatedAt: now,
+    })
+    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
+}
+
+export async function skipCartField(
+  db: Database,
+  actor: unknown,
+  input: { field: "customerName" | "customerPhone"; now?: Date },
+): Promise<void> {
+  await db.transaction(async (tx) => skipCartFieldTx(tx, actor, input));
+}
+
 export async function setCartZoneTx(
   tx: Executor,
   actorInput: unknown,
@@ -427,6 +482,10 @@ export async function setCartZoneTx(
   const actor = assertBuyerActor(actorInput);
   const zoneId = assertUuid(input.zoneId, "zoneId");
   const now = input.now ?? new Date();
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (policy.delivery.mode !== "shipping") {
+    throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+  }
   const [zone] = await tx
     .select({ id: storeShippingZones.id, enabled: storeShippingZones.enabled })
     .from(storeShippingZones)
@@ -467,13 +526,11 @@ export async function setCartPaymentMethodTx(
   const actor = assertBuyerActor(actorInput);
   const paymentMethod = assertPaymentMethod(input.paymentMethod);
   const now = input.now ?? new Date();
-  const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId);
-  const policy = resolveSalesFlowPolicy({
-    defaultZoneId: null,
-    paymentMethods: methods,
-  });
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
   if (!isPaymentMethodAvailable(policy, paymentMethod)) {
-    throw new AppError("payment_method_unavailable", 409);
+    throw policy.fulfillment.method === "pickup"
+      ? new AppError("pickup_payment_unavailable", 409, { field: "paymentMethod" })
+      : new AppError("payment_method_unavailable", 409);
   }
   const cart = await ensureOpenCartTx(tx, actor, now);
   if (cart.paymentMethod === paymentMethod) return;
@@ -514,7 +571,7 @@ export function nextCheckoutStep(
   options: { shippingZoneFirst?: boolean } = {},
 ): CheckoutStepValue {
   if ("version" in policyOrOptions) {
-    return decideCheckout(cart, policyOrOptions, options).step;
+    return decideCheckout(cart, policyOrOptions, { ...options, promptOptional: true }).step;
   }
   const policy = resolveSalesFlowPolicy({
     defaultZoneId: null,
@@ -522,5 +579,6 @@ export function nextCheckoutStep(
   });
   return decideCheckout(cart, policy, {
     shippingZoneFirst: policyOrOptions.shippingZoneFirst,
+    promptOptional: true,
   }).step;
 }

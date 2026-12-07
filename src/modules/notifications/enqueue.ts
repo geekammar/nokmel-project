@@ -51,7 +51,7 @@ export async function enqueueMerchantEventTx(
 
 export async function enqueueOrderPlacedTx(
   executor: Executor,
-  input: { order: Pick<Order, "id" | "storeId" | "orderNumber" | "totalMinor" | "currency">; now: Date },
+  input: { order: Pick<Order, "id" | "storeId" | "orderNumber" | "totalMinor" | "currency" | "fulfillmentMethod">; now: Date },
 ): Promise<EnqueuedNotificationEvent> {
   return enqueueMerchantEventTx(executor, {
     storeId: input.order.storeId,
@@ -63,6 +63,31 @@ export async function enqueueOrderPlacedTx(
       orderNumber: input.order.orderNumber,
       totalMinor: input.order.totalMinor,
       currency: input.order.currency,
+      fulfillmentMethod: input.order.fulfillmentMethod,
+    },
+    now: input.now,
+  });
+}
+
+export async function enqueueOrderStatusTx(
+  executor: Executor,
+  input: {
+    order: Pick<Order, "id" | "storeId" | "orderNumber" | "totalMinor" | "currency" | "fulfillmentMethod">;
+    eventType: "order.ready_for_pickup" | "order.collected";
+    now: Date;
+  },
+): Promise<EnqueuedNotificationEvent> {
+  return enqueueMerchantEventTx(executor, {
+    storeId: input.order.storeId,
+    eventType: input.eventType,
+    dedupeKey: `${input.eventType}:${input.order.id}`,
+    aggregateType: "order",
+    aggregateId: input.order.id,
+    payload: {
+      orderNumber: input.order.orderNumber,
+      totalMinor: input.order.totalMinor,
+      currency: input.order.currency,
+      fulfillmentMethod: input.order.fulfillmentMethod,
     },
     now: input.now,
   });

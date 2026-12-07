@@ -162,6 +162,13 @@
       "when": 1796599423495,
       "tag": "0022_condemned_falcon",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796650981836,
+      "tag": "0023_careless_dazzler",
+      "breakpoints": true
     }
   ]
 }

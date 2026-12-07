@@ -85,6 +85,14 @@ export type ChannelBotCopy = {
   editPaymentMethod: string;
   noCheckoutPayments: string;
   checkoutPaymentUnavailable: string;
+  checkoutPickupPaymentUnavailable: string;
+  checkoutQuantityLimit: string;
+  pickupInstructionsTitle: string;
+  fulfillmentMethodLabel: string;
+  deliveryMethod: string;
+  pickupMethod: string;
+  skipField: string;
+  skippedField: string;
   payCod: string;
   payWallet: string;
   confirmWalletOrder: string;
@@ -202,6 +210,14 @@ const ar: ChannelBotCopy = {
   editPaymentMethod: "تغيير طريقة الدفع",
   noCheckoutPayments: "المتجر لا يتيح أي طريقة دفع حاليًا. السلة محفوظة لتكمل طلبك لاحقًا.",
   checkoutPaymentUnavailable: "طريقة الدفع السابقة غير متاحة. يمكنك متابعة الطلب بطريقة متاحة.",
+  checkoutPickupPaymentUnavailable: "الاستلام من المتجر غير متاح للحفظ الآن لأن المحفظة اليدوية معطّلة أو بياناتها غير مكتملة. السلة محفوظة، وتواصل مع المتجر للمتابعة.",
+  checkoutQuantityLimit: "هذا المتجر يسمح بوحدة واحدة لكل صنف. عدّل الكميات الزائدة من السلة للمتابعة.",
+  pickupInstructionsTitle: "تعليمات الاستلام",
+  fulfillmentMethodLabel: "طريقة التنفيذ",
+  deliveryMethod: "توصيل",
+  pickupMethod: "استلام من المتجر",
+  skipField: "تخطي",
+  skippedField: "تم التخطي",
   payCod: "الدفع عند الاستلام",
   payWallet: "فودافون كاش — تحويل يدوي",
   confirmWalletOrder: "تأكيد الطلب — تحويل فودافون كاش",
@@ -320,6 +336,14 @@ const en: ChannelBotCopy = {
   editPaymentMethod: "Change payment method",
   noCheckoutPayments: "The store has no payment methods available right now. Your cart is saved for later.",
   checkoutPaymentUnavailable: "Your previous payment method is unavailable. You can continue with an available method.",
+  checkoutPickupPaymentUnavailable: "Store pickup cannot complete right now because the manual wallet is disabled or incomplete. Your cart is saved; contact the store to continue.",
+  checkoutQuantityLimit: "This store allows one unit per SKU. Reduce the extra quantities in your cart to continue.",
+  pickupInstructionsTitle: "Pickup instructions",
+  fulfillmentMethodLabel: "Fulfillment",
+  deliveryMethod: "Delivery",
+  pickupMethod: "Store pickup",
+  skipField: "Skip",
+  skippedField: "Skipped",
   payCod: "Cash on delivery",
   payWallet: "Vodafone Cash — manual transfer",
   confirmWalletOrder: "Confirm order — Vodafone Cash",

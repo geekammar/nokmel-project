@@ -38,6 +38,7 @@ export type ChannelProductView = {
   photoIndex?: number;
   imageMediaIds?: string[];
   cartCount: number;
+  maxUnitsPerSku?: number;
 };
 
 export type ChannelCartItemView = {
@@ -57,6 +58,10 @@ export type ChannelCartView = {
   editor?: { skuId: string | null } | null;
   subtotalMinor: number;
   currency: "EGP";
+  fulfillmentMethod?: "delivery" | "pickup";
+  pickupInstructions?: string | null;
+  quantityLimitExceeded?: boolean;
+  paymentUnavailable?: boolean;
 };
 
 export type ChannelQuoteLineView = {
@@ -71,15 +76,19 @@ export type ChannelQuoteView = {
   id: string;
   version: number;
   checkoutKey: string;
+  fulfillmentMethod: "delivery" | "pickup";
+  pickupInstructions: string | null;
   paymentMethod: "cod" | "manual_wallet";
   paymentRecipientName: string | null;
   paymentRecipientPhone: string | null;
   paymentInstructions: string | null;
   paymentExpiresAt: Date | null;
-  customerName: string;
-  customerPhone: string;
-  addressText: string;
-  zoneName: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  customerNameRequirement: "required" | "optional" | "hidden";
+  customerPhoneRequirement: "required" | "optional" | "hidden";
+  addressText: string | null;
+  zoneName: string | null;
   shippingFeeMinor: number;
   subtotalMinor: number;
   totalMinor: number;
@@ -95,13 +104,18 @@ export type ChannelCheckoutView = {
   shippingFeeMinor: number;
   totalMinor: number;
   currency: "EGP";
+  fulfillmentMethod: "delivery" | "pickup";
+  pickupInstructions: string | null;
   customerName: string | null;
   customerPhone: string | null;
+  customerNameRequirement: "required" | "optional" | "hidden";
+  customerPhoneRequirement: "required" | "optional" | "hidden";
   addressText: string | null;
   zoneId: string | null;
   zoneName: string | null;
   paymentMethod: "cod" | "manual_wallet" | null;
   paymentMethods: PaymentMethodValue[];
+  quantityLimitExceeded?: boolean;
   hideZoneChooser?: boolean;
   zoneSearch?: boolean;
   zoneSearchTruncated?: boolean;

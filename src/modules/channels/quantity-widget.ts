@@ -26,10 +26,12 @@ export function renderQuantityWidget(
   revision: number,
   cartQuantity: number,
   labels: ResolvedStorefrontLabels = resolveStorefrontLabels(undefined, locale),
+  maxQuantity: number = CART_QUANTITY_MAX,
 ): string {
   const ar = locale === "ar";
   const copy = channelBotCopy[locale];
-  const initialQuantity = Math.min(CART_QUANTITY_MAX, Math.max(1, cartQuantity));
+  const limit = Math.min(CART_QUANTITY_MAX, Math.max(1, maxQuantity));
+  const initialQuantity = Math.min(limit, Math.max(1, cartQuantity));
   const escape = (value: string) => value.replace(/[&<>"]/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;",
   );
@@ -74,7 +76,7 @@ function showTotal() {
   totalAmount.textContent = priceNumber.format(quantity * ${product.priceMinor} / ${channelPriceNumber.minorPerMajor}) + " ${copy.currency}";
 }
 function setQuantity(next) {
-  quantity = Math.min(${CART_QUANTITY_MAX}, Math.max(1, Math.trunc(Number(next) || 1)));
+  quantity = Math.min(${limit}, Math.max(1, Math.trunc(Number(next) || 1)));
   quantityView.textContent = String(quantity);
   showTotal();
 }

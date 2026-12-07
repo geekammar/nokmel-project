@@ -13,6 +13,7 @@ import {
   restockReturnedOrder,
 } from "../inventory";
 import { findOperation, lockOperation, recordOperation } from "../operations";
+import { enqueueOrderStatusTx } from "../notifications/enqueue";
 import {
   assertManualPaymentCanCancel,
   assertPaymentAllowsShipment,
@@ -40,6 +41,7 @@ import {
 export type OrderCommand =
   | { type: "accept" }
   | { type: "prepare" }
+  | { type: "ready_for_pickup" }
   | { type: "ship"; carrier: string | null; trackingNumber: string | null }
   | { type: "deliver" }
   | { type: "collect" }
@@ -75,6 +77,8 @@ function parseCommand(input: ExecuteOrderCommandInput): OrderCommand {
       return { type: "accept" };
     case "prepare":
       return { type: "prepare" };
+    case "ready_for_pickup":
+      return { type: "ready_for_pickup" };
     case "ship":
       return {
         type: "ship",
@@ -158,14 +162,31 @@ export async function executeOrderCommand(
       throw new AppError("stale_revision", 409, { field: "expectedVersion" });
     }
 
-    const transition = assertOrderTransition(command.type, current.fulfillmentStatus);
+    const transition = assertOrderTransition(
+      command.type,
+      current.fulfillmentStatus,
+      current.fulfillmentMethod,
+    );
+    if (command.type === "collect") {
+      if (current.fulfillmentMethod === "pickup") {
+        if (current.paymentMethod !== "manual_wallet" ||
+            current.paymentStatus !== "wallet_verified") {
+          throw new AppError("order_state_invalid", 409);
+        }
+      } else if (
+        current.paymentMethod !== "cod" ||
+        current.paymentStatus !== "cod_pending"
+      ) {
+        throw new AppError("order_state_invalid", 409);
+      }
+    }
     if (
-      (command.type === "collect" || command.type === "cod_follow_up") &&
+      command.type === "cod_follow_up" &&
       (current.paymentMethod !== "cod" || current.paymentStatus !== "cod_pending")
     ) {
       throw new AppError("order_state_invalid", 409);
     }
-    if (command.type === "ship") {
+    if (command.type === "ship" || command.type === "ready_for_pickup") {
       assertPaymentAllowsShipment(current);
     }
     if (command.type === "cancel") {
@@ -205,6 +226,9 @@ export async function executeOrderCommand(
       case "accept":
       case "prepare":
         break;
+      case "ready_for_pickup":
+        patch.readyForPickupAt = now;
+        break;
       case "ship":
         if (current.fulfillmentStatus === "preparing") {
           await consumeOrderReservations(tx, {
@@ -221,6 +245,13 @@ export async function executeOrderCommand(
         patch.deliveredAt = now;
         break;
       case "collect":
+        if (current.fulfillmentMethod === "pickup") {
+          await consumeOrderReservations(tx, {
+            storeId: access.storeId,
+            orderId,
+            now,
+          });
+        }
         patch.collectedAt = now;
         break;
       case "cancel":
@@ -321,6 +352,19 @@ export async function executeOrderCommand(
       },
       now,
     );
+
+    if (
+      current.fulfillmentMethod === "pickup" &&
+      (command.type === "ready_for_pickup" || command.type === "collect")
+    ) {
+      await enqueueOrderStatusTx(tx, {
+        order: current,
+        eventType: command.type === "ready_for_pickup"
+          ? "order.ready_for_pickup"
+          : "order.collected",
+        now,
+      });
+    }
 
     const order = await loadOrderDetail(tx, access.storeId, orderId);
     if (!order) throw new AppError("internal", 500);

@@ -23,4 +23,31 @@ describe("buyer order progress", () => {
       deliveredAt: null,
     }, "ar")).toEqual(["✓ تم استلام الطلب", "✓ الشحن"]);
   });
+
+  it("uses pickup milestones for pickup orders", () => {
+    expect(renderOrderProgress({
+      fulfillmentStatus: "ready_for_pickup",
+      shippedAt: null,
+      deliveredAt: null,
+      fulfillmentMethod: "pickup",
+    }, "en")).toEqual([
+      "✓ Order received",
+      "✓ Order accepted",
+      "✓ Preparing",
+      "● Ready for pickup",
+      "○ Collected",
+    ]);
+    expect(renderOrderProgress({
+      fulfillmentStatus: "collected",
+      shippedAt: null,
+      deliveredAt: null,
+      fulfillmentMethod: "pickup",
+    }, "ar")).toEqual([
+      "✓ تم استلام الطلب",
+      "✓ تم قبول الطلب",
+      "✓ التجهيز",
+      "✓ جاهز للاستلام",
+      "✓ تم الاستلام",
+    ]);
+  });
 });

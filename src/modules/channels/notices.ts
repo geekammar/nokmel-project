@@ -25,6 +25,8 @@ export const channelNotices = [
   "checkout_out_of_stock",
   "checkout_unavailable",
   "checkout_payment_unavailable",
+  "checkout_pickup_payment_unavailable",
+  "checkout_quantity_limit",
   "order_confirmed",
   "payment_instructions",
   "payment_proof_prompt",

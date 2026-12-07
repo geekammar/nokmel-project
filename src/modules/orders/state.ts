@@ -3,9 +3,11 @@ import { AppError } from "../identity";
 
 export type OrderFulfillmentStatus = Order["fulfillmentStatus"];
 export type OrderPaymentStatus = Order["paymentStatus"];
+export type OrderFulfillmentMethod = Order["fulfillmentMethod"];
 export type OrderCommandName =
   | "accept"
   | "prepare"
+  | "ready_for_pickup"
   | "ship"
   | "deliver"
   | "collect"
@@ -18,6 +20,7 @@ export type OrderCommandName =
 export type OrderNextActionKind =
   | "accept"
   | "prepare"
+  | "ready_for_pickup"
   | "ship"
   | "retry_delivery"
   | "deliver"
@@ -27,6 +30,8 @@ export type OrderNextActionKind =
 export type OrderNextActionReason =
   | "awaiting_acceptance"
   | "awaiting_preparation"
+  | "awaiting_pickup_ready"
+  | "pickup_ready"
   | "awaiting_shipment"
   | "delivery_in_progress"
   | "delivery_failed"
@@ -63,6 +68,7 @@ type Transition = {
 export const orderCommandTransitions: Record<OrderCommandName, Transition> = {
   accept: { from: ["pending"], to: "accepted", paymentTo: null },
   prepare: { from: ["accepted"], to: "preparing", paymentTo: null },
+  ready_for_pickup: { from: [], to: null, paymentTo: null },
   ship: { from: ["preparing", "delivery_failed"], to: "shipped", paymentTo: null },
   deliver: { from: ["shipped"], to: "delivered", paymentTo: null },
   collect: { from: ["delivered"], to: "collected", paymentTo: "cod_collected" },
@@ -89,9 +95,58 @@ export const orderCommandTransitions: Record<OrderCommandName, Transition> = {
   },
 };
 
+const pickupOrderCommandTransitions: Record<OrderCommandName, Transition> = {
+  accept: { from: ["pending"], to: "accepted", paymentTo: null },
+  prepare: { from: ["accepted"], to: "preparing", paymentTo: null },
+  ready_for_pickup: {
+    from: ["preparing"],
+    to: "ready_for_pickup",
+    paymentTo: null,
+  },
+  ship: { from: [], to: null, paymentTo: null },
+  deliver: { from: [], to: null, paymentTo: null },
+  collect: { from: ["ready_for_pickup"], to: "collected", paymentTo: null },
+  cancel: {
+    from: ["pending", "accepted", "preparing", "ready_for_pickup"],
+    to: "cancelled",
+    paymentTo: null,
+  },
+  correct_address: { from: [], to: null, paymentTo: null },
+  fail_delivery: { from: [], to: null, paymentTo: null },
+  cod_follow_up: { from: [], to: null, paymentTo: null },
+  return_stock: { from: [], to: null, paymentTo: null },
+};
+
+export function transitionsFor(method: OrderFulfillmentMethod): Record<OrderCommandName, Transition> {
+  return method === "pickup" ? pickupOrderCommandTransitions : orderCommandTransitions;
+}
+
 function fulfillmentNextAction(
   fulfillmentStatus: OrderFulfillmentStatus,
+  method: OrderFulfillmentMethod,
 ): OrderNextAction {
+  if (method === "pickup") {
+    switch (fulfillmentStatus) {
+      case "pending":
+        return { action: "accept", reason: "awaiting_acceptance", needsAttention: true };
+      case "accepted":
+        return { action: "prepare", reason: "awaiting_preparation", needsAttention: false };
+      case "preparing":
+        return { action: "ready_for_pickup", reason: "awaiting_pickup_ready", needsAttention: false };
+      case "ready_for_pickup":
+        return { action: "collect", reason: "pickup_ready", needsAttention: true };
+      case "collected":
+        return { action: null, reason: "completed", needsAttention: false };
+      case "cancelled":
+        return { action: null, reason: "cancelled", needsAttention: false };
+      case "returned":
+        return { action: null, reason: "returned", needsAttention: false };
+      case "shipped":
+      case "delivered":
+      case "delivery_failed":
+        return { action: null, reason: "completed", needsAttention: false };
+    }
+  }
   switch (fulfillmentStatus) {
     case "pending":
       return { action: "accept", reason: "awaiting_acceptance", needsAttention: true };
@@ -111,12 +166,15 @@ function fulfillmentNextAction(
       return { action: null, reason: "cancelled", needsAttention: false };
     case "returned":
       return { action: null, reason: "returned", needsAttention: false };
+    case "ready_for_pickup":
+      return { action: null, reason: "completed", needsAttention: false };
   }
 }
 
 export function nextOrderAction(
   fulfillmentStatus: OrderFulfillmentStatus,
   payment?: PaymentContext,
+  method: OrderFulfillmentMethod = "delivery",
 ): OrderNextAction {
   if (payment?.paymentException) {
     return {
@@ -146,7 +204,7 @@ export function nextOrderAction(
       return { action: null, reason: "refund_due", needsAttention: true };
     }
     if (payment.paymentStatus === "wallet_awaiting_proof") {
-      if (fulfillmentStatus === "preparing") {
+      if (fulfillmentStatus === "preparing" || fulfillmentStatus === "ready_for_pickup") {
         return { action: null, reason: "awaiting_transfer", needsAttention: false };
       }
       if (
@@ -166,19 +224,21 @@ export function nextOrderAction(
       }
     }
   }
-  return fulfillmentNextAction(fulfillmentStatus);
+  return fulfillmentNextAction(fulfillmentStatus, method);
 }
 
 export function availableOrderCommands(
   fulfillmentStatus: OrderFulfillmentStatus,
   payment?: Pick<Order, "paymentMethod" | "paymentStatus">,
+  method: OrderFulfillmentMethod = "delivery",
 ): OrderCommandName[] {
-  return (Object.keys(orderCommandTransitions) as OrderCommandName[]).filter((command) => {
-    if (!orderCommandTransitions[command].from.includes(fulfillmentStatus)) return false;
+  const transitions = transitionsFor(method);
+  return (Object.keys(transitions) as OrderCommandName[]).filter((command) => {
+    if (!transitions[command].from.includes(fulfillmentStatus)) return false;
     if (
       payment?.paymentMethod === "manual_wallet" &&
       payment.paymentStatus !== "wallet_verified" &&
-      command === "ship"
+      (command === "ship" || command === "ready_for_pickup")
     ) {
       return false;
     }
@@ -191,7 +251,18 @@ export function availableOrderCommands(
     ) {
       return false;
     }
-    if (payment && (command === "collect" || command === "cod_follow_up") &&
+    if (payment && command === "collect") {
+      if (method === "pickup") {
+        if (payment.paymentMethod !== "manual_wallet" ||
+            payment.paymentStatus !== "wallet_verified") {
+          return false;
+        }
+      } else if (payment.paymentMethod !== "cod" ||
+                 payment.paymentStatus !== "cod_pending") {
+        return false;
+      }
+    }
+    if (payment && command === "cod_follow_up" &&
         (payment.paymentMethod !== "cod" || payment.paymentStatus !== "cod_pending")) {
       return false;
     }
@@ -206,8 +277,9 @@ export function availableOrderCommands(
 export function assertOrderTransition(
   command: OrderCommandName,
   current: OrderFulfillmentStatus,
+  method: OrderFulfillmentMethod = "delivery",
 ): Transition {
-  const transition = orderCommandTransitions[command];
+  const transition = transitionsFor(method)[command];
   if (!transition.from.includes(current)) {
     throw new AppError("order_state_invalid", 409);
   }

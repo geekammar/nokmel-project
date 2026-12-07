@@ -34,6 +34,13 @@ export { getStoreForAdmin, type AdminStoreDetail } from "./get-store";
 export { getStoreSettings, type StoreSettings } from "./get-store-settings";
 export { getPublicStorefront, type PublicStorefront } from "./get-public-storefront";
 export { updateStoreSettings, type UpdatedStoreSettings } from "./update-store-settings";
+export {
+  getSalesProcessSettings,
+  updateSalesProcessSettings,
+  PICKUP_INSTRUCTIONS_MAX_LENGTH,
+  type SalesProcessSettings,
+  type SalesProcessSettingsView,
+} from "./sales-process";
 export { listStoreMemberships, type StoreMember } from "./list-memberships";
 export { issueInvitation, type IssuedInvitation, type InvitationStatus } from "./issue-invitation";
 export { revokeInvitation } from "./revoke-invitation";

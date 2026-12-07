@@ -7,7 +7,6 @@ import {
   productSkus,
   products,
   storeShippingZones,
-  stores,
   type CheckoutQuoteLineSnapshot,
 } from "@/db/schema";
 import { AppError } from "../identity";
@@ -22,16 +21,16 @@ import {
 } from "../notifications/delivery-intents";
 import { enqueueOrderPlacedTx } from "../notifications/enqueue";
 import {
-  getCheckoutPaymentOptions,
   initialPaymentStatus,
 } from "../payments";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
+import { loadCheckoutPolicy } from "./policy";
 import {
   assertCheckoutCanConfirm,
   isDeliveryZoneAllowed,
-  resolveSalesFlowPolicy,
+  quantityLimitExceeded,
 } from "./sales-policy";
 import {
   insertOrderTx,
@@ -120,13 +119,8 @@ export async function confirmCheckoutTx(
   const existing = await loadOrderByCheckoutKey(tx, actor, checkoutKey);
   if (existing) return { order: existing, replayed: true };
 
-  const [store] = await tx
-    .select({ status: stores.status, telegramDefaultZoneId: stores.telegramDefaultZoneId })
-    .from(stores)
-    .where(eq(stores.id, actor.storeId))
-    .for("share")
-    .limit(1);
-  if (!store || store.status !== "active") throw new AppError("store_inactive", 409);
+  const { store, policy } = await loadCheckoutPolicy(tx, actor.storeId, { lock: true });
+  if (store.status !== "active") throw new AppError("store_inactive", 409);
 
   const [head] = await tx
     .select({ id: checkoutQuotes.id, cartId: checkoutQuotes.cartId })
@@ -175,16 +169,17 @@ export async function confirmCheckoutTx(
   if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision) {
     throw new AppError("checkout_stale", 409);
   }
-  const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId, { lock: true });
-  const policy = resolveSalesFlowPolicy({
-    defaultZoneId: store.telegramDefaultZoneId,
-    paymentMethods: methods,
-  });
   assertCheckoutCanConfirm({ cart, quote, policy });
 
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
   if (items.length > CART_MAX_ITEMS) throw new AppError("cart_unavailable", 409);
+  const excess = quantityLimitExceeded(items, policy);
+  if (excess) {
+    throw new AppError("quantity_limit_exceeded", 409, {
+      field: "quantity",
+    });
+  }
 
   const productRows = await lockProducts(
     tx,
@@ -233,26 +228,42 @@ export async function confirmCheckoutTx(
     }
   }
 
-  const [zone] = await tx
-    .select({
-      id: storeShippingZones.id,
-      nameAr: storeShippingZones.nameAr,
-      nameEn: storeShippingZones.nameEn,
-      feeMinor: storeShippingZones.feeMinor,
-      enabled: storeShippingZones.enabled,
-    })
-    .from(storeShippingZones)
-    .where(
-      and(
-        eq(storeShippingZones.id, quote.zoneId),
-        eq(storeShippingZones.storeId, actor.storeId),
-      ),
-    )
-    .for("update")
-    .limit(1);
-  if (!zone) throw new AppError("zone_unavailable", 409);
-  if (!isDeliveryZoneAllowed(policy, zone) || zone.feeMinor !== quote.shippingFeeMinor) {
-    throw new AppError("checkout_stale", 409);
+  let zone: {
+    id: string;
+    nameAr: string;
+    nameEn: string;
+    feeMinor: number;
+  } | null = null;
+  if (policy.fulfillment.method === "pickup") {
+    if (quote.zoneId !== null || quote.shippingFeeMinor !== 0) {
+      throw new AppError("checkout_stale", 409);
+    }
+  } else {
+    const [selected] = await tx
+      .select({
+        id: storeShippingZones.id,
+        nameAr: storeShippingZones.nameAr,
+        nameEn: storeShippingZones.nameEn,
+        feeMinor: storeShippingZones.feeMinor,
+        enabled: storeShippingZones.enabled,
+      })
+      .from(storeShippingZones)
+      .where(
+        and(
+          eq(storeShippingZones.id, quote.zoneId ?? ""),
+          eq(storeShippingZones.storeId, actor.storeId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!selected) throw new AppError("zone_unavailable", 409);
+    if (
+      !isDeliveryZoneAllowed(policy, selected) ||
+      selected.feeMinor !== quote.shippingFeeMinor
+    ) {
+      throw new AppError("checkout_stale", 409);
+    }
+    zone = selected;
   }
 
   const skuIds = items.map((item) => item.skuId);
@@ -269,7 +280,8 @@ export async function confirmCheckoutTx(
     (sum, item) => sum + (skuRows.get(item.skuId)?.priceMinor ?? 0) * item.quantity,
     0,
   );
-  const totalMinor = subtotalMinor + zone.feeMinor;
+  const shippingFeeMinor = zone?.feeMinor ?? 0;
+  const totalMinor = subtotalMinor + shippingFeeMinor;
   if (!Number.isSafeInteger(totalMinor)) throw new AppError("cart_unavailable", 409);
   if (quote.subtotalMinor !== subtotalMinor || quote.totalMinor !== totalMinor) {
     throw new AppError("checkout_stale", 409);
@@ -323,12 +335,15 @@ export async function confirmCheckoutTx(
     storeId: actor.storeId,
     buyerId: actor.buyerId,
     orderNumber,
+    fulfillmentMethod: quote.fulfillmentMethod,
+    pickupInstructionsAr: quote.pickupInstructionsAr,
+    pickupInstructionsEn: quote.pickupInstructionsEn,
     customerName: quote.customerName,
     customerPhone: quote.customerPhone,
     addressText: quote.addressText,
-    zoneId: zone.id,
-    zoneNameAr: zone.nameAr,
-    zoneNameEn: zone.nameEn,
+    zoneId: zone?.id ?? null,
+    zoneNameAr: zone?.nameAr ?? null,
+    zoneNameEn: zone?.nameEn ?? null,
     paymentMethod: quote.paymentMethod,
     paymentStatus,
     paymentRecipientName,
@@ -336,7 +351,7 @@ export async function confirmCheckoutTx(
     paymentInstructionsAr,
     paymentInstructionsEn,
     paymentExpiresAt,
-    shippingFeeMinor: zone.feeMinor,
+    shippingFeeMinor,
     subtotalMinor,
     totalMinor,
     quoteId: quote.id,

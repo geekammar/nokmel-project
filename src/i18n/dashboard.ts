@@ -46,6 +46,7 @@ export type DashboardCopy = {
   settings: {
     title: string;
     description: string;
+    salesProcess: { title: string; description: string };
     storefront: { title: string; description: string };
     telegram: { title: string; description: string };
     payments: { title: string; description: string };
@@ -53,6 +54,7 @@ export type DashboardCopy = {
   };
   notFound: { title: string; body: string; back: string };
   pages: {
+    salesProcess: { title: string; description: string };
     storefront: { title: string; description: string };
     telegram: { title: string; description: string };
     payments: { title: string; description: string };
@@ -141,6 +143,10 @@ const ar: DashboardCopy = {
   settings: {
     title: "الإعدادات",
     description: "اختر الإعداد الذي تريد فتحه. كل إعداد في صفحته الخاصة.",
+    salesProcess: {
+      title: "طريقة البيع والتنفيذ",
+      description: "التوصيل أو الاستلام من المتجر، حقول العميل، والكمية.",
+    },
     storefront: {
       title: "هوية المتجر والواجهة",
       description: "الاسم والترحيب واللغة والغلاف وأزرار تيليجرام المتقدمة.",
@@ -164,6 +170,10 @@ const ar: DashboardCopy = {
     back: "العودة إلى متاجري",
   },
   pages: {
+    salesProcess: {
+      title: "طريقة البيع والتنفيذ",
+      description: "اختر كيف يستلم المشتري طلبه، وحدّد الحقول والكمية قبل الحفظ.",
+    },
     storefront: {
       title: "هوية المتجر والواجهة",
       description: "بيانات واجهة المتجر بالعربية والإنجليزية، مع خيارات أزرار تيليجرام.",
@@ -264,6 +274,10 @@ const en: DashboardCopy = {
   settings: {
     title: "Settings",
     description: "Choose the setting you want to open. Each setting lives on its own page.",
+    salesProcess: {
+      title: "Sales process & fulfillment",
+      description: "Delivery or store pickup, customer fields and quantity.",
+    },
     storefront: {
       title: "Store identity & storefront",
       description: "Name, greeting, language, cover and advanced Telegram buttons.",
@@ -287,6 +301,10 @@ const en: DashboardCopy = {
     back: "Back to my stores",
   },
   pages: {
+    salesProcess: {
+      title: "Sales process & fulfillment",
+      description: "Choose how buyers receive their order, and set fields and quantity before saving.",
+    },
     storefront: {
       title: "Store identity & storefront",
       description: "Storefront data in Arabic and English, with Telegram button options.",

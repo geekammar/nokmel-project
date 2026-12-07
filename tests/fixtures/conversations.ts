@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
-  categories, channelBuyers, channelConnections, checkoutCarts, checkoutQuotes, memberships,
-  notificationBots, orders, products, storeShippingZones, users,
+  categories, channelBuyers, channelConnections, memberships,
+  notificationBots, products, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import type { ConversationActor, MessageSource, RelayRoute } from "../../src/modules/conversations";
@@ -70,14 +70,40 @@ export async function seedConversationFixture(db: Database) {
     const details = { customerName: "Fixture name", customerPhone: "+201000000001", addressText: "Private street" };
     const money = { shippingFeeMinor: 2000, subtotalMinor: 3000, totalMinor: 5000 };
     const owner = { storeId: first.storeId, buyerId: buyer.id };
-    const [cart] = await tx.insert(checkoutCarts).values({ ...owner, ...details, zoneId: zone.id }).returning();
-    const scope = { ...owner, ...details, ...money, zoneId: zone.id, zoneNameAr: zone.nameAr, zoneNameEn: zone.nameEn };
-    const [quote] = await tx.insert(checkoutQuotes).values({
-      ...scope, cartId: cart.id, cartRevision: cart.revision, checkoutKey: randomUUID(), version: 1, lines: [],
-    }).returning();
-    const [order] = await tx.insert(orders).values({
-      ...scope, quoteId: quote.id, quoteVersion: quote.version, checkoutKey: quote.checkoutKey, orderNumber: "1042",
-    }).returning();
+    // Legacy upgrade tests run this fixture against older migration cut points.
+    // Use the original columns so the current Drizzle schema cannot make the
+    // fixture write through columns that batch 03 adds later.
+    const [cart] = await tx.execute<{ id: string; revision: number }>(sql`
+      insert into checkout_carts
+        (store_id, buyer_id, customer_name, customer_phone, address_text, zone_id)
+      values (${owner.storeId}, ${owner.buyerId}, ${details.customerName},
+        ${details.customerPhone}, ${details.addressText}, ${zone.id})
+      returning id, revision
+    `);
+    const [quote] = await tx.execute<{ id: string; version: number; checkout_key: string }>(sql`
+      insert into checkout_quotes
+        (store_id, buyer_id, cart_id, cart_revision, version, checkout_key,
+         customer_name, customer_phone, address_text, zone_id, zone_name_ar,
+         zone_name_en, shipping_fee_minor, subtotal_minor, total_minor, lines)
+      values (${owner.storeId}, ${owner.buyerId}, ${cart.id}, ${cart.revision}, 1,
+        ${randomUUID()}, ${details.customerName}, ${details.customerPhone},
+        ${details.addressText}, ${zone.id}, ${zone.nameAr}, ${zone.nameEn},
+        ${money.shippingFeeMinor}, ${money.subtotalMinor}, ${money.totalMinor},
+        ${JSON.stringify([])}::jsonb)
+      returning id, version, checkout_key
+    `);
+    const [order] = await tx.execute<{ id: string; storeId: string }>(sql`
+      insert into orders
+        (store_id, buyer_id, order_number, customer_name, customer_phone,
+         address_text, zone_id, zone_name_ar, zone_name_en, shipping_fee_minor,
+         subtotal_minor, total_minor, quote_id, quote_version, checkout_key)
+      values (${owner.storeId}, ${owner.buyerId}, '1042', ${details.customerName},
+        ${details.customerPhone}, ${details.addressText}, ${zone.id},
+        ${zone.nameAr}, ${zone.nameEn}, ${money.shippingFeeMinor},
+        ${money.subtotalMinor}, ${money.totalMinor}, ${quote.id},
+        ${quote.version}, ${quote.checkout_key})
+      returning id
+    `);
     // The test adapter supplies already authenticated actors. Production callers must provide real DB authorization.
     function buyerActor(buyerId: string): Extract<ConversationActor, { kind: "buyer" }> {
       return { kind: "buyer", buyerId, channel: async () => {} };

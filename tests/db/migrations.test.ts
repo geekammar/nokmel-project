@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,7 +98,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(23);
+    expect(Number(before[0].count)).toBe(24);
   } finally {
     await firstConnection.close();
   }
@@ -109,7 +110,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(23);
+    expect(Number(after[0].count)).toBe(24);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -189,13 +190,31 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
         storeId: fixture.first.storeId, buyerId: fixture.buyer.buyerId, orderId: fixture.order.id,
         payload: { fixture: true }, status: "sent", attempts: 1, deliveryMessageId: 42, sentAt: new Date(),
       }).returning();
-      // 0022 intentionally adds the storefront label column. Keep this older
-      // test focused on the non-conversation contract it was created to guard.
+      // 0022/0023 intentionally add storefront and sales-process columns. Keep
+      // this older test focused on the non-conversation contract it guards.
       const legacyColumns = () => db.execute(sql`
         select table_name, column_name, ordinal_position, is_nullable, udt_name, column_default
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
-            and not (table_name = 'stores' and column_name = 'storefront_label_overrides')
+            and not (table_name = 'stores' and column_name in (
+              'storefront_label_overrides', 'fulfillment_method', 'pickup_instructions_ar',
+              'pickup_instructions_en', 'pickup_customer_name_requirement',
+              'pickup_customer_phone_requirement', 'quantity_selection_enabled'
+            ))
+            and not (table_name = 'checkout_carts' and column_name in (
+              'customer_name_skipped', 'customer_phone_skipped'
+            ))
+            and not (table_name = 'checkout_quotes' and column_name in (
+              'customer_name', 'customer_phone', 'address_text', 'zone_id',
+              'zone_name_ar', 'zone_name_en', 'fulfillment_method',
+              'pickup_instructions_ar', 'pickup_instructions_en',
+              'customer_name_requirement', 'customer_phone_requirement', 'quantity_limit'
+            ))
+            and not (table_name = 'orders' and column_name in (
+              'customer_name', 'customer_phone', 'address_text', 'zone_id',
+              'zone_name_ar', 'zone_name_en', 'fulfillment_method',
+              'pickup_instructions_ar', 'pickup_instructions_en', 'ready_for_pickup_at'
+            ))
           order by table_name, ordinal_position
       `);
       const legacyConstraints = () => db.execute(sql`
@@ -204,6 +223,10 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and con.conname not like 'stores_storefront_label_overrides%'
+            and con.conname <> 'checkout_quotes_quantity_limit_range'
+            and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit)_not_null$'
+            and con.conname !~ '^checkout_carts_customer_(name|phone)_skipped_not_null$'
+            and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled)_not_null$'
           order by c.relname, con.conname
       `);
       const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
@@ -211,7 +234,15 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       await migrateDatabase(database.url, migrations);
       expect(await legacyColumns()).toEqual(columns);
       expect(await legacyConstraints()).toEqual(constraints);
-      expect(await db.select().from(orders)).toEqual([fixture.order]);
+      expect(await db.select().from(orders)).toEqual([
+        expect.objectContaining({
+          id: fixture.order.id,
+          orderNumber: "1042",
+          totalMinor: 5000,
+          fulfillmentMethod: "delivery",
+          paymentStatus: "cod_pending",
+        }),
+      ]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
       expect(await openOrReuseAndAppend(db, {
         storeId: fixture.first.storeId, actor: fixture.buyer, source: conversationSource(),
@@ -219,7 +250,14 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       })).toMatchObject({ message: { seq: 1 } });
       // The old migration set sees a newer record and does not roll it back.
       await migrateDatabase(database.url, legacy);
-      expect(await db.select().from(orders)).toEqual([fixture.order]);
+      expect(await db.select().from(orders)).toEqual([
+        expect.objectContaining({
+          id: fixture.order.id,
+          orderNumber: "1042",
+          totalMinor: 5000,
+          fulfillmentMethod: "delivery",
+        }),
+      ]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
     } finally {
       await close();
@@ -265,6 +303,119 @@ test("0022 upgrades populated 0021 stores with empty label overrides and keeps e
         settings_revision: 7,
         storefront_label_overrides: {},
       });
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0023 upgrades populated 0022 checkout and orders with delivery defaults readable by the deployed code", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-pickup-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 22);
+    const database = await createDisposableDatabase("pickup_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+
+      const [orderDefaults] = await db.execute<{
+        fulfillment_method: string;
+        pickup_instructions_ar: string;
+        pickup_instructions_en: string;
+        ready_for_pickup_at: Date | null;
+      }>(sql`
+        select fulfillment_method, pickup_instructions_ar, pickup_instructions_en,
+          ready_for_pickup_at
+        from orders where id = ${fixture.order.id}
+      `);
+      expect(orderDefaults).toEqual({
+        fulfillment_method: "delivery",
+        pickup_instructions_ar: "",
+        pickup_instructions_en: "",
+        ready_for_pickup_at: null,
+      });
+      const [quoteDefaults] = await db.execute<{
+        fulfillment_method: string;
+        customer_name_requirement: string;
+        customer_phone_requirement: string;
+        quantity_limit: number;
+        address_text: string;
+      }>(sql`
+        select q.fulfillment_method, q.customer_name_requirement,
+          q.customer_phone_requirement, q.quantity_limit, q.address_text
+        from checkout_quotes q join orders o on o.quote_id = q.id
+        where o.id = ${fixture.order.id}
+      `);
+      expect(quoteDefaults).toEqual({
+        fulfillment_method: "delivery",
+        customer_name_requirement: "required",
+        customer_phone_requirement: "required",
+        quantity_limit: 99,
+        address_text: "Private street",
+      });
+      const [storeDefaults] = await db.execute<{
+        fulfillment_method: string;
+        quantity_selection_enabled: boolean;
+      }>(sql`
+        select fulfillment_method, quantity_selection_enabled
+        from stores where id = ${fixture.first.storeId}
+      `);
+      expect(storeDefaults).toEqual({
+        fulfillment_method: "delivery",
+        quantity_selection_enabled: true,
+      });
+
+      // The currently deployed revision does not know the new columns. Its
+      // legacy insert and read paths must keep working against the migrated DB.
+      const [scope] = await db.execute<{
+        quote_id: string;
+        cart_id: string;
+        store_id: string;
+        buyer_id: string;
+        zone_id: string;
+        zone_name_ar: string;
+        zone_name_en: string;
+      }>(sql`
+        select q.id as quote_id, q.cart_id, q.store_id, q.buyer_id, q.zone_id,
+          q.zone_name_ar, q.zone_name_en
+        from checkout_quotes q where q.id = (
+          select quote_id from orders where id = ${fixture.order.id}
+        )
+      `);
+      const [legacyOrder] = await db.execute<{ id: string }>(sql`
+        insert into orders
+          (store_id, buyer_id, order_number, customer_name, customer_phone,
+           address_text, zone_id, zone_name_ar, zone_name_en, shipping_fee_minor,
+           subtotal_minor, total_minor, quote_id, quote_version, checkout_key)
+        values (${scope.store_id}, ${scope.buyer_id}, '1043', 'Legacy Buyer',
+          '+201000000002', 'Old address, Cairo', ${scope.zone_id},
+          ${scope.zone_name_ar}, ${scope.zone_name_en}, 2000, 3000, 5000,
+          ${scope.quote_id}, 1, ${randomUUID()})
+        returning id
+      `);
+      const [legacyRead] = await db.execute<{
+        order_number: string;
+        fulfillment_status: string;
+        payment_status: string;
+      }>(sql`
+        select order_number, fulfillment_status, payment_status
+        from orders where id = ${legacyOrder.id}
+      `);
+      expect(legacyRead).toEqual({
+        order_number: "1043",
+        fulfillment_status: "pending",
+        payment_status: "cod_pending",
+      });
+      await db.execute(sql`
+        update orders set fulfillment_status = 'accepted', revision = revision + 1
+        where id = ${legacyOrder.id}
+      `);
+      expect(await db.select().from(orders)).toHaveLength(2);
     } finally {
       await close();
       await database.drop();

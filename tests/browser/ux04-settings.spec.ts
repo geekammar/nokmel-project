@@ -87,6 +87,35 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
   expect(Number(weight)).toBe(600);
 });
 
+test("sales process settings explain delivery and pickup and fit a mobile viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+
+  await page.goto(`/en/app/stores/${storeId}/settings/fulfillment`);
+  await waitForHydration(page);
+  const delivery = page.getByRole("radio", { name: /Delivery/ });
+  const pickup = page.getByRole("radio", { name: /Store pickup/ });
+  const quantity = page.getByLabel("Allow more than one unit per SKU");
+  await expect(delivery).toBeChecked();
+  await expect(quantity).toBeChecked();
+  await expect(page.getByRole("heading", { name: "What changes after saving?" })).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+
+  await pickup.check();
+  await expect(page.getByLabel("Pickup instructions in Arabic")).toBeVisible();
+  await expect(page.getByLabel("Pickup instructions in English")).toBeVisible();
+  await expect(page.getByLabel("Customer name")).toBeVisible();
+  await expect(page.getByLabel("Contact phone")).toBeVisible();
+  await expect(page.getByText(/No address, zone or shipping fee/)).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+
+  await delivery.check();
+  await expect(page.getByLabel("Pickup instructions in Arabic")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+});
+
 test("payments shows a summary before activation and reveals fields on request", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });

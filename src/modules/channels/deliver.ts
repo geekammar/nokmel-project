@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { getPublicStorefront } from "../stores";
 import { getBuyerProduct } from "../catalog";
-import { getBuyerOrder, loadOrderByCheckoutKey } from "../checkout";
+import { getBuyerOrder, loadOrderByCheckoutKey, CART_QUANTITY_MAX } from "../checkout";
 import { AppError } from "../identity";
 import { detectContentType, readMediaForViewer } from "../media";
 import {
@@ -293,7 +293,11 @@ async function renderAndDeliverView(
               ? `${copy.checkoutUnavailable}\n\n`
               : notice === "checkout_payment_unavailable"
                 ? `${copy.checkoutPaymentUnavailable}\n\n`
-                : "";
+                : notice === "checkout_pickup_payment_unavailable"
+                  ? `${copy.checkoutPickupPaymentUnavailable}\n\n`
+                  : notice === "checkout_quantity_limit"
+                    ? `${copy.checkoutQuantityLimit}\n\n`
+                    : "";
   const recoveryHint = notice === "classic_recovery"
     ? session.locale === "ar" ? "العرض الكلاسيكي · /cart · /orders · /product · /checkout"
       : "Classic view · /cart · /orders · /product · /checkout"
@@ -431,6 +435,7 @@ async function renderAndDeliverView(
             session.navigationRevision,
             view.cartQuantity,
             labels,
+            view.maxUnitsPerSku ?? CART_QUANTITY_MAX,
           ),
           caption: quantityWidgetCaption(view.product, session.locale),
           keyboard: renderQuantityNavigation(

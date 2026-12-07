@@ -1,0 +1,84 @@
+import { eq } from "drizzle-orm";
+import type { Executor } from "@/db/types";
+import {
+  stores,
+} from "@/db/schema";
+import { AppError } from "../identity";
+import { getCheckoutPaymentOptions, type ManualWalletSettings } from "../payments";
+import {
+  resolveSalesFlowPolicy,
+  type SalesFlowPolicy,
+} from "./sales-policy";
+
+export type StoreSalesSettings = {
+  status: "draft" | "active" | "suspended";
+  telegramDefaultZoneId: string | null;
+  fulfillmentMethod: (typeof stores.$inferSelect)["fulfillmentMethod"];
+  pickupInstructionsAr: string;
+  pickupInstructionsEn: string;
+  pickupCustomerNameRequirement: (typeof stores.$inferSelect)["pickupCustomerNameRequirement"];
+  pickupCustomerPhoneRequirement: (typeof stores.$inferSelect)["pickupCustomerPhoneRequirement"];
+  quantitySelectionEnabled: boolean;
+};
+
+export async function loadSalesSettings(
+  executor: Executor,
+  storeId: string,
+  options: { lock?: boolean } = {},
+): Promise<StoreSalesSettings> {
+  const query = executor
+    .select({
+      status: stores.status,
+      telegramDefaultZoneId: stores.telegramDefaultZoneId,
+      fulfillmentMethod: stores.fulfillmentMethod,
+      pickupInstructionsAr: stores.pickupInstructionsAr,
+      pickupInstructionsEn: stores.pickupInstructionsEn,
+      pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
+      pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
+      quantitySelectionEnabled: stores.quantitySelectionEnabled,
+    })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .limit(1);
+  const [store] = await (options.lock ? query.for("share") : query);
+  if (!store) throw new AppError("not_found", 404);
+  return store;
+}
+
+export function walletIsReady(
+  wallet: Pick<ManualWalletSettings, "enabled" | "recipientName" | "recipientPhone">,
+): boolean {
+  return wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
+}
+
+export function policyFromSalesSettings(
+  store: StoreSalesSettings,
+  methods: Parameters<typeof resolveSalesFlowPolicy>[0]["paymentMethods"],
+  wallet: Pick<ManualWalletSettings, "enabled" | "recipientName" | "recipientPhone">,
+): SalesFlowPolicy {
+  return resolveSalesFlowPolicy({
+    defaultZoneId: store.telegramDefaultZoneId,
+    paymentMethods: methods,
+    fulfillmentMethod: store.fulfillmentMethod,
+    pickupInstructionsAr: store.pickupInstructionsAr,
+    pickupInstructionsEn: store.pickupInstructionsEn,
+    pickupCustomerNameRequirement: store.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement: store.pickupCustomerPhoneRequirement,
+    quantitySelectionEnabled: store.quantitySelectionEnabled,
+    walletReady: walletIsReady(wallet),
+  });
+}
+
+export async function loadCheckoutPolicy(
+  executor: Executor,
+  storeId: string,
+  options: { lock?: boolean } = {},
+): Promise<{
+  store: StoreSalesSettings;
+  policy: SalesFlowPolicy;
+  wallet: ManualWalletSettings;
+}> {
+  const store = await loadSalesSettings(executor, storeId, options);
+  const { methods, wallet } = await getCheckoutPaymentOptions(executor, storeId, options);
+  return { store, wallet, policy: policyFromSalesSettings(store, methods, wallet) };
+}

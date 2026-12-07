@@ -72,6 +72,7 @@ export default async function MerchantOrderPage({
           needsAttention={order.needsAttention}
           hasNextAction={order.nextAction.action !== null}
           fulfillmentStatus={order.fulfillmentStatus}
+          fulfillmentMethod={order.fulfillmentMethod}
           paymentStatus={order.paymentStatus}
           copy={copy}
         />
@@ -94,7 +95,8 @@ export default async function MerchantOrderPage({
               orderId={order.id}
               revision={order.revision}
               status={order.fulfillmentStatus}
-              addressText={order.addressText}
+              addressText={order.addressText ?? ""}
+              fulfillmentMethod={order.fulfillmentMethod}
               nextAction={order.nextAction}
               availableCommands={order.availableCommands}
               csrf={csrf}
@@ -109,29 +111,46 @@ export default async function MerchantOrderPage({
             <h2 id="summary-title">{copy.common.viewDetails}</h2>
             <dl className="detail-list">
               <div>
+                <dt>{copy.common.fulfillmentMethod}</dt>
+                <dd>{order.fulfillmentMethod === "pickup" ? copy.common.pickupMethod : copy.common.deliveryMethod}</dd>
+              </div>
+              <div>
                 <dt>{copy.common.customer}</dt>
-                <dd dir="auto">{order.customerName}</dd>
+                <dd dir="auto">{order.customerName ?? copy.common.notSet}</dd>
               </div>
               <div>
                 <dt>{copy.common.phone}</dt>
-                <dd dir="ltr">{order.customerPhone}</dd>
+                <dd dir="ltr">{order.customerPhone ?? copy.common.notSet}</dd>
               </div>
-              <div>
-                <dt>{copy.common.address}</dt>
-                <dd dir="auto">{order.addressText}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.zone}</dt>
-                <dd>{locale === "ar" ? order.zoneNameAr : order.zoneNameEn}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.carrier}</dt>
-                <dd>{order.carrier ?? copy.common.notSet}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.tracking}</dt>
-                <dd dir="ltr">{order.trackingNumber ?? copy.common.notSet}</dd>
-              </div>
+              {order.fulfillmentMethod === "delivery" ? (
+                <>
+                  <div>
+                    <dt>{copy.common.address}</dt>
+                    <dd dir="auto">{order.addressText}</dd>
+                  </div>
+                  <div>
+                    <dt>{copy.common.zone}</dt>
+                    <dd>{locale === "ar" ? order.zoneNameAr : order.zoneNameEn}</dd>
+                  </div>
+                  <div>
+                    <dt>{copy.common.carrier}</dt>
+                    <dd>{order.carrier ?? copy.common.notSet}</dd>
+                  </div>
+                  <div>
+                    <dt>{copy.common.tracking}</dt>
+                    <dd dir="ltr">{order.trackingNumber ?? copy.common.notSet}</dd>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <dt>{copy.common.pickupInstructions}</dt>
+                  <dd dir="auto">
+                    {(locale === "ar"
+                      ? order.pickupInstructionsAr
+                      : order.pickupInstructionsEn) || copy.common.notSet}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>{copy.common.revision}</dt>
                 <dd dir="ltr">{order.revision}</dd>
@@ -174,10 +193,12 @@ export default async function MerchantOrderPage({
                 <dt>{copy.common.subtotal}</dt>
                 <dd>{formatMoneyMinor(order.subtotalMinor, locale, "EGP")}</dd>
               </div>
-              <div>
-                <dt>{copy.common.shipping}</dt>
-                <dd>{formatMoneyMinor(order.shippingFeeMinor, locale, "EGP")}</dd>
-              </div>
+              {order.fulfillmentMethod === "delivery" ? (
+                <div>
+                  <dt>{copy.common.shipping}</dt>
+                  <dd>{formatMoneyMinor(order.shippingFeeMinor, locale, "EGP")}</dd>
+                </div>
+              ) : null}
               <div>
                 <dt>{copy.common.total}</dt>
                 <dd className="order-total">{formatMoneyMinor(order.totalMinor, locale, "EGP")}</dd>
