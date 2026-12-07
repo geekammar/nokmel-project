@@ -1793,6 +1793,49 @@ test("returns to a newly required pickup field when confirming an old review", a
   expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toHaveLength(0);
 });
 
+test.each(["text", "skip"] as const)("continues delivery when the name is hidden during an open prompt (%s)", async (input) => {
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(await adminPrincipal(), provider);
+  const from = "500001";
+  const session = async () => (await buyerSession(tenant.connectionId, from)).session;
+  const click = async (matches: (text: string) => boolean) =>
+    clickButton(tenant, provider, from, (await session()).activeMessageId!, matches);
+  async function saveNameRequirement(requirement: "optional" | "hidden") {
+    const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+    await updateSalesProcessSettings(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      fulfillmentMethod: "delivery",
+      pickupInstructionsAr: settings.pickupInstructionsAr,
+      pickupInstructionsEn: settings.pickupInstructionsEn,
+      pickupCustomerNameRequirement: settings.pickupCustomerNameRequirement,
+      pickupCustomerPhoneRequirement: settings.pickupCustomerPhoneRequirement,
+      deliveryCustomerNameRequirement: requirement,
+      quantitySelectionEnabled: settings.quantitySelectionEnabled,
+      expectedRevision: settings.settingsRevision,
+      operationKey: randomUUID(),
+    });
+  }
+
+  await saveNameRequirement("optional");
+  expect(await sendText(tenant, provider, from, `/start p_${tenant.product.id}`)).toBe("processed");
+  expect(await click((text) => text === "Add to your cart")).toBe("processed");
+  expect(await click((text) => text.startsWith("Continue to cart ("))).toBe("processed");
+  expect(await click((text) => text === "Continue to checkout")).toBe("processed");
+  expect(await click((text) => text.includes("Cairo"))).toBe("processed");
+  expect((await session()).checkoutStep).toBe("name");
+
+  await saveNameRequirement("hidden");
+  const result = input === "text"
+    ? await sendText(tenant, provider, from, "Old Name Prompt")
+    : await click((text) => text === "Skip");
+  expect(result).toBe("processed");
+  const next = await session();
+  expect(next.checkoutStep).toBe("phone");
+  const cart = await getBuyerCart(db, { storeId: tenant.storeId, buyerId: next.buyerId });
+  expect(cart.cart).toMatchObject({ customerName: null, customerNameSkipped: false, zoneId: tenant.zone.id });
+  expect(cart.items).toHaveLength(1);
+});
+
 test("completes Classic and Smart pickup checkout without delivery fields and returns to Classic", async () => {
   const previousFlag = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
   process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";

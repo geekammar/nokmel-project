@@ -19,6 +19,7 @@ export type SalesProcessSettings = {
   pickupInstructionsEn: string;
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
+  deliveryCustomerNameRequirement: "required" | "optional" | "hidden";
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
   inventoryTrackingReviewedAt: Date | null;
@@ -72,6 +73,7 @@ async function loadRow(executor: Executor, storeId: string) {
       pickupInstructionsEn: stores.pickupInstructionsEn,
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
+      deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
       inventoryTrackingReviewedAt: stores.inventoryTrackingReviewedAt,
@@ -115,6 +117,7 @@ export async function getSalesProcessSettings(
     pickupInstructionsEn: row.pickupInstructionsEn,
     pickupCustomerNameRequirement: row.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: row.pickupCustomerPhoneRequirement,
+    deliveryCustomerNameRequirement: row.deliveryCustomerNameRequirement,
     quantitySelectionEnabled: row.quantitySelectionEnabled,
     inventoryTrackingEnabled: row.inventoryTrackingEnabled,
     inventoryTrackingReviewedAt: row.inventoryTrackingReviewedAt,
@@ -144,6 +147,7 @@ export async function updateSalesProcessSettings(
     pickupInstructionsEn: unknown;
     pickupCustomerNameRequirement: unknown;
     pickupCustomerPhoneRequirement: unknown;
+    deliveryCustomerNameRequirement?: unknown;
     quantitySelectionEnabled: unknown;
     inventoryTrackingEnabled?: unknown;
     inventoryReviewConfirmed?: unknown;
@@ -176,6 +180,14 @@ export async function updateSalesProcessSettings(
     input.pickupCustomerPhoneRequirement,
     "pickupCustomerPhoneRequirement",
   );
+  const requestedDeliveryCustomerNameRequirement = input.deliveryCustomerNameRequirement;
+  const deliveryCustomerNameRequirement =
+    requestedDeliveryCustomerNameRequirement === undefined
+      ? undefined
+      : requirement(
+          requestedDeliveryCustomerNameRequirement,
+          "deliveryCustomerNameRequirement",
+        );
   if (typeof input.quantitySelectionEnabled !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "quantitySelectionEnabled" });
   }
@@ -208,6 +220,7 @@ export async function updateSalesProcessSettings(
       .select({
         settingsRevision: stores.settingsRevision,
         inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
+        deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
       })
       .from(stores)
       .where(eq(stores.id, storeId))
@@ -242,6 +255,8 @@ export async function updateSalesProcessSettings(
         pickupInstructionsEn,
         pickupCustomerNameRequirement,
         pickupCustomerPhoneRequirement,
+        deliveryCustomerNameRequirement:
+          deliveryCustomerNameRequirement ?? current[0].deliveryCustomerNameRequirement,
         quantitySelectionEnabled,
         inventoryTrackingEnabled,
         inventoryTrackingReviewedAt: enablingInventoryTracking ? now : undefined,
@@ -257,6 +272,8 @@ export async function updateSalesProcessSettings(
       {
         storeId,
         fulfillmentMethod,
+        deliveryCustomerNameRequirement:
+          deliveryCustomerNameRequirement ?? current[0].deliveryCustomerNameRequirement,
         inventoryTrackingEnabled,
         settingsRevision: current[0].settingsRevision + 1,
       },

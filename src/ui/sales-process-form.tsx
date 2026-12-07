@@ -17,6 +17,7 @@ type Settings = {
   pickupInstructionsEn: string;
   pickupCustomerNameRequirement: Requirement;
   pickupCustomerPhoneRequirement: Requirement;
+  deliveryCustomerNameRequirement: Requirement;
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
   inventoryTrackingReviewedAt: string | Date | null;
@@ -62,11 +63,14 @@ export function SalesProcessForm({
   );
   const [pickupInstructionsAr, setPickupInstructionsAr] = useState(settings.pickupInstructionsAr);
   const [pickupInstructionsEn, setPickupInstructionsEn] = useState(settings.pickupInstructionsEn);
-  const [nameRequirement, setNameRequirement] = useState<Requirement>(
+  const [pickupNameRequirement, setPickupNameRequirement] = useState<Requirement>(
     settings.pickupCustomerNameRequirement,
   );
-  const [phoneRequirement, setPhoneRequirement] = useState<Requirement>(
+  const [pickupPhoneRequirement, setPickupPhoneRequirement] = useState<Requirement>(
     settings.pickupCustomerPhoneRequirement,
+  );
+  const [deliveryNameRequirement, setDeliveryNameRequirement] = useState<Requirement>(
+    settings.deliveryCustomerNameRequirement,
   );
   const [quantitySelectionEnabled, setQuantitySelectionEnabled] = useState(
     settings.quantitySelectionEnabled,
@@ -108,8 +112,9 @@ export function SalesProcessForm({
           fulfillmentMethod,
           pickupInstructionsAr,
           pickupInstructionsEn,
-          pickupCustomerNameRequirement: nameRequirement,
-          pickupCustomerPhoneRequirement: phoneRequirement,
+          pickupCustomerNameRequirement: pickupNameRequirement,
+          pickupCustomerPhoneRequirement: pickupPhoneRequirement,
+          deliveryCustomerNameRequirement: deliveryNameRequirement,
           quantitySelectionEnabled,
           inventoryTrackingEnabled,
           inventoryReviewConfirmed: enablingInventoryTracking
@@ -171,6 +176,31 @@ export function SalesProcessForm({
         </label>
       </fieldset>
 
+      {fulfillmentMethod === "delivery" ? (
+        <section className="sales-process-section" aria-labelledby="delivery-customer-title">
+          <h2 id="delivery-customer-title">{copy.deliveryCustomerTitle}</h2>
+          <p className="form-note">{copy.deliveryCustomerHint}</p>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="delivery-name-requirement">{copy.name}</label>
+              <select
+                id="delivery-name-requirement"
+                value={deliveryNameRequirement}
+                onChange={(event) => setDeliveryNameRequirement(event.target.value as Requirement)}
+              >
+                {(["required", "optional", "hidden"] as const).map((value) => (
+                  <option key={value} value={value}>{requirementLabel(value)}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <span className="field-label">{copy.phone}</span>
+              <p className="form-note">{copy.phoneRequiredForDelivery}</p>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {fulfillmentMethod === "pickup" ? (
         <section className="sales-process-section" aria-labelledby="pickup-instructions-title">
           <h2 id="pickup-instructions-title">{copy.instructionsTitle}</h2>
@@ -211,8 +241,8 @@ export function SalesProcessForm({
               <label htmlFor="pickup-name-requirement">{copy.name}</label>
               <select
                 id="pickup-name-requirement"
-                value={nameRequirement}
-                onChange={(event) => setNameRequirement(event.target.value as Requirement)}
+                value={pickupNameRequirement}
+                onChange={(event) => setPickupNameRequirement(event.target.value as Requirement)}
               >
                 {(["required", "optional", "hidden"] as const).map((value) => (
                   <option key={value} value={value}>{requirementLabel(value)}</option>
@@ -223,8 +253,8 @@ export function SalesProcessForm({
               <label htmlFor="pickup-phone-requirement">{copy.phone}</label>
               <select
                 id="pickup-phone-requirement"
-                value={phoneRequirement}
-                onChange={(event) => setPhoneRequirement(event.target.value as Requirement)}
+                value={pickupPhoneRequirement}
+                onChange={(event) => setPickupPhoneRequirement(event.target.value as Requirement)}
               >
                 {(["required", "optional", "hidden"] as const).map((value) => (
                   <option key={value} value={value}>{requirementLabel(value)}</option>

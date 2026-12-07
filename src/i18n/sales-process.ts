@@ -14,6 +14,9 @@ export type SalesProcessCopy = {
   instructionsHint: string;
   customerTitle: string;
   customerHint: string;
+  deliveryCustomerTitle: string;
+  deliveryCustomerHint: string;
+  phoneRequiredForDelivery: string;
   name: string;
   phone: string;
   required: string;
@@ -53,9 +56,9 @@ export type SalesProcessCopy = {
 const ar: SalesProcessCopy = {
   intro: "طريقة واحدة لكل متجر في هذه المرحلة. يحدد الاختيار الخطوات والحقول وطريقة الدفع. راجع الأثر قبل الحفظ.",
   methodTitle: "طريقة تنفيذ الطلب",
-  methodHint: "التوصيل يحفظ العنوان والمنطقة ورسوم الشحن ووسائل الدفع الحالية كما هي.",
+  methodHint: "التوصيل يحفظ العنوان والمنطقة ورسوم الشحن ووسائل الدفع الحالية كما هي. يمكن ضبط اسم العميل للتوصيل بشكل مستقل، وهاتف التواصل مطلوب دائمًا.",
   delivery: "التوصيل",
-  deliveryDetail: "العنوان والمنطقة ورسوم الشحن مطلوبة، ووسائل الدفع الحالية متاحة كما هي.",
+  deliveryDetail: "الهاتف والعنوان والمنطقة ورسوم الشحن مطلوبة. حقل الاسم قابل للضبط، ووسائل الدفع الحالية متاحة كما هي.",
   pickup: "الاستلام من المتجر",
   pickupDetail: "لا عنوان ولا منطقة ولا رسوم شحن. تظهر تعليمات الاستلام للمشتري، والدفع المتاح هو المحفظة اليدوية فقط.",
   instructionsTitle: "تعليمات الاستلام",
@@ -63,7 +66,10 @@ const ar: SalesProcessCopy = {
   instructionsEn: "تعليمات الاستلام بالإنجليزية",
   instructionsHint: "تظهر في مراجعة الطلب وإيصاله وتعليمات الدفع. اكتب المكان والوقت وما يحتاجه المشتري.",
   customerTitle: "بيانات العميل في الاستلام",
-  customerHint: "في التوصيل تظل البيانات مطلوبة كما هي. في الاستلام يمكن اختيار مطلوب أو اختياري أو مخفي. الحقول المخفية لا تُحفظ في عرض السعر أو الطلب.",
+  customerHint: "في الاستلام يمكن اختيار الاسم والهاتف مطلوبًا أو اختياريًا بزر تخطٍّ أو مخفيًا. الحقول المخفية لا تُنسخ من سلة قديمة إلى عرض سعر أو طلب جديد.",
+  deliveryCustomerTitle: "بيانات العميل في التوصيل",
+  deliveryCustomerHint: "اسم العميل للتوصيل مستقل عن إعداد الاستلام. الهاتف مطلوب دائمًا للتوصيل. الاختياري يعرض زر تخطٍّ صريح، والمخفي لا يُنسخ من سلة قديمة إلى عرض سعر أو طلب جديد.",
+  phoneRequiredForDelivery: "هاتف التواصل مطلوب في التوصيل ولا يمكن إخفاؤه.",
   name: "اسم العميل",
   phone: "هاتف التواصل",
   required: "مطلوب",
@@ -89,7 +95,7 @@ const ar: SalesProcessCopy = {
   verificationNote: "يُطلب التحقق من تحويل المحفظة قبل تعليم الطلب جاهزًا للاستلام وقبل التسليم.",
   managePayments: "فتح إعدادات الدفع",
   impactTitle: "ما الذي يتغير بعد الحفظ؟",
-  deliveryImpact: "تظل رحلة التوصيل والدفع عند الاستلام والمحفظة كما هي. الطلبات القائمة لا تتأثر.",
+  deliveryImpact: "تظل رحلة التوصيل والعنوان والمنطقة ورسوم الشحن ووسائل الدفع عند الاستلام والمحفظة كما هي. يتغير طلب الاسم فقط. الطلبات القائمة لا تتأثر.",
   pickupImpact: "تُخفى خطوات العنوان والمنطقة، وتصبح رسوم الشحن صفرًا، ويُعرض الدفع بالمحفظة فقط. الطلبات القائمة تظل قابلة للمعالجة.",
   save: "حفظ طريقة البيع",
   saving: "جارٍ الحفظ…",
@@ -103,9 +109,9 @@ const ar: SalesProcessCopy = {
 const en: SalesProcessCopy = {
   intro: "One fulfillment method per store at this stage. The choice drives steps, fields and payment. Review the impact before saving.",
   methodTitle: "Order fulfillment method",
-  methodHint: "Delivery keeps the current address, zone, shipping fee and payment methods.",
+  methodHint: "Delivery keeps the current address, zone, shipping fee and payment methods. The delivery customer name is configured independently, and the contact phone stays required.",
   delivery: "Delivery",
-  deliveryDetail: "Address, zone and shipping fee are required. Current payment methods remain available.",
+  deliveryDetail: "Phone, address, zone and shipping fee are required. The name field is configurable, and current payment methods remain available.",
   pickup: "Store pickup",
   pickupDetail: "No address, zone or shipping fee. Buyers see pickup instructions, and the only payment method is the manual wallet.",
   instructionsTitle: "Pickup instructions",
@@ -113,7 +119,10 @@ const en: SalesProcessCopy = {
   instructionsEn: "Pickup instructions in English",
   instructionsHint: "Shown in order review, the receipt and payment instructions. Include the place, time and anything the buyer needs.",
   customerTitle: "Customer fields for pickup",
-  customerHint: "Delivery keeps both fields required. Pickup allows required, optional or hidden. Hidden fields are never copied to a quote or order from a stale cart.",
+  customerHint: "Pickup allows the name and phone to be required, optional with an explicit skip, or hidden. Hidden fields are never copied to a new quote or order from a stale cart.",
+  deliveryCustomerTitle: "Customer fields for delivery",
+  deliveryCustomerHint: "The delivery customer name is independent of pickup. The contact phone is always required for delivery. Optional shows an explicit skip; hidden never copies a stale cart value to a new quote or order.",
+  phoneRequiredForDelivery: "The contact phone is required for delivery and cannot be hidden.",
   name: "Customer name",
   phone: "Contact phone",
   required: "Required",
@@ -139,7 +148,7 @@ const en: SalesProcessCopy = {
   verificationNote: "A verified wallet transfer is required before the order can be marked ready for pickup and handed over.",
   managePayments: "Open payment settings",
   impactTitle: "What changes after saving?",
-  deliveryImpact: "Delivery and existing COD or wallet payment stay unchanged. Existing orders are not affected.",
+  deliveryImpact: "Delivery, address, zone, shipping fee and existing COD or wallet payment stay unchanged. Only the name requirement changes. Existing orders are not affected.",
   pickupImpact: "Address and zone steps are hidden, shipping becomes zero, and only wallet payment is shown. Existing orders remain processable.",
   save: "Save sales process",
   saving: "Saving…",

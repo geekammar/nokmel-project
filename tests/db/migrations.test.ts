@@ -98,7 +98,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(25);
+    expect(Number(before[0].count)).toBe(26);
   } finally {
     await firstConnection.close();
   }
@@ -110,7 +110,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(25);
+    expect(Number(after[0].count)).toBe(26);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -200,7 +200,8 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'storefront_label_overrides', 'fulfillment_method', 'pickup_instructions_ar',
               'pickup_instructions_en', 'pickup_customer_name_requirement',
               'pickup_customer_phone_requirement', 'quantity_selection_enabled',
-              'inventory_tracking_enabled', 'inventory_tracking_reviewed_at'
+              'inventory_tracking_enabled', 'inventory_tracking_reviewed_at',
+              'delivery_customer_name_requirement'
             ))
             and not (table_name = 'checkout_carts' and column_name in (
               'customer_name_skipped', 'customer_phone_skipped'
@@ -229,7 +230,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and con.conname <> 'checkout_quotes_quantity_limit_range'
             and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit|inventory_tracking)_not_null$'
             and con.conname !~ '^checkout_carts_customer_(name|phone)_skipped_not_null$'
-            and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled|inventory_tracking_enabled)_not_null$'
+            and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled|inventory_tracking_enabled|delivery_customer_name_requirement)_not_null$'
           order by c.relname, con.conname
       `);
       const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
@@ -507,6 +508,89 @@ test("0024 upgrades populated 0023 stores, quotes and orders with tracking enabl
         where id = ${legacyOrder.id}
       `);
       expect(await db.select().from(orders)).toHaveLength(2);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0025 upgrades populated 0024 stores with delivery name required and keeps legacy writes readable", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-delivery-name-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 24);
+    const database = await createDisposableDatabase("delivery_name_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+
+      const [storeDefaults] = await db.execute<{
+        delivery_customer_name_requirement: string;
+      }>(sql`
+        select delivery_customer_name_requirement
+        from stores where id = ${fixture.first.storeId}
+      `);
+      expect(storeDefaults).toEqual({
+        delivery_customer_name_requirement: "required",
+      });
+
+      const [existingOrder] = await db.execute<{
+        customer_name: string;
+        fulfillment_method: string;
+      }>(sql`
+        select customer_name, fulfillment_method
+        from orders where id = ${fixture.order.id}
+      `);
+      expect(existingOrder).toEqual({
+        customer_name: "Fixture name",
+        fulfillment_method: "delivery",
+      });
+
+      await db.execute(sql`
+        update stores set delivery_customer_name_requirement = 'hidden'
+        where id = ${fixture.first.storeId}
+      `);
+      const [hidden] = await db.execute<{
+        delivery_customer_name_requirement: string;
+      }>(sql`
+        select delivery_customer_name_requirement
+        from stores where id = ${fixture.first.storeId}
+      `);
+      expect(hidden.delivery_customer_name_requirement).toBe("hidden");
+
+      // The application revision deployed before 0025 does not know the new
+      // column. Its store insert must receive the required default and its
+      // updates must keep working against the migrated database.
+      const [legacyStore] = await db.execute<{
+        id: string;
+        delivery_customer_name_requirement: string;
+      }>(sql`
+        insert into stores (name, created_by, settings_revision)
+        values ('Legacy delivery store', ${fixture.first.user.id}, 3)
+        returning id, delivery_customer_name_requirement
+      `);
+      expect(legacyStore.delivery_customer_name_requirement).toBe("required");
+      await db.execute(sql`
+        update stores set name = 'Legacy delivery store renamed', settings_revision = 4
+        where id = ${legacyStore.id}
+      `);
+      const [legacyRead] = await db.execute<{
+        name: string;
+        settings_revision: number;
+        delivery_customer_name_requirement: string;
+      }>(sql`
+        select name, settings_revision, delivery_customer_name_requirement
+        from stores where id = ${legacyStore.id}
+      `);
+      expect(legacyRead).toEqual({
+        name: "Legacy delivery store renamed",
+        settings_revision: 4,
+        delivery_customer_name_requirement: "required",
+      });
     } finally {
       await close();
       await database.drop();

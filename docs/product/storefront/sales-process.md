@@ -8,9 +8,28 @@ confirmation.
 ## Delivery
 
 Delivery keeps the existing address, zone, shipping fee, COD and manual wallet
-journey. Customer name and contact phone remain required. Historical quotes and
-orders without the new columns migrate with `fulfillment_method = delivery`,
-empty pickup instructions and the original address/zone snapshots intact.
+journey. The contact phone, address and zone remain required. Customer name is
+configured independently for delivery on "طريقة البيع والتنفيذ":
+
+- `required` (the default for existing and new stores) keeps the current step.
+- `optional` prompts for a name with an explicit skip.
+- `hidden` never prompts and drops any stale cart value before a new quote or
+  order snapshot.
+
+Changing the delivery name rule invalidates an open quote with
+`checkout_stale`; Telegram immediately prepares a fresh review and keeps the
+cart. Existing orders keep their snapshots. The merchant order list and detail
+show an explicit "not set" label when a hidden or skipped name is absent.
+
+The order flow does not require a customer name in COD, manual wallet,
+fulfillment commands or merchant notifications. The manual-transfer recipient
+name and sender phone are separate payment fields and remain required by the
+payment flow. Address, zone and shipping fee still follow the existing shipping
+settings.
+
+Historical quotes and orders without the new columns migrate with
+`fulfillment_method = delivery`, empty pickup instructions and the original
+address/zone snapshots intact.
 
 ## Pickup
 
@@ -48,7 +67,9 @@ Quotes snapshot fulfillment, pickup instructions, customer requirements, the
 quantity limit and the inventory tracking mode. Confirmation compares those sale
 rules, the chosen payment method, the cart and current price/stock. Any material
 change invalidates the quote, keeps the cart, and the Telegram route immediately
-prepares a fresh review. Label-only storefront changes do not invalidate a quote.
+prepares a fresh review. The delivery name rule is part of that comparison;
+hidden-name values are removed from the quote and order snapshot. Label-only
+storefront changes do not invalidate a quote.
 
 Pickup reserves stock at order creation and consumes the reservation at handover
 (`collect`). Cancellation before handover releases it. Delivery still consumes at
@@ -93,9 +114,19 @@ delivery fields on quotes/orders, customer skip flags and the
 columns: `stores.inventory_tracking_enabled = true`,
 `stores.inventory_tracking_reviewed_at` (nullable), and
 `checkout_quotes.inventory_tracking` / `orders.inventory_tracking = true`.
-Existing data therefore stays tracked. Apply the migration on Staging before
-shipping the application revision; the Staging deploy workflow does not migrate
-data.
+Existing data therefore stays tracked. Migration `0025` adds only
+`stores.delivery_customer_name_requirement` with the `checkout_requirement`
+enum, `NOT NULL DEFAULT 'required'`. Existing stores stay required, and an
+application revision that predates the column keeps working because it neither
+reads nor writes it.
+
+Apply `0025` on Staging before shipping the application revision; the Staging
+deploy workflow does not migrate data. The previous application revision remains
+schema-compatible during the migration window, but after a store selects
+`optional` or `hidden` it would keep requiring a name for new delivery quotes.
+Rolling back the application is therefore safe for existing orders and reads but
+not for new checkout under those settings; roll forward instead of dropping the
+column. Do not apply a shared migration from a PR or local session.
 
 After the first untracked order exists, the previous application revision cannot
 process that order: it expects a reservation for shipping, handover, cancellation

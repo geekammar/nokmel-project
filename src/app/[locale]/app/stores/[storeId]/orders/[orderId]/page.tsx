@@ -64,7 +64,7 @@ export default async function MerchantOrderPage({
             </Link>
             <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
             <p className="muted" dir="auto">
-              {order.customerName} · {placedAt}
+              {order.customerName ?? copy.common.notSet} · {placedAt}
             </p>
           </div>
         </div>
