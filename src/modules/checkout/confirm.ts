@@ -29,6 +29,11 @@ import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
 import {
+  assertCheckoutCanConfirm,
+  isDeliveryZoneAllowed,
+  resolveSalesFlowPolicy,
+} from "./sales-policy";
+import {
   insertOrderTx,
   loadOrderByCheckoutKey,
   nextOrderNumberTx,
@@ -164,9 +169,6 @@ export async function confirmCheckoutTx(
     .for("update")
     .limit(1);
   if (!quote) throw new AppError("not_found", 404);
-  if (store.telegramDefaultZoneId && store.telegramDefaultZoneId !== quote.zoneId) {
-    throw new AppError("checkout_stale", 409);
-  }
   if (quote.status !== "pending" || quote.version !== expectedVersion) {
     throw new AppError("checkout_stale", 409);
   }
@@ -174,20 +176,11 @@ export async function confirmCheckoutTx(
     throw new AppError("checkout_stale", 409);
   }
   const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId, { lock: true });
-  if (!methods.includes(quote.paymentMethod)) {
-    throw new AppError("payment_method_unavailable", 409);
-  }
-  if (cart.paymentMethod && methods.includes(cart.paymentMethod) && cart.paymentMethod !== quote.paymentMethod) {
-    throw new AppError("checkout_stale", 409);
-  }
-  if (
-    cart.customerName !== quote.customerName ||
-    cart.customerPhone !== quote.customerPhone ||
-    cart.addressText !== quote.addressText ||
-    cart.zoneId !== quote.zoneId
-  ) {
-    throw new AppError("checkout_stale", 409);
-  }
+  const policy = resolveSalesFlowPolicy({
+    defaultZoneId: store.telegramDefaultZoneId,
+    paymentMethods: methods,
+  });
+  assertCheckoutCanConfirm({ cart, quote, policy });
 
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
@@ -258,7 +251,7 @@ export async function confirmCheckoutTx(
     .for("update")
     .limit(1);
   if (!zone) throw new AppError("zone_unavailable", 409);
-  if (!zone.enabled || zone.feeMinor !== quote.shippingFeeMinor) {
+  if (!isDeliveryZoneAllowed(policy, zone) || zone.feeMinor !== quote.shippingFeeMinor) {
     throw new AppError("checkout_stale", 409);
   }
 

@@ -24,6 +24,7 @@ import {
   listBuyerOrders,
   nextCheckoutStep,
   prepareCheckoutQuoteTx,
+  resolveSalesFlowPolicy,
   setCartItemQuantityTx,
   setCartPaymentMethodTx,
   setCartZoneTx,
@@ -427,8 +428,11 @@ async function advanceCheckout(
     ? await listEnabledShippingZones(executor, actor.storeId)
     : [];
   const currentZoneId = zoneId ?? regionalZones.find((zone) => zone.id === cart.cart?.zoneId)?.id ?? null;
-  const step = nextCheckoutStep({ ...cart.cart, zoneId: currentZoneId }, {
+  const policy = resolveSalesFlowPolicy({
+    defaultZoneId: zoneId,
     paymentMethods: methods,
+  });
+  const step = nextCheckoutStep({ ...cart.cart, zoneId: currentZoneId }, policy, {
     shippingZoneFirst: true,
   });
   if (step === "review") return reviewResult(executor, session, actor, now);
