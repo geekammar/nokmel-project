@@ -457,6 +457,36 @@ test("replays a settings save with the same operation key without another revisi
   expect(replay.settings.settingsRevision).toBe(first.settings.settingsRevision);
 });
 
+test("accepts a legacy sales settings payload without changing stock tracking", async () => {
+  const setup = await setupStore();
+  const disabled = await disableTracking(setup.merchant, setup.storeId);
+  const current = disabled.settings;
+  const legacyPayload = {
+    storeId: setup.storeId,
+    fulfillmentMethod: current.fulfillmentMethod,
+    pickupInstructionsAr: current.pickupInstructionsAr,
+    pickupInstructionsEn: current.pickupInstructionsEn,
+    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
+    quantitySelectionEnabled: false,
+    expectedRevision: current.settingsRevision,
+    operationKey: randomUUID(),
+  };
+
+  await expect(updateSalesProcessSettings(db, setup.merchant, {
+    ...legacyPayload,
+    inventoryTrackingEnabled: null,
+  })).rejects.toMatchObject({ code: "invalid_input", field: "inventoryTrackingEnabled" });
+
+  const saved = await updateSalesProcessSettings(db, setup.merchant, legacyPayload);
+  expect(saved.settings).toMatchObject({
+    quantitySelectionEnabled: false,
+    inventoryTrackingEnabled: false,
+    inventoryTrackingReviewedAt: current.inventoryTrackingReviewedAt,
+    settingsRevision: current.settingsRevision + 1,
+  });
+});
+
 test("sells zero-stock untracked delivery orders without reservations or stock movement", async () => {
   const setup = await setupStore({ onHand: 0 });
   await disableTracking(setup.merchant, setup.storeId);

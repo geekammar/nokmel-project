@@ -145,7 +145,7 @@ export async function updateSalesProcessSettings(
     pickupCustomerNameRequirement: unknown;
     pickupCustomerPhoneRequirement: unknown;
     quantitySelectionEnabled: unknown;
-    inventoryTrackingEnabled: unknown;
+    inventoryTrackingEnabled?: unknown;
     inventoryReviewConfirmed?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
@@ -180,10 +180,10 @@ export async function updateSalesProcessSettings(
     throw new AppError("invalid_input", 400, { field: "quantitySelectionEnabled" });
   }
   const quantitySelectionEnabled = input.quantitySelectionEnabled;
-  if (typeof input.inventoryTrackingEnabled !== "boolean") {
+  const requestedInventoryTracking = input.inventoryTrackingEnabled;
+  if (requestedInventoryTracking !== undefined && typeof requestedInventoryTracking !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "inventoryTrackingEnabled" });
   }
-  const inventoryTrackingEnabled = input.inventoryTrackingEnabled;
   if (
     input.inventoryReviewConfirmed !== undefined &&
     typeof input.inventoryReviewConfirmed !== "boolean"
@@ -217,6 +217,7 @@ export async function updateSalesProcessSettings(
     if (current[0].settingsRevision !== expectedRevision) {
       throw new AppError("stale_revision", 409);
     }
+    const inventoryTrackingEnabled = requestedInventoryTracking ?? current[0].inventoryTrackingEnabled;
     const enablingInventoryTracking =
       inventoryTrackingEnabled && !current[0].inventoryTrackingEnabled;
     if (enablingInventoryTracking && input.inventoryReviewConfirmed !== true) {
