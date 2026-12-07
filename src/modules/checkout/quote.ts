@@ -9,12 +9,14 @@ import {
   type CheckoutQuoteLineSnapshot,
 } from "@/db/schema";
 import { AppError } from "../identity";
-import {
-  getCheckoutPaymentOptions,
-  resolveCheckoutPaymentMethod,
-} from "../payments";
+import { getCheckoutPaymentOptions } from "../payments";
 import { assertBuyerActor } from "./actor";
 import { ensureOpenCartTx, loadCartItems } from "./cart";
+import {
+  assertCheckoutCanQuote,
+  isDeliveryZoneAllowed,
+  resolveSalesFlowPolicy,
+} from "./sales-policy";
 import { assertCheckoutKeyToken, assertQuoteId } from "./validation";
 
 export type PreparedQuote = CheckoutQuote & { replayed: boolean };
@@ -46,18 +48,20 @@ export async function prepareCheckoutQuoteTx(
     }
   }
 
-  if (!cart.customerName) throw new AppError("checkout_incomplete", 409, { field: "customerName" });
-  if (!cart.customerPhone) {
-    throw new AppError("checkout_incomplete", 409, { field: "customerPhone" });
-  }
-  if (!cart.addressText) throw new AppError("checkout_incomplete", 409, { field: "addressText" });
-  if (store.telegramDefaultZoneId && store.telegramDefaultZoneId !== cart.zoneId) throw new AppError("zone_unavailable", 409);
-  if (!cart.zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
-
   const { methods, wallet } = await getCheckoutPaymentOptions(tx, actor.storeId);
-  if (!methods.length) throw new AppError("payment_method_unavailable", 409);
-  const paymentMethod = resolveCheckoutPaymentMethod(methods, cart.paymentMethod);
-  if (!paymentMethod) throw new AppError("checkout_incomplete", 409, { field: "paymentMethod" });
+  const policy = resolveSalesFlowPolicy({
+    defaultZoneId: store.telegramDefaultZoneId,
+    paymentMethods: methods,
+  });
+  const paymentMethod = assertCheckoutCanQuote(cart, policy);
+  const zoneId = cart.zoneId;
+  const customerName = cart.customerName;
+  const customerPhone = cart.customerPhone;
+  const addressText = cart.addressText;
+  if (!zoneId) throw new AppError("checkout_incomplete", 409, { field: "zoneId" });
+  if (!customerName) throw new AppError("checkout_incomplete", 409, { field: "customerName" });
+  if (!customerPhone) throw new AppError("checkout_incomplete", 409, { field: "customerPhone" });
+  if (!addressText) throw new AppError("checkout_incomplete", 409, { field: "addressText" });
   const paymentRecipientName =
     paymentMethod === "manual_wallet" ? wallet.recipientName : null;
   const paymentRecipientPhone =
@@ -88,12 +92,12 @@ export async function prepareCheckoutQuoteTx(
     .from(storeShippingZones)
     .where(
       and(
-        eq(storeShippingZones.id, cart.zoneId),
+        eq(storeShippingZones.id, zoneId),
         eq(storeShippingZones.storeId, actor.storeId),
       ),
     )
     .limit(1);
-  if (!zone || !zone.enabled) throw new AppError("zone_unavailable", 409);
+  if (!isDeliveryZoneAllowed(policy, zone)) throw new AppError("zone_unavailable", 409);
 
   const lines: CheckoutQuoteLineSnapshot[] = items.map((item) => ({
     skuId: item.skuId,
@@ -120,36 +124,37 @@ export async function prepareCheckoutQuoteTx(
     .where(eq(checkoutQuotes.cartId, cart.id));
   const version = (versionRow?.version ?? 0) + 1;
 
+  const quoteValues: typeof checkoutQuotes.$inferInsert = {
+    storeId: actor.storeId,
+    buyerId: actor.buyerId,
+    cartId: cart.id,
+    cartRevision: cart.revision,
+    version,
+    status: "pending",
+    checkoutKey: newCheckoutKey(),
+    customerName,
+    customerPhone,
+    addressText,
+    zoneId: zone.id,
+    zoneNameAr: zone.nameAr,
+    zoneNameEn: zone.nameEn,
+    paymentMethod,
+    paymentRecipientName,
+    paymentRecipientPhone,
+    paymentInstructionsAr,
+    paymentInstructionsEn,
+    paymentExpiresAt,
+    shippingFeeMinor: zone.feeMinor,
+    subtotalMinor,
+    totalMinor,
+    currency: "EGP",
+    lines,
+    createdAt: now,
+    updatedAt: now,
+  };
   const [quote] = await tx
     .insert(checkoutQuotes)
-    .values({
-      storeId: actor.storeId,
-      buyerId: actor.buyerId,
-      cartId: cart.id,
-      cartRevision: cart.revision,
-      version,
-      status: "pending",
-      checkoutKey: newCheckoutKey(),
-      customerName: cart.customerName,
-      customerPhone: cart.customerPhone,
-      addressText: cart.addressText,
-      zoneId: zone.id,
-      zoneNameAr: zone.nameAr,
-      zoneNameEn: zone.nameEn,
-      paymentMethod,
-      paymentRecipientName,
-      paymentRecipientPhone,
-      paymentInstructionsAr,
-      paymentInstructionsEn,
-      paymentExpiresAt,
-      shippingFeeMinor: zone.feeMinor,
-      subtotalMinor,
-      totalMinor,
-      currency: "EGP",
-      lines,
-      createdAt: now,
-      updatedAt: now,
-    })
+    .values(quoteValues)
     .returning();
   return quote;
 }
