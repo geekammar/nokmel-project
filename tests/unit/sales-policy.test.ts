@@ -149,6 +149,57 @@ test("resolves pickup with wallet-only payment, hidden delivery fields and confi
   });
 });
 
+test("resolves an independent delivery name rule while keeping the delivery phone, address and zone requirements", () => {
+  const optional = policy(["cod"], ZONE_A, {
+    deliveryCustomerNameRequirement: "optional",
+    pickupCustomerNameRequirement: "hidden",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
+  expect(optional.customer).toEqual({ name: "optional", phone: "required" });
+  expect(optional.delivery).toMatchObject({ address: "required", zone: "required" });
+
+  const emptyName = cart({
+    customerName: null,
+    customerNameSkipped: false,
+    paymentMethod: "cod",
+  });
+  expect(decideCheckout(emptyName, optional, { promptOptional: true })).toMatchObject({
+    step: "name",
+    missing: { field: "customerName", requirement: "optional" },
+  });
+  expect(decideCheckout({ ...emptyName, customerNameSkipped: true }, optional, {
+    promptOptional: true,
+  })).toMatchObject({ step: "review", paymentMethod: "cod" });
+
+  const hidden = policy(["manual_wallet"], null, {
+    deliveryCustomerNameRequirement: "hidden",
+  });
+  expect(hidden.customer).toEqual({ name: "hidden", phone: "required" });
+  expect(assertCheckoutCanQuote(emptyName, hidden)).toMatchObject({
+    customerName: null,
+    customerPhone: "+201000000001",
+    addressText: "12 Nile Street, Cairo",
+    zoneId: ZONE_A,
+    paymentMethod: "manual_wallet",
+  });
+  expectAppError(() => assertCheckoutCanQuote(cart({ customerPhone: null }), hidden), {
+    code: "checkout_incomplete",
+    field: "customerPhone",
+  });
+  expectAppError(() => assertCheckoutCanQuote(cart({ addressText: null }), hidden), {
+    code: "checkout_incomplete",
+    field: "addressText",
+  });
+  expectAppError(() => assertCheckoutCanQuote(cart({ zoneId: null }), hidden), {
+    code: "checkout_incomplete",
+    field: "zoneId",
+  });
+
+  expect(pickupPolicy({ deliveryCustomerNameRequirement: "hidden" }).customer.name).toBe(
+    "required",
+  );
+});
+
 test("keeps the established delivery checkout step order", () => {
   const cod = policy();
   expect(decideCheckout(cart({ customerName: null }), cod)).toMatchObject({
@@ -368,6 +419,37 @@ test("pins inventory tracking in the quote and rejects a mode change at confirma
       cart: cart(),
       quote: untrackedQuote,
       policy: tracked,
+    }),
+    { code: "checkout_stale" },
+  );
+});
+
+test("invalidates a delivery quote when the name rule changes", () => {
+  const required = policy(["cod"], ZONE_A);
+  const hidden = policy(["cod"], ZONE_A, {
+    deliveryCustomerNameRequirement: "hidden",
+  });
+  const requiredQuote = quote(required);
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart(),
+      quote: requiredQuote,
+      policy: hidden,
+    }),
+    { code: "checkout_stale" },
+  );
+
+  const hiddenQuote = quote(hidden, { customerName: null });
+  expect(() => assertCheckoutCanConfirm({
+    cart: cart({ customerName: "Stale cart name" }),
+    quote: hiddenQuote,
+    policy: hidden,
+  })).not.toThrow();
+  expectAppError(
+    () => assertCheckoutCanConfirm({
+      cart: cart({ customerName: null }),
+      quote: hiddenQuote,
+      policy: required,
     }),
     { code: "checkout_stale" },
   );

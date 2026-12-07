@@ -19,6 +19,7 @@ export type StoreSalesSettings = {
   pickupInstructionsEn: string;
   pickupCustomerNameRequirement: (typeof stores.$inferSelect)["pickupCustomerNameRequirement"];
   pickupCustomerPhoneRequirement: (typeof stores.$inferSelect)["pickupCustomerPhoneRequirement"];
+  deliveryCustomerNameRequirement: (typeof stores.$inferSelect)["deliveryCustomerNameRequirement"];
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
 };
@@ -37,6 +38,7 @@ export async function loadSalesSettings(
       pickupInstructionsEn: stores.pickupInstructionsEn,
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
+      deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
     })
@@ -67,6 +69,7 @@ export function policyFromSalesSettings(
     pickupInstructionsEn: store.pickupInstructionsEn,
     pickupCustomerNameRequirement: store.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: store.pickupCustomerPhoneRequirement,
+    deliveryCustomerNameRequirement: store.deliveryCustomerNameRequirement,
     quantitySelectionEnabled: store.quantitySelectionEnabled,
     inventoryTrackingEnabled: store.inventoryTrackingEnabled,
     walletReady: walletIsReady(wallet),

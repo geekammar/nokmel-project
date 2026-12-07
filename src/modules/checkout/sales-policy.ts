@@ -6,7 +6,7 @@ import {
 } from "../payments";
 import { CART_QUANTITY_MAX, type CheckoutStepValue } from "./validation";
 
-export const SALES_FLOW_POLICY_VERSION = 3 as const;
+export const SALES_FLOW_POLICY_VERSION = 4 as const;
 
 export type CheckoutRequirement = "required" | "optional" | "hidden";
 export type CheckoutFulfillmentMethod = "delivery" | "pickup";
@@ -91,8 +91,10 @@ export type CheckoutDecision = {
 
 /**
  * Resolves the single sales policy used by checkout steps, validation, pricing
- * and confirmation. Delivery remains the default. Pickup deliberately filters
- * payment methods to a valid manual wallet and hides delivery fields.
+ * and confirmation. Delivery remains the default. Delivery configures only the
+ * customer-name requirement and keeps the contact phone, address and zone
+ * required. Pickup deliberately filters payment methods to a valid manual wallet
+ * and hides delivery fields.
  */
 export function resolveSalesFlowPolicy(input: {
   defaultZoneId: string | null;
@@ -102,6 +104,7 @@ export function resolveSalesFlowPolicy(input: {
   pickupInstructionsEn?: string;
   pickupCustomerNameRequirement?: CheckoutRequirement;
   pickupCustomerPhoneRequirement?: CheckoutRequirement;
+  deliveryCustomerNameRequirement?: CheckoutRequirement;
   quantitySelectionEnabled?: boolean;
   inventoryTrackingEnabled?: boolean;
   walletReady?: boolean;
@@ -145,7 +148,7 @@ export function resolveSalesFlowPolicy(input: {
     customer: {
       name: fulfillmentMethod === "pickup"
         ? input.pickupCustomerNameRequirement ?? "required"
-        : "required",
+        : input.deliveryCustomerNameRequirement ?? "required",
       phone: fulfillmentMethod === "pickup"
         ? input.pickupCustomerPhoneRequirement ?? "required"
         : "required",

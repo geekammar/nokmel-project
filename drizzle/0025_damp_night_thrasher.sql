@@ -1,0 +1,1 @@
+ALTER TABLE "stores" ADD COLUMN "delivery_customer_name_requirement" "checkout_requirement" DEFAULT 'required' NOT NULL;

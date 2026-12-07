@@ -19,6 +19,7 @@ export async function POST(
       pickupInstructionsEn: body.pickupInstructionsEn,
       pickupCustomerNameRequirement: body.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: body.pickupCustomerPhoneRequirement,
+      deliveryCustomerNameRequirement: body.deliveryCustomerNameRequirement,
       quantitySelectionEnabled: body.quantitySelectionEnabled,
       inventoryTrackingEnabled: body.inventoryTrackingEnabled,
       inventoryReviewConfirmed: body.inventoryReviewConfirmed,

@@ -264,6 +264,9 @@ export const stores = pgTable(
     pickupCustomerPhoneRequirement: checkoutRequirement("pickup_customer_phone_requirement")
       .notNull()
       .default("required"),
+    deliveryCustomerNameRequirement: checkoutRequirement("delivery_customer_name_requirement")
+      .notNull()
+      .default("required"),
     quantitySelectionEnabled: boolean("quantity_selection_enabled").notNull().default(true),
     inventoryTrackingEnabled: boolean("inventory_tracking_enabled").notNull().default(true),
     inventoryTrackingReviewedAt: timestamp("inventory_tracking_reviewed_at", { withTimezone: true }),
