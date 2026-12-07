@@ -1,3 +1,4 @@
+import { resolveStorefrontLabels, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
 import { formatProductPrice } from "./copy";
 import { productAvailability, productDescriptionPreview, productCartStatus } from "./render-telegram";
 import type { ChannelProductView } from "./view-models";
@@ -12,11 +13,12 @@ export function renderRichProduct(
   view: ChannelProductView,
   locale: "ar" | "en",
   media: { count: number; missing: boolean },
+  labels: ResolvedStorefrontLabels = resolveStorefrontLabels(undefined, locale),
 ): string {
   const { product, cartQuantity } = view;
   const inStock = product.inStock && product.availableQuantity !== 0;
   const availability = productAvailability({ ...product, inStock }, locale);
-  const cart = productCartStatus(cartQuantity, locale);
+  const cart = productCartStatus(cartQuantity, locale, labels);
   const preview = productDescriptionPreview(product.description);
   const image = media.count > 1
     ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import {
   categories, channelBuyers, channelConnections, checkoutCarts, checkoutQuotes, memberships,
-  notificationBots, orders, products, stores, storeShippingZones, users,
+  notificationBots, orders, products, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import type { ConversationActor, MessageSource, RelayRoute } from "../../src/modules/conversations";
@@ -20,9 +21,13 @@ export async function seedConversationFixture(db: Database) {
       const [user] = await tx.insert(users).values({
         email: `${randomUUID()}@example.test`, passwordHash: "fixture",
       }).returning();
-      const [store] = await tx.insert(stores).values({
-        name: `Fixture ${botId}`, status: "active", createdBy: user.id,
-      }).returning();
+      // Keep this fixture readable against older migration cut points. New
+      // storefront columns must not make legacy upgrade tests insert them.
+      const [store] = await tx.execute<{ id: string }>(sql`
+        insert into stores (name, status, created_by)
+        values (${`Fixture ${botId}`}, 'active', ${user.id})
+        returning id
+      `);
       await tx.insert(memberships).values({ storeId: store.id, userId: user.id, role: "owner" });
       const botFields = {
         storeId: store.id, botTokenCiphertext: "fixture", webhookSecretHash: "fixture",

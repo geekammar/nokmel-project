@@ -1,5 +1,6 @@
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
+import { resolveStorefrontLabels } from "@/shared/storefront-labels";
 import {
   channelBuyerSessions,
   channelInquiries,
@@ -217,6 +218,7 @@ async function renderAndDeliverView(
   };
   const storefront = await getPublicStorefront(db, connection.storeId);
   const copy = channelBotCopy[session.locale];
+  const labels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
   if (storefront.status !== "active") {
     await provider.sendMessage({
       token: botTokenFor(connection),
@@ -274,6 +276,7 @@ async function renderAndDeliverView(
     productDetails: notice === "product_details",
     availablePhotoIndexes,
     conversationsEnabled: relayEnabled,
+    labels,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct
@@ -344,7 +347,10 @@ async function renderAndDeliverView(
     const photos = [...galleryPhotos.slice(selected), ...galleryPhotos.slice(0, selected)]
       .filter((image): image is Blob => image !== null);
     rich = {
-      html: renderRichProduct(view, session.locale, { count: photos.length, missing: photos.length < imageIds.length }),
+      html: renderRichProduct(view, session.locale, {
+        count: photos.length,
+        missing: photos.length < imageIds.length,
+      }, labels),
       ...(photos.length > 1 ? { gallery: photos } : { photo: photos[0] }),
     };
   }
@@ -419,9 +425,20 @@ async function renderAndDeliverView(
         const sent = await provider.sendQuantityWidget({
           token,
           chatId: update.telegramChatId,
-          html: renderQuantityWidget(view.product, session.locale, session.navigationRevision, view.cartQuantity),
+          html: renderQuantityWidget(
+            view.product,
+            session.locale,
+            session.navigationRevision,
+            view.cartQuantity,
+            labels,
+          ),
           caption: quantityWidgetCaption(view.product, session.locale),
-          keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
+          keyboard: renderQuantityNavigation(
+            view.cartCount,
+            session.locale,
+            session.navigationRevision,
+            labels,
+          ),
         });
         activeMessageId = sent.messageId;
       } else if (rich && provider.sendRichMessage) {
@@ -710,9 +727,11 @@ async function deliverPaymentInstructions(
     return;
   }
   const order = await paymentOrderForUpdate(db, connection, update);
+  const storefront = await getPublicStorefront(db, connection.storeId);
   const rendered = renderWalletInstructions(order, {
     locale: buyerSession.locale,
     revision: buyerSession.navigationRevision,
+    labels: resolveStorefrontLabels(storefront.storefrontLabelOverrides, buyerSession.locale),
   });
   await provider.sendMessage({
     token: botTokenFor(connection),
@@ -740,9 +759,11 @@ async function deliverPaymentAcknowledgement(
     ? await loadBuyerSession(db, update.buyerId, connection.storeId)
     : null;
   if (!buyerSession) throw new Error("Buyer session was not found.");
+  const storefront = await getPublicStorefront(db, connection.storeId);
   const rendered = renderPaymentAcknowledgement(order, evidence, {
     locale: buyerSession.locale,
     revision: buyerSession.navigationRevision,
+    labels: resolveStorefrontLabels(storefront.storefrontLabelOverrides, buyerSession.locale),
   });
   await provider.sendMessage({
     token: botTokenFor(connection),

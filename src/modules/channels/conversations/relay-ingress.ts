@@ -10,6 +10,7 @@ import {
   type ContextRef, type ConversationActor, type MessageView, type SenderRole,
 } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
+import { resolveStorefrontLabels } from "@/shared/storefront-labels";
 import { getBuyerOrder } from "@/modules/checkout";
 import { getBuyerProduct } from "@/modules/catalog";
 import { decryptChannelSecret } from "../secret-box";
@@ -106,7 +107,12 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
       ...bot, role: "merchant", bindingId: viewer.bindingId, telegramChatId: endpoint.telegramChatId,
     });
     if (!allowed) throw badReply();
-    return { actorId: allowed.actorUserId, locale: rows.store.locale, ciphertext: live.botTokenCiphertext };
+    return {
+      actorId: allowed.actorUserId,
+      locale: rows.store.locale,
+      labelOverrides: rows.store.labelOverrides,
+      ciphertext: live.botTokenCiphertext,
+    };
   }
   if (bot.route !== "store_bot" || viewer.bindingId !== null) throw badReply();
   const [buyer] = await tx.select({
@@ -118,7 +124,12 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
     eq(channelBuyers.providerBotId, bot.providerBotId), eq(channelBuyers.providerUserId, endpoint.telegramUserId),
   )).for("share", { of: channelBuyers });
   if (!buyer) throw badReply();
-  return { actorId: buyer.id, locale: buyer.locale, ciphertext: live.botTokenCiphertext };
+  return {
+    actorId: buyer.id,
+    locale: buyer.locale,
+    labelOverrides: rows.store.labelOverrides,
+    ciphertext: live.botTokenCiphertext,
+  };
 }
 
 async function claimInteraction(db: Database, bot: ActiveBot, update: TelegramUpdate) {
@@ -366,7 +377,14 @@ export async function interceptConversationUpdate(
           const state = await shoppingInput(tx, bot, chatId);
           return {
             target: { ...target, actorRole: viewer.role, recipientBindingId: viewer.bindingId },
-            message: conversationPrompt(current.locale, viewer.role, target.context?.kind, label, state.busy),
+            message: conversationPrompt(
+              current.locale,
+              viewer.role,
+              target.context?.kind,
+              label,
+              state.busy,
+              resolveStorefrontLabels(current.labelOverrides, current.locale).askSeller,
+            ),
           };
         },
       });

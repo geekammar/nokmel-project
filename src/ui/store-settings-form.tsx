@@ -1,6 +1,7 @@
 "use client";
 
 import { defaultStorefrontOrder, isStorefrontOrder, storefrontMenuLabels, type CategoryLayout, type StorefrontAction } from "@/shared/storefront-menu";
+import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
@@ -8,6 +9,7 @@ import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
 import { moneyInputValue, parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
+import { StorefrontLabelsEditor } from "./storefront-labels-editor";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Settings = {
@@ -20,6 +22,7 @@ type Settings = {
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
   storefrontOrder: string[];
+  storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   categoryLayout: CategoryLayout;
   telegramDefaultZoneId: string | null;
   telegramStorefrontMode: "classic" | "smart";
@@ -35,6 +38,7 @@ type SaveResponse = {
   settings: {
     settingsRevision: number;
     coverMediaId: string | null;
+    storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   };
 };
 
@@ -70,6 +74,9 @@ export function StoreSettingsForm({
   const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
   const [order, setOrder] = useState<StorefrontAction[]>(() =>
     isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder]);
+  const [labelOverrides, setLabelOverrides] = useState<StorefrontLabelOverridesByLocale>(
+    settings.storefrontLabelOverrides,
+  );
   const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
   const [telegramStorefrontMode, setTelegramStorefrontMode] = useState(settings.telegramStorefrontMode);
   const [shippingMode, setShippingMode] = useState<"zones" | "flat" | "free" | "legacy">(
@@ -128,6 +135,7 @@ export function StoreSettingsForm({
           inquiryRecipient,
           hiddenStorefrontEntries: hiddenEntries,
           storefrontOrder: order,
+          storefrontLabelOverrides: labelOverrides,
           categoryLayout,
           telegramStorefrontMode,
           telegramDefaultZoneId: shippingMode === "zones" ? null : undefined,
@@ -142,6 +150,7 @@ export function StoreSettingsForm({
       );
       setRevision(result.settings.settingsRevision);
       setCoverMediaId(result.settings.coverMediaId);
+      setLabelOverrides(result.settings.storefrontLabelOverrides);
       setOperationKey(crypto.randomUUID());
       setStatus(copy.saved);
       router.refresh();
@@ -340,6 +349,15 @@ export function StoreSettingsForm({
               </p>
             </div>
           </fieldset>
+          <StorefrontLabelsEditor
+            locale={locale}
+            value={labelOverrides}
+            onChange={setLabelOverrides}
+            order={order}
+            hiddenEntries={hiddenEntries}
+            disabled={disabled || pending}
+            errorField={fieldError}
+          />
           <div className="field">
             <label htmlFor="telegram-display">{ar ? "طريقة العرض في Telegram" : "Telegram display mode"}</label>
             <select id="telegram-display" value={telegramStorefrontMode}

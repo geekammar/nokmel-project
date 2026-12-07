@@ -1,5 +1,6 @@
 import type { Executor } from "@/db/types";
 import type { ChannelBuyerSession } from "@/db/schema";
+import { resolveStorefrontLabels, storefrontLabelRegistry } from "@/shared/storefront-labels";
 import type { PublicStorefront } from "../stores";
 import { listEnabledShippingZones } from "../stores";
 import {
@@ -52,6 +53,7 @@ export async function loadChannelView(
   contactUsername?: string | null,
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
+  const labels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
   const actor = { buyerId: session.buyerId, storeId: storefront.id };
   if (session.view === "languages") return { view: { kind: "languages" }, unavailableProduct: false };
   if (session.view === "categories") {
@@ -100,9 +102,13 @@ export async function loadChannelView(
       }),
       getBuyerCart(executor, actor),
     ]);
-    let title = session.offersOnly ? (session.locale === "ar" ? "العروض" : "Offers") : copy.browse;
+    let title = session.offersOnly ? labels.offers : labels.browse;
     if (session.searchQuery) {
-      title = copy.searchResults(session.searchQuery);
+      title = labels.search === storefrontLabelRegistry.search[session.locale]
+        ? copy.searchResults(session.searchQuery)
+        : session.locale === "ar"
+          ? `نتائج ${labels.search}: ${session.searchQuery}`
+          : `${labels.search} results: ${session.searchQuery}`;
     } else if (session.categoryId) {
       const category = await getBuyerCategory(executor, storefront.id, {
         locale: session.locale,

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type {
   ContextRef, ContextSnapshot, ConversationStatus, DeliveryFailure, DeliveryStatus, SenderRole,
 } from "@/modules/conversations";
+import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import {
   bigint,
   boolean,
@@ -245,6 +246,8 @@ export const stores = pgTable(
     telegramStorefrontMode: telegramStorefrontMode("telegram_storefront_mode").notNull().default("classic"),
     cashOnDeliveryEnabled: boolean("cash_on_delivery_enabled").notNull().default(true),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
+    storefrontLabelOverrides: jsonb("storefront_label_overrides")
+      .$type<StorefrontLabelOverridesByLocale>().notNull().default({}),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
     currency: storeCurrency("currency").notNull().default("EGP"),
     coverMediaId: uuid("cover_media_id"),
@@ -258,6 +261,14 @@ export const stores = pgTable(
   (table) => [
     index("stores_created_at_id_idx").on(table.createdAt, table.id),
     check("stores_settings_revision_nonnegative", sql`${table.settingsRevision} >= 0`),
+    check("stores_storefront_label_overrides_shape", sql`
+      jsonb_typeof(${table.storefrontLabelOverrides}) = 'object'
+      and coalesce(jsonb_typeof(${table.storefrontLabelOverrides}->'ar'), 'object') = 'object'
+      and coalesce(jsonb_typeof(${table.storefrontLabelOverrides}->'en'), 'object') = 'object'
+    `),
+    check("stores_storefront_label_overrides_locales", sql`
+      ${table.storefrontLabelOverrides} - 'ar' - 'en' = '{}'::jsonb
+    `),
   ],
 );
 
