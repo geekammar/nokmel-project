@@ -21,7 +21,11 @@ export function activationKey(bot: BotActivation) {
 }
 
 export async function loadRelayBots(tx: Transaction, storeId: string) {
-  const [store] = await tx.select({ status: stores.status, locale: stores.defaultLocale })
+  const [store] = await tx.select({
+    status: stores.status,
+    locale: stores.defaultLocale,
+    labelOverrides: stores.storefrontLabelOverrides,
+  })
     .from(stores).where(eq(stores.id, storeId)).for("share");
   if (store?.status !== "active" || !conversationsEnabled(storeId)) return null;
   const [storeBot] = await tx.select().from(channelConnections)

@@ -24,6 +24,7 @@ export function renderQuantityWidget(
   locale: "ar" | "en",
   revision: number,
   cartQuantity: number,
+  labels: { addToCartLabel?: string } = {},
 ): string {
   const ar = locale === "ar";
   const copy = channelBotCopy[locale];
@@ -52,7 +53,7 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
 <button id="plus" type="button" aria-label="${ar ? "زيادة الكمية" : "Increase quantity"}">+</button>
 </div>
 <p id="total">${ar ? "الإجمالي" : "Total"}: <bdi dir="ltr" id="total-amount"></bdi></p>
-<button id="save" type="button">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : (ar ? "أضف للسلة" : "Add to cart")}</button>
+<button id="save" type="button">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : escape(labels.addToCartLabel ?? (ar ? "أضف للسلة" : "Add to cart"))}</button>
 <p id="status" role="status"></p>
 <script>
 var quantity = ${initialQuantity};

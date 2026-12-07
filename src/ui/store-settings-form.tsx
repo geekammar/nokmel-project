@@ -8,7 +8,9 @@ import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
 import { moneyInputValue, parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
+import { StorefrontLabelsEditor } from "./storefront-labels-editor";
 import type { CatalogCopy } from "@/i18n/catalog";
+import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 
 type Settings = {
   id: string;
@@ -19,6 +21,7 @@ type Settings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   storefrontOrder: string[];
   categoryLayout: CategoryLayout;
   telegramDefaultZoneId: string | null;
@@ -35,6 +38,7 @@ type SaveResponse = {
   settings: {
     settingsRevision: number;
     coverMediaId: string | null;
+    storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   };
 };
 
@@ -47,6 +51,7 @@ export function StoreSettingsForm({
   copy,
   common,
   labels,
+  labelCopy,
   errors,
   disabled,
 }: {
@@ -58,6 +63,7 @@ export function StoreSettingsForm({
   copy: CatalogCopy["setup"];
   common: CatalogCopy["common"];
   labels: CatalogCopy["labels"];
+  labelCopy: CatalogCopy["labelEditor"];
   errors: Record<string, string>;
   disabled: boolean;
 }) {
@@ -68,6 +74,7 @@ export function StoreSettingsForm({
   const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
   const [inquiryRecipient, setInquiryRecipient] = useState(settings.inquiryRecipient);
   const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
+  const [labelOverrides, setLabelOverrides] = useState<StorefrontLabelOverridesByLocale>(settings.storefrontLabelOverrides ?? {});
   const [order, setOrder] = useState<StorefrontAction[]>(() =>
     isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder]);
   const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
@@ -127,6 +134,7 @@ export function StoreSettingsForm({
           supportPhone,
           inquiryRecipient,
           hiddenStorefrontEntries: hiddenEntries,
+          storefrontLabelOverrides: labelOverrides,
           storefrontOrder: order,
           categoryLayout,
           telegramStorefrontMode,
@@ -142,6 +150,7 @@ export function StoreSettingsForm({
       );
       setRevision(result.settings.settingsRevision);
       setCoverMediaId(result.settings.coverMediaId);
+      setLabelOverrides(result.settings.storefrontLabelOverrides ?? {});
       setOperationKey(crypto.randomUUID());
       setStatus(copy.saved);
       router.refresh();
@@ -367,6 +376,18 @@ export function StoreSettingsForm({
           </div>
         </div>
       </details>
+
+      <StorefrontLabelsEditor
+        locale={locale}
+        defaults={defaultLocale}
+        overrides={labelOverrides}
+        onChange={setLabelOverrides}
+        order={order}
+        hiddenEntries={hiddenEntries}
+        copy={labelCopy}
+        disabled={disabled || pending}
+        fieldError={fieldError}
+      />
 
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}

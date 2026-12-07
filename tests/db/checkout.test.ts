@@ -26,6 +26,7 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getStoreSettings,
   issueInvitation,
   updateShippingZone,
   updateStoreSettings,
@@ -33,7 +34,9 @@ import {
 import {
   addProductToCart,
   confirmCheckout,
+  getBuyerCart,
   getBuyerOrder,
+  getQuoteForBuyer,
   listBuyerOrders,
   prepareCheckoutQuote,
   setCartItemQuantity,
@@ -41,6 +44,7 @@ import {
   updateCartField,
   type BuyerActor,
 } from "../../src/modules/checkout";
+import { defaultStorefrontOrder } from "../../src/shared/storefront-menu";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -529,4 +533,44 @@ test("bounds My Orders pages and keeps them scoped to the buyer", async () => {
     items: [],
     nextCursor: null,
   });
+});
+
+test("storefront label edits during checkout keep the cart and pending quote valid", async () => {
+  const setup = await setupStore();
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup, { quantity: 2 });
+  const before = await getBuyerCart(db, actor);
+  expect(before.items).toHaveLength(1);
+  expect(before.subtotalMinor).toBe(25_000);
+
+  const { settings } = await getStoreSettings(db, setup.merchant, setup.storeId);
+  await updateStoreSettings(db, setup.merchant, {
+    ...settings,
+    storeId: setup.storeId,
+    storefrontOrder: [...defaultStorefrontOrder],
+    storefrontLabelOverrides: {
+      ar: { cart: "صينية الطلب", checkoutStart: "ابدأ إتمام الطلب" },
+      en: { cart: "Order tray", checkoutStart: "Start checkout" },
+    },
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+
+  const after = await getBuyerCart(db, actor);
+  expect(after.items).toEqual(before.items);
+  expect(after.subtotalMinor).toBe(before.subtotalMinor);
+  const pending = await getQuoteForBuyer(db, actor, quote.id);
+  expect(pending).toMatchObject({
+    status: "pending",
+    version: quote.version,
+    subtotalMinor: 25_000,
+    shippingFeeMinor: 2_500,
+    totalMinor: 27_500,
+  });
+
+  const confirmed = await confirmCheckout(db, actor, {
+    checkoutKey: quote.checkoutKey,
+    expectedVersion: quote.version,
+  });
+  expect(confirmed.order.totalMinor).toBe(27_500);
 });

@@ -97,7 +97,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(22);
+    expect(Number(before[0].count)).toBe(23);
   } finally {
     await firstConnection.close();
   }
@@ -109,7 +109,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(22);
+    expect(Number(after[0].count)).toBe(23);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -205,8 +205,14 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
       await migrateDatabase(database.url, migrations);
       await migrateDatabase(database.url, migrations);
-      expect(await legacyColumns()).toEqual(columns);
-      expect(await legacyConstraints()).toEqual(constraints);
+      // 0022 is deliberately additive. The 0019 contract is that it does not
+      // alter or drop the existing commerce columns and constraints.
+      expect((await legacyColumns()).filter((row) =>
+        !(row.table_name === "stores" && row.column_name === "storefront_label_overrides")))
+        .toEqual(columns);
+      expect((await legacyConstraints()).filter((row) =>
+        !String(row.conname).startsWith("stores_storefront_label_overrides")))
+        .toEqual(constraints);
       expect(await db.select().from(orders)).toEqual([fixture.order]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
       expect(await openOrReuseAndAppend(db, {
@@ -245,6 +251,50 @@ test("0021 preserves a legacy prompt and leaves it native-reply only", async () 
         select context, telegram_message_id, input_revision from conversation_telegram_prompts where endpoint_key = 'legacy'
       `);
       expect(row).toEqual({ context: { kind: "store" }, telegram_message_id: "100", input_revision: null });
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0022 adds storefront label overrides to populated stores and keeps the old row intact", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-storefront-labels-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 21);
+    const database = await createDisposableDatabase("storefront_labels_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      await db.execute(sql`
+        with owner as (
+          insert into users (email, password_hash) values ('labels-fixture@example.test', 'fixture') returning id
+        )
+        insert into stores (name, name_ar, name_en, greeting_ar, greeting_en, support_phone, created_by, status)
+        select 'Legacy Store', 'متجر قديم', 'Legacy Store', 'أهلًا', 'Welcome', '201000000001', id, 'active' from owner
+      `);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      const [row] = await db.execute(sql`
+        select name, status, storefront_label_overrides
+        from stores where name = 'Legacy Store'
+      `);
+      expect(row).toEqual({
+        name: "Legacy Store",
+        status: "active",
+        storefront_label_overrides: {},
+      });
+      await db.execute(sql`
+        update stores set storefront_label_overrides = '{"ar":{"browse":"قائمة الطعام"}}'::jsonb
+        where name = 'Legacy Store'
+      `);
+      const [saved] = await db.execute(sql`
+        select storefront_label_overrides from stores where name = 'Legacy Store'
+      `);
+      expect(saved).toEqual({ storefront_label_overrides: { ar: { browse: "قائمة الطعام" } } });
+      await expect(db.execute(sql`update stores set storefront_label_overrides = '[]'::jsonb where name = 'Legacy Store'`))
+        .rejects.toMatchObject({ cause: { code: "23514" } });
     } finally {
       await close();
       await database.drop();

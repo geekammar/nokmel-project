@@ -62,6 +62,7 @@ export default async function MerchantStorefrontSettingsPage({
         copy={copy.setup}
         common={copy.common}
         labels={copy.labels}
+        labelCopy={copy.labelEditor}
         errors={identity.errors}
         disabled={readOnly}
       />

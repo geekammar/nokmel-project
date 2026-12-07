@@ -1,4 +1,5 @@
 import { isStorefrontMenuEntry, isStorefrontOrder } from "@/shared/storefront-menu";
+import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
@@ -17,6 +18,7 @@ import {
   assertRevision,
   assertStoreCurrency,
   assertShippingFeeMinor,
+  assertStorefrontLabelOverrides,
   assertStoreGreeting,
   assertStoreLocale,
   assertStorefrontName,
@@ -32,6 +34,7 @@ export type UpdatedStoreSettings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
@@ -63,6 +66,7 @@ export async function updateStoreSettings(
     supportPhone: unknown;
     inquiryRecipient?: unknown;
     hiddenStorefrontEntries?: unknown;
+    storefrontLabelOverrides?: unknown;
     storefrontOrder?: unknown;
     categoryLayout?: unknown;
     telegramDefaultZoneId?: unknown;
@@ -91,6 +95,9 @@ export async function updateStoreSettings(
   if (entries !== undefined && (!Array.isArray(entries) || entries.length > 6 || !entries.every(isStorefrontMenuEntry))) {
     throw new AppError("invalid_input", 400, { field: "hiddenStorefrontEntries" });
   }
+  const storefrontLabelOverrides = input.storefrontLabelOverrides === undefined
+    ? undefined
+    : assertStorefrontLabelOverrides(input.storefrontLabelOverrides);
   const { storefrontOrder, categoryLayout } = input;
   if (storefrontOrder !== undefined && !isStorefrontOrder(storefrontOrder)) {
     throw new AppError("invalid_input", 400, { field: "storefrontOrder" });
@@ -134,6 +141,7 @@ export async function updateStoreSettings(
           supportPhone: stores.supportPhone,
           inquiryRecipient: stores.inquiryRecipient,
           hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+          storefrontLabelOverrides: stores.storefrontLabelOverrides,
           storefrontOrder: stores.storefrontOrder,
           categoryLayout: stores.categoryLayout,
           telegramDefaultZoneId: stores.telegramDefaultZoneId,
@@ -226,6 +234,7 @@ export async function updateStoreSettings(
         telegramDefaultZoneId: selectedZoneId,
         telegramStorefrontMode,
         hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
+        storefrontLabelOverrides,
         defaultLocale,
         currency,
         coverMediaId,
@@ -242,6 +251,7 @@ export async function updateStoreSettings(
         supportPhone: stores.supportPhone,
         inquiryRecipient: stores.inquiryRecipient,
         hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+        storefrontLabelOverrides: stores.storefrontLabelOverrides,
         storefrontOrder: stores.storefrontOrder,
         categoryLayout: stores.categoryLayout,
         telegramDefaultZoneId: stores.telegramDefaultZoneId,

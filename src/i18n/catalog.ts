@@ -1,3 +1,4 @@
+import type { StorefrontLabelKey } from "@/shared/storefront-labels";
 import type { Locale } from "./locale";
 
 type ProductStatus = "draft" | "published" | "archived";
@@ -39,6 +40,20 @@ export type CatalogCopy = {
     enabled: string;
     disabled: string;
     storeStatus: Record<"draft" | "active" | "suspended", string>;
+  };
+  labelEditor: {
+    title: string;
+    description: string;
+    hint: string;
+    defaultLabel: string;
+    restore: string;
+    restoreAll: string;
+    restored: string;
+    previewTitle: string;
+    previewHint: string;
+    surfaces: { home: string; product: string; cart: string };
+    languages: { ar: string; en: string };
+    names: Record<StorefrontLabelKey, string>;
   };
   setup: {
     title: string;
@@ -173,6 +188,8 @@ export type CatalogCopy = {
     switchLanguage: Record<"ar" | "en", string>;
     currency: string;
     currencyName: string;
+    menuTitle: string;
+    cartTitle: string;
   };
 };
 
@@ -223,6 +240,32 @@ const ar: CatalogCopy = {
       draft: "إعداد",
       active: "نشط",
       suspended: "موقوف",
+    },
+  },
+  labelEditor: {
+    title: "تسميات واجهة المتجر",
+    description: "خصّص النصوص التي يراها العميل في القائمة والمنتج والسلة. لكل لغة قيمة مستقلة.",
+    hint: "اترك الحقل فارغًا أو مكوّنًا من مسافات لوراثة تسمية نكمل في اللغة نفسها. لا تُحفظ التغييرات قبل الضغط على حفظ الإعدادات.",
+    defaultLabel: "الافتراضي",
+    restore: "استعادة الافتراضي",
+    restoreAll: "استعادة جميع المسميات",
+    restored: "تمت استعادة المسميات في النموذج. اضغط حفظ الإعدادات لتطبيقها.",
+    previewTitle: "معاينة المسودة",
+    previewHint: "معاينة محلية للنموذج فقط. لا ترسل إلى البوت ولا تغيّر الإعداد المنشور قبل الحفظ.",
+    surfaces: { home: "الرئيسية", product: "المنتج", cart: "السلة" },
+    languages: { ar: "العربية", en: "English" },
+    names: {
+      browse: "التصفح وكل المنتجات",
+      categories: "التصنيفات",
+      search: "البحث عن منتج",
+      offers: "العروض",
+      productDetails: "تفاصيل المنتج",
+      fullDescription: "مدخل الوصف الكامل",
+      cart: "السلة",
+      addToCart: "الإضافة إلى السلة",
+      orders: "طلباتي",
+      askSeller: "اسأل البائع",
+      checkoutStart: "بدء إتمام الطلب",
     },
   },
   setup: {
@@ -358,6 +401,8 @@ const ar: CatalogCopy = {
     switchLanguage: { ar: "معاينة بالعربية", en: "معاينة بالإنجليزية" },
     currency: "العملة",
     currencyName: "الجنيه المصري",
+    menuTitle: "قائمة المتجر",
+    cartTitle: "سلة الطلب",
   },
 };
 
@@ -408,6 +453,32 @@ const en: CatalogCopy = {
       draft: "Setup",
       active: "Active",
       suspended: "Suspended",
+    },
+  },
+  labelEditor: {
+    title: "Storefront labels",
+    description: "Customize the wording buyers see in the menu, product and cart. Arabic and English are independent.",
+    hint: "Leave a field empty or whitespace-only to inherit Nokmel's wording in that language. Changes are not saved until you press Save settings.",
+    defaultLabel: "Default",
+    restore: "Restore default",
+    restoreAll: "Restore all labels",
+    restored: "The form labels were restored. Press Save settings to apply them.",
+    previewTitle: "Draft preview",
+    previewHint: "A local preview of this form only. It is not sent to the bot and does not change published settings before saving.",
+    surfaces: { home: "Home", product: "Product", cart: "Cart" },
+    languages: { ar: "العربية", en: "English" },
+    names: {
+      browse: "Browse and all products",
+      categories: "Categories",
+      search: "Product search",
+      offers: "Offers",
+      productDetails: "Product details",
+      fullDescription: "Full description entry",
+      cart: "Cart",
+      addToCart: "Add to cart",
+      orders: "My orders",
+      askSeller: "Ask seller",
+      checkoutStart: "Start checkout",
     },
   },
   setup: {
@@ -543,6 +614,8 @@ const en: CatalogCopy = {
     switchLanguage: { ar: "Preview in Arabic", en: "Preview in English" },
     currency: "Currency",
     currencyName: "Egyptian pound",
+    menuTitle: "Store menu",
+    cartTitle: "Your cart",
   },
 };
 

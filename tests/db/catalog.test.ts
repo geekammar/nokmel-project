@@ -45,6 +45,7 @@ import {
   type DisposableDatabase,
 } from "./support";
 import { MEDIA_MAX_BYTES, PRODUCT_IMAGE_LIMIT } from "../../src/shared/media";
+import { defaultStorefrontOrder } from "../../src/shared/storefront-menu";
 
 const PASSWORD = "correct horse battery staple";
 const PNG = Buffer.from(
@@ -697,4 +698,72 @@ test("store cover and presentation fields stay store-scoped", async () => {
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "invalid_input", field: "coverMediaId" });
+});
+
+test("storefront semantic labels stay store-scoped, language-scoped and versioned", async () => {
+  const { storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const { settings: initial } = await getStoreSettings(db, merchantA, storeA);
+  const overrides = {
+    ar: { browse: "قائمة الطعام", cart: "صينية الطلب" },
+    en: { browse: "Food menu" },
+  };
+  const updated = await updateStoreSettings(db, merchantA, {
+    ...initial,
+    storeId: storeA,
+    storefrontOrder: [...defaultStorefrontOrder],
+    storefrontLabelOverrides: overrides,
+    expectedRevision: initial.settingsRevision,
+    operationKey: randomUUID(),
+  });
+  expect(updated.storefrontLabelOverrides).toEqual(overrides);
+  expect(updated.settingsRevision).toBe(initial.settingsRevision + 1);
+
+  const { settings: savedA } = await getStoreSettings(db, merchantA, storeA);
+  const { settings: savedB } = await getStoreSettings(db, merchantB, storeB);
+  expect(savedA.storefrontLabelOverrides).toEqual(overrides);
+  expect(savedB.storefrontLabelOverrides).toEqual({});
+
+  const cleared = await updateStoreSettings(db, merchantA, {
+    ...savedA,
+    storeId: storeA,
+    storefrontOrder: [...defaultStorefrontOrder],
+    storefrontLabelOverrides: { ar: { browse: "   ", cart: "" }, en: {} },
+    expectedRevision: savedA.settingsRevision,
+    operationKey: randomUUID(),
+  });
+  expect(cleared.storefrontLabelOverrides).toEqual({});
+
+  const { settings: current } = await getStoreSettings(db, merchantA, storeA);
+  await expect(updateStoreSettings(db, merchantB, {
+    ...current,
+    storeId: storeA,
+    storefrontOrder: [...defaultStorefrontOrder],
+    storefrontLabelOverrides: { ar: { browse: "غير مسموح" } },
+    expectedRevision: current.settingsRevision,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "forbidden" });
+
+  await expect(updateStoreSettings(db, merchantA, {
+    ...current,
+    storeId: storeA,
+    storefrontOrder: [...defaultStorefrontOrder],
+    storefrontLabelOverrides: { ar: { browse: "قديم" } },
+    expectedRevision: current.settingsRevision - 1,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "stale_revision" });
+
+  for (const value of [
+    { ar: { newestProducts: "Newest" } },
+    { ar: { browse: "x".repeat(41) } },
+    { en: { checkoutStart: "Free checkout" } },
+  ]) {
+    await expect(updateStoreSettings(db, merchantA, {
+      ...current,
+      storeId: storeA,
+      storefrontOrder: [...defaultStorefrontOrder],
+      storefrontLabelOverrides: value,
+      expectedRevision: current.settingsRevision,
+      operationKey: randomUUID(),
+    })).rejects.toMatchObject({ code: "invalid_input" });
+  }
 });

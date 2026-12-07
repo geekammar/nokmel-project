@@ -11,12 +11,12 @@ function escapeHtml(value: string): string {
 export function renderRichProduct(
   view: ChannelProductView,
   locale: "ar" | "en",
-  media: { count: number; missing: boolean },
+  media: { count: number; missing: boolean; cartLabel?: string },
 ): string {
   const { product, cartQuantity } = view;
   const inStock = product.inStock && product.availableQuantity !== 0;
   const availability = productAvailability({ ...product, inStock }, locale);
-  const cart = productCartStatus(cartQuantity, locale);
+  const cart = productCartStatus(cartQuantity, locale, media.cartLabel);
   const preview = productDescriptionPreview(product.description);
   const image = media.count > 1
     ? `<tg-slideshow>${Array.from({ length: media.count }, (_, index) =>

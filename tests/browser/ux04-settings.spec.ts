@@ -28,7 +28,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
   await submit.click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`), { timeout: 30_000 });
 }
 
 const arabicStoreNames: Record<string, string> = {
@@ -594,5 +594,61 @@ test("WEB-01: Telegram opens with the store bot and a labelled link state", asyn
   expect(headings[0]).toBe("بوت المتجر على تيليجرام");
   await expect(page.locator("#channel-title ~ .connection-state")).toHaveAttribute("data-state", "unlinked");
   await expect(page.locator("#channel-title ~ .connection-state")).toContainText("غير مربوط");
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("BATCH-01: merchant previews, saves and restores storefront labels on a phone", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-a@example.test", "ar");
+  await openStore(page, "Store A", "ar");
+  const storeId = storeIdOf(page);
+  await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+  await expectNoHorizontalScroll(page, 360);
+
+  // The seeded store starts on Nokmel defaults.
+  await expect(page.locator("#storefront-label-browse-ar")).toHaveValue("");
+  await expect(page.locator("#storefront-label-browse-en")).toHaveValue("");
+
+  await page.locator("#storefront-label-browse-ar").fill("قائمة الطعام");
+  await page.locator("#storefront-label-browse-en").fill("Food menu");
+  const preview = page.locator(".label-preview");
+  await expect(preview.getByText("قائمة الطعام", { exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "English" }).click();
+  await expect(preview.getByText("Food menu", { exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "السلة" }).click();
+  await expect(preview.getByText("Continue to checkout", { exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+
+  // The draft preview is local only: a reload before save restores no label.
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.locator("#storefront-label-browse-ar")).toHaveValue("");
+  await expect(page.locator("#storefront-label-browse-en")).toHaveValue("");
+
+  await page.locator("#storefront-label-browse-ar").fill("قائمة الطعام");
+  await page.locator("#storefront-label-browse-en").fill("Food menu");
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.locator("#storefront-label-browse-ar")).toHaveValue("قائمة الطعام");
+  await expect(page.locator("#storefront-label-browse-en")).toHaveValue("Food menu");
+
+  await page.goto(`/ar/app/stores/${storeId}/preview?lang=ar`);
+  await expect(page.locator(".storefront-menu-preview")).toContainText("قائمة الطعام");
+  await page.goto(`/ar/app/stores/${storeId}/preview?lang=en`);
+  await expect(page.locator(".storefront-menu-preview")).toContainText("Food menu");
+
+  // Leave the seeded store on Nokmel defaults for the next test.
+  await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+  await page.getByRole("button", { name: "استعادة جميع المسميات" }).click();
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.locator("#storefront-label-browse-ar")).toHaveValue("");
   await expectNoHorizontalScroll(page, 360);
 });

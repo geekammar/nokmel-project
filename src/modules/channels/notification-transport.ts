@@ -126,10 +126,23 @@ export function createNotificationTransport(
       if (!order) {
         return { outcome: "terminal", errorCode: "order_missing" };
       }
+      const [store] = await db
+        .select({ labelOverrides: stores.storefrontLabelOverrides })
+        .from(stores)
+        .where(eq(stores.id, intent.storeId))
+        .limit(1);
       const rendered =
         intent.kind === "wallet_instructions"
-          ? renderWalletInstructions(order, { locale: buyer.locale, revision: 0 })
-          : renderReceipt(order, { locale: buyer.locale, revision: 0 });
+          ? renderWalletInstructions(order, {
+              locale: buyer.locale,
+              revision: 0,
+              storefrontLabelOverrides: store?.labelOverrides,
+            })
+          : renderReceipt(order, {
+              locale: buyer.locale,
+              revision: 0,
+              storefrontLabelOverrides: store?.labelOverrides,
+            });
       try {
         const sent = await input.provider.sendMessage({
           token: botTokenFor(connection),

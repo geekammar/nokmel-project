@@ -1,0 +1,2 @@
+ALTER TABLE "stores" ADD COLUMN "storefront_label_overrides" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "stores" ADD CONSTRAINT "stores_storefront_label_overrides_object" CHECK (jsonb_typeof("stores"."storefront_label_overrides") = 'object');

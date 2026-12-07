@@ -24,6 +24,7 @@ import { CATEGORY_PAGE_SIZE, CHANNEL_PAGE_LIMIT, ORDERS_PAGE_SIZE } from "./noti
 import { cursorStackOf, ordersCursorStackOf } from "./buyer-session";
 import { channelBotCopy } from "./copy";
 import { matchShippingZones, SHIPPING_ZONE_BUTTON_LIMIT } from "./shipping-zone-search";
+import { resolveStorefrontLabels } from "@/shared/storefront-labels";
 
 export type LoadedChannelView = {
   view: ChannelView;
@@ -52,6 +53,7 @@ export async function loadChannelView(
   contactUsername?: string | null,
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
+  const labels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
   const actor = { buyerId: session.buyerId, storeId: storefront.id };
   if (session.view === "languages") return { view: { kind: "languages" }, unavailableProduct: false };
   if (session.view === "categories") {
@@ -100,7 +102,7 @@ export async function loadChannelView(
       }),
       getBuyerCart(executor, actor),
     ]);
-    let title = session.offersOnly ? (session.locale === "ar" ? "العروض" : "Offers") : copy.browse;
+    let title = session.offersOnly ? labels.offers : labels.browse;
     if (session.searchQuery) {
       title = copy.searchResults(session.searchQuery);
     } else if (session.categoryId) {
