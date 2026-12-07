@@ -24,7 +24,7 @@ it("renders product, formatted price and stock before the escaped summary", () =
   const html = renderRichProduct(product, "en", { count: 0, missing: false });
   expect(html).toBe(
     "<h1>Tea &lt;b&gt;</h1><h2>🏷️ \u2066125 EGP\u2069</h2><p>In stock</p>" +
-    "<p>Fresh &amp; strong Serve warm Second paragraph.</p><hr/><p>✅ In cart: 2</p>",
+    "<p>Fresh &amp; strong Serve warm Second paragraph.</p><hr/><p>✅ In your cart: 2</p>",
   );
 });
 

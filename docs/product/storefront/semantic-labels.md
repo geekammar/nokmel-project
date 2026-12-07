@@ -63,3 +63,11 @@ The settings page renders a local draft preview for Home, Product and Cart in
 both languages. The preview uses the same resolver and the form's current menu
 order/visibility. It does not send to Telegram or update published settings
 before Save.
+
+## Staging release
+
+Apply and verify migration `0022` on the approved Staging database before this
+application revision receives traffic. Store settings and storefront reads
+select the new column, while the Staging deploy workflow only ships application
+code. Validate the target and ledger using the release policy before running
+the migrator.

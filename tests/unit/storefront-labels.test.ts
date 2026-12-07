@@ -228,3 +228,9 @@ test("escapes custom labels in Rich HTML, widgets and inquiry prompts", () => {
   expect(prompt.entities).toEqual([{ type: "bold", offset: 0, length: 17 }]);
   expect(prompt.keyboard.flat()[0]).toEqual({ text: "↩ Cancel and return to product", callbackData: "cv:c" });
 });
+
+test("rejects controls before collapsing whitespace", () => {
+  expect(() => normalizeStorefrontLabelOverrides({ en: { cart: "Gift\nBag" } }))
+    .toThrow(StorefrontLabelValidationError);
+  expect(resolveStorefrontLabels({ en: { cart: "Gift\nBag" } }, "en").cart).toBe("Cart");
+});

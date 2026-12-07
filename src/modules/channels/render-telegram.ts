@@ -1,6 +1,8 @@
 import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
 import {
   resolveStorefrontLabels,
+  storefrontLabelOr,
+  storefrontLabelRegistry,
   type ResolvedStorefrontLabels,
 } from "@/shared/storefront-labels";
 import type { BuyerCatalogItem } from "../catalog";
@@ -55,6 +57,7 @@ function cartEditLabel(locale: "ar" | "en", labels: ResolvedStorefrontLabels): s
 }
 
 function cartEmptyLabel(locale: "ar" | "en", labels: ResolvedStorefrontLabels): string {
+  if (labels.cart === storefrontLabelRegistry.cart[locale]) return channelBotCopy[locale].cartEmpty;
   return locale === "ar"
     ? `${labels.cart} فارغة. تصفح المنتجات وأضف ما تريد.`
     : `Your ${lowerFirst(labels.cart)} is empty. Browse products and add what you want.`;
@@ -209,9 +212,9 @@ export function productCartStatus(
 ): string | null {
   if (!quantity) return null;
   if (locale === "ar") {
-    return `${storefrontIcon.confirmed} في ${labels.cart}: ${quantity === 1 ? "قطعة واحدة" : quantity}`;
+    return `${storefrontIcon.confirmed} في ${storefrontLabelOr(labels, locale, "cart", "سلتك")}: ${quantity === 1 ? "قطعة واحدة" : quantity}`;
   }
-  return `${storefrontIcon.confirmed} In ${lowerFirst(labels.cart)}: ${quantity === 1 ? "1 item" : quantity}`;
+  return `${storefrontIcon.confirmed} In ${lowerFirst(storefrontLabelOr(labels, locale, "cart", "your cart"))}: ${quantity === 1 ? "1 item" : quantity}`;
 }
 
 function summaryLines(
@@ -431,7 +434,7 @@ function renderClassicView(
     if (navigation.length > 0) keyboard.push(navigation);
     keyboard.push([button(cartLabel, { action: "cart", revision: input.revision })]);
     if (input.conversationsEnabled) {
-      keyboard.push([{ text: `💬 ${relayCopy[input.locale].ask}`, callbackData: conversationEntry("store", input.revision) }]);
+      keyboard.push([{ text: `💬 ${storefrontLabelOr(labels, input.locale, "askSeller", relayCopy[input.locale].ask)}`, callbackData: conversationEntry("store", input.revision) }]);
     }
     keyboard.push(...commonRows(input.locale, input.revision, labels));
     return {
@@ -450,7 +453,7 @@ function renderClassicView(
       revision: input.revision,
     });
     if (view.items.length === 0) {
-      const title = screenTitle(storefrontIcon.cart, labels.cart);
+      const title = screenTitle(storefrontIcon.cart, storefrontLabelOr(labels, input.locale, "cart", copy.cartTitle));
       return {
         kind: "text",
         entities: boldTitle(title),
@@ -483,7 +486,7 @@ function renderClassicView(
 
     line(screenTitle(view.editor ? storefrontIcon.edit : storefrontIcon.cart,
       selected ? (ar ? "تعديل المنتج" : "Edit product")
-        : view.editor ? cartEditLabel(input.locale, labels) : `${labels.cart} (${pieces})`), true);
+        : view.editor ? cartEditLabel(input.locale, labels) : `${storefrontLabelOr(labels, locale, "cart", copy.cartTitle)} (${pieces})`), true);
     if (!selected && pageCount > 1) {
       line(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`);
     }
@@ -830,7 +833,7 @@ function renderClassicView(
 
   const keyboard: TelegramKeyboard = [];
   if (inStock && view.cartQuantity === 0) {
-    keyboard.push([button(labels.addToCart, { action: "add_to_cart", revision, id: product.id })]);
+    keyboard.push([button(storefrontLabelOr(labels, input.locale, "addToCart", ar ? "أضف إلى سلتك" : "Add to your cart"), { action: "add_to_cart", revision, id: product.id })]);
   }
   keyboard.push([cart]);
   if (view.cartQuantity > 0) {
@@ -941,7 +944,7 @@ export function renderWalletInstructions(
         }),
       ],
       [
-        button(labels.orders, { action: "receipt_orders", revision: input.revision }),
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
       ],
     ],
@@ -981,7 +984,7 @@ export function renderPaymentAcknowledgement(
         }),
       ],
       [
-        button(labels.orders, {
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), {
           action: "receipt_orders",
           revision: input.revision,
         }),
@@ -1010,7 +1013,7 @@ export function renderReceipt(
         action: "receipt_order", revision: input.revision, id: order.id,
       })],
       [
-        button(labels.orders, { action: "receipt_orders", revision: input.revision }),
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
       ],
     ],

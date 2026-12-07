@@ -10,7 +10,7 @@ import {
   type ContextRef, type ConversationActor, type MessageView, type SenderRole,
 } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
-import { resolveStorefrontLabels } from "@/shared/storefront-labels";
+import { resolveStorefrontLabels, storefrontLabelOr } from "@/shared/storefront-labels";
 import { getBuyerOrder } from "@/modules/checkout";
 import { getBuyerProduct } from "@/modules/catalog";
 import { decryptChannelSecret } from "../secret-box";
@@ -383,7 +383,12 @@ export async function interceptConversationUpdate(
               target.context?.kind,
               label,
               state.busy,
-              resolveStorefrontLabels(current.labelOverrides, current.locale).askSeller,
+              storefrontLabelOr(
+                resolveStorefrontLabels(current.labelOverrides, current.locale),
+                current.locale,
+                "askSeller",
+                relayCopy[current.locale].ask,
+              ),
             ),
           };
         },

@@ -136,7 +136,7 @@ export function resolveStorefrontLabels(
       if (
         text.length > 0 &&
         text.length <= storefrontLabelMaxLength &&
-        !hasStorefrontLabelControlCharacter(text) &&
+        !hasStorefrontLabelControlCharacter(candidate) &&
         !(key === "checkoutStart" && isMisleadingCheckoutStartLabel(text))
       ) {
         resolved = text;
@@ -144,6 +144,16 @@ export function resolveStorefrontLabels(
     }
     return [key, resolved];
   })) as ResolvedStorefrontLabels;
+}
+
+// A semantic term can have different default wording on different screens.
+export function storefrontLabelOr(
+  labels: ResolvedStorefrontLabels,
+  locale: StorefrontLabelLocale,
+  key: StorefrontLabelKey,
+  defaultCopy: string,
+): string {
+  return labels[key] === storefrontLabelRegistry[key][locale] ? defaultCopy : labels[key];
 }
 
 /**
@@ -176,7 +186,7 @@ export function normalizeStorefrontLabelOverrides(
       }
       const text = normalizeStorefrontLabelText(rawText);
       if (text.length === 0) continue;
-      if (text.length > storefrontLabelMaxLength || hasStorefrontLabelControlCharacter(text)) {
+      if (text.length > storefrontLabelMaxLength || hasStorefrontLabelControlCharacter(rawText)) {
         throw new StorefrontLabelValidationError("text", field);
       }
       if (key === "checkoutStart" && isMisleadingCheckoutStartLabel(text)) {

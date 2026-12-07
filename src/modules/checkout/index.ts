@@ -20,6 +20,21 @@ export {
   type CheckoutStepValue,
 } from "./validation";
 export {
+  SALES_FLOW_POLICY_VERSION,
+  assertCheckoutCanConfirm,
+  assertCheckoutCanQuote,
+  decideCheckout,
+  firstMissingCheckoutField,
+  isDeliveryZoneAllowed,
+  isPaymentMethodAvailable,
+  resolveSalesFlowPolicy,
+  type CheckoutDecision,
+  type CheckoutField,
+  type CheckoutRequirement,
+  type MissingCheckoutField,
+  type SalesFlowPolicy,
+} from "./sales-policy";
+export {
   addProductToCart,
   addProductToCartTx,
   ensureOpenCartTx,

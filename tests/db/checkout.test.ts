@@ -26,6 +26,7 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getStoreSettings,
   issueInvitation,
   updateShippingZone,
   updateStoreSettings,
@@ -33,14 +34,20 @@ import {
 import {
   addProductToCart,
   confirmCheckout,
+  getBuyerCart,
   getBuyerOrder,
   listBuyerOrders,
   prepareCheckoutQuote,
   setCartItemQuantity,
+  setCartPaymentMethod,
   setCartZone,
   updateCartField,
   type BuyerActor,
 } from "../../src/modules/checkout";
+import {
+  updateCashOnDeliverySettings,
+  updateManualWalletSettings,
+} from "../../src/modules/payments";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -106,13 +113,23 @@ async function merchantFor(admin: Principal, storeId: string, email: string): Pr
   return principal;
 }
 
-async function setupStore(input: { priceMinor?: number; onHand?: number; feeMinor?: number } = {}) {
-  const admin = await adminPrincipal();
+async function setupStore(input: {
+  priceMinor?: number;
+  onHand?: number;
+  feeMinor?: number;
+  admin?: Principal;
+  email?: string;
+} = {}) {
+  const admin = input.admin ?? await adminPrincipal();
   const store = await createDraftStore(db, admin, {
     name: "Checkout Store",
     operationKey: randomUUID(),
   });
-  const merchant = await merchantFor(admin, store.store.id, "checkout-merchant@example.com");
+  const merchant = await merchantFor(
+    admin,
+    store.store.id,
+    input.email ?? "checkout-merchant@example.com",
+  );
   await updateStoreSettings(db, merchant, {
     storeId: store.store.id,
     nameAr: "متجر الطلب",
@@ -167,10 +184,40 @@ function buyer(storeId: string): BuyerActor {
   return { buyerId: randomUUID(), storeId };
 }
 
+async function enableWallet(merchant: Principal, storeId: string) {
+  await updateManualWalletSettings(db, merchant, {
+    storeId,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+}
+
+async function setDefaultZone(merchant: Principal, storeId: string, zoneId: string) {
+  const { settings } = await getStoreSettings(db, merchant, storeId);
+  return updateStoreSettings(db, merchant, {
+    ...settings,
+    storeId,
+    storefrontOrder: undefined,
+    telegramDefaultZoneId: zoneId,
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+}
+
 async function addDetailsAndPrepare(
   actor: BuyerActor,
   setup: Awaited<ReturnType<typeof setupStore>>,
-  input: { quantity?: number; details?: Partial<typeof DETAILS> } = {},
+  input: {
+    quantity?: number;
+    details?: Partial<typeof DETAILS>;
+    paymentMethod?: "cod" | "manual_wallet";
+  } = {},
 ) {
   await addProductToCart(db, actor, { productId: setup.product.id });
   if ((input.quantity ?? 1) !== 1) {
@@ -184,6 +231,9 @@ async function addDetailsAndPrepare(
   await updateCartField(db, actor, { field: "customerPhone", value: details.customerPhone });
   await updateCartField(db, actor, { field: "addressText", value: details.addressText });
   await setCartZone(db, actor, { zoneId: setup.zone.id });
+  if (input.paymentMethod) {
+    await setCartPaymentMethod(db, actor, { paymentMethod: input.paymentMethod });
+  }
   return prepareCheckoutQuote(db, actor);
 }
 
@@ -355,6 +405,149 @@ test("rejects a stale shipping fee before writing an order", async () => {
     }),
   ).rejects.toMatchObject({ code: "checkout_stale" });
   expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
+});
+
+test("prices and confirms a wallet journey under the same sales policy", async () => {
+  const setup = await setupStore();
+  await enableWallet(setup.merchant, setup.storeId);
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup, { paymentMethod: "manual_wallet" });
+  expect(quote.paymentMethod).toBe("manual_wallet");
+  expect(quote.paymentRecipientName).toBe("Nokmel Wallet");
+  expect(quote.paymentRecipientPhone).toBe("01000000000");
+  expect(quote.paymentExpiresAt).toBeInstanceOf(Date);
+
+  const confirmed = await confirmCheckout(db, actor, {
+    checkoutKey: quote.checkoutKey,
+    expectedVersion: quote.version,
+  });
+  expect(confirmed.order.paymentMethod).toBe("manual_wallet");
+  expect(confirmed.order.paymentStatus).toBe("wallet_awaiting_proof");
+  expect(confirmed.order.fulfillmentStatus).toBe("pending");
+  expect(confirmed.order.paymentRecipientPhone).toBe("01000000000");
+
+  const intents = await db
+    .select()
+    .from(notificationIntents)
+    .where(eq(notificationIntents.orderId, confirmed.order.id));
+  expect(intents.map((intent) => intent.kind)).toEqual(["wallet_instructions"]);
+});
+
+test("enforces the store default zone and invalidates a quote after the cart zone changes", async () => {
+  const setup = await setupStore();
+  const alternate = await createShippingZone(db, setup.merchant, {
+    storeId: setup.storeId,
+    nameAr: "الجيزة",
+    nameEn: "Giza",
+    feeMinor: 5_000,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  await setDefaultZone(setup.merchant, setup.storeId, setup.zone.id);
+  const actor = buyer(setup.storeId);
+  await addProductToCart(db, actor, { productId: setup.product.id });
+  await updateCartField(db, actor, { field: "customerName", value: DETAILS.customerName });
+  await updateCartField(db, actor, { field: "customerPhone", value: DETAILS.customerPhone });
+  await updateCartField(db, actor, { field: "addressText", value: DETAILS.addressText });
+  await setCartZone(db, actor, { zoneId: alternate.id });
+  await expect(prepareCheckoutQuote(db, actor)).rejects.toMatchObject({
+    code: "zone_unavailable",
+  });
+
+  await setCartZone(db, actor, { zoneId: setup.zone.id });
+  const quote = await prepareCheckoutQuote(db, actor);
+  expect(quote.zoneId).toBe(setup.zone.id);
+  expect(quote.shippingFeeMinor).toBe(setup.zone.feeMinor);
+
+  await setCartZone(db, actor, { zoneId: alternate.id });
+  await expect(
+    confirmCheckout(db, actor, {
+      checkoutKey: quote.checkoutKey,
+      expectedVersion: quote.version,
+    }),
+  ).rejects.toMatchObject({ code: "checkout_stale" });
+  expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
+});
+
+test("rejects pricing and confirmation when the selected zone is disabled", async () => {
+  const setup = await setupStore();
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup);
+  await updateShippingZone(db, setup.merchant, {
+    storeId: setup.storeId,
+    zoneId: setup.zone.id,
+    nameAr: setup.zone.nameAr,
+    nameEn: setup.zone.nameEn,
+    feeMinor: setup.zone.feeMinor,
+    enabled: false,
+    expectedRevision: setup.zone.revision,
+    operationKey: randomUUID(),
+  });
+
+  await expect(prepareCheckoutQuote(db, actor)).rejects.toMatchObject({
+    code: "zone_unavailable",
+  });
+  await expect(
+    confirmCheckout(db, actor, {
+      checkoutKey: quote.checkoutKey,
+      expectedVersion: quote.version,
+    }),
+  ).rejects.toMatchObject({ code: "checkout_stale" });
+  expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
+});
+
+test("stops offering and confirming a payment method disabled after quote", async () => {
+  const setup = await setupStore();
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup);
+  const { settings } = await getStoreSettings(db, setup.merchant, setup.storeId);
+  await updateCashOnDeliverySettings(db, setup.merchant, {
+    storeId: setup.storeId,
+    enabled: false,
+    expectedRevision: settings.settingsRevision,
+  });
+
+  await expect(prepareCheckoutQuote(db, actor)).rejects.toMatchObject({
+    code: "payment_method_unavailable",
+  });
+  await expect(
+    confirmCheckout(db, actor, {
+      checkoutKey: quote.checkoutKey,
+      expectedVersion: quote.version,
+    }),
+  ).rejects.toMatchObject({ code: "payment_method_unavailable" });
+  expect(await counts()).toEqual({ orders: 0, lines: 0, reservations: 0, intents: 0 });
+});
+
+test("keeps checkout policy, quotes and zones inside the buyer's store", async () => {
+  const first = await setupStore();
+  const second = await setupStore({
+    admin: first.admin,
+    email: "checkout-other@example.com",
+  });
+  const buyerId = randomUUID();
+  const firstBuyer: BuyerActor = { buyerId, storeId: first.storeId };
+  const secondBuyer: BuyerActor = { buyerId, storeId: second.storeId };
+  const quote = await addDetailsAndPrepare(firstBuyer, first);
+
+  await expect(
+    confirmCheckout(db, secondBuyer, {
+      checkoutKey: quote.checkoutKey,
+      expectedVersion: quote.version,
+    }),
+  ).rejects.toMatchObject({ code: "not_found" });
+  await expect(
+    setCartZone(db, secondBuyer, { zoneId: first.zone.id }),
+  ).rejects.toMatchObject({ code: "zone_unavailable" });
+  expect((await getBuyerCart(db, secondBuyer)).items).toEqual([]);
+  expect((await counts()).orders).toBe(0);
+
+  const confirmed = await confirmCheckout(db, firstBuyer, {
+    checkoutKey: quote.checkoutKey,
+    expectedVersion: quote.version,
+  });
+  expect(confirmed.order.storeId).toBe(first.storeId);
+  expect(confirmed.order.buyerId).toBe(buyerId);
 });
 
 test("rejects an old quote version and accepts the exact reviewed version", async () => {

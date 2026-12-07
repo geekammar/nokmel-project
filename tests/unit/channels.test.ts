@@ -299,7 +299,7 @@ describe("channel-owned renderers", () => {
       );
       expect(photo.photoUrl).toBe(`https://nokmel.test/api/media/${product.imageMediaId}`);
       expect(photo.keyboard.flat()).toEqual(expect.arrayContaining([
-        { text: "🛒 Add to cart", callbackData: `t:5:${product.id}`, style: "success" },
+        { text: "🛒 Add to your cart", callbackData: `t:5:${product.id}`, style: "success" },
         { text: "🛒 View cart (4)", callbackData: "g:5", style: "primary" },
         { text: "💬 Ask seller", callbackData: "a:5" },
         { text: "Back", callbackData: "k:5" },
@@ -327,7 +327,7 @@ describe("channel-owned renderers", () => {
     expect(cart.text).toContain("يُحسب عند إتمام الطلب");
     expect(cart.text).not.toContain("الإجمالي للدفع");
     expect(cart.entities?.map(({ offset, length }) => cart.text.slice(offset, offset + length)))
-      .toEqual(["【 🛒 السلة (2) 】", "1. شاي 🍵 Tea", "ملخص السلة"]);
+      .toEqual(["【 🛒 سلة الطلب (2) 】", "1. شاي 🍵 Tea", "ملخص السلة"]);
     expect(cart.keyboard).toEqual([
       [{ text: "✅ إتمام الطلب", callbackData: "o:9", style: "success" }],
       [
@@ -457,10 +457,10 @@ test("sends and edits a no-image product with two native text spans", async () =
 });
 
 test.each([
-  { locale: "ar", add: "أضف إلى السلة", view: "عرض السلة", proceed: "متابعة إلى السلة",
-    increase: "أضف قطعة +", remove: "حذف من السلة", decrease: "قلل قطعة −", one: "في السلة: قطعة واحدة", two: "في السلة: 2" },
-  { locale: "en", add: "Add to cart", view: "View cart", proceed: "Continue to cart",
-    increase: "Add one +", remove: "Remove from cart", decrease: "Remove one −", one: "In cart: 1 item", two: "In cart: 2" },
+  { locale: "ar", add: "أضف إلى سلتك", view: "عرض السلة", proceed: "متابعة إلى السلة",
+    increase: "أضف قطعة +", remove: "حذف من السلة", decrease: "قلل قطعة −", one: "في سلتك: قطعة واحدة", two: "في سلتك: 2" },
+  { locale: "en", add: "Add to your cart", view: "View cart", proceed: "Continue to cart",
+    increase: "Add one +", remove: "Remove from cart", decrease: "Remove one −", one: "In your cart: 1 item", two: "In your cart: 2" },
 ] as const)("renders the zero, one and two-unit product states in $locale", (labels) => {
   const view = {
     kind: "product" as const, product, cartQuantity: 0, cartCount: 4,

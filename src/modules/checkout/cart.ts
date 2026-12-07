@@ -16,7 +16,6 @@ import { assertBuyerActor, type BuyerActor } from "./actor";
 import {
   assertPaymentMethod,
   getCheckoutPaymentOptions,
-  resolveCheckoutPaymentMethod,
   type PaymentMethodValue,
 } from "../payments";
 import {
@@ -28,6 +27,12 @@ import {
   assertCustomerPhone,
   type CheckoutStepValue,
 } from "./validation";
+import {
+  decideCheckout,
+  isPaymentMethodAvailable,
+  resolveSalesFlowPolicy,
+  type SalesFlowPolicy,
+} from "./sales-policy";
 
 export type CartItemView = {
   skuId: string;
@@ -463,7 +468,13 @@ export async function setCartPaymentMethodTx(
   const paymentMethod = assertPaymentMethod(input.paymentMethod);
   const now = input.now ?? new Date();
   const { methods } = await getCheckoutPaymentOptions(tx, actor.storeId);
-  if (!methods.includes(paymentMethod)) throw new AppError("payment_method_unavailable", 409);
+  const policy = resolveSalesFlowPolicy({
+    defaultZoneId: null,
+    paymentMethods: methods,
+  });
+  if (!isPaymentMethodAvailable(policy, paymentMethod)) {
+    throw new AppError("payment_method_unavailable", 409);
+  }
   const cart = await ensureOpenCartTx(tx, actor, now);
   if (cart.paymentMethod === paymentMethod) return;
   await tx
@@ -482,14 +493,34 @@ export async function setCartPaymentMethod(
 
 export function nextCheckoutStep(
   cart: CheckoutCart,
-  options: { paymentMethods: readonly PaymentMethodValue[]; shippingZoneFirst?: boolean },
+  policy: SalesFlowPolicy,
+  options?: { shippingZoneFirst?: boolean },
+): CheckoutStepValue;
+export function nextCheckoutStep(
+  cart: CheckoutCart,
+  options: {
+    paymentMethods: readonly PaymentMethodValue[];
+    shippingZoneFirst?: boolean;
+  },
+): CheckoutStepValue;
+export function nextCheckoutStep(
+  cart: CheckoutCart,
+  policyOrOptions:
+    | SalesFlowPolicy
+    | {
+        paymentMethods: readonly PaymentMethodValue[];
+        shippingZoneFirst?: boolean;
+      },
+  options: { shippingZoneFirst?: boolean } = {},
 ): CheckoutStepValue {
-  if (options.paymentMethods.length === 0) return "payment";
-  if (options.shippingZoneFirst && !cart.zoneId) return "zone";
-  if (!cart.customerName) return "name";
-  if (!cart.customerPhone) return "phone";
-  if (!cart.addressText) return "address";
-  if (!cart.zoneId) return "zone";
-  if (!resolveCheckoutPaymentMethod(options.paymentMethods, cart.paymentMethod)) return "payment";
-  return "review";
+  if ("version" in policyOrOptions) {
+    return decideCheckout(cart, policyOrOptions, options).step;
+  }
+  const policy = resolveSalesFlowPolicy({
+    defaultZoneId: null,
+    paymentMethods: policyOrOptions.paymentMethods,
+  });
+  return decideCheckout(cart, policy, {
+    shippingZoneFirst: policyOrOptions.shippingZoneFirst,
+  }).step;
 }

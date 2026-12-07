@@ -1,6 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
-import { resolveStorefrontLabels, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
+import { resolveStorefrontLabels, storefrontLabelOr, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
 import { channelBotCopy, channelPriceNumber, formatProductPrice } from "./copy";
 
 export function decodeQuantityRequest(data: string) {
@@ -39,7 +39,7 @@ export function renderQuantityWidget(
   };
   const saveLabel = cartQuantity
     ? ar ? `تحديث كمية ${labels.cart}` : `Update ${lowerFirst(labels.cart)} quantity`
-    : labels.addToCart;
+    : storefrontLabelOr(labels, locale, "addToCart", ar ? "أضف للسلة" : "Add to cart");
   return `<!doctype html>
 <html lang="${locale}" dir="${ar ? "rtl" : "ltr"}">
 <meta charset="utf-8">
