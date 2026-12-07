@@ -1,6 +1,6 @@
 # Current architecture
 
-Reviewed against main at cf3c95d after PR #76. Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
+Reviewed against main at 5b9cc31 after PR #77. Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
 
 | Area | Entry and responsibility |
 |---|---|
@@ -10,7 +10,7 @@ Reviewed against main at cf3c95d after PR #76. Nokmel is a TypeScript/Next.js mo
 | Telegram | src/modules/channels owns verified webhook updates, navigation, bot linking and provider sends. |
 | Conversations | src/modules/conversations owns persistent scoped threads and jobs. src/modules/channels/conversations owns Telegram pairing, reply anchors and relay. |
 | Delivery | src/modules/notifications owns operational intents. Conversation jobs are separate and share the scheduler boundary. |
-| Data | src/db/schema.ts and drizzle define the schema. The repository journal reaches 0021. |
+| Data | src/db/schema.ts and drizzle define the schema. The repository journal reaches 0022. |
 
 Commerce modules stay independent of Telegram and UI. Verify store membership and ownership on scoped operations. Separate webhook deduplication from business operation idempotency. Recalculate checkout totals on the server, preserve order snapshots, and keep payment separate from fulfillment. Persist delivery intent with the transaction and send outside it. Preserve unknown delivery as a distinct outcome.
 

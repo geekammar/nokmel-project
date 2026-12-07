@@ -26,6 +26,7 @@ import {
 import { botTokenFor } from "./connections";
 import { loadBuyerSession } from "./buyer-session";
 import { channelBotCopy, formatChannelPrice } from "./copy";
+import { hasStorefrontLabelOverride, isolateStorefrontLabel, resolveStorefrontLabels } from "@/shared/storefront-labels";
 import { quantityWidgetCaption, renderQuantityWidget } from "./quantity-widget";
 import { renderRichProduct } from "./render-rich";
 import { loadChannelView } from "./load-view";
@@ -217,6 +218,13 @@ async function renderAndDeliverView(
   };
   const storefront = await getPublicStorefront(db, connection.storeId);
   const copy = channelBotCopy[session.locale];
+  const storefrontLabels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
+  const cartLabel = hasStorefrontLabelOverride(storefront.storefrontLabelOverrides, session.locale, "cart")
+    ? isolateStorefrontLabel(storefrontLabels.cart, session.locale)
+    : undefined;
+  const addToCartLabel = hasStorefrontLabelOverride(storefront.storefrontLabelOverrides, session.locale, "addToCart")
+    ? isolateStorefrontLabel(storefrontLabels.addToCart, session.locale)
+    : undefined;
   if (storefront.status !== "active") {
     await provider.sendMessage({
       token: botTokenFor(connection),
@@ -274,6 +282,7 @@ async function renderAndDeliverView(
     productDetails: notice === "product_details",
     availablePhotoIndexes,
     conversationsEnabled: relayEnabled,
+    storefrontLabelOverrides: storefront.storefrontLabelOverrides,
   });
   const prefix =
     notice === "product_unavailable" || unavailableProduct
@@ -344,7 +353,11 @@ async function renderAndDeliverView(
     const photos = [...galleryPhotos.slice(selected), ...galleryPhotos.slice(0, selected)]
       .filter((image): image is Blob => image !== null);
     rich = {
-      html: renderRichProduct(view, session.locale, { count: photos.length, missing: photos.length < imageIds.length }),
+      html: renderRichProduct(view, session.locale, {
+        count: photos.length,
+        missing: photos.length < imageIds.length,
+        cartLabel,
+      }),
       ...(photos.length > 1 ? { gallery: photos } : { photo: photos[0] }),
     };
   }
@@ -419,9 +432,11 @@ async function renderAndDeliverView(
         const sent = await provider.sendQuantityWidget({
           token,
           chatId: update.telegramChatId,
-          html: renderQuantityWidget(view.product, session.locale, session.navigationRevision, view.cartQuantity),
+          html: renderQuantityWidget(view.product, session.locale, session.navigationRevision, view.cartQuantity, {
+            addToCartLabel,
+          }),
           caption: quantityWidgetCaption(view.product, session.locale),
-          keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision),
+          keyboard: renderQuantityNavigation(view.cartCount, session.locale, session.navigationRevision, cartLabel),
         });
         activeMessageId = sent.messageId;
       } else if (rich && provider.sendRichMessage) {
@@ -710,9 +725,11 @@ async function deliverPaymentInstructions(
     return;
   }
   const order = await paymentOrderForUpdate(db, connection, update);
+  const storefront = await getPublicStorefront(db, connection.storeId);
   const rendered = renderWalletInstructions(order, {
     locale: buyerSession.locale,
     revision: buyerSession.navigationRevision,
+    storefrontLabelOverrides: storefront.storefrontLabelOverrides,
   });
   await provider.sendMessage({
     token: botTokenFor(connection),
@@ -740,9 +757,11 @@ async function deliverPaymentAcknowledgement(
     ? await loadBuyerSession(db, update.buyerId, connection.storeId)
     : null;
   if (!buyerSession) throw new Error("Buyer session was not found.");
+  const storefront = await getPublicStorefront(db, connection.storeId);
   const rendered = renderPaymentAcknowledgement(order, evidence, {
     locale: buyerSession.locale,
     revision: buyerSession.navigationRevision,
+    storefrontLabelOverrides: storefront.storefrontLabelOverrides,
   });
   await provider.sendMessage({
     token: botTokenFor(connection),

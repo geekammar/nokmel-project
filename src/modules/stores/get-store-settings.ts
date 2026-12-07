@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
+import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import {
   AppError,
   assertUuid,
@@ -19,6 +20,7 @@ export type StoreSettings = {
   supportPhone: string;
   inquiryRecipient: "storefront" | "notification";
   hiddenStorefrontEntries: string[];
+  storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   storefrontOrder: string[];
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
@@ -51,6 +53,7 @@ export async function getStoreSettings(
       supportPhone: stores.supportPhone,
       inquiryRecipient: stores.inquiryRecipient,
       hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
+      storefrontLabelOverrides: stores.storefrontLabelOverrides,
       storefrontOrder: stores.storefrontOrder,
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,

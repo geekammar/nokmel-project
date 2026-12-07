@@ -8,6 +8,8 @@ import { getBuyerCatalog } from "@/modules/catalog";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings, listEnabledShippingZones, type StoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
+import { defaultStorefrontOrder, isStorefrontOrder, storefrontMenuLabels, type StorefrontAction } from "@/shared/storefront-menu";
+import { isolateStorefrontLabel, resolveStorefrontLabels } from "@/shared/storefront-labels";
 import { requireUserPage } from "../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -87,6 +89,23 @@ function renderPreview({
     : settings.nameEn || settings.name;
   const greeting = previewLocale === "ar" ? settings.greetingAr : settings.greetingEn;
   const supportPhone = settings.supportPhone.trim();
+  const labels = resolveStorefrontLabels(settings.storefrontLabelOverrides, previewLocale);
+  const label = (key: keyof typeof labels) => isolateStorefrontLabel(labels[key], previewLocale);
+  const order = isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder];
+  const visibleActions = order.filter((action) =>
+    action === "products" || action === "cart" || !settings.hiddenStorefrontEntries.includes(action));
+  const menuLabel = (action: StorefrontAction) => {
+    switch (action) {
+      case "products": return label("browse");
+      case "cart": return label("cart");
+      case "offers": return label("offers");
+      case "categories": return label("categories");
+      case "contact": return storefrontMenuLabels.contact[previewLocale === "ar" ? 0 : 1];
+      case "search": return label("search");
+      case "orders": return label("orders");
+      case "locale": return storefrontMenuLabels.locale[previewLocale === "ar" ? 0 : 1];
+    }
+  };
 
   return (
     <div className="preview-main">
@@ -148,6 +167,13 @@ function renderPreview({
             </span>
           </div>
         </header>
+        <nav className="storefront-menu-preview" aria-label={previewCopy.preview.menuTitle}>
+          {visibleActions.map((action) => (
+            <span key={action} className="storefront-menu-preview-item">
+              <bdi>{menuLabel(action)}</bdi>
+            </span>
+          ))}
+        </nav>
         <section className="storefront-section" aria-labelledby="shipping-title">
           <h2 id="shipping-title">{previewCopy.preview.zones}</h2>
           {zones.length === 0 ? <p className="muted">{previewCopy.preview.noZones}</p> : (
@@ -186,6 +212,11 @@ function renderPreview({
                       <span className={`badge ${item.inStock ? "badge-active" : ""}`}>
                         {item.inStock ? previewCopy.preview.stock : previewCopy.preview.outOfStock}
                       </span>
+                    </div>
+                    <div className="storefront-card-actions" aria-hidden="true">
+                      <span className="label-preview-button label-preview-primary"><bdi>{label("addToCart")}</bdi></span>
+                      <span className="label-preview-button"><bdi>{label("fullDescription")}</bdi></span>
+                      <span className="label-preview-button"><bdi>{label("askSeller")}</bdi></span>
                     </div>
                   </div>
                 </li>

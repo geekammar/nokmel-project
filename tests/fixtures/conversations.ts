@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import {
   categories, channelBuyers, channelConnections, checkoutCarts, checkoutQuotes, memberships,
-  notificationBots, orders, products, stores, storeShippingZones, users,
+  notificationBots, orders, products, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import type { ConversationActor, MessageSource, RelayRoute } from "../../src/modules/conversations";
@@ -20,9 +21,24 @@ export async function seedConversationFixture(db: Database) {
       const [user] = await tx.insert(users).values({
         email: `${randomUUID()}@example.test`, passwordHash: "fixture",
       }).returning();
-      const [store] = await tx.insert(stores).values({
-        name: `Fixture ${botId}`, status: "active", createdBy: user.id,
-      }).returning();
+      // Keep the fixture readable by legacy migration databases. Using the
+      // current Drizzle insert would also write columns added after 0021.
+      const [storeRow] = await tx.execute<{
+        id: string;
+        name: string;
+        status: string;
+        created_by: string;
+      }>(sql`
+        insert into stores (name, status, created_by)
+        values (${`Fixture ${botId}`}, 'active', ${user.id})
+        returning id, name, status, created_by
+      `);
+      const store = {
+        id: storeRow.id,
+        name: storeRow.name,
+        status: storeRow.status,
+        createdBy: storeRow.created_by,
+      };
       await tx.insert(memberships).values({ storeId: store.id, userId: user.id, role: "owner" });
       const botFields = {
         storeId: store.id, botTokenCiphertext: "fixture", webhookSecretHash: "fixture",

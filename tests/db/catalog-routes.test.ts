@@ -184,6 +184,43 @@ test("merchant catalog routes enforce origin, CSRF, store scope and validation",
   expect(saved.status).toBe(200);
   expect(await saved.json()).toMatchObject({ settings: { settingsRevision: 1 } });
 
+  const savedLabels = await settingsRoute(
+    request(
+      `/api/stores/${storeA}/settings`,
+      {
+        ...settingsBody(),
+        expectedRevision: 1,
+        storefrontLabelOverrides: { ar: { browse: "قائمة الطعام" }, en: { browse: "Food menu" } },
+      },
+      { auth: merchantA, csrf: merchantA.csrf },
+    ),
+    { params: Promise.resolve({ storeId: storeA }) },
+  );
+  expect(savedLabels.status).toBe(200);
+  expect(await savedLabels.json()).toMatchObject({
+    settings: {
+      settingsRevision: 2,
+      storefrontLabelOverrides: { ar: { browse: "قائمة الطعام" }, en: { browse: "Food menu" } },
+    },
+  });
+
+  const invalidLabel = await settingsRoute(
+    request(
+      `/api/stores/${storeA}/settings`,
+      {
+        ...settingsBody(),
+        expectedRevision: 2,
+        storefrontLabelOverrides: { ar: { newestProducts: "Newest" } },
+      },
+      { auth: merchantA, csrf: merchantA.csrf },
+    ),
+    { params: Promise.resolve({ storeId: storeA }) },
+  );
+  expect(invalidLabel.status).toBe(400);
+  expect(await invalidLabel.json()).toEqual({
+    error: { code: "invalid_input", field: "storefrontLabelOverrides.ar.newestProducts" },
+  });
+
   const foreignCategory = await categoriesRoute(
     request(
       `/api/stores/${storeB}/categories`,

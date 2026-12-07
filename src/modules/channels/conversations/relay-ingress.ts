@@ -16,6 +16,7 @@ import { decryptChannelSecret } from "../secret-box";
 import { sendTelegramDelivery, TelegramProviderError, type TelegramProvider, type TelegramKeyboard } from "../telegram-provider";
 import { isCommand, type TelegramUpdate } from "../telegram-update";
 import { decodeChannelCallback } from "../validation";
+import { hasStorefrontLabelOverride, resolveStorefrontLabels } from "@/shared/storefront-labels";
 import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
 import { contextLabel, conversationKeyboard, conversationPrompt, conversationTitlePrefix, relayCopy, type RelayLocale } from "./relay-copy";
 import type { ScheduleConversationDelivery } from "./relay-worker";
@@ -106,7 +107,12 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
       ...bot, role: "merchant", bindingId: viewer.bindingId, telegramChatId: endpoint.telegramChatId,
     });
     if (!allowed) throw badReply();
-    return { actorId: allowed.actorUserId, locale: rows.store.locale, ciphertext: live.botTokenCiphertext };
+    return {
+      actorId: allowed.actorUserId,
+      locale: rows.store.locale,
+      labelOverrides: rows.store.labelOverrides,
+      ciphertext: live.botTokenCiphertext,
+    };
   }
   if (bot.route !== "store_bot" || viewer.bindingId !== null) throw badReply();
   const [buyer] = await tx.select({
@@ -118,7 +124,12 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
     eq(channelBuyers.providerBotId, bot.providerBotId), eq(channelBuyers.providerUserId, endpoint.telegramUserId),
   )).for("share", { of: channelBuyers });
   if (!buyer) throw badReply();
-  return { actorId: buyer.id, locale: buyer.locale, ciphertext: live.botTokenCiphertext };
+  return {
+    actorId: buyer.id,
+    locale: buyer.locale,
+    labelOverrides: rows.store.labelOverrides,
+    ciphertext: live.botTokenCiphertext,
+  };
 }
 
 async function claimInteraction(db: Database, bot: ActiveBot, update: TelegramUpdate) {
@@ -366,7 +377,17 @@ export async function interceptConversationUpdate(
           const state = await shoppingInput(tx, bot, chatId);
           return {
             target: { ...target, actorRole: viewer.role, recipientBindingId: viewer.bindingId },
-            message: conversationPrompt(current.locale, viewer.role, target.context?.kind, label, state.busy),
+            message: conversationPrompt(
+              current.locale,
+              viewer.role,
+              target.context?.kind,
+              label,
+              state.busy,
+              current.labelOverrides &&
+              hasStorefrontLabelOverride(current.labelOverrides, current.locale, "askSeller")
+                ? resolveStorefrontLabels(current.labelOverrides, current.locale).askSeller
+                : undefined,
+            ),
           };
         },
       });
