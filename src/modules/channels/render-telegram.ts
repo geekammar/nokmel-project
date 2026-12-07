@@ -1,4 +1,10 @@
 import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
+import {
+  resolveStorefrontLabels,
+  storefrontLabelOr,
+  storefrontLabelRegistry,
+  type ResolvedStorefrontLabels,
+} from "@/shared/storefront-labels";
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX, type BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
@@ -39,6 +45,35 @@ export function truncateTelegramText(value: string, maximum: number): string {
 
 export function productDescriptionPreview(description: string): string {
   return truncateTelegramText(description.replace(/\s+/g, " ").trim(), 220);
+}
+
+function lowerFirst(value: string): string {
+  const [first = "", ...rest] = Array.from(value);
+  return first.toLocaleLowerCase("en") + rest.join("");
+}
+
+function cartEditLabel(locale: "ar" | "en", labels: ResolvedStorefrontLabels): string {
+  return locale === "ar" ? `تعديل ${labels.cart}` : `Edit ${lowerFirst(labels.cart)}`;
+}
+
+function cartEmptyLabel(locale: "ar" | "en", labels: ResolvedStorefrontLabels): string {
+  if (labels.cart === storefrontLabelRegistry.cart[locale]) return channelBotCopy[locale].cartEmpty;
+  return locale === "ar"
+    ? `${labels.cart} فارغة. تصفح المنتجات وأضف ما تريد.`
+    : `Your ${lowerFirst(labels.cart)} is empty. Browse products and add what you want.`;
+}
+
+function cartProductActionLabel(
+  locale: "ar" | "en",
+  labels: ResolvedStorefrontLabels,
+  inCart: boolean,
+): string {
+  if (locale === "ar") return inCart ? `متابعة إلى ${labels.cart}` : `عرض ${labels.cart}`;
+  return inCart ? `Continue to ${lowerFirst(labels.cart)}` : `View ${lowerFirst(labels.cart)}`;
+}
+
+function askAboutCartLabel(locale: "ar" | "en", labels: ResolvedStorefrontLabels): string {
+  return locale === "ar" ? `استفسر عن ${labels.cart}` : `Ask about this ${lowerFirst(labels.cart)}`;
 }
 
 type ChannelActionRole = "primary" | "secondary" | "navigation" | "destructive" | "informational";
@@ -102,13 +137,18 @@ function button(text: string, callback: ChannelCallback, labelLimit = 40): Teleg
   };
 }
 
-function commonRows(locale: "ar" | "en", revision: number, includeOrders = true): TelegramKeyboard {
+function commonRows(
+  locale: "ar" | "en",
+  revision: number,
+  labels: ResolvedStorefrontLabels,
+  includeOrders = true,
+): TelegramKeyboard {
   const copy = channelBotCopy[locale];
   return [
     [
       button(copy.home, { action: "home", revision }),
-      ...(includeOrders ? [button(copy.myOrders, { action: "orders", revision })] : []),
-      button(copy.search, { action: "search", revision }),
+      ...(includeOrders ? [button(labels.orders, { action: "orders", revision })] : []),
+      button(labels.search, { action: "search", revision }),
     ],
     [button(copy.language, { action: "languages", revision })],
   ];
@@ -165,12 +205,16 @@ function productChoiceName(name: string): string {
   return name.replace(/\s+/g, " ").trim();
 }
 
-export function productCartStatus(quantity: number, locale: "ar" | "en"): string | null {
+export function productCartStatus(
+  quantity: number,
+  locale: "ar" | "en",
+  labels: ResolvedStorefrontLabels = resolveStorefrontLabels(undefined, locale),
+): string | null {
   if (!quantity) return null;
   if (locale === "ar") {
-    return `${storefrontIcon.confirmed} في سلتك: ${quantity === 1 ? "قطعة واحدة" : quantity}`;
+    return `${storefrontIcon.confirmed} في ${storefrontLabelOr(labels, locale, "cart", "سلتك")}: ${quantity === 1 ? "قطعة واحدة" : quantity}`;
   }
-  return `${storefrontIcon.confirmed} In your cart: ${quantity === 1 ? "1 item" : quantity}`;
+  return `${storefrontIcon.confirmed} In ${lowerFirst(storefrontLabelOr(labels, locale, "cart", "your cart"))}: ${quantity === 1 ? "1 item" : quantity}`;
 }
 
 function summaryLines(
@@ -282,12 +326,23 @@ export function renderChannelView(
 
 function renderClassicView(
   view: ChannelView,
-  input: { locale: "ar" | "en"; revision: number; appOrigin: string; botUsername?: string | null; quantityWidgetEnabled?: boolean; productDetails?: boolean; availablePhotoIndexes?: readonly number[]; conversationsEnabled?: boolean },
+  input: {
+    locale: "ar" | "en";
+    revision: number;
+    appOrigin: string;
+    botUsername?: string | null;
+    quantityWidgetEnabled?: boolean;
+    productDetails?: boolean;
+    availablePhotoIndexes?: readonly number[];
+    conversationsEnabled?: boolean;
+    labels?: ResolvedStorefrontLabels;
+  },
 ): RenderedChannelView {
   const copy = channelBotCopy[input.locale];
+  const labels = input.labels ?? resolveStorefrontLabels(undefined, input.locale);
   const cartLabel = "cartCount" in view && view.cartCount > 0
-    ? `${copy.cart} (${view.cartCount})`
-    : copy.cart;
+    ? `${labels.cart} (${view.cartCount})`
+    : labels.cart;
   if (view.kind === "home") {
     const lines = [view.storeName];
     if (view.greeting) lines.push("", view.greeting);
@@ -300,19 +355,19 @@ function renderClassicView(
       for (let index = 0; index < categoryButtons.length; index += 2) {
         categoryRows.push(categoryButtons.slice(index, index + 2));
       }
-      if (view.hasMoreCategories) categoryRows.push([button(copy.categories, { action: "categories", revision })]);
+      if (view.hasMoreCategories) categoryRows.push([button(labels.categories, { action: "categories", revision })]);
     } else if (categoryButtons.length) {
-      categoryRows.push([button(copy.categories, { action: "categories", revision })]);
+      categoryRows.push([button(labels.categories, { action: "categories", revision })]);
     }
     const rows: Record<StorefrontAction, TelegramKeyboard> = {
-      products: [[button(copy.browse, { action: "browse", revision })]],
+      products: [[button(labels.browse, { action: "browse", revision })]],
       cart: [[button(cartLabel, { action: "cart", revision })]],
-      offers: view.hasOffers ? [[button(input.locale === "ar" ? "العروض" : "Offers", { action: "offers", revision })]] : [],
+      offers: view.hasOffers ? [[button(labels.offers, { action: "offers", revision })]] : [],
       categories: categoryRows,
       contact: view.contactUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(view.contactUsername)
         ? [[{ text: input.locale === "ar" ? "💬 تواصل معنا" : "💬 Contact us", url: `https://t.me/${view.contactUsername}` }]] : [],
-      orders: [[button(copy.myOrders, { action: "orders", revision })]],
-      search: [[button(copy.search, { action: "search", revision })]],
+      orders: [[button(labels.orders, { action: "orders", revision })]],
+      search: [[button(labels.search, { action: "search", revision })]],
       locale: [[button(copy.language, { action: "languages", revision })]],
     };
     const order = isStorefrontOrder(view.storefrontOrder) ? view.storefrontOrder : defaultStorefrontOrder;
@@ -348,11 +403,11 @@ function renderClassicView(
     ];
     return {
       kind: "text",
-      text: view.categories.length ? copy.categories : `${copy.categories}\n\n${copy.empty}`,
+      text: view.categories.length ? labels.categories : `${labels.categories}\n\n${copy.empty}`,
       keyboard: [
         ...view.categories.map((category) => [button(category.name, { action: "category", revision: input.revision, id: category.id })]),
         ...(navigation.length ? [navigation] : []),
-        [button(copy.browse, { action: "browse", revision: input.revision })],
+        [button(labels.browse, { action: "browse", revision: input.revision })],
         [button(copy.home, { action: "home", revision: input.revision }),
           button(cartLabel, { action: "cart", revision: input.revision })],
       ],
@@ -379,9 +434,9 @@ function renderClassicView(
     if (navigation.length > 0) keyboard.push(navigation);
     keyboard.push([button(cartLabel, { action: "cart", revision: input.revision })]);
     if (input.conversationsEnabled) {
-      keyboard.push([{ text: `💬 ${relayCopy[input.locale].ask}`, callbackData: conversationEntry("store", input.revision) }]);
+      keyboard.push([{ text: `💬 ${storefrontLabelOr(labels, input.locale, "askSeller", relayCopy[input.locale].ask)}`, callbackData: conversationEntry("store", input.revision) }]);
     }
-    keyboard.push(...commonRows(input.locale, input.revision));
+    keyboard.push(...commonRows(input.locale, input.revision, labels));
     return {
       kind: "text",
       text: truncateTelegramText(lines.join("\n"), 3_800),
@@ -391,22 +446,22 @@ function renderClassicView(
   }
 
   if (view.kind === "cart") {
-    const ask = { text: input.locale === "ar" ? "💬 استفسر عن السلة" : "💬 Ask about this cart",
+    const ask = { text: `💬 ${askAboutCartLabel(input.locale, labels)}`,
       callbackData: conversationEntry("cart", input.revision) };
     const resume = button(input.locale === "ar" ? "متابعة التسوق" : "Continue shopping", {
       action: "resume",
       revision: input.revision,
     });
     if (view.items.length === 0) {
-      const title = screenTitle(storefrontIcon.cart, copy.cartTitle);
+      const title = screenTitle(storefrontIcon.cart, storefrontLabelOr(labels, input.locale, "cart", copy.cartTitle));
       return {
         kind: "text",
         entities: boldTitle(title),
-        text: `${title}\n\n${copy.cartEmpty}`,
+        text: `${title}\n\n${cartEmptyLabel(input.locale, labels)}`,
         keyboard: [
           [resume],
           ...(input.conversationsEnabled ? [[ask]] : []),
-          ...commonRows(input.locale, input.revision),
+          ...commonRows(input.locale, input.revision, labels),
         ],
       };
     }
@@ -431,7 +486,7 @@ function renderClassicView(
 
     line(screenTitle(view.editor ? storefrontIcon.edit : storefrontIcon.cart,
       selected ? (ar ? "تعديل المنتج" : "Edit product")
-        : view.editor ? (ar ? "تعديل السلة" : "Edit cart") : `${copy.cartTitle} (${pieces})`), true);
+        : view.editor ? cartEditLabel(input.locale, labels) : `${storefrontLabelOr(labels, locale, "cart", copy.cartTitle)} (${pieces})`), true);
     if (!selected && pageCount > 1) {
       line(ar ? `صفحة ${page + 1} من ${pageCount}` : `Page ${page + 1} of ${pageCount}`);
     }
@@ -461,8 +516,8 @@ function renderClassicView(
     }
     line(divider);
     line(pageCount > 1
-      ? (ar ? "ملخص السلة بالكامل" : "Entire cart summary")
-      : (ar ? "ملخص السلة" : "Cart summary"), true);
+      ? (ar ? `ملخص ${labels.cart} بالكامل` : `Entire ${lowerFirst(labels.cart)} summary`)
+      : (ar ? `ملخص ${labels.cart}` : `${labels.cart} summary`), true);
     line(`${ar ? "مجموع المنتجات" : "Items subtotal"}: ${formatChannelPrice(view.subtotalMinor, locale)}`);
     const shipping = view.shippingFeeMinor;
     if (shipping == null) {
@@ -501,8 +556,8 @@ function renderClassicView(
     if (view.editor) {
       keyboard.push([button(ar ? "تم" : "Done", { action: "cart_done", revision })]);
     } else {
-      if (!blocked) keyboard.push([button(ar ? "إتمام الطلب" : copy.checkout, { action: "checkout_start", revision })]);
-      keyboard.push([button(ar ? "تعديل السلة" : "Edit cart", { action: "cart_edit", revision }), resume]);
+      if (!blocked) keyboard.push([button(labels.checkoutStart, { action: "checkout_start", revision })]);
+      keyboard.push([button(cartEditLabel(input.locale, labels), { action: "cart_edit", revision }), resume]);
     }
     if (input.conversationsEnabled) {
       keyboard.push([ask]);
@@ -532,7 +587,7 @@ function renderClassicView(
         keyboard: [
           [
             button(copy.back, { action: "back", revision: input.revision }),
-            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(labels.cart, { action: "cart", revision: input.revision }),
             button(copy.home, { action: "home", revision: input.revision }),
           ],
         ],
@@ -554,7 +609,7 @@ function renderClassicView(
       }
       keyboard.push([
         button(copy.back, { action: "back", revision: input.revision }),
-        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(labels.cart, { action: "cart", revision: input.revision }),
         button(copy.home, { action: "home", revision: input.revision }),
       ]);
       return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
@@ -579,7 +634,7 @@ function renderClassicView(
       ]);
       keyboard.push([
         button(copy.back, { action: "back", revision: input.revision }),
-        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(labels.cart, { action: "cart", revision: input.revision }),
         button(copy.home, { action: "home", revision: input.revision }),
       ]);
       return { kind: "text", text: truncateTelegramText(lines.join("\n"), 3_800), keyboard };
@@ -592,7 +647,7 @@ function renderClassicView(
         keyboard: [
           [button(copy.checkout, { action: "checkout_start", revision: input.revision })],
           [
-            button(copy.cart, { action: "cart", revision: input.revision }),
+            button(labels.cart, { action: "cart", revision: input.revision }),
             button(copy.home, { action: "home", revision: input.revision }),
           ],
         ],
@@ -656,7 +711,7 @@ function renderClassicView(
         ),
       ],
       [
-        button(copy.cart, { action: "cart", revision: input.revision }),
+        button(labels.cart, { action: "cart", revision: input.revision }),
         button(copy.home, { action: "home", revision: input.revision }),
       ],
     ];
@@ -708,7 +763,7 @@ function renderClassicView(
     keyboard.push(
       [button(ar ? "تحديث الحالة" : "Refresh status", { action: "order_detail", revision, id: order.id })],
       [
-        button(copy.myOrders, { action: "orders", revision }),
+        button(labels.orders, { action: "orders", revision }),
         button(copy.home, { action: "home", revision }),
       ],
     );
@@ -723,7 +778,7 @@ function renderClassicView(
   if (view.kind === "orders") {
     const { locale, revision } = input;
     const ar = locale === "ar";
-    const title = screenTitle(storefrontIcon.orders, copy.ordersTitle);
+    const title = screenTitle(storefrontIcon.orders, labels.orders);
     const hint = ar ? "اختر طلبًا لعرض تفاصيله." : "Choose an order to see its details.";
     const keyboard: TelegramKeyboard = view.items.map((order) => [
       button(
@@ -739,7 +794,7 @@ function renderClassicView(
       navigation.push(button(ar ? "الطلبات الأقدم" : "Older orders", { action: "orders_next", revision }));
     }
     if (navigation.length > 0) keyboard.push(ar ? navigation : navigation.reverse());
-    keyboard.push(...commonRows(locale, revision, false));
+    keyboard.push(...commonRows(locale, revision, labels, false));
     return {
       kind: "text",
       text: `${title}\n\n${view.items.length ? hint : copy.noOrders}`,
@@ -755,15 +810,13 @@ function renderClassicView(
   const inStock = product.inStock && product.availableQuantity !== 0;
   const status = [productAvailability({ ...product, inStock }, input.locale)];
   const divider = ar ? "\u200F────────────────" : "────────────────";
-  const cartStatus = productCartStatus(view.cartQuantity, input.locale);
+  const cartStatus = productCartStatus(view.cartQuantity, input.locale, labels);
   const cartSection = cartStatus ? ["", divider, cartStatus] : [];
   const entities: TelegramTextEntity[] = [
     { type: "bold", offset: 0, length: product.name.length },
     { type: "bold", offset: product.name.length + 1, length: price.length },
   ];
-  const cartAction = view.cartQuantity > 0
-    ? (ar ? "متابعة إلى السلة" : "Continue to cart")
-    : (ar ? "عرض السلة" : "View cart");
+  const cartAction = cartProductActionLabel(input.locale, labels, view.cartQuantity > 0);
   const cartButton = button(`${cartAction} (${view.cartCount})`, { action: "cart", revision });
   const cart = view.cartQuantity > 0 ? { ...cartButton, style: "success" as const } : cartButton;
   if (input.productDetails) {
@@ -780,7 +833,7 @@ function renderClassicView(
 
   const keyboard: TelegramKeyboard = [];
   if (inStock && view.cartQuantity === 0) {
-    keyboard.push([button(ar ? "أضف إلى سلتك" : "Add to your cart", { action: "add_to_cart", revision, id: product.id })]);
+    keyboard.push([button(storefrontLabelOr(labels, input.locale, "addToCart", ar ? "أضف إلى سلتك" : "Add to your cart"), { action: "add_to_cart", revision, id: product.id })]);
   }
   keyboard.push([cart]);
   if (view.cartQuantity > 0) {
@@ -820,9 +873,9 @@ function renderClassicView(
   }
   const preview = productDescriptionPreview(product.description);
   if (preview !== product.description.trim()) {
-    keyboard.push([button(ar ? "الوصف الكامل" : "Full description", { action: "product_details", revision })]);
+    keyboard.push([button(labels.productDetails, { action: "product_details", revision })]);
   }
-  const contact = [button(copy.askSeller, { action: "ask_seller", revision })];
+  const contact = [button(labels.askSeller, { action: "ask_seller", revision })];
   if (input.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(input.botUsername)) {
     const productUrl = `https://t.me/${input.botUsername}?start=p_${product.id}`;
     const shareQuery = new URLSearchParams({ url: productUrl, text: product.name });
@@ -849,9 +902,10 @@ function renderClassicView(
 
 export function renderWalletInstructions(
   order: BuyerOrder,
-  input: { locale: "ar" | "en"; revision: number },
+  input: { locale: "ar" | "en"; revision: number; labels?: ResolvedStorefrontLabels },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
+  const labels = input.labels ?? resolveStorefrontLabels(undefined, input.locale);
   const title = screenTitle(storefrontIcon.payment, copy.walletInstructionsTitle);
   const lines = [
     title,
@@ -890,7 +944,7 @@ export function renderWalletInstructions(
         }),
       ],
       [
-        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
       ],
     ],
@@ -900,9 +954,10 @@ export function renderWalletInstructions(
 export function renderPaymentAcknowledgement(
   order: BuyerOrder,
   evidence: ManualPaymentEvidence,
-  input: { locale: "ar" | "en"; revision: number },
+  input: { locale: "ar" | "en"; revision: number; labels?: ResolvedStorefrontLabels },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
+  const labels = input.labels ?? resolveStorefrontLabels(undefined, input.locale);
   const title = screenTitle(storefrontIcon.confirmed, copy.paymentAckTitle);
   const lines = [
     title,
@@ -929,7 +984,7 @@ export function renderPaymentAcknowledgement(
         }),
       ],
       [
-        button(copy.viewOrders, {
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), {
           action: "receipt_orders",
           revision: input.revision,
         }),
@@ -940,9 +995,10 @@ export function renderPaymentAcknowledgement(
 
 export function renderReceipt(
   order: BuyerOrder,
-  input: { locale: "ar" | "en"; revision: number },
+  input: { locale: "ar" | "en"; revision: number; labels?: ResolvedStorefrontLabels },
 ): RenderedReceipt {
   const copy = channelBotCopy[input.locale];
+  const labels = input.labels ?? resolveStorefrontLabels(undefined, input.locale);
   const status = paymentStatus(order, input.locale);
   const title = screenTitle(storefrontIcon.confirmed, copy.receiptTitle);
   return {
@@ -957,17 +1013,22 @@ export function renderReceipt(
         action: "receipt_order", revision: input.revision, id: order.id,
       })],
       [
-        button(copy.viewOrders, { action: "receipt_orders", revision: input.revision }),
+        button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
       ],
     ],
   };
 }
 
-export function renderQuantityNavigation(cartCount: number, locale: "ar" | "en", revision: number): TelegramKeyboard {
+export function renderQuantityNavigation(
+  cartCount: number,
+  locale: "ar" | "en",
+  revision: number,
+  labels: ResolvedStorefrontLabels = resolveStorefrontLabels(undefined, locale),
+): TelegramKeyboard {
   const copy = channelBotCopy[locale];
   return [
     [button(copy.back, { action: "quantity_back", revision }),
-      button(cartCount ? `${copy.cart} (${cartCount})` : copy.cart, { action: "cart", revision })],
+      button(cartCount ? `${labels.cart} (${cartCount})` : labels.cart, { action: "cart", revision })],
   ];
 }

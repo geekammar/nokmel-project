@@ -9,5 +9,6 @@ Choose only the relevant reference.
 - [Product card](adaptive-product-card.md)
 - [Catalog, cart and orders](p10-p11-telegram-visual.md)
 - [Gallery](p10-p11-catalog-gallery-repair.md)
+- [Semantic labels](semantic-labels.md)
 
 Owner sources for deeper work are Telegram Storefront Design v2.2 and Adaptive Storefront Decisions v1.0. Use the Adaptive decisions for Classic/Smart selection and recovery. Preserve the separate cart summary, cart editor and individual product editor.

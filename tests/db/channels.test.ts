@@ -1576,6 +1576,26 @@ async function checkoutTenant(
   return { ...tenant, category, product, zone };
 }
 
+async function setStorefrontLabels(
+  tenant: { storeId: string; merchant: Principal },
+  labels: unknown,
+) {
+  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  return updateStoreSettings(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    nameAr: settings.nameAr,
+    nameEn: settings.nameEn,
+    greetingAr: settings.greetingAr,
+    greetingEn: settings.greetingEn,
+    supportPhone: settings.supportPhone,
+    defaultLocale: settings.defaultLocale,
+    currency: settings.currency,
+    storefrontLabelOverrides: labels,
+    expectedRevision: settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+}
+
 async function setMerchantDisplayMode(
   tenant: { storeId: string; merchant: Principal },
   mode: "classic" | "smart",
@@ -3167,4 +3187,74 @@ test("pages the same Classic cart and shows changed prices without altering quan
   expect(provider.message(activeId)?.text).not.toContain("Page 2");
   await clickButton(tenant, provider, buyerId, activeId, (text) => text === "Continue to checkout");
   expect((await session()).view).toBe("checkout");
+});
+
+test("custom storefront labels reach Classic and Smart surfaces without changing callbacks or checkout", async () => {
+  const previousRich = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
+  const previousWidget = process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
+  process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
+  process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = "true";
+  try {
+    const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+    const tenant = await checkoutTenant(await adminPrincipal(), provider);
+    await allowPilot(tenant);
+    await setStorefrontLabels(tenant, {
+      en: {
+        browse: "Shop all courses",
+        cart: "Bag",
+        addToCart: "Put in bag",
+        orders: "Purchases",
+        askSeller: "Message seller",
+        checkoutStart: "Start order",
+      },
+    });
+
+    expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
+    const { session: product } = await buyerSession(tenant.connectionId, "500001");
+    expect(provider.calls("sendRichMessage")).toHaveLength(1);
+    expect(provider.message(product.activeMessageId!)?.keyboard?.flat().map(({ text }) => text))
+      .toEqual(expect.arrayContaining(["🛒 Put in bag", "🛒 View bag (0)", "💬 Message seller", "Back"]));
+    expect(await clickButton(tenant, provider, "500001", product.activeMessageId!, (text) => text === "Put in bag"))
+      .toBe("processed");
+
+    const { session: withCart } = await buyerSession(tenant.connectionId, "500001");
+    expect(provider.message(withCart.activeMessageId!)?.text).toContain("In bag: 1");
+    expect(await clickButton(tenant, provider, "500001", withCart.activeMessageId!, (text) =>
+      text === "Continue to bag (1)",
+    )).toBe("processed");
+
+    const { session: cart } = await buyerSession(tenant.connectionId, "500001");
+    const cartMessage = provider.message(cart.activeMessageId!);
+    expect(cartMessage?.text).toContain("【 🛒 Bag (1) 】");
+    expect(cartMessage?.keyboard?.flat()).toEqual(expect.arrayContaining([
+      { text: "✅ Start order", callbackData: `o:${cart.navigationRevision}`, style: "success" },
+      { text: "Edit bag", callbackData: `ge:${cart.navigationRevision}` },
+    ]));
+    expect(await clickButton(tenant, provider, "500001", cart.activeMessageId!, (text) => text === "Edit bag"))
+      .toBe("processed");
+    const { session: editor } = await buyerSession(tenant.connectionId, "500001");
+    expect(provider.message(editor.activeMessageId!)?.text).toContain("Edit bag");
+    expect(await clickButton(tenant, provider, "500001", editor.activeMessageId!, (text) => text === "Done"))
+      .toBe("processed");
+
+    const { session: reviewCart } = await buyerSession(tenant.connectionId, "500001");
+    expect(await clickButton(tenant, provider, "500001", reviewCart.activeMessageId!, (text) => text === "Start order"))
+      .toBe("processed");
+    const { session: checkout } = await buyerSession(tenant.connectionId, "500001");
+    expect(checkout.view).toBe("checkout");
+    expect(provider.message(checkout.activeMessageId!)?.text).not.toContain("Start order");
+
+    expect(await sendText(tenant, provider, "500001", "/start classic")).toBe("processed");
+    const richSends = provider.calls("sendRichMessage").length;
+    expect(await sendText(tenant, provider, "500001", `/start p_${tenant.product.id}`)).toBe("processed");
+    expect(provider.calls("sendRichMessage")).toHaveLength(richSends);
+    const { session: classic } = await buyerSession(tenant.connectionId, "500001");
+    expect(provider.message(classic.activeMessageId!)?.keyboard?.flat().map(({ text }) => text))
+      .toEqual(expect.arrayContaining(["🛒 Continue to bag (1)", "💬 Message seller"]));
+  } finally {
+    if (previousRich === undefined) delete process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
+    else process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = previousRich;
+    if (previousWidget === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
+    else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousWidget;
+  }
 });

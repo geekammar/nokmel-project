@@ -97,7 +97,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(22);
+    expect(Number(before[0].count)).toBe(23);
   } finally {
     await firstConnection.close();
   }
@@ -109,7 +109,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(22);
+    expect(Number(after[0].count)).toBe(23);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -189,10 +189,13 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
         storeId: fixture.first.storeId, buyerId: fixture.buyer.buyerId, orderId: fixture.order.id,
         payload: { fixture: true }, status: "sent", attempts: 1, deliveryMessageId: 42, sentAt: new Date(),
       }).returning();
+      // 0022 intentionally adds the storefront label column. Keep this older
+      // test focused on the non-conversation contract it was created to guard.
       const legacyColumns = () => db.execute(sql`
         select table_name, column_name, ordinal_position, is_nullable, udt_name, column_default
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
+            and not (table_name = 'stores' and column_name = 'storefront_label_overrides')
           order by table_name, ordinal_position
       `);
       const legacyConstraints = () => db.execute(sql`
@@ -200,6 +203,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           from pg_constraint con join pg_class c on c.oid = con.conrelid
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relname not like 'conversation%'
+            and con.conname not like 'stores_storefront_label_overrides%'
           order by c.relname, con.conname
       `);
       const [columns, constraints] = await Promise.all([legacyColumns(), legacyConstraints()]);
@@ -217,6 +221,50 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       await migrateDatabase(database.url, legacy);
       expect(await db.select().from(orders)).toEqual([fixture.order]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0022 upgrades populated 0021 stores with empty label overrides and keeps existing settings", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-storefront-labels-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 21);
+    const database = await createDisposableDatabase("storefront_labels_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      await db.execute(sql`
+        with owner as (
+          insert into users (email, password_hash) values ('labels-legacy@example.test', 'fixture') returning id
+        )
+        insert into stores (
+          name, name_ar, name_en, greeting_ar, greeting_en, support_phone,
+          storefront_order, hidden_storefront_entries, settings_revision, created_by
+        )
+        select
+          'Legacy store', 'متجر قديم', 'Legacy store', 'أهلًا', 'Welcome', '+201000000001',
+          array['products','cart','offers','categories','contact','search','orders','locale'],
+          array['offers'], 7, id
+        from owner
+      `);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      const [row] = await db.execute(sql`
+        select name, storefront_order, hidden_storefront_entries, settings_revision,
+          storefront_label_overrides
+        from stores
+      `);
+      expect(row).toEqual({
+        name: "Legacy store",
+        storefront_order: ["products", "cart", "offers", "categories", "contact", "search", "orders", "locale"],
+        hidden_storefront_entries: ["offers"],
+        settings_revision: 7,
+        storefront_label_overrides: {},
+      });
     } finally {
       await close();
       await database.drop();

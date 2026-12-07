@@ -19,6 +19,7 @@ export {
   assertShippingFeeMinor,
   assertRevision,
   assertOptionalBoolean,
+  assertStorefrontLabelOverrides,
   type StoreLocaleValue,
   type StoreCurrencyValue,
 } from "./validation";

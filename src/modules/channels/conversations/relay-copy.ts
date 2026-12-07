@@ -93,14 +93,21 @@ export function conversationKeyboard(
   ];
 }
 
-export function conversationPrompt(locale: RelayLocale, viewer: SenderRole, kind?: ContextSnapshot["kind"], label?: string, explicit = false) {
+export function conversationPrompt(
+  locale: RelayLocale,
+  viewer: SenderRole,
+  kind?: ContextSnapshot["kind"],
+  label?: string,
+  explicit = false,
+  askSellerLabel: string = relayCopy[locale].ask,
+) {
   const copy = relayCopy[locale];
   const keyboard: TelegramKeyboard = [[{ text: kind ? copy.cancelReturn[kind] : copy.cancel, callbackData: "cv:c" }]];
   if (!kind) return {
     text: [viewer === "buyer" ? copy.prompt : copy.merchantPrompt, ...(explicit ? [copy.explicitInput] : [])].join("\n"),
     keyboard,
   };
-  const title = screenTitle("💬", copy.ask);
+  const title = screenTitle("💬", askSellerLabel);
   const question = kind === "product" ? copy.productQuestion : kind === "order" ? copy.orderQuestion : copy.generalQuestion;
   return {
     text: [title, label, semanticSeparator, `${question}\n${copy.hint}`].filter(Boolean).join("\n\n"),

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { channelBuyers, channelConnections, stores } from "@/db/schema";
+import { resolveStorefrontLabels } from "@/shared/storefront-labels";
 import {
   getBuyerOrder,
   type BuyerActor,
@@ -126,10 +127,16 @@ export function createNotificationTransport(
       if (!order) {
         return { outcome: "terminal", errorCode: "order_missing" };
       }
+      const [storefront] = await db
+        .select({ labelOverrides: stores.storefrontLabelOverrides })
+        .from(stores)
+        .where(eq(stores.id, intent.storeId))
+        .limit(1);
+      const labels = resolveStorefrontLabels(storefront?.labelOverrides, buyer.locale);
       const rendered =
         intent.kind === "wallet_instructions"
-          ? renderWalletInstructions(order, { locale: buyer.locale, revision: 0 })
-          : renderReceipt(order, { locale: buyer.locale, revision: 0 });
+          ? renderWalletInstructions(order, { locale: buyer.locale, revision: 0, labels })
+          : renderReceipt(order, { locale: buyer.locale, revision: 0, labels });
       try {
         const sent = await input.provider.sendMessage({
           token: botTokenFor(connection),

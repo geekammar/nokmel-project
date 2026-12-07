@@ -1,5 +1,6 @@
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
+import { resolveStorefrontLabels, storefrontLabelOr, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
 import { channelBotCopy, channelPriceNumber, formatProductPrice } from "./copy";
 
 export function decodeQuantityRequest(data: string) {
@@ -24,13 +25,21 @@ export function renderQuantityWidget(
   locale: "ar" | "en",
   revision: number,
   cartQuantity: number,
+  labels: ResolvedStorefrontLabels = resolveStorefrontLabels(undefined, locale),
 ): string {
   const ar = locale === "ar";
   const copy = channelBotCopy[locale];
   const initialQuantity = Math.min(CART_QUANTITY_MAX, Math.max(1, cartQuantity));
-  const escape = (value: string) => value.replace(/[&<>]/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;",
+  const escape = (value: string) => value.replace(/[&<>"]/g, (c) =>
+    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;",
   );
+  const lowerFirst = (value: string) => {
+    const [first = "", ...rest] = Array.from(value);
+    return first.toLocaleLowerCase("en") + rest.join("");
+  };
+  const saveLabel = cartQuantity
+    ? ar ? `تحديث كمية ${labels.cart}` : `Update ${lowerFirst(labels.cart)} quantity`
+    : storefrontLabelOr(labels, locale, "addToCart", ar ? "أضف للسلة" : "Add to cart");
   return `<!doctype html>
 <html lang="${locale}" dir="${ar ? "rtl" : "ltr"}">
 <meta charset="utf-8">
@@ -52,7 +61,7 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
 <button id="plus" type="button" aria-label="${ar ? "زيادة الكمية" : "Increase quantity"}">+</button>
 </div>
 <p id="total">${ar ? "الإجمالي" : "Total"}: <bdi dir="ltr" id="total-amount"></bdi></p>
-<button id="save" type="button">${cartQuantity ? (ar ? "تحديث كمية السلة" : "Update cart quantity") : (ar ? "أضف للسلة" : "Add to cart")}</button>
+<button id="save" type="button">${escape(saveLabel)}</button>
 <p id="status" role="status"></p>
 <script>
 var quantity = ${initialQuantity};

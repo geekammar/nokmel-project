@@ -22,6 +22,7 @@ export async function POST(
       inquiryRecipient: body.inquiryRecipient,
       hiddenStorefrontEntries: body.hiddenStorefrontEntries,
       storefrontOrder: body.storefrontOrder,
+      storefrontLabelOverrides: body.storefrontLabelOverrides,
       categoryLayout: body.categoryLayout,
       telegramDefaultZoneId: body.telegramDefaultZoneId,
       telegramStorefrontMode: body.telegramStorefrontMode,

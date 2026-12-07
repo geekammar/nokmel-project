@@ -307,6 +307,78 @@ test("merchant saves a flat fee or free shipping from the storefront settings", 
   await expect(page.getByText("Store settings saved.")).toBeVisible();
 });
 
+test("merchant previews, saves and resets storefront labels on a phone", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const storeId = storeIdOf(page);
+  await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+  await waitForHydration(page);
+
+  for (const [selector, fallback] of [
+    ["#store-name-ar", "متجر ج"],
+    ["#store-name-en", "Store C"],
+    ["#store-greeting-ar", "أهلًا بك"],
+    ["#store-greeting-en", "Welcome"],
+    ["#store-support", "01000000000"],
+  ]) {
+    const field = page.locator(selector);
+    if (!(await field.inputValue())) await field.fill(fallback);
+  }
+
+  await page.locator(".advanced-options > summary").click();
+  const editor = page.locator(".storefront-label-editor");
+  await expect(editor.getByRole("heading", { name: "Storefront label customization" })).toBeVisible();
+  const cartRow = editor.locator(".storefront-label-row", { hasText: "Cart term" });
+  const checkoutRow = editor.locator(".storefront-label-row", { hasText: "Start checkout button" });
+  await expect(cartRow.getByText("Default: Cart", { exact: false })).toBeVisible();
+  await cartRow.getByLabel("English").fill("Bag");
+  await cartRow.getByLabel("العربية").fill("الحقيبة");
+  await checkoutRow.getByLabel("English").fill("Start order");
+  await expect(cartRow.getByText("Default: Cart", { exact: false })).toBeVisible();
+
+  // The draft preview is local and follows the form before saving.
+  await editor.getByText("Preview this draft before saving").click();
+  const preview = editor.locator(".telegram-preview");
+  await editor.locator(".storefront-label-preview").getByRole("button", { name: "Cart", exact: true }).click();
+  await expect(preview).toContainText("Bag (1)");
+  await expect(preview).toContainText("Start order");
+  await editor.locator(".storefront-label-preview").getByRole("button", { name: "العربية", exact: true }).click();
+  await expect(preview).toContainText("الحقيبة (1)");
+  await expectNoHorizontalScroll(page, 360);
+
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await page.locator(".advanced-options > summary").click();
+  await expect(cartRow.getByLabel("English")).toHaveValue("Bag");
+  await expect(cartRow.getByLabel("العربية")).toHaveValue("الحقيبة");
+  await expect(checkoutRow.getByLabel("English")).toHaveValue("Start order");
+
+  await cartRow.getByRole("button", { name: "Reset to default" }).click();
+  await expect(cartRow.getByLabel("English")).toHaveValue("");
+  await expect(cartRow.getByLabel("العربية")).toHaveValue("");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await page.locator(".advanced-options > summary").click();
+  await expect(cartRow.getByLabel("English")).toHaveValue("");
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Reset all labels" }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await page.locator(".advanced-options > summary").click();
+  await expect(cartRow.getByLabel("English")).toHaveValue("");
+  await expect(checkoutRow.getByLabel("English")).toHaveValue("");
+  await expectNoHorizontalScroll(page, 360);
+});
+
 test("products without a category offer add-category next to the action and keep a non-sensitive draft", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });

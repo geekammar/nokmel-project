@@ -1,3 +1,8 @@
+import {
+  normalizeStorefrontLabelOverrides,
+  StorefrontLabelValidationError,
+  type StorefrontLabelOverridesByLocale,
+} from "@/shared/storefront-labels";
 import { AppError, assertBoundedText, assertUuid } from "../identity";
 
 export const STORE_NAME_MAX_LENGTH = 80;
@@ -81,6 +86,17 @@ export function assertStorefrontName(value: unknown, field: "nameAr" | "nameEn")
 
 export function assertStoreGreeting(value: unknown, field: "greetingAr" | "greetingEn"): string {
   return assertBoundedText(value, field, 1, STORE_GREETING_MAX_LENGTH);
+}
+
+export function assertStorefrontLabelOverrides(value: unknown): StorefrontLabelOverridesByLocale {
+  try {
+    return normalizeStorefrontLabelOverrides(value);
+  } catch (error) {
+    if (error instanceof StorefrontLabelValidationError) {
+      throw new AppError("invalid_input", 400, { field: error.field });
+    }
+    throw error;
+  }
 }
 
 export function assertSupportPhone(value: unknown): string {
