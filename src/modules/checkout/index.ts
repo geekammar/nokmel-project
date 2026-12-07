@@ -44,6 +44,7 @@ export {
 } from "./sales-policy";
 export {
   loadCheckoutPolicy,
+  pickupWalletMatchesQuote,
   loadSalesSettings,
   policyFromSalesSettings,
   walletIsReady,

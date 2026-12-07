@@ -494,10 +494,8 @@ export async function routeCallback(
       };
     } catch (error) {
       if (error instanceof AppError && error.code === "checkout_stale") {
-        const fresh = await reviewResult(executor, session, actor, now);
-        if (fresh.patch.view === "checkout") {
-          return { ...fresh, notice: "checkout_stale" };
-        }
+        const fresh = await advanceCheckout(executor, session, actor, now);
+        return { ...fresh, notice: fresh.notice === "none" ? "checkout_stale" : fresh.notice };
       }
       const failure = checkoutFailure(error, session);
       if (failure) return failure;

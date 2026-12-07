@@ -19,6 +19,7 @@ import {
   isDeliveryZoneAllowed,
   isQuoteCurrent,
   nextCheckoutStep,
+  pickupWalletMatchesQuote,
   policyFromSalesSettings,
   quantityLimitExceeded,
   quoteLines,
@@ -201,6 +202,7 @@ export async function loadChannelView(
       loadedQuote?.status === "pending" &&
       loadedQuote.cartRevision === cart.cart?.revision &&
       isQuoteCurrent(loadedQuote, policy) &&
+      pickupWalletMatchesQuote(loadedQuote, wallet) &&
       (pickup || isDeliveryZoneAllowed(policy, quotedZone ?? null))
         ? loadedQuote
         : null;

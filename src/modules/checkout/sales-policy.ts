@@ -463,6 +463,9 @@ export function assertCheckoutCanConfirm(input: {
   policy: SalesFlowPolicy;
 }): void {
   const { cart, quote, policy } = input;
+  if (quote.fulfillmentMethod !== policy.fulfillment.method) {
+    throw new AppError("checkout_stale", 409);
+  }
   if (!isPaymentMethodAvailable(policy, quote.paymentMethod)) {
     throw paymentUnavailable(policy);
   }

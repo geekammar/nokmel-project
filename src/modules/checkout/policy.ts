@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
   stores,
+  type CheckoutQuote,
 } from "@/db/schema";
 import { AppError } from "../identity";
 import { getCheckoutPaymentOptions, type ManualWalletSettings } from "../payments";
@@ -67,6 +68,21 @@ export function policyFromSalesSettings(
     quantitySelectionEnabled: store.quantitySelectionEnabled,
     walletReady: walletIsReady(wallet),
   });
+}
+
+export function pickupWalletMatchesQuote(
+  quote: CheckoutQuote,
+  wallet: ManualWalletSettings,
+): boolean {
+  if (quote.fulfillmentMethod !== "pickup" || quote.paymentMethod !== "manual_wallet") return true;
+  return (
+    walletIsReady(wallet) &&
+    quote.paymentRecipientName === wallet.recipientName &&
+    quote.paymentRecipientPhone === wallet.recipientPhone &&
+    quote.paymentInstructionsAr === wallet.instructionsAr &&
+    quote.paymentInstructionsEn === wallet.instructionsEn &&
+    quote.paymentExpiresAt?.getTime() === quote.createdAt.getTime() + wallet.expiryHours * 60 * 60 * 1_000
+  );
 }
 
 export async function loadCheckoutPolicy(

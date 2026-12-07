@@ -134,7 +134,9 @@ export async function updateSalesProcessSettings(
     fulfillmentMethod === "pickup" &&
     (!pickupInstructionsAr || !pickupInstructionsEn)
   ) {
-    throw new AppError("invalid_input", 400, { field: "pickupInstructionsAr" });
+    throw new AppError("invalid_input", 400, {
+      field: pickupInstructionsAr ? "pickupInstructionsEn" : "pickupInstructionsAr",
+    });
   }
   const pickupCustomerNameRequirement = requirement(
     input.pickupCustomerNameRequirement,
@@ -162,15 +164,6 @@ export async function updateSalesProcessSettings(
         replayed: true,
       };
     }
-    if (fulfillmentMethod === "pickup") {
-      const wallet = await getManualWalletSettingsForCheckout(tx, storeId, { lock: true });
-      const ready = wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
-      if (!ready) {
-        throw new AppError("pickup_payment_unavailable", 409, {
-          field: "fulfillmentMethod",
-        });
-      }
-    }
     const current = await tx
       .select({ settingsRevision: stores.settingsRevision })
       .from(stores)
@@ -180,6 +173,15 @@ export async function updateSalesProcessSettings(
     if (!current[0]) throw new AppError("not_found", 404);
     if (current[0].settingsRevision !== expectedRevision) {
       throw new AppError("stale_revision", 409);
+    }
+    if (fulfillmentMethod === "pickup") {
+      const wallet = await getManualWalletSettingsForCheckout(tx, storeId, { lock: true });
+      const ready = wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
+      if (!ready) {
+        throw new AppError("pickup_payment_unavailable", 409, {
+          field: "fulfillmentMethod",
+        });
+      }
     }
     await tx
       .update(stores)

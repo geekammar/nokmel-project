@@ -830,3 +830,37 @@ test("rejects a stale pickup quote when hidden field rules or quantity limits ch
   })).rejects.toMatchObject({ code: "checkout_stale" });
   expect((await getBuyerCart(db, actor)).items).toHaveLength(1);
 });
+
+test("requires a fresh pickup quote after a change to the wallet destination", async () => {
+  const setup = await setupStore();
+  const wallet = await enableWallet(setup.merchant, setup.storeId);
+  await savePickup(setup.merchant, setup.storeId, { name: "hidden", phone: "hidden" });
+  const actor = buyer(setup.storeId);
+  await addProductToCart(db, actor, { productId: setup.product.id });
+  const original = await prepareCheckoutQuote(db, actor);
+
+  const updated = await updateManualWalletSettings(db, setup.merchant, {
+    storeId: setup.storeId,
+    enabled: true,
+    recipientName: wallet.recipientName,
+    recipientPhone: "01000000002",
+    instructionsAr: wallet.instructionsAr,
+    instructionsEn: wallet.instructionsEn,
+    expiryHours: wallet.expiryHours,
+    expectedRevision: wallet.revision,
+    operationKey: randomUUID(),
+  });
+
+  await expect(confirmCheckout(db, actor, {
+    checkoutKey: original.checkoutKey,
+    expectedVersion: original.version,
+  })).rejects.toMatchObject({ code: "checkout_stale" });
+
+  const fresh = await prepareCheckoutQuote(db, actor);
+  expect(fresh.paymentRecipientPhone).toBe(updated.recipientPhone);
+  const confirmed = await confirmCheckout(db, actor, {
+    checkoutKey: fresh.checkoutKey,
+    expectedVersion: fresh.version,
+  });
+  expect(confirmed.order.paymentRecipientPhone).toBe(updated.recipientPhone);
+});

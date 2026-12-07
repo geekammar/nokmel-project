@@ -1769,6 +1769,29 @@ test("offers an explicit skip for optional pickup fields and hides the hidden ph
   expect(order).toMatchObject({ customerName: null, customerPhone: null });
 });
 
+test("returns to a newly required pickup field when confirming an old review", async () => {
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(await adminPrincipal(), provider, { wallet: true, onHand: 2 });
+  const from = "500001";
+  const session = async () => (await buyerSession(tenant.connectionId, from)).session;
+  const click = async (matches: (text: string) => boolean) =>
+    clickButton(tenant, provider, from, (await session()).activeMessageId!, matches);
+
+  await enablePickup(tenant, { name: "hidden", phone: "hidden" });
+  expect(await sendText(tenant, provider, from, `/start p_${tenant.product.id}`)).toBe("processed");
+  expect(await click((text) => text === "Add to your cart")).toBe("processed");
+  expect(await click((text) => text.startsWith("Continue to cart ("))).toBe("processed");
+  expect(await click((text) => text === "Continue to checkout")).toBe("processed");
+  expect((await session()).checkoutStep).toBe("review");
+
+  await enablePickup(tenant, { name: "required", phone: "hidden" });
+  expect(await click((text) => text.includes("Confirm order"))).toBe("processed");
+  expect((await session()).checkoutStep).toBe("name");
+  expect(await sendText(tenant, provider, from, "Pickup Buyer")).toBe("processed");
+  expect((await session()).checkoutStep).toBe("review");
+  expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toHaveLength(0);
+});
+
 test("completes Classic and Smart pickup checkout without delivery fields and returns to Classic", async () => {
   const previousFlag = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED;
   process.env.TELEGRAM_RICH_STOREFRONT_ENABLED = "true";
