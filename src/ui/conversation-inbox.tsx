@@ -1,10 +1,13 @@
 "use client";
 
 import Link, { useLinkStatus } from "next/link";
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useRef, useState } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
-import type { ConversationDto, MessageDto } from "./conversation-types";
+import type { ConversationDto, MessageDto, RouteReadinessDto } from "./conversation-types";
+import { getJson } from "./api";
+import { RouteReadinessPanel } from "./conversation-readiness";
+import { StateMessage } from "./state-message";
+import { ToneIcon } from "./order-status";
 import { ConversationStateBadge, DeliveryBadge } from "./conversation-badges";
 import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref, formatConversationTime } from "./conversation-context";
 
@@ -13,114 +16,177 @@ function LinkProgress({ label }: { label: string }) {
   return <span role="status">{pending ? label : null}</span>;
 }
 
+type InboxSnapshot = {
+  items: (ConversationDto & { latest: MessageDto })[];
+  nextCursor: string | null;
+  waitingForMerchant: number;
+  readOnly: boolean;
+  readiness: RouteReadinessDto;
+};
+
 export function ConversationInbox({
   locale,
   storeId,
-  items,
-  nextCursor,
+  storeName,
+  initial,
   cursor,
   copy,
 }: {
   locale: "ar" | "en";
   storeId: string;
-  items: { conversation: ConversationDto; latest: MessageDto }[];
-  nextCursor: string | null;
+  storeName: string;
+  initial: InboxSnapshot;
   cursor?: string;
   copy: ConversationsCopy;
 }) {
   const base = conversationInboxHref(locale, storeId);
-  const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
+  const [snapshot, setSnapshot] = useState(initial);
+  const [refreshState, setRefreshState] = useState<"idle" | "loading" | "failed">("idle");
+  const refreshing = useRef(false);
+  const { items, nextCursor, waitingForMerchant, readOnly, readiness } = snapshot;
+
+  async function refresh() {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setRefreshState("loading");
+    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    try {
+      const updated = await getJson<InboxSnapshot>(`/api/stores/${storeId}/conversations${query}`, {
+        timeoutMs: 15_000,
+      });
+      setSnapshot(updated);
+      setRefreshState("idle");
+    } catch {
+      setRefreshState("failed");
+    } finally {
+      refreshing.current = false;
+    }
+  }
   return (
-    <section className="panel inbox-panel" aria-labelledby="inbox-list-title">
-      <div className="section-heading-inline">
+    <div className="workspace-main conversations-workspace">
+      <div className="section-heading workspace-heading store-heading conversations-heading">
         <div>
-          <h2 id="inbox-list-title">{copy.inbox.listLabel}</h2>
-          <p className="muted">{copy.inbox.sortNote}</p>
+          <h1>{copy.inbox.title}</h1>
+          <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
+          <p className="muted">{copy.inbox.description}</p>
         </div>
-        <button className="button button-small button-secondary" type="button"
-          disabled={refreshing}
-          onClick={() => startRefresh(() => router.refresh())}>
-          {copy.inbox.refresh}
-        </button>
+        <div className="inbox-waiting" aria-live="polite">
+          <span className="inbox-waiting-count" data-testid="waiting-count">
+            {waitingForMerchant}
+          </span>
+          <span>{copy.inbox.waitingCount}</span>
+          <span className="form-note">{copy.inbox.waitingHint}</span>
+        </div>
       </div>
-      <div className="inbox-refresh-status" role="status">{refreshing ? copy.inbox.loading : null}</div>
 
-      {items.length === 0 ? (
-        <div className="conversation-empty">
-          {cursor ? <p>{copy.inbox.emptyPage}</p> : (
-            <>
-              <h3>{copy.inbox.emptyTitle}</h3>
-              <p className="muted">{copy.inbox.emptyDetail}</p>
-            </>
-          )}
-        </div>
-      ) : (
-        <ul className="conversation-list" aria-label={copy.inbox.listLabel}>
-          {items.map(({ conversation, latest }) => {
-            const buyer = conversationBuyerLabel(conversation, copy);
-            const returnQuery = cursor ? `?${new URLSearchParams({ inboxCursor: cursor })}` : "";
-            return (
-              <li key={conversation.id}>
-                <Link
-                  className="conversation-row"
-                  data-status={conversation.status}
-                  href={`${base}/${conversation.id}${returnQuery}`}
-                  prefetch={false}
-                >
-                  <span className="conversation-row-main">
-                    <span className="conversation-row-heading">
-                      <bdi className="conversation-buyer">{buyer}</bdi>
-                      <ConversationStateBadge status={conversation.status} copy={copy} />
-                    </span>
-                    <bdi className="conversation-context">
-                      {conversationContextLabel(conversation.context, copy, locale)}
-                    </bdi>
-                    <span className="conversation-latest">
-                      <span className="conversation-latest-label">
-                        <bdi>{latest.senderRole === "merchant" ? copy.inbox.you : buyer}</bdi>
-                        {": "}
-                      </span>
-                      <bdi>{latest.text}</bdi>
-                    </span>
-                  </span>
-                  <span className="conversation-row-side">
-                    <time dateTime={conversation.lastActivityAt}>
-                      {formatConversationTime(conversation.lastActivityAt, locale)}
-                    </time>
-                    <DeliveryBadge
-                      status={latest.delivery.status}
-                      failure={latest.delivery.failure}
-                      recipientRole={latest.senderRole === "buyer" ? "merchant" : "buyer"}
-                      copy={copy}
-                    />
-                    <LinkProgress label={copy.inbox.loading} />
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {nextCursor || cursor ? (
-        <nav className="pagination-row" aria-label={copy.inbox.listLabel}>
-          {cursor ? (
-            <Link className="button button-small button-secondary" href={base} prefetch={false}>
-              {copy.inbox.firstPage} <LinkProgress label={copy.inbox.loading} />
-            </Link>
-          ) : null}
-          {nextCursor ? (
-            <Link
-              className="button button-small button-secondary"
-              href={conversationInboxHref(locale, storeId, nextCursor)}
-              prefetch={false}
-            >
-              {copy.inbox.loadMore} <LinkProgress label={copy.inbox.loading} />
-            </Link>
-          ) : null}
-        </nav>
+      {readOnly ? (
+        <p className="form-notice" role="status">
+          <ToneIcon tone="warning" />
+          {copy.inbox.readOnly}
+        </p>
       ) : null}
-    </section>
+
+      {readiness.primary === "dashboard" ? (
+        <p className="form-notice" role="status">
+          <ToneIcon tone="info" />
+          {copy.inbox.noRecipient}
+        </p>
+      ) : null}
+
+      <section className="panel inbox-panel" aria-labelledby="inbox-list-title">
+        <div className="section-heading-inline">
+          <div>
+            <h2 id="inbox-list-title">{copy.inbox.listLabel}</h2>
+            <p className="muted">{copy.inbox.sortNote}</p>
+          </div>
+          <button className="button button-small button-secondary" type="button"
+            aria-disabled={refreshState === "loading"}
+            aria-busy={refreshState === "loading"}
+            onClick={refresh}>
+            {copy.inbox.refresh}
+          </button>
+        </div>
+        <div className="inbox-refresh-status" role="status">{refreshState === "loading" ? copy.inbox.loading : null}</div>
+        {refreshState === "failed" ? <StateMessage kind="error">{copy.inbox.loadError}</StateMessage> : null}
+
+        {items.length === 0 ? (
+          <div className="conversation-empty">
+            {cursor ? <p>{copy.inbox.emptyPage}</p> : (
+              <>
+                <h3>{copy.inbox.emptyTitle}</h3>
+                <p className="muted">{copy.inbox.emptyDetail}</p>
+              </>
+            )}
+          </div>
+        ) : (
+          <ul className="conversation-list" aria-label={copy.inbox.listLabel}>
+            {items.map(({ latest, ...conversation }) => {
+              const buyer = conversationBuyerLabel(conversation, copy);
+              const returnQuery = cursor ? `?${new URLSearchParams({ inboxCursor: cursor })}` : "";
+              return (
+                <li key={conversation.id}>
+                  <Link
+                    className="conversation-row"
+                    data-status={conversation.status}
+                    href={`${base}/${conversation.id}${returnQuery}`}
+                    prefetch={false}
+                  >
+                    <span className="conversation-row-main">
+                      <span className="conversation-row-heading">
+                        <bdi className="conversation-buyer">{buyer}</bdi>
+                        <ConversationStateBadge status={conversation.status} copy={copy} />
+                      </span>
+                      <bdi className="conversation-context">
+                        {conversationContextLabel(conversation.context, copy, locale)}
+                      </bdi>
+                      <span className="conversation-latest">
+                        <span className="conversation-latest-label">
+                          <bdi>{latest.senderRole === "merchant" ? copy.inbox.you : buyer}</bdi>
+                          {": "}
+                        </span>
+                        <bdi>{latest.text}</bdi>
+                      </span>
+                    </span>
+                    <span className="conversation-row-side">
+                      <time dateTime={conversation.lastActivityAt}>
+                        {formatConversationTime(conversation.lastActivityAt, locale)}
+                      </time>
+                      <DeliveryBadge
+                        status={latest.delivery.status}
+                        failure={latest.delivery.failure}
+                        recipientRole={latest.senderRole === "buyer" ? "merchant" : "buyer"}
+                        copy={copy}
+                      />
+                      <LinkProgress label={copy.inbox.loading} />
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {nextCursor || cursor ? (
+          <nav className="pagination-row" aria-label={copy.inbox.listLabel}>
+            {cursor ? (
+              <Link className="button button-small button-secondary" href={base} prefetch={false}>
+                {copy.inbox.firstPage} <LinkProgress label={copy.inbox.loading} />
+              </Link>
+            ) : null}
+            {nextCursor ? (
+              <Link
+                className="button button-small button-secondary"
+                href={conversationInboxHref(locale, storeId, nextCursor)}
+                prefetch={false}
+              >
+                {copy.inbox.loadMore} <LinkProgress label={copy.inbox.loading} />
+              </Link>
+            ) : null}
+          </nav>
+        ) : null}
+      </section>
+
+      <RouteReadinessPanel readiness={readiness} storeId={storeId} locale={locale} copy={copy} showBuyer={false} />
+    </div>
   );
 }
