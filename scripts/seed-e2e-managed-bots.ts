@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
-import { channelConnections, managedBotAttempts } from "../src/db/schema";
+import { channelConnections, managedBotAttempts, stores } from "../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -56,8 +56,9 @@ async function main() {
   // Member fixture for the TG-01 owner-only read check.
   await acceptMerchant(admin, storeA.store.id, "member-a@example.test", "member");
 
-  // Store C, storefront: an active, provider-verified bot for the share-link
-  // states. Synthetic credentials only; no provider request is made here.
+  // Store C represents an active storefront with a provider-verified bot.
+  // Synthetic credentials only; no provider request is made here.
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeC.store.id));
   const webhookSecret = generateChannelSecret();
   await db.insert(channelConnections).values({
     storeId: storeC.store.id,

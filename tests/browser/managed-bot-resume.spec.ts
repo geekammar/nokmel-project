@@ -287,7 +287,7 @@ test("a crafted next parameter never opens an external destination", async ({ br
   }
 });
 
-test("an active storefront bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
+test("an active store with a verified bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
   test.setTimeout(120_000);
   for (const locale of ["ar", "en"] as const) {
     const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
