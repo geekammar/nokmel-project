@@ -90,6 +90,56 @@
     --info-border: #648dba;
   }
 }
+/* Calm Dark v2.2 applies only while the merchant layout is present. */
+:root:has([data-merchant-appearance-scope]) {
+  --page: light-dark(#f5f7fb, #121a29);
+  --surface: light-dark(#fff, #1d293b);
+  --surface-raised: light-dark(#ffffff, #27364b);
+  --surface-subtle: light-dark(#eaf0f8, #243247);
+  --surface-selected: light-dark(#e8edfa, #30445e);
+  --text: light-dark(#1c2940, #f1f4fb);
+  --muted: light-dark(#606d80, #aab8cb);
+  --text-disabled: light-dark(#66738b, #a6b3ca);
+  --border: light-dark(#dce3ee, #34445b);
+  --border-control: light-dark(#7487a3, #8499b8);
+  --border-strong: light-dark(#6c7f9c, #a2b4d0);
+  --action: light-dark(var(--navy), #a9bce5);
+  --action-hover: light-dark(#243b67, #c0d0ef);
+  --action-pressed: light-dark(#101e38, #8da7d8);
+  --on-action: light-dark(#fff, #192b50);
+  --action-disabled: light-dark(#d7dee9, #3f506c);
+  --action-disabled-text: light-dark(#57647b, #c4d0e2);
+  --secondary: light-dark(#fff, #1d293b);
+  --secondary-hover: light-dark(#edf2fa, #28384f);
+  --secondary-pressed: light-dark(#dde7f3, #31445d);
+  --secondary-text: light-dark(#192b50, #f1f4fb);
+  --link: light-dark(#36569a, #bcd0ff);
+  --link-hover: light-dark(#294580, #e0e9ff);
+  --link-visited: light-dark(#5d458d, #d2b9f5);
+  --focus: light-dark(#36569a, #c1d3ff);
+  --selection: light-dark(#d7e1f8, #3f5782);
+  --selection-text: light-dark(#192b50, #ffffff);
+  --nav-active-bg: light-dark(#e8edfa, #30445e);
+  --nav-active-text: light-dark(#192b50, #f1f4fb);
+  --overlay: light-dark(#0f1b2bb3, #030911cc);
+  --skeleton: light-dark(#e4eaf3, #304057);
+  --success: light-dark(#16673f, #b0eac9);
+  --success-bg: light-dark(#eaf6ee, #183d30);
+  --success-border: light-dark(#9ac9ae, #478b69);
+  --warning: light-dark(#845000, #ffe0a3);
+  --warning-bg: light-dark(#fff1d8, #49351a);
+  --warning-border: light-dark(#d3a04e, #a27c47);
+  --error: light-dark(#a62937, #ffc0c4);
+  --error-bg: light-dark(#fdecef, #4b2632);
+  --error-border: light-dark(#d98e99, #b46b7c);
+  --info: light-dark(#24529a, #bedbff);
+  --info-bg: light-dark(#eaf1fc, #233b5c);
+  --info-border: light-dark(#92afda, #648dba);
+  --merchant-hover-border: light-dark(var(--sapphire), var(--frost));
+}
+:root[data-merchant-appearance="light"]:has([data-merchant-appearance-scope]) { color-scheme: light; }
+:root[data-merchant-appearance="dark"]:has([data-merchant-appearance-scope]) { color-scheme: dark; }
+
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font-family: var(--font-en); }
 [lang="ar"] { font-family: var(--font-ar); }
@@ -833,4 +883,19 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   .message { max-inline-size: 100%; }
   .composer-footer .button { inline-size: 100%; }
   .composer-footer .form-note { max-inline-size: 100%; }
+}
+
+.appearance-settings { display: grid; gap: .2rem; min-inline-size: 0; }
+.appearance-settings select { min-block-size: 44px; }
+
+:root:has([data-merchant-appearance-scope]) :is(a.home-card, .settings-link):hover {
+  border-color: var(--merchant-hover-border);
+}
+:root[data-merchant-appearance="dark"]:has([data-merchant-appearance-scope]) :is(.brand-mark-light, .store-header-mark-light),
+:root[data-merchant-appearance="light"]:has([data-merchant-appearance-scope]) :is(.brand-mark-dark, .store-header-mark-dark) {
+  display: none;
+}
+:root[data-merchant-appearance="light"]:has([data-merchant-appearance-scope]) :is(.brand-mark-light, .store-header-mark-light),
+:root[data-merchant-appearance="dark"]:has([data-merchant-appearance-scope]) :is(.brand-mark-dark, .store-header-mark-dark) {
+  display: block;
 }

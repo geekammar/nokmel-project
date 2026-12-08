@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { StoreLocaleSwitch } from "./store-locale-switch";
+import { AppearanceSettings } from "./appearance-settings";
 import { LogoutButton } from "./logout-button";
 
 export function StoreHeader({
@@ -47,6 +48,7 @@ export function StoreHeader({
           />
         </>
       ) : null}
+      {csrf ? <AppearanceSettings locale={locale} /> : null}
       <StoreLocaleSwitch lang={other} label={copy.language} />
     </>
   );
