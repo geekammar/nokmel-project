@@ -98,18 +98,21 @@ async function main() {
     await page.waitForURL("**/en/admin");
     await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
 
-    stage = "stale mutation, step-up and explicit retry";
+    stage = "age the browser session";
     await db.execute(sql`update sessions set mfa_verified_at = clock_timestamp() - interval '300 seconds' where mfa_verified_at is not null`);
+    stage = "stale store creation is rejected";
     await page.locator("#store-name").fill("Isolated browser store");
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Confirm an authenticator code");
+    await expect(page.locator("form.form-card").getByRole("alert")).toContainText("Confirm an authenticator code");
+    stage = "step-up accepts a new authenticator step";
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(page.getByText("Verified for five minutes.", { exact: false })).toBeVisible();
+    stage = "store creation succeeds on explicit retry";
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
     await expect(page.getByRole("link", { name: "Isolated browser store" })).toBeVisible();
 
-    stage = "offline code, replacement enrollment and full sign-in";
+    stage = "offline code grants recovery-only access";
     await context.clearCookies();
     await signIn(founder);
     await page.waitForURL("**/en/login/mfa");
@@ -119,10 +122,12 @@ async function main() {
     const replacement = await page.locator("main code").textContent();
     if (!replacement) throw new Error("Replacement key was not displayed.");
     await assertNoAdminAccess();
+    stage = "replacement enrollment creates codes without a session";
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement));
     await page.getByRole("button", { name: "Confirm replacement authenticator" }).click();
     await expect(page.locator("main code")).toHaveCount(8);
     await assertNoAdminAccess();
+    stage = "full sign-in after recovery";
     await page.getByRole("button", { name: "Start sign-in again" }).click();
     await page.waitForURL("**/en/login");
     await signIn(founder);
@@ -138,9 +143,9 @@ async function main() {
     await expect(page.getByRole("heading", { name: "Your stores" })).toBeVisible();
     expect(runtimeErrors).toHaveLength(0);
     console.log("Founder browser flow passed: pending-only, TOTP login, step-up, recovery with replacement, and merchant sign-in.");
-  } catch {
+  } catch (error) {
     // Playwright errors may include text from recovery inputs; emit only the stage.
-    console.error(`Founder browser flow failed at: ${stage}.`);
+    console.error(`Founder browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);
     process.exitCode = 1;
   } finally {
     await browser?.close();
