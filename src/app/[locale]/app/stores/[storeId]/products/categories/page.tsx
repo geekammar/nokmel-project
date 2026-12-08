@@ -44,11 +44,12 @@ export default async function MerchantCategoriesPage({
   return (
     <div className="workspace-stack">
       <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
-            {fromProduct ? copy.categories.backToProductDraft : copy.common.back}
-          </Link>
-        </p>
+        <Link
+          className="text-link workspace-back"
+          href={`/${locale}/app/stores/${storeId}/products`}
+        >
+          {fromProduct ? copy.categories.backToProductDraft : copy.categories.backToProducts}
+        </Link>
         <h1 id="categories-title">{copy.categories.title}</h1>
         <p className="muted">{copy.categories.description}</p>
       </div>

@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { formatMoneyMinor } from "./money";
-import { ProductStatusBadge } from "./product-status";
 import type { CatalogCopy } from "@/i18n/catalog";
+import { formatMoneyMinor } from "./money";
+import styles from "./product-list.module.css";
+import { ProductStatusBadge } from "./product-status";
 
 type Product = {
   id: string;
@@ -11,10 +12,69 @@ type Product = {
   status: "draft" | "published" | "archived";
   categoryNameAr: string;
   categoryNameEn: string;
+  categoryEnabled: boolean;
+  saleEnabled: boolean;
   priceMinor: number;
   onHand: number;
   imageMediaId: string | null;
 };
+
+type Availability =
+  | "available"
+  | "notPublished"
+  | "notForSale"
+  | "categoryDisabled"
+  | "outOfStock"
+  | "archived";
+
+function availabilityOf(product: Product, trackingEnabled: boolean): Availability {
+  if (product.status === "archived") return "archived";
+  if (product.status === "draft") return "notPublished";
+  if (!product.categoryEnabled) return "categoryDisabled";
+  if (!product.saleEnabled) return "notForSale";
+  if (trackingEnabled && product.onHand <= 0) return "outOfStock";
+  return "available";
+}
+
+function availabilityTone(availability: Availability): string {
+  switch (availability) {
+    case "available":
+      return "success";
+    case "notForSale":
+    case "outOfStock":
+      return "error";
+    case "categoryDisabled":
+      return "warning";
+    case "notPublished":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+function ImagePlaceholder({ label }: { label: string }) {
+  return (
+    <span
+      className={styles.placeholder}
+      role="img"
+      aria-label={label}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+        <circle cx="9" cy="9.5" r="1.4" />
+        <path d="m5.5 17 4.4-4.3 3.3 3.2 2-2 3.3 3.1" />
+      </svg>
+    </span>
+  );
+}
 
 export function ProductList({
   locale,
@@ -22,39 +82,82 @@ export function ProductList({
   products,
   copy,
   labels,
+  currency,
+  trackingEnabled,
 }: {
   locale: "ar" | "en";
   storeId: string;
   products: Product[];
   copy: CatalogCopy["products"];
   labels: CatalogCopy["labels"];
+  currency: "EGP";
+  trackingEnabled: boolean;
 }) {
-  if (products.length === 0) return <p className="muted">{copy.empty}</p>;
+  if (products.length === 0) return <p className={`muted ${styles.empty}`}>{copy.empty}</p>;
+
   return (
-    <ul className="product-list">
-      {products.map((product) => (
-        <li key={product.id} className="product-list-item">
-          {product.imageMediaId ? (
-            <img className="product-thumb" src={`/api/media/${product.imageMediaId}`} alt="" />
-          ) : (
-            <span className="product-thumb product-thumb-empty" aria-hidden="true" />
-          )}
-          <div className="product-list-body">
-            <Link
-              className="entity-title"
-              href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
-            >
-              {locale === "ar" ? product.nameAr : product.nameEn}
-            </Link>
-            <span className="muted">
-              {locale === "ar" ? product.categoryNameAr : product.categoryNameEn} ·{" "}
-              {formatMoneyMinor(product.priceMinor, locale, "EGP")} · {copy.stock}: {product.onHand}
-            </span>
-            <span className="muted" dir="ltr">/{product.slug}</span>
-          </div>
-          <ProductStatusBadge status={product.status} labels={labels} />
-        </li>
-      ))}
+    <ul className={`${styles.list} product-list`}>
+      {products.map((product) => {
+        const name = locale === "ar" ? product.nameAr : product.nameEn;
+        const category = locale === "ar" ? product.categoryNameAr : product.categoryNameEn;
+        const availability = availabilityOf(product, trackingEnabled);
+        return (
+          <li key={product.id} className={`${styles.item} product-list-item`}>
+            {product.imageMediaId ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                className={styles.thumb}
+                src={`/api/media/${product.imageMediaId}`}
+                alt=""
+                width={52}
+                height={52}
+                loading="lazy"
+                decoding="async"
+              />
+            ) : (
+              <ImagePlaceholder label={copy.noImage} />
+            )}
+            <div className={styles.main}>
+              <Link
+                className={styles.name}
+                href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
+              >
+                {name}
+              </Link>
+              <p className={styles.meta}>
+                <span>{category}</span>
+                <span aria-hidden="true">·</span>
+                <span className={styles.price}>
+                  {formatMoneyMinor(product.priceMinor, locale, currency)}
+                </span>
+              </p>
+              <div className={styles.facts}>
+                <ProductStatusBadge status={product.status} labels={labels} />
+                <span className={`badge badge-tone-${availabilityTone(availability)}`}>
+                  <span className="visually-hidden">{copy.availability.label}: </span>
+                  {copy.availability[availability]}
+                </span>
+                {trackingEnabled ? (
+                  <span className={styles.quantity}>
+                    {copy.quantityOnHand}: {product.onHand}
+                  </span>
+                ) : (
+                  <span className={styles.quantityMuted}>{copy.stockNotTracked}</span>
+                )}
+              </div>
+            </div>
+            <div className={styles.action}>
+              <Link
+                className={`button button-secondary button-small ${styles.actionLink}`}
+                href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
+                aria-label={`${copy.openProduct}: ${name}`}
+              >
+                {copy.openProduct}
+              </Link>
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }

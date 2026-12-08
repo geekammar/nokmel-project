@@ -22,6 +22,8 @@ export type MerchantProductListItem = {
   revision: number;
   categoryNameAr: string;
   categoryNameEn: string;
+  categoryEnabled: boolean;
+  saleEnabled: boolean;
   priceMinor: number;
   onHand: number;
   imageMediaId: string | null;
@@ -49,6 +51,8 @@ export async function listMerchantProducts(
       revision: products.revision,
       categoryNameAr: categories.nameAr,
       categoryNameEn: categories.nameEn,
+      categoryEnabled: categories.enabled,
+      saleEnabled: products.saleEnabled,
       priceMinor: productSkus.priceMinor,
       onHand: inventory.onHand,
       imageMediaId: mediaAssets.id,

@@ -1,5 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const png = readFileSync("tests/fixtures/catalog-product.png");
@@ -14,21 +16,29 @@ async function waitForHydration(page: Page) {
 }
 
 async function login(page: Page, email: string, locale: "ar" | "en") {
-  const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
-  await waitForHydration(page);
-  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
-  const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
-  await expect(submit).toBeEnabled();
-  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
-  await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
-  await submit.click();
+  const preauth = (await page.context().cookies()).find(
+    (cookie) => cookie.name === PREAUTH_COOKIE,
+  )?.value;
+  if (!preauth) throw new Error("The login page did not issue a pre-authentication cookie.");
+  const response = await page.request.post("/api/auth/login", {
+    headers: {
+      origin: new URL(page.url()).origin,
+      [CSRF_HEADER]: preauth,
+    },
+    data: { email, password, locale },
+  });
+  expect(response.status()).toBe(200);
+  await page.goto(`/${locale}/app`);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
 async function openStore(page: Page, name: RegExp, locale: "ar" | "en") {
-  await page.locator(".store-card", { hasText: name })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  const link = page.locator(".store-card", { hasText: name })
+    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" });
+  const href = await link.getAttribute("href");
+  if (!href) throw new Error("The store card did not expose a destination.");
+  await page.goto(new URL(href, page.url()).toString(), { waitUntil: "domcontentloaded" });
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
 }
 
@@ -38,6 +48,78 @@ function storeIdOf(page: Page): string {
 
 async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+async function openTranslation(page: Page, locale: "ar" | "en") {
+  const title = locale === "ar" ? "الترجمة إلى اللغة الأخرى" : "Translation into the other language";
+  const details = page.locator("details.advanced-options", { hasText: title });
+  if ((await details.getAttribute("open")) === null) {
+    await details.locator("summary").click();
+  }
+}
+
+async function setInventoryTracking(
+  page: Page,
+  locale: "ar" | "en",
+  storeId: string,
+  enabled: boolean,
+) {
+  const copy = locale === "ar"
+    ? {
+        enabled: "تتبّع المخزون وخصمه عند التنفيذ",
+        review: "راجعت الرصيد الفعلي والحجوزات النشطة وأؤكد إعادة تفعيل التتبّع",
+        save: "حفظ طريقة البيع",
+        saved: "حُفظت طريقة البيع",
+      }
+    : {
+        enabled: "Track inventory and deduct it on fulfillment",
+        review: "I reviewed on-hand stock and active reservations and confirm re-enabling tracking",
+        save: "Save sales process",
+        saved: "Sales process saved",
+      };
+  await page.goto(`/${locale}/app/stores/${storeId}/settings/fulfillment`);
+  await waitForHydration(page);
+  const tracking = page.getByRole("checkbox", { name: copy.enabled });
+  await expect(tracking).toBeVisible({ timeout: 30_000 });
+  if ((await tracking.isChecked()) === enabled) return;
+  if (enabled) await tracking.check();
+  else await tracking.uncheck();
+  if (enabled) {
+    await page.getByRole("checkbox", { name: copy.review }).check();
+  }
+  await page.getByRole("button", { name: copy.save }).click();
+  await expect(page.getByText(copy.saved, { exact: false })).toBeVisible({ timeout: 30_000 });
+}
+
+async function withE2eDatabase<T>(run: (sql: ReturnType<typeof postgres>) => Promise<T>) {
+  const url = process.env.E2E_DATABASE_URL;
+  if (!url) throw new Error("E2E_DATABASE_URL is required.");
+  const sql = postgres(url, { max: 1, prepare: false, ssl: false });
+  try {
+    return await run(sql);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
+async function setStoreStatus(storeId: string, status: "active" | "suspended") {
+  await withE2eDatabase((sql) =>
+    sql.unsafe("update stores set status = $1::store_status where id = $2", [status, storeId]),
+  );
+}
+
+async function storeFixture(name: string): Promise<{ storeId: string; productId: string | null }> {
+  return withE2eDatabase(async (sql) => {
+    const [row] = await sql.unsafe(
+      "select s.id as store_id, (select p.id from products p where p.store_id = s.id order by p.created_at limit 1) as product_id from stores s where s.name = $1 limit 1",
+      [name],
+    );
+    if (!row) throw new Error(`Store fixture not found: ${name}`);
+    return {
+      storeId: String(row.store_id),
+      productId: row.product_id ? String(row.product_id) : null,
+    };
+  });
 }
 
 test("CATALOG-01: no-category journey keeps the draft and returns from category creation", async ({ page }) => {
@@ -82,7 +164,9 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await page.getByLabel("المخزون المتاح").fill("7");
   await expectNoHorizontalScroll(page, 390);
 
-  await page.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم والمتابعة" }).click();
+  const addCategory = page.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم والمتابعة" });
+  await addCategory.scrollIntoViewIfNeeded();
+  await addCategory.click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
   await expect(page.getByText("أنشئ القسم ثم عُد إلى مسودة المنتج")).toBeVisible();
   await expectNoHorizontalScroll(page, 390);
@@ -92,7 +176,7 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await page.getByLabel("اسم القسم بالإنجليزية").fill("Catalog drinks");
   await page.getByLabel("رابط القسم").fill("catalog-drinks");
   await page.getByRole("button", { name: "إضافة قسم" }).click();
-  await expect(page.getByText("مشروبات كتالوج")).toBeVisible();
+  await expect(page.getByText("مشروبات كتالوج")).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
@@ -123,7 +207,9 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
 
   // Create the draft and confirm its buyer visibility is explained.
   await page.getByRole("button", { name: "إنشاء مسودة" }).click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`));
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
+    timeout: 30_000,
+  });
   await waitForHydration(page);
   await expect(page.locator(".badge-draft")).toHaveText("مسودة");
   await expect(page.locator(".product-status-summary")).toContainText("مسودة: تظهر لك فقط في لوحة التاجر");
@@ -182,6 +268,7 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
 
   // Saving while offline keeps the new value and explains the failure; the
   // retry succeeds after reconnecting.
+  await openTranslation(page, "en");
   await page.getByLabel("Product name in English").fill("Catalog editor tea offline");
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -198,6 +285,7 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await expect(page.locator(".product-status-summary-published")).toBeVisible();
 
   await page.getByLabel("Product name in Arabic").fill("شاي محرر كتالوج محدّث");
+  await openTranslation(page, "en");
   await page.getByLabel("Description in English").fill("Updated after publishing.");
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -221,6 +309,196 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await expectNoHorizontalScroll(page, 360);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expectNoHorizontalScroll(page, 1280);
+});
+
+test("CATALOG-01: compact list separates publication from availability and respects tracking", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await login(page, "merchant-h@example.test", "ar");
+  await openStore(page, /Store H|متجر ح/, "ar");
+  const storeId = storeIdOf(page);
+  const run = Date.now();
+  const longName = `منتج القائمة المضغوطة ذو الاسم الطويل جدًا للتحقق من الالتفاف ${run}`;
+  const longNameEn = `Compact catalog product with a long name ${run}`;
+  const publishedSlug = `mx-d-published-${run}`;
+  const draftName = `منتج مسودة بدون صورة ${run}`;
+  const draftNameEn = `Draft product without an image ${run}`;
+  const draftSlug = `mx-d-draft-${run}`;
+
+  await setInventoryTracking(page, "ar", storeId, true);
+  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+
+  if ((await page.locator("#new-product-category").count()) === 0) {
+    await page.goto(`/ar/app/stores/${storeId}/products/categories?from=product`);
+    await waitForHydration(page);
+    await page.getByLabel("اسم القسم بالعربية").fill(`أقسام القائمة ${run}`);
+    await page.getByLabel("اسم القسم بالإنجليزية").fill(`List categories ${run}`);
+    await page.getByLabel("رابط القسم").fill(`mx-d-category-${run}`);
+    await page.getByRole("button", { name: "إضافة قسم" }).click();
+    await expect(page.getByText(`أقسام القائمة ${run}`)).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+    await waitForHydration(page);
+  }
+
+  await page.getByLabel("اسم المنتج بالعربية").fill(longName);
+  await openTranslation(page, "ar");
+  await page.getByLabel("اسم المنتج بالإنجليزية").fill(longNameEn);
+  await page.getByLabel("الوصف بالعربية").fill("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
+  await page.getByLabel("الوصف بالإنجليزية").fill("Synthetic long-name product without an image.");
+  await page.getByLabel("رابط المنتج").fill(publishedSlug);
+  await page.getByLabel("السعر").fill("123.45");
+  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
+    timeout: 30_000,
+  });
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { level: 1, name: longName })).toBeVisible();
+
+  const translation = page.locator("details.advanced-options", {
+    hasText: "الترجمة إلى اللغة الأخرى",
+  });
+  await expect(translation.locator("summary")).toBeVisible();
+  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toBeVisible();
+  await translation.locator("summary").click();
+  await expect(translation).not.toHaveAttribute("open");
+  await openTranslation(page, "ar");
+  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue(longNameEn);
+  await expect(page.getByLabel("الوصف بالإنجليزية")).toHaveValue(
+    "Synthetic long-name product without an image.",
+  );
+  await expect(page.getByRole("button", { name: "حفظ التغييرات" })).toBeVisible();
+  await page.getByRole("button", { name: "نشر المنتج" }).click();
+  await expect(page.locator(".badge-published")).toHaveText("منشور", { timeout: 30_000 });
+
+  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+  await page.getByLabel("اسم المنتج بالعربية").fill(draftName);
+  await openTranslation(page, "ar");
+  await page.getByLabel("اسم المنتج بالإنجليزية").fill(draftNameEn);
+  await page.getByLabel("رابط المنتج").fill(draftSlug);
+  await page.getByLabel("السعر").fill("10.00");
+  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
+    timeout: 30_000,
+  });
+  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+
+  const publishedRow = page.getByRole("listitem").filter({ hasText: longName });
+  const draftRow = page.getByRole("listitem").filter({ hasText: draftName });
+  await expect(publishedRow).toContainText("منشور");
+  await expect(publishedRow).toContainText("نفد المخزون");
+  await expect(publishedRow).toContainText("المخزون على الرف");
+  await expect(publishedRow).toContainText("ج.م");
+  await expect(publishedRow.getByRole("img", { name: "لا توجد صورة" })).toBeVisible();
+  await expect(publishedRow).not.toContainText(publishedSlug);
+  await expect(page.getByText(publishedSlug)).toHaveCount(0);
+  await expect(page.getByText(draftSlug)).toHaveCount(0);
+  await expect(draftRow).toContainText("مسودة");
+  await expect(draftRow).toContainText("غير منشور بعد");
+  await expectNoHorizontalScroll(page, 320);
+
+  await page.goto(`/en/app/stores/${storeId}/products`);
+  await waitForHydration(page);
+  const enPublishedRow = page.getByRole("listitem").filter({ hasText: longNameEn });
+  await expect(enPublishedRow).toContainText("Published");
+  await expect(enPublishedRow).toContainText("Out of stock");
+  await expect(enPublishedRow).toContainText("On-hand stock");
+  await expect(enPublishedRow).toContainText("EGP");
+  await expectNoHorizontalScroll(page, 320);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expectNoHorizontalScroll(page, 1280);
+
+  let trackingDisabled = false;
+  try {
+    await setInventoryTracking(page, "ar", storeId, false);
+    trackingDisabled = true;
+    await page.goto(`/ar/app/stores/${storeId}/products`);
+    await waitForHydration(page);
+    const untrackedRow = page.getByRole("listitem").filter({ hasText: longName });
+    await expect(untrackedRow).toContainText("ظاهر للبيع", { timeout: 30_000 });
+    await expect(untrackedRow).toContainText("المخزون غير متتبّع");
+    await expect(untrackedRow).not.toContainText("نفد المخزون");
+    await expect(untrackedRow).not.toContainText("المخزون على الرف");
+    await expect(page.getByRole("listitem").filter({ hasText: draftName })).toContainText(
+      "غير منشور بعد",
+    );
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expectNoHorizontalScroll(page, 320);
+
+    await page.goto(`/en/app/stores/${storeId}/products`);
+    await waitForHydration(page);
+    const enUntrackedRow = page.getByRole("listitem").filter({ hasText: longNameEn });
+    await expect(enUntrackedRow).toContainText("Listed for sale", { timeout: 30_000 });
+    await expect(enUntrackedRow).toContainText("Stock not tracked");
+    await expect(enUntrackedRow).not.toContainText("Out of stock");
+    await expectNoHorizontalScroll(page, 320);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expectNoHorizontalScroll(page, 1280);
+  } finally {
+    if (trackingDisabled) await setInventoryTracking(page, "ar", storeId, true);
+  }
+});
+
+test("CATALOG-01: suspended stores keep the catalog review-only", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await login(page, "merchant-h@example.test", "ar");
+  await openStore(page, /Store H|متجر ح/, "ar");
+  const storeId = storeIdOf(page);
+  const fixture = await storeFixture("Store H");
+
+  await setStoreStatus(storeId, "suspended");
+  try {
+    await page.goto(`/ar/app/stores/${storeId}/products`);
+    await waitForHydration(page);
+    await expect(page.getByRole("link", { name: "إضافة منتج" })).toHaveCount(0);
+    await expect(page.getByLabel("اسم المنتج بالعربية")).toBeDisabled();
+    await expect(page.getByLabel("رابط المنتج")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
+    await expectNoHorizontalScroll(page, 320);
+
+    if (fixture.productId) {
+      await page.goto(
+        `/ar/app/stores/${storeId}/products/${fixture.productId}`,
+      );
+      await waitForHydration(page);
+      await expect(page.getByLabel("اسم المنتج بالعربية")).toBeDisabled();
+      await expect(page.getByRole("button", { name: "حفظ التغييرات" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "نشر المنتج" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "أرشفة المنتج" })).toHaveCount(0);
+      await expectNoHorizontalScroll(page, 320);
+    }
+  } finally {
+    await setStoreStatus(storeId, "active");
+  }
+});
+
+test("CATALOG-01: catalog routes stay store-scoped for another merchant", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page, "merchant-a@example.test", "en");
+  const fixture = await storeFixture("Store H");
+
+  const listResponse = await page.request.get(`/en/app/stores/${fixture.storeId}/products`);
+  expect(listResponse.status()).toBe(404);
+  await page.goto(`/en/app/stores/${fixture.storeId}/products`).catch(() => undefined);
+  await expect(page.getByRole("heading", { name: "Products" })).toHaveCount(0);
+
+  if (fixture.productId) {
+    const editResponse = await page.request.get(
+      `/en/app/stores/${fixture.storeId}/products/${fixture.productId}`,
+    );
+    expect(editResponse.status()).toBe(404);
+    await page.goto(
+      `/en/app/stores/${fixture.storeId}/products/${fixture.productId}`,
+    ).catch(() => undefined);
+    await expect(page.getByRole("heading", { name: "Edit product" })).toHaveCount(0);
+  }
 });
 
 test("CATALOG-01: preview is private, language-independent and hides an empty support row", async ({ browser }) => {

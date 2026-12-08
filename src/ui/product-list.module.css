@@ -1,0 +1,163 @@
+.list:global(.product-list) {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.65rem;
+  min-inline-size: 0;
+}
+
+.item:global(.product-list-item) {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.8rem;
+  min-inline-size: 0;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.thumb,
+.placeholder {
+  inline-size: 3.25rem;
+  block-size: 3.25rem;
+  border-radius: 10px;
+  flex: none;
+}
+
+.thumb {
+  object-fit: cover;
+  background: var(--page);
+  border: 1px solid var(--border);
+}
+
+.placeholder {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border-control);
+  color: var(--muted);
+  background: var(--page);
+}
+
+.placeholder svg {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+}
+
+.main {
+  display: grid;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.name {
+  display: block;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.name:hover {
+  text-decoration: underline;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.4rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  min-inline-size: 0;
+}
+
+.meta span {
+  overflow-wrap: anywhere;
+}
+
+.price {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+  min-inline-size: 0;
+}
+
+.facts :global(.badge) {
+  margin-inline-start: 0;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: start;
+}
+
+.quantity {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.quantityMuted {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.action {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.actionLink {
+  min-block-size: 44px;
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 0;
+}
+
+@media (max-width: 47.99rem) {
+  .item:global(.product-list-item) {
+    grid-template-columns: 3rem minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .thumb,
+  .placeholder {
+    inline-size: 3rem;
+    block-size: 3rem;
+  }
+
+  .action {
+    grid-column: 1 / -1;
+  }
+
+  .actionLink {
+    inline-size: 100%;
+  }
+}
+
+@media (max-width: 22.5rem) {
+  .item:global(.product-list-item) {
+    gap: 0.65rem;
+    padding-inline: 0.7rem;
+  }
+
+  .facts {
+    gap: 0.25rem 0.4rem;
+  }
+}

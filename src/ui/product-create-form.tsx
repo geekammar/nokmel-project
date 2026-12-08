@@ -131,6 +131,9 @@ export function ProductCreateForm({
   errors,
   disabled,
   mediaAvailable,
+  trackingEnabled,
+  primaryLocale,
+  showHeading = true,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -141,6 +144,9 @@ export function ProductCreateForm({
   errors: Record<string, string>;
   disabled: boolean;
   mediaAvailable: boolean;
+  trackingEnabled: boolean;
+  primaryLocale: "ar" | "en";
+  showHeading?: boolean;
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
@@ -159,12 +165,20 @@ export function ProductCreateForm({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
+  const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
+  // The translation section starts open because both names are required; the
+  // merchant can collapse the optional descriptions once the translation is set.
+  const [translationOpen, setTranslationOpen] = useState(true);
   const selectedCategory = categories.find((category) => category.id === categoryId)?.id
     ?? categories[0]?.id
     ?? "";
 
   const noCategory = categories.length === 0;
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
+  const secondaryNameField = secondaryLocale === "ar" ? "nameAr" : "nameEn";
+  const secondaryDescriptionField = secondaryLocale === "ar" ? "descriptionAr" : "descriptionEn";
+  const translationHasError =
+    fieldError === secondaryNameField || fieldError === secondaryDescriptionField;
   const showDraftRestored = draftRestored && draftHasContent({
     categoryId: selectedCategory,
     nameAr,
@@ -258,9 +272,71 @@ export function ProductCreateForm({
     }
   }
 
+  function languageFields(language: "ar" | "en") {
+    const isArabic = language === "ar";
+    const nameField = isArabic ? "nameAr" : "nameEn";
+    const descriptionField = isArabic ? "descriptionAr" : "descriptionEn";
+    return (
+      <>
+        <div className="field">
+          <label htmlFor={`new-product-name-${language}`}>
+            {isArabic ? copy.nameAr : copy.nameEn}
+          </label>
+          <input
+            id={`new-product-name-${language}`}
+            lang={language}
+            dir={isArabic ? "rtl" : "ltr"}
+            maxLength={80}
+            required
+            value={isArabic ? nameAr : nameEn}
+            onChange={(event) => {
+              if (isArabic) setNameAr(event.target.value);
+              else setNameEn(event.target.value);
+            }}
+            aria-invalid={fieldError === nameField || undefined}
+            aria-describedby={
+              fieldError === nameField ? `new-product-name-${language}-error` : undefined
+            }
+          />
+          <FieldError
+            id={`new-product-name-${language}-error`}
+            message={fieldError === nameField ? inlineFieldError : null}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`new-product-description-${language}`}>
+            {isArabic ? copy.descriptionAr : copy.descriptionEn}
+          </label>
+          <textarea
+            id={`new-product-description-${language}`}
+            lang={language}
+            dir={isArabic ? "rtl" : "ltr"}
+            rows={3}
+            maxLength={1000}
+            value={isArabic ? descriptionAr : descriptionEn}
+            onChange={(event) => {
+              if (isArabic) setDescriptionAr(event.target.value);
+              else setDescriptionEn(event.target.value);
+            }}
+            aria-invalid={fieldError === descriptionField || undefined}
+            aria-describedby={
+              fieldError === descriptionField
+                ? `new-product-description-${language}-error`
+                : undefined
+            }
+          />
+          <FieldError
+            id={`new-product-description-${language}-error`}
+            message={fieldError === descriptionField ? inlineFieldError : null}
+          />
+        </div>
+      </>
+    );
+  }
+
   return (
-    <section className="panel" aria-labelledby="new-product-title">
-      <h2 id="new-product-title">{copy.createTitle}</h2>
+    <section className="panel" aria-label={copy.createTitle}>
+      {showHeading ? <h2 id="new-product-title">{copy.createTitle}</h2> : null}
       {noCategory ? (
         <div className="next-step-callout" role="note">
           <span className="next-step-kicker">{copy.nextStepTitle}</span>
@@ -277,183 +353,130 @@ export function ProductCreateForm({
         }}
         noValidate
       >
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="new-product-name-ar">{copy.nameAr}</label>
-            <input
-              id="new-product-name-ar"
-              lang="ar"
-              dir="rtl"
-              maxLength={80}
-              required
-              value={nameAr}
-              onChange={(event) => {
-                setNameAr(event.target.value);
-              }}
-              aria-invalid={fieldError === "nameAr" || undefined}
-              aria-describedby={fieldError === "nameAr" ? "new-product-name-ar-error" : undefined}
-            />
-            <FieldError
-              id="new-product-name-ar-error"
-              message={fieldError === "nameAr" ? inlineFieldError : null}
-            />
+        <fieldset disabled={disabled || pending} className="fieldset-reset">
+          <section className="subform" aria-labelledby="new-product-primary-title">
+          <h3 id="new-product-primary-title">{common.productForm.primaryTitle}</h3>
+          <p className="form-note">{common.productForm.primaryHint}</p>
+          {languageFields(primaryLocale)}
+        </section>
+
+        <details
+          className="advanced-options"
+          open={translationOpen || translationHasError}
+          onToggle={(event) => setTranslationOpen(event.currentTarget.open)}
+        >
+          <summary>{common.productForm.translationTitle}</summary>
+          <div className="advanced-options-body">
+            <p className="form-note">{common.productForm.translationHint}</p>
+            {languageFields(secondaryLocale)}
           </div>
-          <div className="field">
-            <label htmlFor="new-product-name-en">{copy.nameEn}</label>
-            <input
-              id="new-product-name-en"
-              lang="en"
-              dir="ltr"
-              maxLength={80}
-              required
-              value={nameEn}
-              onChange={(event) => {
-                setNameEn(event.target.value);
-              }}
-              aria-invalid={fieldError === "nameEn" || undefined}
-              aria-describedby={fieldError === "nameEn" ? "new-product-name-en-error" : undefined}
-            />
-            <FieldError
-              id="new-product-name-en-error"
-              message={fieldError === "nameEn" ? inlineFieldError : null}
-            />
-          </div>
-        </div>
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="new-product-slug">{copy.slug}</label>
-            <input
-              id="new-product-slug"
-              dir="ltr"
-              maxLength={64}
-              required
-              placeholder="classic-tea"
-              value={slug}
-              onChange={(event) => {
-                setSlug(event.target.value);
-              }}
-              aria-invalid={fieldError === "slug" || undefined}
-              aria-describedby={fieldError === "slug" ? "new-product-slug-error" : undefined}
-            />
-            <FieldError
-              id="new-product-slug-error"
-              message={fieldError === "slug" ? inlineFieldError : null}
-            />
-          </div>
-          {noCategory ? (
+        </details>
+
+        <section className="subform" aria-labelledby="new-product-details-title">
+          <h3 id="new-product-details-title">{common.productForm.detailsTitle}</h3>
+          <p className="form-note">{common.productForm.detailsHint}</p>
+          <div className="field-row">
             <div className="field">
-              <span className="field-label">{copy.category}</span>
-              <p className="form-note">{copy.noCategory}</p>
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="new-product-category">{copy.category}</label>
-              <select
-                id="new-product-category"
-                value={selectedCategory}
+              <label htmlFor="new-product-slug">{copy.slug}</label>
+              <input
+                id="new-product-slug"
+                dir="ltr"
+                maxLength={64}
+                required
+                placeholder="classic-tea"
+                value={slug}
                 onChange={(event) => {
-                  setCategoryId(event.target.value);
+                  setSlug(event.target.value);
                 }}
-                aria-invalid={fieldError === "categoryId" || undefined}
-                aria-describedby={fieldError === "categoryId" ? "new-product-category-error" : undefined}
-              >
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {locale === "ar" ? category.nameAr : category.nameEn}
-                    {category.enabled ? "" : " (disabled)"}
-                  </option>
-                ))}
-              </select>
+                aria-invalid={fieldError === "slug" || undefined}
+                aria-describedby={fieldError === "slug" ? "new-product-slug-error" : undefined}
+              />
               <FieldError
-                id="new-product-category-error"
-                message={fieldError === "categoryId" ? inlineFieldError : null}
+                id="new-product-slug-error"
+                message={fieldError === "slug" ? inlineFieldError : null}
               />
             </div>
+            {noCategory ? (
+              <div className="field">
+                <span className="field-label">{copy.category}</span>
+                <p className="form-note">{copy.noCategory}</p>
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="new-product-category">{copy.category}</label>
+                <select
+                  id="new-product-category"
+                  value={selectedCategory}
+                  onChange={(event) => {
+                    setCategoryId(event.target.value);
+                  }}
+                  aria-invalid={fieldError === "categoryId" || undefined}
+                  aria-describedby={fieldError === "categoryId" ? "new-product-category-error" : undefined}
+                >
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {locale === "ar" ? category.nameAr : category.nameEn}
+                      {category.enabled ? "" : " (disabled)"}
+                    </option>
+                  ))}
+                </select>
+                <FieldError
+                  id="new-product-category-error"
+                  message={fieldError === "categoryId" ? inlineFieldError : null}
+                />
+              </div>
+            )}
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="new-product-price">{copy.price}</label>
+              <input
+                id="new-product-price"
+                inputMode="decimal"
+                dir="ltr"
+                required
+                placeholder="120.00"
+                value={price}
+                onChange={(event) => {
+                  setPrice(event.target.value);
+                }}
+                aria-invalid={fieldError === "priceMinor" || undefined}
+                aria-describedby={fieldError === "priceMinor" ? "new-product-price-error" : undefined}
+              />
+              <FieldError
+                id="new-product-price-error"
+                message={fieldError === "priceMinor" ? inlineFieldError : null}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="new-product-stock">{copy.stock}</label>
+              <input
+                id="new-product-stock"
+                inputMode="numeric"
+                dir="ltr"
+                required
+                value={stock}
+                onChange={(event) => {
+                  setStock(event.target.value);
+                }}
+                aria-invalid={fieldError === "onHand" || undefined}
+                aria-describedby={fieldError === "onHand" ? "new-product-stock-error" : undefined}
+              />
+              <FieldError
+                id="new-product-stock-error"
+                message={fieldError === "onHand" ? inlineFieldError : null}
+              />
+            </div>
+          </div>
+          {trackingEnabled ? null : (
+            <>
+              <p className="form-notice">{common.productForm.stockUntracked}</p>
+              <p className="form-note">{common.productForm.stockUntrackedHint}</p>
+            </>
           )}
-        </div>
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="new-product-description-ar">{copy.descriptionAr}</label>
-            <textarea
-              id="new-product-description-ar"
-              lang="ar"
-              dir="rtl"
-              rows={3}
-              maxLength={1000}
-              value={descriptionAr}
-              onChange={(event) => {
-                setDescriptionAr(event.target.value);
-              }}
-              aria-invalid={fieldError === "descriptionAr" || undefined}
-              aria-describedby={fieldError === "descriptionAr" ? "new-product-description-ar-error" : undefined}
-            />
-            <FieldError
-              id="new-product-description-ar-error"
-              message={fieldError === "descriptionAr" ? inlineFieldError : null}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-product-description-en">{copy.descriptionEn}</label>
-            <textarea
-              id="new-product-description-en"
-              lang="en"
-              dir="ltr"
-              rows={3}
-              maxLength={1000}
-              value={descriptionEn}
-              onChange={(event) => {
-                setDescriptionEn(event.target.value);
-              }}
-              aria-invalid={fieldError === "descriptionEn" || undefined}
-              aria-describedby={fieldError === "descriptionEn" ? "new-product-description-en-error" : undefined}
-            />
-            <FieldError
-              id="new-product-description-en-error"
-              message={fieldError === "descriptionEn" ? inlineFieldError : null}
-            />
-          </div>
-        </div>
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="new-product-price">{copy.price}</label>
-            <input
-              id="new-product-price"
-              inputMode="decimal"
-              dir="ltr"
-              required
-              placeholder="120.00"
-              value={price}
-              onChange={(event) => {
-                setPrice(event.target.value);
-              }}
-              aria-invalid={fieldError === "priceMinor" || undefined}
-              aria-describedby={fieldError === "priceMinor" ? "new-product-price-error" : undefined}
-            />
-            <FieldError
-              id="new-product-price-error"
-              message={fieldError === "priceMinor" ? inlineFieldError : null}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-product-stock">{copy.stock}</label>
-            <input
-              id="new-product-stock"
-              inputMode="numeric"
-              dir="ltr"
-              required
-              value={stock}
-              onChange={(event) => {
-                setStock(event.target.value);
-              }}
-              aria-invalid={fieldError === "onHand" || undefined}
-              aria-describedby={fieldError === "onHand" ? "new-product-stock-error" : undefined}
-            />
-            <FieldError
-              id="new-product-stock-error"
-              message={fieldError === "onHand" ? inlineFieldError : null}
-            />
-          </div>
-        </div>
+          </section>
+        </fieldset>
+
         <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={disabled || pending} />
         {fieldError === "imageMediaIds" ? <StateMessage kind="error">{inlineFieldError}</StateMessage> : null}
         {error ? <StateMessage kind="error">{error}</StateMessage> : null}
