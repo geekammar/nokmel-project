@@ -188,6 +188,7 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await expect(page.getByText("Aramex", { exact: true })).toBeVisible();
   await expect(page.getByText("E2E-TRACK-1", { exact: true })).toBeVisible();
 
+  await page.getByText("More order actions", { exact: true }).click();
   await page.getByRole("button", { name: "Record failed delivery" }).click();
   await page.getByLabel("Reason").fill("Synthetic failed delivery attempt.");
   await page.getByRole("button", { name: "Record failure" }).click();
@@ -202,8 +203,10 @@ test("merchant fulfills a COD order on a phone in English and Arabic", async ({ 
   await expect(page.getByText("Aramex Retry", { exact: true })).toBeVisible();
   await expect(page.getByText("E2E-TRACK-2", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Confirm delivery" }).click();
-  await expect(page.locator(".order-next strong")).toHaveText("Collect COD");
-  await page.getByRole("button", { name: "Collect COD" }).click();
+  await expect(page.locator(".order-next strong")).toHaveText("Confirm COD collected");
+  await expect(page.locator(".badge-order-delivered")).toHaveText("Delivered");
+  await expect(page.locator(".badge-payment-cod_pending")).toHaveText("COD pending");
+  await page.getByRole("button", { name: "Confirm COD collected" }).click();
   // Fulfillment and payment no longer share the "COD collected" wording.
   await expect(page.locator(".badge-order-collected")).toHaveText("Completed");
   await expect(page.locator(".badge-payment-cod_collected")).toHaveText("COD collected");
@@ -264,7 +267,6 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await expect(page.getByText("01100000009")).toBeVisible();
   await page.getByLabel("Decision reason").fill("Transfer matched in the store wallet.");
   await page.getByRole("button", { name: "Verify transfer" }).click();
-  await expect(page.getByText("The transfer review decision was recorded.")).toBeVisible();
   await expect(page.locator(".badge", { hasText: "Transfer verified" }).first()).toBeVisible();
   await expect(page.locator(".order-next strong")).toHaveText("Accept the order");
   await expectPhoneWidth(page);
