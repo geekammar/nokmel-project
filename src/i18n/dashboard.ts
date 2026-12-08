@@ -28,7 +28,7 @@ export type DashboardCopy = {
       identity: { label: string; detail: string; action: string };
       catalog: { label: string; detailNoCategory: string; detailHasCategory: string; actionAddCategory: string; actionAddProduct: string };
       storefrontBot: { label: string; detail: string; action: string };
-      botState: { connected: string; linking: string; unlinked: string };
+      botState: { connected: string; "needs-attention": string; linking: string; unlinked: string };
       preview: { label: string; detail: string; action: string };
       notificationBot: { label: string; detail: string; set: string; unset: string };
     };
@@ -106,6 +106,7 @@ const ar: DashboardCopy = {
       },
       botState: {
         connected: "متصل",
+        "needs-attention": "يحتاج إلى إصلاح",
         linking: "بانتظار تأكيد الربط",
         unlinked: "غير مربوط",
       },
@@ -235,6 +236,7 @@ const en: DashboardCopy = {
       },
       botState: {
         connected: "Connected",
+        "needs-attention": "Needs attention",
         linking: "Waiting for link confirmation",
         unlinked: "Not linked",
       },

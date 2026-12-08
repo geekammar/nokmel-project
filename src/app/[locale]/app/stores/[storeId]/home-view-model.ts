@@ -32,16 +32,14 @@ export type DraftHome = {
   allRequiredDone: boolean;
 };
 
-/**
- * Storefront bot state from the channel connection the Telegram page reads:
- * active → connected, linking → waiting for confirmation, otherwise unlinked.
- */
-export type StorefrontBotState = "connected" | "linking" | "unlinked";
+export type StorefrontBotState = "connected" | "needs-attention" | "linking" | "unlinked";
 
-export function storefrontBotState(
-  connection: { status: "linking" | "active" | "suspended" } | null,
+function storefrontBotState(
+  connection: Awaited<ReturnType<typeof getTelegramChannelStatus>>["connection"],
 ): StorefrontBotState {
-  if (connection?.status === "active") return "connected";
+  if (connection?.status === "active") {
+    return connection.buyerLink ? "connected" : "needs-attention";
+  }
   if (connection?.status === "linking") return "linking";
   return "unlinked";
 }

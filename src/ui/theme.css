@@ -621,7 +621,8 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .orders-empty { justify-items: start; }
 .not-found-main { display: grid; gap: 1rem; justify-items: start; padding-block: 3rem; }
 .home-step .home-step-bot-connected { color: var(--success); font-weight: 600; }
-.home-step .home-step-bot-linking { color: var(--warning); font-weight: 600; }
+.home-step .home-step-bot-linking,
+.home-step .home-step-bot-needs-attention { color: var(--warning); font-weight: 600; }
 .home-step .home-step-bot-unlinked { color: var(--muted); font-weight: 600; }
 .attention-rows .attention-row-main { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-inline-size: 0; color: var(--text); }
 .attention-rows .attention-row-main svg { color: var(--warning); }

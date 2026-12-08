@@ -1,4 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
+import { channelConnections, stores } from "../../src/db/schema";
 import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -183,6 +186,7 @@ test("a working store shows real attention counts that match the filtered lists"
 });
 
 test("a draft store mid-setup shows the store bot as the next step", async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-b@example.test", "en");
   await openStore(page, "Store B", "en");
@@ -194,6 +198,41 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
   await expectNoHorizontalScroll(page, 360);
+
+  const storeId = storeIdOf(page);
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    const [store] = await db.select({ ownerId: stores.createdBy }).from(stores).where(eq(stores.id, storeId));
+    const [connection] = await db.insert(channelConnections).values({
+      storeId, provider: "telegram", status: "active", botUsername: "fixture_home_b_bot",
+      providerBotId: "490000092", activatedAt: new Date(),
+      botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+      webhookSecretCiphertext: "fixture", webhookUrl: "https://example.test/webhook",
+      linkedByUserId: store.ownerId,
+    }).returning({ id: channelConnections.id });
+    try {
+      for (const locale of ["en", "ar"] as const) {
+        const base = `/${locale}/app/stores/${storeId}`;
+        const state = locale === "ar" ? "يحتاج إلى إصلاح" : "Needs attention";
+        await page.goto(base);
+        await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/settings/telegram`);
+        await expect(page.locator('[aria-current="step"] .home-step-bot-needs-attention')).toHaveText(state);
+        await page.goto(`${base}/settings`);
+        await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);
+      }
+
+      await db.update(channelConnections).set({ providerVerifiedAt: new Date() })
+        .where(eq(channelConnections.id, connection.id));
+      const base = `/en/app/stores/${storeId}`;
+      await page.goto(base);
+      await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/preview`);
+      await expect(page.locator(".home-step-done .home-step-bot-connected")).toHaveText("Connected");
+    } finally {
+      await db.delete(channelConnections).where(eq(channelConnections.id, connection.id));
+    }
+  } finally {
+    await close();
+  }
 });
 
 test("an active store with nothing to do shows the nearest action instead of zero panels", async ({ page }) => {
