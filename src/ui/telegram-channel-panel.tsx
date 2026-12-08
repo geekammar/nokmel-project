@@ -243,11 +243,11 @@ export function TelegramChannelPanel({
       <h2 id="channel-title">{copy.title}</h2>
       <p className="muted">{copy.description}</p>
       <ConnectionState
-        kind={active ? "connected" : status.connection?.status === "linking" || polling ? "linking" : "unlinked"}
+        kind={status.connection?.buyerLink ? "connected" : status.connection?.status === "linking" || polling ? "linking" : "unlinked"}
         label={copy.state.label}
         text={
           active
-            ? copy.state.connected
+            ? (status.connection?.buyerLink ? copy.state.connected : settingsCopy.connectionNeedsAttention)
             : attempt?.state === "awaiting_telegram"
               ? (ar ? "بانتظار بدء المحادثة في تيليجرام" : "Waiting for Start in Telegram")
               : attempt?.state === "candidate_recorded"

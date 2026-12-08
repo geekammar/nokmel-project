@@ -223,6 +223,9 @@ test("unverified, draft and suspended storefronts never offer customer open or s
     }
     await page.goto(`${path}/telegram?return=storefront#channel-title`);
     await expect(page.getByLabel(channelCopy.en.storeLinkLabel)).toHaveCount(0);
+    if (bot === "unverified") {
+      await expect(page.locator(".channel-panel").getByRole("status")).toContainText(copy.connectionNeedsAttention);
+    }
     if (status === "suspended") {
       await expect(page.getByText(copy.suspended)).toBeVisible();
       await expect(page.getByRole("button", { name: "Disconnect store bot" })).toHaveCount(0);

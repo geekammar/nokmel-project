@@ -107,7 +107,7 @@ test("sales process settings explain delivery and pickup and fit a mobile viewpo
   await expect(page.getByLabel("Pickup instructions in Arabic")).toBeVisible();
   await expect(page.getByLabel("Pickup instructions in English")).toBeVisible();
   await expect(page.getByLabel("Customer name")).toBeVisible();
-  await expect(page.getByLabel("Contact phone")).toBeVisible();
+  await expect(page.getByLabel("Contact phone", { exact: true })).toBeVisible();
   await expect(page.getByText(/No address, zone or shipping fee/)).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 
