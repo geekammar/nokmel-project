@@ -246,3 +246,44 @@ test("captures home, products and settings at RTL/LTR viewports", async ({ brows
     await context.close();
   }
 });
+
+test("merchant appearance follows the device and keeps overrides inside the merchant app", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, "Store A", "en");
+
+  const body = page.locator("body");
+  const account = page.locator(".store-header .mobile-account-menu summary");
+  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+  await account.click();
+  const appearance = page.getByRole("combobox", { name: "App appearance" });
+  await expect(appearance).toHaveValue("system");
+  await appearance.selectOption("light");
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
+  await expect(page.locator(".store-header-mark-light")).toBeVisible();
+  await expect(page.locator(".store-header-mark-dark")).toBeHidden();
+
+  await page.reload();
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
+  const storeId = storeIdOf(page);
+  await page.goto(`/ar/app/stores/${storeId}`);
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
+  await account.click();
+  const arabicAppearance = page.getByRole("combobox", { name: "مظهر التطبيق" });
+  await expect(arabicAppearance).toHaveValue("light");
+  await page.emulateMedia({ colorScheme: "light" });
+  await arabicAppearance.selectOption("dark");
+  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+  await expect(page.locator(".store-header-mark-dark")).toBeVisible();
+
+  await page.goto("/en");
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
+  await page.goto(`/en/app/stores/${storeId}`);
+  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+  await account.click();
+  await appearance.selectOption("system");
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+});
