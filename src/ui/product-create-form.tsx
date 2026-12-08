@@ -227,6 +227,19 @@ export function ProductCreateForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || noCategory || pending || gallery.blocked) return;
+    const translatedName = secondaryLocale === "ar" ? nameAr : nameEn;
+    if (!translatedName.trim()) {
+      setError(null);
+      setErrorCode("invalid_input");
+      setFieldError(secondaryNameField);
+      const input = event.currentTarget.querySelector<HTMLInputElement>(
+        `#new-product-name-${secondaryLocale}`,
+      );
+      const section = input?.closest("details");
+      if (section) section.open = true;
+      input?.focus();
+      return;
+    }
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
     if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
@@ -291,7 +304,10 @@ export function ProductCreateForm({
             onInvalid={(event) => {
               // Open the translation before the browser focuses the invalid input.
               const section = event.currentTarget.closest("details");
-              if (section) section.open = true;
+              if (section && !section.open) {
+                section.open = true;
+                event.currentTarget.focus();
+              }
             }}
             value={isArabic ? nameAr : nameEn}
             onChange={(event) => {
