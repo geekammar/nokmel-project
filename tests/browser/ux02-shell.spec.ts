@@ -299,6 +299,7 @@ test("merchant appearance follows the device and keeps overrides inside the merc
 
 
 test("signed-out merchant destinations return to the scoped settings page after login", async ({ page, context }) => {
+  test.setTimeout(60_000);
   await login(page, "merchant-a@example.test", "en");
   await openStore(page, "Store A", "en");
   const base = `/en/app/stores/${storeIdOf(page)}`;
@@ -314,4 +315,17 @@ test("signed-out merchant destinations return to the scoped settings page after 
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(base + "/settings/payments");
   await expect(page.locator(".store-nav a[aria-current=page]")).toHaveText("My store");
+
+  await page.reload();
+  await waitForNav(page);
+  await page.keyboard.press("Tab");
+  const skipLink = page.getByRole("link", { name: "Skip to content" });
+  await expect(skipLink).toBeFocused();
+  await skipLink.press("Enter");
+  await expect(page.locator("#store-main")).toBeFocused();
+  await page.locator(".store-account-menu summary").click();
+  await expect(page.locator(".store-account-menu a[lang=ar]")).toHaveAttribute(
+    "href",
+    base.replace(/^\/en/, "/ar") + "/settings/payments#store-main",
+  );
 });

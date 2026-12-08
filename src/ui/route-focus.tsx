@@ -10,14 +10,12 @@ import { useEffect, useRef } from "react";
  */
 export function RouteFocus() {
   const pathname = usePathname();
-  const first = useRef(true);
+  const previousPath = useRef(pathname);
 
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (window.location.search.includes("return=")) return;
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    if (new URLSearchParams(window.location.search).has("return")) return;
     const heading = document.querySelector<HTMLElement>("main h1");
     if (!heading) return;
     heading.setAttribute("tabindex", "-1");
