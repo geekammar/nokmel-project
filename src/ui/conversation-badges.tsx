@@ -49,8 +49,8 @@ export function DeliveryBadge({
   recipientRole: SenderRole;
   copy: ConversationsCopy;
 }) {
-  const label = status === "failed" && failure
-    ? `${copy.delivery.failed}: ${copy.delivery.failure[failure]}`
+  const label = status === "failed"
+    ? failure ? `${copy.delivery.failed}: ${copy.delivery.failure[failure]}` : copy.delivery.failed
     : status === "unknown"
       ? copy.delivery.unknown
       : status === "sent"

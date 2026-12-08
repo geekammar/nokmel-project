@@ -30,6 +30,10 @@ export type ConversationsCopy = {
     listLabel: string;
     emptyTitle: string;
     emptyDetail: string;
+    emptyPage: string;
+    loading: string;
+    loadError: string;
+    retry: string;
     open: string;
     loadMore: string;
     firstPage: string;
@@ -58,7 +62,16 @@ export type ConversationsCopy = {
     olderLoading: string;
     refresh: string;
     refreshing: string;
-    version: string;
+    latest: string;
+    channel: string;
+    viewProduct: string;
+    viewOrder: string;
+    earlierReply: string;
+    historyUpdated: string;
+    olderLoaded: string;
+    noOlder: string;
+    refreshError: string;
+    olderError: string;
     closed: string;
     readOnly: string;
   };
@@ -141,11 +154,15 @@ const ar: ConversationsCopy = {
   inbox: {
     title: "المحادثات",
     description: "أسئلة العملاء وردودك في مكان واحد. تظهر المحادثات التي تنتظر ردك أولًا.",
-    waitingCount: "بانتظار ردك",
-    waitingHint: "عدد المحادثات المفتوحة التي تنتظر رد التاجر، وليس عدد محاولات الإرسال.",
+    waitingCount: "تحتاج إلى رد",
+    waitingHint: "المحادثات التي تنتظر ردك في هذا المتجر.",
     listLabel: "قائمة المحادثات",
     emptyTitle: "لا توجد محادثات بعد.",
     emptyDetail: "ستظهر هنا أسئلة العملاء التي تصل عبر بوت المتجر، حتى لو لم يكن بوت الإشعارات مربوطًا.",
+    emptyPage: "لا توجد محادثات أخرى في هذه الصفحة. ارجع إلى الأحدث لتحديث القائمة.",
+    loading: "جارٍ التحميل…",
+    loadError: "تعذّر تحميل المحادثات.",
+    retry: "إعادة المحاولة",
     open: "فتح المحادثة",
     loadMore: "عرض محادثات أقدم",
     firstPage: "العودة إلى الأحدث",
@@ -174,12 +191,21 @@ const ar: ConversationsCopy = {
     olderLoading: "جارٍ التحميل…",
     refresh: "تحديث المحادثة",
     refreshing: "جارٍ التحديث…",
-    version: "إصدار المحادثة",
+    latest: "أحدث الرسائل",
+    channel: "بوت المتجر على تيليجرام",
+    viewProduct: "عرض المنتج",
+    viewOrder: "عرض الطلب",
+    earlierReply: "رد على رسالة سابقة",
+    historyUpdated: "تم تحديث المحادثة.",
+    olderLoaded: "تم تحميل الرسائل الأقدم.",
+    noOlder: "لا توجد رسائل أقدم",
+    refreshError: "تعذّر تحديث المحادثة.",
+    olderError: "تعذّر تحميل الرسائل الأقدم.",
     closed: "المحادثة مغلقة. أعد فتحها قبل إرسال رد جديد.",
     readOnly: "المتجر موقوف. العرض فقط، ولا يمكن الرد أو تغيير الحالة.",
   },
   status: {
-    waiting_for_merchant: "بانتظار ردك",
+    waiting_for_merchant: "تحتاج إلى رد",
     waiting_for_buyer: "بانتظار العميل",
     closed: "مغلقة",
   },
@@ -192,7 +218,7 @@ const ar: ConversationsCopy = {
   },
   delivery: {
     label: "حالة التسليم",
-    pending: "قيد الإرسال",
+    pending: "في قائمة الإرسال",
     sent: "أُرسلت إلى تيليجرام",
     sentHint: "يعني أن تيليجرام أكد استلام الإرسال، وليس أن الشخص قرأ الرسالة.",
     failed: "لم تُسلَّم",
@@ -261,7 +287,7 @@ const ar: ConversationsCopy = {
     empty: "اكتب نص الرد أولًا.",
     saved: "تم حفظ الرد.",
     savedPending: "تم حفظ الرد، وهو في انتظار اكتمال التسليم.",
-    savedFailed: "تم حفظ الرد، لكن مسار التسليم غير متاح. راجع حالة التسليم.",
+    savedFailed: "تم حفظ الرد، لكن تعذّر تسليمه. راجع حالة التسليم.",
     savedUnknown: "تم حفظ الرد، لكن نتيجة التسليم غير معروفة. لا تُعد الإرسال دون مراجعة.",
     savedNoRoute: "تم حفظ الرد، ولا يوجد مسار تسليم للعميل الآن.",
   },
@@ -294,11 +320,15 @@ const en: ConversationsCopy = {
   inbox: {
     title: "Conversations",
     description: "Customer questions and your replies in one place. Threads waiting for you come first.",
-    waitingCount: "Waiting for you",
-    waitingHint: "Open threads waiting for a merchant reply, not delivery attempts.",
+    waitingCount: "Needs reply",
+    waitingHint: "Threads waiting for your reply across this store.",
     listLabel: "Conversation list",
     emptyTitle: "No conversations yet.",
     emptyDetail: "Customer questions from the store bot appear here, even when no merchant notification bot is connected.",
+    emptyPage: "There are no more conversations on this page. Return to the newest page for an updated list.",
+    loading: "Loading…",
+    loadError: "Couldn’t load conversations.",
+    retry: "Try again",
     open: "Open conversation",
     loadMore: "Load older conversations",
     firstPage: "Back to newest",
@@ -327,12 +357,21 @@ const en: ConversationsCopy = {
     olderLoading: "Loading…",
     refresh: "Refresh conversation",
     refreshing: "Refreshing…",
-    version: "Conversation revision",
+    latest: "Latest messages",
+    channel: "Telegram store bot",
+    viewProduct: "View product",
+    viewOrder: "View order",
+    earlierReply: "Reply to an earlier message",
+    historyUpdated: "Conversation refreshed.",
+    olderLoaded: "Older messages loaded.",
+    noOlder: "No older messages",
+    refreshError: "Couldn’t refresh the conversation.",
+    olderError: "Couldn’t load older messages.",
     closed: "This conversation is closed. Reopen it before sending a new reply.",
     readOnly: "The store is suspended. Review only; replies and status changes are disabled.",
   },
   status: {
-    waiting_for_merchant: "Waiting for you",
+    waiting_for_merchant: "Needs reply",
     waiting_for_buyer: "Waiting for customer",
     closed: "Closed",
   },
@@ -345,7 +384,7 @@ const en: ConversationsCopy = {
   },
   delivery: {
     label: "Delivery status",
-    pending: "Sending",
+    pending: "Queued",
     sent: "Sent to Telegram",
     sentHint: "Telegram accepted the send. This does not mean the person read it.",
     failed: "Not delivered",
@@ -414,7 +453,7 @@ const en: ConversationsCopy = {
     empty: "Write a reply first.",
     saved: "Reply saved.",
     savedPending: "Reply saved and waiting for delivery.",
-    savedFailed: "Reply saved, but the delivery route is unavailable. Check delivery status.",
+    savedFailed: "Reply saved, but delivery failed. Check delivery status.",
     savedUnknown: "Reply saved, but the delivery result is unknown. Do not resend without reviewing.",
     savedNoRoute: "Reply saved, but there is no customer delivery route right now.",
   },

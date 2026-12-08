@@ -1,18 +1,16 @@
-import Link from "next/link";
+"use client";
+
+import Link, { useLinkStatus } from "next/link";
+import { useRouter } from "next/navigation";
+import { useTransition } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import type { ConversationDto, MessageDto } from "./conversation-types";
 import { ConversationStateBadge, DeliveryBadge } from "./conversation-badges";
-import { conversationContextLabel } from "./conversation-context";
+import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref, formatConversationTime } from "./conversation-context";
 
-function buyerLabel(conversation: ConversationDto, copy: ConversationsCopy): string {
-  return conversation.buyerDisplayName?.trim() || copy.detail.buyer;
-}
-
-function formatWhen(value: string | Date, locale: "ar" | "en"): string {
-  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
+function LinkProgress({ label }: { label: string }) {
+  const { pending } = useLinkStatus();
+  return <span role="status">{pending ? label : null}</span>;
 }
 
 export function ConversationInbox({
@@ -20,19 +18,19 @@ export function ConversationInbox({
   storeId,
   items,
   nextCursor,
-  hasCursor,
+  cursor,
   copy,
-  readOnly,
 }: {
   locale: "ar" | "en";
   storeId: string;
   items: { conversation: ConversationDto; latest: MessageDto }[];
   nextCursor: string | null;
-  hasCursor: boolean;
+  cursor?: string;
   copy: ConversationsCopy;
-  readOnly: boolean;
 }) {
-  const base = `/${locale}/app/stores/${storeId}/conversations`;
+  const base = conversationInboxHref(locale, storeId);
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
   return (
     <section className="panel inbox-panel" aria-labelledby="inbox-list-title">
       <div className="section-heading-inline">
@@ -40,47 +38,55 @@ export function ConversationInbox({
           <h2 id="inbox-list-title">{copy.inbox.listLabel}</h2>
           <p className="muted">{copy.inbox.sortNote}</p>
         </div>
-        <Link className="text-link" href={base}>
+        <button className="button button-small button-secondary" type="button"
+          disabled={refreshing}
+          onClick={() => startRefresh(() => router.refresh())}>
           {copy.inbox.refresh}
-        </Link>
+        </button>
       </div>
-      {readOnly ? <p className="form-notice">{copy.inbox.readOnly}</p> : null}
+      <div className="inbox-refresh-status" role="status">{refreshing ? copy.inbox.loading : null}</div>
 
       {items.length === 0 ? (
         <div className="conversation-empty">
-          <h3>{copy.inbox.emptyTitle}</h3>
-          <p className="muted">{copy.inbox.emptyDetail}</p>
+          {cursor ? <p>{copy.inbox.emptyPage}</p> : (
+            <>
+              <h3>{copy.inbox.emptyTitle}</h3>
+              <p className="muted">{copy.inbox.emptyDetail}</p>
+            </>
+          )}
         </div>
       ) : (
         <ul className="conversation-list" aria-label={copy.inbox.listLabel}>
           {items.map(({ conversation, latest }) => {
-            const buyer = buyerLabel(conversation, copy);
+            const buyer = conversationBuyerLabel(conversation, copy);
+            const returnQuery = cursor ? `?${new URLSearchParams({ inboxCursor: cursor })}` : "";
             return (
               <li key={conversation.id}>
                 <Link
                   className="conversation-row"
-                  href={`${base}/${conversation.id}`}
-                  aria-label={`${copy.inbox.open}: ${buyer}`}
+                  data-status={conversation.status}
+                  href={`${base}/${conversation.id}${returnQuery}`}
+                  prefetch={false}
                 >
                   <span className="conversation-row-main">
                     <span className="conversation-row-heading">
-                      <span className="conversation-buyer">{buyer}</span>
+                      <bdi className="conversation-buyer">{buyer}</bdi>
                       <ConversationStateBadge status={conversation.status} copy={copy} />
                     </span>
-                    <span className="conversation-context">
+                    <bdi className="conversation-context">
                       {conversationContextLabel(conversation.context, copy, locale)}
-                    </span>
-                    <span className="conversation-latest" dir="auto">
+                    </bdi>
+                    <span className="conversation-latest">
                       <span className="conversation-latest-label">
-                        {latest.senderRole === "merchant" ? copy.inbox.you : buyer}
+                        <bdi>{latest.senderRole === "merchant" ? copy.inbox.you : buyer}</bdi>
                         {": "}
                       </span>
-                      {latest.text}
+                      <bdi>{latest.text}</bdi>
                     </span>
                   </span>
                   <span className="conversation-row-side">
                     <time dateTime={conversation.lastActivityAt}>
-                      {formatWhen(conversation.lastActivityAt, locale)}
+                      {formatConversationTime(conversation.lastActivityAt, locale)}
                     </time>
                     <DeliveryBadge
                       status={latest.delivery.status}
@@ -88,7 +94,7 @@ export function ConversationInbox({
                       recipientRole={latest.senderRole === "buyer" ? "merchant" : "buyer"}
                       copy={copy}
                     />
-                    <span className="text-link">{copy.inbox.open}</span>
+                    <LinkProgress label={copy.inbox.loading} />
                   </span>
                 </Link>
               </li>
@@ -97,19 +103,20 @@ export function ConversationInbox({
         </ul>
       )}
 
-      {nextCursor || hasCursor ? (
+      {nextCursor || cursor ? (
         <nav className="pagination-row" aria-label={copy.inbox.listLabel}>
-          {hasCursor ? (
-            <Link className="button button-small button-secondary" href={base}>
-              {copy.inbox.firstPage}
+          {cursor ? (
+            <Link className="button button-small button-secondary" href={base} prefetch={false}>
+              {copy.inbox.firstPage} <LinkProgress label={copy.inbox.loading} />
             </Link>
           ) : null}
           {nextCursor ? (
             <Link
               className="button button-small button-secondary"
-              href={`${base}?cursor=${encodeURIComponent(nextCursor)}`}
+              href={conversationInboxHref(locale, storeId, nextCursor)}
+              prefetch={false}
             >
-              {copy.inbox.loadMore}
+              {copy.inbox.loadMore} <LinkProgress label={copy.inbox.loading} />
             </Link>
           ) : null}
         </nav>
