@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
+import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { PaymentsCopy } from "@/i18n/payments";
 
 export type PaymentEvidencePanelView = {
@@ -28,10 +29,12 @@ export function PaymentReviewPanel({
   evidence,
   csrf,
   copy,
+  detail,
   decisionLabels,
   errors,
-  disabled,
-  closed = false,
+  canReview,
+  canReject,
+  inventoryTracking,
 }: {
   storeId: string;
   orderId: string;
@@ -39,79 +42,96 @@ export function PaymentReviewPanel({
   evidence: PaymentEvidencePanelView;
   csrf: string;
   copy: PaymentsCopy["review"];
+  detail: OrderDetailCopy;
   decisionLabels: PaymentsCopy["labels"]["decision"];
   errors: Record<string, string>;
-  disabled: boolean;
-  closed?: boolean;
+  canReview: boolean;
+  canReject: boolean;
+  inventoryTracking: boolean;
 }) {
   const router = useRouter();
   const keys = useRef<Record<string, string>>({});
+  const submission = useRef({ busy: false, blockedVersion: -1 });
+  const [blockedVersion, setBlockedVersion] = useState(-1);
+  const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState<"verified" | "rejected" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  function keyFor(decision: string): string {
-    keys.current[decision] ??= crypto.randomUUID();
-    return keys.current[decision];
+  function blockVersion() {
+    submission.current.blockedVersion = expectedVersion;
+    setBlockedVersion(expectedVersion);
   }
 
   async function review(decision: "verified" | "rejected") {
-    if (pending || disabled) return;
+    const submittedReason = reason.trim();
+    if (!canReview || evidence.review || submittedReason.length < 3 ||
+        (decision === "rejected" && !canReject) ||
+        submission.current.busy || submission.current.blockedVersion === expectedVersion) return;
+    submission.current.busy = true;
     setPending(decision);
     setError(null);
     setStatus(null);
+    const key = JSON.stringify([expectedVersion, decision, submittedReason]);
+    keys.current[key] ??= crypto.randomUUID();
     try {
       await postJson(
         `/api/stores/${storeId}/orders/${orderId}/payment/review`,
         {
           evidenceId: evidence.evidenceId,
           decision,
-          reason,
+          reason: submittedReason,
           expectedVersion,
-          operationKey: keyFor(decision),
+          operationKey: keys.current[key],
         },
         { csrf },
       );
-      delete keys.current[decision];
+      blockVersion();
+      keys.current = {};
       setReason("");
       setStatus(copy.success);
       router.refresh();
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "internal";
       setError(errorMessage(errors, code));
-      if (code === "stale_revision") router.refresh();
+      if (["stale_revision", "payment_already_reviewed", "payment_expired", "payment_not_reviewable"].includes(code)) {
+        blockVersion();
+        keys.current = {};
+        setRejecting(false);
+        setReason("");
+        router.refresh();
+      }
     } finally {
+      submission.current.busy = false;
       setPending(null);
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>, decision: "verified" | "rejected") {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void review(decision);
+    void review(rejecting ? "rejected" : "verified");
   }
 
-  const reviewed = evidence.review !== null;
+  const disabled = pending !== null || blockedVersion === expectedVersion;
+  const verifyLabel = evidence.late ? detail.verifyLate : copy.verify;
+  const rejectLabel = evidence.late ? detail.rejectLate : detail.reject;
   return (
     <div className={`payment-review${evidence.late ? " payment-review-late" : ""}`}>
-      {!reviewed && !evidence.late && !closed ? <p className="muted">{copy.pending}</p> : null}
-      {!reviewed && closed ? <p className="form-notice">{copy.notReviewable}</p> : null}
+      <h3>{evidence.late ? copy.lateTitle : detail.evidence}</h3>
       {evidence.late ? (
-        <div className="form-notice">
-          <strong>{copy.lateTitle}</strong>
-          <p>{copy.lateBody}</p>
-        </div>
+        <p className="form-notice">{copy.lateBody}</p>
       ) : null}
       <dl className="detail-list">
         <div>
           <dt>{copy.senderPhone}</dt>
-          <dd dir="ltr">{evidence.senderPhone}</dd>
+          <dd><bdi dir="ltr">{evidence.senderPhone}</bdi></dd>
         </div>
         <div>
           <dt>{evidence.kind === "reference" ? copy.reference : copy.screenshot}</dt>
           <dd dir="auto">
             {evidence.kind === "reference"
-              ? evidence.referenceText
+              ? <bdi>{evidence.referenceText}</bdi>
               : (
                 <a
                   className="text-link"
@@ -131,12 +151,12 @@ export function PaymentReviewPanel({
         {evidence.review ? (
           <>
             <div>
-              <dt>{copy.decision}</dt>
+              <dt>{evidence.late ? copy.exceptionClosed : copy.decision}</dt>
               <dd>{decisionLabels[evidence.review.decision]}</dd>
             </div>
             <div>
               <dt>{copy.reviewer}</dt>
-              <dd dir="ltr">{evidence.review.reviewerEmail}</dd>
+              <dd><bdi dir="ltr">{evidence.review.reviewerEmail}</bdi></dd>
             </div>
             <div>
               <dt>{copy.reviewedAt}</dt>
@@ -149,8 +169,8 @@ export function PaymentReviewPanel({
           </>
         ) : null}
       </dl>
-      {!reviewed && !disabled && !closed ? (
-        <div className="payment-review-actions">
+      {!evidence.review && canReview ? (
+        <form className="payment-review-actions" onSubmit={submit}>
           <div className="field">
             <label htmlFor={`payment-reason-${evidence.evidenceId}`}>{copy.reason}</label>
             <textarea
@@ -161,41 +181,36 @@ export function PaymentReviewPanel({
               required
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              disabled={pending !== null}
+              disabled={disabled}
               dir="auto"
             />
           </div>
-          <p className="form-note">
-            {evidence.late ? copy.lateBody : copy.verifyHint}
-          </p>
-          <form onSubmit={(event) => submit(event, "verified")} noValidate>
+          {!evidence.late ? (
+            <p className={rejecting ? "form-notice" : "form-note"}>
+              {rejecting ? detail.rejectHint : detail.walletCheck}
+              {rejecting && inventoryTracking ? ` ${detail.releaseReservation}` : null}
+            </p>
+          ) : null}
+          <div className="order-secondary-actions">
             <button
-              className="button"
+              className={`button${rejecting ? " button-secondary" : ""}`}
               type="submit"
-              disabled={pending !== null || reason.trim().length < 3}
+              disabled={disabled || reason.trim().length < 3}
             >
-              {pending === "verified" ? copy.saving : copy.verify}
+              {pending ? copy.saving : rejecting ? rejectLabel : verifyLabel}
             </button>
-          </form>
-          <form onSubmit={(event) => submit(event, "rejected")} noValidate>
-            <button
-              className="button button-secondary"
-              type="submit"
-              disabled={pending !== null || reason.trim().length < 3}
-            >
-              {pending === "rejected" ? copy.saving : copy.reject}
-            </button>
-            <p className="form-note">{evidence.late ? copy.lateBody : copy.rejectHint}</p>
-          </form>
-        </div>
-      ) : null}
-      {reviewed ? (
-        <p className="muted">
-          {evidence.late ? copy.exceptionClosed : copy.decision}:{" "}
-          {evidence.review
-            ? decisionLabels[evidence.review.decision]
-            : ""}
-        </p>
+            {canReject ? (
+              <button
+                className="button button-secondary"
+                type="button"
+                disabled={disabled}
+                onClick={() => setRejecting(!rejecting)}
+              >
+                {rejecting ? detail.backToVerification : detail.openRejection}
+              </button>
+            ) : null}
+          </div>
+        </form>
       ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {status ? <p className="form-success" role="status">{status}</p> : null}

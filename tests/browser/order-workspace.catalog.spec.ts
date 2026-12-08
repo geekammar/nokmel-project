@@ -1,0 +1,253 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
+import {
+  categories, manualPaymentEvidence, manualPaymentEvidenceBlobs, manualPaymentReviews,
+  orderLines, orders, products, productSkus, stores,
+} from "../../src/db/schema";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+import { createOrderStore } from "./fixtures/merchant-order-store";
+
+test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for order browser tests.");
+
+function catalogDatabase() {
+  const url = process.env.E2E_DATABASE_URL;
+  if (!url) throw new Error("E2E_DATABASE_URL is required.");
+  return createDatabase(url);
+}
+
+async function signIn(page: Page, locale: "ar" | "en", merchant = "d") {
+  await page.goto(`/${locale}/login`);
+  const token = (await page.context().cookies()).find((cookie) => cookie.name === PREAUTH_COOKIE)?.value;
+  if (!token) throw new Error("Missing pre-authentication cookie.");
+  const response = await page.request.post("/api/auth/login", {
+    headers: { origin: new URL(page.url()).origin, [CSRF_HEADER]: token },
+    data: {
+      email: `merchant-${merchant}@example.test`,
+      password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
+      locale,
+    },
+  });
+  expect(response.status()).toBe(200);
+}
+
+async function walletOrder(status: "active" | "suspended", screenshot = false) {
+  const storeId = await createOrderStore(status, [{
+    orderNumber: "WORKSPACE-PICKUP",
+    paymentMethod: "manual_wallet",
+    paymentStatus: "wallet_under_review",
+    fulfillmentMethod: "pickup",
+    customerName: null,
+  }]);
+  const { db, close } = catalogDatabase();
+  try {
+    return await db.transaction(async (tx) => {
+      const [store] = await tx.select().from(stores).where(eq(stores.id, storeId));
+      const [order] = await tx.update(orders).set({
+        inventoryTracking: false,
+        customerPhone: null,
+        pickupInstructionsAr: "نافذة الاستلام القديمة\nالطابق الأول",
+        pickupInstructionsEn: "Original pickup window\nFirst floor",
+        paymentRecipientName: "Original wallet recipient",
+        paymentRecipientPhone: "01000000000",
+        paymentExpiresAt: new Date(Date.now() + 3_600_000),
+      }).where(eq(orders.storeId, storeId)).returning();
+      const [category] = await tx.insert(categories).values({
+        storeId, slug: "workspace", nameAr: "فئة تجريبية", nameEn: "Fixture category",
+      }).returning();
+      const [product] = await tx.insert(products).values({
+        storeId, categoryId: category.id, createdBy: store.createdBy, slug: "workspace-item",
+        nameAr: "اسم الكتالوج الحالي", nameEn: "Current catalog name",
+      }).returning();
+      const [sku] = await tx.insert(productSkus).values({
+        storeId, productId: product.id, code: "CURRENT-SKU", priceMinor: 99999,
+      }).returning();
+      await tx.insert(orderLines).values({
+        storeId, orderId: order.id, skuId: sku.id, productId: product.id,
+        skuCode: "SNAPSHOT-SKU", nameAr: "اسم المنتج وقت الشراء", nameEn: "Purchased item snapshot",
+        quantity: 2, unitPriceMinor: 5000, lineTotalMinor: 10000,
+      });
+      const bytes = screenshot ? readFileSync("tests/fixtures/catalog-product.png") : null;
+      const [evidence] = await tx.insert(manualPaymentEvidence).values({
+        storeId, orderId: order.id, buyerId: order.buyerId,
+        kind: screenshot ? "screenshot" : "reference",
+        referenceText: screenshot ? null : "SYNTHETIC-WALLET-REFERENCE",
+        senderPhone: "01100000009", submissionKey: randomUUID(), submittedAt: new Date(),
+        contentType: bytes ? "image/png" : null, byteSize: bytes?.length,
+      }).returning();
+      if (bytes) {
+        await tx.insert(manualPaymentEvidenceBlobs).values({ evidenceId: evidence.id, storeId, bytes });
+      }
+      return { order, evidence, path: `/app/stores/${storeId}/orders/${order.id}` };
+    });
+  } finally {
+    await close();
+  }
+}
+
+const labels = {
+  en: {
+    item: "Purchased item snapshot", pickup: "Original pickup window", missing: "Not set",
+    review: "Review transfer proof", reason: "Decision reason", verify: "Verify transfer",
+    prepare: "Start preparing", accept: "Accept the order", ready: "Mark ready for pickup",
+    collect: "Confirm buyer pickup", shipping: "Shipping", wallet: "Transfer verified",
+    expected: "Expected amount", currency: "en-EG", unpaid: "The order is not paid yet.",
+    stale: "This item was changed elsewhere.",
+  },
+  ar: {
+    item: "اسم المنتج وقت الشراء", pickup: "نافذة الاستلام القديمة", missing: "غير محدد",
+    review: "راجع إثبات التحويل", reason: "سبب القرار", verify: "اعتماد التحويل",
+    prepare: "ابدأ التجهيز", accept: "اقبل الطلب", ready: "حدّد الطلب جاهزًا للاستلام",
+    collect: "تأكيد تسليم الطلب للعميل", shipping: "الشحن", wallet: "تم التحقق من التحويل",
+    expected: "المبلغ المتوقع", currency: "ar-EG", unpaid: "لا يُعد الطلب مدفوعًا بعد.",
+    stale: "عُدّل هذا العنصر من مكان آخر.",
+  },
+};
+
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: wallet review, stored pickup snapshots and handover`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const copy = labels[locale];
+    const { order, evidence, path } = await walletOrder("active");
+    await signIn(page, locale);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/${locale}${path}`);
+    await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+    await expect(page.locator(".order-next strong")).toHaveText(copy.review);
+    await expect(page.getByText(copy.unpaid, { exact: false })).toBeVisible();
+    await expect(page.getByText("SYNTHETIC-WALLET-REFERENCE", { exact: true })).toBeVisible();
+    await expect(page.locator(".badge-payment-wallet_verified")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: copy.accept, exact: true })).toHaveCount(0);
+    await expect(page.getByText(copy.item, { exact: true })).toBeVisible();
+    await expect(page.getByText("SNAPSHOT-SKU", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Current catalog name|اسم الكتالوج الحالي/)).toHaveCount(0);
+    await expect(page.getByText(copy.pickup, { exact: false })).toBeVisible();
+    await expect(page.locator("#customer-title + dl").getByText(copy.missing, { exact: true })).toHaveCount(2);
+    await expect(page.getByText(copy.shipping, { exact: true })).toHaveCount(0);
+    const amount = new Intl.NumberFormat(copy.currency, { style: "currency", currency: "EGP" }).format(100);
+    await expect(page.getByText(copy.expected, { exact: true }).locator("..").locator("dd")).toHaveText(amount);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+
+    const { db, close } = catalogDatabase();
+    try {
+      const reason = page.getByLabel(copy.reason);
+      const verify = page.getByRole("button", { name: copy.verify, exact: true });
+      await reason.fill("Synthetic wallet match.");
+      // Simulate a concurrent edit after this operator loaded the review.
+      await db.update(orders).set({ revision: order.revision + 1 }).where(eq(orders.id, order.id));
+      const response = page.waitForResponse((result) => result.url().endsWith("/payment/review"));
+      await verify.click();
+      expect((await response).status()).toBe(409);
+      await expect(page.locator(".payment-review .form-error")).toContainText(copy.stale);
+      await expect(reason).toBeEnabled();
+      expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))
+        .toHaveLength(0);
+
+      const reviewRequests: string[] = [];
+      const retryKeys: string[] = [];
+      await page.route("**/payment/review", async (route) => {
+        const request = route.request().postDataJSON();
+        if (locale === "en" && retryKeys.length < 2) {
+          retryKeys.push(request.operationKey);
+          await route.abort();
+          return;
+        }
+        if (locale === "en") retryKeys.push(request.operationKey);
+        reviewRequests.push(request.decision);
+        await route.continue();
+      });
+      if (locale === "en") {
+        await reason.fill("First synthetic reason.");
+        for (const count of [1, 2]) {
+          await verify.click();
+          await expect.poll(() => retryKeys.length).toBe(count);
+          await expect(page.locator(".payment-review .form-error")).toBeVisible();
+          await expect(verify).toBeEnabled();
+        }
+      }
+      await reason.fill("Synthetic wallet match after refresh.");
+      await expect(verify).toBeEnabled();
+      await verify.evaluate((button: HTMLButtonElement) => {
+        button.form?.requestSubmit(button);
+        button.form?.requestSubmit(button);
+      });
+      await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
+      expect(reviewRequests).toEqual(["verified"]);
+      if (locale === "en") {
+        expect(retryKeys).toHaveLength(3);
+        expect(retryKeys[0]).toBe(retryKeys[1]);
+        expect(retryKeys[2]).not.toBe(retryKeys[1]);
+      }
+      expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))
+        .toHaveLength(1);
+
+      for (const action of [copy.accept, copy.prepare, copy.ready, copy.collect]) {
+        const next = page.getByRole("button", { name: action, exact: true });
+        await expect(next).toBeEnabled();
+        await next.click();
+      }
+      await expect(page.locator(".badge-order-collected")).toBeVisible();
+      await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
+      await expect(page.getByRole("button", { name: copy.collect, exact: true })).toHaveCount(0);
+      await expect(page.locator(".order-audit li")).toHaveCount(4);
+    } finally {
+      await close();
+    }
+  });
+}
+
+test("normal rejection cancels the order; closing late proof only records the exception", async ({ page }) => {
+  const { order, path } = await walletOrder("active");
+  await signIn(page, "en");
+  await page.goto(`/en${path}`);
+  await page.getByLabel("Decision reason").fill("Synthetic proof did not match.");
+  await page.getByRole("button", { name: "Review rejection options" }).click();
+  await expect(page.getByText(/Rejecting this proof cancels the order/)).toBeVisible();
+  await page.getByRole("button", { name: "Reject transfer and cancel order" }).click();
+  await expect(page.locator(".badge-order-cancelled")).toBeVisible();
+  await expect(page.locator(".badge-payment-wallet_rejected")).toBeVisible();
+
+  const { db, close } = catalogDatabase();
+  try {
+    await db.insert(manualPaymentEvidence).values({
+      storeId: order.storeId, orderId: order.id, buyerId: order.buyerId,
+      kind: "reference", referenceText: "SYNTHETIC-LATE-REFERENCE", late: true,
+      senderPhone: "01100000009", submissionKey: randomUUID(), submittedAt: new Date(),
+    });
+  } finally {
+    await close();
+  }
+  await page.reload();
+  await expect(page.locator(".order-next strong")).toHaveText("Financial exception — late proof");
+  await expect(page.getByText(/it does not reopen the order/)).toBeVisible();
+  await page.getByLabel("Decision reason").fill("Synthetic late transfer matched.");
+  await page.getByRole("button", { name: "Record late transfer as verified" }).click();
+  await expect(page.getByText("Financial exception reviewed", { exact: true })).toBeVisible();
+  await expect(page.locator(".badge-order-cancelled")).toBeVisible();
+  await expect(page.locator(".badge-payment-wallet_rejected")).toBeVisible();
+});
+
+test("suspended owner can read authorized proof; another merchant cannot read the order or proof", async ({ page }) => {
+  const { path } = await walletOrder("suspended", true);
+  await signIn(page, "en");
+  await page.goto(`/en${path}`);
+  await expect(page.getByText("Orders are read only because the store is suspended.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Verify transfer|Reject transfer/ })).toHaveCount(0);
+  await expect(page.getByText("More order actions", { exact: true })).toHaveCount(0);
+  const screenshot = page.getByRole("link", { name: "View screenshot" });
+  await expect(screenshot).toBeVisible();
+  const href = await screenshot.getAttribute("href");
+  if (!href) throw new Error("Missing private evidence URL.");
+  expect((await page.request.get(href)).headers()["content-type"]).toContain("image/png");
+
+  await page.context().clearCookies();
+  await signIn(page, "en", "e");
+  expect((await page.goto(`/en${path}`))?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "WORKSPACE-PICKUP" })).toHaveCount(0);
+  expect((await page.request.get(href)).status()).toBe(403);
+});

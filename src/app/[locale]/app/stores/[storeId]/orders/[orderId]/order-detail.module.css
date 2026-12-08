@@ -1,0 +1,104 @@
+.workspace {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.detailsGrid,
+.facts,
+.reviewPayment {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.detailsGrid {
+  align-items: start;
+}
+
+.facts,
+.totals {
+  margin: 0;
+}
+
+.facts > div,
+.totals > div {
+  min-inline-size: 0;
+}
+
+.facts dt,
+.totals dt {
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.facts dd,
+.totals dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.reviewPayment,
+.totals {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+
+.totals {
+  display: grid;
+  gap: .5rem;
+  inline-size: min(100%, 26rem);
+  margin-inline-start: auto;
+}
+
+.totals > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+}
+
+.lines li > div {
+  min-inline-size: 0;
+}
+
+.instructions {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.blockers {
+  margin: 0;
+  padding-inline-start: 2rem;
+}
+
+.workspace :global(.order-actions details) {
+  inline-size: 100%;
+}
+
+.workspace :global(.order-actions details[open]) {
+  display: grid;
+  gap: .75rem;
+}
+
+.workspace :global(.order-actions summary) {
+  inline-size: fit-content;
+  min-block-size: 44px;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.workspace :global(.payment-review h3) {
+  margin: 0;
+  font-size: 1rem;
+}
+
+@media (min-width: 52rem) {
+  .detailsGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  }
+
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

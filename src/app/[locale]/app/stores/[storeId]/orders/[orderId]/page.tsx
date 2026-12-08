@@ -2,394 +2,321 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { identityCopy } from "@/i18n/identity";
-import { isLocale } from "@/i18n/locale";
+import { isLocale, type Locale } from "@/i18n/locale";
+import { orderDetailCopy } from "@/i18n/order-detail";
 import { ordersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
-import { OrderStatusFacts } from "@/ui/order-status";
 import { formatMoneyMinor } from "@/ui/money";
 import { OrderActions } from "@/ui/order-actions";
+import { OrderStatusFacts } from "@/ui/order-status";
+import { PaymentReviewPanel } from "@/ui/payment-review-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
-import {
-  PaymentReviewPanel,
-  type PaymentEvidencePanelView,
-} from "@/ui/payment-review-panel";
+import styles from "./order-detail.module.css";
 
 export const dynamic = "force-dynamic";
+
+type OrderDetail = Awaited<ReturnType<typeof getMerchantOrder>>;
 
 export default async function MerchantOrderPage({
   params,
 }: PageProps<"/[locale]/app/stores/[storeId]/orders/[orderId]">) {
   const { locale, storeId, orderId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(
-    locale,
-    `/${locale}/app/stores/${storeId}/orders/${orderId}`,
-  );
+  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/orders/${orderId}`);
   const csrf = await pageCsrfToken(locale);
-  const db = database();
 
   let order;
   try {
-    order = await getMerchantOrder(db, principal, storeId, orderId);
+    order = await getMerchantOrder(database(), principal, storeId, orderId);
   } catch (error) {
-    if (
-      error instanceof AppError &&
-      ["forbidden", "not_found", "invalid_input"].includes(error.code)
-    ) {
+    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
     }
     throw error;
   }
 
-  const copy = ordersCopy[locale];
-  const identity = identityCopy[locale];
+  const { common, labels, next, notices } = ordersCopy[locale];
+  const detail = orderDetailCopy[locale];
   const payments = paymentsCopy[locale];
   const dateTime = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
     dateStyle: "medium",
     timeStyle: "short",
   });
-  const placedAt = dateTime.format(order.createdAt);
-  const readOnly = !order.canOperate;
-  const normalEvidence = paymentEvidenceView(order.payment.evidence, dateTime);
-  const lateEvidence = paymentEvidenceView(order.payment.lateEvidence, dateTime);
+  const money = (minor: number) => formatMoneyMinor(minor, locale, order.currency);
+  const pickup = order.fulfillmentMethod === "pickup";
+  const wallet = order.payment.method === "manual_wallet";
+  const { action, reason } = order.nextAction;
+  const reviewNext = action === "review_transfer";
+  const lateNext = reason === "late_transfer_exception";
+  const normalPending = order.payment.status === "wallet_under_review";
+  const deadlinePassed = normalPending && transferDeadlinePassed(order.payment.expiresAt);
+  const earlyFulfillment = ["pending", "accepted", "preparing"].includes(order.fulfillmentStatus);
+  const beforeHandover = earlyFulfillment || (pickup && order.fulfillmentStatus === "ready_for_pickup");
+  const commands = order.availableCommands.filter((command) =>
+    command !== "return_stock" || !order.stockReturnedAt,
+  );
+  const primaryCommand = action === "retry_delivery" ? "ship" : action;
+  const blockers = [
+    reason === "awaiting_transfer" && (pickup ? detail.awaitingPickupPayment : detail.awaitingDeliveryPayment),
+    normalPending && !order.payment.evidence && detail.proofMissing,
+    deadlinePassed && detail.deadlinePassed,
+    reason === "refund_due" && detail.refundDue,
+    order.canOperate && beforeHandover && normalPending && detail.cancelBlockedReview,
+    order.canOperate && beforeHandover && order.payment.status === "wallet_verified" && detail.cancelBlockedVerified,
+    primaryCommand && primaryCommand !== "review_transfer" && !commands.includes(primaryCommand) && detail.unavailable,
+  ].filter((blocker): blocker is string => typeof blocker === "string");
+
+  const actionLabel = action === "collect"
+    ? (pickup ? detail.pickupHandover : detail.codCollected)
+    : lateNext ? payments.review.lateTitle
+      : action ? next.actions[action] : next.none;
+  const actionReason = reason === "awaiting_transfer" || reason === "refund_due"
+    ? null
+    : pickup && (reason === "wallet_completed" || reason === "completed")
+      ? detail.pickupComplete
+      : next.reasons[reason];
+
+  const renderEvidence = (view: OrderDetail["payment"]["evidence"]) => {
+    if (!view) return null;
+    const { evidence, review } = view;
+    const canReview = order.canOperate && reviewNext && (evidence.late
+      ? lateNext && order.payment.exceptionOpen
+      : !lateNext && normalPending && !deadlinePassed);
+    return (
+      <PaymentReviewPanel
+        key={evidence.id}
+        storeId={storeId}
+        orderId={order.id}
+        expectedVersion={order.revision}
+        evidence={{
+          evidenceId: evidence.id,
+          kind: evidence.kind,
+          senderPhone: evidence.senderPhone,
+          referenceText: evidence.referenceText,
+          submittedAt: dateTime.format(evidence.submittedAt),
+          late: evidence.late,
+          review: review && { ...review, reviewedAt: dateTime.format(review.reviewedAt) },
+        }}
+        csrf={csrf}
+        copy={payments.review}
+        detail={detail}
+        decisionLabels={payments.labels.decision}
+        errors={identityCopy[locale].errors}
+        canReview={canReview}
+        canReject={evidence.late || earlyFulfillment}
+        inventoryTracking={order.inventoryTracking}
+      />
+    );
+  };
+
+  const paymentSection = (
+    <section className={reviewNext ? styles.reviewPayment : "panel"} aria-labelledby="payment-title">
+      <h2 id="payment-title">{wallet ? payments.review.title : detail.payment}</h2>
+      <dl className={styles.facts}>
+        <Fact label={payments.review.method}>{payments.labels.method[order.payment.method]}</Fact>
+        <Fact label={payments.review.status}>{payments.labels.status[order.paymentStatus]}</Fact>
+        <Fact label={detail.expectedAmount}>{money(order.totalMinor)}</Fact>
+        {wallet ? (
+          <>
+            <Fact label={payments.review.recipient}>
+              <bdi>{order.payment.recipientName || common.notSet}</bdi>
+              {order.payment.recipientPhone ? <> · <bdi dir="ltr">{order.payment.recipientPhone}</bdi></> : null}
+            </Fact>
+            {order.payment.expiresAt ? (
+              <Fact label={payments.wallet.deadline}>{dateTime.format(order.payment.expiresAt)}</Fact>
+            ) : null}
+          </>
+        ) : null}
+      </dl>
+      {normalPending ? <p className="form-notice">{payments.review.pending}</p> : null}
+      {order.paymentStatus === "wallet_awaiting_proof" ? <p className="muted">{payments.review.waitingForBuyer}</p> : null}
+      {order.fulfillmentStatus === "delivered" && order.paymentStatus === "cod_pending" ? (
+        <p className="form-notice">{detail.codDelivered}</p>
+      ) : null}
+      {lateNext ? renderEvidence(order.payment.lateEvidence) : null}
+      {renderEvidence(order.payment.evidence)}
+      {!lateNext ? renderEvidence(order.payment.lateEvidence) : null}
+    </section>
+  );
 
   return (
-    <div className="workspace-main order-detail-main">
-      <div className="section-heading workspace-heading store-heading">
-          <div>
-            <Link className="text-link" href={`/${locale}/app/stores/${storeId}/orders`}>
-              {copy.common.backToOrders}
-            </Link>
-            <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
-            <p className="muted" dir="auto">
-              {order.customerName ?? copy.common.notSet} · {placedAt}
-            </p>
-          </div>
-        </div>
-        <OrderStatusFacts
-          needsAttention={order.needsAttention}
-          hasNextAction={order.nextAction.action !== null}
-          fulfillmentStatus={order.fulfillmentStatus}
-          fulfillmentMethod={order.fulfillmentMethod}
-          paymentStatus={order.paymentStatus}
-          copy={copy}
-        />
-
-        <section className="panel order-next-panel" aria-labelledby="next-step-title">
-          <h2 id="next-step-title">{copy.common.nextStep}</h2>
-          <p className="order-next">
-            <strong>
-              {order.nextAction.action
-                ? copy.next.actions[order.nextAction.action]
-                : copy.next.none}
-            </strong>
-            <span className="muted"> {copy.next.reasons[order.nextAction.reason]}</span>
+    <div className={`workspace-main order-detail-main ${styles.workspace}`}>
+      <header className="section-heading workspace-heading store-heading">
+        <div>
+          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/orders`}>
+            {common.backToOrders}
+          </Link>
+          <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
+          <p className="muted">
+            {common.placedAt}: <time dateTime={order.createdAt.toISOString()}>{dateTime.format(order.createdAt)}</time>
+            {" · "}{pickup ? common.pickupMethod : common.deliveryMethod}
           </p>
-          {readOnly ? (
-            <p className="form-notice">{copy.notices.readOnly}</p>
-          ) : (
-            <OrderActions
-              storeId={storeId}
-              orderId={order.id}
-              revision={order.revision}
-              status={order.fulfillmentStatus}
-              addressText={order.addressText ?? ""}
-              fulfillmentMethod={order.fulfillmentMethod}
-              nextAction={order.nextAction}
-              availableCommands={order.availableCommands}
-              inventoryTracking={order.inventoryTracking}
-              csrf={csrf}
-              copy={copy}
-              errors={identity.errors}
-            />
-          )}
-        </section>
-
-        <div className="order-detail-grid">
-          <section className="panel" aria-labelledby="summary-title">
-            <h2 id="summary-title">{copy.common.viewDetails}</h2>
-            <dl className="detail-list">
-              <div>
-                <dt>{copy.common.fulfillmentMethod}</dt>
-                <dd>{order.fulfillmentMethod === "pickup" ? copy.common.pickupMethod : copy.common.deliveryMethod}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.customer}</dt>
-                <dd dir="auto">{order.customerName ?? copy.common.notSet}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.phone}</dt>
-                <dd dir="ltr">{order.customerPhone ?? copy.common.notSet}</dd>
-              </div>
-              {order.fulfillmentMethod === "delivery" ? (
-                <>
-                  <div>
-                    <dt>{copy.common.address}</dt>
-                    <dd dir="auto">{order.addressText}</dd>
-                  </div>
-                  <div>
-                    <dt>{copy.common.zone}</dt>
-                    <dd>{locale === "ar" ? order.zoneNameAr : order.zoneNameEn}</dd>
-                  </div>
-                  <div>
-                    <dt>{copy.common.carrier}</dt>
-                    <dd>{order.carrier ?? copy.common.notSet}</dd>
-                  </div>
-                  <div>
-                    <dt>{copy.common.tracking}</dt>
-                    <dd dir="ltr">{order.trackingNumber ?? copy.common.notSet}</dd>
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <dt>{copy.common.pickupInstructions}</dt>
-                  <dd dir="auto">
-                    {(locale === "ar"
-                      ? order.pickupInstructionsAr
-                      : order.pickupInstructionsEn) || copy.common.notSet}
-                  </dd>
-                </div>
-              )}
-              <div>
-                <dt>{copy.common.revision}</dt>
-                <dd dir="ltr">{order.revision}</dd>
-              </div>
-              <div>
-                <dt>{copy.common.payment}</dt>
-                <dd>{copy.labels.payment[order.paymentStatus]}</dd>
-              </div>
-              {order.fulfillmentStatus === "cancelled" && order.cancellationReason ? (
-                <div>
-                  <dt>{copy.actions.cancelTitle}</dt>
-                  <dd dir="auto">{order.cancellationReason}</dd>
-                </div>
-              ) : null}
-              {order.fulfillmentStatus === "delivery_failed" && order.deliveryFailureReason ? (
-                <div>
-                  <dt>{copy.actions.failDeliveryTitle}</dt>
-                  <dd dir="auto">{order.deliveryFailureReason}</dd>
-                </div>
-              ) : null}
-              {order.codFollowUpNote ? (
-                <div>
-                  <dt>{copy.actions.codFollowUpTitle}</dt>
-                  <dd dir="auto">{order.codFollowUpNote}</dd>
-                </div>
-              ) : null}
-              {order.stockReturnedAt ? (
-                <div>
-                  <dt>{copy.actions.returnStockTitle}</dt>
-                  <dd>{copy.common.returnedStockNotice}</dd>
-                </div>
-              ) : null}
-            </dl>
-          </section>
-
-          <section className="panel" aria-labelledby="totals-title">
-            <h2 id="totals-title">{copy.common.total}</h2>
-            <dl className="detail-list">
-              <div>
-                <dt>{copy.common.subtotal}</dt>
-                <dd>{formatMoneyMinor(order.subtotalMinor, locale, "EGP")}</dd>
-              </div>
-              {order.fulfillmentMethod === "delivery" ? (
-                <div>
-                  <dt>{copy.common.shipping}</dt>
-                  <dd>{formatMoneyMinor(order.shippingFeeMinor, locale, "EGP")}</dd>
-                </div>
-              ) : null}
-              <div>
-                <dt>{copy.common.total}</dt>
-                <dd className="order-total">{formatMoneyMinor(order.totalMinor, locale, "EGP")}</dd>
-              </div>
-            </dl>
-            {order.inventoryTracking ? (
-              <p className="form-note">{copy.notices.returnRequiresPhysicalStock}</p>
-            ) : null}
-          </section>
         </div>
+      </header>
+      <OrderStatusFacts
+        needsAttention={order.needsAttention}
+        hasNextAction={action !== null}
+        fulfillmentStatus={order.fulfillmentStatus}
+        fulfillmentMethod={order.fulfillmentMethod}
+        paymentStatus={order.paymentStatus}
+        copy={ordersCopy[locale]}
+      />
 
-        {order.payment.method === "manual_wallet" || normalEvidence || lateEvidence ? (
-        <section className="panel payment-section" aria-labelledby="payment-review-title">
-          <h2 id="payment-review-title">{payments.review.title}</h2>
-          <dl className="detail-list">
-            <div>
-              <dt>{payments.review.method}</dt>
-              <dd>{payments.labels.method[order.payment.method]}</dd>
-            </div>
-            <div>
-              <dt>{payments.review.status}</dt>
-              <dd>{payments.labels.status[order.payment.status]}</dd>
-            </div>
-            {order.payment.method === "manual_wallet" ? (
-              <>
-                <div>
-                  <dt>{payments.review.amount}</dt>
-                  <dd>{formatMoneyMinor(order.totalMinor, locale, "EGP")}</dd>
-                </div>
-                <div>
-                  <dt>{payments.review.recipient}</dt>
-                  <dd dir="auto">
-                    {order.payment.recipientName ?? copy.common.notSet}
-                    {order.payment.recipientPhone ? ` · ${order.payment.recipientPhone}` : ""}
-                  </dd>
-                </div>
-                {order.payment.expiresAt ? (
-                  <div>
-                    <dt>{payments.wallet.deadline}</dt>
-                    <dd>{dateTime.format(order.payment.expiresAt)}</dd>
-                  </div>
-                ) : null}
-              </>
-            ) : null}
-          </dl>
-          {order.payment.method === "manual_wallet" &&
-          order.payment.status === "wallet_under_review" ? (
-            <p className="form-notice">{payments.review.actionRequired}</p>
-          ) : null}
-          {order.payment.method === "manual_wallet" &&
-          order.payment.status === "wallet_awaiting_proof" ? (
-            <p className="muted">{payments.review.waitingForBuyer}</p>
-          ) : null}
-          {normalEvidence ? (
-            <PaymentReviewPanel
-              storeId={storeId}
-              orderId={order.id}
-              expectedVersion={order.revision}
-              evidence={normalEvidence}
-              csrf={csrf}
-              copy={payments.review}
-              decisionLabels={payments.labels.decision}
-              errors={identity.errors}
-              disabled={readOnly}
-              closed={order.payment.status !== "wallet_under_review"}
-            />
-          ) : null}
-          {lateEvidence ? (
-            <PaymentReviewPanel
-              storeId={storeId}
-              orderId={order.id}
-              expectedVersion={order.revision}
-              evidence={lateEvidence}
-              csrf={csrf}
-              copy={payments.review}
-              decisionLabels={payments.labels.decision}
-              errors={identity.errors}
-              disabled={readOnly}
-            />
-          ) : null}
-          {!normalEvidence && !lateEvidence && order.payment.method === "manual_wallet" ? (
-            <p className="muted">{payments.review.noEvidence}</p>
-          ) : null}
-        </section>
+      <section className={`panel ${order.canOperate && action ? "order-next-panel" : ""}`} aria-labelledby="next-step-title">
+        <h2 id="next-step-title">{common.nextStep}</h2>
+        <p className="order-next">
+          <strong>{actionLabel}</strong>
+          {actionReason ? <span className="muted">{actionReason}</span> : null}
+        </p>
+        {!order.canOperate ? <p className="form-notice">{notices.readOnly}</p> : null}
+        {blockers.length > 0 ? (
+          <ul className={`form-notice ${styles.blockers}`}>
+            {blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+          </ul>
         ) : null}
+        {reviewNext ? paymentSection : null}
+        {order.canOperate ? (
+          <OrderActions
+            storeId={storeId}
+            orderId={order.id}
+            revision={order.revision}
+            addressText={order.addressText ?? ""}
+            fulfillmentMethod={order.fulfillmentMethod}
+            inventoryTracking={order.inventoryTracking}
+            paymentMethod={order.payment.method}
+            action={action}
+            availableCommands={commands}
+            csrf={csrf}
+            copy={ordersCopy[locale]}
+            detail={detail}
+            errors={identityCopy[locale].errors}
+          />
+        ) : null}
+      </section>
 
-        <section className="panel" aria-labelledby="lines-title">
-          <h2 id="lines-title">{copy.common.items}</h2>
-          <ul className="order-lines">
+      <section className="panel" aria-labelledby="lines-title">
+        <h2 id="lines-title">{common.items}</h2>
+        {order.lines.length === 0 ? <p className="muted">{detail.emptyItems}</p> : (
+          <ul className={`order-lines ${styles.lines}`}>
             {order.lines.map((line) => (
               <li key={line.id}>
                 <div>
-                  <span className="entity-title">
-                    {locale === "ar" ? line.nameAr : line.nameEn}
-                  </span>
-                  <span className="muted" dir="ltr">
-                    {line.skuCode} · {copy.common.quantity}: {line.quantity} ·{" "}
-                    {formatMoneyMinor(line.unitPriceMinor, locale, "EGP")}
+                  <strong className="entity-title" dir="auto">{locale === "ar" ? line.nameAr : line.nameEn}</strong>
+                  <span className="muted">
+                    <bdi dir="ltr">{line.skuCode}</bdi> · {common.quantity}: {line.quantity}
+                    {" · "}{detail.unitPrice}: {money(line.unitPriceMinor)}
                   </span>
                 </div>
-                <span>{formatMoneyMinor(line.lineTotalMinor, locale, "EGP")}</span>
+                <bdi className="order-total">{money(line.lineTotalMinor)}</bdi>
               </li>
             ))}
           </ul>
-        </section>
+        )}
+        <dl className={styles.totals}>
+          <Fact label={common.subtotal}>{money(order.subtotalMinor)}</Fact>
+          {!pickup ? <Fact label={common.shipping}>{money(order.shippingFeeMinor)}</Fact> : null}
+          <Fact label={common.total}><bdi className="order-total">{money(order.totalMinor)}</bdi></Fact>
+        </dl>
+      </section>
 
-        <section className="panel" aria-labelledby="audit-title">
-          <h2 id="audit-title">{copy.common.audit}</h2>
-          {order.events.length === 0 ? (
-            <p className="muted">{copy.common.noEvents}</p>
-          ) : (
-            <ol className="order-audit">
-              {order.events.map((event) => (
-                <li key={event.id}>
-                  <div className="order-audit-head">
-                    <strong>{copy.labels.command[event.command]}</strong>
-                    <span className="muted">
-                      {new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }).format(event.createdAt)}
-                    </span>
-                  </div>
-                  <p className="muted">
-                    {copy.labels.fulfillment[event.fromFulfillmentStatus]} →{" "}
-                    {copy.labels.fulfillment[event.toFulfillmentStatus]} ·{" "}
-                    {copy.labels.payment[event.toPaymentStatus]} · {copy.common.revision}{" "}
-                    <span dir="ltr">{event.orderRevision}</span>
-                  </p>
-                  <p className="muted">
-                    {copy.common.actor}: <span dir="ltr">{event.actorEmail}</span> ·{" "}
-                    {copy.common.source}: {copy.labels.source[event.source]}
-                  </p>
-                  {event.note ? <p dir="auto">{event.note}</p> : null}
-                  {event.addressBefore !== null && event.addressAfter !== null ? (
-                    <dl className="detail-list order-audit-address">
-                      <div>
-                        <dt>{copy.common.addressBefore}</dt>
-                        <dd dir="auto">{event.addressBefore}</dd>
-                      </div>
-                      <div>
-                        <dt>{copy.common.addressAfter}</dt>
-                        <dd dir="auto">{event.addressAfter}</dd>
-                      </div>
-                    </dl>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
-          )}
+      <div className={styles.detailsGrid}>
+        <section className="panel" aria-labelledby="customer-title">
+          <h2 id="customer-title">{detail.customer}</h2>
+          <dl className="detail-list">
+            <Fact label={common.customer}><bdi>{order.customerName || common.notSet}</bdi></Fact>
+            <Fact label={common.phone}>
+              {order.customerPhone ? <bdi dir="ltr">{order.customerPhone}</bdi> : common.notSet}
+            </Fact>
+          </dl>
         </section>
+        <section className="panel" aria-labelledby="fulfillment-title">
+          <h2 id="fulfillment-title">{detail.fulfillment}</h2>
+          <dl className={styles.facts}>
+            <Fact label={common.fulfillmentMethod}>{pickup ? common.pickupMethod : common.deliveryMethod}</Fact>
+            <Fact label={common.status}>{fulfillmentLabel(order.fulfillmentStatus, pickup, locale)}</Fact>
+            {pickup ? (
+              <Fact label={common.pickupInstructions}>
+                <span className={styles.instructions} dir="auto">
+                  {(locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn) || common.notSet}
+                </span>
+              </Fact>
+            ) : (
+              <>
+                <Fact label={common.address}><bdi>{order.addressText || common.notSet}</bdi></Fact>
+                <Fact label={common.zone}><bdi>{(locale === "ar" ? order.zoneNameAr : order.zoneNameEn) || common.notSet}</bdi></Fact>
+                <Fact label={common.carrier}><bdi>{order.carrier || common.notSet}</bdi></Fact>
+                <Fact label={common.tracking}>
+                  {order.trackingNumber ? <bdi dir="ltr">{order.trackingNumber}</bdi> : common.notSet}
+                </Fact>
+              </>
+            )}
+            {order.fulfillmentStatus === "cancelled" && order.cancellationReason ? (
+              <Fact label={ordersCopy[locale].actions.reason}><bdi>{order.cancellationReason}</bdi></Fact>
+            ) : null}
+            {order.fulfillmentStatus === "delivery_failed" && order.deliveryFailureReason ? (
+              <Fact label={ordersCopy[locale].actions.failDeliveryTitle}><bdi>{order.deliveryFailureReason}</bdi></Fact>
+            ) : null}
+            {order.codFollowUpNote ? (
+              <Fact label={ordersCopy[locale].actions.codFollowUpTitle}><bdi>{order.codFollowUpNote}</bdi></Fact>
+            ) : null}
+            {order.stockReturnedAt ? (
+              <Fact label={ordersCopy[locale].actions.returnStockTitle}>{common.returnedStockNotice}</Fact>
+            ) : null}
+          </dl>
+        </section>
+      </div>
+      {!reviewNext ? paymentSection : null}
+
+      <section className="panel" aria-labelledby="audit-title">
+        <h2 id="audit-title">{detail.history}</h2>
+        {order.events.length === 0 ? <p className="muted">{common.noEvents}</p> : (
+          <ol className="order-audit">
+            {order.events.map((event) => (
+              <li key={event.id}>
+                <div className="order-audit-head">
+                  <strong>{pickup && event.command === "collect"
+                    ? detail.pickupHandover
+                    : pickup && event.command === "cancel" ? detail.cancelPickup : labels.command[event.command]}</strong>
+                  <time className="muted" dateTime={event.createdAt.toISOString()}>{dateTime.format(event.createdAt)}</time>
+                </div>
+                <p className="muted">
+                  {labels.facts.fulfillment}: {fulfillmentLabel(event.fromFulfillmentStatus, pickup, locale)}
+                  {" → "}{fulfillmentLabel(event.toFulfillmentStatus, pickup, locale)}
+                </p>
+                <p className="muted">
+                  {labels.facts.payment}: {labels.payment[event.toPaymentStatus]} · {common.revision}{" "}
+                  <bdi dir="ltr">{event.orderRevision}</bdi>
+                </p>
+                <p className="muted">
+                  {common.actor}: <bdi dir="ltr">{event.actorEmail}</bdi> · {common.source}: {labels.source[event.source]}
+                </p>
+                {event.note ? <p dir="auto">{event.note}</p> : null}
+                {event.addressBefore !== null && event.addressAfter !== null ? (
+                  <dl className="detail-list order-audit-address">
+                    <Fact label={common.addressBefore}><bdi>{event.addressBefore}</bdi></Fact>
+                    <Fact label={common.addressAfter}><bdi>{event.addressAfter}</bdi></Fact>
+                  </dl>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
     </div>
   );
 }
 
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
 
-function paymentEvidenceView(
-  view: {
-    evidence: {
-      id: string;
-      kind: "reference" | "screenshot";
-      senderPhone: string;
-      referenceText: string | null;
-      submittedAt: Date;
-      late: boolean;
-    };
-    review: {
-      decision: "verified" | "rejected";
-      reason: string;
-      reviewerEmail: string;
-      reviewedAt: Date;
-    } | null;
-  } | null,
-  dateTime: Intl.DateTimeFormat,
-): PaymentEvidencePanelView | null {
-  if (!view) return null;
-  return {
-    evidenceId: view.evidence.id,
-    kind: view.evidence.kind,
-    senderPhone: view.evidence.senderPhone,
-    referenceText: view.evidence.referenceText,
-    submittedAt: dateTime.format(view.evidence.submittedAt),
-    late: view.evidence.late,
-    review: view.review
-      ? {
-          decision: view.review.decision,
-          reason: view.review.reason,
-          reviewerEmail: view.review.reviewerEmail,
-          reviewedAt: dateTime.format(view.review.reviewedAt),
-        }
-      : null,
-  };
+function fulfillmentLabel(status: OrderDetail["fulfillmentStatus"], pickup: boolean, locale: Locale) {
+  const copy = ordersCopy[locale];
+  return pickup && status === "collected" ? copy.common.pickupCollected : copy.labels.fulfillment[status];
+}
+
+function transferDeadlinePassed(deadline: Date | null) {
+  return deadline !== null && deadline.getTime() <= Date.now();
 }
