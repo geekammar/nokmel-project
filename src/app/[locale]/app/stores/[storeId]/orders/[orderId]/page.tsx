@@ -51,8 +51,7 @@ export default async function MerchantOrderPage({
   const reviewNext = action === "review_transfer";
   const lateNext = reason === "late_transfer_exception";
   const normalPending = order.payment.status === "wallet_under_review";
-  const deadlinePassed = normalPending && order.payment.expiresAt !== null &&
-    order.payment.expiresAt.getTime() <= Date.now();
+  const deadlinePassed = normalPending && transferDeadlinePassed(order.payment.expiresAt);
   const earlyFulfillment = ["pending", "accepted", "preparing"].includes(order.fulfillmentStatus);
   const beforeHandover = earlyFulfillment || (pickup && order.fulfillmentStatus === "ready_for_pickup");
   const commands = order.availableCommands.filter((command) =>
@@ -316,4 +315,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 function fulfillmentLabel(status: OrderDetail["fulfillmentStatus"], pickup: boolean, locale: Locale) {
   const copy = ordersCopy[locale];
   return pickup && status === "collected" ? copy.common.pickupCollected : copy.labels.fulfillment[status];
+}
+
+function transferDeadlinePassed(deadline: Date | null) {
+  return deadline !== null && deadline.getTime() <= Date.now();
 }
