@@ -1,6 +1,9 @@
 import { and, eq, gt, isNull } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
-import { sessions, users } from "@/db/schema";
+import { founderMfaFactors, sessions, users } from "@/db/schema";
+import { appendAdministrativeAudit } from "@/modules/administrative-audit";
+import { AppError } from "./errors";
+import { lockIdentityUsers, usableMfaFactor } from "./mfa-state";
 import { generateOpaqueToken, hashToken } from "./tokens";
 
 export type Principal = {
@@ -10,6 +13,7 @@ export type Principal = {
   sessionId: string;
   csrfTokenHash: string;
   sessionExpiresAt: Date;
+  mfaVerifiedAt?: Date;
 };
 
 export type IssuedSession = {
@@ -30,6 +34,20 @@ export async function issueSession(
   userId: string,
   now = new Date(),
 ): Promise<IssuedSession> {
+  return executor.transaction(async (tx) => {
+    const [user] = await lockIdentityUsers(tx, userId);
+    if (!user || user.status !== "active" || user.isPlatformAdmin) throw new AppError("forbidden", 403);
+    return insertSession(tx, userId, now);
+  });
+}
+
+// Internal to identity. Only the MFA verification transaction supplies evidence.
+export async function insertSession(
+  executor: Executor,
+  userId: string,
+  now: Date,
+  evidence?: { mfaGeneration: string; mfaVerifiedAt: Date },
+): Promise<IssuedSession> {
   const sessionToken = generateOpaqueToken();
   const csrfToken = generateOpaqueToken();
   const expiresAt = new Date(now.getTime() + sessionTtlSeconds() * 1000);
@@ -41,6 +59,7 @@ export async function issueSession(
       csrfTokenHash: hashToken(csrfToken),
       createdAt: now,
       expiresAt,
+      ...evidence,
     })
     .returning({ id: sessions.id });
 
@@ -61,9 +80,13 @@ export async function authenticateSession(
       userId: users.id,
       email: users.email,
       isPlatformAdmin: users.isPlatformAdmin,
+      mfaGeneration: sessions.mfaGeneration,
+      mfaVerifiedAt: sessions.mfaVerifiedAt,
+      factor: founderMfaFactors,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(founderMfaFactors, and(eq(founderMfaFactors.userId, users.id), eq(founderMfaFactors.generation, sessions.mfaGeneration)))
     .where(
       and(
         eq(sessions.tokenHash, hashToken(rawToken)),
@@ -74,12 +97,26 @@ export async function authenticateSession(
     )
     .limit(1);
 
-  return row ?? null;
+  if (!row) return null;
+  const { factor, mfaGeneration, mfaVerifiedAt, ...principal } = row;
+  if (!principal.isPlatformAdmin) return principal;
+  if (!mfaGeneration || !mfaVerifiedAt || !usableMfaFactor(factor)) return null;
+  return { ...principal, mfaVerifiedAt };
 }
 
-export async function revokeSession(executor: Executor, sessionId: string, now = new Date()): Promise<void> {
-  await executor
-    .update(sessions)
-    .set({ revokedAt: now })
-    .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+export async function revokeSession(db: Database, sessionId: string, now = new Date()): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [session] = await tx.select({ userId: sessions.userId }).from(sessions).where(eq(sessions.id, sessionId));
+    if (!session) return;
+    const [user] = await lockIdentityUsers(tx, session.userId);
+    if (!user) return;
+    const [revoked] = await tx.update(sessions).set({ revokedAt: now })
+      .where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.id), isNull(sessions.revokedAt)))
+      .returning({ id: sessions.id });
+    if (revoked && user.isPlatformAdmin) {
+      await appendAdministrativeAudit(tx, {
+        action: "founder.sessions.revoke", actorUserId: user.id, targetId: user.id, outcome: "succeeded", reason: "routine",
+      });
+    }
+  });
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { NextRequest } from "next/server";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -113,7 +114,7 @@ async function adminAndAuth() {
     email: "admin@example.com",
     password: PASSWORD,
   });
-  const admin = principalFor({ ...user, isPlatformAdmin: true });
+  const { principal: admin } = await seedVerifiedFounder(state.db, user);
   return { admin };
 }
 

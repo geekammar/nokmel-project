@@ -4,6 +4,8 @@ export const CSRF_COOKIE =
   process.env.NODE_ENV === "production" ? "__Host-nokmel_csrf" : "nokmel_csrf";
 export const PREAUTH_COOKIE =
   process.env.NODE_ENV === "production" ? "__Host-nokmel_preauth" : "nokmel_preauth";
+export const MFA_PENDING_COOKIE =
+  process.env.NODE_ENV === "production" ? "__Host-nokmel_mfa_pending" : "nokmel_mfa_pending";
 export const CSRF_HEADER = "x-nokmel-csrf";
 
 export function sessionCookieOptions(maxAgeSeconds: number) {

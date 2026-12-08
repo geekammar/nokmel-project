@@ -2,19 +2,22 @@ import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { users } from "@/db/schema";
 import { AppError } from "./errors";
+import { createPasswordChallenge } from "./mfa";
 import { verifyAgainstDummyPassword, verifyPassword } from "./password";
 import { issueSession, type IssuedSession } from "./sessions";
 import { LOGIN_THROTTLE, resetThrottle, takeThrottleSlot, throttleKey } from "./throttle";
 import { normalizeEmail, assertPassword } from "./validation";
 
-export type SignInResult = {
-  session: IssuedSession;
-  user: { id: string; email: string; isPlatformAdmin: boolean };
-};
+export type SignInResult =
+  | { kind: "session"; session: IssuedSession; user: { id: string; email: string; isPlatformAdmin: false } }
+  | { kind: "mfa"; token: string };
 
 export async function signIn(
   db: Database,
-  input: { email: unknown; password: unknown; ipHash: string; now?: Date },
+  input: {
+    email: unknown; password: unknown; ipHash: string; now?: Date;
+    mfa?: { preauthToken: string; returnPath: string };
+  },
 ): Promise<SignInResult> {
   const now = input.now ?? new Date();
   const email = normalizeEmail(input.email);
@@ -52,22 +55,26 @@ export async function signIn(
   if (!valid) throw new AppError("invalid_credentials", 401);
   if (user.status !== "active") throw new AppError("account_disabled", 403);
 
-  const session = await db.transaction(async (tx) => {
+  return db.transaction(async (tx): Promise<SignInResult> => {
     const [current] = await tx
-      .select({ status: users.status })
+      .select()
       .from(users)
       .where(eq(users.id, user.id))
       .for("update")
       .limit(1);
     if (!current || current.status !== "active") throw new AppError("account_disabled", 403);
-    const issued = await issueSession(tx, user.id, now);
+    if (current.passwordHash !== user.passwordHash || current.email !== email) throw new AppError("invalid_credentials", 401);
+    let result: SignInResult;
+    if (current.isPlatformAdmin) {
+      if (!input.mfa) throw new AppError("forbidden", 403);
+      const token = await createPasswordChallenge(tx, current, input.mfa.preauthToken, input.mfa.returnPath);
+      result = { kind: "mfa", token };
+    } else {
+      const session = await issueSession(tx, user.id, now);
+      result = { kind: "session", session, user: { id: current.id, email: current.email, isPlatformAdmin: false } };
+    }
     await resetThrottle(tx, key, now);
     await resetThrottle(tx, accountKey, now);
-    return issued;
+    return result;
   });
-
-  return {
-    session,
-    user: { id: user.id, email: user.email, isPlatformAdmin: user.isPlatformAdmin },
-  };
 }

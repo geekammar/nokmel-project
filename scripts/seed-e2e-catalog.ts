@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtures/founder-mfa";
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
@@ -41,6 +42,7 @@ const productPng = readFileSync("tests/fixtures/catalog-product.png").toString("
 
 const url = process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!url) throw new Error("E2E_DATABASE_URL or DATABASE_URL is required.");
+requireLocalFixtureDatabase(url);
 
 const connection = createDatabase(url);
 const db = connection.db;
@@ -52,14 +54,7 @@ async function main() {
   }
 
   const adminUser = await bootstrapFirstAdmin(db, { email: "admin@example.test", password });
-  const admin: Principal = {
-    userId: adminUser.id,
-    email: adminUser.email,
-    isPlatformAdmin: true,
-    sessionId: randomUUID(),
-    csrfTokenHash: "0".repeat(64),
-    sessionExpiresAt: new Date(Date.now() + 60_000),
-  };
+  const { principal: admin } = await seedVerifiedFounder(db, adminUser);
 
   const storeA = await createDraftStore(db, admin, { name: "Store A", operationKey: randomUUID() });
   const storeB = await createDraftStore(db, admin, { name: "Store B", operationKey: randomUUID() });

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
@@ -9,7 +10,6 @@ import {
   PREAUTH_COOKIE,
   SESSION_COOKIE,
 } from "../../src/shared/cookies";
-import { POST as loginRoute } from "../../src/app/api/auth/login/route";
 import { POST as createStoreRoute } from "../../src/app/api/admin/stores/route";
 import { POST as inviteRoute } from "../../src/app/api/admin/stores/[storeId]/invitations/route";
 import { POST as acceptRoute } from "../../src/app/api/invitations/accept/route";
@@ -74,20 +74,10 @@ function request(
   return req;
 }
 
-async function login(email: string): Promise<AuthCookies> {
-  const response = await loginRoute(
-    request("/api/auth/login", { email, password: PASSWORD, locale: "ar" }, { csrf: PREAUTH }),
-  );
-  expect(response.status).toBe(200);
-  return {
-    session: response.cookies.get(SESSION_COOKIE)!.value,
-    csrf: response.cookies.get(CSRF_COOKIE)!.value,
-  };
-}
-
 async function createAdmin(): Promise<AuthCookies> {
-  await bootstrapFirstAdmin(state.db, { email: "admin@example.com", password: PASSWORD });
-  return login("admin@example.com");
+  const user = await bootstrapFirstAdmin(state.db, { email: "admin@example.com", password: PASSWORD });
+  const { sessionToken, csrfToken } = await seedVerifiedFounder(state.db, user);
+  return { session: sessionToken, csrf: csrfToken };
 }
 
 async function createStore(admin: AuthCookies, name: string): Promise<string> {

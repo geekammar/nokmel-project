@@ -1,6 +1,10 @@
 export const errorCodes = [
   "invalid_input",
   "invalid_credentials",
+  "mfa_invalid",
+  "mfa_expired",
+  "mfa_step_up_required",
+  "mfa_enrollment_required",
   "account_disabled",
   "forbidden",
   "csrf_rejected",

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { invitations, memberships, sessions, stores, users } from "../../src/db/schema";
@@ -7,6 +8,7 @@ import {
   authenticateSession,
   bootstrapFirstAdmin,
   disableUserAccount,
+  hashPassword,
   hashToken,
   requireMerchantAccess,
   requirePlatformAdmin,
@@ -53,24 +55,9 @@ beforeEach(async () => {
   await truncateIdentityTables(db);
 });
 
-function principalFor(user: {
-  id: string;
-  email: string;
-  isPlatformAdmin: boolean;
-}): Principal {
-  return {
-    userId: user.id,
-    email: user.email,
-    isPlatformAdmin: user.isPlatformAdmin,
-    sessionId: randomUUID(),
-    csrfTokenHash: "0".repeat(64),
-    sessionExpiresAt: new Date(Date.now() + 60_000),
-  };
-}
-
 async function bootstrapAdmin(email = "admin@example.com") {
   const user = await bootstrapFirstAdmin(db, { email, password: PASSWORD });
-  return principalFor({ ...user, isPlatformAdmin: true });
+  return (await seedVerifiedFounder(db, user)).principal;
 }
 
 async function createStore(admin: Principal, name = "Demo Store") {
@@ -111,20 +98,23 @@ test("bootstrap creates exactly one platform admin with Argon2id credentials", a
 });
 
 test("sessions are opaque, hashed at rest, revocable and expire", async () => {
-  const admin = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  const [merchant] = await db.insert(users).values({
+    email: "merchant@example.com", passwordHash: await hashPassword(PASSWORD),
+  }).returning();
   await expect(
-    signIn(db, { email: admin.email, password: WRONG_PASSWORD, ipHash: "ip-a" }),
+    signIn(db, { email: merchant.email, password: WRONG_PASSWORD, ipHash: "ip-a" }),
   ).rejects.toMatchObject({ code: "invalid_credentials" });
 
-  const signed = await signIn(db, { email: admin.email, password: PASSWORD, ipHash: "ip-b" });
+  const signed = await signIn(db, { email: merchant.email, password: PASSWORD, ipHash: "ip-b" });
+  if (signed.kind !== "session") throw new Error("Expected a merchant session.");
   const [row] = await db.select().from(sessions).where(eq(sessions.id, signed.session.sessionId));
   expect(row.tokenHash).toBe(hashToken(signed.session.sessionToken));
   expect(row.tokenHash).not.toBe(signed.session.sessionToken);
   expect(row.csrfTokenHash).not.toBe(signed.session.csrfToken);
 
   const principal = await authenticateSession(db, signed.session.sessionToken);
-  expect(principal?.userId).toBe(admin.id);
-  expect(principal?.isPlatformAdmin).toBe(true);
+  expect(principal?.userId).toBe(merchant.id);
+  expect(principal?.isPlatformAdmin).toBe(false);
 
   const future = new Date(Date.now() + 1000 * 60 * 60 * 24 * 365);
   expect(await authenticateSession(db, signed.session.sessionToken, future)).toBeNull();
@@ -416,7 +406,7 @@ test("a duplicate membership rolls back without consuming the invitation", async
 });
 
 test("login throttling blocks repeated failures and resets after success", async () => {
-  await bootstrapAdmin("throttle@example.com");
+  await db.insert(users).values({ email: "throttle@example.com", passwordHash: await hashPassword(PASSWORD) });
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await expect(
       signIn(db, { email: "throttle@example.com", password: WRONG_PASSWORD, ipHash: "throttle-ip" }),

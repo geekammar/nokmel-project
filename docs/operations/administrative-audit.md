@@ -1,6 +1,6 @@
 # F01 administrative audit contract
 
-`appendAdministrativeAudit(tx, event)` is a server-only, append-only application API. A0 adds storage and the contract; A2/B/C will wire callers. Current endpoints do not emit audit rows.
+`appendAdministrativeAudit(tx, event)` is a server-only, append-only application API. A2 wires founder MFA transitions, store creation, invitation issue/revoke/accept, and account disable. Founder account disable records `founder.sessions.revoke`; merchant account disable records `merchant.account.disable`. The [founder MFA runbook](founder-mfa.md) covers external operator attribution.
 
 | Actions | Target and permitted changes |
 |---|---|

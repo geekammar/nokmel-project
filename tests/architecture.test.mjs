@@ -49,6 +49,10 @@ test("commerce stays independent from entry points, channels and agents", () => 
       if (target.startsWith("@node-rs/argon2") && !file.startsWith("modules/identity/")) {
         assert.fail(`${file} may only hash credentials through the identity module`);
       }
+      if (target === "otplib") {
+        assert.equal(file, "modules/identity/mfa-secrets.ts");
+        assert.ok(dependencies(file).includes("server-only"));
+      }
       if (file.startsWith("ui/") || file.startsWith("i18n/")) {
         assert.doesNotMatch(target, /^(db|modules|channels|agents|drizzle-orm|postgres)(\/|$)/, file);
       }

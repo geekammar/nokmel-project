@@ -211,6 +211,10 @@ const ar: IdentityCopy = {
   errors: {
     invalid_input: "بعض الحقول غير صالحة. راجعها ثم أعد المحاولة.",
     invalid_credentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+    mfa_invalid: "الرمز غير صالح أو استُخدم بالفعل. انتظر رمزاً جديداً أو تحقق من رمز الاسترداد.",
+    mfa_expired: "انتهت صلاحية التحقق. ابدأ تسجيل الدخول من جديد.",
+    mfa_step_up_required: "أكد رمز تطبيق المصادقة أدناه، ثم أعد الإجراء.",
+    mfa_enrollment_required: "يلزم إعداد المصادقة مع المشغّل المعتمد.",
     account_disabled: "هذا الحساب معطّل.",
     forbidden: "ليست لديك صلاحية لهذا الإجراء.",
     csrf_rejected: "انتهت صلاحية النموذج. أعد تحميل الصفحة.",
@@ -403,6 +407,10 @@ const en: IdentityCopy = {
   errors: {
     invalid_input: "Some fields are invalid. Review them and try again.",
     invalid_credentials: "The email or password is incorrect.",
+    mfa_invalid: "The code is invalid or already used. Wait for a new code or check your recovery code.",
+    mfa_expired: "Verification expired. Start sign-in again.",
+    mfa_step_up_required: "Confirm an authenticator code below, then retry the action.",
+    mfa_enrollment_required: "An authorized operator must set up your authenticator.",
     account_disabled: "This account is disabled.",
     forbidden: "You do not have permission for this action.",
     csrf_rejected: "The form expired. Reload the page.",

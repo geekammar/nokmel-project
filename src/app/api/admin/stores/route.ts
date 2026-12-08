@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { database } from "@/db/client";
 import { apiError, apiJson } from "@/http/api-response";
 import { assertSameOrigin, assertSessionCsrf, readJsonObject } from "@/http/request";
-import { authenticateSession, requirePlatformAdmin } from "@/modules/identity";
+import { authenticateSession, requireFreshPlatformAdmin, requirePlatformAdmin } from "@/modules/identity";
 import { createDraftStore } from "@/modules/stores";
 import { SESSION_COOKIE } from "@/shared/cookies";
 
@@ -14,6 +14,7 @@ export async function POST(request: NextRequest) {
       await authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value),
     );
     assertSessionCsrf(request, principal);
+    requireFreshPlatformAdmin(principal);
 
     const body = await readJsonObject(request);
     const result = await createDraftStore(db, principal, {

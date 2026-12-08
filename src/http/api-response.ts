@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { IssuedSession } from "@/modules/identity";
-import { AppError } from "@/modules/identity";
+import { AppError, MFA_CHALLENGE_SECONDS } from "@/modules/identity";
 import {
   CSRF_COOKIE,
   CSRF_HEADER,
+  MFA_PENDING_COOKIE,
   SESSION_COOKIE,
   csrfCookieOptions,
   sessionCookieOptions,
@@ -42,6 +43,13 @@ export function setSessionCookies(response: NextResponse, session: IssuedSession
 export function clearSessionCookies(response: NextResponse): void {
   response.cookies.set(SESSION_COOKIE, "", sessionCookieOptions(0));
   response.cookies.set(CSRF_COOKIE, "", csrfCookieOptions(0));
+}
+
+export function setMfaPendingCookie(response: NextResponse, token = ""): void {
+  response.cookies.set(MFA_PENDING_COOKIE, token, {
+    ...sessionCookieOptions(token ? MFA_CHALLENGE_SECONDS : 0),
+    sameSite: "strict",
+  });
 }
 
 export function csrfHeader(request: NextRequest): string | undefined {

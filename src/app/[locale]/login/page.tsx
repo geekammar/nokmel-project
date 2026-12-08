@@ -3,7 +3,7 @@ import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
 import { LoginForm } from "@/ui/login-form";
 import { PageHeader } from "@/ui/page-header";
-import { assertReturnPath } from "@/http/return-path";
+import { assertFounderReturnPath, assertReturnPath } from "@/http/return-path";
 import { optionalPageSession } from "../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +13,10 @@ export default async function LoginPage({ params, searchParams }: PageProps<"/[l
   if (!isLocale(locale)) notFound();
 
   const { next } = await searchParams;
-  const returnTo = typeof next === "string" ? assertReturnPath(next, locale) : null;
-
   const principal = await optionalPageSession();
+  const returnTo = principal && !principal.isPlatformAdmin
+    ? assertReturnPath(next, locale)
+    : assertFounderReturnPath(next, locale);
   if (principal) {
     redirect(returnTo ?? `/${locale}/${principal.isPlatformAdmin ? "admin" : "app"}`);
   }

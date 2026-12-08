@@ -17,6 +17,8 @@ export {
 } from "./sessions";
 export {
   requirePlatformAdmin,
+  requireFreshPlatformAdmin,
+  lockAdminSession,
   requireMerchantAccess,
   requireMerchantWorkspaceAccess,
   type MerchantAccess,
@@ -31,3 +33,8 @@ export {
 export { signIn, type SignInResult } from "./sign-in";
 export { bootstrapFirstAdmin } from "./bootstrap-admin";
 export { disableUserAccount } from "./disable-user";
+export { databaseTime, hasFreshMfa, lockFounder } from "./mfa-state";
+export {
+  cancelMfaChallenge, finishFounderRecovery, MFA_CHALLENGE_SECONDS,
+  recoverFounder, stepUpFounder, verifyFounderLogin,
+} from "./mfa";

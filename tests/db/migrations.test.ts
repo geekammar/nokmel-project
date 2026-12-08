@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { migrateDatabase } from "../../src/db/migrate";
 import { notificationIntents, orders } from "../../src/db/schema";
+import { authenticateSession, generateOpaqueToken, hashToken } from "../../src/modules/identity";
 import { openOrReuseAndAppend } from "../../src/modules/conversations";
 import { conversationSource, seedConversationFixture } from "../fixtures/conversations";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
@@ -62,6 +63,9 @@ test("migrations create the identity schema once on a clean database", async () 
       "conversation_telegram_policies",
       "conversation_telegram_prompts",
       "conversations",
+      "founder_mfa_challenges",
+      "founder_mfa_factors",
+      "founder_recovery_codes",
       "inventory",
       "inventory_reservations",
       "invitations",
@@ -99,7 +103,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(27);
+    expect(Number(before[0].count)).toBe(28);
   } finally {
     await firstConnection.close();
   }
@@ -111,7 +115,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(27);
+    expect(Number(after[0].count)).toBe(28);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -197,6 +201,8 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
+            and table_name not like 'founder_%'
+            and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
             and not (table_name = 'stores' and column_name in (
               'storefront_label_overrides', 'fulfillment_method', 'pickup_instructions_ar',
               'pickup_instructions_en', 'pickup_customer_name_requirement',
@@ -228,6 +234,8 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
+            and c.relname not like 'founder_%'
+            and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
             and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit|inventory_tracking)_not_null$'
@@ -649,12 +657,49 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 27 });
+      expect(ledger).toEqual({ count: 28 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
       `);
       expect(updated).toEqual({ name: "Legacy writer", delivery_customer_name_requirement: "required" });
+      expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0027 upgrades populated 0026, preserving merchant sessions without granting legacy founder access", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-founder-mfa-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 26);
+    const database = await createDisposableDatabase("founder_mfa_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const founderToken = generateOpaqueToken();
+      const merchantToken = generateOpaqueToken();
+      const insertLegacySession = (email: string, admin: boolean, token: string) => db.execute(sql`
+        with account as (
+          insert into users (email, password_hash, is_platform_admin)
+          values (${email}, 'synthetic', ${admin}) returning id
+        )
+        insert into sessions (user_id, token_hash, csrf_token_hash, expires_at)
+        select id, ${hashToken(token)}, 'synthetic', clock_timestamp() + interval '1 hour' from account
+      `);
+      await insertLegacySession("legacy-founder@example.test", true, founderToken);
+      await insertLegacySession("legacy-merchant@example.test", false, merchantToken);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      await insertLegacySession("old-app-merchant@example.test", false, generateOpaqueToken());
+      expect(await authenticateSession(db, founderToken)).toBeNull();
+      expect(await authenticateSession(db, merchantToken)).toMatchObject({ isPlatformAdmin: false });
+      expect(await db.execute(sql`select id from sessions where mfa_generation is null and mfa_verified_at is null`))
+        .toHaveLength(3);
+      expect(await db.execute(sql`select user_id from founder_mfa_factors`)).toHaveLength(0);
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
       await close();

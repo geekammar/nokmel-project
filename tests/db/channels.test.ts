@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { NextRequest } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -416,20 +417,9 @@ class FixtureProvider implements TelegramProvider {
   }
 }
 
-function principalFor(user: { id: string; email: string; isPlatformAdmin: boolean }): Principal {
-  return {
-    userId: user.id,
-    email: user.email,
-    isPlatformAdmin: user.isPlatformAdmin,
-    sessionId: randomUUID(),
-    csrfTokenHash: "0".repeat(64),
-    sessionExpiresAt: new Date(Date.now() + 60_000),
-  };
-}
-
 async function adminPrincipal(): Promise<Principal> {
   const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
-  return principalFor({ ...user, isPlatformAdmin: true });
+  return (await seedVerifiedFounder(db, user)).principal;
 }
 
 async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {
