@@ -6,6 +6,7 @@ import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
 import type { NotificationsCopy } from "@/i18n/notifications";
+import { myStoreCopy } from "@/i18n/my-store";
 
 type AttemptState =
   | "awaiting_telegram"
@@ -105,13 +106,15 @@ export function NotificationBotPanel({
   const [rotateOpen, setRotateOpen] = useState(false);
 
   const bot = overview.bot;
+  const settingsCopy = myStoreCopy[locale];
   const attempt = overview.attempt;
   const active = bot?.status === "active";
+  const hasTarget = active && overview.target?.active && overview.target.generation === bot.generation;
   const polling =
     attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
 
   useEffect(() => {
-    if (!polling) return;
+    if (!polling || disabled || !approved) return;
     let cancelled = false;
     const timer = window.setInterval(async () => {
       try {
@@ -130,7 +133,7 @@ export function NotificationBotPanel({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [polling, storeId]);
+  }, [polling, storeId, disabled, approved]);
 
   function fail(caught: unknown) {
     setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
@@ -206,7 +209,7 @@ export function NotificationBotPanel({
   }
 
   async function sendTest() {
-    if (pending || !active) return;
+    if (disabled || pending || !active || !bot.botUsername) return;
     setPending("test");
     setError(null);
     setNotice(null);
@@ -318,10 +321,12 @@ export function NotificationBotPanel({
       {bot && bot.status !== "revoked" ? (
         <div className="channel-state">
           {active ? (
-            failedDeliveries > 0 ? (
+            !hasTarget ? (
+              <StateMessage kind="warning">{settingsCopy.notificationNoTarget}</StateMessage>
+            ) : failedDeliveries > 0 ? (
               <StateMessage kind="warning">{copy.statusAttention}</StateMessage>
             ) : (
-              <StateMessage kind="success">{copy.statusOk}</StateMessage>
+              <StateMessage kind="info">{settingsCopy.notificationLinked}</StateMessage>
             )
           ) : (
             <StateMessage kind="info">{copy.linking}</StateMessage>
@@ -348,15 +353,17 @@ export function NotificationBotPanel({
           </dl>
         </div>
       ) : null}
-      {!bot && !disabled && approved ? (
+      {!bot ? (
         <StateMessage kind="info">{copy.statusNoBot}</StateMessage>
       ) : null}
       {bot?.status === "revoked" ? <StateMessage kind="warning">{copy.revoked}</StateMessage> : null}
 
-      {disabled || (!approved && !active) ? (
-        <p className="form-notice">{approved ? copy.readOnly : copy.disabledNotice}</p>
-      ) : (
+      {!disabled && !approved && !active ? (
+        <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
+      ) : null}
+      {!disabled && (approved || active) ? (
         <>
+          {managed && !owner && !active && !polling ? <p className="form-note">{settingsCopy.linkingOwner}</p> : null}
           {managed && approved && owner && !active && !polling ? (
             <ManagedBotPanel storeId={storeId} purpose="merchant" csrf={csrf} locale={locale} errors={errors} />
           ) : null}
@@ -412,15 +419,15 @@ export function NotificationBotPanel({
 
           {active ? (
             <div className="top-actions notification-actions">
-              <button
+              {bot.botUsername ? <button
                 className="button"
                 type="button"
                 onClick={sendTest}
                 disabled={pending !== null}
               >
                 {pending === "test" ? copy.testing : copy.test}
-              </button>
-              {!managed ? <button
+              </button> : null}
+              {!managed && approved ? <button
                 className="button button-secondary"
                 type="button"
                 onClick={() => setRotateOpen((value) => !value)}
@@ -439,7 +446,7 @@ export function NotificationBotPanel({
             </div>
           ) : null}
 
-          {!managed && active && rotateOpen ? (
+          {!managed && approved && active && rotateOpen ? (
             <form className="form-card form-card-flat" onSubmit={(event) => startSetup(event, true)} noValidate>
               <h3>{copy.rotateTitle}</h3>
               <p className="muted">{copy.rotateHint}</p>
@@ -527,7 +534,7 @@ export function NotificationBotPanel({
             </form>
           ) : null}
         </>
-      )}
+      ) : null}
 
       {notice ? <StateMessage kind="success">{notice}</StateMessage> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}

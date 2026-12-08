@@ -11,6 +11,7 @@ import { moneyInputValue, parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
 import { StorefrontLabelsEditor } from "./storefront-labels-editor";
 import type { CatalogCopy } from "@/i18n/catalog";
+import { myStoreCopy } from "@/i18n/my-store";
 
 type Settings = {
   id: string;
@@ -53,6 +54,8 @@ export function StoreSettingsForm({
   labels,
   errors,
   disabled,
+  pickup,
+  showShipping,
 }: {
   storeId: string;
   settings: Settings;
@@ -64,6 +67,8 @@ export function StoreSettingsForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  pickup: boolean;
+  showShipping: boolean;
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState(settings.nameAr);
@@ -112,7 +117,7 @@ export function StoreSettingsForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || pending) return;
-    const fee = shippingMode === "flat" ? parseMoneyInput(flatFee) : undefined;
+    const fee = !pickup && shippingMode === "flat" ? parseMoneyInput(flatFee) : undefined;
     if (fee === null || fee === 0) {
       setError(ar ? "أدخل رسوم شحن أكبر من صفر، أو اختر الشحن المجاني." : "Enter a shipping fee above zero, or select free shipping.");
       setFieldError("telegramFlatFeeMinor");
@@ -138,8 +143,8 @@ export function StoreSettingsForm({
           storefrontLabelOverrides: labelOverrides,
           categoryLayout,
           telegramStorefrontMode,
-          telegramDefaultZoneId: shippingMode === "zones" ? null : undefined,
-          telegramFlatFeeMinor: shippingMode === "free" ? 0 : fee,
+          telegramDefaultZoneId: !pickup && shippingMode === "zones" ? null : undefined,
+          telegramFlatFeeMinor: !pickup && shippingMode === "free" ? 0 : fee,
           defaultLocale,
           currency: "EGP",
           coverMediaId,
@@ -176,6 +181,7 @@ export function StoreSettingsForm({
             maxLength={80}
             required
             value={nameAr}
+            readOnly={disabled}
             onChange={(event) => setNameAr(event.target.value)}
             aria-invalid={fieldError === "nameAr" || undefined}
           />
@@ -189,6 +195,7 @@ export function StoreSettingsForm({
             maxLength={80}
             required
             value={nameEn}
+            readOnly={disabled}
             onChange={(event) => setNameEn(event.target.value)}
             aria-invalid={fieldError === "nameEn" || undefined}
           />
@@ -205,6 +212,7 @@ export function StoreSettingsForm({
             rows={3}
             required
             value={greetingAr}
+            readOnly={disabled}
             onChange={(event) => setGreetingAr(event.target.value)}
             aria-invalid={fieldError === "greetingAr" || undefined}
           />
@@ -219,6 +227,7 @@ export function StoreSettingsForm({
             rows={3}
             required
             value={greetingEn}
+            readOnly={disabled}
             onChange={(event) => setGreetingEn(event.target.value)}
             aria-invalid={fieldError === "greetingEn" || undefined}
           />
@@ -234,6 +243,7 @@ export function StoreSettingsForm({
           maxLength={20}
           required
           value={supportPhone}
+          readOnly={disabled}
           onChange={(event) => setSupportPhone(event.target.value)}
           aria-invalid={fieldError === "supportPhone" || undefined}
         />
@@ -256,7 +266,7 @@ export function StoreSettingsForm({
         </button>
       ) : null}
 
-      <details className="advanced-options">
+      <details className="advanced-options" open={showShipping || undefined}>
         <summary>{copy.advancedTitle}</summary>
         <div className="advanced-options-body">
           <p className="form-note">{copy.advancedHint}</p>
@@ -265,6 +275,7 @@ export function StoreSettingsForm({
               <label htmlFor="store-locale">{copy.defaultLocale}</label>
               <select
                 id="store-locale"
+                disabled={disabled || pending}
                 value={defaultLocale}
                 onChange={(event) => setDefaultLocale(event.target.value as "ar" | "en")}
               >
@@ -318,7 +329,7 @@ export function StoreSettingsForm({
             </div>
             <div className="field">
               <label htmlFor="telegram-shipping">{ar ? "طريقة حساب الشحن في Telegram" : "Telegram shipping pricing"}</label>
-              <select id="telegram-shipping" value={shippingMode} aria-describedby="telegram-shipping-hint"
+              <select id="telegram-shipping" value={shippingMode} aria-describedby="telegram-shipping-hint" disabled={pickup}
                 onChange={(event) => {
                   const mode = event.target.value;
                   if (mode === "zones" || mode === "flat" || mode === "free" || mode === "legacy") {
@@ -335,13 +346,13 @@ export function StoreSettingsForm({
               {shippingMode === "flat" ? (
                 <div className="field">
                   <label htmlFor="telegram-shipping-fee">{ar ? "رسوم الشحن بالجنيه" : "Shipping fee in EGP"}</label>
-                  <input id="telegram-shipping-fee" inputMode="decimal" dir="ltr" value={flatFee}
+                  <input id="telegram-shipping-fee" inputMode="decimal" dir="ltr" value={flatFee} disabled={pickup}
                     onChange={(event) => setFlatFee(event.target.value)}
                     aria-invalid={fieldError === "telegramFlatFeeMinor" || fieldError === "feeMinor" || undefined} />
                 </div>
               ) : null}
               <p id="telegram-shipping-hint" className="form-note">
-                {shippingMode === "zones"
+                {pickup ? myStoreCopy[locale].pickupShipping : shippingMode === "zones"
                   ? ar ? "اضبط التغطية والرسوم من إعدادات الشحن. يمكن للمشتري اختيار نطاق أو البحث باسم الوجهة."
                     : "Set coverage and fees in Shipping settings. Buyers can choose a zone or search by destination."
                   : ar ? "استخدم الإخفاء عندما تنطبق نفس الرسوم على كل العناوين التي تقبلها. يظل عنوان التوصيل مطلوبًا."

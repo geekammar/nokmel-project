@@ -60,9 +60,9 @@ async function openTelegramSettings(page: Page, locale: "ar" | "en") {
   await page.getByRole("link", { name: locale === "ar" ? "متجري" : "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await page
-    .getByRole("link", { name: locale === "ar" ? "بوتات تيليجرام" : "Telegram bots" })
+    .getByRole("link", { name: locale === "ar" ? /^متجرك على تيليجرام/ : /^Your Telegram store/ })
     .click();
-  await expect(page).toHaveURL(/\/settings\/telegram$/);
+  await expect(page).toHaveURL(/\/settings\/telegram\?return=storefront#channel-title$/);
   await waitForHydration(page);
 }
 
@@ -287,7 +287,7 @@ test("a crafted next parameter never opens an external destination", async ({ br
   }
 });
 
-test("an active storefront bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
+test("an active store with a verified bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
   test.setTimeout(120_000);
   for (const locale of ["ar", "en"] as const) {
     const context = await browser.newContext({ viewport: { width: 360, height: 800 } });

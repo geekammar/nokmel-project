@@ -1,0 +1,239 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
+import { channelConnections, memberships, stores, users } from "../../src/db/schema";
+import { channelCopy } from "../../src/i18n/channel";
+import { dashboardCopy } from "../../src/i18n/dashboard";
+import { myStoreCopy } from "../../src/i18n/my-store";
+import { paymentsCopy } from "../../src/i18n/payments";
+import { salesProcessCopy } from "../../src/i18n/sales-process";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+import { appearanceStorageKey } from "../../src/ui/appearance-preference";
+
+const databaseUrl = process.env.E2E_DATABASE_URL;
+const email = "merchant-d@example.test";
+const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+
+test.skip(!databaseUrl, "E2E_DATABASE_URL is required for My store browser tests.");
+
+async function fixtureStore(status: "draft" | "active" | "suspended", bot?: "verified" | "unverified") {
+  if (!databaseUrl) throw new Error("E2E database is required.");
+  const { db, close } = createDatabase(databaseUrl);
+  try {
+    return await db.transaction(async (tx) => {
+      const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email));
+      if (!owner) throw new Error("Catalog merchant fixture is missing.");
+      const storeId = randomUUID();
+      await tx.insert(stores).values({
+        id: storeId, status, createdBy: owner.id,
+        name: "Fixture Shop", nameEn: "Fixture Shop", nameAr: "متجر تجريبي",
+      });
+      await tx.insert(memberships).values({ storeId, userId: owner.id, role: "owner" });
+      const providerBotId = String(BigInt(`0x${storeId.slice(0, 12).replaceAll("-", "")}`));
+      const botUsername = `fixture_${providerBotId}_bot`;
+      if (bot) {
+        await tx.insert(channelConnections).values({
+          storeId, provider: "telegram", status: "active", botUsername, providerBotId,
+          activatedAt: new Date(), providerVerifiedAt: bot === "verified" ? new Date() : null,
+          botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+          webhookSecretCiphertext: "fixture", webhookUrl: "https://example.test/webhook",
+          linkedByUserId: owner.id,
+        });
+      }
+      return { storeId, buyerLink: `https://t.me/${botUsername}` };
+    });
+  } finally {
+    await close();
+  }
+}
+
+async function signIn(page: Page, locale: "ar" | "en") {
+  await page.goto(`/${locale}/login`);
+  const token = (await page.context().cookies()).find((cookie) => cookie.name === PREAUTH_COOKIE)?.value;
+  if (!token) throw new Error("Missing pre-authentication cookie.");
+  const response = await page.request.post("/api/auth/login", {
+    headers: { origin: new URL(page.url()).origin, [CSRF_HEADER]: token },
+    data: { email, password, locale },
+  });
+  expect(response.status()).toBe(200);
+}
+
+async function checkWidth(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 880 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+for (const locale of ["ar", "en"] as const) {
+  for (const appearance of ["light", "dark"] as const) {
+    test(`My store groups and keyboard navigation: ${locale}, ${appearance}`, async ({ page }, info) => {
+      test.setTimeout(60_000);
+      const copy = myStoreCopy[locale];
+      const { storeId, buyerLink } = await fixtureStore("active", "verified");
+      await page.addInitScript(({ key, mode }) => localStorage.setItem(key, mode), {
+        key: appearanceStorageKey, mode: appearance,
+      });
+      await signIn(page, locale);
+      const path = `/${locale}/app/stores/${storeId}/settings`;
+      await page.goto(path);
+      await expect(page.locator("html")).toHaveAttribute("data-merchant-appearance", appearance);
+      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      const hub = page.locator("main");
+      await expect(hub.getByRole("heading", { level: 1 })).toHaveText(dashboardCopy[locale].settings.title);
+      await expect(hub.getByRole("heading", { name: locale === "ar" ? "متجر تجريبي" : "Fixture Shop" })).toBeVisible();
+      await expect(hub.getByRole("region", { name: copy.customerExperience })).toBeVisible();
+      await expect(hub.getByRole("region", { name: copy.salesOperations })).toContainText(copy.inventoryOn);
+      const channels = hub.getByRole("region", { name: copy.channels });
+      await expect(channels.getByRole("link", { name: `${copy.storeBot} ${copy.linked}` })).toHaveAttribute(
+        "href", `${path}/telegram?return=storefront#channel-title`,
+      );
+      await expect(channels.getByRole("link", { name: `${copy.notificationBot} ${copy.unlinked}` })).toHaveAttribute(
+        "href", `${path}/telegram?return=merchant#notifications-title`,
+      );
+
+      const preview = hub.getByRole("link", { name: copy.previewStore });
+      await expect(preview).toHaveAttribute("href", path.replace(/settings$/, "preview"));
+      const open = hub.getByRole("link", { name: copy.openStore });
+      await expect(open).toHaveAttribute("href", buyerLink);
+      const share = hub.getByText(copy.shareStore, { exact: true });
+      const shareButton = hub.getByRole("button", { name: channelCopy[locale].copyStoreLink });
+      await preview.focus();
+      await page.keyboard.press("Tab");
+      await expect(open).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(share).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(hub.getByLabel(channelCopy[locale].storeLinkLabel)).toHaveValue(buyerLink);
+      await expect(shareButton).toBeVisible();
+
+      for (const width of [320, 360, 1280]) {
+        await checkWidth(page, width);
+        if (process.env.MXF_CAPTURE === "1") {
+          await page.screenshot({ path: info.outputPath(`hub-${locale}-${appearance}-${width}.png`), fullPage: true });
+        }
+      }
+      await channels.getByRole("link", { name: `${copy.notificationBot} ${copy.unlinked}` }).click();
+      await expect(page).toHaveURL(`${path}/telegram?return=merchant#notifications-title`);
+      await expect(page.locator("#notifications-title")).toBeVisible();
+      await hub.getByRole("link", { name: copy.back }).click();
+      await expect(page).toHaveURL(path);
+    });
+  }
+}
+
+test("pickup eligibility, independent contact fields and inventory re-enable review", async ({ page }) => {
+  test.setTimeout(90_000);
+  const sales = salesProcessCopy.en;
+  const copy = myStoreCopy.en;
+  const { storeId } = await fixtureStore("active");
+  const path = `/en/app/stores/${storeId}/settings`;
+  await signIn(page, "en");
+  await page.goto(path);
+  await expect(page.getByText(copy.noBuyerLink)).toBeVisible();
+  await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
+  await expect(page.getByText(copy.shareStore)).toHaveCount(0);
+  await page.getByRole("link", { name: /Shipping zones/ }).click();
+  await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toBeVisible();
+  await page.getByRole("link", { name: copy.shippingPricing }).click();
+  await expect(page.getByLabel("Telegram shipping pricing")).toBeEnabled();
+  await page.getByRole("link", { name: copy.back }).click();
+  await page.getByRole("link", { name: /Sales process & fulfillment/ }).click();
+  const pickup = page.getByRole("radio", { name: /Store pickup/ });
+  const delivery = page.getByRole("radio", { name: /^Delivery/ });
+  const save = page.getByRole("button", { name: sales.save, exact: true });
+  await expect(delivery).toBeChecked();
+  await pickup.check();
+  await expect(page.getByText(sales.walletDisabled)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await checkWidth(page, 320);
+  await page.getByRole("link", { name: sales.managePayments }).click();
+
+  const wallet = paymentsCopy.en.wallet;
+  await page.getByRole("button", { name: wallet.activate }).click();
+  await page.getByLabel(wallet.recipientName).fill("Fixture Recipient");
+  await page.getByLabel(wallet.recipientPhone).fill("01000000009");
+  await page.getByRole("button", { name: wallet.save }).click();
+  await expect(page.getByText(wallet.saved)).toBeVisible();
+
+  await page.goto(`${path}/fulfillment`);
+  await page.locator("#delivery-name-requirement").selectOption("hidden");
+  await pickup.check();
+  await expect(page.getByText(sales.walletReady)).toBeVisible();
+  await page.getByLabel(sales.instructionsAr).fill("الاستلام من الباب الرئيسي");
+  await page.getByLabel(sales.instructionsEn).fill("Pick up at the front door");
+  await page.locator("#pickup-name-requirement").selectOption("optional");
+  await page.locator("#pickup-phone-requirement").selectOption("hidden");
+  const inventory = page.getByLabel(sales.inventoryEnabled);
+  await inventory.uncheck();
+  await save.click();
+  await expect(page.getByText(sales.saved)).toBeVisible();
+  await page.reload();
+  await expect(pickup).toBeChecked();
+  await expect(page.locator("#pickup-name-requirement")).toHaveValue("optional");
+  await expect(page.locator("#pickup-phone-requirement")).toHaveValue("hidden");
+  await delivery.check();
+  await expect(page.locator("#delivery-name-requirement")).toHaveValue("hidden");
+  await pickup.check();
+  await expect(inventory).not.toBeChecked();
+  await inventory.check();
+  await save.click();
+  await expect(page.locator("main").getByRole("alert")).toContainText(/review/i);
+  await page.getByLabel(sales.inventoryReviewConfirm).check();
+  await save.click();
+  await expect(page.getByText(sales.saved)).toBeVisible();
+
+  await page.goto(`${path}/shipping`);
+  await expect(page.getByText(copy.pickupShipping)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toHaveCount(0);
+  await page.goto(`${path}/storefront?return=storefront#telegram-shipping`);
+  await expect(page.getByLabel("Telegram shipping pricing")).toBeDisabled();
+  await page.goto(`${path}/payments`);
+  await expect(page.getByText(copy.codDeliveryOnly)).toBeVisible();
+  await expect(page.getByLabel(paymentsCopy.en.cod.enabled)).toBeDisabled();
+  await page.getByLabel(wallet.enabled).uncheck();
+  await expect(page.getByText(copy.pickupBlocked)).toBeVisible();
+  await page.getByRole("button", { name: wallet.save }).click();
+  await expect(page.getByText(wallet.saved)).toBeVisible();
+  await page.goto(path);
+  await expect(page.getByRole("link", { name: /^Payments/ })).toContainText(copy.pickupBlocked);
+  await expect(page.getByRole("link", { name: /Shipping zones/ })).toHaveCount(0);
+});
+
+test("unverified, draft and suspended storefronts never offer customer open or share", async ({ page }) => {
+  test.setTimeout(60_000);
+  const copy = myStoreCopy.en;
+  await signIn(page, "en");
+  const cases = [
+    { status: "active", bot: "unverified", notice: copy.noBuyerLink },
+    { status: "draft", bot: "verified", notice: copy.draft },
+    { status: "suspended", bot: "verified", notice: copy.suspended },
+  ] as const;
+  for (const { status, bot, notice } of cases) {
+    const { storeId } = await fixtureStore(status, bot);
+    const path = `/en/app/stores/${storeId}/settings`;
+    await page.goto(path);
+    await expect(page.getByText(notice)).toBeVisible();
+    await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
+    await expect(page.getByText(copy.shareStore)).toHaveCount(0);
+    if (bot === "unverified") {
+      await expect(page.getByRole("link", {
+        name: `${copy.storeBot} ${copy.connectionNeedsAttention}`,
+      })).toBeVisible();
+    }
+    await page.goto(`${path}/telegram?return=storefront#channel-title`);
+    await expect(page.getByLabel(channelCopy.en.storeLinkLabel)).toHaveCount(0);
+    if (bot === "unverified") {
+      await expect(page.locator(".channel-panel").getByRole("status")).toContainText(copy.connectionNeedsAttention);
+    }
+    if (status === "suspended") {
+      await expect(page.getByText(copy.suspended)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Disconnect store bot" })).toHaveCount(0);
+      await page.goto(`${path}/fulfillment`);
+      await expect(page.locator("#delivery-name-requirement")).toBeDisabled();
+      await expect(page.getByRole("button", { name: salesProcessCopy.en.save })).toBeDisabled();
+      await page.goto(`${path}/shipping`);
+      await expect(page.getByRole("button", { name: "Add a shipping zone" })).toHaveCount(0);
+    }
+  }
+});

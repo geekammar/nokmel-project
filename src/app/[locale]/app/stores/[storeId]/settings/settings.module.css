@@ -1,0 +1,60 @@
+.hub {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity,
+.group {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.identityHeading,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.identity h2,
+.group h2,
+.identity p {
+  margin: 0;
+}
+
+.actions a {
+  min-inline-size: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.share {
+  min-inline-size: 0;
+}
+
+.share summary {
+  color: var(--link);
+  cursor: pointer;
+  inline-size: fit-content;
+  padding-block: 0.5rem;
+}
+
+.share summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.share :global(.store-link-panel) {
+  margin-block-start: 0.5rem;
+}
+
+@media (min-width: 64rem) {
+  .group :global(.settings-list) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .group :global(.settings-link) {
+    block-size: 100%;
+  }
+}

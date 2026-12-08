@@ -5,10 +5,13 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
+import { myStoreCopy } from "@/i18n/my-store";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings, listShippingZones } from "@/modules/stores";
 import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
+import { StateMessage } from "@/ui/state-message";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { SettingsHeading } from "../settings-heading";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +24,10 @@ export default async function MerchantShippingSettingsPage({
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
-  let storeStatus: "draft" | "active" | "suspended";
+  let store;
   let zones;
   try {
-    const settings = await getStoreSettings(db, principal, storeId);
-    storeStatus = settings.access.storeStatus;
+    ({ settings: store } = await getStoreSettings(db, principal, storeId));
     zones = await listShippingZones(db, principal, storeId);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -37,19 +39,20 @@ export default async function MerchantShippingSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const readOnly = storeStatus === "suspended";
+  const settingsCopy = myStoreCopy[locale];
+  const readOnly = store.status === "suspended";
+  const pickup = store.fulfillmentMethod === "pickup";
 
   return (
     <div className="workspace-stack">
-      <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/settings`}>
-            {copy.common.back}
-          </Link>
-        </p>
-        <h1>{dashboard.pages.shipping.title}</h1>
-        <p className="muted">{dashboard.pages.shipping.description}</p>
-      </div>
+      <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.shipping} />
+      {readOnly ? <StateMessage kind="warning">{settingsCopy.suspended}</StateMessage> : null}
+      {pickup ? <StateMessage kind="info">{settingsCopy.pickupShipping}</StateMessage> : null}
+      {!pickup && !readOnly ? (
+        <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/settings/storefront?return=storefront#telegram-shipping`}>
+          {settingsCopy.shippingPricing}
+        </Link>
+      ) : null}
       <ShippingZonesPanel
         storeId={storeId}
         zones={zones}
@@ -58,7 +61,7 @@ export default async function MerchantShippingSettingsPage({
         common={copy.common}
         labels={copy.labels}
         errors={identity.errors}
-        disabled={readOnly}
+        disabled={readOnly || pickup}
       />
     </div>
   );

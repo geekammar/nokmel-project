@@ -10,7 +10,7 @@ import { StateMessage } from "./state-message";
 type Settings = { enabled: boolean; revision: number };
 
 export function CashOnDeliverySettingsPanel({
-  storeId, settings, walletEnabled, csrf, copy, errors, disabled,
+  storeId, settings, walletEnabled, csrf, copy, errors, disabled, unavailableNote,
 }: {
   storeId: string;
   settings: Settings;
@@ -19,6 +19,7 @@ export function CashOnDeliverySettingsPanel({
   copy: PaymentsCopy["cod"];
   errors: Record<string, string>;
   disabled: boolean;
+  unavailableNote?: string;
 }) {
   const router = useRouter();
   const [saved, setSaved] = useState(settings);
@@ -53,7 +54,7 @@ export function CashOnDeliverySettingsPanel({
   return (
     <form className="form-card" onSubmit={save}>
       <h2>{copy.title}</h2>
-      <p className="muted">{copy.description}</p>
+      <p className="muted">{unavailableNote ?? copy.description}</p>
       <label className="check-field">
         <input type="checkbox" checked={enabled} disabled={disabled || pending}
           onChange={(event) => {
@@ -63,7 +64,7 @@ export function CashOnDeliverySettingsPanel({
           }} />
         <span>{copy.enabled}</span>
       </label>
-      {!enabled && !walletEnabled ? <p className="form-notice">{copy.noMethods}</p> : null}
+      {!unavailableNote && !enabled && !walletEnabled ? <p className="form-notice">{copy.noMethods}</p> : null}
       {!disabled ? (
         <button type="submit" className="button" disabled={pending || saved.enabled === enabled}>{copy.save}</button>
       ) : null}

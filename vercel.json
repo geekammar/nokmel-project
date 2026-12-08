@@ -6,7 +6,8 @@
       "feat/conversations-inbox": false,
       "fix/conversations-e-acceptance": false,
       "feat/conversation-ux-refinement": false,
-      "feat/mx-e-commerce-inbox": false
+      "feat/mx-e-commerce-inbox": false,
+      "feat/mx-f-my-store": false
     }
   }
 }

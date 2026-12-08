@@ -137,11 +137,11 @@ test("merchant reviews the Telegram channel panel at phone width", async ({ page
   await openStore(page, "Store A");
   await page.getByRole("link", { name: "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
-  await page.getByRole("link", { name: "Telegram bots" }).click();
-  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/telegram$/);
+  await page.getByRole("link", { name: /^Your Telegram store/ }).click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/telegram\?return=storefront#channel-title$/);
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 2, name: "Telegram store bot" })).toBeVisible();
-  await expect(page.getByText("Bot linking is disabled in this environment.")).toBeVisible();
+  await expect(page.locator(".channel-panel").getByText("Linking is currently unavailable for this bot.")).toBeVisible();
   await expectPhoneWidth(page);
 
   const storeId = new URL(page.url()).pathname.split("/")[4];
