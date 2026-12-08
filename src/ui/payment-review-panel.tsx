@@ -65,14 +65,15 @@ export function PaymentReviewPanel({
   }
 
   async function review(decision: "verified" | "rejected") {
-    if (!canReview || evidence.review || reason.trim().length < 3 ||
+    const submittedReason = reason.trim();
+    if (!canReview || evidence.review || submittedReason.length < 3 ||
         (decision === "rejected" && !canReject) ||
         submission.current.busy || submission.current.blockedVersion === expectedVersion) return;
     submission.current.busy = true;
     setPending(decision);
     setError(null);
     setStatus(null);
-    const key = `${expectedVersion}:${decision}`;
+    const key = JSON.stringify([expectedVersion, decision, submittedReason]);
     keys.current[key] ??= crypto.randomUUID();
     try {
       await postJson(
@@ -80,7 +81,7 @@ export function PaymentReviewPanel({
         {
           evidenceId: evidence.evidenceId,
           decision,
-          reason,
+          reason: submittedReason,
           expectedVersion,
           operationKey: keys.current[key],
         },

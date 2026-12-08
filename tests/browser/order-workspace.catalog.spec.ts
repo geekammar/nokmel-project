@@ -149,10 +149,27 @@ for (const locale of ["ar", "en"] as const) {
         .toHaveLength(0);
 
       const reviewRequests: string[] = [];
+      const retryKeys: string[] = [];
       await page.route("**/payment/review", async (route) => {
-        reviewRequests.push(route.request().postDataJSON().decision);
+        const request = route.request().postDataJSON();
+        if (locale === "en" && retryKeys.length < 2) {
+          retryKeys.push(request.operationKey);
+          await route.abort();
+          return;
+        }
+        if (locale === "en") retryKeys.push(request.operationKey);
+        reviewRequests.push(request.decision);
         await route.continue();
       });
+      if (locale === "en") {
+        await reason.fill("First synthetic reason.");
+        for (const count of [1, 2]) {
+          await verify.click();
+          await expect.poll(() => retryKeys.length).toBe(count);
+          await expect(page.locator(".payment-review .form-error")).toBeVisible();
+          await expect(verify).toBeEnabled();
+        }
+      }
       await reason.fill("Synthetic wallet match after refresh.");
       await expect(verify).toBeEnabled();
       await verify.evaluate((button: HTMLButtonElement) => {
@@ -161,6 +178,11 @@ for (const locale of ["ar", "en"] as const) {
       });
       await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
       expect(reviewRequests).toEqual(["verified"]);
+      if (locale === "en") {
+        expect(retryKeys).toHaveLength(3);
+        expect(retryKeys[0]).toBe(retryKeys[1]);
+        expect(retryKeys[2]).not.toBe(retryKeys[1]);
+      }
       expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))
         .toHaveLength(1);
 

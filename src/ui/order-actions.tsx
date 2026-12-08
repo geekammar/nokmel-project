@@ -66,7 +66,7 @@ export function OrderActions({
     setPending(command);
     setError(null);
     setNotice(null);
-    const key = `${revision}:${command}`;
+    const key = JSON.stringify([revision, command, fields]);
     const operationKey = submission.keys.get(key) ?? crypto.randomUUID();
     submission.keys.set(key, operationKey);
     try {
