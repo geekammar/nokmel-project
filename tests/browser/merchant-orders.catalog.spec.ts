@@ -3,15 +3,20 @@ import { createOrderStore } from "./fixtures/merchant-order-store";
 
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for order browser tests.");
 
-async function signIn(page: Page, locale: "ar" | "en", merchant: "d" | "e") {
-  await page.goto(`/${locale}/login`);
+async function signIn(page: Page, locale: "ar" | "en", merchant: "d" | "e", destination?: string) {
+  if (destination) {
+    await page.goto(destination);
+    await expect(page).toHaveURL(`/${locale}/login?next=${encodeURIComponent(destination)}`);
+  } else {
+    await page.goto(`/${locale}/login`);
+  }
   const ar = locale === "ar";
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(`merchant-${merchant}@example.test`);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(
     process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
   );
   await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(destination ?? `/${locale}/app`);
 }
 
 const copy = {
@@ -32,7 +37,7 @@ const copy = {
 };
 
 for (const locale of ["ar", "en"] as const) {
-  test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page }) => {
+  test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page, context }) => {
     test.setTimeout(60_000);
     const labels = copy[locale];
     const storeId = await createOrderStore("active", [
@@ -75,6 +80,8 @@ for (const locale of ["ar", "en"] as const) {
     expect(attentionFirst).not.toContain("BUYER-PROOF");
     await next.click();
     await expect(page).toHaveURL(/view=attention&orderCursor=/);
+    const attentionUrl = new URL(page.url());
+    const attentionDestination = attentionUrl.pathname + attentionUrl.search;
     await expect(rows).toHaveCount(2);
     const attentionSecond = await refs();
     expect(new Set([...attentionFirst, ...attentionSecond]).size).toBe(22);
@@ -123,6 +130,11 @@ for (const locale of ["ar", "en"] as const) {
     await next.click();
     await expect(rows).toHaveCount(3);
     expect(new Set([...allFirst, ...await refs()]).size).toBe(23);
+
+    await context.clearCookies();
+    await signIn(page, locale, "d", attentionDestination);
+    await expect(filters.getByRole("link", { name: labels.attention })).toHaveAttribute("aria-current", "page");
+    await expect(rows.locator(".entity-title")).toHaveText(attentionSecond);
   });
 }
 
