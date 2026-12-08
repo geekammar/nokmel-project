@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { decodeInboxCursor, encodeInboxCursor } from "@/http/conversation-cursor";
 import { conversationsCopy } from "@/i18n/conversations";
@@ -73,6 +73,9 @@ export default async function MerchantConversationsPage({
     });
     readiness = await loadConversationRouteReadiness(db, storeId);
   } catch (error) {
+    if (cursorValue && error instanceof AppError && error.code === "invalid_input" && error.field === "cursor") {
+      redirect(conversationInboxHref(locale, storeId));
+    }
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
     }

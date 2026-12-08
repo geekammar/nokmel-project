@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
@@ -56,6 +56,9 @@ export default async function MerchantOrdersPage({
           cursor: orderCursor,
         });
   } catch (error) {
+    if (orderCursor && error instanceof AppError && error.code === "invalid_input" && error.field === "cursor") {
+      redirect(viewHref(activeView));
+    }
     if (
       error instanceof AppError &&
       ["forbidden", "not_found", "invalid_input"].includes(error.code)

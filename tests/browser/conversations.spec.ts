@@ -354,10 +354,16 @@ test("an inbox page restores its cursor after reading a conversation", async ({ 
   expect(response.ok()).toBe(true);
   const { nextCursor, waitingForMerchant, items } = await response.json();
   expect(nextCursor).toBeTruthy();
-  const olderInbox = `/en/app/stores/${storeId}/conversations?cursor=${nextCursor}`;
+  const inbox = `/en/app/stores/${storeId}/conversations`;
+  const firstRow = page.locator(`a.conversation-row[href*="/${items[0].id}"]`);
+  await page.goto(`${inbox}?cursor=expired`);
+  await expect(page).toHaveURL(inbox);
+  await expect(firstRow).toBeVisible();
+
+  const olderInbox = `${inbox}?cursor=${nextCursor}`;
   await page.goto(olderInbox);
   await expect(page.getByTestId("waiting-count")).toHaveText(String(waitingForMerchant));
-  await expect(page.locator(`a.conversation-row[href*="/${items[0].id}"]`)).toHaveCount(0);
+  await expect(firstRow).toHaveCount(0);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`\\?cursor=${nextCursor}$`));
   const row = page.locator(".conversation-row").first();

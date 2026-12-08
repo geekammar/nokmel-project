@@ -88,6 +88,11 @@ for (const locale of ["ar", "en"] as const) {
     await page.reload();
     await expect(rows.locator(".entity-title")).toHaveText(attentionSecond);
 
+    await page.goto(`${orders}?view=attention&orderCursor=expired`);
+    await expect(page).toHaveURL(new RegExp(`${orders}\\?view=attention$`));
+    await expect(rows.locator(".entity-title")).toHaveText(attentionFirst);
+    await page.goto(attentionDestination);
+
     // Switching views from page two clears its cursor; transfer pagination
     // then issues its own view-specific links.
     await filters.getByRole("link", { name: labels.transfers }).click();
