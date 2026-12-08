@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
@@ -62,11 +62,12 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
 }
 
 test("an empty new store shows one next step, the setup details and no zero panels", async ({ page }) => {
+  const storeId = await createOrderStore("draft", []);
   await page.setViewportSize({ width: 360, height: 800 });
-  await login(page, "merchant-c@example.test", "ar");
-  await openStore(page, "Store C", "ar");
+  await login(page, "merchant-d@example.test", "ar");
+  await page.goto(`/ar/app/stores/${storeId}`);
 
-  await expect(page.getByRole("heading", { level: 1, name: "Store C" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "MX-B Orders Fixture" })).toBeVisible();
 
   // One primary next step: identity.
   const nextCard = page.locator(".home-card-next");
@@ -107,10 +108,10 @@ test("an empty new store shows one next step, the setup details and no zero pane
 });
 
 test("a completed setup step advances the home after a reload", async ({ page }) => {
+  const storeId = await createOrderStore("draft", []);
   await page.setViewportSize({ width: 360, height: 800 });
-  await login(page, "merchant-c@example.test", "ar");
-  await openStore(page, "Store C", "ar");
-  const storeId = storeIdOf(page);
+  await login(page, "merchant-d@example.test", "ar");
+  await page.goto(`/ar/app/stores/${storeId}`);
 
   await expect(page.locator(".home-card-next")).toContainText("هوية المتجر");
 
@@ -149,8 +150,8 @@ test("a working store shows real attention counts that match the filtered lists"
   await expect(page.getByRole("heading", { level: 1, name: "Store D" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
 
-  const ordersCard = page.locator(".home-card", { hasText: "Orders that need action" });
-  const transfersCard = page.locator(".home-card", { hasText: "Transfers awaiting review" });
+  const ordersCard = page.getByRole("link", { name: /Review orders/ });
+  const transfersCard = page.getByRole("link", { name: /Review transfers/ });
   await expect(ordersCard).toBeVisible();
   await expect(transfersCard).toBeVisible();
   const ordersCount = Number((await ordersCard.locator(".home-card-count").innerText()).trim());
@@ -172,7 +173,7 @@ test("a working store shows real attention counts that match the filtered lists"
 
   // The transfers card opens the filtered review list with the same count.
   await page.goto(`/en/app/stores/${storeId}`);
-  await page.locator(".home-card", { hasText: "Transfers awaiting review" }).click();
+  await transfersCard.click();
   await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders\\?view=transfers$`));
   await expect(page.getByRole("heading", { name: "Transfers awaiting review" })).toBeVisible();
   await expect(page.locator(".order-list .order-card")).toHaveCount(transfersCount);
@@ -188,7 +189,8 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
 
   await expect(page.getByRole("heading", { level: 1, name: "Store B" })).toBeVisible();
   await expect(page.locator(".home-card-next")).toContainText("Store bot connected");
-  await expect(page.locator(".home-card-next")).toContainText("Link the store bot");
+  await expect(page.locator(".home-card-next")).toContainText("Open Telegram settings");
+  await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
   await expectNoHorizontalScroll(page, 360);
@@ -205,8 +207,8 @@ test("an active store with nothing to do shows the nearest action instead of zer
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
 
-  await expect(page.getByRole("heading", { name: "ابدأ باستقبال الطلبات" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "لا شيء يحتاج تدخلك الآن" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
+  await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "إضافة منتج", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
 
@@ -217,15 +219,15 @@ test("an active store with nothing to do shows the nearest action instead of zer
   await expect(page.getByRole("heading", { name: "كل الطلبات" })).toHaveCount(0);
 });
 
-test("a store whose orders are all handled shows the calm state, not onboarding (MED-02)", async ({ page }) => {
+test("a store with handled orders shows the quiet state and a link to the order history", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-f@example.test", "ar");
   await openStore(page, "Store F", "ar");
   const storeId = storeIdOf(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "متجر و" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "لا شيء يحتاج تدخلك الآن" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "ابدأ باستقبال الطلبات" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
+  await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك", exact: true })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
@@ -238,7 +240,7 @@ test("a store whose orders are all handled shows the calm state, not onboarding 
   await expect(card.locator(".badge-state-no-action")).toHaveText("لا يحتاج إجراء");
   await expect(card.locator(".badge-order-collected")).toHaveText("مكتمل");
   await expect(card.locator(".badge-payment-cod_collected")).toHaveText("تم تحصيل COD");
-  await expect(page.getByText("لا توجد طلبات تحتاج انتباهك الآن.")).toBeVisible();
+  await expect(page.locator(".order-list")).toHaveCount(1);
 
   // #24 shipment details survive the display changes on the detail page.
   await card.getByRole("link", { name: "فتح الطلب" }).click();
@@ -248,30 +250,70 @@ test("a store whose orders are all handled shows the calm state, not onboarding 
   await expect(page.getByText("لا توجد خطوة مطلوبة.")).toHaveCount(1);
 });
 
-test("captures home states at RTL/LTR and dark viewports", async ({ browser }) => {
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: buyer proof stays out of tasks and suspension explains read-only access`, async ({ page }) => {
+    const waitingStore = await createOrderStore("active", [{
+      orderNumber: "AWAITING-PROOF",
+      paymentMethod: "manual_wallet",
+      paymentStatus: "wallet_awaiting_proof",
+    }]);
+    const suspendedStore = await createOrderStore("suspended", [{ orderNumber: "SUSPENDED-COD" }]);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "merchant-d@example.test", locale);
+    const ar = locale === "ar";
+
+    await page.goto(`/${locale}/app/stores/${waitingStore}`);
+    await expect(page.getByRole("heading", {
+      name: ar ? "لا توجد مهام تحتاج تدخلك" : "Nothing needs your attention",
+    })).toBeVisible();
+    await expect(page.locator(".home-card-count")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: ar ? "عرض كل الطلبات" : "View all orders" })).toBeVisible();
+
+    await page.goto(`/${locale}/app/stores/${suspendedStore}`);
+    await expect(page.getByText(ar
+      ? "المتجر موقوف. يمكنك مراجعة البيانات فقط."
+      : "The store is suspended. You can review data only.",
+    )).toBeVisible();
+    await expect(page.locator(".home-card-count, .home-state, .home-card-next")).toHaveCount(0);
+    await expectNoHorizontalScroll(page, 360);
+    await page.goto(`/${locale}/app/stores/${suspendedStore}/orders`);
+    await expect(page.getByText(ar
+      ? "المتجر موقوف. يمكنك مراجعة الطلبات فقط."
+      : "The store is suspended. Orders are read only.",
+    )).toBeVisible();
+    await expect(page.getByRole("link", { name: "SUSPENDED-COD" })).toBeVisible();
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectNoHorizontalScroll(page, width);
+    }
+  });
+}
+
+test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {
   test.setTimeout(240_000);
+  const draftStore = await createOrderStore("draft", []);
   const cases = [
-    { email: "merchant-c@example.test", store: "Store C", slug: "home-draft", locales: ["ar", "en"] },
-    { email: "merchant-d@example.test", store: "Store D", slug: "home-active", locales: ["ar", "en"] },
-    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-empty", locales: ["ar", "en"] },
-  ] as const;
+    { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft" },
+    { email: "merchant-d@example.test", store: "Store D", slug: "home-active" },
+    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-empty" },
+  ];
 
   for (const item of cases) {
-    for (const locale of item.locales) {
+    for (const locale of ["ar", "en"] as const) {
       const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
       const page = await context.newPage();
       await login(page, item.email, locale);
-      await openStore(page, item.store, locale);
+      if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
+      else await openStore(page, item.store!, locale);
       for (const width of [320, 360, 390]) {
         await page.setViewportSize({ width, height: 800 });
         await expectNoHorizontalScroll(page, width);
       }
-      mkdirSync("docs/evidence/ux03", { recursive: true });
       for (const width of [360, 768, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         await expectNoHorizontalScroll(page, width);
         await page.screenshot({
-          path: `docs/evidence/ux03/${item.slug}-${locale}-${width}.png`,
+          path: info.outputPath(`${item.slug}-${locale}-${width}.png`),
           fullPage: true,
         });
       }
@@ -283,10 +325,11 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }) =
       });
       const darkPage = await dark.newPage();
       await login(darkPage, item.email, locale);
-      await openStore(darkPage, item.store, locale);
+      if (item.storeId) await darkPage.goto(`/${locale}/app/stores/${item.storeId}`);
+      else await openStore(darkPage, item.store!, locale);
       await expectNoHorizontalScroll(darkPage, 360);
       await darkPage.screenshot({
-        path: `docs/evidence/ux03/${item.slug}-${locale}-360-dark.png`,
+        path: info.outputPath(`${item.slug}-${locale}-360-dark.png`),
         fullPage: true,
       });
       await dark.close();
@@ -298,11 +341,11 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }) =
   const page = await context.newPage();
   await login(page, "merchant-d@example.test", "ar");
   await openStore(page, "Store D", "ar");
-  await page.locator(".home-card", { hasText: "طلبات تحتاج إجراءً" }).click();
+  await page.getByRole("link", { name: /راجع الطلبات/ }).click();
   await page.waitForURL(/view=attention$/);
   await expect(page.locator(".order-list .order-card")).toHaveCount(2);
   await page.screenshot({
-    path: "docs/evidence/ux03/orders-attention-ar-360.png",
+    path: info.outputPath("orders-attention-ar-360.png"),
     fullPage: true,
   });
   const storeId = storeIdOf(page);
@@ -310,7 +353,7 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }) =
   await page.waitForURL(/view=transfers$/);
   await expect(page.locator(".order-list .order-card")).toHaveCount(1);
   await page.screenshot({
-    path: "docs/evidence/ux03/orders-transfers-ar-360.png",
+    path: info.outputPath("orders-transfers-ar-360.png"),
     fullPage: true,
   });
   await context.close();

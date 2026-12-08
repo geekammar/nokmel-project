@@ -110,11 +110,11 @@ export function assertOrderAddress(value: unknown): string {
   return assertAddressText(value);
 }
 
-export type MerchantOrderCursor = { createdAt: Date; id: string };
+export type MerchantOrderCursor = { createdAt: Date; id: string; preciseCreatedAt?: string };
 
 export function encodeMerchantOrderCursor(cursor: MerchantOrderCursor): string {
   return Buffer.from(
-    JSON.stringify({ createdAt: cursor.createdAt.toISOString(), id: cursor.id }),
+    JSON.stringify({ createdAt: cursor.preciseCreatedAt ?? cursor.createdAt.toISOString(), id: cursor.id }),
     "utf8",
   ).toString("base64url");
 }
@@ -134,7 +134,15 @@ export function decodeMerchantOrderCursor(value: unknown): MerchantOrderCursor |
     }
     const createdAt = new Date(parsed.createdAt);
     if (Number.isNaN(createdAt.getTime())) throw new Error("date");
-    return { createdAt, id: assertUuid(parsed.id, "cursor") };
+    const id = assertUuid(parsed.id, "cursor");
+    // JavaScript Date drops sub-millisecond digits. Retain the database value
+    // for the pagination comparison and continue accepting existing cursors.
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed.createdAt)) {
+      if (parsed.createdAt.slice(0, 23) !== createdAt.toISOString().slice(0, 23) ||
+        parsed.createdAt.startsWith("0000-")) throw new Error("date");
+      return { createdAt, id, preciseCreatedAt: parsed.createdAt };
+    }
+    return { createdAt, id };
   } catch {
     throw new AppError("invalid_input", 400, { field: "cursor" });
   }

@@ -1,6 +1,8 @@
 const BASE = "https://nokmel.invalid";
 const PREVIEW_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f-]+\/preview$/i;
 const PREVIEW_QUERY_PATTERN = /^\?lang=(ar|en)$/;
+const ORDER_LIST_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/orders$/i;
+const ORDER_LIST_QUERY_PATTERN = /^\?(?:view=(?:attention|transfers)(?:&orderCursor=[\w-]{1,256})?|orderCursor=[\w-]{1,256})$/;
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
 
 /**
@@ -24,6 +26,8 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
   if (url.hash) return null;
   const previewLanguage = PREVIEW_PATH_PATTERN.test(url.pathname)
     && PREVIEW_QUERY_PATTERN.test(url.search);
-  if (url.search && !RETURN_QUERY_PATTERN.test(url.search) && !previewLanguage) return null;
+  const orderView = ORDER_LIST_PATH_PATTERN.test(url.pathname)
+    && ORDER_LIST_QUERY_PATTERN.test(url.search);
+  if (url.search && !RETURN_QUERY_PATTERN.test(url.search) && !previewLanguage && !orderView) return null;
   return url.pathname + url.search;
 }
