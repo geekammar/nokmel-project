@@ -62,11 +62,6 @@ export default async function StoreHomePage({
           </p>
           {readOnly ? <p className="form-notice">{dashboard.home.readOnly}</p> : null}
         </div>
-        <div className="top-actions">
-          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
-            {copy.common.preview}
-          </Link>
-        </div>
       </div>
 
       {model.kind === "draft" ? (
@@ -74,6 +69,13 @@ export default async function StoreHomePage({
       ) : null}
       {model.kind === "active" ? (
         <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+      ) : null}
+      {model.kind !== "draft" ? (
+        <div className="top-actions">
+          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
+            {copy.common.preview}
+          </Link>
+        </div>
       ) : null}
     </div>
   );

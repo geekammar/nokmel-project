@@ -34,9 +34,8 @@ export type DashboardCopy = {
     };
     attention: {
       title: string;
-      orders: { label: string; detail: string; action: string };
-      transfers: { label: string; detail: string; action: string };
-      emptyTitle: string;
+      orders: { detail: string; action: string };
+      transfers: { detail: string; action: string };
       emptyDetail: string;
       emptyPrimary: string;
       calmTitle: string;
@@ -84,7 +83,7 @@ const ar: DashboardCopy = {
     setup: {
       nextStepTitle: "الخطوة التالية",
       stepsTitle: "خطوات الإعداد",
-      allRequiredDone: "اكتملت خطوات الإعداد. راجع المعاينة واختبر المتجر.",
+      allRequiredDone: "الهوية والكتالوج وبوت المتجر جاهزة. راجع المعاينة واختبر المتجر.",
       activationNote: "تفعيل المتجر للبيع قرار مراجعة مستقل، ولا يتم من هذه القائمة.",
       optional: "اختياري",
       done: "مكتملة",
@@ -96,14 +95,14 @@ const ar: DashboardCopy = {
       catalog: {
         label: "قسم ومنتج منشور",
         detailNoCategory: "أنشئ قسمًا أولًا، ثم أضف منتجًا وانشره ليظهر في المعاينة.",
-        detailHasCategory: "أضف منتجًا وانشره ليظهر في المعاينة.",
+        detailHasCategory: "انشر منتجًا ضمن قسم مفعّل ليظهر في المعاينة.",
         actionAddCategory: "إضافة قسم",
-        actionAddProduct: "إضافة منتج",
+        actionAddProduct: "فتح المنتجات",
       },
       storefrontBot: {
         label: "بوت المتجر متصل",
         detail: "اربط بوت تيليجرام ليتصفح المشترون المتجر ويقدموا الطلبات.",
-        action: "ربط بوت المتجر",
+        action: "فتح إعدادات تيليجرام",
       },
       botState: {
         connected: "متصل",
@@ -125,20 +124,17 @@ const ar: DashboardCopy = {
     attention: {
       title: "يحتاج تدخلك",
       orders: {
-        label: "طلبات تحتاج إجراءً",
-        detail: "طلبات بانتظار قبول أو دفع أو خطوة تنفيذ.",
-        action: "فتح الطلبات",
+        detail: "طلبات تحتاج إجراءً، بما فيها التحويلات بانتظار المراجعة.",
+        action: "راجع الطلبات",
       },
       transfers: {
-        label: "تحويلات بانتظار المراجعة",
         detail: "إثباتات تحويل أرسلها المشترون وتنتظر قرارك.",
-        action: "مراجعة التحويلات",
+        action: "راجع التحويلات",
       },
-      emptyTitle: "ابدأ باستقبال الطلبات",
-      emptyDetail: "أضف منتجًا منشورًا ليظهر في المتجر، ثم تابع طلباتك هنا.",
+      emptyDetail: "لم يصل أي طلب بعد. تابع منتجاتك المنشورة للاستعداد لاستقبال الطلبات.",
       emptyPrimary: "إضافة منتج",
-      calmTitle: "لا شيء يحتاج تدخلك الآن",
-      calmDetail: "كل الطلبات الحالية لا تنتظر قرارًا منك. ستظهر هنا أي طلبات أو تحويلات جديدة تحتاج إجراءً.",
+      calmTitle: "لا توجد مهام تحتاج تدخلك",
+      calmDetail: "ستظهر هنا الطلبات والتحويلات التي تحتاج إجراءً منك.",
       calmAction: "عرض كل الطلبات",
     },
   },
@@ -216,7 +212,7 @@ const en: DashboardCopy = {
     setup: {
       nextStepTitle: "Next step",
       stepsTitle: "Setup steps",
-      allRequiredDone: "Setup steps are complete. Review the preview and test the store.",
+      allRequiredDone: "The store identity, catalog and store bot are ready. Review the preview and test the store.",
       activationNote: "Activating the store for selling is a separate review decision, not made from this list.",
       optional: "Optional",
       done: "Done",
@@ -228,14 +224,14 @@ const en: DashboardCopy = {
       catalog: {
         label: "Category and published product",
         detailNoCategory: "Create a category first, then add a product and publish it to appear in the preview.",
-        detailHasCategory: "Add a product and publish it to appear in the preview.",
+        detailHasCategory: "Publish a product in an enabled category so it appears in the preview.",
         actionAddCategory: "Add category",
-        actionAddProduct: "Add product",
+        actionAddProduct: "Open products",
       },
       storefrontBot: {
         label: "Store bot connected",
         detail: "Link a Telegram bot so buyers can browse the store and place orders.",
-        action: "Link the store bot",
+        action: "Open Telegram settings",
       },
       botState: {
         connected: "Connected",
@@ -257,20 +253,17 @@ const en: DashboardCopy = {
     attention: {
       title: "Needs your attention",
       orders: {
-        label: "Orders that need action",
-        detail: "Orders waiting for acceptance, payment or a fulfillment step.",
-        action: "Open orders",
+        detail: "Orders that need action, including transfers awaiting review.",
+        action: "Review orders",
       },
       transfers: {
-        label: "Transfers awaiting review",
         detail: "Transfer proofs submitted by buyers and waiting for your decision.",
         action: "Review transfers",
       },
-      emptyTitle: "Start receiving orders",
-      emptyDetail: "Add a published product so it appears in the store, then follow your orders here.",
+      emptyDetail: "No orders have arrived yet. Check your published products to get ready for orders.",
       emptyPrimary: "Add product",
-      calmTitle: "Nothing needs you right now",
-      calmDetail: "None of your current orders is waiting on a decision. New orders or transfers that need action will show up here.",
+      calmTitle: "Nothing needs your attention",
+      calmDetail: "Orders and transfers that need your action will show up here.",
       calmAction: "View all orders",
     },
   },

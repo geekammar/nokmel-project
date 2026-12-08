@@ -3,21 +3,23 @@ import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
-import { paymentsCopy, type PaymentsCopy } from "@/i18n/payments";
+import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import {
   listMerchantOrders,
-  listOrdersNeedingAttention,
   listOrdersNeedingTransferReview,
   type MerchantOrderList,
   type MerchantOrderListItem,
 } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
-import { OrderStatusFacts, ToneIcon } from "@/ui/order-status";
+import { OrderStatusFacts } from "@/ui/order-status";
 import { requireUserPage } from "../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
+
+const views = ["all", "attention", "transfers"] as const;
+type OrderView = (typeof views)[number];
 
 export default async function MerchantOrdersPage({
   params,
@@ -25,40 +27,34 @@ export default async function MerchantOrdersPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/orders">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(
-    locale,
-    `/${locale}/app/stores/${storeId}/orders`,
-  );
+  const base = `/${locale}/app/stores/${storeId}`;
+  const ordersPath = `${base}/orders`;
   const { orderCursor, view } = await searchParams;
   const viewParam = Array.isArray(view) ? view[0] : view;
-  // Only the two known filtered views activate; anything else is the default.
-  const activeView = viewParam === "attention" || viewParam === "transfers" ? viewParam : null;
+  const activeView = viewParam === "attention" || viewParam === "transfers" ? viewParam : "all";
+  const viewHref = (target: OrderView, cursor?: string) => {
+    const query = new URLSearchParams();
+    if (target !== "all") query.set("view", target);
+    if (cursor) query.set("orderCursor", cursor);
+    return query.size ? `${ordersPath}?${query}` : ordersPath;
+  };
+  const returnTo = viewHref(activeView, typeof orderCursor === "string" ? orderCursor : undefined);
+  const principal = await requireUserPage(locale, returnTo);
   const db = database();
 
   let storeName: string;
   let storeStatus: "draft" | "active" | "suspended";
-  let attention: MerchantOrderListItem[] = [];
-  let orders: MerchantOrderList = { items: [], nextCursor: null };
-  let transfers: MerchantOrderList = { items: [], nextCursor: null };
+  let orders: MerchantOrderList;
   try {
-    const settings = await getStoreSettings(db, principal, storeId);
-    storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
-      settings.settings.name;
-    storeStatus = settings.access.storeStatus;
-    if (activeView === null) {
-      [attention, orders] = await Promise.all([
-        listOrdersNeedingAttention(db, principal, storeId),
-        listMerchantOrders(db, principal, storeId, { cursor: orderCursor }),
-      ]);
-    } else if (activeView === "attention") {
-      orders = await listMerchantOrders(db, principal, storeId, {
-        attentionOnly: true, cursor: orderCursor,
-      });
-    } else {
-      transfers = await listOrdersNeedingTransferReview(db, principal, storeId, {
-        cursor: orderCursor,
-      });
-    }
+    const { settings, access } = await getStoreSettings(db, principal, storeId);
+    storeName = (locale === "ar" ? settings.nameAr : settings.nameEn) || settings.name;
+    storeStatus = access.storeStatus;
+    orders = activeView === "transfers"
+      ? await listOrdersNeedingTransferReview(db, principal, storeId, { cursor: orderCursor })
+      : await listMerchantOrders(db, principal, storeId, {
+          attentionOnly: activeView === "attention",
+          cursor: orderCursor,
+        });
   } catch (error) {
     if (
       error instanceof AppError &&
@@ -70,225 +66,121 @@ export default async function MerchantOrdersPage({
   }
 
   const copy = ordersCopy[locale];
-  const payments = paymentsCopy[locale];
-  const readOnly = storeStatus === "suspended";
+  const titles = {
+    all: copy.common.allOrders,
+    attention: copy.common.viewAttentionTitle,
+    transfers: copy.common.viewTransfersTitle,
+  };
+  const emptyMessages = {
+    all: copy.common.empty,
+    attention: copy.common.noNeedsAttention,
+    transfers: copy.common.noTransfers,
+  };
+  const firstPageWithoutOrders = activeView === "all" && !orderCursor && orders.items.length === 0;
+  const dateFormat = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 
   return (
     <div className="workspace-main">
       <div className="section-heading workspace-heading store-heading">
         <div>
           <h1>{copy.common.title}</h1>
-          <p className="muted">
-            {storeName} · {copy.common.description}
-          </p>
+          <p className="muted"><bdi>{storeName}</bdi> · {copy.common.description}</p>
         </div>
       </div>
 
-      {readOnly ? <p className="form-notice">{copy.common.readOnly}</p> : null}
+      {storeStatus === "suspended" ? <p className="form-notice">{copy.common.readOnly}</p> : null}
 
-      {activeView === "attention" ? (
-        <section className="panel" aria-labelledby="attention-view-title">
-          <div className="section-heading-inline">
-            <h2 id="attention-view-title">{copy.common.viewAttentionTitle}</h2>
-            <Link
-              className="text-link"
-              href={`/${locale}/app/stores/${storeId}/orders`}
-            >
-              {copy.common.backToAllOrders}
-            </Link>
-          </div>
-          {orders.items.length === 0 ? (
-            <p className="muted">{copy.common.noNeedsAttention}</p>
-          ) : (
-            <ul className="order-list">
-              {orders.items.map((order) => (
-                <OrderCard
-                  key={order.id}
-                  locale={locale}
-                  storeId={storeId}
-                  order={order}
-                  copy={copy}
-                  payments={payments}
-                />
-              ))}
-            </ul>
-          )}
-          {orders.nextCursor ? (
-            <div className="pagination-row">
-              <Link
-                className="button button-small button-secondary"
-                href={`/${locale}/app/stores/${storeId}/orders?view=attention&orderCursor=${encodeURIComponent(orders.nextCursor)}`}
-              >
-                {copy.common.next}
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {activeView === "transfers" ? (
-        <section className="panel" aria-labelledby="transfers-view-title">
-          <div className="section-heading-inline">
-            <h2 id="transfers-view-title">{copy.common.viewTransfersTitle}</h2>
-            <Link
-              className="text-link"
-              href={`/${locale}/app/stores/${storeId}/orders`}
-            >
-              {copy.common.backToAllOrders}
-            </Link>
-          </div>
-          {transfers.items.length === 0 ? (
-            <p className="muted">{copy.common.noTransfers}</p>
-          ) : (
-            <ul className="order-list">
-              {transfers.items.map((order) => (
-                <OrderCard
-                  key={order.id}
-                  locale={locale}
-                  storeId={storeId}
-                  order={order}
-                  copy={copy}
-                  payments={payments}
-                />
-              ))}
-            </ul>
-          )}
-          {transfers.nextCursor ? (
-            <div className="pagination-row">
-              <Link
-                className="button button-small button-secondary"
-                href={`/${locale}/app/stores/${storeId}/orders?view=transfers&orderCursor=${encodeURIComponent(transfers.nextCursor)}`}
-              >
-                {copy.common.next}
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {activeView === null && attention.length === 0 && orders.items.length === 0 && !orderCursor ? (
-        <section className="panel orders-empty" aria-labelledby="orders-empty-title">
-          <h2 id="orders-empty-title">{copy.common.empty}</h2>
-          <p className="muted">{copy.common.emptyDetail}</p>
-          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/products`}>
-            {copy.common.emptyAction}
+      <nav className="top-actions" aria-label={copy.list.filters}>
+        {views.map((target) => (
+          <Link
+            key={target}
+            className={`button button-small${target === activeView ? "" : " button-secondary"}`}
+            href={viewHref(target)}
+            aria-current={target === activeView ? "page" : undefined}
+          >
+            {copy.list.views[target]}
           </Link>
-        </section>
-      ) : null}
+        ))}
+      </nav>
 
-      {activeView === null && (attention.length > 0 || orders.items.length > 0 || orderCursor) ? (
-        <>
-          {attention.length > 0 ? (
-            <section className="panel" aria-labelledby="attention-title">
-              <h2 id="attention-title">{copy.common.needsAttention}</h2>
-              {/* Compact rows: the full cards, badges included, appear once
-                  under "All orders", which stays complete. */}
-              <ul className="entity-list attention-rows">
-                {attention.map((order) => (
-                  <li key={order.id}>
-                    <span className="attention-row-main">
-                      <ToneIcon tone="warning" />
-                      <bdi dir="ltr" className="entity-title">{order.orderNumber}</bdi>
-                      <span>
-                        {order.nextAction.action
-                          ? copy.next.actions[order.nextAction.action]
-                          : copy.next.none}
-                      </span>
-                    </span>
-                    <Link
-                      className="button button-small"
-                      href={`/${locale}/app/stores/${storeId}/orders/${order.id}`}
-                      aria-label={`${copy.common.openOrder} ${order.orderNumber}`}
-                    >
-                      {copy.common.openOrder}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : (
-            <p className="state-message state-message-success" role="status">
-              <ToneIcon tone="success" />
-              {copy.common.noNeedsAttention}
-            </p>
-          )}
-
-          <section className="panel" aria-labelledby="orders-title">
-            <div className="section-heading-inline">
-              <h2 id="orders-title">{copy.common.allOrders}</h2>
-              {orders.nextCursor || orderCursor ? (
-                <Link
-                  className="text-link"
-                  href={`/${locale}/app/stores/${storeId}/orders`}
-                >
-                  {copy.common.previous}
-                </Link>
-              ) : null}
-            </div>
-            {orders.items.length === 0 ? (
-              <p className="muted">{copy.common.empty}</p>
-            ) : (
-              <ul className="order-list">
-                {orders.items.map((order) => (
-                  <OrderCard
-                    key={order.id}
-                    locale={locale}
-                    storeId={storeId}
-                    order={order}
-                    copy={copy}
-                    payments={payments}
-                  />
-                ))}
-              </ul>
-            )}
-            {orders.nextCursor ? (
-              <div className="pagination-row">
-                <Link
-                  className="button button-small button-secondary"
-                  href={`/${locale}/app/stores/${storeId}/orders?orderCursor=${encodeURIComponent(orders.nextCursor)}`}
-                >
-                  {copy.common.next}
-                </Link>
-              </div>
+      {/* Keep the existing attention anchor when rendering the unified list. */}
+      <section className="panel" aria-labelledby="attention-title">
+        <h2 id="attention-title">{firstPageWithoutOrders ? copy.common.empty : titles[activeView]}</h2>
+        {activeView === "transfers" ? <p className="muted">{copy.list.transferReviewDetail}</p> : null}
+        {firstPageWithoutOrders ? (
+          <div className="orders-empty">
+            <p className="muted">{copy.common.emptyDetail}</p>
+            <Link className="button button-secondary" href={`${base}/products`}>
+              {copy.common.emptyAction}
+            </Link>
+          </div>
+        ) : orders.items.length === 0 ? (
+          <p className="muted">{orderCursor ? copy.list.emptyPage : emptyMessages[activeView]}</p>
+        ) : (
+          <ul className="order-list">
+            {orders.items.map((order) => (
+              <OrderRow
+                key={order.id}
+                order={order}
+                ordersPath={ordersPath}
+                copy={copy}
+                locale={locale}
+                placedAt={dateFormat.format(order.createdAt)}
+              />
+            ))}
+          </ul>
+        )}
+        {orderCursor || orders.nextCursor ? (
+          <div className="top-actions pagination-row">
+            {orderCursor ? (
+              <Link className="button button-small button-secondary" href={viewHref(activeView)}>
+                {copy.list.firstPage}
+              </Link>
             ) : null}
-          </section>
-        </>
-      ) : null}
+            {orders.nextCursor ? (
+              <Link className="button button-small button-secondary" href={viewHref(activeView, orders.nextCursor)}>
+                {copy.common.next}
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }
 
-function OrderCard({
+function OrderRow({
   locale,
-  storeId,
+  ordersPath,
   order,
   copy,
-  payments,
+  placedAt,
 }: {
   locale: "ar" | "en";
-  storeId: string;
+  ordersPath: string;
   order: MerchantOrderListItem;
   copy: OrdersCopy;
-  payments: PaymentsCopy;
+  placedAt: string;
 }) {
-  const placedAt = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(order.createdAt);
   return (
     <li className={`order-card${order.needsAttention ? " order-card-attention" : ""}`}>
       <div className="order-card-main">
         <div className="order-card-title">
-          <Link
-            className="entity-title"
-            href={`/${locale}/app/stores/${storeId}/orders/${order.id}`}
-          >
+          <Link className="entity-title" href={`${ordersPath}/${order.id}`}>
             <bdi dir="ltr">{order.orderNumber}</bdi>
           </Link>
           {order.paymentException ? (
-            <span className="badge badge-readonly">{payments.review.exceptionOpen}</span>
+            <span className="badge badge-readonly">{paymentsCopy[locale].review.exceptionOpen}</span>
           ) : null}
         </div>
+        <p className="muted">
+          <bdi>{order.customerName ?? copy.common.notSet}</bdi> ·{" "}
+          <time dateTime={order.createdAt.toISOString()}>{placedAt}</time> ·{" "}
+          {copy.list.fulfillmentMethod[order.fulfillmentMethod]}
+        </p>
         <OrderStatusFacts
           needsAttention={order.needsAttention}
           hasNextAction={order.nextAction.action !== null}
@@ -297,23 +189,15 @@ function OrderCard({
           paymentStatus={order.paymentStatus}
           copy={copy}
         />
-        <p className="muted" dir="auto">
-          {order.customerName ?? copy.common.notSet} · {placedAt}
-        </p>
         <p className="order-next">
           <strong>{copy.common.nextStep}:</strong>{" "}
-          {order.nextAction.action
-            ? copy.next.actions[order.nextAction.action]
-            : copy.next.none}{" "}
+          {order.nextAction.action ? copy.next.actions[order.nextAction.action] : copy.next.none}{" "}
           <span className="muted">{copy.next.reasons[order.nextAction.reason]}</span>
         </p>
       </div>
       <div className="order-card-side">
-        <span className="order-total">{formatMoneyMinor(order.totalMinor, locale, "EGP")}</span>
-        <Link
-          className="button button-small button-secondary"
-          href={`/${locale}/app/stores/${storeId}/orders/${order.id}`}
-        >
+        <bdi className="order-total">{formatMoneyMinor(order.totalMinor, locale, order.currency)}</bdi>
+        <Link className="button button-small button-secondary" href={`${ordersPath}/${order.id}`}>
           {copy.common.openOrder}
         </Link>
       </div>
