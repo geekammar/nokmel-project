@@ -49,9 +49,9 @@ async function openTelegramSettings(page: Page, locale: "ar" | "en") {
   await page.getByRole("link", { name: locale === "ar" ? "متجري" : "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await page
-    .getByRole("link", { name: locale === "ar" ? "بوتات تيليجرام" : "Telegram bots" })
+    .getByRole("link", { name: locale === "ar" ? /^متجرك على تيليجرام/ : /^Your Telegram store/ })
     .click();
-  await expect(page).toHaveURL(/\/settings\/telegram$/);
+  await expect(page).toHaveURL(/\/settings\/telegram\?return=storefront#channel-title$/);
   await waitForHydration(page);
 }
 
