@@ -392,8 +392,37 @@ test("an inbox page restores its cursor after reading a conversation", async ({ 
   await page.goto(olderInbox);
   await expect(page.getByTestId("waiting-count")).toHaveText(String(waitingForMerchant));
   await expect(firstRow).toHaveCount(0);
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`\\?cursor=${nextCursor}$`));
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  const refreshPath = `/api/stores/${storeId}/conversations?cursor=${nextCursor}`;
+  const rows = page.locator(".conversation-row");
+  const previousRows = await rows.allTextContents();
+  let releaseFailure!: () => void;
+  const failAfterLoading = new Promise<void>((resolve) => { releaseFailure = resolve; });
+  await page.route((url) => url.pathname + url.search === refreshPath, async (route) => {
+    await failAfterLoading;
+    await route.fulfill({ status: 503, json: { error: { code: "internal" } } });
+  }, { times: 1 });
+  await refresh.focus();
+  await refresh.press("Enter");
+  try {
+    await expect(refresh).toHaveAttribute("aria-busy", "true");
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+  } finally {
+    releaseFailure();
+  }
+  const error = page.locator(".inbox-panel").getByRole("alert");
+  await expect(error).toHaveText("Couldn’t load conversations.");
+  await expect(refresh).toBeFocused();
+  await expect(rows).toHaveText(previousRows);
+  await expect(page).toHaveURL(olderInbox);
+
+  const retry = page.waitForResponse((response) => response.url().endsWith(refreshPath));
+  await refresh.press("Enter");
+  expect((await retry).ok()).toBe(true);
+  await expect(error).toHaveCount(0);
+  await expect(refresh).toBeFocused();
+  await expect(rows).toHaveText(previousRows);
+  await expect(page).toHaveURL(olderInbox);
   const row = page.locator(".conversation-row").first();
   await row.focus();
   await row.press("Enter");

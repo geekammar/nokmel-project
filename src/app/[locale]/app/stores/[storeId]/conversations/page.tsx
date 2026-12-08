@@ -7,10 +7,8 @@ import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
-import { RouteReadinessPanel } from "@/ui/conversation-readiness";
 import { ConversationInbox } from "@/ui/conversation-inbox";
 import { conversationInboxHref } from "@/ui/conversation-context";
-import { ToneIcon } from "@/ui/order-status";
 import { requireUserPage } from "../../../../_lib/page-session";
 import { toConversationDto, toMessageDto } from "./dto";
 import "./conversations.css";
@@ -82,60 +80,24 @@ export default async function MerchantConversationsPage({
     throw error;
   }
 
-  const readOnly = storeStatus === "suspended";
-  const items = inbox.items.map(({ latest, ...conversation }) => ({
-    conversation: toConversationDto(conversation),
-    latest: toMessageDto(latest),
-  }));
-  const nextCursor = inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null;
-
   return (
-    <div className="workspace-main conversations-workspace">
-      <div className="section-heading workspace-heading store-heading conversations-heading">
-        <div>
-          <h1>{copy.inbox.title}</h1>
-          <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
-          <p className="muted">{copy.inbox.description}</p>
-        </div>
-        <div className="inbox-waiting" aria-live="polite">
-          <span className="inbox-waiting-count" data-testid="waiting-count">
-            {inbox.waitingForMerchant}
-          </span>
-          <span>{copy.inbox.waitingCount}</span>
-          <span className="form-note">{copy.inbox.waitingHint}</span>
-        </div>
-      </div>
-
-      {readOnly ? (
-        <p className="form-notice" role="status">
-          <ToneIcon tone="warning" />
-          {copy.inbox.readOnly}
-        </p>
-      ) : null}
-
-      {readiness.primary === "dashboard" ? (
-        <p className="form-notice" role="status">
-          <ToneIcon tone="info" />
-          {copy.inbox.noRecipient}
-        </p>
-      ) : null}
-
-      <ConversationInbox
-        locale={locale}
-        storeId={storeId}
-        items={items}
-        nextCursor={nextCursor}
-        cursor={cursorValue}
-        copy={copy}
-      />
-
-      <RouteReadinessPanel
-        readiness={readiness}
-        storeId={storeId}
-        locale={locale}
-        copy={copy}
-        showBuyer={false}
-      />
-    </div>
+    <ConversationInbox
+      key={`${locale}/${storeId}/${cursorValue ?? ""}`}
+      locale={locale}
+      storeId={storeId}
+      storeName={storeName}
+      cursor={cursorValue}
+      initial={{
+        items: inbox.items.map(({ latest, ...conversation }) => ({
+          ...toConversationDto(conversation),
+          latest: toMessageDto(latest),
+        })),
+        nextCursor: inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null,
+        waitingForMerchant: inbox.waitingForMerchant,
+        readOnly: storeStatus === "suspended",
+        readiness,
+      }}
+      copy={copy}
+    />
   );
 }

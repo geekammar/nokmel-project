@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import type { DashboardCopy } from "@/i18n/dashboard";
 
 type NavKey = keyof DashboardCopy["nav"];
@@ -73,6 +73,44 @@ export function StoreNav({
   showConversations: boolean;
 }) {
   const pathname = usePathname();
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const workspace = nav?.parentElement;
+    if (!nav || !workspace) return;
+    const updateClearance = () => {
+      workspace.style.setProperty("--store-nav-height", `${nav.offsetHeight}px`);
+    };
+    updateClearance();
+    const observer = new ResizeObserver(updateClearance);
+    observer.observe(nav);
+
+    let frame = 0;
+    const revealFocus = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.id === "store-main" || !target.closest("#store-main") ||
+          !target.matches(":focus-visible")) return;
+      cancelAnimationFrame(frame);
+      // Measure after the browser has scrolled the focused element into view.
+      frame = requestAnimationFrame(() => {
+        if (document.activeElement !== target || getComputedStyle(nav).position !== "fixed") return;
+        const { top, bottom } = target.getBoundingClientRect();
+        const visibleBottom = nav.getBoundingClientRect().top - 8;
+        const delta = bottom > visibleBottom ? Math.min(bottom - visibleBottom, top - 8)
+          : Math.min(0, top - 8);
+        if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+      });
+    };
+
+    workspace.addEventListener("focusin", revealFocus);
+    return () => {
+      workspace.removeEventListener("focusin", revealFocus);
+      workspace.style.removeProperty("--store-nav-height");
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
   const base = `/${locale}/app/stores/${storeId}`;
   const items: { key: NavKey; href: string; current: boolean }[] = [
     {
@@ -106,6 +144,7 @@ export function StoreNav({
 
   return (
     <nav
+      ref={navRef}
       className="store-nav"
       aria-label={copy.nav.label}
       style={{ "--nav-count": items.length } as CSSProperties}

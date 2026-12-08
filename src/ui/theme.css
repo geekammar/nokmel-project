@@ -463,7 +463,7 @@ a.entity-title:hover { text-decoration: underline; }
 .skip-link { position: fixed; inset-block-start: 0.5rem; inset-inline-start: 0.5rem; z-index: 30; background: var(--action); color: var(--on-action); padding: 0.6rem 1rem; border-radius: 10px; font-weight: 600; text-decoration: none; transform: translateY(-300%); }
 .skip-link:focus { transform: none; }
 .store-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
-.store-main { min-inline-size: 0; padding-inline: clamp(1.125rem, 4vw, 3rem); padding-block: 1.5rem calc(5.5rem + env(safe-area-inset-bottom)); }
+.store-main { min-inline-size: 0; padding-inline: clamp(1.125rem, 4vw, 3rem); padding-block: 1.5rem max(calc(5.5rem + env(safe-area-inset-bottom)), calc(var(--store-nav-height, 0px) + 1rem)); }
 .store-main h1:focus { outline: none; }
 .store-main .panel, .store-main .form-card, .store-main .status-panel { min-inline-size: 0; grid-template-columns: minmax(0, 1fr); }
 .store-main .channel-state, .store-main .notification-delivery { grid-template-columns: minmax(0, 1fr); }

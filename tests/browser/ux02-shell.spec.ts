@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { appearanceStorageKey } from "../../src/ui/appearance-preference";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
@@ -329,3 +330,66 @@ test("signed-out merchant destinations return to the scoped settings page after 
     base.replace(/^\/en/, "/ar") + "/settings/payments#store-main",
   );
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`MX: ${locale} merchant controls stay visible during keyboard navigation`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await login(page, "merchant-d@example.test", locale);
+    await openStore(page, "Store D", locale);
+    const base = new URL(page.url()).pathname;
+    await page.goto(`${base}/products`);
+    const editor = await page.locator(".product-list-item a").first().getAttribute("href");
+    await page.goto(`${base}/orders`);
+    const order = await page.locator(".order-card .entity-title").first().getAttribute("href");
+    if (!editor || !order) throw new Error("Missing product or order in the catalog fixture");
+
+    const appearances = [
+      { mode: "light", system: "dark" },
+      { mode: "dark", system: "light" },
+      { mode: "system", system: "light" },
+      { mode: "system", system: "dark" },
+    ] as const;
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 880 });
+      for (const { mode, system } of appearances) {
+        await page.emulateMedia({ colorScheme: system });
+        await page.evaluate(({ key, mode }) => window.localStorage.setItem(key, mode),
+          { key: appearanceStorageKey, mode });
+        const dark = (mode === "system" ? system : mode) === "dark";
+        for (const path of [base, `${base}/settings`, `${base}/orders`, editor, order]) {
+          await page.goto(path);
+          await waitForNav(page);
+          await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+          await expect(page.locator("body")).toHaveCSS("background-color",
+            dark ? "rgb(18, 26, 41)" : "rgb(245, 247, 251)");
+          await expectNoHorizontalScroll(page, width);
+
+          await page.locator("#store-main").focus();
+          let stops = 0;
+          for (let step = 0; step < 25; step += 1) {
+            await page.keyboard.press("Tab");
+            const focus = await page.evaluate(async () => {
+              await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+              const target = document.activeElement;
+              if (!target?.closest("#store-main") || target.id === "store-main") return null;
+              const rect = target.getBoundingClientRect();
+              if (!rect.width || !rect.height) return { visible: true, tag: target.tagName };
+              const nav = document.querySelector(".store-nav");
+              const bottom = nav && getComputedStyle(nav).position === "fixed"
+                ? nav.getBoundingClientRect().top : window.innerHeight;
+              const y = rect.top + rect.height / 2;
+              return {
+                tag: target.tagName,
+                visible: y >= 0 && y < bottom && target.matches(":focus-visible"),
+              };
+            });
+            if (!focus) break;
+            stops += 1;
+            expect(focus.visible, `${locale} ${width}px ${mode}/${system} ${path} Tab #${step + 1} ${focus.tag}`).toBe(true);
+          }
+          expect(stops).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+}
