@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSyncExternalStore } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+
+function subscribeToHash(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
 
 /**
  * Switches locale for the same destination: the first pathname segment is the
@@ -10,7 +16,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 export function StoreLocaleSwitch({ lang, label }: { lang: "ar" | "en"; label: string }) {
   const pathname = usePathname();
   const search = useSearchParams();
-  const router = useRouter();
+  const hash = useSyncExternalStore(
+    subscribeToHash,
+    () => window.location.hash,
+    () => "",
+  );
   const segments = pathname.split("/");
   segments[1] = lang;
   const query = search.toString();
@@ -19,14 +29,9 @@ export function StoreLocaleSwitch({ lang, label }: { lang: "ar" | "en"; label: s
   return (
     <Link
       className="locale-link"
-      href={href}
+      href={href + hash}
       lang={lang}
-      onClick={(event) => {
-        const fragment = window.location.hash;
-        if (!fragment) return;
-        event.preventDefault();
-        router.replace(`${href}${fragment}`);
-      }}
+      replace={Boolean(hash)}
     >
       {label}
     </Link>

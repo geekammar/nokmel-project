@@ -13,6 +13,7 @@ export function StoreHeader({
   errors,
   isAdmin,
   backToStores,
+  accountLabel,
 }: {
   locale: "ar" | "en";
   storeName: string | null;
@@ -23,12 +24,12 @@ export function StoreHeader({
     language: string;
     signOut: string;
     adminConsole: string;
-    merchantHome: string;
   };
   labels: Record<"draft" | "active" | "suspended", string>;
   errors: Record<string, string>;
   isAdmin: boolean;
   backToStores: string;
+  accountLabel: string;
 }) {
   const other = locale === "ar" ? "en" : "ar";
   const accountActions = (
@@ -83,13 +84,9 @@ export function StoreHeader({
           </>
         ) : null}
       </p>
-      <nav className="top-actions store-header-actions desktop-account-actions" aria-label={copy.merchantHome}>
-        {accountActions}
-      </nav>
-      
-      <details className="mobile-account-menu">
-        <summary>{locale === "ar" ? "الحساب" : "Account"}</summary>
-        <div className="mobile-account-actions">{accountActions}</div>
+      <details className="store-account-menu">
+        <summary>{accountLabel}</summary>
+        <div className="store-account-actions">{accountActions}</div>
       </details>
     </header>
   );

@@ -1,3 +1,4 @@
+import "./store-header.css";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -69,6 +70,7 @@ export default async function StoreWorkspaceLayout({
         errors={identity.errors}
         isAdmin={principal?.isPlatformAdmin ?? false}
         backToStores={copy.header.backToStores}
+        accountLabel={copy.header.account}
       />
       <div className="store-body">
         <StoreNav

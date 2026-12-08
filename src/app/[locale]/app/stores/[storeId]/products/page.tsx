@@ -20,7 +20,7 @@ export default async function MerchantProductsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/products">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/products`);
   const csrf = await pageCsrfToken(locale);
   const { productCursor } = await searchParams;
   const db = database();

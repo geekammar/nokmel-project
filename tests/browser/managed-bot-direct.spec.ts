@@ -46,7 +46,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
 }
 
 async function openTelegramSettings(page: Page, locale: "ar" | "en") {
-  await page.getByRole("link", { name: locale === "ar" ? "المزيد" : "More" }).click();
+  await page.getByRole("link", { name: locale === "ar" ? "متجري" : "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await page
     .getByRole("link", { name: locale === "ar" ? "بوتات تيليجرام" : "Telegram bots" })

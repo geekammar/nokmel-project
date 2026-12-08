@@ -58,8 +58,8 @@ function storeIdOf(page: Page): string {
 }
 
 const navNames = {
-  ar: { home: "الرئيسية", orders: "الطلبات", products: "المنتجات", settings: "المزيد" },
-  en: { home: "Home", orders: "Orders", products: "Products", settings: "More" },
+  ar: { home: "الرئيسية", orders: "الطلبات", products: "المنتجات", settings: "متجري" },
+  en: { home: "Home", orders: "Orders", products: "Products", settings: "My store" },
 } as const;
 
 async function expectNoHorizontalScroll(page: Page, width: number) {
@@ -81,6 +81,7 @@ test("the shell shows the store name and status with four named destinations and
   for (const name of Object.values(navNames.en)) {
     await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
   }
+  await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");
 
@@ -92,10 +93,10 @@ test("the shell shows the store name and status with four named destinations and
   await expect(nav.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current", "page");
   await expectNoHorizontalScroll(page, 360);
 
-  await nav.getByRole("link", { name: "More", exact: true }).click();
+  await nav.getByRole("link", { name: "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "More", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { level: 1, name: "My store" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "My store", exact: true })).toHaveAttribute("aria-current", "page");
 
   // No horizontal overflow at the narrowest supported width.
   await page.setViewportSize({ width: 320, height: 700 });
@@ -108,7 +109,7 @@ test("the settings index lists familiar links and does not render the forms at o
   await openStore(page, "Store A", "ar");
 
   await page.getByRole("navigation", { name: "التنقل في المتجر" })
-    .getByRole("link", { name: "المزيد", exact: true }).click();
+    .getByRole("link", { name: "متجري", exact: true }).click();
   await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/settings$/);
 
   for (const name of ["هوية المتجر والواجهة", "بوتات تيليجرام", "الدفع", "مناطق الشحن"]) {
@@ -215,8 +216,8 @@ test("captures home, products and settings at RTL/LTR viewports", async ({ brows
     const nav = page.getByRole("navigation", { name: locale === "ar" ? "التنقل في المتجر" : "Store navigation" });
     const names = navNames[locale];
     const headings = locale === "ar"
-      ? { products: "المنتجات", settings: "الإعدادات" }
-      : { products: "Products", settings: "Settings" };
+      ? { products: "المنتجات", settings: "متجري" }
+      : { products: "Products", settings: "My store" };
     const targets = [
       { name: names.home, slug: "home" },
       { name: names.products, slug: "products" },
@@ -254,9 +255,17 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await openStore(page, "Store A", "en");
 
   const body = page.locator("body");
-  const account = page.locator(".store-header .mobile-account-menu summary");
+  const account = page.locator(".store-account-menu summary");
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
-  await account.click();
+  for (const width of [320, 360, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(page, width);
+    await expect.poll(async () => (await page.locator(".store-header").boundingBox())?.height ?? Infinity)
+      .toBeLessThanOrEqual(width < 768 ? 108 : 65);
+  }
+  await expect(account).toHaveCount(1);
+  await account.focus();
+  await account.press("Enter");
   const appearance = page.getByRole("combobox", { name: "App appearance" });
   await expect(appearance).toHaveValue("system");
   await appearance.selectOption("light");
@@ -286,4 +295,37 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+});
+
+
+test("signed-out merchant destinations return to the scoped settings page after login", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, "Store A", "en");
+  const base = `/en/app/stores/${storeIdOf(page)}`;
+  await context.clearCookies();
+
+  for (const segment of ["", "/products", "/settings", "/settings/fulfillment", "/settings/shipping", "/settings/storefront", "/settings/payments"]) {
+    const target = base + segment;
+    await page.goto(target);
+    await expect(page).toHaveURL(`/en/login?next=${encodeURIComponent(target)}`);
+  }
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(base + "/settings/payments");
+  await expect(page.locator(".store-nav a[aria-current=page]")).toHaveText("My store");
+
+  await page.reload();
+  await waitForNav(page);
+  await page.keyboard.press("Tab");
+  const skipLink = page.getByRole("link", { name: "Skip to content" });
+  await expect(skipLink).toBeFocused();
+  await skipLink.press("Enter");
+  await expect(page.locator("#store-main")).toBeFocused();
+  await page.locator(".store-account-menu summary").click();
+  await expect(page.locator(".store-account-menu a[lang=ar]")).toHaveAttribute(
+    "href",
+    base.replace(/^\/en/, "/ar") + "/settings/payments#store-main",
+  );
 });
