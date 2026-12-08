@@ -5,7 +5,8 @@
       "feat/conversations-telegram-relay": false,
       "feat/conversations-inbox": false,
       "fix/conversations-e-acceptance": false,
-      "feat/conversation-ux-refinement": false
+      "feat/conversation-ux-refinement": false,
+      "feat/mx-e-commerce-inbox": false
     }
   }
 }

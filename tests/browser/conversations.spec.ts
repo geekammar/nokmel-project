@@ -1,5 +1,7 @@
-import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { sql } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
+import { appendReply } from "../../src/modules/conversations";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
@@ -7,6 +9,10 @@ test.skip(
   !process.env.CONVERSATIONS_E2E_DATABASE_URL,
   "CONVERSATIONS_E2E_DATABASE_URL is required for conversations browser tests.",
 );
+
+// The isolated project starts a dev server; first visits compile the route on demand.
+test.describe.configure({ timeout: 90_000 });
+const expectSettled = expect.configure({ timeout: 25_000 });
 
 const labels = {
   ar: {
@@ -56,13 +62,13 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const submit = page.getByRole("button", { name: copy.signIn });
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expectSettled(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
 async function openStore(page: Page, name: string, locale: "ar" | "en") {
   const card = page.locator(".store-card", { hasText: name });
   await card.getByRole("link", { name: labels[locale].openStore }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
+  await expectSettled(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await page.waitForFunction(() => {
     const root = document.querySelector(".store-nav");
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
@@ -76,7 +82,7 @@ function storeIdOf(page: Page): string {
 async function openConversations(page: Page, locale: "ar" | "en") {
   await page.getByRole("navigation", { name: labels[locale].nav })
     .getByRole("link", { name: labels[locale].navConversations, exact: true }).click();
-  await expect(page).toHaveURL(/\/conversations$/);
+  await expectSettled(page).toHaveURL(/\/conversations$/);
   await expect(page.getByRole("heading", { level: 1, name: labels[locale].conversations })).toBeVisible();
   await page.waitForFunction(() => {
     const root = document.querySelector(".conversation-row");
@@ -88,7 +94,7 @@ async function openFirstMatching(page: Page, text: string) {
   const row = page.locator(".conversation-row", { hasText: text }).first();
   await expect(row).toBeVisible();
   await row.click();
-  await expect(page).toHaveURL(/\/conversations\/[0-9a-f-]+$/);
+  await expectSettled(page).toHaveURL(/\/conversations\/[0-9a-f-]+$/);
   await page.waitForFunction(() => {
     const root = document.querySelector(".conversation-thread");
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
@@ -102,8 +108,8 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
 async function sendReply(page: Page, locale: "ar" | "en", text: string) {
   await page.getByLabel(labels[locale].composer).fill(text);
   await page.getByRole("button", { name: labels[locale].send }).click();
+  await expectSettled(page.locator(".state-message")).toBeVisible();
   await expect(page.locator(".state-message-error")).toHaveCount(0);
-  await expect(page.locator(".state-message")).toBeVisible();
 }
 
 function csrfFromCookie(cookie: string): string {
@@ -112,8 +118,8 @@ function csrfFromCookie(cookie: string): string {
   return decodeURIComponent(value.slice("nokmel_csrf=".length));
 }
 
-test("captures the inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }) => {
-  test.setTimeout(180_000);
+test("captures the inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
   for (const locale of ["ar", "en"] as const) {
     for (const width of [360, 1280]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -131,14 +137,9 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
       expect(await page.locator(".conversation-row").count()).toBe(5);
       await expect(page.getByTestId("waiting-count")).toHaveText("3");
       await expectNoHorizontalScroll(page, width);
-      mkdirSync("docs/evidence/conversations", { recursive: true });
       await page.screenshot({
-        path: `docs/evidence/conversations/inbox-${locale}-${width}.png`,
+        path: testInfo.outputPath(`inbox-${locale}-${width}.png`),
         fullPage: true,
-      });
-      await page.screenshot({
-        path: `docs/evidence/conversations/inbox-${locale}-${width}-viewport.png`,
-        fullPage: false,
       });
 
       await openFirstMatching(page, locale === "ar" ? "طلب" : "Order");
@@ -147,13 +148,11 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
       await expect(page.locator(".delivery-unknown")).toContainText(
         locale === "ar" ? "نتيجة التسليم غير معروفة" : "Delivery result unknown",
       );
+      await expect(page.getByRole("link", { name: locale === "ar" ? "عرض الطلب" : "View order" }))
+        .toHaveAttribute("href", new RegExp(`/${locale}/app/stores/${storeIdOf(page)}/orders/[0-9a-f-]+$`));
       await page.screenshot({
-        path: `docs/evidence/conversations/detail-${locale}-${width}.png`,
+        path: testInfo.outputPath(`detail-${locale}-${width}.png`),
         fullPage: true,
-      });
-      await page.screenshot({
-        path: `docs/evidence/conversations/detail-${locale}-${width}-viewport.png`,
-        fullPage: false,
       });
       await context.close();
     }
@@ -168,7 +167,7 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
   await narrow.close();
 });
 
-test("AR mobile: waiting count, ordering, history pagination and a saved reply", async ({ page }) => {
+test("AR mobile: ordering, history position, keyboard reply and safe retry after a lost response", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "inbox-a@example.test", "ar");
   await openStore(page, stores.inbox.ar, "ar");
@@ -179,37 +178,94 @@ test("AR mobile: waiting count, ordering, history pagination and a saved reply",
   await expect(rows).toHaveCount(5);
   await expect(rows.nth(0)).toContainText("Sara");
   await expect(rows.nth(0)).toContainText("منتج: شاي المزرعة");
-  await expect(rows.nth(0)).toContainText("بانتظار ردك");
+  await expect(rows.nth(0)).toContainText("تحتاج إلى رد");
   await expect(rows.nth(1)).toContainText("Omar");
   await expect(rows.nth(1)).toContainText("طلب #");
-  await expect(rows.nth(1)).toContainText("بانتظار ردك");
-  await expect(rows.nth(2)).toContainText("بانتظار ردك");
+  await expect(rows.nth(1)).toContainText("تحتاج إلى رد");
+  await expect(rows.nth(2)).toContainText("تحتاج إلى رد");
   await expect(rows.nth(3)).toContainText("بانتظار العميل");
   await expect(rows.nth(4)).toContainText("مغلقة");
   await expect(rows.nth(0)).toContainText("لم تُسلَّم: لا يوجد مسار تسليم متاح");
   await expectNoHorizontalScroll(page, 360);
 
   await openFirstMatching(page, "منتج: شاي المزرعة");
+  await expect(page.getByRole("link", { name: "عرض المنتج" }))
+    .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeIdOf(page)}/products/[0-9a-f-]+$`));
   await expect(page.locator(".message")).toHaveCount(25);
-  await page.getByRole("button", { name: labels.ar.loadOlder }).click();
-  await expect(page.locator(".message")).toHaveCount(31);
+  const history = page.locator(".conversation-history");
+  const oldestInitially = page.locator(".message").first();
+  const oldestId = await oldestInitially.getAttribute("data-message-id");
+  const anchor = page.locator(`[data-message-id="${oldestId}"]`);
+  await history.evaluate((element) => { element.scrollTop = 0; });
+  const anchorOffset = () => anchor.evaluate((element) =>
+    Math.round(element.getBoundingClientRect().top - element.closest(".conversation-history")!.getBoundingClientRect().top));
+  const offset = await anchorOffset();
+  const loadOlder = page.getByRole("button", { name: labels.ar.loadOlder });
+  await page.route((url) => url.pathname.includes("/api/stores/") && url.searchParams.has("cursor"),
+    (route) => route.abort(), { times: 1 });
+  await loadOlder.click();
+  await expect(page.getByTestId("conversation-detail").getByRole("alert")).toContainText("تعذّر تحميل الرسائل الأقدم.");
+  await expect(page.locator(".message")).toHaveCount(25);
+  await loadOlder.click();
+  await expectSettled(page.locator(".message")).toHaveCount(31);
   await expect(page.locator(".message").first()).toContainText("سؤال رقم 1");
+  await expect.poll(anchorOffset).toBe(offset);
   await page.setViewportSize({ width: 320, height: 800 });
   await expectNoHorizontalScroll(page, 320);
   await page.setViewportSize({ width: 360, height: 800 });
 
-  await sendReply(page, "ar", "هذا رد تجريبي من لوحة التحكم");
+  const target = page.locator(".message").first();
+  const targetId = await target.getAttribute("data-message-id");
+  const reply = target.getByRole("button", { name: "الرد على هذه الرسالة" });
+  await reply.focus();
+  await reply.press("Enter");
+  const composer = page.getByLabel(labels.ar.composer);
+  await expect(composer).toBeFocused();
+  const text = "هذا رد تجريبي من لوحة التحكم";
+  await composer.fill(text);
+
+  const submissions: { text: string; parentId: string; operationKey: string }[] = [];
+  await page.route("**/api/stores/*/conversations/*/messages", async (route) => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) {
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+  await composer.evaluate((element: HTMLTextAreaElement) => {
+    element.form?.requestSubmit();
+    element.form?.requestSubmit();
+  });
+  await expectSettled(page.locator(".state-message-error")).toContainText("بقي نصك محفوظًا");
+  expect(submissions).toHaveLength(1);
+  await expect(composer).toHaveValue(text);
+  await expect(composer).toBeFocused();
+  await expect(page.locator(".reply-context")).toContainText("سؤال رقم 1");
+  await page.getByRole("button", { name: "تحديث المحادثة" }).click();
+  await expectSettled(page.locator(".message")).toHaveCount(32);
+  await expect(page.locator(".reply-context")).toContainText("سؤال رقم 1");
+  await expect(composer).toHaveValue(text);
+  await composer.press("Control+Enter");
+  await expectSettled(page.locator(".state-message-success")).toBeVisible();
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0]).toMatchObject({ parentId: targetId, text });
+  expect(submissions[1]).toEqual(submissions[0]);
   await expect(page.locator(".message")).toHaveCount(32);
+  await expect(composer).toHaveValue("");
   await expect(page.locator(".message").last()).toContainText("هذا رد تجريبي من لوحة التحكم");
+  await expect(page.locator(".message").last().locator("blockquote")).toContainText("سؤال رقم 1");
   await expect(page.locator(".message").last()).toContainText("أُرسلت إلى تيليجرام");
   await expect(page.locator(".conversation-toolbar-state")).toContainText("بانتظار العميل");
   await page.screenshot({
-    path: "docs/evidence/conversations/reply-ar-360.png",
+    path: testInfo.outputPath("reply-ar-360.png"),
     fullPage: true,
   });
 });
 
-test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashboard reply works", async ({ page }) => {
+test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashboard reply works", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await login(page, "inbox-a@example.test", "en");
   await openStore(page, stores.inbox.en, "en");
@@ -223,14 +279,18 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await expect(page.locator(".form-notice").first()).toContainText("No merchant notification route");
 
   await openFirstMatching(page, "General store inquiry");
-  await expect(page.locator(".message").filter({ hasText: "من العاشرة صباحًا حتى السادسة مساءً" }))
+  await expect(page.locator(".message").filter({
+    has: page.locator(".message-text", { hasText: "من العاشرة صباحًا حتى السادسة مساءً" }),
+  }))
     .toContainText("The recipient blocked the bot");
 
   await page.getByRole("link", { name: labels.en.back }).click();
   await expect(page).toHaveURL(/\/conversations$/);
   await openFirstMatching(page, "Order #");
 
-  const unknown = page.locator(".message").filter({ hasText: "نجهّز الطلب صباح الغد" });
+  const unknown = page.locator(".message").filter({
+    has: page.locator(".message-text", { hasText: "نجهّز الطلب صباح الغد" }),
+  });
   await expect(unknown.locator(".delivery-unknown")).toBeVisible();
   await expect(unknown).toContainText("Delivery result unknown");
   await expect(unknown).toContainText("Telegram may have delivered this");
@@ -241,17 +301,99 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await expect(page.locator(".conversation-toolbar-state")).toContainText("Waiting for customer");
 
   await page.getByRole("button", { name: labels.en.close }).click();
-  await expect(page.locator(".conversation-toolbar-state")).toContainText("Closed");
+  await expectSettled(page.locator(".conversation-toolbar-state")).toContainText("Closed");
   await expect(page.locator(".composer")).toHaveCount(0);
   await expect(page.locator(".composer-closed")).toContainText("This conversation is closed");
   await page.screenshot({
-    path: "docs/evidence/conversations/closed-en-1280.png",
+    path: testInfo.outputPath("closed-en-1280.png"),
     fullPage: true,
   });
   await page.locator(".composer-closed").getByRole("button", { name: labels.en.reopen }).click();
   await expect(page.locator(".conversation-toolbar-state")).toContainText("Waiting for customer");
   await expect(page.getByLabel(labels.en.composer)).toBeVisible();
+  await expect(page.getByRole("button", { name: labels.en.close })).toBeFocused();
   await expectNoHorizontalScroll(page, 1280);
+
+  await page.getByRole("button", { name: labels.en.close }).click();
+  await expect(page.locator(".conversation-toolbar-state")).toContainText("Closed");
+  const storeId = storeIdOf(page);
+  const conversationId = new URL(page.url()).pathname.split("/").at(-1)!;
+  const historyPath = `/api/stores/${storeId}/conversations/${conversationId}`;
+  const { conversation, messages } = await (await page.request.get(historyPath)).json();
+  const connection = createDatabase(process.env.CONVERSATIONS_E2E_DATABASE_URL!);
+  try {
+    // The native Telegram adapter is covered separately; persist the same
+    // canonical buyer reply in this synthetic store without a network send.
+    await appendReply(connection.db, {
+      storeId,
+      conversationId,
+      actor: {
+        kind: "buyer",
+        buyerId: conversation.buyerId,
+        channel: async (_tx, scopedStoreId) => { expect(scopedStoreId).toBe(storeId); },
+      },
+      source: { kind: "channel", endpoint: "e2e-inbound", updateKey: crypto.randomUUID(), messageKey: crypto.randomUUID() },
+      text: "Inbound fixture reopened the conversation",
+      parentId: messages.at(-1).id,
+      route: { kind: "unavailable" },
+    });
+  } finally {
+    await connection.close();
+  }
+  await page.getByRole("button", { name: "Refresh conversation", exact: true }).click();
+  await expect(page.locator(".conversation-toolbar-state")).toContainText("Needs reply");
+  await expect(page.locator(".message-text").last()).toHaveText("Inbound fixture reopened the conversation");
+  await expect(page.getByLabel(labels.en.composer)).toBeVisible();
+});
+
+test("an inbox page restores its cursor after reading a conversation", async ({ page }) => {
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  const storeId = storeIdOf(page);
+  const response = await page.request.get(`/api/stores/${storeId}/conversations?limit=1`);
+  expect(response.ok()).toBe(true);
+  const { nextCursor, waitingForMerchant, items } = await response.json();
+  expect(nextCursor).toBeTruthy();
+  const olderInbox = `/en/app/stores/${storeId}/conversations?cursor=${nextCursor}`;
+  await page.goto(olderInbox);
+  await expect(page.getByTestId("waiting-count")).toHaveText(String(waitingForMerchant));
+  await expect(page.locator(`a.conversation-row[href*="/${items[0].id}"]`)).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`\\?cursor=${nextCursor}$`));
+  const row = page.locator(".conversation-row").first();
+  await row.focus();
+  await row.press("Enter");
+  await expect(page.getByTestId("conversation-detail")).toBeVisible();
+  const back = page.getByRole("link", { name: labels.en.back });
+  await expect(back).toHaveAttribute("href", olderInbox);
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`\\?cursor=${nextCursor}$`));
+});
+
+test("an authorized store outside the pilot cannot open an inbox or a thread", async ({ page }) => {
+  await login(page, "inbox-a@example.test", "en");
+  const connection = createDatabase(process.env.CONVERSATIONS_E2E_DATABASE_URL!);
+  try {
+    const [store] = await connection.db.execute<{ id: string }>(sql`
+      with fixture as (
+        insert into stores (name, status, created_by)
+        select 'Outside pilot fixture', 'active', id from users where email = 'inbox-a@example.test'
+        returning id, created_by
+      )
+      insert into memberships (store_id, user_id, role)
+      select id, created_by, 'owner' from fixture returning store_id as id
+    `);
+    const base = `/en/app/stores/${store.id}/conversations`;
+    await page.goto(base);
+    await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();
+    await expect(page.getByTestId("waiting-count")).toHaveCount(0);
+    await page.goto(`${base}/${crypto.randomUUID()}`);
+    await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();
+    await expect(page.locator(".conversation-thread")).toHaveCount(0);
+    expect((await page.request.get(`/api/stores/${store.id}/conversations`)).status()).toBe(404);
+  } finally {
+    await connection.close();
+  }
 });
 
 test("duplicate dashboard submit is idempotent in the browser", async ({ page }) => {
@@ -380,11 +522,11 @@ test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
   await openConversations(page, "en");
   await page.locator('a[href$="#conversation-pairing"]').click();
   const settings = page.locator("#conversation-pairing");
-  await expect(settings.getByRole("heading", { name: "Customer conversations" })).toBeVisible();
+  await expectSettled(settings.getByRole("heading", { name: "Customer conversations" })).toBeVisible();
   const storeBot = settings.getByRole("group", { name: "Store Bot", exact: true });
   await expect(storeBot.getByRole("button", { name: "Use existing link" })).toBeDisabled();
   await storeBot.getByRole("button", { name: "Pair through Telegram" }).click();
-  await expect(storeBot.getByRole("link", { name: "Open Telegram" }))
+  await expectSettled(storeBot.getByRole("link", { name: "Open Telegram" }))
     .toHaveAttribute("href", /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=conv_/);
   await expect(storeBot.getByRole("button", { name: "Confirm pairing and consent" })).toBeDisabled();
 });

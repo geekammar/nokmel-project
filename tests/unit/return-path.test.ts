@@ -82,3 +82,20 @@ test("preserves focused creation and category return only on their catalog route
   expect(assertReturnPath(products + "/categories?new=1", "ar")).toBeNull();
   expect(assertReturnPath(create + "&new=1", "ar")).toBeNull();
 });
+
+test("preserves the conversation pagination context after login", () => {
+  const inbox = "/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/conversations";
+  const thread = inbox + "/7a0bc9d0-2c6e-4d5a-8f2b-222222222222";
+  for (const path of [
+    inbox + "?cursor=abc-_123",
+    thread + "?cursor=abc-_123",
+    thread + "?inboxCursor=def",
+    thread + "?cursor=abc-_123&inboxCursor=def",
+  ]) {
+    expect(assertReturnPath(path, "en")).toBe(path);
+    expect(assertReturnPath(path, "ar")).toBeNull();
+  }
+  expect(assertReturnPath(inbox + "?inboxCursor=def", "en")).toBeNull();
+  expect(assertReturnPath(thread + "?cursor=def&cursor=abc", "en")).toBeNull();
+  expect(assertReturnPath(thread + "?cursor=abc&view=attention", "en")).toBeNull();
+});

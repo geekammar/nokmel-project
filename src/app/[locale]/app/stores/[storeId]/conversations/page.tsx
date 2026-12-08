@@ -9,9 +9,11 @@ import { AppError } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { RouteReadinessPanel } from "@/ui/conversation-readiness";
 import { ConversationInbox } from "@/ui/conversation-inbox";
+import { conversationInboxHref } from "@/ui/conversation-context";
 import { ToneIcon } from "@/ui/order-status";
 import { requireUserPage } from "../../../../_lib/page-session";
 import { toConversationDto, toMessageDto } from "./dto";
+import "./conversations.css";
 
 export const dynamic = "force-dynamic";
 
@@ -21,12 +23,12 @@ export default async function MerchantConversationsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/conversations">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(
-    locale,
-    `/${locale}/app/stores/${storeId}/conversations`,
-  );
   const query = await searchParams;
   const cursorValue = Array.isArray(query.cursor) ? query.cursor[0] : query.cursor;
+  const principal = await requireUserPage(
+    locale,
+    conversationInboxHref(locale, storeId, cursorValue),
+  );
   const copy = conversationsCopy[locale];
   const db = database();
 
@@ -89,7 +91,8 @@ export default async function MerchantConversationsPage({
       <div className="section-heading workspace-heading store-heading conversations-heading">
         <div>
           <h1>{copy.inbox.title}</h1>
-          <p className="muted">{storeName} · {copy.inbox.description}</p>
+          <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
+          <p className="muted">{copy.inbox.description}</p>
         </div>
         <div className="inbox-waiting" aria-live="polite">
           <span className="inbox-waiting-count" data-testid="waiting-count">
@@ -119,9 +122,8 @@ export default async function MerchantConversationsPage({
         storeId={storeId}
         items={items}
         nextCursor={nextCursor}
-        hasCursor={Boolean(cursorValue)}
+        cursor={cursorValue}
         copy={copy}
-        readOnly={readOnly}
       />
 
       <RouteReadinessPanel

@@ -1,27 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { decodeHistoryCursor, encodeHistoryCursor } from "@/http/conversation-cursor";
+import { decodeHistoryCursor, decodeInboxCursor, encodeHistoryCursor } from "@/http/conversation-cursor";
 import { conversationsCopy } from "@/i18n/conversations";
 import { isLocale } from "@/i18n/locale";
 import { loadConversationRouteReadiness } from "@/modules/channels";
+import { getMerchantProduct } from "@/modules/catalog";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
+import { getMerchantOrder } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
-import { conversationContextLabel } from "@/ui/conversation-context";
+import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
 import { RouteReadinessPanel } from "@/ui/conversation-readiness";
 import { ConversationThread } from "@/ui/conversation-thread";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import { toConversationDto, toMessageDto } from "../dto";
+import "../conversations.css";
 
 export const dynamic = "force-dynamic";
-
-function formatWhen(value: Date, locale: "ar" | "en"): string {
-  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(value);
-}
 
 export default async function MerchantConversationPage({
   params,
@@ -29,12 +25,22 @@ export default async function MerchantConversationPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/conversations/[conversationId]">) {
   const { locale, storeId, conversationId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(
-    locale,
-    `/${locale}/app/stores/${storeId}/conversations/${conversationId}`,
-  );
   const query = await searchParams;
   const cursorValue = Array.isArray(query.cursor) ? query.cursor[0] : query.cursor;
+  const inboxCursor = typeof query.inboxCursor === "string" ? query.inboxCursor : undefined;
+  let backHref = conversationInboxHref(locale, storeId);
+  try {
+    if (decodeInboxCursor(inboxCursor)) backHref = conversationInboxHref(locale, storeId, inboxCursor);
+  } catch (error) {
+    if (!(error instanceof AppError && error.code === "invalid_input")) throw error;
+  }
+  const threadQuery = new URLSearchParams();
+  if (cursorValue) threadQuery.set("cursor", cursorValue);
+  if (inboxCursor && backHref.includes("?")) threadQuery.set("inboxCursor", inboxCursor);
+  const principal = await requireUserPage(
+    locale,
+    `${conversationInboxHref(locale, storeId)}/${conversationId}${threadQuery.size ? `?${threadQuery}` : ""}`,
+  );
   const copy = conversationsCopy[locale];
   const db = database();
   const enabled = conversationsEnabled(storeId);
@@ -57,7 +63,7 @@ export default async function MerchantConversationPage({
     return (
       <div className="workspace-main">
         <p>
-          <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/conversations`}>
+          <Link className="text-link workspace-back" href={backHref}>
             {copy.detail.back}
           </Link>
         </p>
@@ -88,32 +94,45 @@ export default async function MerchantConversationPage({
   }
 
   const csrf = await pageCsrfToken(locale);
-  const buyerName = conversation.buyerDisplayName?.trim() || copy.detail.buyer;
   const context = conversationContextLabel(conversation.context, copy, locale);
   const readOnly = storeStatus === "suspended";
   const initialConversation = toConversationDto(conversation);
+  const buyerName = conversationBuyerLabel(initialConversation, copy);
   const initialMessages = history.messages.map(toMessageDto);
   const initialNextCursor = history.nextCursor ? encodeHistoryCursor(history.nextCursor) : null;
+  const ref = conversation.contextRef;
+  let contextLink: { href: string; label: string } | undefined;
+  try {
+    if (ref.kind === "product") {
+      await getMerchantProduct(db, principal, storeId, ref.id);
+      contextLink = { href: `/${locale}/app/stores/${storeId}/products/${ref.id}`, label: copy.detail.viewProduct };
+    } else if (ref.kind === "order") {
+      const order = await getMerchantOrder(db, principal, storeId, ref.id);
+      if (order.buyerId === conversation.buyerId) {
+        contextLink = { href: `/${locale}/app/stores/${storeId}/orders/${ref.id}`, label: copy.detail.viewOrder };
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code))) throw error;
+  }
 
   return (
     <div className="workspace-main conversations-workspace" data-testid="conversation-detail">
       <div className="section-heading store-heading">
         <p>
-          <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/conversations`}>
+          <Link className="text-link workspace-back" href={backHref}>
             {copy.detail.back}
           </Link>
         </p>
         <div className="conversation-heading">
           <div>
-            <h1>{buyerName}</h1>
-            <p className="muted">{storeName} · {context}</p>
+            <h1><bdi>{buyerName}</bdi></h1>
+            <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
           </div>
-          <p className="muted">
-            {copy.detail.lastActivity}:{" "}
-            <time dateTime={conversation.lastActivityAt.toISOString()}>
-              {formatWhen(conversation.lastActivityAt, locale)}
-            </time>
-          </p>
+          <div className="conversation-commerce">
+            <bdi>{context}</bdi>
+            {contextLink ? <Link className="text-link" href={contextLink.href}>{contextLink.label}</Link> : null}
+          </div>
         </div>
       </div>
 
@@ -130,13 +149,10 @@ export default async function MerchantConversationPage({
         readOnly={readOnly}
       />
 
-      <RouteReadinessPanel
-        readiness={readiness}
-        storeId={storeId}
-        locale={locale}
-        copy={copy}
-        showBuyer
-      />
+      <details className="conversation-route-details">
+        <summary>{copy.readiness.title}</summary>
+        <RouteReadinessPanel readiness={readiness} storeId={storeId} locale={locale} copy={copy} showBuyer />
+      </details>
     </div>
   );
 }
