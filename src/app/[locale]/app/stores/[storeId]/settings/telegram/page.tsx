@@ -2,11 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
-import { catalogCopy } from "@/i18n/catalog";
 import { channelCopy } from "@/i18n/channel";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { directCreationCopy } from "@/i18n/direct-creation";
 import { identityCopy } from "@/i18n/identity";
+import { myStoreCopy } from "@/i18n/my-store";
 import { notificationsCopy } from "@/i18n/notifications";
 import { getTelegramChannelStatus, loadConversationRouteReadiness, managedBotsEnabled } from "@/modules/channels";
 import { conversationsEnabled } from "@/modules/conversations";
@@ -17,8 +17,10 @@ import { getStoreSettings } from "@/modules/stores";
 import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
 import { ReturnSection } from "@/ui/return-section";
+import { StateMessage } from "@/ui/state-message";
 import { TelegramChannelPanel } from "@/ui/telegram-channel-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { SettingsHeading } from "../settings-heading";
 
 export const dynamic = "force-dynamic";
 
@@ -62,15 +64,15 @@ export default async function MerchantTelegramSettingsPage({
     throw error;
   }
 
-  const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
   const directCopy = directCreationCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
   const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
-  const directCreationAvailable = directCreationEnabled() && managedBotsEnabled() &&
-    (telegramApproved || notificationBotApproved);
+  const canUseDirectCreation = directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
+  const directStorefront = canUseDirectCreation && telegramApproved && channelStatus.connection?.status !== "active";
+  const directMerchant = canUseDirectCreation && notificationBotApproved && notifications.bot?.status !== "active";
 
   const conversationReadiness = isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId)
     ? await loadConversationRouteReadiness(db, storeId)
@@ -78,15 +80,8 @@ export default async function MerchantTelegramSettingsPage({
 
   return (
     <div className="workspace-stack">
-      <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/settings`}>
-            {copy.common.back}
-          </Link>
-        </p>
-        <h1>{dashboard.pages.telegram.title}</h1>
-        <p className="muted">{dashboard.pages.telegram.description}</p>
-      </div>
+      <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
+      {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
       <TelegramChannelPanel
         storeId={storeId}
@@ -99,6 +94,7 @@ export default async function MerchantTelegramSettingsPage({
         owner={isStoreOwner}
         approved={telegramApproved}
         disabled={readOnly}
+        canShareStore={storeStatus === "active"}
       />
       <NotificationBotPanel
         storeId={storeId}
@@ -117,12 +113,12 @@ export default async function MerchantTelegramSettingsPage({
       ) : null}
       {/* The closed TG-01 experiment stays available but after the expected
           linking actions, so each destination opens with its main action. */}
-      {directCreationAvailable && isStoreOwner && !readOnly ? (
+      {directStorefront || directMerchant ? (
         <section className="panel" aria-labelledby="direct-experiment-title">
           <h2 id="direct-experiment-title">{directCopy.entryTitle}</h2>
           <p className="muted">{directCopy.entryDescription}</p>
           <p className="inline-action">
-            {telegramApproved ? (
+            {directStorefront ? (
               <Link
                 className="button button-secondary"
                 href={`/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=storefront`}
@@ -130,7 +126,7 @@ export default async function MerchantTelegramSettingsPage({
                 {directCopy.entryStorefront}
               </Link>
             ) : null}
-            {notificationBotApproved ? (
+            {directMerchant ? (
               <Link
                 className="button button-secondary"
                 href={`/${locale}/app/stores/${storeId}/settings/telegram/direct?purpose=merchant`}

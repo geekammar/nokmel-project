@@ -4,7 +4,10 @@ import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { directCreationCopy } from "@/i18n/direct-creation";
 import { isLocale } from "@/i18n/locale";
+import { myStoreCopy } from "@/i18n/my-store";
 import {
+  getNotificationBotStatus,
+  getTelegramChannelStatus,
   managedBotPurpose,
   managedBotUsername,
   managedBotsEnabled,
@@ -66,6 +69,9 @@ export default async function DirectBotCreationPage({
     ? process.env.TELEGRAM_LINKING_APPROVED === "true"
     : process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
   const readOnly = settings.access.storeStatus === "suspended";
+  const alreadyLinked = approved && !readOnly && (purpose === "storefront"
+    ? (await getTelegramChannelStatus(db, principal, storeId)).connection?.status === "active"
+    : (await getNotificationBotStatus(db, principal, storeId)).bot?.status === "active");
   const displayName = directCreationDisplayName(
     locale === "ar"
       ? settings.settings.nameAr || settings.settings.name
@@ -91,6 +97,8 @@ export default async function DirectBotCreationPage({
         <StateMessage kind="warning">{copy.readOnly}</StateMessage>
       ) : !approved ? (
         <StateMessage kind="warning">{copy.notApproved}</StateMessage>
+      ) : alreadyLinked ? (
+        <StateMessage kind="info">{myStoreCopy[locale].directAlreadyLinked}</StateMessage>
       ) : (
         <DirectCreationForm
           suggestedName={displayName}

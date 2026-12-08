@@ -28,6 +28,7 @@ export function WalletSettingsPanel({
   copy,
   errors,
   disabled,
+  pickupImpact,
 }: {
   storeId: string;
   settings: Settings;
@@ -35,6 +36,7 @@ export function WalletSettingsPanel({
   copy: PaymentsCopy["wallet"];
   errors: Record<string, string>;
   disabled: boolean;
+  pickupImpact?: string;
 }) {
   const router = useRouter();
   const [enabled, setEnabled] = useState(settings.enabled);
@@ -227,7 +229,7 @@ export function WalletSettingsPanel({
             <p className="form-note">{copy.expiryHint}</p>
           </div>
           <p className="form-note">{copy.mobileHint}</p>
-          {!enabled ? <p className="form-notice">{copy.disabledHint}</p> : null}
+          {!enabled ? <p className="form-notice">{pickupImpact ?? copy.disabledHint}</p> : null}
           <button className="button" type="submit" disabled={disabled || pending}>
             {pending ? copy.save : copy.save}
           </button>

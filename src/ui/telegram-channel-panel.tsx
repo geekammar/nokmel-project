@@ -3,6 +3,7 @@
 import { ConnectionState } from "./connection-state";
 import { ManagedBotPanel } from "./managed-bot-panel";
 import { StoreLinkPanel } from "./store-link-panel";
+import { myStoreCopy } from "@/i18n/my-store";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
@@ -54,6 +55,7 @@ export function TelegramChannelPanel({
   disabled,
   managed,
   owner,
+  canShareStore,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -65,6 +67,7 @@ export function TelegramChannelPanel({
   disabled: boolean;
   managed: boolean;
   owner: boolean;
+  canShareStore: boolean;
 }) {
   const [status, setStatus] = useState(initialStatus);
   const [botToken, setBotToken] = useState("");
@@ -75,6 +78,7 @@ export function TelegramChannelPanel({
   const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
   const refreshRef = useRef<(manual?: boolean) => void>(() => {});
   const ar = locale === "ar";
+  const settingsCopy = myStoreCopy[locale];
   const [tokenMissing, setTokenMissing] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
 
@@ -248,7 +252,7 @@ export function TelegramChannelPanel({
               ? (ar ? "بانتظار بدء المحادثة في تيليجرام" : "Waiting for Start in Telegram")
               : attempt?.state === "candidate_recorded"
                 ? copy.state.linking
-                : copy.state.unlinked
+                : status.connection?.status === "suspended" ? settingsCopy.connectionSuspended : copy.state.unlinked
         }
       />
 
@@ -271,16 +275,17 @@ export function TelegramChannelPanel({
               </dd>
             </div>
           </dl>
-          {status.connection?.buyerLink ? (
+          {canShareStore && status.connection?.buyerLink ? (
             <StoreLinkPanel link={status.connection.buyerLink} copy={copy} />
           ) : null}
         </div>
       ) : disabled ? (
         <p className="form-notice">{copy.readOnly}</p>
       ) : !approved ? (
-        <p className="form-notice">{copy.disabledNotice}</p>
+        <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
       ) : (
         <>
+          {managed && !owner && !polling ? <p className="form-note">{settingsCopy.linkingOwner}</p> : null}
           {managed && approved && owner && !polling ? (
             <ManagedBotPanel storeId={storeId} purpose="storefront" csrf={csrf} locale={locale} errors={errors} />
           ) : null}

@@ -29,10 +29,7 @@ type Settings = {
   wallet: {
     enabled: boolean;
     ready: boolean;
-    recipientName: string;
-    recipientPhone: string;
   };
-  pickupPaymentReady: boolean;
 };
 
 type SaveResponse = {
@@ -85,7 +82,8 @@ export function SalesProcessForm({
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const pickupPaymentBlocked = fulfillmentMethod === "pickup" && !settings.pickupPaymentReady;
+  // pickupPaymentReady describes the saved method, which may still be delivery.
+  const pickupPaymentBlocked = fulfillmentMethod === "pickup" && !settings.wallet.ready;
   const enablingInventoryTracking =
     inventoryTrackingEnabled && !settings.inventoryTrackingEnabled;
   const fieldError = (code: string) => errors[code];
@@ -131,7 +129,10 @@ export function SalesProcessForm({
       setStatus(copy.saved);
       router.refresh();
     } catch (caught) {
-      if (caught instanceof ApiClientError && caught.field === "pickupInstructionsAr") {
+      if (
+        caught instanceof ApiClientError &&
+        (caught.field === "pickupInstructionsAr" || caught.field === "pickupInstructionsEn")
+      ) {
         setError(copy.instructionsError);
       } else {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
@@ -185,6 +186,7 @@ export function SalesProcessForm({
               <label htmlFor="delivery-name-requirement">{copy.name}</label>
               <select
                 id="delivery-name-requirement"
+                disabled={disabled || pending}
                 value={deliveryNameRequirement}
                 onChange={(event) => setDeliveryNameRequirement(event.target.value as Requirement)}
               >
@@ -215,6 +217,7 @@ export function SalesProcessForm({
                 rows={4}
                 maxLength={500}
                 required
+                disabled={disabled || pending}
                 value={pickupInstructionsAr}
                 onChange={(event) => setPickupInstructionsAr(event.target.value)}
               />
@@ -228,6 +231,7 @@ export function SalesProcessForm({
                 rows={4}
                 maxLength={500}
                 required
+                disabled={disabled || pending}
                 value={pickupInstructionsEn}
                 onChange={(event) => setPickupInstructionsEn(event.target.value)}
               />
@@ -241,6 +245,7 @@ export function SalesProcessForm({
               <label htmlFor="pickup-name-requirement">{copy.name}</label>
               <select
                 id="pickup-name-requirement"
+                disabled={disabled || pending}
                 value={pickupNameRequirement}
                 onChange={(event) => setPickupNameRequirement(event.target.value as Requirement)}
               >
@@ -253,6 +258,7 @@ export function SalesProcessForm({
               <label htmlFor="pickup-phone-requirement">{copy.phone}</label>
               <select
                 id="pickup-phone-requirement"
+                disabled={disabled || pending}
                 value={pickupPhoneRequirement}
                 onChange={(event) => setPickupPhoneRequirement(event.target.value as Requirement)}
               >
@@ -265,7 +271,7 @@ export function SalesProcessForm({
 
           <div className="sales-process-payment" role="status">
             <h2>{copy.paymentTitle}</h2>
-            <p className={settings.pickupPaymentReady ? "form-note" : "form-notice"}>
+            <p className={pickupPaymentBlocked ? "form-notice" : "form-note"}>
               {!settings.wallet.enabled
                 ? copy.walletDisabled
                 : !settings.wallet.ready
@@ -273,13 +279,10 @@ export function SalesProcessForm({
                   : copy.walletReady}
             </p>
             <p className="form-note">{copy.verificationNote}</p>
-            {!settings.pickupPaymentReady ? (
-              <>
-                <p className="muted">{copy.fixPayment}</p>
-                <Link className="text-link" href={`/${locale}/app/stores/${storeId}/settings/payments`}>
-                  {copy.managePayments}
-                </Link>
-              </>
+            {pickupPaymentBlocked ? (
+              <Link className="text-link" href={`/${locale}/app/stores/${storeId}/settings/payments`}>
+                {copy.managePayments}
+              </Link>
             ) : null}
           </div>
         </section>
@@ -358,9 +361,6 @@ export function SalesProcessForm({
         <p>{inventoryTrackingEnabled ? copy.inventoryImpactOn : copy.inventoryImpactOff}</p>
       </section>
 
-      {pickupPaymentBlocked ? (
-        <StateMessage kind="error">{fieldError("pickup_payment_unavailable") ?? copy.fixPayment}</StateMessage>
-      ) : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
