@@ -70,7 +70,7 @@ export default async function StoreHomePage({
       {model.kind === "active" ? (
         <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
       ) : null}
-      {model.kind !== "draft" ? (
+      {model.kind !== "draft" || model.next.key !== "preview" ? (
         <div className="top-actions">
           <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
             {copy.common.preview}

@@ -190,6 +190,7 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await expect(page.getByRole("heading", { level: 1, name: "Store B" })).toBeVisible();
   await expect(page.locator(".home-card-next")).toContainText("Store bot connected");
   await expect(page.locator(".home-card-next")).toContainText("Open Telegram settings");
+  await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
   await expectNoHorizontalScroll(page, 360);
@@ -257,6 +258,7 @@ for (const locale of ["ar", "en"] as const) {
       paymentStatus: "wallet_awaiting_proof",
     }]);
     const suspendedStore = await createOrderStore("suspended", [{ orderNumber: "SUSPENDED-COD" }]);
+    await page.setViewportSize({ width: 360, height: 800 });
     await login(page, "merchant-d@example.test", locale);
     const ar = locale === "ar";
 
@@ -273,6 +275,7 @@ for (const locale of ["ar", "en"] as const) {
       : "The store is suspended. You can review data only.",
     )).toBeVisible();
     await expect(page.locator(".home-card-count, .home-state, .home-card-next")).toHaveCount(0);
+    await expectNoHorizontalScroll(page, 360);
     await page.goto(`/${locale}/app/stores/${suspendedStore}/orders`);
     await expect(page.getByText(ar
       ? "المتجر موقوف. يمكنك مراجعة الطلبات فقط."
