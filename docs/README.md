@@ -13,5 +13,10 @@
 | Telegram rendering, product, cart or recovery | [Storefront](product/storefront/README.md) |
 | Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) |
 | Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
+| Current project milestone and acceptance status | [Project status](project-status.md) |
 
 Use current code to establish behavior and approved product requirements to establish intent. Read deeper source material for decisions that affect the task. When they disagree, record the conflict for review. Update the relevant guide when its contracts change.
+
+## Current status
+
+The current milestone, verified SHA, CI and Staging/QA state, and pending field acceptance are recorded in [project-status.md](project-status.md). Treat that page as a dated status snapshot; consult the release policy and verify live environment state before any release action.
