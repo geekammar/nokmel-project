@@ -41,6 +41,7 @@ test("migrations create the identity schema once on a clean database", async () 
       order by table_name
     `);
     expect(Array.from(tables).map((row) => row.table_name)).toEqual([
+      "administrative_audit_events",
       "auth_throttles",
       "categories",
       "channel_buyer_sessions",
@@ -98,7 +99,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(26);
+    expect(Number(before[0].count)).toBe(27);
   } finally {
     await firstConnection.close();
   }
@@ -110,7 +111,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(26);
+    expect(Number(after[0].count)).toBe(27);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -190,12 +191,12 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
         storeId: fixture.first.storeId, buyerId: fixture.buyer.buyerId, orderId: fixture.order.id,
         payload: { fixture: true }, status: "sent", attempts: 1, deliveryMessageId: 42, sentAt: new Date(),
       }).returning();
-      // 0022/0023 intentionally add storefront and sales-process columns. Keep
-      // this older test focused on the non-conversation contract it guards.
+      // Keep this older test focused on the legacy, non-conversation contract it guards.
       const legacyColumns = () => db.execute(sql`
         select table_name, column_name, ordinal_position, is_nullable, udt_name, column_default
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
+            and table_name <> 'administrative_audit_events'
             and not (table_name = 'stores' and column_name in (
               'storefront_label_overrides', 'fulfillment_method', 'pickup_instructions_ar',
               'pickup_instructions_en', 'pickup_customer_name_requirement',
@@ -226,6 +227,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           from pg_constraint con join pg_class c on c.oid = con.conrelid
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relname not like 'conversation%'
+            and c.relname <> 'administrative_audit_events'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
             and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit|inventory_tracking)_not_null$'
@@ -619,6 +621,41 @@ test("0021 preserves a legacy prompt and leaves it native-reply only", async () 
         select context, telegram_message_id, input_revision from conversation_telegram_prompts where endpoint_key = 'legacy'
       `);
       expect(row).toEqual({ context: { kind: "store" }, telegram_message_id: "100", input_revision: null });
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0026 upgrades populated 0025 without backfilling audit or changing legacy rows and writes", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-administrative-audit-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 25);
+    const database = await createDisposableDatabase("audit_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const legacyRows = () => db.execute(sql`
+        select to_jsonb(s) as store, to_jsonb(o) as "order"
+        from stores s join orders o on o.store_id = s.id
+        where o.id = ${fixture.order.id}
+      `);
+      const before = await legacyRows();
+      expect(before).toHaveLength(1);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, legacy);
+      expect(await legacyRows()).toEqual(before);
+      const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
+      expect(ledger).toEqual({ count: 27 });
+      const [updated] = await db.execute(sql`
+        update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
+        returning name, delivery_customer_name_requirement
+      `);
+      expect(updated).toEqual({ name: "Legacy writer", delivery_customer_name_requirement: "required" });
+      expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
       await close();
       await database.drop();

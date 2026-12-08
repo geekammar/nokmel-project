@@ -1,0 +1,18 @@
+# F01 administrative audit contract
+
+`appendAdministrativeAudit(tx, event)` is a server-only, append-only application API. A0 adds storage and the contract; A2/B/C will wire callers. Current endpoints do not emit audit rows.
+
+| Actions | Target and permitted changes |
+|---|---|
+| `founder.mfa.enroll`, `founder.mfa.verify`, `founder.mfa.recover`, `founder.sessions.revoke` | Platform user UUID. The action records enrollment, successful verification (including fresh proof), recovery, or revocation. |
+| `merchant.account.disable` | Platform user UUID. Records disabling a merchant account, independently of store state. |
+| `invitation.issue`, `invitation.reissue`, `invitation.revoke`, `invitation.verify_recipient`, `invitation.accept` | Invitation UUID plus its store UUID. For issue/reissue, the append reads the membership role from the issued row; reissue targets the new invitation and records the old invitation UUID from the same store. Verification means recipient verification was recorded; acceptance means the invitation was consumed. |
+| `store.create`, `store.activate`, `store.orders.pause`, `store.orders.resume` | Store UUID. The action records creation as draft, draft → active, or the direction of the new-order intake change. Pausing intake does not change the active lifecycle status or existing obligations. |
+
+Only `succeeded` is accepted. Failure and denial events belong in separate security reporting after rollback or authorization rejection. The reason is a closed code (`routine`, `operator_request`, `security`, `recovery`). The actor UUID comes from the authorized principal or the verified account established during invitation acceptance. PostgreSQL supplies the event time as a timezone-aware instant; render it in UTC. Pass a server-controlled correlation UUID when available and the validated UUID of the business operation when it has a replay key. Store actions and invitation issue/reissue require an operation UUID. IDs are historical references: live targets are checked on append, and later deletion cannot cascade to audit history.
+
+Pass only explicitly selected fields. The action encodes the allowed state change; there is no generic before/after payload. Do not pass request objects, free text, secrets or their derivatives (including passwords, OTPs, invitation tokens and recovery codes), contact fields, or buyer data.
+
+**Write and replay:** Authorize and revalidate the actor, capability, scope and required proof in the business transaction before mutation. Apply the mutation and await `appendAdministrativeAudit` on that same `tx` before commit; propagate any audit error so the mutation and replay state roll back. The append checks target identity/scope; the caller owns authorization and transition rules. Use the existing operation-key lock/read/write pattern for keyed commands: take the lock, match the committed intent (including scope), and return the stored result on replay without mutating or appending. A conflicting intent must fail. Keep the business replay record and audit insert in the same transaction. The audit unique key `(actor_user_id, action, operation_id)` rejects accidental double writes; it is neither a replay result nor an upsert. For unkeyed transitions, lock the target and append only when state actually changes.
+
+**Proposed policy, pending verification:** retain records for 90 days. Limit future access to explicitly authorized platform admins. A0 exposes no audit endpoints, adds no pruning job, and makes no database-level immutability or retention guarantee. Migration `0026` adds only audit objects, with no backfill or change to existing rows. Follow the [release policy](release-policy.md) for any later shared migration.
