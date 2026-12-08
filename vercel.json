@@ -7,7 +7,8 @@
       "fix/conversations-e-acceptance": false,
       "feat/conversation-ux-refinement": false,
       "feat/mx-e-commerce-inbox": false,
-      "feat/mx-f-my-store": false
+      "feat/mx-f-my-store": false,
+      "fix/mx-qa-cursor-recovery": false
     }
   }
 }
