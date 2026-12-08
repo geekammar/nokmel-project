@@ -446,7 +446,7 @@ test("products without a category offer add-category next to the action and keep
   await expect(page.getByText("مشروبات")).toBeVisible();
 
   await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+  await expect(page).toHaveURL(`/ar/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
 
   // The non-sensitive draft was restored.

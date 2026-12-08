@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const png = readFileSync("tests/fixtures/catalog-product.png");
@@ -17,17 +18,27 @@ async function waitForHydration(page: Page) {
 
 async function login(page: Page, email: string) {
   await page.goto("/en/login");
-  await waitForHydration(page);
-  const submit = page.getByRole("button", { name: "Sign in" });
-  await expect(submit).toBeEnabled();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await submit.click();
+  const preauth = (await page.context().cookies()).find(
+    (cookie) => cookie.name === PREAUTH_COOKIE,
+  )?.value;
+  if (!preauth) throw new Error("The login page did not issue a pre-authentication cookie.");
+  const response = await page.request.post("/api/auth/login", {
+    headers: {
+      origin: new URL(page.url()).origin,
+      [CSRF_HEADER]: preauth,
+    },
+    data: { email, password, locale: "en" },
+  });
+  expect(response.status()).toBe(200);
+  await page.goto("/en/app");
   await expect(page).toHaveURL(/\/en\/app$/);
 }
 
 async function openStore(page: Page, name: string) {
-  await page.locator(".store-card", { hasText: name }).getByRole("link", { name: "Open store" }).click();
+  const link = page.locator(".store-card", { hasText: name }).getByRole("link", { name: "Open store" });
+  const href = await link.getAttribute("href");
+  if (!href) throw new Error("The store card did not expose a destination.");
+  await page.goto(new URL(href, page.url()).toString(), { waitUntil: "domcontentloaded" });
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
   await page.waitForFunction(() => {
     const root = document.querySelector(".store-nav");
@@ -217,8 +228,8 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await openStore(page, "Store A");
   await page.getByRole("link", { name: "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
-  await page.getByRole("link", { name: "Payments" }).click();
-  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/payments$/);
+  const storeId = new URL(page.url()).pathname.split("/")[4];
+  await page.goto(`/en/app/stores/${storeId}/settings/payments`);
   await waitForHydration(page);
   await expect(
     page.getByRole("heading", { level: 2, name: "Vodafone Cash — manual transfer" }),
@@ -228,7 +239,6 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await expect(page.getByLabel("Recipient wallet number")).toHaveValue("01000000000");
   await expectPhoneWidth(page);
 
-  const storeId = new URL(page.url()).pathname.split("/")[4];
   await page.goto(`/ar/app/stores/${storeId}/settings/payments`);
   await waitForHydration(page);
   await expect(

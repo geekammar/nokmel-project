@@ -21,6 +21,18 @@ export type CatalogCopy = {
     noValue: string;
     next: string;
     previous: string;
+    productForm: {
+      primaryTitle: string;
+      primaryHint: string;
+      translationTitle: string;
+      translationHint: string;
+      detailsTitle: string;
+      detailsHint: string;
+      advancedTitle: string;
+      advancedHint: string;
+      stockUntracked: string;
+      stockUntrackedHint: string;
+    };
     fieldErrors: {
       nameAr: string;
       nameEn: string;
@@ -92,12 +104,16 @@ export type CatalogCopy = {
     fromProductTitle: string;
     fromProductHint: string;
     backToProductDraft: string;
+    backToProducts: string;
   };
   products: {
     title: string;
     description: string;
     createTitle: string;
+    createDescription: string;
+    backToProducts: string;
     empty: string;
+    noImage: string;
     nameAr: string;
     nameEn: string;
     slug: string;
@@ -118,6 +134,18 @@ export type CatalogCopy = {
     draftRestored: string;
     openProduct: string;
     columns: string;
+    quantityOnHand: string;
+    stockNotTracked: string;
+    stockNotTrackedHint: string;
+    availability: {
+      label: string;
+      available: string;
+      notPublished: string;
+      notForSale: string;
+      categoryDisabled: string;
+      outOfStock: string;
+      archived: string;
+    };
   };
   product: {
     title: string;
@@ -151,6 +179,10 @@ export type CatalogCopy = {
     publishedVisibility: string;
     previewAction: string;
     nextActionDraft: string;
+    visibilityTitle: string;
+    saleEnabled: string;
+    featured: string;
+    featuredHint: string;
   };
   preview: {
     title: string;
@@ -195,6 +227,18 @@ const ar: CatalogCopy = {
     noValue: "غير محدد",
     next: "التالي",
     previous: "السابق",
+    productForm: {
+      primaryTitle: "بيانات اللغة الأساسية",
+      primaryHint: "هذه هي لغة المتجر الأساسية. تظهر بياناتها أولًا في المحرر.",
+      translationTitle: "الترجمة إلى اللغة الأخرى",
+      translationHint: "أكمل الترجمة ليظهر المنتج باللغة الأخرى. الاسم مطلوب في اللغتين، والوصف اختياري.",
+      detailsTitle: "إعدادات المنتج",
+      detailsHint: "القسم والرابط والسعر والكمية وحالة البيع.",
+      advancedTitle: "خيارات متقدمة",
+      advancedHint: "خيارات عرض إضافية لا تغيّر السعر أو توفر المنتج للبيع.",
+      stockUntracked: "المخزون غير متتبّع لهذا المتجر.",
+      stockUntrackedHint: "تتبّع المخزون معطّل؛ الكمية لا تحدد توفر المنتج للبيع. تبقى حالة النشر والبيع والقسم هي الفاصل.",
+    },
     fieldErrors: {
       nameAr: "أدخل اسم المنتج بالعربية من 1 إلى 80 حرفًا.",
       nameEn: "أدخل اسم المنتج بالإنجليزية من 1 إلى 80 حرفًا.",
@@ -277,12 +321,16 @@ const ar: CatalogCopy = {
     fromProductTitle: "أنشئ القسم ثم عُد إلى مسودة المنتج",
     fromProductHint: "احتفظنا بمدخلات المنتج غير المحفوظة. بعد إضافة القسم استخدم زر العودة أدناه لإكمال المنتج.",
     backToProductDraft: "العودة إلى مسودة المنتج",
+    backToProducts: "الرجوع إلى المنتجات",
   },
   products: {
     title: "المنتجات",
     description: "كل منتج له صنف افتراضي واحد ومخزون واحد. أنشئ مسودة ثم راجعها وانشرها.",
-    createTitle: "منتج جديد",
+    createTitle: "إضافة منتج",
+    createDescription: "أنشئ مسودة المنتج ثم أضف الصور والسعر. يمكنك حفظ المسودة ونشرها لاحقًا.",
+    backToProducts: "العودة إلى المنتجات",
     empty: "لا توجد منتجات بعد.",
+    noImage: "لا توجد صورة",
     nameAr: "اسم المنتج بالعربية",
     nameEn: "اسم المنتج بالإنجليزية",
     slug: "رابط المنتج",
@@ -303,6 +351,18 @@ const ar: CatalogCopy = {
     draftRestored: "استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.",
     openProduct: "تعديل المنتج",
     columns: "الحالة والسعر والمخزون",
+    quantityOnHand: "المخزون على الرف",
+    stockNotTracked: "المخزون غير متتبّع",
+    stockNotTrackedHint: "تتبّع المخزون معطّل لهذا المتجر؛ الكمية لا تحدد توفر المنتج للبيع.",
+    availability: {
+      label: "حالة العرض",
+      available: "ظاهر للبيع",
+      notPublished: "غير منشور بعد",
+      notForSale: "البيع متوقف",
+      categoryDisabled: "القسم معطّل",
+      outOfStock: "نفد المخزون",
+      archived: "غير متاح",
+    },
   },
   product: {
     title: "تعديل المنتج",
@@ -315,7 +375,7 @@ const ar: CatalogCopy = {
     category: "القسم",
     price: "السعر",
     stock: "المخزون المتاح",
-    save: "حفظ التعديلات",
+    save: "حفظ التغييرات",
     saved: "تم حفظ المنتج.",
     publish: "نشر المنتج",
     publishing: "جارٍ النشر…",
@@ -336,6 +396,10 @@ const ar: CatalogCopy = {
     publishedVisibility: "منشور: يظهر الآن في معاينة المتجر. يراه العميل في قناة البيع بعد تفعيل المتجر وربط القناة.",
     previewAction: "عرض في معاينة المتجر",
     nextActionDraft: "الخطوة التالية: احفظ التعديلات إن لزم، ثم انشر المنتج ليظهر في المعاينة.",
+    visibilityTitle: "ظهور المنتج وبيعه",
+    saleEnabled: "متاح للبيع",
+    featured: "أبرز المنتج في العروض",
+    featuredHint: "الإبراز لا يغيّر سعر المنتج.",
   },
   preview: {
     title: "معاينة واجهة المتجر",
@@ -380,6 +444,18 @@ const en: CatalogCopy = {
     noValue: "Not set",
     next: "Next",
     previous: "Previous",
+    productForm: {
+      primaryTitle: "Primary language details",
+      primaryHint: "This is the store's primary language. Its details appear first in the editor.",
+      translationTitle: "Translation into the other language",
+      translationHint: "Complete the translation so the product appears in the other language. The name is required in both languages; descriptions are optional.",
+      detailsTitle: "Product settings",
+      detailsHint: "Category, link, price, quantity and sale status.",
+      advancedTitle: "Advanced options",
+      advancedHint: "Extra display options. They do not change the price or whether the product is available for sale.",
+      stockUntracked: "Inventory is not tracked for this store.",
+      stockUntrackedHint: "Inventory tracking is off; quantity does not determine whether the product is available to buy. Publication, sale and category state still apply.",
+    },
     fieldErrors: {
       nameAr: "Enter the Arabic product name (1–80 characters).",
       nameEn: "Enter the English product name (1–80 characters).",
@@ -462,12 +538,16 @@ const en: CatalogCopy = {
     fromProductTitle: "Create the category, then return to the product draft",
     fromProductHint: "We kept your unsaved product inputs. After adding the category, use the return button below to finish the product.",
     backToProductDraft: "Return to product draft",
+    backToProducts: "Back to products",
   },
   products: {
     title: "Products",
     description: "Each product has one default SKU and one stock row. Create a draft, review it, then publish.",
-    createTitle: "New product",
+    createTitle: "Add product",
+    createDescription: "Create the product draft, then add images and pricing. You can save it and publish later.",
+    backToProducts: "Back to products",
     empty: "No products yet.",
+    noImage: "No image",
     nameAr: "Product name in Arabic",
     nameEn: "Product name in English",
     slug: "Product link",
@@ -488,6 +568,18 @@ const en: CatalogCopy = {
     draftRestored: "We restored your unsaved product draft. Continue where you left off.",
     openProduct: "Edit product",
     columns: "Status, price and stock",
+    quantityOnHand: "On-hand stock",
+    stockNotTracked: "Stock not tracked",
+    stockNotTrackedHint: "Inventory tracking is off for this store; quantity does not determine whether the product is available to buy.",
+    availability: {
+      label: "Listing state",
+      available: "Listed for sale",
+      notPublished: "Not published yet",
+      notForSale: "Not for sale",
+      categoryDisabled: "Category disabled",
+      outOfStock: "Out of stock",
+      archived: "Unavailable",
+    },
   },
   product: {
     title: "Edit product",
@@ -521,6 +613,10 @@ const en: CatalogCopy = {
     publishedVisibility: "Published: it now appears in the store preview. Customers see it in the sales channel after the store is active and a channel is connected.",
     previewAction: "View in store preview",
     nextActionDraft: "Next: save any changes, then publish the product so it appears in the preview.",
+    visibilityTitle: "Visibility and sale",
+    saleEnabled: "Available for sale",
+    featured: "Feature in Offers",
+    featuredHint: "Featuring a product keeps its current price.",
   },
   preview: {
     title: "Storefront preview",

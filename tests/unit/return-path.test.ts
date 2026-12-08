@@ -70,3 +70,15 @@ test("preserves only the supported order filters and cursor on the store order l
     expect(assertReturnPath(orders + query, "en")).toBeNull();
   }
 });
+
+test("preserves focused creation and category return only on their catalog routes", () => {
+  const products = "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/products";
+  const create = products + "?new=1";
+  const categories = products + "/categories?from=product";
+  expect(assertReturnPath(create, "ar")).toBe(create);
+  expect(assertReturnPath(categories, "ar")).toBe(categories);
+  expect(assertReturnPath(create, "en")).toBeNull();
+  expect(assertReturnPath(products + "?from=product", "ar")).toBeNull();
+  expect(assertReturnPath(products + "/categories?new=1", "ar")).toBeNull();
+  expect(assertReturnPath(create + "&new=1", "ar")).toBeNull();
+});

@@ -20,7 +20,13 @@ export default async function MerchantCategoriesPage({
   const { from } = await searchParams;
   const fromProduct = from === "product";
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const productsHref = `/${locale}/app/stores/${storeId}/products`;
+  const categoriesHref = `${productsHref}/categories`;
+  const draftHref = `${productsHref}?new=1`;
+  const principal = await requireUserPage(
+    locale,
+    fromProduct ? `${categoriesHref}?from=product` : categoriesHref,
+  );
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
@@ -44,11 +50,12 @@ export default async function MerchantCategoriesPage({
   return (
     <div className="workspace-stack">
       <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
-            {fromProduct ? copy.categories.backToProductDraft : copy.common.back}
-          </Link>
-        </p>
+        <Link
+          className="text-link workspace-back"
+          href={fromProduct ? draftHref : productsHref}
+        >
+          {fromProduct ? copy.categories.backToProductDraft : copy.categories.backToProducts}
+        </Link>
         <h1 id="categories-title">{copy.categories.title}</h1>
         <p className="muted">{copy.categories.description}</p>
       </div>
@@ -58,7 +65,7 @@ export default async function MerchantCategoriesPage({
           <strong>{copy.categories.fromProductTitle}</strong>
           <p className="muted">{copy.categories.fromProductHint}</p>
           <p>
-            <Link className="button" href={`/${locale}/app/stores/${storeId}/products`}>
+            <Link className="button" href={draftHref}>
               {copy.categories.backToProductDraft}
             </Link>
           </p>

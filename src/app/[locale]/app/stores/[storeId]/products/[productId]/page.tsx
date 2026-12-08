@@ -7,6 +7,7 @@ import { identityCopy } from "@/i18n/identity";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
 import { AppError } from "@/modules/identity";
 import { mediaUploadsEnabled } from "@/modules/media";
+import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { ProductEditForm } from "@/ui/product-edit-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 
@@ -27,11 +28,20 @@ export default async function ProductEditPage({
   let product;
   let access;
   let categories;
+  let settings;
+  let salesProcess;
   try {
-    const result = await getMerchantProduct(db, principal, storeId, productId);
-    product = result.product;
-    access = result.access;
-    categories = await listCategories(db, principal, storeId);
+    const [productResult, categoryRows, storeSettings, sales] = await Promise.all([
+      getMerchantProduct(db, principal, storeId, productId),
+      listCategories(db, principal, storeId),
+      getStoreSettings(db, principal, storeId),
+      getSalesProcessSettings(db, principal, storeId),
+    ]);
+    product = productResult.product;
+    access = productResult.access;
+    categories = categoryRows;
+    settings = storeSettings.settings;
+    salesProcess = sales;
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
@@ -45,15 +55,19 @@ export default async function ProductEditPage({
   return (
     <div className="workspace-main">
       <div className="section-heading store-heading">
-        <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>
-          {copy.common.back}
+        <Link
+          className="text-link workspace-back"
+          href={`/${locale}/app/stores/${storeId}/products`}
+        >
+          {copy.products.backToProducts}
         </Link>
         <h1>{locale === "ar" ? product.nameAr : product.nameEn}</h1>
-        <p className="muted" dir="ltr">/{product.slug}</p>
       </div>
       <ProductEditForm
         key={product.id}
         mediaAvailable={mediaUploadsEnabled()}
+        trackingEnabled={salesProcess.inventoryTrackingEnabled}
+        primaryLocale={settings.defaultLocale}
         storeId={storeId}
         locale={locale}
         product={product}
