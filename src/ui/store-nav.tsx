@@ -55,10 +55,7 @@ function NavIcon({ name }: { name: NavKey }) {
     case "settings":
       return (
         <svg {...common}>
-          <circle cx="6" cy="6" r="1.6" fill="currentColor" stroke="none" />
-          <circle cx="18" cy="6" r="1.6" fill="currentColor" stroke="none" />
-          <circle cx="6" cy="18" r="1.6" fill="currentColor" stroke="none" />
-          <circle cx="18" cy="18" r="1.6" fill="currentColor" stroke="none" />
+          <path d="M4 10h16l-2-5H6l-2 5ZM5 10v9h14v-9M10 19v-5h4v5" />
         </svg>
       );
   }
@@ -98,12 +95,12 @@ export function StoreNav({
     {
       key: "products",
       href: `${base}/products`,
-      current: pathname.startsWith(`${base}/products`),
+      current: pathname === `${base}/products` || pathname.startsWith(`${base}/products/`),
     },
     {
       key: "settings",
       href: `${base}/settings`,
-      current: pathname.startsWith(`${base}/settings`),
+      current: pathname === `${base}/settings` || pathname.startsWith(`${base}/settings/`),
     },
   ];
 

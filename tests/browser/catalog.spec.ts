@@ -124,7 +124,7 @@ test("merchant reviews the Telegram channel panel at phone width", async ({ page
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
   await page.getByRole("link", { name: "Telegram bots" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/telegram$/);
@@ -215,7 +215,7 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: "My store", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings$/);
   await page.getByRole("link", { name: "Payments" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/settings\/payments$/);

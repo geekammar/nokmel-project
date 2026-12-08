@@ -33,7 +33,7 @@ export default async function StoreHomePage({
     redirect(`/${locale}/app/stores/${storeId}/products?productCursor=${encodeURIComponent(productCursor)}`);
   }
 
-  const principal = await requireUserPage(locale);
+  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}`);
 
   let model;
   try {

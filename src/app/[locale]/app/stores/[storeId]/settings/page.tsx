@@ -11,7 +11,7 @@ export default async function MerchantSettingsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/settings">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  await requireUserPage(locale);
+  await requireUserPage(locale, `/${locale}/app/stores/${storeId}/settings`);
 
   const copy = dashboardCopy[locale];
   const entries = [

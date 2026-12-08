@@ -17,7 +17,7 @@ export default async function MerchantShippingSettingsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/shipping">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/settings/shipping`);
   const csrf = await pageCsrfToken(locale);
   const db = database();
 

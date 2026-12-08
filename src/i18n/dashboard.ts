@@ -12,6 +12,7 @@ export type DashboardCopy = {
   header: {
     skipToContent: string;
     backToStores: string;
+    account: string;
   };
   home: {
     title: string;
@@ -67,13 +68,14 @@ const ar: DashboardCopy = {
     label: "التنقل في المتجر",
     home: "الرئيسية",
     orders: "الطلبات",
-    conversations: "الوارد",
+    conversations: "المحادثات",
     products: "المنتجات",
-    settings: "المزيد",
+    settings: "متجري",
   },
   header: {
     skipToContent: "تخطَّ إلى المحتوى",
     backToStores: "متاجري",
+    account: "الحساب",
   },
   home: {
     title: "الرئيسية",
@@ -141,7 +143,7 @@ const ar: DashboardCopy = {
     },
   },
   settings: {
-    title: "الإعدادات",
+    title: "متجري",
     description: "اختر الإعداد الذي تريد فتحه. كل إعداد في صفحته الخاصة.",
     salesProcess: {
       title: "طريقة البيع والتنفيذ",
@@ -198,13 +200,14 @@ const en: DashboardCopy = {
     label: "Store navigation",
     home: "Home",
     orders: "Orders",
-    conversations: "Inbox",
+    conversations: "Conversations",
     products: "Products",
-    settings: "More",
+    settings: "My store",
   },
   header: {
     skipToContent: "Skip to content",
     backToStores: "My stores",
+    account: "Account",
   },
   home: {
     title: "Home",
@@ -272,7 +275,7 @@ const en: DashboardCopy = {
     },
   },
   settings: {
-    title: "Settings",
+    title: "My store",
     description: "Choose the setting you want to open. Each setting lives on its own page.",
     salesProcess: {
       title: "Sales process & fulfillment",

@@ -18,7 +18,7 @@ export default async function MerchantSalesProcessSettingsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/fulfillment">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale);
+  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/settings/fulfillment`);
   const csrf = await pageCsrfToken(locale);
   const db = database();
 

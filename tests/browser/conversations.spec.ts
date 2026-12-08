@@ -15,7 +15,7 @@ const labels = {
     signIn: "تسجيل الدخول",
     openStore: "فتح المتجر",
     nav: "التنقل في المتجر",
-    navConversations: "الوارد",
+    navConversations: "المحادثات",
     conversations: "المحادثات",
     composer: "رد على العميل",
     send: "إرسال الرد",
@@ -30,7 +30,7 @@ const labels = {
     signIn: "Sign in",
     openStore: "Open store",
     nav: "Store navigation",
-    navConversations: "Inbox",
+    navConversations: "Conversations",
     conversations: "Conversations",
     composer: "Reply to customer",
     send: "Send reply",
@@ -121,6 +121,13 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
       await login(page, "inbox-a@example.test", locale);
       await openStore(page, stores.inbox[locale], locale);
       await openConversations(page, locale);
+      const nav = page.getByRole("navigation", { name: labels[locale].nav });
+      await expect(nav.getByRole("link")).toHaveCount(5);
+      for (const checkWidth of [320, 360, 390, 768, 1280]) {
+        await page.setViewportSize({ width: checkWidth, height: 900 });
+        await expectNoHorizontalScroll(page, checkWidth);
+      }
+      await page.setViewportSize({ width, height: 900 });
       expect(await page.locator(".conversation-row").count()).toBe(5);
       await expect(page.getByTestId("waiting-count")).toHaveText("3");
       await expectNoHorizontalScroll(page, width);
@@ -135,6 +142,7 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
       });
 
       await openFirstMatching(page, locale === "ar" ? "طلب" : "Order");
+      await expect(nav.getByRole("link", { name: labels[locale].navConversations })).toHaveAttribute("aria-current", "page");
       await expect(page.locator(".delivery-unknown")).toBeVisible();
       await expect(page.locator(".delivery-unknown")).toContainText(
         locale === "ar" ? "نتيجة التسليم غير معروفة" : "Delivery result unknown",
