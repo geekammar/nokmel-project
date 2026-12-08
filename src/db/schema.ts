@@ -386,6 +386,67 @@ export const operationKeys = pgTable(
   (table) => [primaryKey({ columns: [table.actorUserId, table.operation, table.key] })],
 );
 
+export const administrativeAuditAction = pgEnum("administrative_audit_action", [
+  "founder.mfa.enroll",
+  "founder.mfa.verify",
+  "founder.mfa.recover",
+  "founder.sessions.revoke",
+  "merchant.account.disable",
+  "invitation.issue",
+  "invitation.reissue",
+  "invitation.revoke",
+  "invitation.verify_recipient",
+  "invitation.accept",
+  "store.create",
+  "store.activate",
+  "store.orders.pause",
+  "store.orders.resume",
+]);
+export const administrativeAuditOutcome = pgEnum("administrative_audit_outcome", ["succeeded"]);
+export const administrativeAuditReason = pgEnum("administrative_audit_reason", [
+  "routine",
+  "operator_request",
+  "security",
+  "recovery",
+]);
+
+export const administrativeAuditEvents = pgTable(
+  "administrative_audit_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorUserId: uuid("actor_user_id").notNull(),
+    action: administrativeAuditAction("action").notNull(),
+    targetId: uuid("target_id").notNull(),
+    storeId: uuid("store_id"),
+    outcome: administrativeAuditOutcome("outcome").notNull(),
+    reason: administrativeAuditReason("reason").notNull(),
+    correlationId: uuid("correlation_id"),
+    operationId: uuid("operation_id"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    invitationRole: membershipRole("invitation_role"),
+    previousInvitationId: uuid("previous_invitation_id"),
+  },
+  (table) => [
+    uniqueIndex("administrative_audit_operation_unique").on(table.actorUserId, table.action, table.operationId),
+    check("administrative_audit_scope", sql`
+      case
+        when ${table.action}::text like 'invitation.%' then ${table.storeId} is not null
+        when ${table.action}::text like 'store.%' then ${table.storeId} is not null and ${table.storeId} = ${table.targetId}
+        else ${table.storeId} is null
+      end
+    `),
+    check("administrative_audit_invitation_changes", sql`
+      (${table.invitationRole} is not null) = (${table.action} in ('invitation.issue', 'invitation.reissue'))
+      and (${table.previousInvitationId} is not null) = (${table.action} = 'invitation.reissue')
+      and ${table.previousInvitationId} is distinct from ${table.targetId}
+    `),
+    check("administrative_audit_operation_required", sql`
+      ${table.operationId} is not null
+      or (${table.action}::text not like 'store.%' and ${table.action} not in ('invitation.issue', 'invitation.reissue'))
+    `),
+  ],
+);
+
 
 export const storeShippingZones = pgTable(
   "store_shipping_zones",
