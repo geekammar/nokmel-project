@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
   manualPaymentEvidence,
@@ -202,6 +202,43 @@ export async function getMerchantOrder(
   };
 }
 
+async function readOrderPage(
+  db: Executor,
+  storeId: string,
+  input: { limit?: unknown; cursor?: unknown },
+  filter?: SQL,
+) {
+  const limit = parseMerchantOrderLimit(input.limit);
+  const cursor = decodeMerchantOrderCursor(input.cursor);
+  const rows = await db
+    .select({
+      order: getTableColumns(orders),
+      preciseCreatedAt: sql<string>`to_char(${orders.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    })
+    .from(orders)
+    .where(and(
+      eq(orders.storeId, storeId),
+      filter,
+      cursor
+        ? sql`(${orders.createdAt}, ${orders.id}) < (${cursor.preciseCreatedAt ?? cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`
+        : undefined,
+    ))
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page.map(({ order }) => order),
+    nextCursor: rows.length > limit && last
+      ? encodeMerchantOrderCursor({
+          id: last.order.id,
+          createdAt: last.order.createdAt,
+          preciseCreatedAt: last.preciseCreatedAt,
+        })
+      : null,
+  };
+}
+
 export async function listMerchantOrders(
   db: Executor,
   actor: Principal | null,
@@ -210,39 +247,17 @@ export async function listMerchantOrders(
 ): Promise<MerchantOrderList> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
-  const limit = parseMerchantOrderLimit(input.limit);
-  const cursor = decodeMerchantOrderCursor(input.cursor);
-  const rows = await db
-    .select()
-    .from(orders)
-    .where(
-      and(
-        eq(orders.storeId, storeId),
-        input.attentionOnly ? attentionIncludingLatePayments(db) : undefined,
-        cursor
-          ? or(
-              lt(orders.createdAt, cursor.createdAt),
-              and(eq(orders.createdAt, cursor.createdAt), lt(orders.id, cursor.id)),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(desc(orders.createdAt), desc(orders.id))
-    .limit(limit + 1);
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
+  const { items, nextCursor } = await readOrderPage(
+    db, storeId, input, input.attentionOnly ? attentionIncludingLatePayments(db) : undefined,
+  );
   const lateOrderIds = await listOpenLatePaymentOrderIds(
     db,
     storeId,
     items.map((order) => order.id),
   );
-  const last = items.at(-1);
   return {
     items: items.map((order) => withAction(order, lateOrderIds.has(order.id))),
-    nextCursor:
-      hasMore && last
-        ? encodeMerchantOrderCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
+    nextCursor,
   };
 }
 
@@ -329,33 +344,9 @@ export async function listOrdersNeedingTransferReview(
 ): Promise<MerchantOrderList> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
-  const limit = parseMerchantOrderLimit(input.limit);
-  const cursor = decodeMerchantOrderCursor(input.cursor);
-  const rows = await db
-    .select()
-    .from(orders)
-    .where(
-      and(
-        eq(orders.storeId, storeId),
-        transferReviewOrderWhere(),
-        cursor
-          ? or(
-              lt(orders.createdAt, cursor.createdAt),
-              and(eq(orders.createdAt, cursor.createdAt), lt(orders.id, cursor.id)),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(desc(orders.createdAt), desc(orders.id))
-    .limit(limit + 1);
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
-  const last = items.at(-1);
+  const { items, nextCursor } = await readOrderPage(db, storeId, input, transferReviewOrderWhere());
   return {
     items: items.map((order) => withAction(order)),
-    nextCursor:
-      hasMore && last
-        ? encodeMerchantOrderCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
+    nextCursor,
   };
 }

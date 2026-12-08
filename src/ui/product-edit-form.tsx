@@ -250,6 +250,11 @@ export function ProductEditForm({
             dir={isArabic ? "rtl" : "ltr"}
             maxLength={80}
             required
+            onInvalid={(event) => {
+              // Open the translation before the browser focuses the invalid input.
+              const section = event.currentTarget.closest("details");
+              if (section) section.open = true;
+            }}
             value={isArabic ? nameAr : nameEn}
             onChange={(event) => {
               if (isArabic) setNameAr(event.target.value);

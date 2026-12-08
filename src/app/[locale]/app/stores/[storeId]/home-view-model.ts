@@ -1,5 +1,5 @@
 import type { Database } from "@/db/types";
-import { countPublishedProducts, listCategories } from "@/modules/catalog";
+import { getBuyerCatalog, listCategories } from "@/modules/catalog";
 import { getTelegramChannelStatus } from "@/modules/channels";
 import type { Principal } from "@/modules/identity";
 import { getNotificationDeliveryOverview } from "@/modules/notifications";
@@ -16,7 +16,7 @@ export type DraftHome = {
   kind: "draft";
   storeName: string;
   /** First incomplete required step; the preview step when all are done. */
-  next: { key: SetupStepKey; href: string } | null;
+  next: { key: SetupStepKey; href: string };
   steps: {
     identityDone: boolean;
     catalogDone: boolean;
@@ -105,14 +105,16 @@ export async function loadHomeViewModel(
   }
 
   if (access.storeStatus === "draft") {
-    const [categories, publishedCount, channel, notifications] = await Promise.all([
+    const [categories, catalog, channel, notifications] = await Promise.all([
       listCategories(db, principal, storeId),
-      countPublishedProducts(db, principal, storeId),
+      // Same authorized flow as Preview: settings access above establishes scope,
+      // then the catalog checks whether there is something a buyer can see.
+      getBuyerCatalog(db, storeId, { locale, limit: 1 }),
       getTelegramChannelStatus(db, principal, storeId),
       getNotificationDeliveryOverview(db, principal, storeId),
     ]);
     const identityDone = identityComplete(settings);
-    const catalogDone = publishedCount > 0;
+    const catalogDone = catalog.items.length > 0;
     const botState = storefrontBotState(channel.connection);
     const botDone = botState === "connected";
     const base = `/${locale}/app/stores/${storeId}`;
@@ -149,19 +151,20 @@ export async function loadHomeViewModel(
     };
   }
 
-  const [attentionOrdersCount, attentionTransfersCount, firstOrder] = await Promise.all([
+  const [attentionOrdersCount, attentionTransfersCount] = await Promise.all([
     countOrdersNeedingAttention(db, principal, storeId),
     countOrdersNeedingTransferReview(db, principal, storeId),
-    // Bounded existence read: one row tells "never received an order" apart
-    // from "orders exist and none needs action".
-    listMerchantOrders(db, principal, storeId, { limit: 1 }),
   ]);
   const needsAction = attentionOrdersCount > 0 || attentionTransfersCount > 0;
+  // Only when quiet, distinguish a store with no order history from one with
+  // existing orders. This bounded read is for existence, never a total.
+  const hasOrders = needsAction ||
+    (await listMerchantOrders(db, principal, storeId, { limit: 1 })).items.length > 0;
   return {
     kind: "active",
     storeName,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
-    ordersState: needsAction ? "attention" : firstOrder.items.length > 0 ? "calm" : "none",
+    ordersState: needsAction ? "attention" : hasOrders ? "calm" : "none",
   };
 }

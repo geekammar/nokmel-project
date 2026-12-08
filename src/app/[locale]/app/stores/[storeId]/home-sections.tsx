@@ -120,9 +120,7 @@ export function DraftSetupSection({
   const setup = copy.home.setup;
   const base = `/${locale}/app/stores/${storeId}`;
   const next = model.next;
-  const nextTexts = next
-    ? stepTexts(copy, next.key, model.steps.catalogNeedsCategory)
-    : null;
+  const nextTexts = stepTexts(copy, next.key, model.steps.catalogNeedsCategory);
 
   const rows: {
     key: SetupStepKey;
@@ -135,7 +133,7 @@ export function DraftSetupSection({
     {
       key: "identity",
       done: model.steps.identityDone,
-      current: next?.key === "identity",
+      current: next.key === "identity",
       href: `${base}/settings/storefront`,
       label: setup.identity.label,
       detail: setup.identity.detail,
@@ -143,7 +141,7 @@ export function DraftSetupSection({
     {
       key: "catalog",
       done: model.steps.catalogDone,
-      current: next?.key === "catalog",
+      current: next.key === "catalog",
       href: model.steps.catalogHref,
       label: setup.catalog.label,
       detail: model.steps.catalogNeedsCategory
@@ -153,7 +151,7 @@ export function DraftSetupSection({
     {
       key: "storefrontBot",
       done: model.steps.botDone,
-      current: next?.key === "storefrontBot",
+      current: next.key === "storefrontBot",
       href: `${base}/settings/telegram`,
       label: setup.storefrontBot.label,
       detail: setup.storefrontBot.detail,
@@ -161,7 +159,7 @@ export function DraftSetupSection({
     {
       key: "preview",
       done: false,
-      current: next?.key === "preview",
+      current: next.key === "preview",
       href: `${base}/preview`,
       label: setup.preview.label,
       detail: setup.preview.detail,
@@ -170,16 +168,12 @@ export function DraftSetupSection({
 
   return (
     <div className="home-stack">
-      {next && nextTexts ? (
-        <Link className="home-card home-card-next" href={next.href}>
-          <span className="home-card-kicker">{setup.nextStepTitle}</span>
-          <span className="home-card-title">{nextTexts.label}</span>
-          <span className="home-card-detail">{nextTexts.detail}</span>
-          <span className="home-card-action" aria-hidden="true">
-            {nextTexts.action}
-          </span>
-        </Link>
-      ) : null}
+      <Link className="home-card home-card-next" href={next.href}>
+        <span className="home-card-kicker">{setup.nextStepTitle}</span>
+        <span className="home-card-title">{nextTexts.label}</span>
+        <span className="home-card-detail">{nextTexts.detail}</span>
+        <span className="home-card-action">{nextTexts.action}</span>
+      </Link>
 
       <section className="panel" aria-labelledby="home-setup-title">
         <h2 id="home-setup-title">{setup.stepsTitle}</h2>
@@ -189,6 +183,7 @@ export function DraftSetupSection({
               <Link
                 className={`home-step home-step-${row.done ? "done" : row.current ? "current" : "pending"}`}
                 href={row.href}
+                aria-current={row.current ? "step" : undefined}
               >
                 <span className="home-step-icon" aria-hidden="true">
                   <StepIcon state={row.done ? "done" : row.current ? "current" : "pending"} />
@@ -253,79 +248,49 @@ export function AttentionSection({
   const attention = copy.home.attention;
   const base = `/${locale}/app/stores/${storeId}`;
 
-  if (model.ordersState === "none") {
-    return (
-      <section className="panel home-state home-empty" aria-labelledby="home-empty-title">
-        <h2 id="home-empty-title">{attention.emptyTitle}</h2>
-        <p className="muted">{attention.emptyDetail}</p>
-        <div className="home-empty-actions">
-          <Link className="button" href={`${base}/products`}>
-            {attention.emptyPrimary}
-          </Link>
-        </div>
-      </section>
-    );
-  }
-
-  if (model.ordersState === "calm") {
+  if (model.ordersState !== "attention") {
+    const noOrders = model.ordersState === "none";
     return (
       <section className="panel home-state home-state-calm" aria-labelledby="home-calm-title">
         <span className="home-state-icon" aria-hidden="true">
           <CalmIcon />
         </span>
         <h2 id="home-calm-title">{attention.calmTitle}</h2>
-        <p className="muted">{attention.calmDetail}</p>
+        <p className="muted">{noOrders ? attention.emptyDetail : attention.calmDetail}</p>
         <div className="home-empty-actions">
-          <Link className="button button-secondary" href={`${base}/orders`}>
-            {attention.calmAction}
+          <Link className="button button-secondary" href={`${base}/${noOrders ? "products" : "orders"}`}>
+            {noOrders ? attention.emptyPrimary : attention.calmAction}
           </Link>
         </div>
       </section>
     );
   }
 
+  // Transfer review is a subset of attention, so each card shows only its own count.
+  const tasks = [
+    { view: "transfers", count: model.attentionTransfersCount, ...attention.transfers },
+    { view: "attention", count: model.attentionOrdersCount, ...attention.orders },
+  ];
   return (
     <section className="panel" aria-labelledby="home-attention-title">
       <h2 id="home-attention-title">{attention.title}</h2>
       <ul className="home-card-list">
-        {model.attentionOrdersCount !== null ? (
-          <li>
-            <Link className="home-card" href={`${base}/orders?view=attention`}>
+        {tasks.map(({ view, count, action, detail }) => count !== null ? (
+          <li key={view}>
+            <Link className="home-card" href={`${base}/orders?view=${view}`}>
               <span className="home-card-icon" aria-hidden="true">
                 <AttentionIcon />
               </span>
               <span className="home-card-main">
-                <span className="home-card-title">{attention.orders.label}</span>
-                <span className="home-card-detail">{attention.orders.detail}</span>
+                <span className="home-card-title">{action}</span>
+                <span className="home-card-detail">{detail}</span>
               </span>
               <span className="home-card-count" dir="ltr">
-                {model.attentionOrdersCount}
-              </span>
-              <span className="home-card-action" aria-hidden="true">
-                {attention.orders.action}
+                {count}
               </span>
             </Link>
           </li>
-        ) : null}
-        {model.attentionTransfersCount !== null ? (
-          <li>
-            <Link className="home-card" href={`${base}/orders?view=transfers`}>
-              <span className="home-card-icon" aria-hidden="true">
-                <AttentionIcon />
-              </span>
-              <span className="home-card-main">
-                <span className="home-card-title">{attention.transfers.label}</span>
-                <span className="home-card-detail">{attention.transfers.detail}</span>
-              </span>
-              <span className="home-card-count" dir="ltr">
-                {model.attentionTransfersCount}
-              </span>
-              <span className="home-card-action" aria-hidden="true">
-                {attention.transfers.action}
-              </span>
-            </Link>
-          </li>
-        ) : null}
+        ) : null)}
       </ul>
     </section>
   );

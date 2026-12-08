@@ -59,18 +59,15 @@ export type OrdersCopy = {
     description: string;
     backToStore: string;
     backToOrders: string;
-    needsAttention: string;
     noNeedsAttention: string;
     viewAttentionTitle: string;
     viewTransfersTitle: string;
-    backToAllOrders: string;
     noTransfers: string;
     allOrders: string;
     empty: string;
     emptyDetail: string;
     emptyAction: string;
     next: string;
-    previous: string;
     openOrder: string;
     orderNumber: string;
     customer: string;
@@ -110,6 +107,14 @@ export type OrdersCopy = {
     deliveryMethod: string;
     pickupMethod: string;
     pickupCollected: string;
+  };
+  list: {
+    filters: string;
+    views: { all: string; attention: string; transfers: string };
+    transferReviewDetail: string;
+    fulfillmentMethod: { delivery: string; pickup: string };
+    firstPage: string;
+    emptyPage: string;
   };
   labels: {
     fulfillment: Record<FulfillmentStatus, string>;
@@ -191,18 +196,15 @@ const ar: OrdersCopy = {
     description: "راجع الطلبات الواردة، وحدّد خطوة واحدة تالية لكل طلب. تُحدَّث الحالة من بيانات الطلب الأصلية.",
     backToStore: "العودة إلى المتجر",
     backToOrders: "العودة إلى الطلبات",
-    needsAttention: "يحتاج انتباهك",
     noNeedsAttention: "لا توجد طلبات تحتاج انتباهك الآن.",
     viewAttentionTitle: "طلبات تحتاج إجراءً",
     viewTransfersTitle: "تحويلات بانتظار المراجعة",
-    backToAllOrders: "كل الطلبات",
     noTransfers: "لا توجد تحويلات بانتظار المراجعة.",
     allOrders: "كل الطلبات",
     empty: "لا توجد طلبات بعد.",
     emptyDetail: "ستظهر الطلبات هنا فور أن يطلب المشترون من بوت المتجر.",
     emptyAction: "عرض المنتجات",
     next: "التالي",
-    previous: "السابق",
     openOrder: "فتح الطلب",
     orderNumber: "رقم الطلب",
     customer: "العميل",
@@ -242,6 +244,14 @@ const ar: OrdersCopy = {
     deliveryMethod: "توصيل",
     pickupMethod: "استلام من المتجر",
     pickupCollected: "تم الاستلام",
+  },
+  list: {
+    filters: "تصفية الطلبات",
+    views: { all: "كل الطلبات", attention: "يحتاج تدخلك", transfers: "مراجعة التحويلات" },
+    transferReviewDetail: "إثباتات أرسلها المشترون. الطلبات التي لم يصل إثباتها بعد لا تظهر هنا.",
+    fulfillmentMethod: { delivery: "توصيل", pickup: "استلام من المتجر" },
+    firstPage: "الصفحة الأولى",
+    emptyPage: "لا توجد طلبات أخرى في هذا العرض.",
   },
   labels: {
     fulfillment: {
@@ -379,18 +389,15 @@ const en: OrdersCopy = {
     description: "Review incoming orders and act on one next step per order. Status is derived from canonical order data.",
     backToStore: "Back to store",
     backToOrders: "Back to orders",
-    needsAttention: "Needs attention",
     noNeedsAttention: "No orders need attention right now.",
     viewAttentionTitle: "Orders that need action",
     viewTransfersTitle: "Transfers awaiting review",
-    backToAllOrders: "All orders",
     noTransfers: "No transfers are awaiting review.",
     allOrders: "All orders",
     empty: "No orders yet.",
     emptyDetail: "Orders appear here as soon as buyers order from the storefront bot.",
     emptyAction: "View products",
     next: "Next",
-    previous: "Previous",
     openOrder: "Open order",
     orderNumber: "Order number",
     customer: "Customer",
@@ -430,6 +437,14 @@ const en: OrdersCopy = {
     deliveryMethod: "Delivery",
     pickupMethod: "Store pickup",
     pickupCollected: "Collected",
+  },
+  list: {
+    filters: "Order filters",
+    views: { all: "All orders", attention: "Attention", transfers: "Transfer Review" },
+    transferReviewDetail: "Buyers have submitted proof for these orders. Orders still awaiting proof do not appear here.",
+    fulfillmentMethod: { delivery: "Delivery", pickup: "Store pickup" },
+    firstPage: "First page",
+    emptyPage: "No more orders in this view.",
   },
   labels: {
     fulfillment: {

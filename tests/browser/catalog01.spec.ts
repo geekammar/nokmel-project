@@ -179,7 +179,7 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await expect(page.getByText("مشروبات كتالوج")).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+  await expect(page).toHaveURL(`/ar/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
 
   // The message appears only for actual restored input.
@@ -191,6 +191,17 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await expect(page.getByLabel("الوصف بالإنجليزية")).toHaveValue("Synthetic description for the category journey.");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
   await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+
+  // Reauthentication returns to focused creation and keeps the session draft.
+  const draftDestination = `/ar/app/stores/${storeId}/products?new=1`;
+  await page.context().clearCookies();
+  await page.goto(draftDestination);
+  await expect(page).toHaveURL(`/ar/login?next=${encodeURIComponent(draftDestination)}`);
+  await page.getByLabel("البريد الإلكتروني").fill("merchant-h@example.test");
+  await page.getByLabel("كلمة المرور").fill(password);
+  await page.getByRole("button", { name: "تسجيل الدخول" }).click();
+  await expect(page).toHaveURL(draftDestination);
+  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Catalog tea");
 
   // Editing after the restore dismisses the restore notice instead of leaving
   // it as a permanent banner.
@@ -338,7 +349,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
     await page.getByRole("button", { name: "إضافة قسم" }).click();
     await expect(page.getByText(`أقسام القائمة ${run}`)).toBeVisible({ timeout: 30_000 });
     await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
-    await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+    await expect(page).toHaveURL(`/ar/app/stores/${storeId}/products?new=1`);
     await waitForHydration(page);
   }
 
@@ -350,6 +361,16 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await page.getByLabel("رابط المنتج").fill(publishedSlug);
   await page.getByLabel("السعر").fill("123.45");
   await page.getByLabel("المخزون المتاح").fill("0");
+  const requiredTranslation = page.getByLabel("اسم المنتج بالإنجليزية");
+  const createTranslation = page.locator("details.advanced-options", {
+    hasText: "الترجمة إلى اللغة الأخرى",
+  });
+  await requiredTranslation.clear();
+  await createTranslation.locator("summary").click();
+  await expect(requiredTranslation).toBeHidden();
+  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(requiredTranslation).toBeFocused();
+  await requiredTranslation.fill(longNameEn);
   await page.getByRole("button", { name: "إنشاء مسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,

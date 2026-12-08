@@ -289,27 +289,35 @@ test("a late payment exception counts toward attention without touching payment 
   expect(second.nextCursor).toBeNull();
 });
 
-test("the transfer review list paginates with a cursor in newest-first order", async () => {
+test("each order view paginates by the full timestamp and breaks ties by order ID", async () => {
   const admin = await adminPrincipal();
   const setup = await createStoreSetup(admin, "a");
-  for (const reference of ["VF-0011", "VF-0012", "VF-0013"]) {
+  const ids: string[] = [];
+  for (const [index, reference] of ["VF-0011", "VF-0012", "VF-0013"].entries()) {
     const wallet = await placeOrder(setup, { paymentMethod: "manual_wallet" });
     await submitReference(wallet.actor, wallet.order.id, reference);
+    ids.push(wallet.order.id);
+    const time = index === 0 ? "2026-01-01T12:00:00.123999Z" : "2026-01-01T12:00:00.123456Z";
+    await db.execute(sql`update orders set created_at = ${time}::timestamptz where id = ${wallet.order.id}`);
   }
 
-  const first = await listOrdersNeedingTransferReview(db, setup.merchant, setup.storeId, {
-    limit: 2,
-  });
-  expect(first.items).toHaveLength(2);
-  expect(first.nextCursor).not.toBeNull();
-  const second = await listOrdersNeedingTransferReview(db, setup.merchant, setup.storeId, {
-    limit: 2,
-    cursor: first.nextCursor ?? undefined,
-  });
-  expect(second.items).toHaveLength(1);
-  expect(second.nextCursor).toBeNull();
-  const all = [...first.items, ...second.items].map((order) => order.id);
-  expect(new Set(all).size).toBe(3);
+  const expected = [ids[0], ...ids.slice(1).sort().reverse()];
+  const reads = [
+    (cursor?: string) => listMerchantOrders(db, setup.merchant, setup.storeId, { limit: 1, cursor }),
+    (cursor?: string) => listMerchantOrders(db, setup.merchant, setup.storeId, {
+      limit: 1, cursor, attentionOnly: true,
+    }),
+    (cursor?: string) => listOrdersNeedingTransferReview(db, setup.merchant, setup.storeId, { limit: 1, cursor }),
+  ];
+  for (const read of reads) {
+    const first = await read();
+    expect(first.nextCursor).toBeTruthy();
+    const second = await read(first.nextCursor!);
+    expect(second.nextCursor).toBeTruthy();
+    const last = await read(second.nextCursor!);
+    expect(last.nextCursor).toBeNull();
+    expect([...first.items, ...second.items, ...last.items].map((order) => order.id)).toEqual(expected);
+  }
 });
 
 test("view reads are store-scoped and require workspace membership", async () => {

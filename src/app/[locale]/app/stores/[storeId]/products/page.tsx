@@ -29,10 +29,11 @@ export default async function MerchantProductsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/products">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/products`);
-  const csrf = await pageCsrfToken(locale);
   const { productCursor, new: newProduct } = await searchParams;
   const creating = newProduct === "1";
+  const productsHref = `/${locale}/app/stores/${storeId}/products`;
+  const principal = await requireUserPage(locale, creating ? `${productsHref}?new=1` : productsHref);
+  const csrf = await pageCsrfToken(locale);
   const db = database();
 
   let settings;
@@ -58,7 +59,6 @@ export default async function MerchantProductsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const readOnly = settings.access.storeStatus === "suspended";
-  const productsHref = `/${locale}/app/stores/${storeId}/products`;
   const categoriesHref = `${productsHref}/categories`;
 
   return (

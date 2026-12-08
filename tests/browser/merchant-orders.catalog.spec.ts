@@ -1,0 +1,151 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createOrderStore } from "./fixtures/merchant-order-store";
+
+test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for order browser tests.");
+
+async function signIn(page: Page, locale: "ar" | "en", merchant: "d" | "e", destination?: string) {
+  if (destination) {
+    await page.goto(destination);
+    await expect(page).toHaveURL(`/${locale}/login?next=${encodeURIComponent(destination)}`);
+  } else {
+    await page.goto(`/${locale}/login`);
+  }
+  const ar = locale === "ar";
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(`merchant-${merchant}@example.test`);
+  await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(
+    process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
+  );
+  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  await expect(page).toHaveURL(destination ?? `/${locale}/app`);
+}
+
+const copy = {
+  ar: {
+    filters: "تصفية الطلبات", all: "كل الطلبات", attention: "يحتاج تدخلك",
+    transfers: "مراجعة التحويلات", next: "التالي", first: "الصفحة الأولى",
+    reviewOrders: "راجع الطلبات", reviewTransfers: "راجع التحويلات",
+    missing: "غير محدد", pickup: "استلام من المتجر", delivery: "توصيل",
+    awaiting: "بانتظار إثبات التحويل", underReview: "إثبات التحويل قيد المراجعة",
+  },
+  en: {
+    filters: "Order filters", all: "All orders", attention: "Attention",
+    transfers: "Transfer Review", next: "Next", first: "First page",
+    reviewOrders: "Review orders", reviewTransfers: "Review transfers",
+    missing: "Not set", pickup: "Store pickup", delivery: "Delivery",
+    awaiting: "Awaiting transfer proof", underReview: "Transfer proof under review",
+  },
+};
+
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page, context }) => {
+    test.setTimeout(60_000);
+    const labels = copy[locale];
+    const storeId = await createOrderStore("active", [
+      ...Array.from({ length: 21 }, (_, index) => ({
+        orderNumber: `REVIEW-${index + 1}`,
+        paymentMethod: "manual_wallet" as const,
+        paymentStatus: "wallet_under_review" as const,
+        fulfillmentMethod: "pickup" as const,
+        customerName: null,
+      })),
+      { orderNumber: "DELIVERY-COD", customerName: "Delivery Customer" },
+      {
+        orderNumber: "BUYER-PROOF",
+        paymentMethod: "manual_wallet",
+        paymentStatus: "wallet_awaiting_proof",
+        customerName: "Waiting Customer",
+      },
+    ]);
+    const home = `/${locale}/app/stores/${storeId}`;
+    const orders = `${home}/orders`;
+    await page.setViewportSize({ width: 360, height: 800 });
+    await signIn(page, locale, "d");
+    await page.goto(home);
+    const tasks = page.locator(".home-card-list");
+    await expect(tasks.locator(".home-card-count")).toHaveText(["21", "22"]);
+    await expect(tasks.getByRole("link", { name: new RegExp(labels.reviewTransfers) }))
+      .toHaveAttribute("href", `${orders}?view=transfers`);
+    await tasks.getByRole("link", { name: new RegExp(labels.reviewOrders) }).click();
+    await expect(page).toHaveURL(new RegExp(`${orders}\\?view=attention$`));
+
+    const filters = page.getByRole("navigation", { name: labels.filters });
+    const rows = page.locator(".order-list .order-card");
+    const refs = () => rows.locator(".entity-title").allTextContents();
+    const next = page.getByRole("link", { name: labels.next, exact: true });
+    const firstPage = page.getByRole("link", { name: labels.first, exact: true });
+    await expect(filters.getByRole("link", { name: labels.attention })).toHaveAttribute("aria-current", "page");
+    await expect(rows).toHaveCount(20);
+    const attentionFirst = await refs();
+    expect(attentionFirst).toContain("DELIVERY-COD");
+    expect(attentionFirst).not.toContain("BUYER-PROOF");
+    await next.click();
+    await expect(page).toHaveURL(/view=attention&orderCursor=/);
+    const attentionUrl = new URL(page.url());
+    const attentionDestination = attentionUrl.pathname + attentionUrl.search;
+    await expect(rows).toHaveCount(2);
+    const attentionSecond = await refs();
+    expect(new Set([...attentionFirst, ...attentionSecond]).size).toBe(22);
+    await page.reload();
+    await expect(rows.locator(".entity-title")).toHaveText(attentionSecond);
+
+    // Switching views from page two clears its cursor; transfer pagination
+    // then issues its own view-specific links.
+    await filters.getByRole("link", { name: labels.transfers }).click();
+    await expect(page).toHaveURL(new RegExp(`${orders}\\?view=transfers$`));
+    await expect(rows).toHaveCount(20);
+    const transferFirst = await refs();
+    const pickup = rows.filter({ has: page.getByRole("link", { name: "REVIEW-21", exact: true }) });
+    await expect(pickup.locator(".badge-payment-wallet_under_review")).toHaveText(labels.underReview);
+    await expect(pickup.locator(".badge-order-pending")).toBeVisible();
+    await expect(pickup).toContainText(labels.missing);
+    await expect(pickup).toContainText(labels.pickup);
+    await expect(pickup.locator("time")).toHaveAttribute("datetime", "2026-01-10T12:20:00.000Z");
+    const money = new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en-EG", {
+      style: "currency", currency: "EGP",
+    });
+    await expect(pickup.locator(".order-total")).toHaveText(money.format(100));
+    await next.click();
+    await expect(page).toHaveURL(/view=transfers&orderCursor=/);
+    await expect(rows).toHaveCount(1);
+    expect(new Set([...transferFirst, ...await refs()]).size).toBe(21);
+    await expect(firstPage).toHaveAttribute("href", `${orders}?view=transfers`);
+    await expect(next).toHaveCount(0);
+
+    await filters.getByRole("link", { name: labels.all, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${orders}$`));
+    await expect(page.locator(".order-list")).toHaveCount(1);
+    await expect(rows).toHaveCount(20);
+    const allFirst = await refs();
+    await expect(page.getByText("DELIVERY-COD", { exact: true })).toHaveCount(1);
+    const delivery = rows.filter({ hasText: "DELIVERY-COD" });
+    await expect(delivery).toContainText("Delivery Customer");
+    await expect(delivery).toContainText(labels.delivery);
+    await expect(delivery.locator(".order-total")).toHaveText(money.format(135));
+    await expect(rows.filter({ hasText: "BUYER-PROOF" }).locator(".badge-payment-wallet_awaiting_proof"))
+      .toHaveText(labels.awaiting);
+    for (const width of [320, 360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await next.click();
+    await expect(rows).toHaveCount(3);
+    expect(new Set([...allFirst, ...await refs()]).size).toBe(23);
+
+    await context.clearCookies();
+    await signIn(page, locale, "d", attentionDestination);
+    await expect(filters.getByRole("link", { name: labels.attention })).toHaveAttribute("aria-current", "page");
+    await expect(rows.locator(".entity-title")).toHaveText(attentionSecond);
+  });
+}
+
+test("a different catalog merchant cannot open another store's Home or Orders views", async ({ page }) => {
+  const storeId = await createOrderStore("active", [{ orderNumber: "PRIVATE-ORDER" }]);
+  await signIn(page, "en", "e");
+  const home = `/en/app/stores/${storeId}`;
+  for (const path of [home, `${home}/orders`, `${home}/orders?view=attention`, `${home}/orders?view=transfers`]) {
+    expect((await page.goto(path))?.status()).toBe(404);
+    await expect(page.getByText("PRIVATE-ORDER", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("MX-B Orders Fixture", { exact: true })).toHaveCount(0);
+    await expect(page.locator(".home-card-count")).toHaveCount(0);
+  }
+});
