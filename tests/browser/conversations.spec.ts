@@ -118,11 +118,11 @@ function csrfFromCookie(cookie: string): string {
   return decodeURIComponent(value.slice("nokmel_csrf=".length));
 }
 
-test("captures the inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }, testInfo) => {
+test("captures the light and dark inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   for (const locale of ["ar", "en"] as const) {
     for (const width of [360, 1280]) {
-      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light" });
       const page = await context.newPage();
       await login(page, "inbox-a@example.test", locale);
       await openStore(page, stores.inbox[locale], locale);
@@ -141,8 +141,17 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
         path: testInfo.outputPath(`inbox-${locale}-${width}.png`),
         fullPage: true,
       });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+      await expectNoHorizontalScroll(page, width);
+      await page.screenshot({
+        path: testInfo.outputPath(`inbox-${locale}-${width}-dark.png`),
+        fullPage: true,
+      });
 
       await openFirstMatching(page, locale === "ar" ? "طلب" : "Order");
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+      await expectNoHorizontalScroll(page, width);
       await expect(nav.getByRole("link", { name: labels[locale].navConversations })).toHaveAttribute("aria-current", "page");
       await expect(page.locator(".delivery-unknown")).toBeVisible();
       await expect(page.locator(".delivery-unknown")).toContainText(
@@ -150,6 +159,12 @@ test("captures the inbox and detail in Arabic and English at mobile and desktop 
       );
       await expect(page.getByRole("link", { name: locale === "ar" ? "عرض الطلب" : "View order" }))
         .toHaveAttribute("href", new RegExp(`/${locale}/app/stores/${storeIdOf(page)}/orders/[0-9a-f-]+$`));
+      await page.screenshot({
+        path: testInfo.outputPath(`detail-${locale}-${width}-dark.png`),
+        fullPage: true,
+      });
+      await page.emulateMedia({ colorScheme: "light" });
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
       await page.screenshot({
         path: testInfo.outputPath(`detail-${locale}-${width}.png`),
         fullPage: true,
@@ -244,7 +259,20 @@ test("AR mobile: ordering, history position, keyboard reply and safe retry after
   await expect(composer).toHaveValue(text);
   await expect(composer).toBeFocused();
   await expect(page.locator(".reply-context")).toContainText("سؤال رقم 1");
-  await page.getByRole("button", { name: "تحديث المحادثة" }).click();
+  const refresh = page.getByRole("button", { name: "تحديث المحادثة", exact: true });
+  const refreshPath = new URL(page.url()).pathname.replace(/^\/ar\/app/, "/api");
+  await page.route((url) => url.pathname === refreshPath && !url.search,
+    (route) => route.abort(), { times: 1 });
+  await refresh.focus();
+  await refresh.press("Enter");
+  await expectSettled(page.getByTestId("conversation-detail").getByRole("alert"))
+    .toContainText("تعذّر تحديث المحادثة.");
+  await expect(refresh).toBeFocused();
+  await expect(composer).toHaveValue(text);
+  await expect(page.locator(".reply-context")).toContainText("سؤال رقم 1");
+  await expect(page.locator(".message")).toHaveCount(31);
+
+  await refresh.press("Enter");
   await expectSettled(page.locator(".message")).toHaveCount(32);
   await expect(page.locator(".reply-context")).toContainText("سؤال رقم 1");
   await expect(composer).toHaveValue(text);

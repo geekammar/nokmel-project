@@ -9,7 +9,8 @@
       "feat/mx-e-commerce-inbox": false,
       "feat/mx-f-my-store": false,
       "fix/mx-qa-cursor-recovery": false,
-      "fix/mx-qa1-storefront-bot-readiness": false
+      "fix/mx-qa1-storefront-bot-readiness": false,
+      "test/mx-qa2-inbox-recovery": false
     }
   }
 }
