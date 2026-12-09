@@ -72,11 +72,14 @@ async function main() {
       stage = `${signInStage}: load login`;
       const response = await page.goto(`${origin}${path}`, { timeout: 60_000, waitUntil: "domcontentloaded" });
       if (!response?.ok()) throw new Error(`Login page returned ${response?.status()}.`);
+      const submit = page.locator("form").getByRole("button", { name: /^(Sign in|تسجيل الدخول)$/ });
+      stage = `${signInStage}: wait for login hydration`;
+      await expect(submit).toBeEnabled();
       stage = `${signInStage}: fill login fields`;
       await page.locator("#login-email").fill(email);
       await page.locator("#login-password").fill(password);
       stage = `${signInStage}: click login`;
-      await page.locator("form").getByRole("button", { name: /^(Sign in|تسجيل الدخول)$/ }).click();
+      await submit.click();
       stage = signInStage;
     }
 
