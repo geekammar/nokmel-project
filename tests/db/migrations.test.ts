@@ -103,7 +103,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(28);
+    expect(Number(before[0].count)).toBe(29);
   } finally {
     await firstConnection.close();
   }
@@ -115,7 +115,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(28);
+    expect(Number(after[0].count)).toBe(29);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -657,7 +657,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 28 });
+      expect(ledger).toEqual({ count: 29 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -701,6 +701,37 @@ test("0027 upgrades populated 0026, preserving merchant sessions without grantin
         .toHaveLength(3);
       expect(await db.execute(sql`select user_id from founder_mfa_factors`)).toHaveLength(0);
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0028 upgrades populated 0027 and preserves login and recovery challenges", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-founder-activation-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 27);
+    const database = await createDisposableDatabase("founder_activation_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      await db.execute(sql`
+        with account as (
+          insert into users (email, password_hash, is_platform_admin)
+          values ('founder@example.test', 'synthetic', true) returning id
+        )
+        insert into founder_mfa_challenges
+          (token_hash, user_id, purpose, generation, preauth_hash, password_binding, return_path, expires_at)
+        select v.purpose, account.id, v.purpose, v.generation, 'synthetic', 'synthetic', '/en/admin',
+          clock_timestamp() + interval '5 minutes'
+        from account cross join (values ('login', null::uuid), ('enrollment', gen_random_uuid())) as v(purpose, generation)
+      `);
+      const original = await db.execute(sql`select * from founder_mfa_challenges order by purpose`);
+      await migrateDatabase(database.url, migrations);
+      const upgraded = await db.execute(sql`select * from founder_mfa_challenges order by purpose`);
+      expect(Array.from(upgraded)).toEqual(Array.from(original, (row) => ({ ...row, encrypted_seed: null })));
     } finally {
       await close();
       await database.drop();

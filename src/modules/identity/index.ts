@@ -35,6 +35,6 @@ export { bootstrapFirstAdmin } from "./bootstrap-admin";
 export { disableUserAccount } from "./disable-user";
 export { databaseTime, hasFreshMfa, lockFounder } from "./mfa-state";
 export {
-  cancelMfaChallenge, finishFounderRecovery, MFA_CHALLENGE_SECONDS,
-  recoverFounder, stepUpFounder, verifyFounderLogin,
+  cancelMfaChallenge, finishFounderEnrollment, finishFounderRecovery, MFA_CHALLENGE_SECONDS,
+  pendingFounderLoginMode, recoverFounder, startFounderEnrollment, stepUpFounder, verifyFounderLogin,
 } from "./mfa";

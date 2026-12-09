@@ -7,7 +7,7 @@ import { createDatabase } from "../src/db/create-database";
 import { users } from "../src/db/schema";
 import { AppError, assertUuid } from "../src/modules/identity";
 import {
-  enrollFounderFromOperator, rewrapFounderSeedFromOperator, revokeFounderFromOperator,
+  enrollFounderFromOperator, issueFounderActivationCode, rewrapFounderSeedFromOperator, revokeFounderFromOperator,
 } from "../src/modules/identity/mfa";
 import { newMfaSeed } from "../src/modules/identity/mfa-secrets";
 
@@ -15,8 +15,9 @@ async function main() {
   const [action, rawId] = process.argv.slice(2);
   const url = process.env.DATABASE_MIGRATION_URL;
   const environment = process.env.FOUNDER_MFA_ENVIRONMENT;
-  if (process.env.CI || !url || !environment || process.argv.length !== 4
-    || !["enroll", "revoke", "reset", "reset-password", "rewrap"].includes(action)) {
+  if (process.env.CI || !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY
+    || !url || !environment || process.argv.length !== 4
+    || !["issue-activation", "enroll", "revoke", "reset", "reset-password", "rewrap"].includes(action)) {
     throw new Error("Operator configuration or arguments are invalid.");
   }
   const userId = assertUuid(rawId, "userId");
@@ -49,7 +50,10 @@ async function main() {
     writeSync(fd, `${action}: ${environment} / ${user.email} / ${userId}\n`);
     if (await ask("Confirm environment and independent identity verification (type yes): ") !== "yes") return;
 
-    if (action === "enroll") {
+    if (action === "issue-activation") {
+      const code = await issueFounderActivationCode(connection.db, userId);
+      writeSync(fd, `Single-use activation code (expires in 10 minutes):\n${code}\n`);
+    } else if (action === "enroll") {
       const seed = newMfaSeed();
       writeSync(fd, `Enter this key privately in the authenticator (time-based, 6 digits, 30 seconds, SHA-1):\n${seed}\n`);
       const codes = await enrollFounderFromOperator(connection.db, userId, seed, await ask("Authenticator code: "));

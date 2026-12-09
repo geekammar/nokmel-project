@@ -4,11 +4,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser } from "@playwright/test";
 import { sql } from "drizzle-orm";
 import { generateSync } from "otplib";
-import { founderRecoveryCodes, users } from "../../src/db/schema";
-import { bootstrapFirstAdmin, generateOpaqueToken, hashPassword } from "../../src/modules/identity";
-import { recoveryDigest } from "../../src/modules/identity/mfa-secrets";
+import { users } from "../../src/db/schema";
+import { bootstrapFirstAdmin, hashPassword, resetThrottle, throttleKey } from "../../src/modules/identity";
+import { issueFounderActivationCode, revokeFounderFromOperator } from "../../src/modules/identity/mfa";
 import { createDisposableDatabase, openDatabase } from "../db/support";
-import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { configureTestMfa } from "../fixtures/founder-mfa";
 
 const origin = "http://127.0.0.1:3149";
 
@@ -42,12 +42,8 @@ async function main() {
   let server: ChildProcess | undefined;
   let browser: Browser | undefined;
   try {
+    configureTestMfa();
     const user = await bootstrapFirstAdmin(db, { email: founder, password });
-    const { seed, generation } = await seedVerifiedFounder(db, user);
-    const recoveryCode = generateOpaqueToken();
-    await db.insert(founderRecoveryCodes).values({
-      userId: user.id, generation, digest: recoveryDigest(recoveryCode, user.id, generation),
-    });
     await db.insert(users).values({ email: merchant, passwordHash: await hashPassword(password) });
 
     stage = "local server startup";
@@ -65,25 +61,110 @@ async function main() {
     expect(probe.status).toBe(403);
 
     browser = await chromium.launch();
-    const context = await browser.newContext();
+    const context = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
     const page = await context.newPage();
     page.setDefaultTimeout(45_000);
     const runtimeErrors: string[] = [];
     page.on("pageerror", (error) => runtimeErrors.push(error.name));
 
     async function signIn(email: string, path = "/en/login") {
-      await page.goto(`${origin}${path}`, { timeout: 60_000 });
+      const signInStage = stage;
+      stage = `${signInStage}: load login`;
+      const response = await page.goto(`${origin}${path}`, { timeout: 60_000, waitUntil: "domcontentloaded" });
+      if (!response?.ok()) throw new Error(`Login page returned ${response?.status()}.`);
+      stage = `${signInStage}: fill login fields`;
       await page.locator("#login-email").fill(email);
       await page.locator("#login-password").fill(password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      stage = `${signInStage}: click login`;
+      await page.locator("form").getByRole("button", { name: /^(Sign in|تسجيل الدخول)$/ }).click();
+      stage = signInStage;
     }
 
     async function assertNoAdminAccess() {
       expect((await context.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
+      const adminPage = await page.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
+      expect(adminPage.status()).toBe(307);
+      expect(adminPage.headers().location).toContain("/en/login");
       const response = await page.request.post(`${origin}/api/admin/stores`, {
         headers: { Origin: origin }, data: { name: "Denied attempt", operationKey: randomUUID() },
       });
       expect(response.status()).toBe(403);
+    }
+
+    async function postMfa(action: string, code: string, override: Record<string, string> = {}) {
+      const preauth = (await context.cookies()).find(({ name }) => name.endsWith("_preauth"));
+      if (!preauth) throw new Error("Expected a preauth cookie.");
+      return page.request.post(`${origin}/api/auth/mfa`, {
+        headers: { Origin: origin, "x-nokmel-csrf": preauth.value, ...override },
+        data: { action, code },
+      });
+    }
+
+    async function assertNoOverflow() {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+
+    let seed = "";
+    let recoveryCode = "";
+    for (const locale of ["en", "ar"] as const) {
+      stage = `${locale} mobile password submission`;
+      const arabic = locale === "ar";
+      let activation = await issueFounderActivationCode(db, user.id);
+      await signIn(founder, `/${locale}/login`);
+      stage = `${locale} mobile pending login page`;
+      await page.waitForURL(`**/${locale}/login/mfa`);
+      expect(await page.locator("html").getAttribute("dir")).toBe(arabic ? "rtl" : "ltr");
+      const activationButton = page.getByRole("button", { name: arabic ? "متابعة إعداد تطبيق المصادقة" : "Continue to authenticator setup" });
+      const field = page.locator("#founder-mfa-code");
+      await expect(page.getByRole("heading", { name: arabic ? "١. رمز التفعيل" : "1. Activation code" })).toBeVisible();
+      const setupKey = page.getByLabel(arabic ? "مفتاح الإعداد" : "Setup key", { exact: true });
+      await expect(setupKey).toHaveCount(0);
+      await assertNoOverflow();
+      stage = `${locale} mobile pending login authority`;
+      await assertNoAdminAccess();
+      if (!arabic) {
+        stage = `${locale} mobile activation validation`;
+        await field.focus();
+        expect(await field.evaluate((element) => getComputedStyle(element).outlineWidth)).toBe("3px");
+        await field.fill("short");
+        await activationButton.click();
+        await expect(page.getByRole("alert")).toContainText("43-character");
+        expect((await postMfa("activate", activation, { Origin: "https://wrong.example.test" })).status()).toBe(403);
+        expect((await postMfa("activate", activation, { "x-nokmel-csrf": "wrong" })).status()).toBe(403);
+        await db.execute(sql`update founder_mfa_challenges set expires_at = clock_timestamp() where purpose = 'activation'`);
+        await field.fill(activation);
+        await activationButton.click();
+        await expect(page.getByRole("alert")).toContainText("activation code expired");
+        activation = await issueFounderActivationCode(db, user.id);
+      }
+      stage = `${locale} mobile activation submission`;
+      await field.fill(activation);
+      await activationButton.click();
+      stage = `${locale} mobile manual setup and verification`;
+      await expect(page.getByRole("heading", { name: arabic ? "٢. إعداد تطبيق المصادقة والتحقق" : "2. Authenticator setup and verification" }))
+        .toBeFocused();
+      seed = await setupKey.inputValue();
+      await assertNoOverflow();
+      await assertNoAdminAccess();
+      expect((await postMfa("activate", activation)).status()).toBe(403);
+      const totp = await authenticatorCode(seed);
+      await field.fill(arabic ? totp.replace(/[0-9]/g, (digit) => "٠١٢٣٤٥٦٧٨٩"[Number(digit)]) : totp);
+      await page.getByRole("button", { name: arabic ? "تأكيد تطبيق المصادقة" : "Confirm authenticator", exact: true }).click();
+      stage = `${locale} mobile recovery codes`;
+      await expect(page.getByRole("heading", { name: arabic ? "٣. رموز الاسترداد" : "3. Recovery codes" })).toBeFocused();
+      const codes = page.locator("main code");
+      await expect(codes).toHaveCount(8);
+      recoveryCode = (await codes.first().textContent()) ?? "";
+      await expect(setupKey).toHaveCount(0);
+      await assertNoOverflow();
+      await assertNoAdminAccess();
+      expect((await postMfa("confirm-initial", "000000")).status()).toBe(403);
+      await page.reload();
+      await expect(codes).toHaveCount(0);
+      if (!arabic) await revokeFounderFromOperator(db, user.id, true);
+      // Start each independent scenario with a fresh throttle budget.
+      await resetThrottle(db, throttleKey("founder-mfa", user.id));
+      await context.clearCookies();
     }
 
     stage = "password challenge and TOTP login";
@@ -93,7 +174,8 @@ async function main() {
       cookie.name.endsWith("mfa_pending") && cookie.httpOnly && cookie.sameSite === "Strict",
     )).toBe(true);
     await assertNoAdminAccess();
-    await page.locator("#founder-mfa-code").fill(await authenticatorCode(seed));
+    await expect(page.getByRole("heading", { name: "1. Activation code" })).toHaveCount(0);
+    await page.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page.waitForURL("**/en/admin");
     await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
@@ -141,8 +223,19 @@ async function main() {
     await signIn(merchant);
     await page.waitForURL("**/en/app");
     await expect(page.getByRole("heading", { name: "Your stores" })).toBeVisible();
+    stage = "merchant and anonymous cannot call enrollment endpoints";
+    for (const action of ["activate", "confirm-initial", "enroll"]) {
+      const response = await postMfa(action, action === "activate" ? "A".repeat(43) : "000000");
+      expect(response.status()).toBe(403);
+      expect((await response.json()).error.code).toBe("mfa_expired");
+    }
+    await context.clearCookies();
+    await page.goto(`${origin}/en/login`);
+    for (const action of ["activate", "confirm-initial"]) {
+      expect((await postMfa(action, "000000")).status()).toBe(403);
+    }
     expect(runtimeErrors).toHaveLength(0);
-    console.log("Founder browser flow passed: pending-only, TOTP login, step-up, recovery with replacement, and merchant sign-in.");
+    console.log("Founder browser flow passed: narrow EN/AR enrollment, pending-only authority, TOTP login, step-up, recovery and merchant regression.");
   } catch (error) {
     // Playwright errors may include text from recovery inputs; emit only the stage.
     console.error(`Founder browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);

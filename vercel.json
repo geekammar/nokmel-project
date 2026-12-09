@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "feat/f01-a2-founder-enrollment": false,
       "feat/f01-a2-founder-mfa": false,
       "feat/adaptive-storefront-p06-recovery": false,
       "feat/conversations-telegram-relay": false,
