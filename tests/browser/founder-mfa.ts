@@ -116,6 +116,7 @@ async function main() {
       expect(await page.locator("html").getAttribute("dir")).toBe(arabic ? "rtl" : "ltr");
       const activationButton = page.getByRole("button", { name: arabic ? "متابعة إعداد تطبيق المصادقة" : "Continue to authenticator setup" });
       const field = page.locator("#founder-mfa-code");
+      const fieldError = page.locator("main .mfa-code-form").getByRole("alert");
       await expect(page.getByRole("heading", { name: arabic ? "١. رمز التفعيل" : "1. Activation code" })).toBeVisible();
       const setupKey = page.getByLabel(arabic ? "مفتاح الإعداد" : "Setup key", { exact: true });
       await expect(setupKey).toHaveCount(0);
@@ -132,7 +133,7 @@ async function main() {
         stage = "English activation inline format validation";
         await field.fill("short");
         await activationButton.click();
-        await expect(page.getByRole("alert")).toContainText("43-character");
+        await expect(fieldError).toContainText("43-character");
         stage = "activation Origin and CSRF rejection";
         expect((await postMfa("activate", activation, { Origin: "https://wrong.example.test" })).status()).toBe(403);
         expect((await postMfa("activate", activation, { "x-nokmel-csrf": "wrong" })).status()).toBe(403);
@@ -140,7 +141,7 @@ async function main() {
         await db.execute(sql`update founder_mfa_challenges set expires_at = clock_timestamp() where purpose = 'activation'`);
         await field.fill(activation);
         await activationButton.click();
-        await expect(page.getByRole("alert")).toContainText("activation code expired");
+        await expect(fieldError).toContainText("activation code expired");
         activation = await issueFounderActivationCode(db, user.id);
       }
       stage = `${locale} mobile activation submission`;
