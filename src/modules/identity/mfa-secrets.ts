@@ -78,3 +78,8 @@ export function recoveryDigest(code: string, userId: string, generation: string)
   return createHmac("sha256", decodeKey(process.env.FOUNDER_MFA_RECOVERY_KEY))
     .update(context("recovery", userId, generation)).update("\0").update(code).digest("hex");
 }
+
+export function activationDigest(code: string, userId: string): string {
+  return createHmac("sha256", decodeKey(process.env.FOUNDER_MFA_RECOVERY_KEY))
+    .update(context("initial-enrollment-activation", userId, "")).update("\0").update(code).digest("hex");
+}

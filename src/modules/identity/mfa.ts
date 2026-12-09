@@ -1,13 +1,13 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { and, eq, lte, or } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { founderMfaChallenges, founderMfaFactors, founderRecoveryCodes, sessions, users } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { lockAdminSession, requirePlatformAdmin } from "./authorization";
 import { AppError } from "./errors";
-import { decryptMfaSeed, encryptMfaSeed, matchedTotpStep, newMfaSeed, recoveryDigest } from "./mfa-secrets";
+import { activationDigest, decryptMfaSeed, encryptMfaSeed, matchedTotpStep, newMfaSeed, recoveryDigest } from "./mfa-secrets";
 import { databaseTime, lockFounder, lockMfaFactor, revokeFounderAccess } from "./mfa-state";
 import { hashPassword } from "./password";
 import { insertSession, type Principal } from "./sessions";
@@ -16,6 +16,7 @@ import { generateOpaqueToken, hashToken } from "./tokens";
 import { assertPassword, assertUuid } from "./validation";
 
 export const MFA_CHALLENGE_SECONDS = 300;
+const ACTIVATION_SECONDS = 600;
 type Purpose = (typeof founderMfaChallenges.$inferSelect)["purpose"];
 type Factor = typeof founderMfaFactors.$inferSelect;
 type Credentials = Pick<typeof users.$inferSelect, "id" | "passwordHash">;
@@ -40,20 +41,22 @@ function invalidMfa(): never {
 async function issueChallenge(
   tx: Transaction,
   user: Credentials,
-  purpose: Purpose,
+  purpose: Exclude<Purpose, "activation">,
   generation: string | null,
   preauthToken: string,
   returnPath: string,
   now: Date,
+  encryptedSeed?: string,
 ) {
   const token = generateOpaqueToken();
   const preauthHash = hashToken(preauthToken);
   await tx.delete(founderMfaChallenges).where(and(
     eq(founderMfaChallenges.userId, user.id),
+    ne(founderMfaChallenges.purpose, "activation"),
     or(lte(founderMfaChallenges.expiresAt, now), eq(founderMfaChallenges.preauthHash, preauthHash)),
   ));
   await tx.insert(founderMfaChallenges).values({
-    userId: user.id, purpose, generation, returnPath,
+    userId: user.id, purpose, generation, returnPath, encryptedSeed,
     preauthHash, tokenHash: hashToken(token),
     passwordBinding: hashToken(user.passwordHash),
     expiresAt: new Date(now.getTime() + MFA_CHALLENGE_SECONDS * 1000),
@@ -67,28 +70,56 @@ export async function createPasswordChallenge(tx: Transaction, user: Credentials
   return issueChallenge(tx, user, "login", factor?.generation ?? null, preauthToken, returnPath, await databaseTime(tx));
 }
 
+function opaqueCode(code: unknown): code is string {
+  return typeof code === "string" && /^[A-Za-z0-9_-]{43}$/.test(code);
+}
+
+function expired(): never {
+  throw new AppError("mfa_expired", 403);
+}
+
 function challengePredicate(token: string | undefined, preauthToken: string) {
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new AppError("mfa_expired", 403);
+  if (!opaqueCode(token)) expired();
   return and(eq(founderMfaChallenges.tokenHash, hashToken(token)), eq(founderMfaChallenges.preauthHash, hashToken(preauthToken)));
 }
 
+export async function pendingFounderLoginMode(db: Database, token: string | undefined, preauthToken: string | undefined) {
+  if (!opaqueCode(token) || !preauthToken) return null;
+  const [pending] = await db.select({
+    generation: founderMfaChallenges.generation,
+    passwordBinding: founderMfaChallenges.passwordBinding,
+    passwordHash: users.passwordHash,
+    factorGeneration: founderMfaFactors.generation,
+    lastAcceptedStep: founderMfaFactors.lastAcceptedStep,
+  }).from(founderMfaChallenges)
+    .innerJoin(users, eq(users.id, founderMfaChallenges.userId))
+    .leftJoin(founderMfaFactors, eq(founderMfaFactors.userId, users.id))
+    .where(and(challengePredicate(token, preauthToken), eq(founderMfaChallenges.purpose, "login"),
+      eq(users.isPlatformAdmin, true), eq(users.status, "active"),
+      gt(founderMfaChallenges.expiresAt, sql`clock_timestamp()`)));
+  if (!pending || pending.passwordBinding !== hashToken(pending.passwordHash)
+    || pending.generation !== pending.factorGeneration) return null;
+  if (!pending.factorGeneration) return "activation";
+  return pending.lastAcceptedStep === null ? null : "verify";
+}
+
 export async function cancelMfaChallenge(db: Database, token: string | undefined, preauthToken: string) {
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return;
+  if (!opaqueCode(token)) return;
   // Cancellation is terminal and acquires no subsequent locks.
   await db.delete(founderMfaChallenges).where(challengePredicate(token, preauthToken));
 }
 
-async function withChallenge<T>(
+async function withPendingChallenge<T>(
   db: Database,
   input: ChallengeInput,
-  purpose: Purpose,
+  purpose: Exclude<Purpose, "activation">,
   complete: (state: {
-    tx: Transaction; user: Credentials; factor: Factor; challenge: typeof founderMfaChallenges.$inferSelect; now: Date;
+    tx: Transaction; user: Credentials; factor: Factor | undefined; challenge: typeof founderMfaChallenges.$inferSelect; now: Date;
   }) => Promise<T>,
 ): Promise<T> {
   const predicate = and(challengePredicate(input.token, input.preauthToken), eq(founderMfaChallenges.purpose, purpose));
   const [identity] = await db.select({ userId: founderMfaChallenges.userId }).from(founderMfaChallenges).where(predicate);
-  if (!identity) throw new AppError("mfa_expired", 403);
+  if (!identity) expired();
   // Deliberately outside the proof transaction: even an audit failure spends a slot.
   await takeMfaAttempt(db, identity.userId);
 
@@ -98,16 +129,28 @@ async function withChallenge<T>(
     const [challenge] = await tx.select().from(founderMfaChallenges).where(predicate).for("update");
     const now = await databaseTime(tx);
     if (!challenge || challenge.userId !== user.id || challenge.expiresAt <= now
-      || challenge.passwordBinding !== hashToken(user.passwordHash)
-      || challenge.generation !== (factor?.generation ?? null)) {
-      throw new AppError("mfa_expired", 403);
-    }
+      || challenge.passwordBinding !== hashToken(user.passwordHash)) expired();
+    await tx.delete(founderMfaChallenges).where(predicate);
+    return complete({ tx, user, factor, challenge, now });
+  });
+}
+
+function withFactorChallenge<T>(
+  db: Database,
+  input: ChallengeInput,
+  purpose: "login" | "enrollment",
+  complete: (state: {
+    tx: Transaction; user: Credentials; factor: Factor; challenge: typeof founderMfaChallenges.$inferSelect; now: Date;
+  }) => Promise<T>,
+) {
+  return withPendingChallenge(db, input, purpose, (state) => {
+    const { challenge, factor } = state;
+    if (challenge.generation !== (factor?.generation ?? null)) expired();
     if (!factor || (purpose === "login" && factor.lastAcceptedStep === null)) {
       throw new AppError("mfa_enrollment_required", 403);
     }
-    if (purpose === "enrollment" && factor.lastAcceptedStep !== null) throw new AppError("mfa_expired", 403);
-    await tx.delete(founderMfaChallenges).where(predicate);
-    return complete({ tx, user, factor, challenge, now });
+    if (purpose === "enrollment" && factor.lastAcceptedStep !== null) expired();
+    return complete({ ...state, factor });
   });
 }
 
@@ -121,7 +164,7 @@ async function consumeTotp(tx: Transaction, factor: Factor, code: unknown, now: 
 }
 
 export function verifyFounderLogin(db: Database, input: ChallengeInput) {
-  return withChallenge(db, input, "login", async ({ tx, user, factor, challenge, now }) => {
+  return withFactorChallenge(db, input, "login", async ({ tx, user, factor, challenge, now }) => {
     await consumeTotp(tx, factor, input.code, now);
     const session = await insertSession(tx, user.id, now, { mfaGeneration: factor.generation, mfaVerifiedAt: now });
     await auditFounder(tx, user.id, "founder.mfa.verify");
@@ -142,10 +185,10 @@ export async function stepUpFounder(db: Database, principal: Principal | null, c
 }
 
 export function recoverFounder(db: Database, input: ChallengeInput) {
-  return withChallenge(db, input, "login", async ({ tx, user, factor, challenge, now }) => {
+  return withFactorChallenge(db, input, "login", async ({ tx, user, factor, challenge, now }) => {
     // Require intact environment-specific key state for the self-service path.
     decryptMfaSeed(factor.encryptedSeed, user.id, factor.generation);
-    if (typeof input.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(input.code)) invalidMfa();
+    if (!opaqueCode(input.code)) invalidMfa();
     const digest = recoveryDigest(input.code, user.id, factor.generation);
     const [spent] = await tx.delete(founderRecoveryCodes).where(and(
       eq(founderRecoveryCodes.userId, user.id), eq(founderRecoveryCodes.generation, factor.generation),
@@ -175,11 +218,63 @@ async function issueRecoveryCodes(tx: Transaction, userId: string, generation: s
 }
 
 export function finishFounderRecovery(db: Database, input: ChallengeInput) {
-  return withChallenge(db, input, "enrollment", async ({ tx, user, factor, now }) => {
+  return withFactorChallenge(db, input, "enrollment", async ({ tx, user, factor, now }) => {
     await consumeTotp(tx, factor, input.code, now);
     await tx.delete(founderMfaChallenges).where(eq(founderMfaChallenges.userId, user.id));
     const recoveryCodes = await issueRecoveryCodes(tx, user.id, factor.generation);
     await auditFounder(tx, user.id, "founder.mfa.enroll", "recovery");
+    return { recoveryCodes };
+  });
+}
+
+export function issueFounderActivationCode(db: Database, rawUserId: string) {
+  const userId = assertUuid(rawUserId, "userId");
+  return db.transaction(async (tx) => {
+    const user = await lockFounder(tx, userId);
+    if (await lockMfaFactor(tx, userId)) throw new AppError("conflict", 409);
+    const now = await databaseTime(tx);
+    const code = generateOpaqueToken();
+    await tx.delete(founderMfaChallenges).where(and(
+      eq(founderMfaChallenges.userId, userId),
+      inArray(founderMfaChallenges.purpose, ["activation", "initial_enrollment"]),
+    ));
+    await tx.insert(founderMfaChallenges).values({
+      userId, purpose: "activation", tokenHash: activationDigest(code, userId),
+      preauthHash: "", returnPath: "", passwordBinding: hashToken(user.passwordHash),
+      expiresAt: new Date(now.getTime() + ACTIVATION_SECONDS * 1000),
+    });
+    return code;
+  });
+}
+
+export function startFounderEnrollment(db: Database, input: ChallengeInput) {
+  return withPendingChallenge(db, input, "login", async ({ tx, user, factor, challenge, now }) => {
+    if (factor || challenge.generation !== null) expired();
+    if (!opaqueCode(input.code)) invalidMfa();
+    const predicate = and(eq(founderMfaChallenges.userId, user.id), eq(founderMfaChallenges.purpose, "activation"),
+      eq(founderMfaChallenges.tokenHash, activationDigest(input.code, user.id)));
+    const [activation] = await tx.select().from(founderMfaChallenges).where(predicate);
+    if (!activation || activation.passwordBinding !== hashToken(user.passwordHash)) invalidMfa();
+    if (activation.expiresAt <= now) throw new AppError("mfa_activation_expired", 403);
+    await tx.delete(founderMfaChallenges).where(predicate);
+    const generation = randomUUID();
+    const seed = newMfaSeed();
+    const token = await issueChallenge(tx, user, "initial_enrollment", generation, input.preauthToken,
+      challenge.returnPath, now, encryptMfaSeed(seed, user.id, generation));
+    return { token, seed };
+  });
+}
+
+export function finishFounderEnrollment(db: Database, input: ChallengeInput) {
+  return withPendingChallenge(db, input, "initial_enrollment", async ({ tx, user, factor, challenge, now }) => {
+    const { generation, encryptedSeed } = challenge;
+    if (factor || !generation || !encryptedSeed) expired();
+    const step = matchedTotpStep(decryptMfaSeed(encryptedSeed, user.id, generation), input.code, now);
+    if (step === null) invalidMfa();
+    await revokeFounderAccess(tx, user.id, now, false);
+    await tx.insert(founderMfaFactors).values({ userId: user.id, generation, encryptedSeed, lastAcceptedStep: step });
+    const recoveryCodes = await issueRecoveryCodes(tx, user.id, generation);
+    await auditFounder(tx, user.id, "founder.mfa.enroll");
     return { recoveryCodes };
   });
 }

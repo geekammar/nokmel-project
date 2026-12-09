@@ -8,11 +8,13 @@ import {
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
-  authenticateSession, bootstrapFirstAdmin, disableUserAccount, finishFounderRecovery, generateOpaqueToken,
-  hashPassword, hashToken, issueSession, recoverFounder, revokeSession, signIn, stepUpFounder, throttleKey,
-  verifyFounderLogin,
+  authenticateSession, bootstrapFirstAdmin, cancelMfaChallenge, disableUserAccount, finishFounderEnrollment,
+  finishFounderRecovery, generateOpaqueToken, hashPassword, hashToken, issueSession, pendingFounderLoginMode,
+  recoverFounder, revokeSession, signIn, startFounderEnrollment, stepUpFounder, throttleKey, verifyFounderLogin,
 } from "../../src/modules/identity";
-import { enrollFounderFromOperator, rewrapFounderSeedFromOperator, revokeFounderFromOperator } from "../../src/modules/identity/mfa";
+import {
+  enrollFounderFromOperator, issueFounderActivationCode, rewrapFounderSeedFromOperator, revokeFounderFromOperator,
+} from "../../src/modules/identity/mfa";
 import { newMfaSeed, recoveryDigest } from "../../src/modules/identity/mfa-secrets";
 import { acceptInvitation, createDraftStore, issueInvitation } from "../../src/modules/stores";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
@@ -293,4 +295,122 @@ test("operator enrollment consumes its confirmation step and rewrap preserves th
     .where(and(eq(founderMfaFactors.userId, user.id), eq(founderMfaFactors.generation, before.generation)));
   expect(after.lastAcceptedStep).toEqual(before.lastAcceptedStep);
   expect(after.encryptedSeed).not.toEqual(before.encryptedSeed);
+});
+
+test("activation expires after ten minutes, is digest-only and is replaced on reissue", async () => {
+  const user = await bootstrapFirstAdmin(db, { email: EMAIL, password: PASSWORD });
+  const pending = await challenge();
+  expect(await pendingFounderLoginMode(db, pending.token, PREAUTH)).toBe("activation");
+  const before = Date.now();
+  const code = await issueFounderActivationCode(db, user.id);
+  const [row] = await db.select().from(founderMfaChallenges).where(eq(founderMfaChallenges.purpose, "activation"));
+  expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 600_000);
+  expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 600_000);
+  expect(row.tokenHash).not.toBe(code);
+  expect(row.encryptedSeed).toBeNull();
+  await db.execute(sql`update founder_mfa_challenges set expires_at = clock_timestamp() where purpose = 'activation'`);
+  await expect(startFounderEnrollment(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_activation_expired" });
+  const replacement = await issueFounderActivationCode(db, user.id);
+  await expect(startFounderEnrollment(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_invalid" });
+  await expect(startFounderEnrollment(db, { ...pending, code: replacement })).resolves.toHaveProperty("seed");
+});
+
+test("activation requires the matching founder, environment, browser and purpose", async () => {
+  const user = await bootstrapFirstAdmin(db, { email: EMAIL, password: PASSWORD });
+  const passwordHash = await hashPassword(PASSWORD);
+  const [second, merchant, disabled] = await db.insert(users).values([
+    { email: "second@example.test", passwordHash, isPlatformAdmin: true },
+    { email: "merchant@example.test", passwordHash },
+    { email: "disabled@example.test", passwordHash, isPlatformAdmin: true, status: "disabled" },
+  ]).returning();
+  await expect(issueFounderActivationCode(db, merchant.id)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(issueFounderActivationCode(db, disabled.id)).rejects.toMatchObject({ code: "forbidden" });
+  const code = await issueFounderActivationCode(db, user.id);
+  const pending = await challenge();
+  const otherPending = await challenge(second.email, "browser-b");
+  await expect(startFounderEnrollment(db, { ...otherPending, code })).rejects.toMatchObject({ code: "mfa_invalid" });
+  await expect(startFounderEnrollment(db, { ...pending, preauthToken: "browser-b", code }))
+    .rejects.toMatchObject({ code: "mfa_expired" });
+  await expect(finishFounderEnrollment(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_expired" });
+  const environment = process.env.FOUNDER_MFA_ENVIRONMENT;
+  try {
+    process.env.FOUNDER_MFA_ENVIRONMENT = "wrong-environment";
+    await expect(startFounderEnrollment(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_invalid" });
+  } finally {
+    process.env.FOUNDER_MFA_ENVIRONMENT = environment;
+  }
+  const setup = await startFounderEnrollment(db, { ...pending, code });
+  const input = { token: setup.token, preauthToken: PREAUTH, code: await currentCode(setup.seed) };
+  await expect(finishFounderRecovery(db, input)).rejects.toMatchObject({ code: "mfa_expired" });
+  await expect(verifyFounderLogin(db, input)).rejects.toMatchObject({ code: "mfa_expired" });
+  await expect(startFounderEnrollment(db, { ...input, code })).rejects.toMatchObject({ code: "mfa_expired" });
+  await db.update(users).set({ isPlatformAdmin: false }).where(eq(users.id, user.id));
+  await expect(finishFounderEnrollment(db, input)).rejects.toMatchObject({ code: "forbidden" });
+  expect(await db.select().from(founderMfaFactors)).toHaveLength(0);
+});
+
+test("concurrent redemption has one winner; reissue, cancellation and expiry leave no factor", async () => {
+  const user = await bootstrapFirstAdmin(db, { email: EMAIL, password: PASSWORD });
+  const code = await issueFounderActivationCode(db, user.id);
+  const attempts = [await challenge(), await challenge(EMAIL, "browser-b")] as const;
+  const results = await Promise.allSettled([
+    startFounderEnrollment(db, { ...attempts[0], code }), startFounderEnrollment(other, { ...attempts[1], code }),
+  ]);
+  const winner = results.findIndex((result) => result.status === "fulfilled");
+  expect(winner).not.toBe(-1);
+  const result = results[winner];
+  if (result.status !== "fulfilled") throw new Error("Expected one successful redemption.");
+  expect(results[1 - winner]).toMatchObject({ status: "rejected", reason: { code: "mfa_invalid" } });
+  await expect(startFounderEnrollment(db, { ...attempts[1 - winner], code })).rejects.toMatchObject({ code: "mfa_invalid" });
+  const nextCode = await issueFounderActivationCode(db, user.id);
+  await expect(finishFounderEnrollment(db, {
+    token: result.value.token, preauthToken: attempts[winner].preauthToken, code: "000000",
+  })).rejects.toMatchObject({ code: "mfa_expired" });
+  const next = await startFounderEnrollment(db, { ...await challenge(), code: nextCode });
+  await db.execute(sql`update founder_mfa_challenges set expires_at = clock_timestamp() where purpose = 'initial_enrollment'`);
+  await expect(finishFounderEnrollment(db, { token: next.token, preauthToken: PREAUTH, code: "000000" }))
+    .rejects.toMatchObject({ code: "mfa_expired" });
+  const finalCode = await issueFounderActivationCode(db, user.id);
+  // An independent attempt window: the five preceding operations shared one budget.
+  await db.delete(authThrottles).where(eq(authThrottles.keyHash, throttleKey("founder-mfa", user.id)));
+  const cancelled = await startFounderEnrollment(db, { ...await challenge(), code: finalCode });
+  await cancelMfaChallenge(db, cancelled.token, PREAUTH);
+  await expect(finishFounderEnrollment(db, { token: cancelled.token, preauthToken: PREAUTH, code: "000000" }))
+    .rejects.toMatchObject({ code: "mfa_expired" });
+  expect(await db.select().from(founderMfaFactors)).toHaveLength(0);
+  expect(await db.select().from(founderRecoveryCodes)).toHaveLength(0);
+});
+
+test("initial confirmation and mandatory audit commit atomically, reveal codes once, and grant no session", async () => {
+  const user = await bootstrapFirstAdmin(db, { email: EMAIL, password: PASSWORD });
+  const setup = await startFounderEnrollment(db, { ...await challenge(), code: await issueFounderActivationCode(db, user.id) });
+  const input = { token: setup.token, preauthToken: PREAUTH, code: await currentCode(setup.seed) };
+  await db.execute(sql`alter table administrative_audit_events add constraint test_audit_failure check (false) not valid`);
+  try {
+    await expect(finishFounderEnrollment(db, input)).rejects.toThrow();
+    expect(await db.select().from(founderMfaFactors)).toHaveLength(0);
+    expect(await db.select().from(founderRecoveryCodes)).toHaveLength(0);
+    const [stored] = await db.select().from(founderMfaChallenges);
+    expect(stored.purpose).toBe("initial_enrollment");
+    expect(stored.encryptedSeed).not.toContain(setup.seed);
+    expect(await authenticateSession(db, setup.token)).toBeNull();
+  } finally {
+    await db.execute(sql`alter table administrative_audit_events drop constraint test_audit_failure`);
+  }
+  const code = await currentCode(setup.seed);
+  const results = await Promise.allSettled([
+    finishFounderEnrollment(db, { ...input, code }), finishFounderEnrollment(other, { ...input, code }),
+  ]);
+  const winners = results.filter((result) => result.status === "fulfilled");
+  expect(winners).toHaveLength(1);
+  expect(winners[0].value.recoveryCodes).toHaveLength(8);
+  expect(await db.select().from(sessions)).toHaveLength(0);
+  expect(await db.select().from(administrativeAuditEvents)).toMatchObject([
+    { action: "founder.mfa.enroll", actorUserId: user.id, outcome: "succeeded" },
+  ]);
+  await expect(finishFounderEnrollment(db, input)).rejects.toMatchObject({ code: "mfa_expired" });
+  await expect(issueFounderActivationCode(db, user.id)).rejects.toMatchObject({ code: "conflict" });
+  const pending = await challenge();
+  expect(await pendingFounderLoginMode(db, pending.token, PREAUTH)).toBe("verify");
+  await expect(verifyFounderLogin(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_invalid" });
 });

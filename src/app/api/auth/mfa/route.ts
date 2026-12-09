@@ -3,7 +3,8 @@ import { database } from "@/db/client";
 import { apiError, apiJson, clearSessionCookies, setMfaPendingCookie, setSessionCookies } from "@/http/api-response";
 import { assertPreauthCsrf, assertSameOrigin, readJsonObject } from "@/http/request";
 import {
-  AppError, cancelMfaChallenge, finishFounderRecovery, recoverFounder, verifyFounderLogin,
+  AppError, cancelMfaChallenge, finishFounderEnrollment, finishFounderRecovery, recoverFounder,
+  startFounderEnrollment, verifyFounderLogin,
 } from "@/modules/identity";
 import { MFA_PENDING_COOKIE } from "@/shared/cookies";
 
@@ -24,15 +25,21 @@ export async function POST(request: NextRequest) {
         setSessionCookies(response, session);
         return response;
       }
+      case "activate":
       case "recover": {
-        const result = await recoverFounder(db, input);
+        const result = body.action === "activate"
+          ? await startFounderEnrollment(db, input)
+          : await recoverFounder(db, input);
         const response = apiJson({ seed: result.seed });
         clearSessionCookies(response);
         setMfaPendingCookie(response, result.token);
         return response;
       }
+      case "confirm-initial":
       case "enroll": {
-        const result = await finishFounderRecovery(db, input);
+        const result = body.action === "confirm-initial"
+          ? await finishFounderEnrollment(db, input)
+          : await finishFounderRecovery(db, input);
         const response = apiJson(result);
         clearSessionCookies(response);
         setMfaPendingCookie(response);
