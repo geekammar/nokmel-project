@@ -123,14 +123,20 @@ async function main() {
       stage = `${locale} mobile pending login authority`;
       await assertNoAdminAccess();
       if (!arabic) {
-        stage = `${locale} mobile activation validation`;
+        stage = "English activation keyboard focus";
         await field.focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        await expect(field).toBeFocused();
         expect(await field.evaluate((element) => getComputedStyle(element).outlineWidth)).toBe("3px");
+        stage = "English activation inline format validation";
         await field.fill("short");
         await activationButton.click();
         await expect(page.getByRole("alert")).toContainText("43-character");
+        stage = "activation Origin and CSRF rejection";
         expect((await postMfa("activate", activation, { Origin: "https://wrong.example.test" })).status()).toBe(403);
         expect((await postMfa("activate", activation, { "x-nokmel-csrf": "wrong" })).status()).toBe(403);
+        stage = "English expired activation feedback";
         await db.execute(sql`update founder_mfa_challenges set expires_at = clock_timestamp() where purpose = 'activation'`);
         await field.fill(activation);
         await activationButton.click();
