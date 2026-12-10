@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import * as schema from "../../src/db/schema";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
   administrativeAuditEvents, categories, channelConnections, channelUpdates, inventory, invitations,
@@ -320,4 +323,47 @@ test("normal reads leave session, store, bot and audit state unchanged in read-o
   await expect(founderRead(db, founder.sessionToken, async (tx) => {
     await tx.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
   })).rejects.toMatchObject({ cause: { code: "25006" } });
+});
+
+
+// The live runtime was deliberately granted INSERT only by the 0026 rollout.
+// D1 requires SELECT as a separate approved operational grant before wiring
+// the audit reader to an admin page. Do not grant UPDATE or DELETE.
+test("D1 reads work with the minimum runtime grants and keep audit append-only", async () => {
+  const { db } = connection;
+  const roleName = `founder_read_runtime_${randomUUID().replaceAll("-", "")}`;
+  const role = sql.identifier(roleName);
+  const client = postgres(disposable.url, { max: 1, prepare: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select on users, sessions, founder_mfa_factors, stores,
+      channel_connections, channel_updates, notification_bots, notification_delivery_attempts,
+      notification_events, notification_targets, products, categories, product_skus,
+      inventory, media_assets to ${role}`);
+    await db.execute(sql`grant insert on administrative_audit_events to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+    await expect(getSupportLite(runtime, founder.sessionToken, storeId)).resolves.toMatchObject({ storeId });
+    await expect(listAdministrativeAudit(runtime, founder.sessionToken, { storeId }))
+      .rejects.toMatchObject({ cause: { code: "42501" } });
+
+    await db.execute(sql`grant select on administrative_audit_events to ${role}`);
+    const [permissions] = await runtime.execute<{
+      can_read: boolean; can_insert: boolean; can_update: boolean; can_delete: boolean;
+    }>(sql`select
+      has_table_privilege(current_user, 'administrative_audit_events', 'SELECT') as can_read,
+      has_table_privilege(current_user, 'administrative_audit_events', 'INSERT') as can_insert,
+      has_table_privilege(current_user, 'administrative_audit_events', 'UPDATE') as can_update,
+      has_table_privilege(current_user, 'administrative_audit_events', 'DELETE') as can_delete`);
+    expect(permissions).toEqual({ can_read: true, can_insert: true, can_update: false, can_delete: false });
+    await expect(listAdministrativeAudit(runtime, founder.sessionToken, { storeId, limit: 1 }))
+      .resolves.toMatchObject({ items: expect.any(Array) });
+    await expect(listAdministrativeAudit(runtime, merchantToken, { storeId }))
+      .rejects.toMatchObject({ code: "forbidden", status: 403 });
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
