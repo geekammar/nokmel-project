@@ -1,0 +1,224 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import {
+  administrativeAuditEvents, invitationRecipientProofs, invitations, memberships, operationKeys, sessions, users,
+} from "../../src/db/schema";
+import type { Database } from "../../src/db/types";
+import { bootstrapFirstAdmin, hashPassword } from "../../src/modules/identity";
+import {
+  acceptInvitation, createDraftStore, inspectInvitation, issueInvitation, reissueInvitation, revokeInvitation,
+} from "../../src/modules/stores";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { createDisposableDatabase, openDatabase, truncateIdentityTables, type DisposableDatabase } from "./support";
+
+const password = "synthetic-merchant-password";
+const email = "merchant-invitation@example.test";
+let isolated: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  isolated = await createDisposableDatabase("secure_invites");
+  ({ db, close } = openDatabase(isolated.url));
+});
+afterAll(async () => {
+  await close();
+  await isolated.drop();
+});
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+  await db.execute(sql`truncate administrative_audit_events`);
+});
+
+async function setup() {
+  const founder = await bootstrapFirstAdmin(db, { email: "invitation-founder@example.test", password });
+  const { principal } = await seedVerifiedFounder(db, founder);
+  const { store } = await createDraftStore(db, principal, { name: "Invitation store", operationKey: randomUUID() });
+  const issue = (recipient = email) => issueInvitation(db, principal, {
+    storeId: store.id, email: recipient, role: "owner", operationKey: randomUUID(),
+  });
+  return { founder, principal, store, issue };
+}
+
+test("separate proof is hashed, bound to one invitation, consumed with acceptance and audited once", async () => {
+  const { issue } = await setup();
+  const invite = await issue();
+  const other = await issue("other-invitation@example.test");
+  expect(invite.verificationCode).toMatch(/^[a-f0-9]{32}$/);
+  expect(invite.verificationCode).not.toBe(invite.token);
+  const [stored] = await db.select().from(invitationRecipientProofs)
+    .where(eq(invitationRecipientProofs.invitationId, invite.invitation.id));
+  expect(stored.codeHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(stored.codeHash).not.toContain(invite.verificationCode);
+  const [link] = await db.select().from(invitations).where(eq(invitations.id, invite.invitation.id));
+  expect(link.expiresAt.getTime() - link.createdAt.getTime()).toBe(48 * 3_600_000);
+  await expect(acceptInvitation(db, { ...invite, verificationCode: other.verificationCode, password }))
+    .rejects.toMatchObject({ code: "invitation_proof_invalid" });
+  await expect(acceptInvitation(db, { ...invite, verificationCode: undefined, password }))
+    .rejects.toMatchObject({ code: "invitation_proof_invalid" });
+  expect(await db.select().from(users).where(eq(users.email, email))).toEqual([]);
+  expect(await db.select().from(memberships)).toEqual([]);
+
+  const accepted = await acceptInvitation(db, { ...invite, password });
+  expect(accepted.user.email).toBe(email);
+  expect(await db.select().from(invitationRecipientProofs)
+    .where(eq(invitationRecipientProofs.invitationId, invite.invitation.id))).toEqual([]);
+  await expect(acceptInvitation(db, { ...invite, password })).rejects.toMatchObject({ code: "invitation_used" });
+  const events = await db.select().from(administrativeAuditEvents)
+    .where(and(eq(administrativeAuditEvents.actorUserId, accepted.user.id),
+      eq(administrativeAuditEvents.targetId, invite.invitation.id)));
+  expect(events.map(({ action }) => action).sort()).toEqual(["invitation.accept", "invitation.verify_recipient"]);
+  expect(JSON.stringify(events)).not.toContain(invite.verificationCode);
+});
+
+test("per-invitation throttling commits failed attempts and replacement has a new independent budget", async () => {
+  const { issue, principal, store } = await setup();
+  const invite = await issue();
+  const attempts = await Promise.allSettled(Array.from({ length: 7 }, () =>
+    acceptInvitation(db, { ...invite, verificationCode: "wrong", password }),
+  ));
+  expect(attempts.filter((result) => result.status === "rejected"
+    && result.reason.code === "invitation_proof_invalid")).toHaveLength(5);
+  expect(attempts.filter((result) => result.status === "rejected"
+    && result.reason.code === "invitation_proof_unavailable")).toHaveLength(2);
+  const [proof] = await db.select().from(invitationRecipientProofs);
+  expect(proof.failedAttempts).toBe(5);
+  await expect(acceptInvitation(db, { ...invite, password }))
+    .rejects.toMatchObject({ code: "invitation_proof_unavailable" });
+
+  const replacement = await reissueInvitation(db, principal, {
+    storeId: store.id, invitationId: invite.invitation.id, operationKey: randomUUID(),
+  });
+  await expect(inspectInvitation(db, invite.token)).rejects.toMatchObject({ code: "invitation_revoked" });
+  await expect(acceptInvitation(db, { ...invite, verificationCode: replacement.verificationCode, password }))
+    .rejects.toMatchObject({ code: "invitation_revoked" });
+  await expect(acceptInvitation(db, { ...replacement, verificationCode: invite.verificationCode, password }))
+    .rejects.toMatchObject({ code: "invitation_proof_invalid" });
+  await expect(acceptInvitation(db, { ...replacement, password })).resolves.toMatchObject({ newAccount: true });
+});
+
+test("different founders cannot concurrently issue two pending invitations for the same store and email", async () => {
+  const { issue, store } = await setup();
+  const [otherAdmin] = await db.insert(users).values({
+    email: "other-founder@example.test", passwordHash: await hashPassword(password), isPlatformAdmin: true,
+  }).returning();
+  const { principal } = await seedVerifiedFounder(db, otherAdmin);
+  const results = await Promise.allSettled([
+    issue(),
+    issueInvitation(db, principal, {
+      storeId: store.id, email: email.toUpperCase(), role: "member", operationKey: randomUUID(),
+    }),
+  ]);
+  expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(results.find(({ status }) => status === "rejected")).toMatchObject({
+    reason: { code: "invitation_pending" },
+  });
+  expect(await db.select().from(invitations)).toHaveLength(1);
+});
+
+test.each(["revoke", "reissue"] as const)("accept/%s races leave one committed transition", async (action) => {
+  const { issue, principal, store } = await setup();
+  const invite = await issue();
+  const id = invite.invitation.id;
+  const runAdminAction = () => action === "revoke"
+    ? revokeInvitation(db, principal, id)
+    : reissueInvitation(db, principal, { storeId: store.id, invitationId: id, operationKey: randomUUID() });
+  const [accept, mutation] = await Promise.allSettled([
+    acceptInvitation(db, { ...invite, password }),
+    runAdminAction(),
+  ]);
+  expect([accept, mutation].filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+
+  const [stored] = await db.select().from(invitations).where(eq(invitations.id, id));
+  if (accept.status === "fulfilled") {
+    expect(mutation).toMatchObject({ reason: { code: "invitation_used" } });
+    expect(stored.revokedAt).toBeNull();
+    expect(stored.acceptedAt).not.toBeNull();
+    expect(await db.select().from(memberships)).toMatchObject([{ userId: accept.value.user.id, storeId: store.id }]);
+    expect(await db.select().from(invitations)).toHaveLength(1);
+  } else {
+    expect(accept).toMatchObject({ reason: { code: "invitation_revoked" } });
+    expect(stored.revokedAt).not.toBeNull();
+    expect(stored.acceptedAt).toBeNull();
+    expect(await db.select().from(memberships)).toEqual([]);
+    expect(await db.select().from(invitations)).toHaveLength(action === "reissue" ? 2 : 1);
+  }
+});
+
+test.each(["accept", "reissue"] as const)("%s checks the PostgreSQL clock after the invitation lock wait", async (action) => {
+  const { issue, principal, store } = await setup();
+  const invite = await issue();
+  const id = invite.invitation.id;
+  await db.update(invitations).set({ expiresAt: sql`clock_timestamp() + interval '2 seconds'` })
+    .where(eq(invitations.id, id));
+
+  let contender: Promise<unknown> | undefined;
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ expiresAt: invitations.expiresAt }).from(invitations)
+      .where(eq(invitations.id, id)).for("update");
+    const [{ pid }] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+    const operation = action === "accept"
+      ? acceptInvitation(db, { ...invite, password })
+      : reissueInvitation(db, principal, { storeId: store.id, invitationId: id, operationKey: randomUUID() });
+    contender = operation.then(
+      () => ({ completed: true }),
+      (error: unknown) => error,
+    );
+    let blocked = false;
+    for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+      [{ blocked }] = await tx.execute<{ blocked: boolean }>(sql`
+        select exists (
+          select 1 from pg_stat_activity where ${pid}::integer = any(pg_blocking_pids(pid))
+        ) as blocked
+      `);
+      if (!blocked) await delay(10);
+    }
+    expect(blocked).toBe(true);
+    const [{ stillPending }] = await tx.execute<{ stillPending: boolean }>(
+      sql`select clock_timestamp() < ${locked.expiresAt.toISOString()}::timestamptz as "stillPending"`,
+    );
+    expect(stillPending).toBe(true);
+    await tx.execute(sql`select pg_sleep_until(${locked.expiresAt.toISOString()}::timestamptz)`);
+  });
+  expect(await contender).toMatchObject({ code: "invitation_expired" });
+  expect(await db.select().from(invitations)).toMatchObject([{ acceptedAt: null, revokedAt: null }]);
+});
+
+test("mandatory audit failures roll back issue, revoke, reissue, proof consumption and acceptance", async () => {
+  const { issue, principal, store } = await setup();
+  const original = await issue("audit@example.test");
+  const revoke = () => revokeInvitation(db, principal, original.invitation.id);
+  const issueInput = { storeId: store.id, email, role: "owner", operationKey: randomUUID() };
+  const replaceInput = { storeId: store.id, invitationId: original.invitation.id, operationKey: randomUUID() };
+  const rows = async () => Promise.all([
+    db.select().from(invitations), db.select().from(invitationRecipientProofs),
+    db.select().from(operationKeys), db.select().from(users), db.select().from(memberships),
+    db.select().from(sessions), db.select().from(administrativeAuditEvents),
+  ]);
+  const before = await rows();
+  const accept = () => acceptInvitation(db, { ...original, password });
+  const operations = [
+    ["invitation.issue", () => issueInvitation(db, principal, issueInput)],
+    ["invitation.revoke", revoke],
+    ["invitation.reissue", () => reissueInvitation(db, principal, replaceInput)],
+    ["invitation.verify_recipient", accept],
+    ["invitation.accept", accept],
+  ] as const;
+  for (const [action, run] of operations) {
+    await db.execute(sql.raw(`alter table administrative_audit_events add constraint force_audit_failure
+      check (action <> '${action}') not valid`));
+    try {
+      await expect(run()).rejects.toMatchObject({ cause: { constraint_name: "force_audit_failure" } });
+      expect(await rows()).toEqual(before);
+    } finally {
+      await db.execute(sql`alter table administrative_audit_events drop constraint force_audit_failure`);
+    }
+  }
+
+  const replacement = await reissueInvitation(db, principal, replaceInput);
+  expect(replacement.replayed).toBe(false);
+  expect(await issueInvitation(db, principal, issueInput)).toMatchObject({ replayed: false });
+  expect(await acceptInvitation(db, { ...replacement, password })).toMatchObject({ newAccount: true });
+});

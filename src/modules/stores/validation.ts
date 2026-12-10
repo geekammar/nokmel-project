@@ -6,7 +6,7 @@ import {
 import { AppError, assertBoundedText, assertUuid } from "../identity";
 
 export const STORE_NAME_MAX_LENGTH = 80;
-export const INVITATION_TTL_DEFAULT_HOURS = 72;
+export const INVITATION_TTL_DEFAULT_HOURS = 48;
 export const INVITATION_TTL_MAX_HOURS = 168;
 export const PAGE_LIMIT_DEFAULT = 20;
 export const PAGE_LIMIT_MAX = 50;

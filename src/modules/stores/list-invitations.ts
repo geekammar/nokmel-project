@@ -1,8 +1,8 @@
 import { desc, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { invitations } from "@/db/schema";
+import { invitationRecipientProofs, invitations } from "@/db/schema";
 import { assertUuid, requirePlatformAdmin, type Principal } from "../identity";
-import type { InvitationStatus } from "./issue-invitation";
+import { invitationStatus, type InvitationStatus } from "./issue-invitation";
 import type { MemberRole } from "./validation";
 
 export type InvitationListItem = {
@@ -12,6 +12,7 @@ export type InvitationListItem = {
   expiresAt: Date;
   createdAt: Date;
   status: InvitationStatus;
+  hasRecipientCode: boolean;
 };
 
 export async function listInvitations(
@@ -31,8 +32,10 @@ export async function listInvitations(
       createdAt: invitations.createdAt,
       acceptedAt: invitations.acceptedAt,
       revokedAt: invitations.revokedAt,
+      proofId: invitationRecipientProofs.invitationId,
     })
     .from(invitations)
+    .leftJoin(invitationRecipientProofs, eq(invitationRecipientProofs.invitationId, invitations.id))
     .where(eq(invitations.storeId, id))
     .orderBy(desc(invitations.createdAt))
     .limit(50);
@@ -44,12 +47,7 @@ export async function listInvitations(
       role: row.role,
       expiresAt: row.expiresAt,
       createdAt: row.createdAt,
-      status: row.revokedAt
-        ? ("revoked" as const)
-        : row.acceptedAt
-          ? ("used" as const)
-          : row.expiresAt.getTime() <= now.getTime()
-            ? ("expired" as const)
-            : ("pending" as const),
+      status: invitationStatus(row, now),
+      hasRecipientCode: row.proofId !== null,
     }));
 }

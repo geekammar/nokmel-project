@@ -131,7 +131,7 @@ async function issueInvite(
   auth: AuthCookies,
   storeId: string,
   email: string,
-): Promise<{ invitationId: string; token: string; inviteUrl: string }> {
+): Promise<{ invitationId: string; token: string; inviteUrl: string; verificationCode: string }> {
   const response = await inviteRoute(
     request(
       `/api/admin/stores/${storeId}/invitations`,
@@ -150,15 +150,16 @@ async function issueInvite(
   const payload = (await response.json()) as {
     invitation: { id: string };
     inviteUrl: string;
+    verificationCode: string;
   };
   const token = new URL(payload.inviteUrl).hash.slice(1);
   expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  return { invitationId: payload.invitation.id, token, inviteUrl: payload.inviteUrl };
+  return { invitationId: payload.invitation.id, token, inviteUrl: payload.inviteUrl, verificationCode: payload.verificationCode };
 }
 
-async function acceptInvite(token: string): Promise<AuthCookies> {
+async function acceptInvite({ token, verificationCode }: { token: string; verificationCode: string }): Promise<AuthCookies> {
   const response = await acceptRoute(
-    request("/api/invitations/accept", { token, password: PASSWORD, locale: "ar" }, preauthOption()),
+    request("/api/invitations/accept", { token, verificationCode, password: PASSWORD, locale: "ar" }, preauthOption()),
   );
   expect(response.status).toBe(200);
   const session = response.cookies.get(SESSION_COOKIE)?.value;
@@ -217,13 +218,28 @@ test("the admin invitation journey runs through the real HTTP entry points", asy
     accountExists: false,
   });
 
-  const merchantAuth = await acceptInvite(invite.token);
+  const acceptBody = { token: invite.token, password: PASSWORD, locale: "ar" };
+  const missingCsrf = await acceptRoute(
+    request("/api/invitations/accept", { ...acceptBody, verificationCode: invite.verificationCode }),
+  );
+  expect(await missingCsrf.json()).toEqual({ error: { code: "csrf_rejected" } });
+  const wrongOrigin = await acceptRoute(request(
+    "/api/invitations/accept", { ...acceptBody, verificationCode: invite.verificationCode },
+    { ...preauthOption(), origin: "https://wrong.example.test" },
+  ));
+  expect(await wrongOrigin.json()).toEqual({ error: { code: "origin_rejected" } });
+  const linkOnly = await acceptRoute(request("/api/invitations/accept", acceptBody, preauthOption()));
+  expect(linkOnly.status).toBe(403);
+  expect(linkOnly.cookies.get(SESSION_COOKIE)).toBeUndefined();
+  expect(await linkOnly.json()).toEqual({ error: { code: "invitation_proof_invalid" } });
+
+  const merchantAuth = await acceptInvite(invite);
   const merchant = await authenticateSession(state.db, merchantAuth.session);
   expect(merchant?.email).toBe("merchant@example.com");
   expect(merchant?.isPlatformAdmin).toBe(false);
 
   const retried = await acceptRoute(
-    request("/api/invitations/accept", { token: invite.token, password: PASSWORD, locale: "ar" }, preauthOption()),
+    request("/api/invitations/accept", { ...acceptBody, verificationCode: invite.verificationCode }, preauthOption()),
   );
   expect(retried.status).toBe(409);
   expect(await retried.json()).toEqual({ error: { code: "invitation_used" } });
@@ -279,7 +295,7 @@ test("logout, invitation revocation and account disable invalidate access", asyn
   const admin = await createAdmin();
   const storeId = await createStore(admin.auth);
   const invite = await issueInvite(admin.auth, storeId, "merchant@example.com");
-  const merchantAuth = await acceptInvite(invite.token);
+  const merchantAuth = await acceptInvite(invite);
   const merchant = await authenticateSession(state.db, merchantAuth.session);
 
   const revocation = await revokeRoute(
@@ -322,4 +338,45 @@ test("revoked invitations are rejected without echoing the token", async () => {
   const body = await lookup.text();
   expect(body).not.toContain(invite.token);
   expect(JSON.parse(body)).toEqual({ error: { code: "invitation_revoked" } });
+});
+
+test("direct reissue API enforces scope, authorization, CSRF, and operation intent", async () => {
+  const admin = await createAdmin();
+  const storeId = await createStore(admin.auth);
+  const otherStore = await createStore(admin.auth);
+  const invite = await issueInvite(admin.auth, storeId, "replace@example.test");
+  const other = await issueInvite(admin.auth, otherStore, "other@example.test");
+  const merchant = await acceptInvite(other);
+  const body = { previousInvitationId: invite.invitationId, operationKey: randomUUID(), locale: "en" };
+  const replace = (
+    id: string, input: Record<string, unknown>, options: Parameters<typeof request>[2],
+  ) => inviteRoute(request(`/api/admin/stores/${id}/invitations`, input, options), {
+    params: Promise.resolve({ storeId: id }),
+  });
+  const adminOptions = { auth: admin.auth, csrf: admin.auth.csrf };
+  expect((await replace(storeId, body, {})).status).toBe(403);
+  expect((await replace(storeId, body, { auth: merchant, csrf: merchant.csrf })).status).toBe(403);
+  expect(await (await replace(storeId, body, { auth: admin.auth })).json())
+    .toEqual({ error: { code: "csrf_rejected" } });
+  expect(await (await replace(storeId, body, { ...adminOptions, origin: "https://wrong.example.test" })).json())
+    .toEqual({ error: { code: "origin_rejected" } });
+  expect((await replace(otherStore, body, adminOptions)).status).toBe(404);
+  expect((await replace(storeId, { ...body, email: "override@example.test" }, adminOptions)).status).toBe(400);
+
+  const result = await replace(storeId, body, adminOptions);
+  expect(result.status).toBe(201);
+  expect(result.headers.get("cache-control")).toBe("no-store");
+  const fresh = await result.json();
+  expect(fresh).toMatchObject({
+    invitation: { email: "replace@example.test", role: "owner" },
+    verificationCode: expect.stringMatching(/^[a-f0-9]{32}$/),
+  });
+  expect(fresh.inviteUrl).not.toContain(fresh.verificationCode);
+  const replay = await replace(storeId, body, adminOptions);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual({
+    invitation: fresh.invitation, inviteUrl: null, verificationCode: null, replayed: true,
+  });
+  expect((await replace(storeId, { ...body, ttlHours: 24 }, adminOptions)).status).toBe(409);
+  expect((await replace(storeId, { ...body, previousInvitationId: other.invitationId }, adminOptions)).status).toBe(409);
 });

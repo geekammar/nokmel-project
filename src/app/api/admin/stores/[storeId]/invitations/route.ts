@@ -4,7 +4,7 @@ import { isLocale } from "@/i18n/locale";
 import { apiError, apiJson } from "@/http/api-response";
 import { assertSameOrigin, assertSessionCsrf, readJsonObject } from "@/http/request";
 import { AppError, authenticateSession, requireFreshPlatformAdmin, requirePlatformAdmin } from "@/modules/identity";
-import { issueInvitation } from "@/modules/stores";
+import { issueInvitation, prepareInvitationRecipient, reissueInvitation } from "@/modules/stores";
 import { SESSION_COOKIE } from "@/shared/cookies";
 
 export async function POST(
@@ -32,18 +32,24 @@ export async function POST(
       : new URL(request.url).origin;
     if (!origin) throw new AppError("internal", 500);
 
-    const result = await issueInvitation(db, principal, {
-      storeId,
-      email: body.email,
-      role: body.role,
-      ttlHours: body.ttlHours,
-      operationKey: body.operationKey,
-    });
+    const input = { storeId, ttlHours: body.ttlHours, operationKey: body.operationKey };
+    const reissuing = body.previousInvitationId !== undefined;
+    const preparing = body.prepareRecipientFor !== undefined;
+    if ((reissuing || preparing) && (body.email !== undefined || body.role !== undefined)
+      || preparing && (reissuing || input.ttlHours !== undefined)) {
+      throw new AppError("invalid_input", 400);
+    }
+    const result = preparing
+      ? await prepareInvitationRecipient(db, principal, { ...input, invitationId: body.prepareRecipientFor })
+      : reissuing
+        ? await reissueInvitation(db, principal, { ...input, invitationId: body.previousInvitationId })
+        : await issueInvitation(db, principal, { ...input, email: body.email, role: body.role });
 
     return apiJson(
       {
         invitation: result.invitation,
         inviteUrl: result.token ? `${origin}/${locale}/invite#${result.token}` : null,
+        verificationCode: result.verificationCode,
         replayed: result.replayed,
       },
       result.replayed ? 200 : 201,

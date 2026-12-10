@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
     const result = await acceptInvitation(db, {
       token: body.token,
       password: body.password,
+      verificationCode: body.verificationCode,
     });
     const response = apiJson({ redirectTo: `/${locale}/app` });
     setSessionCookies(response, result.session);

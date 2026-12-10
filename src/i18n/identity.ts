@@ -53,6 +53,13 @@ export type IdentityCopy = {
     invitations: string;
     noInvitations: string;
     inviteTitle: string;
+    inviteAction: string;
+    reissue: string;
+    reissueWarning: string;
+    prepareRecipient: string;
+    prepareRecipientHelp: string;
+    verificationCode: string;
+    verificationHelp: string;
     inviteEmail: string;
     inviteRole: string;
     inviteTtl: string;
@@ -83,6 +90,8 @@ export type IdentityCopy = {
     expires: string;
     newPassword: string;
     existingPassword: string;
+    verificationCode: string;
+    verificationHelp: string;
     confirmPassword: string;
     accept: string;
     accepting: string;
@@ -93,7 +102,7 @@ export type IdentityCopy = {
     role: Record<MemberRole, string>;
     invitationStatus: Record<InvitationStatus, string>;
     membershipStatus: Record<"active" | "revoked", string>;
-    ttl: Record<"24" | "72" | "168", string>;
+    ttl: Record<"24" | "48" | "72" | "168", string>;
   };
   /** Server error codes plus the client-only `network` (no response received). */
   errors: Record<ErrorCode | "network", string>;
@@ -147,13 +156,20 @@ const ar: IdentityCopy = {
     invitations: "الدعوات",
     noInvitations: "لا توجد دعوات.",
     inviteTitle: "دعوة تاجر",
+    inviteAction: "إجراء الدعوة",
+    reissue: "استبدال الدعوة",
+    reissueWarning: "سيُلغى الرابط والرمز السابقان فور إنشاء البديل.",
+    prepareRecipient: "إنشاء رمز لدعوة قديمة",
+    prepareRecipientHelp: "سيبقى الرابط الحالي وتاريخ انتهاء صلاحيته كما هما.",
+    verificationCode: "رمز التحقق",
+    verificationHelp: "أرسل هذا الرمز يدويًا في رسالة منفصلة إلى البريد الإلكتروني المقصود. يظهر مرة واحدة فقط:",
     inviteEmail: "بريد التاجر",
     inviteRole: "الدور",
     inviteTtl: "صلاحية الدعوة",
     sendInvite: "إنشاء دعوة",
     sending: "جارٍ إنشاء الدعوة…",
     linkTitle: "رابط الدعوة",
-    linkWarning: "يظهر هذا الرابط مرة واحدة فقط. شاركه مع التاجر مباشرة، ثم ألغِ الدعوة لإصدار رابط جديد.",
+    linkWarning: "يظهر هذا الرابط مرة واحدة فقط. شاركه مع التاجر دون إرفاق رمز التحقق.",
     revoke: "إلغاء",
     revoking: "جارٍ الإلغاء…",
     members: "الأعضاء",
@@ -161,7 +177,7 @@ const ar: IdentityCopy = {
     disable: "تعطيل الحساب",
     disabling: "جارٍ التعطيل…",
     disabled: "معطّل",
-    replayed: "سبق إنشاء هذه الدعوة. ألغِها ثم أنشئ دعوة جديدة للحصول على رابط.",
+    replayed: "سبق إنشاء هذه الدعوة. استبدلها إذا كنت بحاجة إلى رابط ورمز جديدين.",
     created: "أُنشئت مسودة المتجر.",
     confirmRevoke: "هل تريد إلغاء هذه الدعوة؟",
     confirmDisable: "هل تريد تعطيل هذا الحساب وإبطال جلساته؟",
@@ -177,6 +193,8 @@ const ar: IdentityCopy = {
     expires: "تنتهي الدعوة",
     newPassword: "كلمة مرور جديدة",
     existingPassword: "كلمة المرور الحالية",
+    verificationCode: "رمز التحقق",
+    verificationHelp: "أدخل الرمز الذي يرسله مسؤول المنصة بشكل منفصل إلى بريد الدعوة.",
     confirmPassword: "تأكيد كلمة المرور",
     accept: "قبول الدعوة",
     accepting: "جارٍ قبول الدعوة…",
@@ -203,6 +221,7 @@ const ar: IdentityCopy = {
       revoked: "ملغى",
     },
     ttl: {
+      "48": "يومان",
       "24": "24 ساعة",
       "72": "3 أيام",
       "168": "7 أيام",
@@ -225,6 +244,9 @@ const ar: IdentityCopy = {
     invitation_expired: "انتهت صلاحية الدعوة. اطلب دعوة جديدة.",
     invitation_revoked: "أُلغيت هذه الدعوة.",
     invitation_used: "استُخدمت هذه الدعوة بالفعل.",
+    invitation_pending: "توجد دعوة معلّقة لهذا البريد في هذا المتجر. استبدلها أو ألغِها.",
+    invitation_proof_invalid: "أدخل رمز التحقق الصحيح لهذه الدعوة.",
+    invitation_proof_unavailable: "لا يمكن استخدام رمز التحقق لهذه الدعوة. اطلب من مسؤول المنصة استبدالها.",
     membership_exists: "هذا الحساب عضو في المتجر بالفعل.",
     store_inactive: "المتجر غير نشط بعد.",
     store_suspended: "المتجر موقوف ويمكن القراءة فقط.",
@@ -344,13 +366,20 @@ const en: IdentityCopy = {
     invitations: "Invitations",
     noInvitations: "No invitations yet.",
     inviteTitle: "Invite a merchant",
+    inviteAction: "Invitation action",
+    reissue: "Replace invitation",
+    reissueWarning: "Creating the replacement immediately invalidates the previous link and code.",
+    prepareRecipient: "Create a code for an older invitation",
+    prepareRecipientHelp: "The existing link and expiry stay the same.",
+    verificationCode: "Verification code",
+    verificationHelp: "Manually send this code in a separate message to the intended email address. It is shown only once:",
     inviteEmail: "Merchant email",
     inviteRole: "Role",
     inviteTtl: "Invitation validity",
     sendInvite: "Create invitation",
     sending: "Creating invitation…",
     linkTitle: "Invitation link",
-    linkWarning: "This link is shown once. Share it directly with the merchant. Revoke it to issue a new link.",
+    linkWarning: "This link is shown once. Share it with the merchant without the verification code.",
     revoke: "Revoke",
     revoking: "Revoking…",
     members: "Members",
@@ -358,7 +387,7 @@ const en: IdentityCopy = {
     disable: "Disable account",
     disabling: "Disabling…",
     disabled: "Disabled",
-    replayed: "This invitation was created earlier. Revoke it and create a new invitation to get a fresh link.",
+    replayed: "This invitation was already created. Replace it if you need a new link and code.",
     created: "Draft store created.",
     confirmRevoke: "Revoke this invitation?",
     confirmDisable: "Disable this account and revoke its sessions?",
@@ -374,6 +403,8 @@ const en: IdentityCopy = {
     expires: "Invitation expires",
     newPassword: "New password",
     existingPassword: "Current password",
+    verificationCode: "Verification code",
+    verificationHelp: "Enter the code the platform admin sends separately to the invited email address.",
     confirmPassword: "Confirm password",
     accept: "Accept invitation",
     accepting: "Accepting invitation…",
@@ -400,6 +431,7 @@ const en: IdentityCopy = {
       revoked: "Revoked",
     },
     ttl: {
+      "48": "2 days",
       "24": "24 hours",
       "72": "3 days",
       "168": "7 days",
@@ -422,6 +454,9 @@ const en: IdentityCopy = {
     invitation_expired: "This invitation expired. Ask for a new invitation.",
     invitation_revoked: "This invitation was revoked.",
     invitation_used: "This invitation was already used.",
+    invitation_pending: "This email already has a pending invitation for this store. Replace or revoke it.",
+    invitation_proof_invalid: "Enter the correct verification code for this invitation.",
+    invitation_proof_unavailable: "This invitation's verification code cannot be used. Ask the platform admin to replace the invitation.",
     membership_exists: "This account already belongs to the store.",
     store_inactive: "The store is not active yet.",
     store_suspended: "The store is suspended and read only.",

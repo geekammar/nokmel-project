@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { migrateDatabase } from "../../src/db/migrate";
 import { notificationIntents, orders } from "../../src/db/schema";
-import { authenticateSession, generateOpaqueToken, hashToken } from "../../src/modules/identity";
+import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken } from "../../src/modules/identity";
+import { acceptInvitation, createDraftStore, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
 import { openOrReuseAndAppend } from "../../src/modules/conversations";
 import { conversationSource, seedConversationFixture } from "../fixtures/conversations";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
@@ -68,6 +70,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "founder_recovery_codes",
       "inventory",
       "inventory_reservations",
+      "invitation_recipient_proofs",
       "invitations",
       "managed_bot_attempts",
       "manual_payment_attempts",
@@ -103,7 +106,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(29);
+    expect(Number(before[0].count)).toBe(30);
   } finally {
     await firstConnection.close();
   }
@@ -115,7 +118,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(29);
+    expect(Number(after[0].count)).toBe(30);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -201,6 +204,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
+            and table_name <> 'invitation_recipient_proofs'
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
             and not (table_name = 'stores' and column_name in (
@@ -234,6 +238,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
+            and c.relname <> 'invitation_recipient_proofs'
             and c.relname not like 'founder_%'
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
@@ -657,7 +662,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 29 });
+      expect(ledger).toEqual({ count: 30 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -732,6 +737,54 @@ test("0028 upgrades populated 0027 and preserves login and recovery challenges",
       await migrateDatabase(database.url, migrations);
       const upgraded = await db.execute(sql`select * from founder_mfa_challenges order by purpose`);
       expect(Array.from(upgraded)).toEqual(Array.from(original, (row) => ({ ...row, encrypted_seed: null })));
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0029 lets a founder add proof without changing a historical invitation or redisclosing its link", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-invitation-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 28);
+    const database = await createDisposableDatabase("invitation_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const password = "legacy-upgrade-test-password";
+      const founder = await bootstrapFirstAdmin(db, { email: "invitation-founder@example.test", password });
+      const { principal } = await seedVerifiedFounder(db, founder);
+      const { store } = await createDraftStore(db, principal, { name: "Historical", operationKey: randomUUID() });
+      const token = generateOpaqueToken();
+      const email = "legacy-invite@example.test";
+      const operationKey = randomUUID();
+      const [original] = await db.execute<{ id: string }>(sql`
+        insert into invitations (store_id, email, role, token_hash, created_by, created_at, expires_at)
+        values (${store.id}, ${email}, 'owner', ${hashToken(token)}, ${founder.id}, now(), now() + interval '72 hours')
+        returning *
+      `);
+      await db.execute(sql`
+        insert into operation_keys (actor_user_id, operation, key, result)
+        values (${founder.id}, 'invitation.issue', ${operationKey}, jsonb_build_object('invitationId', ${original.id}::text))
+      `);
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+      await expect(acceptInvitation(db, { token, verificationCode: undefined, password }))
+        .rejects.toMatchObject({ code: "invitation_proof_unavailable" });
+
+      const input = { storeId: store.id, invitationId: original.id, operationKey: randomUUID() };
+      const prepared = await prepareInvitationRecipient(db, principal, input);
+      expect(prepared).toMatchObject({ token: null, verificationCode: expect.stringMatching(/^[a-f0-9]{32}$/) });
+      expect(await prepareInvitationRecipient(db, principal, input))
+        .toMatchObject({ token: null, verificationCode: null, replayed: true });
+      const [unchanged] = await db.execute(sql`select * from invitations where id = ${original.id}`);
+      expect(unchanged).toEqual(original);
+      const replayed = await issueInvitation(db, principal, { storeId: store.id, email, role: "owner", operationKey });
+      expect(replayed).toMatchObject({ invitation: { id: original.id }, token: null, verificationCode: null, replayed: true });
+      expect(await acceptInvitation(db, { token, verificationCode: prepared.verificationCode, password }))
+        .toMatchObject({ user: { email }, newAccount: true });
     } finally {
       await close();
       await database.drop();

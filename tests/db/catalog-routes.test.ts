@@ -98,10 +98,12 @@ async function merchantFor(admin: AuthCookies, storeId: string, email: string): 
     { params: Promise.resolve({ storeId }) },
   );
   expect(invitation.status).toBe(201);
-  const payload = (await invitation.json()) as { inviteUrl: string };
+  const payload = (await invitation.json()) as { inviteUrl: string; verificationCode: string };
   const token = new URL(payload.inviteUrl).hash.slice(1);
   const accepted = await acceptRoute(
-    request("/api/invitations/accept", { token, password: PASSWORD, locale: "ar" }, { csrf: PREAUTH }),
+    request("/api/invitations/accept", {
+      token, verificationCode: payload.verificationCode, password: PASSWORD, locale: "ar",
+    }, { csrf: PREAUTH }),
   );
   expect(accepted.status).toBe(200);
   return {

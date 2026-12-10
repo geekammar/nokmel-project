@@ -94,10 +94,10 @@ test("unenrolled and legacy founder sessions have no authority; pending and invi
   const { principal } = await seedVerifiedFounder(db, user);
   expect(await authenticateSession(db, legacyToken)).toBeNull();
   const { store } = await createDraftStore(db, principal, { name: "Founder restriction", operationKey: randomUUID() });
-  const { token, invitation } = await issueInvitation(db, principal, {
+  const { token, verificationCode, invitation } = await issueInvitation(db, principal, {
     storeId: store.id, email: EMAIL, role: "owner", operationKey: randomUUID(),
   });
-  await expect(acceptInvitation(db, { token, password: PASSWORD })).rejects.toMatchObject({ code: "forbidden" });
+  await expect(acceptInvitation(db, { token, verificationCode, password: PASSWORD })).rejects.toMatchObject({ code: "forbidden" });
   const [stored] = await db.select().from(invitations).where(eq(invitations.id, invitation.id));
   expect(stored.acceptedAt).toBeNull();
   expect(await db.select().from(memberships)).toHaveLength(0);

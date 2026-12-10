@@ -345,6 +345,16 @@ export const invitations = pgTable(
   ],
 );
 
+export const invitationRecipientProofs = pgTable(
+  "invitation_recipient_proofs",
+  {
+    invitationId: uuid("invitation_id").primaryKey()
+      .references(() => invitations.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+  },
+);
+
 export const sessions = pgTable(
   "sessions",
   {
@@ -435,6 +445,7 @@ export const administrativeAuditAction = pgEnum("administrative_audit_action", [
   "invitation.issue",
   "invitation.reissue",
   "invitation.revoke",
+  "invitation.prepare_recipient",
   "invitation.verify_recipient",
   "invitation.accept",
   "store.create",

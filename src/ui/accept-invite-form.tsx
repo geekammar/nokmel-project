@@ -28,6 +28,7 @@ export function AcceptInviteForm({
   const [error, setError] = useState<string>(copy.missingToken);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [password, setPassword] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function AcceptInviteForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || !inspection) return;
+    if (pending || !token || !inspection) return;
     if (!inspection.accountExists && password !== confirmPassword) {
       setSubmitError(copy.passwordMismatch);
       return;
@@ -84,7 +85,7 @@ export function AcceptInviteForm({
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<{ redirectTo: string }>(
         "/api/invitations/accept",
-        { token, password, locale },
+        { token, password, verificationCode, locale },
         { csrf },
       );
       window.location.replace(result.redirectTo);
@@ -113,7 +114,7 @@ export function AcceptInviteForm({
     : "";
 
   return (
-    <form className="form-card" onSubmit={submit} noValidate>
+    <form className="form-card" method="post" onSubmit={submit} noValidate>
       {inspection ? (
         <dl className="detail-list">
           <div>
@@ -130,6 +131,22 @@ export function AcceptInviteForm({
           </div>
         </dl>
       ) : null}
+      <div className="field">
+        <label htmlFor="recipient-code">{copy.verificationCode}</label>
+        <input
+          id="recipient-code"
+          dir="ltr"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={32}
+          required
+          aria-describedby="recipient-code-help"
+          value={verificationCode}
+          onChange={(event) => setVerificationCode(event.target.value)}
+        />
+        <p id="recipient-code-help" className="form-note">{copy.verificationHelp}</p>
+      </div>
       <div className="field">
         <label htmlFor="invite-password">
           {inspection?.accountExists ? copy.existingPassword : copy.newPassword}
