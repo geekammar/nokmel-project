@@ -35,3 +35,11 @@ export async function pageCsrfToken(locale: string): Promise<string> {
   if (!token) redirect(`/${locale}/login`);
   return token;
 }
+
+/** Server-only request scope. Never pass this token to a client component. */
+export async function pageSessionToken(locale: string): Promise<string> {
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  if (!token) redirect(`/${locale}/login`);
+  return token;
+}

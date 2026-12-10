@@ -2,6 +2,8 @@
 
 F01-A2 requires TOTP for every active `is_platform_admin` account. Merchant sign-in is unchanged. An existing founder session without current factor evidence has no access. Password verification creates a five-minute pending challenge; sensitive founder actions require TOTP verified on that session less than five minutes ago.
 
+> **Staging authority:** routine non-destructive Staging migrations, least-privilege grants, test fixtures and deployment verification follow the standing authorization in [release and migrations](release-policy.md). Older wording below that requires a separate approval per environment is superseded for Staging only. Production, destructive operations, important data-loss risks and merges still require explicit owner approval. Coding agents must not change shared environments.
+
 ## Operator and key custody
 
 - The owner approves the founder UUID/email, database environment, named operator, independent identity verification channel, and change record. Use a trusted workstation with the approved migration connection and a private local TTY with recording, terminal sharing and scrollback capture disabled. Do not use CI, redirected output, session recording or a remote support shell. Record the operator, identity check, affected UUID, environment and result in the restricted change record. The A0 event references the affected founder for offline actions; it cannot represent an external operator identity.

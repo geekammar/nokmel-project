@@ -13,6 +13,8 @@ export type AdminStoreListItem = {
   id: string;
   name: string;
   status: "draft" | "active" | "suspended";
+  orderIntakeEnabled: boolean;
+  orderIntakeRevision: number;
   createdAt: Date;
 };
 
@@ -30,6 +32,8 @@ export async function listStoresForAdmin(
       id: stores.id,
       name: stores.name,
       status: stores.status,
+      orderIntakeEnabled: stores.orderIntakeEnabled,
+      orderIntakeRevision: stores.orderIntakeRevision,
       createdAt: stores.createdAt,
     })
     .from(stores)

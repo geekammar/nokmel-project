@@ -18,6 +18,7 @@
     "test:browser:catalog": "playwright test --project=catalog",
     "test:browser:conversations": "node --conditions=react-server node_modules/@playwright/test/cli.js test --project=conversations",
     "test:browser:founder": "tsx --conditions=react-server tests/browser/founder-mfa.ts",
+    "test:browser:founder-console": "tsx --conditions=react-server tests/browser/founder-console.ts",
     "test:browser:managed-bot": "playwright test --project=managed-bot",
     "audit": "pnpm audit",
     "db:generate": "drizzle-kit generate",
