@@ -9,8 +9,8 @@ import { GET, POST } from "../../src/app/api/admin/stores/[storeId]/control/rout
 import { closeDatabase } from "../../src/db/client";
 import * as schema from "../../src/db/schema";
 import {
-  administrativeAuditEvents, categories, channelConnections, checkoutCartItems, checkoutCarts, checkoutQuotes,
-  inventory, inventoryReservations, memberships, notificationEvents, notificationIntents, operationKeys, orders,
+  administrativeAuditEvents, categories, channelConnections, channelLinkAttempts, checkoutCartItems, checkoutCarts, checkoutQuotes,
+  inventory, inventoryReservations, managedBotAttempts, memberships, notificationEvents, notificationIntents, operationKeys, orders,
   products, productSkus, sessions, stores, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Transaction } from "../../src/db/types";
@@ -19,6 +19,7 @@ import {
   setCartItemQuantity,
 } from "../../src/modules/checkout";
 import { getSupportLite, listAdministrativeAudit } from "../../src/modules/founder-read-projections";
+import { confirmTelegramBotLink } from "../../src/modules/channels";
 import { changeStoreControl, getStoreControl } from "../../src/modules/founder-store-control";
 import { authenticateSession, issueSession } from "../../src/modules/identity";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "../../src/shared/cookies";
@@ -296,6 +297,56 @@ async function waitForBlocker(pid: number) {
   }
   throw new Error(`No concurrent PostgreSQL transaction was blocked by ${pid}`);
 }
+
+
+test("managed bot confirmation waits for the store before locking the activation readiness witness", async () => {
+  const { db } = connection;
+  const { storeId, merchant } = fixture;
+  const principal = await authenticateSession(db, merchant.sessionToken);
+  if (!principal) throw new Error("Missing merchant fixture");
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 60_000);
+  const [binding] = await db.insert(managedBotAttempts).values({
+    storeId, ownerId: principal.userId, purpose: "storefront", managerBotId: "900000",
+    suggestedUsername: "fixture_lock_order_bot", challengeHash: "fixture-lock-order",
+    telegramUserId: "12345", childBotId: "900002", createdAt: now, expiresAt,
+  }).returning();
+  const [bot] = await db.insert(channelConnections).values({
+    storeId, linkedByUserId: principal.userId, providerBotId: "900002",
+    botUsername: "fixture_lock_order_bot", status: "active",
+    botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+    webhookSecretCiphertext: "fixture", webhookUrl: `${origin}/fixture`,
+    providerVerifiedAt: now, activatedAt: now,
+  }).returning();
+  const [attempt] = await db.insert(channelLinkAttempts).values({
+    storeId, connectionId: bot.id, managedProvisioningId: binding.id,
+    secretHash: "fixture", state: "confirmed", expiresAt,
+  }).returning();
+  const gate = openDatabase(disposable.url);
+  let confirm: ReturnType<typeof confirmTelegramBotLink> | undefined;
+  try {
+    await gate.db.transaction(async (tx) => {
+      // Same lock mode used by Founder activation, before readiness reads.
+      await tx.select({ id: stores.id }).from(stores)
+        .where(eq(stores.id, storeId)).for("no key update");
+      confirm = confirmTelegramBotLink(db, principal, {
+        storeId, connectionId: bot.id, attemptId: attempt.id, operationKey: randomUUID(), now,
+      });
+      // Attach a rejection handler while the transaction is held.
+      void confirm.catch(() => {});
+      await waitForBlocker(await backendPid(tx));
+      // The Founder must still be able to acquire the connection witness.
+      // Without store-first locking the managed confirmation holds UPDATE here.
+      const [witness] = await tx.select({ id: channelConnections.id }).from(channelConnections)
+        .where(eq(channelConnections.id, bot.id)).for("share", { noWait: true });
+      expect(witness.id).toBe(bot.id);
+    });
+    await expect(confirm).resolves.toMatchObject({ replayed: true });
+  } finally {
+    await confirm?.catch(() => {});
+    await gate.close();
+  }
+});
 
 async function assertCommerceWrites(expected: number) {
   const { db } = connection;
