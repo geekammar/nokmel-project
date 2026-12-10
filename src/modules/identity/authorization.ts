@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm";
-import type { Database, Executor } from "@/db/types";
-import { memberships, stores } from "@/db/schema";
+import type { Database, Executor, Transaction } from "@/db/types";
+import { memberships, sessions, stores } from "@/db/schema";
 import { AppError } from "./errors";
+import { databaseTime, hasFreshMfa, lockMfaFactor, usableMfaFactor } from "./mfa-state";
 import type { Principal } from "./sessions";
 
 export type MerchantAccess = {
@@ -11,11 +12,31 @@ export type MerchantAccess = {
   storeStatus: "draft" | "active" | "suspended";
 };
 
-export function requirePlatformAdmin(principal: Principal | null): Principal {
-  if (!principal || !principal.isPlatformAdmin) {
+export function requirePlatformAdmin(principal: Principal | null): Principal & { mfaVerifiedAt: Date } {
+  if (!principal?.isPlatformAdmin || !principal.mfaVerifiedAt) {
     throw new AppError("forbidden", 403);
   }
-  return principal;
+  return { ...principal, mfaVerifiedAt: principal.mfaVerifiedAt };
+}
+
+export function requireFreshPlatformAdmin(principal: Principal): void {
+  if (!hasFreshMfa(principal.mfaVerifiedAt, new Date())) throw new AppError("mfa_step_up_required", 403);
+}
+
+/** The caller must hold (and have validated) the active founder's user lock. */
+export async function lockAdminSession(tx: Transaction, principal: Principal, fresh: boolean) {
+  const admin = requirePlatformAdmin(principal);
+  const factor = await lockMfaFactor(tx, admin.userId);
+  const [session] = await tx.select().from(sessions)
+    .where(and(eq(sessions.id, admin.sessionId), eq(sessions.userId, admin.userId))).for("update");
+  const now = await databaseTime(tx);
+  if (!factor || !usableMfaFactor(factor) || !session?.mfaVerifiedAt
+    || session.csrfTokenHash !== admin.csrfTokenHash || session.revokedAt || session.expiresAt <= now
+    || session.mfaGeneration !== factor.generation) {
+    throw new AppError("forbidden", 403);
+  }
+  if (fresh && !hasFreshMfa(session.mfaVerifiedAt, now)) throw new AppError("mfa_step_up_required", 403);
+  return { factor, session, now };
 }
 
 async function loadMerchantAccess(

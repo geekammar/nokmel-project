@@ -1,11 +1,14 @@
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { invitations, stores } from "@/db/schema";
+import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
   AppError,
   assertUuid,
   generateOpaqueToken,
   hashToken,
+  lockAdminSession,
+  lockFounder,
   normalizeEmail,
   requirePlatformAdmin,
   type Principal,
@@ -66,15 +69,19 @@ export async function issueInvitation(
   const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1000);
 
   return db.transaction(async (tx) => {
+    await lockFounder(tx, admin.userId);
     await lockOperation(tx, admin.userId, "invitation.issue", operationKey);
+    await lockAdminSession(tx, admin, true);
     const existing = await findOperation(tx, admin.userId, "invitation.issue", operationKey);
     if (existing) {
       const invitationId = typeof existing.invitationId === "string" ? existing.invitationId : "";
       const [stored] = await tx
         .select({
           id: invitations.id,
+          storeId: invitations.storeId,
           email: invitations.email,
           role: invitations.role,
+          createdAt: invitations.createdAt,
           expiresAt: invitations.expiresAt,
           acceptedAt: invitations.acceptedAt,
           revokedAt: invitations.revokedAt,
@@ -82,7 +89,10 @@ export async function issueInvitation(
         .from(invitations)
         .where(eq(invitations.id, invitationId))
         .limit(1);
-      if (!stored) throw new AppError("conflict", 409);
+      if (!stored || stored.storeId !== storeId || stored.email !== email || stored.role !== role
+        || stored.expiresAt.getTime() - stored.createdAt.getTime() !== ttlHours * 3_600_000) {
+        throw new AppError("conflict", 409);
+      }
       return {
         invitation: {
           id: stored.id,
@@ -130,6 +140,10 @@ export async function issueInvitation(
       now,
     );
 
+    await appendAdministrativeAudit(tx, {
+      action: "invitation.issue", actorUserId: admin.userId, targetId: created.id, storeId,
+      operationId: operationKey, outcome: "succeeded", reason: "routine",
+    });
     return {
       invitation: { ...created, status: "pending" as const },
       token,

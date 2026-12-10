@@ -6,6 +6,7 @@ import { identityCopy } from "@/i18n/identity";
 import { AppError } from "@/modules/identity";
 import { getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
 import { DisableUserButton } from "@/ui/disable-user-button";
+import { FounderMfaForm } from "@/ui/founder-mfa-form";
 import { InvitationForm } from "@/ui/invitation-form";
 import { PageHeader } from "@/ui/page-header";
 import { RevokeInvitationButton } from "@/ui/revoke-invitation-button";
@@ -18,7 +19,7 @@ export default async function AdminStorePage({
 }: PageProps<"/[locale]/admin/stores/[storeId]">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireAdminPage(locale);
+  const principal = await requireAdminPage(locale, `/${locale}/admin/stores/${storeId}`);
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
@@ -60,6 +61,7 @@ export default async function AdminStorePage({
             {copy.admin.status}: <span className={`badge badge-${store.status}`}>{copy.labels.storeStatus[store.status]}</span>
           </p>
         </div>
+        <FounderMfaForm locale={locale} errors={copy.errors} csrf={csrf} />
         <div className="admin-grid">
           <div className="admin-stack">
             <section className="panel" aria-labelledby="invitations-title">

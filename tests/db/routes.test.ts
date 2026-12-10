@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
+import { generateSync } from "otplib";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import {
@@ -9,17 +10,20 @@ import {
 import {
   CSRF_COOKIE,
   CSRF_HEADER,
+  MFA_PENDING_COOKIE,
   PREAUTH_COOKIE,
   SESSION_COOKIE,
 } from "../../src/shared/cookies";
 import { POST as loginRoute } from "../../src/app/api/auth/login/route";
 import { POST as logoutRoute } from "../../src/app/api/auth/logout/route";
+import { POST as mfaRoute } from "../../src/app/api/auth/mfa/route";
 import { POST as createStoreRoute } from "../../src/app/api/admin/stores/route";
 import { POST as inviteRoute } from "../../src/app/api/admin/stores/[storeId]/invitations/route";
 import { POST as revokeRoute } from "../../src/app/api/admin/invitations/[invitationId]/revoke/route";
 import { POST as disableRoute } from "../../src/app/api/admin/users/[userId]/disable/route";
 import { POST as lookupRoute } from "../../src/app/api/invitations/lookup/route";
 import { POST as acceptRoute } from "../../src/app/api/invitations/accept/route";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -64,6 +68,7 @@ function request(
     auth?: AuthCookies;
     preauth?: boolean;
     origin?: string;
+    pending?: string;
   } = {},
 ): NextRequest {
   const headers = new Headers({
@@ -78,6 +83,7 @@ function request(
     body: JSON.stringify(body),
   });
   if (options.preauth !== false) req.cookies.set(PREAUTH_COOKIE, PREAUTH);
+  if (options.pending) req.cookies.set(MFA_PENDING_COOKIE, options.pending);
   if (options.auth) {
     req.cookies.set(SESSION_COOKIE, options.auth.session);
     req.cookies.set(CSRF_COOKIE, options.auth.csrf);
@@ -103,8 +109,9 @@ async function login(email: string, password: string): Promise<AuthCookies> {
 
 async function createAdmin(): Promise<{ email: string; auth: AuthCookies }> {
   const email = `admin-${randomUUID()}@example.com`;
-  await bootstrapFirstAdmin(state.db, { email, password: PASSWORD });
-  return { email, auth: await login(email, PASSWORD) };
+  const user = await bootstrapFirstAdmin(state.db, { email, password: PASSWORD });
+  const { sessionToken, csrfToken } = await seedVerifiedFounder(state.db, user);
+  return { email, auth: { session: sessionToken, csrf: csrfToken } };
 }
 
 async function createStore(auth: AuthCookies): Promise<string> {
@@ -160,6 +167,40 @@ async function acceptInvite(token: string): Promise<AuthCookies> {
   expect(csrf).toBeTruthy();
   return { session: session!, csrf: csrf! };
 }
+
+test("founder HTTP login issues only a pending cookie, checks Origin and CSRF, then uses the stored destination", async () => {
+  const email = "founder-route@example.test";
+  const user = await bootstrapFirstAdmin(state.db, { email, password: PASSWORD });
+  const { seed } = await seedVerifiedFounder(state.db, user);
+  const next = `/ar/admin/stores/${randomUUID()}`;
+  const password = async (path: string) => loginRoute(
+    request("/api/auth/login", { email, password: PASSWORD, locale: "ar", next: path }, preauthOption()),
+  );
+  const started = await password(next);
+  expect(await started.json()).toEqual({ redirectTo: "/ar/login/mfa" });
+  expect(started.cookies.get(SESSION_COOKIE)?.maxAge).toBe(0);
+  expect(started.cookies.get(CSRF_COOKIE)?.maxAge).toBe(0);
+  const pending = started.cookies.get(MFA_PENDING_COOKIE)!;
+  expect(pending).toMatchObject({ httpOnly: true, sameSite: "strict", maxAge: 300, path: "/" });
+  expect(await authenticateSession(state.db, pending.value)).toBeNull();
+  const body = { action: "verify", code: generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) }), next: "/en/app/override" };
+  expect((await mfaRoute(request("/api/auth/mfa", body, {
+    ...preauthOption(), pending: pending.value, origin: "https://wrong.example.test",
+  }))).status).toBe(403);
+  expect((await mfaRoute(request("/api/auth/mfa", body, { pending: pending.value }))).status).toBe(403);
+  const verified = await mfaRoute(request("/api/auth/mfa", body, { ...preauthOption(), pending: pending.value }));
+  expect(verified.status).toBe(200);
+  expect(await verified.json()).toEqual({ redirectTo: next });
+  expect(verified.cookies.get(MFA_PENDING_COOKIE)?.maxAge).toBe(0);
+  expect(await authenticateSession(state.db, verified.cookies.get(SESSION_COOKIE)?.value)).toMatchObject({ userId: user.id });
+  expect((await mfaRoute(request("/api/auth/mfa", body, { ...preauthOption(), pending: pending.value }))).status).toBe(403);
+
+  const restarted = await password("https://wrong.example.test");
+  const restartedToken = restarted.cookies.get(MFA_PENDING_COOKIE)!.value;
+  const loggedOut = await logoutRoute(request("/api/auth/logout", {}, { ...preauthOption(), pending: restartedToken }));
+  expect(loggedOut.cookies.get(MFA_PENDING_COOKIE)?.maxAge).toBe(0);
+  expect((await mfaRoute(request("/api/auth/mfa", body, { ...preauthOption(), pending: restartedToken }))).status).toBe(403);
+});
 
 test("the admin invitation journey runs through the real HTTP entry points", async () => {
   const admin = await createAdmin();

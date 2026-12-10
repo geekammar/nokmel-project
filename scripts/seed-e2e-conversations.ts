@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtures/founder-mfa";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
 import {
@@ -22,7 +23,6 @@ import type {
 import {
   authenticateSession,
   bootstrapFirstAdmin,
-  type Principal,
 } from "../src/modules/identity";
 import {
   createCategory,
@@ -46,6 +46,7 @@ import {
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const url = process.env.CONVERSATIONS_E2E_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!url) throw new Error("CONVERSATIONS_E2E_DATABASE_URL or DATABASE_URL is required.");
+requireLocalFixtureDatabase(url);
 
 // Synthetic key shared with the conversations-only Playwright server.
 process.env.CHANNEL_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
@@ -209,14 +210,7 @@ async function main() {
   }
 
   const adminUser = await bootstrapFirstAdmin(db, { email: "admin@example.test", password });
-  const admin: Principal = {
-    userId: adminUser.id,
-    email: adminUser.email,
-    isPlatformAdmin: true,
-    sessionId: randomUUID(),
-    csrfTokenHash: "0".repeat(64),
-    sessionExpiresAt: new Date(Date.now() + 60_000),
-  };
+  const { principal: admin } = await seedVerifiedFounder(db, adminUser);
 
   async function createStoreWithOwner(name: string, email: string) {
     const created = await createDraftStore(db, admin, { name, operationKey: randomUUID() });

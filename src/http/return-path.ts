@@ -8,6 +8,13 @@ const CONVERSATION_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a
 const INBOX_QUERY_PATTERN = /^\?cursor=[\w-]+$/;
 const THREAD_QUERY_PATTERN = /^\?(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inboxCursor=[\w-]+)$/;
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
+const ADMIN_STORE_PATH = /^\/(?:ar|en)\/admin\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function assertFounderReturnPath(value: unknown, locale: string): string | null {
+  if (typeof value !== "string") return null;
+  if (value === `/${locale}/admin` || (value.startsWith(`/${locale}/admin/`) && ADMIN_STORE_PATH.test(value))) return value;
+  return assertReturnPath(value, locale);
+}
 
 /**
  * Validates a post-login destination. Only relative paths inside the current

@@ -20,12 +20,13 @@ export function assertSameOrigin(request: NextRequest): void {
   }
 }
 
-export function assertPreauthCsrf(request: NextRequest): void {
+export function assertPreauthCsrf(request: NextRequest): string {
   const cookie = request.cookies.get(PREAUTH_COOKIE)?.value;
   const header = request.headers.get(CSRF_HEADER);
   if (!cookie || !header || !equalToken(cookie, header)) {
     throw new AppError("csrf_rejected", 403);
   }
+  return cookie;
 }
 
 export function assertSessionCsrf(request: NextRequest, principal: Principal): void {

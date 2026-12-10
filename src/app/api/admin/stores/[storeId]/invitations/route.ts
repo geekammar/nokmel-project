@@ -3,7 +3,7 @@ import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { apiError, apiJson } from "@/http/api-response";
 import { assertSameOrigin, assertSessionCsrf, readJsonObject } from "@/http/request";
-import { AppError, authenticateSession, requirePlatformAdmin } from "@/modules/identity";
+import { AppError, authenticateSession, requireFreshPlatformAdmin, requirePlatformAdmin } from "@/modules/identity";
 import { issueInvitation } from "@/modules/stores";
 import { SESSION_COOKIE } from "@/shared/cookies";
 
@@ -18,6 +18,7 @@ export async function POST(
       await authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value),
     );
     assertSessionCsrf(request, principal);
+    requireFreshPlatformAdmin(principal);
 
     const { storeId } = await context.params;
     const body = await readJsonObject(request);

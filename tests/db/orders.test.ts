@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import type { Database } from "../../src/db/types";
@@ -88,7 +89,7 @@ function principalFor(user: { id: string; email: string; isPlatformAdmin: boolea
 
 async function adminPrincipal(): Promise<Principal> {
   const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
-  return principalFor({ ...user, isPlatformAdmin: true });
+  return (await seedVerifiedFounder(db, user)).principal;
 }
 
 async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {

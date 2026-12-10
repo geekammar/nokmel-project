@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores } from "@/db/schema";
-import { AppError, requirePlatformAdmin, type Principal } from "../identity";
+import { appendAdministrativeAudit } from "@/modules/administrative-audit";
+import { AppError, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { assertOperationKey, assertStoreName } from "./validation";
 
@@ -21,9 +22,12 @@ export async function createDraftStore(
   const now = input.now ?? new Date();
 
   return db.transaction(async (tx) => {
+    await lockFounder(tx, admin.userId);
     await lockOperation(tx, admin.userId, "store.create", operationKey);
+    await lockAdminSession(tx, admin, true);
     const existing = await findOperation(tx, admin.userId, "store.create", operationKey);
     if (existing) {
+      if (existing.name !== name) throw new AppError("conflict", 409);
       const storeId = typeof existing.storeId === "string" ? existing.storeId : "";
       const [store] = await tx
         .select({ id: stores.id, name: stores.name, status: stores.status })
@@ -50,10 +54,14 @@ export async function createDraftStore(
       admin.userId,
       "store.create",
       operationKey,
-      { storeId: store.id },
+      { storeId: store.id, name },
       now,
     );
 
+    await appendAdministrativeAudit(tx, {
+      action: "store.create", actorUserId: admin.userId, targetId: store.id, operationId: operationKey,
+      outcome: "succeeded", reason: "routine",
+    });
     return { store, replayed: false };
   });
 }

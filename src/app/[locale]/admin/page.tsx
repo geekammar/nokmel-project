@@ -7,6 +7,7 @@ import { AppError } from "@/modules/identity";
 import { listStoresForAdmin } from "@/modules/stores";
 import { PageHeader } from "@/ui/page-header";
 import { CreateStoreForm } from "@/ui/create-store-form";
+import { FounderMfaForm } from "@/ui/founder-mfa-form";
 import { pageCsrfToken, requireAdminPage } from "../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,7 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
           <h1>{copy.admin.title}</h1>
           <p>{copy.admin.description}</p>
         </div>
+        <FounderMfaForm locale={locale} errors={copy.errors} csrf={csrf} />
         <div className="admin-grid">
           <section className="panel" aria-labelledby="stores-title">
             <h2 id="stores-title">{copy.admin.stores}</h2>

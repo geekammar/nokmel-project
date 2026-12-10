@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { invitations, memberships, stores, users } from "@/db/schema";
+import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
   AppError,
   assertOpaqueToken,
@@ -41,6 +42,14 @@ export async function acceptInvitation(
 
   try {
     return await db.transaction(async (tx) => {
+      const [recipient] = await tx.select({ email: invitations.email }).from(invitations)
+        .where(eq(invitations.tokenHash, tokenHash));
+      if (!recipient) throw new AppError("invitation_invalid", 404);
+      // Match admin mutation order: account before invitation. In particular
+      // an invite addressed to a founder cannot deadlock their revoke request.
+      const [existingUser] = await tx.select().from(users).where(eq(users.email, recipient.email)).for("update");
+      if (existingUser?.isPlatformAdmin) throw new AppError("forbidden", 403);
+
       const [invitation] = await tx
         .select({
           id: invitations.id,
@@ -56,7 +65,7 @@ export async function acceptInvitation(
         .for("update")
         .limit(1);
 
-      if (!invitation) throw new AppError("invitation_invalid", 404);
+      if (!invitation || invitation.email !== recipient.email) throw new AppError("invitation_invalid", 404);
       if (invitation.revokedAt) throw new AppError("invitation_revoked", 410);
       if (invitation.acceptedAt) throw new AppError("invitation_used", 409);
       if (invitation.expiresAt.getTime() <= now.getTime()) {
@@ -69,19 +78,6 @@ export async function acceptInvitation(
         .where(eq(stores.id, invitation.storeId))
         .limit(1);
       if (!store) throw new AppError("invitation_invalid", 404);
-
-      const [existingUser] = await tx
-        .select({
-          id: users.id,
-          email: users.email,
-          passwordHash: users.passwordHash,
-          status: users.status,
-          isPlatformAdmin: users.isPlatformAdmin,
-        })
-        .from(users)
-        .where(eq(users.email, invitation.email))
-        .for("update")
-        .limit(1);
 
       let user: { id: string; email: string; isPlatformAdmin: boolean };
       if (existingUser) {
@@ -123,6 +119,10 @@ export async function acceptInvitation(
         .where(eq(invitations.id, invitation.id));
 
       const session = await issueSession(tx, user.id, now);
+      await appendAdministrativeAudit(tx, {
+        action: "invitation.accept", actorUserId: user.id, targetId: invitation.id,
+        storeId: store.id, outcome: "succeeded", reason: "routine",
+      });
 
       return {
         session,

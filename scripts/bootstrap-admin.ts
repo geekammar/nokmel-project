@@ -1,5 +1,5 @@
 import { createDatabase } from "../src/db/create-database";
-import { bootstrapFirstAdmin } from "../src/modules/identity";
+import { bootstrapFirstAdmin } from "../src/modules/identity/bootstrap-admin";
 
 async function readPassword(): Promise<string> {
   const configured = process.env.BOOTSTRAP_ADMIN_PASSWORD;

@@ -357,12 +357,52 @@ export const sessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    mfaGeneration: uuid("mfa_generation"),
+    mfaVerifiedAt: timestamp("mfa_verified_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("sessions_token_hash_unique").on(table.tokenHash),
     index("sessions_user_idx").on(table.userId),
+    check("sessions_mfa_evidence_pair", sql`(${table.mfaGeneration} is null) = (${table.mfaVerifiedAt} is null)`),
   ],
 );
+
+export const founderMfaFactors = pgTable("founder_mfa_factors", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  generation: uuid("generation").notNull(),
+  encryptedSeed: text("encrypted_seed").notNull(),
+  lastAcceptedStep: bigint("last_accepted_step", { mode: "number" }),
+}, (table) => [
+  check("founder_mfa_nonnegative_step", sql`${table.lastAcceptedStep} >= 0`),
+]);
+
+export const founderMfaChallenges = pgTable("founder_mfa_challenges", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  purpose: text("purpose", { enum: ["login", "enrollment", "activation", "initial_enrollment"] }).notNull(),
+  generation: uuid("generation"),
+  encryptedSeed: text("encrypted_seed"),
+  preauthHash: text("preauth_hash").notNull(),
+  passwordBinding: text("password_binding").notNull(),
+  returnPath: text("return_path").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  index("founder_mfa_challenges_user_idx").on(table.userId),
+  check("founder_mfa_challenge_purpose", sql`
+    (${table.purpose} = 'login' and ${table.encryptedSeed} is null)
+    or (${table.purpose} = 'enrollment' and ${table.generation} is not null and ${table.encryptedSeed} is null)
+    or (${table.purpose} = 'activation' and ${table.generation} is null and ${table.encryptedSeed} is null and ${table.preauthHash} = '')
+    or (${table.purpose} = 'initial_enrollment' and ${table.generation} is not null and ${table.encryptedSeed} is not null)
+  `),
+]);
+
+export const founderRecoveryCodes = pgTable("founder_recovery_codes", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  generation: uuid("generation").notNull(),
+  digest: text("digest").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.generation, table.digest] }),
+]);
 
 export const authThrottles = pgTable("auth_throttles", {
   keyHash: text("key_hash").primaryKey(),
