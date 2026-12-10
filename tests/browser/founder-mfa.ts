@@ -412,12 +412,17 @@ async function main() {
       try {
         const invitePage = await recipient.newPage();
         invitePage.setDefaultTimeout(45_000);
+        const inviteError = invitePage.locator("main").getByRole("alert");
         stage = `${locale} old link is invalid`;
+        const oldLookup = invitePage.waitForResponse("**/api/invitations/lookup");
         await invitePage.goto(oldLink);
-        await expect(invitePage.getByRole("alert"))
+        expect((await oldLookup).status()).toBe(410);
+        await expect(inviteError)
           .toHaveText(arabic ? "أُلغيت هذه الدعوة." : "This invitation was revoked.");
         stage = `${locale} the same tab loads the replacement fragment`;
+        const replacementLookup = invitePage.waitForResponse("**/api/invitations/lookup");
         await invitePage.goto(link);
+        expect((await replacementLookup).status()).toBe(200);
         await expect(invitePage.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
         await expect(invitePage.locator("#recipient-code")).toBeVisible();
         await invitePage.locator("#invite-password").fill(password);
@@ -425,7 +430,7 @@ async function main() {
         stage = `${locale} the replacement refuses link-only acceptance`;
         const accept = invitePage.locator("form").getByRole("button", { name: arabic ? "قبول الدعوة" : "Accept invitation", exact: true });
         await accept.click();
-        await expect(invitePage.getByRole("alert")).toHaveText(arabic
+        await expect(inviteError).toHaveText(arabic
           ? "أدخل رمز التحقق الصحيح لهذه الدعوة." : "Enter the correct verification code for this invitation.");
         expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
         expect(await invitePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -434,6 +439,7 @@ async function main() {
         await accept.click();
         await invitePage.waitForURL(`**/${locale}/app`);
         expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(true);
+        await expect(invitePage.locator(`main a[href="/${locale}/app/stores/${createdStore.id}"]`)).toBeVisible();
       } finally {
         await recipient.close();
       }
