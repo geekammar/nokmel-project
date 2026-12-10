@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { changeStoreControl } from "../../src/modules/founder-store-control";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -400,7 +401,7 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
   })).rejects.toMatchObject({ code: "stale_revision" });
 });
 
-test("creates a pickup order without address, zone or shipping, then verifies payment and hands it over", async () => {
+test("creates a pickup order without delivery fields, then verifies payment and hands it over while paused", async () => {
   const setup = await setupStore({ onHand: 5 });
   await enableWallet(setup.merchant, setup.storeId);
   await savePickup(setup.merchant, setup.storeId);
@@ -428,6 +429,9 @@ test("creates a pickup order without address, zone or shipping, then verifies pa
   const confirmed = await confirmCheckout(db, actor, {
     checkoutKey: quote.checkoutKey,
     expectedVersion: quote.version,
+  });
+  await changeStoreControl(db, setup.admin, {
+    storeId: setup.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
   });
   expect(confirmed.order).toMatchObject({
     fulfillmentMethod: "pickup",

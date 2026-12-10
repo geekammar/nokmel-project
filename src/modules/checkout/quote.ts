@@ -10,7 +10,7 @@ import {
 import { AppError } from "../identity";
 import { assertBuyerActor } from "./actor";
 import { ensureOpenCartTx, loadCartItems } from "./cart";
-import { loadCheckoutPolicy } from "./policy";
+import { assertOrderIntakeOpen, loadCheckoutPolicy } from "./policy";
 import {
   assertCheckoutCanQuote,
   isDeliveryZoneAllowed,
@@ -31,8 +31,8 @@ export async function prepareCheckoutQuoteTx(
 ): Promise<CheckoutQuote> {
   const actor = assertBuyerActor(actorInput);
   const now = input.now ?? new Date();
-  const { store, wallet, policy } = await loadCheckoutPolicy(tx, actor.storeId);
-  if (store.status !== "active") throw new AppError("store_inactive", 409);
+  const { store, wallet, policy } = await loadCheckoutPolicy(tx, actor.storeId, { lockStore: true });
+  assertOrderIntakeOpen(store);
   const cart = await ensureOpenCartTx(tx, actor, now);
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
@@ -134,6 +134,7 @@ export async function prepareCheckoutQuoteTx(
     buyerId: actor.buyerId,
     cartId: cart.id,
     cartRevision: cart.revision,
+    orderIntakeRevision: store.orderIntakeRevision,
     version,
     status: "pending",
     checkoutKey: newCheckoutKey(),

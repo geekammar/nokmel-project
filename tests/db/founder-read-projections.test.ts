@@ -128,12 +128,12 @@ test("Support Lite isolates stores, reports only observed evidence, and redacts 
   const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network probe"));
   try {
     expect(await read(otherStoreId)).toEqual({
-      storeId: otherStoreId, lifecycleStatus: "draft",
+      storeId: otherStoreId, lifecycleStatus: "draft", orderIntakeEnabled: true, acceptingNewOrders: false,
       readiness: { storefrontIdentityConfigured: false, hasPublishedCatalogItem: false, hasVerifiedBuyerLink: false },
       storeBot: notConfigured, notificationBot: notConfigured,
     });
     expect(await read()).toEqual({
-      storeId, lifecycleStatus: "active",
+      storeId, lifecycleStatus: "active", orderIntakeEnabled: true, acceptingNewOrders: true,
       readiness: { storefrontIdentityConfigured: true, hasPublishedCatalogItem: true, hasVerifiedBuyerLink: true },
       storeBot: {
         connectionStatus: "active", evidenceState: "stale",

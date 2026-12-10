@@ -33,6 +33,7 @@ import {
   updateProduct,
 } from "../../src/modules/catalog";
 import { getBuyerCart, getBuyerOrder } from "../../src/modules/checkout";
+import { changeStoreControl } from "../../src/modules/founder-store-control";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
 import { uploadMedia } from "../../src/modules/media";
 import {
@@ -1963,6 +1964,42 @@ async function finishCheckoutFromCart(
   };
 }
 
+test.each(["classic", "smart"] as const)("%s displays a localized pause and keeps catalog, cart and recovery usable", async (mode) => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+  const from = "500001";
+  const checkout = await checkoutToReview(tenant, provider, from);
+  if (mode === "smart") {
+    vi.stubEnv("TELEGRAM_RICH_STOREFRONT_ENABLED", "true");
+    await allowPilot(tenant);
+    await db.update(channelBuyerSessions).set({ locale: "ar" }).where(eq(channelBuyerSessions.buyerId, checkout.buyerId));
+  }
+  await changeStoreControl(db, admin, {
+    storeId: tenant.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  }), provider)).toBe("processed");
+  const paused = (await buyerSession(tenant.connectionId, from)).session;
+  expect(paused.view).toBe("cart");
+  expect(provider.message(paused.activeMessageId!)?.text).toContain(mode === "smart"
+    ? "المتجر لا يستقبل طلبات جديدة مؤقتًا"
+    : "This store is temporarily not accepting new orders");
+  expect(await db.select().from(orders)).toEqual([]);
+  expect(await getBuyerCart(db, { storeId: tenant.storeId, buyerId: checkout.buyerId })).toMatchObject({
+    cart: { customerName: "Buyer One", customerPhone: "+201000000001", addressText: "12 Nile Street, Cairo" },
+    items: [{ quantity: 1 }],
+  });
+  expect(await sendText(tenant, provider, from, `/start p_${tenant.product.id}`)).toBe("processed");
+  const product = (await buyerSession(tenant.connectionId, from)).session;
+  expect(product).toMatchObject({ view: "product", activeMessageKind: mode === "smart" ? "rich" : "text" });
+  expect(await sendText(tenant, provider, from, "/simple")).toBe("processed");
+  expect((await buyerSession(tenant.connectionId, from)).session).toMatchObject({ view: "home", simpleView: true });
+  expect(await sendText(tenant, provider, from, "/cart")).toBe("processed");
+  expect((await buyerSession(tenant.connectionId, from)).session.view).toBe("cart");
+});
+
 test("places each new checkout prompt below the buyer reply and expires the previous controls", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
@@ -2480,6 +2517,9 @@ test("places one COD order from Telegram with a durable receipt, replay and Home
   expect(homeMessage?.keyboard?.flat().some((button) => button.callbackData === checkout.confirmData)).toBe(false);
 
   const receiptId = receipts[0]!.id;
+  await changeStoreControl(db, admin, {
+    storeId: tenant.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   const trackAction = callbackButton(provider, receiptId, (text) => text === "Track order");
   expect(
     await clickButton(tenant, provider, "500001", receiptId, (text) => text === "Track order"),
@@ -2720,6 +2760,9 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(provider.message(first.reviewMessageId)?.deleted).toBe(true);
   expect((await db.select().from(notificationIntents).where(eq(notificationIntents.orderId, walletOrder.id)))
     .map(({ kind }) => kind)).toEqual(["wallet_instructions"]);
+  await changeStoreControl(db, admin, {
+    storeId: tenant.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
     updateId: nextUpdateId(), from: "500001", messageId: first.reviewMessageId, data: first.confirmData,
   }), provider)).toBe("processed");
@@ -2776,6 +2819,9 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   buyer = await buyerSession(tenant.connectionId, "500001");
   expect(buyer.session.view).toBe("home");
 
+  await changeStoreControl(db, admin, {
+    storeId: tenant.storeId, command: "resume", expectedRevision: 1, operationKey: randomUUID(),
+  });
   const second = await checkoutToReview(tenant, provider, "500002", { wallet: true });
   expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
     updateId: nextUpdateId(),

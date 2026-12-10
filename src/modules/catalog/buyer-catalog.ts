@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
+import { and, desc, eq, ilike, lt, or, type SelectedFields } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products, stores } from "@/db/schema";
 import { assertUuid } from "../identity";
@@ -39,6 +39,34 @@ function likePattern(query: string): string {
   return `%${query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
 }
 
+function buyerCatalogRows<T extends SelectedFields>(db: Executor, fields: T) {
+  return db.select(fields).from(products)
+    .innerJoin(stores, eq(stores.id, products.storeId))
+    .innerJoin(categories, and(
+      eq(categories.id, products.categoryId), eq(categories.storeId, products.storeId),
+    ))
+    .innerJoin(productSkus, and(
+      eq(productSkus.productId, products.id), eq(productSkus.storeId, products.storeId),
+    ))
+    .innerJoin(inventory, and(
+      eq(inventory.skuId, productSkus.id), eq(inventory.storeId, products.storeId),
+    ));
+}
+
+function visibleProducts(storeId: string) {
+  return and(eq(products.storeId, storeId), eq(products.status, "published"), eq(categories.enabled, true));
+}
+
+export async function hasPublishedBuyerCatalogItem(
+  db: Executor, storeId: string, options: { lock?: boolean } = {},
+): Promise<boolean> {
+  const query = buyerCatalogRows(db, { id: products.id })
+    .where(visibleProducts(storeId)).limit(1);
+  // On activation, hold a visible item and its supporting rows through commit.
+  const rows = await (options.lock ? query.for("share", { of: [products, categories, productSkus, inventory] }) : query);
+  return rows.length > 0;
+}
+
 export async function getBuyerCatalog(
   db: Executor,
   storeIdValue: unknown,
@@ -64,8 +92,7 @@ export async function getBuyerCatalog(
       : assertBuyerSearchQuery(input.query);
   const pattern = query ? likePattern(query) : undefined;
 
-  const rows = await db
-    .select({
+  const rows = await buyerCatalogRows(db, {
       id: products.id,
       skuId: productSkus.id,
       slug: products.slug,
@@ -83,25 +110,9 @@ export async function getBuyerCatalog(
       saleEnabled: products.saleEnabled,
       createdAt: products.createdAt,
     })
-    .from(products)
-    .innerJoin(stores, eq(stores.id, products.storeId))
-    .innerJoin(
-      categories,
-      and(eq(categories.id, products.categoryId), eq(categories.storeId, products.storeId)),
-    )
-    .innerJoin(
-      productSkus,
-      and(eq(productSkus.productId, products.id), eq(productSkus.storeId, products.storeId)),
-    )
-    .innerJoin(
-      inventory,
-      and(eq(inventory.skuId, productSkus.id), eq(inventory.storeId, products.storeId)),
-    )
     .where(
       and(
-        eq(products.storeId, storeId),
-        eq(products.status, "published"),
-        eq(categories.enabled, true),
+        visibleProducts(storeId),
         input.offersOnly ? and(eq(products.featuredOffer, true), eq(products.saleEnabled, true)) : undefined,
         categoryId ? eq(products.categoryId, categoryId) : undefined,
         pattern

@@ -22,6 +22,7 @@ export const channelNotices = [
   "quantity_stale",
   "checkout_invalid",
   "checkout_stale",
+  "store_orders_paused",
   "checkout_out_of_stock",
   "checkout_unavailable",
   "checkout_payment_unavailable",

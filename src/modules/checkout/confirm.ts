@@ -26,7 +26,7 @@ import {
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
-import { loadCheckoutPolicy, pickupWalletMatchesQuote } from "./policy";
+import { assertOrderIntakeOpen, loadCheckoutPolicy, pickupWalletMatchesQuote } from "./policy";
 import {
   assertCheckoutCanConfirm,
   isDeliveryZoneAllowed,
@@ -120,7 +120,7 @@ export async function confirmCheckoutTx(
   if (existing) return { order: existing, replayed: true };
 
   const { store, policy, wallet } = await loadCheckoutPolicy(tx, actor.storeId, { lock: true });
-  if (store.status !== "active") throw new AppError("store_inactive", 409);
+  assertOrderIntakeOpen(store);
 
   const [head] = await tx
     .select({ id: checkoutQuotes.id, cartId: checkoutQuotes.cartId })
@@ -166,7 +166,8 @@ export async function confirmCheckoutTx(
   if (quote.status !== "pending" || quote.version !== expectedVersion) {
     throw new AppError("checkout_stale", 409);
   }
-  if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision) {
+  if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision ||
+      quote.orderIntakeRevision !== store.orderIntakeRevision) {
     throw new AppError("checkout_stale", 409);
   }
   assertCheckoutCanConfirm({ cart, quote, policy });

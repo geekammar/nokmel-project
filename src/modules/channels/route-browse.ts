@@ -354,6 +354,9 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
   if (error.code === "checkout_stale") {
     return { patch: cartPatch(session), notice: "checkout_stale" };
   }
+  if (error.code === "store_orders_paused") {
+    return { patch: cartPatch(session), notice: "store_orders_paused" };
+  }
   if (error.code === "quantity_limit_exceeded") {
     return { patch: cartPatch(session), notice: "checkout_quantity_limit" };
   }
@@ -413,12 +416,13 @@ async function advanceCheckout(
   actor: BuyerActor,
   now: Date,
 ): Promise<RouteResult> {
+  const { store, policy } = await loadCheckoutPolicy(executor, actor.storeId);
+  if (!store.orderIntakeEnabled) return { patch: cartPatch(session), notice: "store_orders_paused" };
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
   if (cart.items.some((item) => !item.saleEnabled || !item.categoryEnabled || item.productStatus !== "published")) {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
   }
-  const { policy } = await loadCheckoutPolicy(executor, actor.storeId);
   const shortages = await getCartStockShortages(executor, actor.storeId, cart.items, {
     trackingEnabled: policy.inventory.trackingEnabled,
   });

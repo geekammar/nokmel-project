@@ -211,6 +211,13 @@
       "when": 1796918983345,
       "tag": "0029_invitation_recipient_proofs",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796930099874,
+      "tag": "0030_store_order_intake",
+      "breakpoints": true
     }
   ]
 }

@@ -279,7 +279,9 @@ async function renderAndDeliverView(
     labels,
   });
   const prefix =
-    notice === "product_unavailable" || unavailableProduct
+    notice === "store_orders_paused"
+      ? `${copy.storeOrdersPaused}\n\n`
+      : notice === "product_unavailable" || unavailableProduct
       ? `${copy.productUnavailable}\n\n`
       : notice === "quantity_stale"
         ? `${copy.quantityStale}\n\n`

@@ -245,6 +245,8 @@ export const stores = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
     status: storeStatus("status").notNull().default("draft"),
+    orderIntakeEnabled: boolean("order_intake_enabled").notNull().default(true),
+    orderIntakeRevision: integer("order_intake_revision").notNull().default(0),
     nameAr: text("name_ar").notNull().default(""),
     nameEn: text("name_en").notNull().default(""),
     greetingAr: text("greeting_ar").notNull().default(""),
@@ -287,6 +289,7 @@ export const stores = pgTable(
   (table) => [
     index("stores_created_at_id_idx").on(table.createdAt, table.id),
     check("stores_settings_revision_nonnegative", sql`${table.settingsRevision} >= 0`),
+    check("stores_order_intake_revision_nonnegative", sql`${table.orderIntakeRevision} >= 0`),
     check("stores_storefront_label_overrides_shape", sql`
       jsonb_typeof(${table.storefrontLabelOverrides}) = 'object'
       and coalesce(jsonb_typeof(${table.storefrontLabelOverrides}->'ar'), 'object') = 'object'
@@ -1041,6 +1044,7 @@ export const checkoutQuotes = pgTable(
     buyerId: uuid("buyer_id").notNull(),
     cartId: uuid("cart_id").notNull(),
     cartRevision: integer("cart_revision").notNull(),
+    orderIntakeRevision: integer("order_intake_revision").notNull().default(0),
     version: integer("version").notNull(),
     status: checkoutQuoteStatus("status").notNull().default("pending"),
     checkoutKey: text("checkout_key").notNull(),
@@ -1080,6 +1084,7 @@ export const checkoutQuotes = pgTable(
     index("checkout_quotes_cart_status_idx").on(table.cartId, table.status),
     check("checkout_quotes_version_positive", sql`${table.version} > 0`),
     check("checkout_quotes_cart_revision_nonnegative", sql`${table.cartRevision} >= 0`),
+    check("checkout_quotes_order_intake_revision_nonnegative", sql`${table.orderIntakeRevision} >= 0`),
     check("checkout_quotes_shipping_nonnegative", sql`${table.shippingFeeMinor} >= 0`),
     check("checkout_quotes_subtotal_nonnegative", sql`${table.subtotalMinor} >= 0`),
     check("checkout_quotes_total_nonnegative", sql`${table.totalMinor} >= 0`),

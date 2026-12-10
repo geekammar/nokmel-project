@@ -21,6 +21,8 @@ export const errorCodes = [
   "membership_exists",
   "store_inactive",
   "store_suspended",
+  "store_not_ready",
+  "store_orders_paused",
   "membership_revoked",
   "not_found",
   "admin_exists",
