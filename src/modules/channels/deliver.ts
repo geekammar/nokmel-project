@@ -279,9 +279,7 @@ async function renderAndDeliverView(
     labels,
   });
   const prefix =
-    notice === "store_orders_paused"
-      ? `${copy.storeOrdersPaused}\n\n`
-      : notice === "product_unavailable" || unavailableProduct
+    notice === "product_unavailable" || unavailableProduct
       ? `${copy.productUnavailable}\n\n`
       : notice === "quantity_stale"
         ? `${copy.quantityStale}\n\n`
@@ -299,7 +297,9 @@ async function renderAndDeliverView(
                   ? `${copy.checkoutPickupPaymentUnavailable}\n\n`
                   : notice === "checkout_quantity_limit"
                     ? `${copy.checkoutQuantityLimit}\n\n`
-                    : "";
+                    : notice === "store_orders_paused"
+                      ? `${copy.storeOrdersPaused}\n\n`
+                      : "";
   const recoveryHint = notice === "classic_recovery"
     ? session.locale === "ar" ? "العرض الكلاسيكي · /cart · /orders · /product · /checkout"
       : "Classic view · /cart · /orders · /product · /checkout"

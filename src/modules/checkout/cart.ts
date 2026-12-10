@@ -96,7 +96,7 @@ export async function ensureOpenCartTx(
   now: Date,
 ): Promise<CheckoutCart> {
   const actor = assertBuyerActor(actorInput);
-  // Telegram can edit and quote in one transaction. Acquire the store lock
+  // A caller can edit and quote in one transaction. Acquire the store lock
   // before the cart lock on either path, without restricting cart edits.
   await tx.select({ id: stores.id }).from(stores)
     .where(eq(stores.id, actor.storeId)).for("share");
