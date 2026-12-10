@@ -6,7 +6,6 @@ import { identityCopy } from "@/i18n/identity";
 import { AppError } from "@/modules/identity";
 import { getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
 import { DisableUserButton } from "@/ui/disable-user-button";
-import { FounderMfaForm } from "@/ui/founder-mfa-form";
 import { InvitationForm } from "@/ui/invitation-form";
 import { PageHeader } from "@/ui/page-header";
 import { RevokeInvitationButton } from "@/ui/revoke-invitation-button";
@@ -61,7 +60,6 @@ export default async function AdminStorePage({
             {copy.admin.status}: <span className={`badge badge-${store.status}`}>{copy.labels.storeStatus[store.status]}</span>
           </p>
         </div>
-        <FounderMfaForm locale={locale} errors={copy.errors} csrf={csrf} />
         <div className="admin-grid">
           <div className="admin-stack">
             <section className="panel" aria-labelledby="invitations-title">
@@ -82,6 +80,7 @@ export default async function AdminStorePage({
                       {invitation.status === "pending" ? (
                         <RevokeInvitationButton
                           invitationId={invitation.id}
+                          locale={locale}
                           csrf={csrf}
                           copy={copy.admin}
                           errors={copy.errors}
@@ -109,6 +108,7 @@ export default async function AdminStorePage({
                       {member.userStatus === "active" && member.userId !== principal.userId ? (
                         <DisableUserButton
                           userId={member.userId}
+                          locale={locale}
                           csrf={csrf}
                           copy={copy.admin}
                           errors={copy.errors}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { founderMfaCopy } from "@/i18n/founder-mfa";
 import type { IdentityCopy } from "@/i18n/identity";
@@ -18,14 +18,18 @@ function normalizeAuthenticatorDigits(value: string): string {
   return value.replace(/[٠-٩۰-۹]/g, (digit) => String(localizedDigits.indexOf(digit) % 10));
 }
 
-export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
+export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerified, onCancel }: {
   locale: keyof typeof founderMfaCopy;
   errors: IdentityCopy["errors"];
   csrf?: string;
   mode?: "activation" | "verify" | "restart";
+  onVerified?: () => void;
+  onCancel?: () => void;
 }) {
   const copy = founderMfaCopy[locale];
   const ready = useSyncExternalStore(subscribe, () => true, () => false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const stepUpCodeId = useId();
   const [action, setAction] = useState<"activate" | "confirm-initial" | "verify" | "recover" | "enroll">(
     mode === "activation" ? "activate" : "verify",
   );
@@ -38,6 +42,10 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
   const [verified, setVerified] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
   const showingSecrets = Boolean(seed || recoveryCodes);
+
+  useEffect(() => {
+    if (csrf) heading.current?.focus();
+  }, [csrf]);
 
   useEffect(() => {
     if (!showingSecrets) return;
@@ -73,7 +81,8 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
     try {
       if (csrf) {
         await postJson("/api/admin/mfa/step-up", { code }, { csrf });
-        setVerified(true);
+        if (onVerified) onVerified();
+        else setVerified(true);
       } else {
         const result = await postJson<{ redirectTo?: string; seed?: string; recoveryCodes?: string[] }>(
           "/api/auth/mfa", { action, code: action === "activate" ? code.trim() : code }, { csrf: readCookie(PREAUTH_COOKIE) ?? "" },
@@ -114,12 +123,18 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
     }
   }
 
+  function dismissStepUp() {
+    setCode("");
+    setError(undefined);
+    onCancel?.();
+  }
+
   const recovery = action === "recover";
   const enrolling = action === "enroll";
   const activating = action === "activate";
   const initial = mode === "activation";
   const form = {
-    fieldId: "founder-mfa-code", code, disabled: !ready || pending, error, onSubmit: submit,
+    fieldId: csrf ? stepUpCodeId : "founder-mfa-code", code, disabled: !ready || pending, error, onSubmit: submit,
     onCodeChange: (value: string) => {
       setCode(activating || recovery ? value : normalizeAuthenticatorDigits(value));
       setError(undefined);
@@ -142,7 +157,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
   }
   return (
     <section className="panel">
-      {csrf ? <><h2>{copy.stepUp}</h2><p>{copy.stepUpHint}</p></> : null}
+      {csrf ? <><h2 ref={heading} tabIndex={-1}>{copy.stepUp}</h2><p>{copy.stepUpHint}</p></> : null}
       {seed ? <p>{copy.setup} <code dir="ltr" style={{ overflowWrap: "anywhere" }}>{seed}</code></p> : null}
       {mode === "restart" || interrupted ? <p role="status">{copy.interrupted}</p> : recoveryCodes ? <MfaRecoveryCodes hint={copy.save} codes={recoveryCodes} />
         : <MfaCodeForm {...form} disabled={form.disabled || !code} />}
@@ -158,6 +173,12 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify" }: {
           ) : null}
           <button className="button button-secondary" type="button" disabled={!ready || pending} onClick={cancel}>
             {copy.startOver}
+          </button>
+        </div>
+      ) : onCancel ? (
+        <div className="actions">
+          <button className="button button-secondary" type="button" disabled={pending} onClick={dismissStepUp}>
+            {copy.cancel}
           </button>
         </div>
       ) : null}

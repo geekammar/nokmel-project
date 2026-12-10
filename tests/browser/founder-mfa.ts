@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser } from "@playwright/test";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { generateSync } from "otplib";
-import { users } from "../../src/db/schema";
+import { invitations, memberships, stores, users } from "../../src/db/schema";
 import { bootstrapFirstAdmin, hashPassword, resetThrottle, throttleKey } from "../../src/modules/identity";
 import { issueFounderActivationCode, revokeFounderFromOperator } from "../../src/modules/identity/mfa";
 import { createDisposableDatabase, openDatabase } from "../db/support";
@@ -65,7 +65,21 @@ async function main() {
     const page = await context.newPage();
     page.setDefaultTimeout(45_000);
     const runtimeErrors: string[] = [];
+    const operationKeys = new Map<string, string[]>();
     page.on("pageerror", (error) => runtimeErrors.push(error.name));
+    page.on("dialog", (dialog) => dialog.accept());
+    page.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      let body: unknown;
+      try {
+        body = request.postDataJSON();
+      } catch {
+        return;
+      }
+      if (!body || typeof body !== "object" || typeof (body as { operationKey?: unknown }).operationKey !== "string") return;
+      const path = new URL(request.url()).pathname;
+      operationKeys.set(path, [...(operationKeys.get(path) ?? []), (body as { operationKey: string }).operationKey]);
+    });
 
     async function signIn(email: string, path = "/en/login") {
       const signInStage = stage;
@@ -84,14 +98,19 @@ async function main() {
     }
 
     async function assertNoAdminAccess() {
+      const current = stage;
+      stage = `${current}: no session cookie`;
       expect((await context.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
+      stage = `${current}: admin page redirect`;
       const adminPage = await page.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(adminPage.status()).toBe(307);
       expect(adminPage.headers().location).toContain("/en/login");
+      stage = `${current}: protected write rejected`;
       const response = await page.request.post(`${origin}/api/admin/stores`, {
         headers: { Origin: origin }, data: { name: "Denied attempt", operationKey: randomUUID() },
       });
       expect(response.status()).toBe(403);
+      stage = current;
     }
 
     async function postMfa(action: string, code: string, override: Record<string, string> = {}) {
@@ -105,6 +124,10 @@ async function main() {
 
     async function assertNoOverflow() {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+
+    async function ageSession() {
+      await db.execute(sql`update sessions set mfa_verified_at = clock_timestamp() - interval '300 seconds' where mfa_verified_at is not null`);
     }
 
     let seed = "";
@@ -190,19 +213,180 @@ async function main() {
     await page.waitForURL("**/en/admin");
     await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
 
+    stage = "dashboard hides step-up on initial load";
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+    await expect(page.locator("#founder-mfa-code")).toHaveCount(0);
+
     stage = "age the browser session";
-    await db.execute(sql`update sessions set mfa_verified_at = clock_timestamp() - interval '300 seconds' where mfa_verified_at is not null`);
-    stage = "stale store creation is rejected";
+    await ageSession();
+    stage = "browsing with stale verification never prompts for step-up";
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+    await expect(page.locator("#founder-mfa-code")).toHaveCount(0);
+
+    stage = "stale store creation requests step-up without losing input";
     await page.locator("#store-name").fill("Isolated browser store");
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
-    await expect(page.locator("form.form-card").getByRole("alert")).toContainText("Confirm an authenticator code");
-    stage = "step-up accepts a new authenticator step";
-    await page.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
-    await page.getByRole("button", { name: "Verify", exact: true }).click();
-    await expect(page.getByText("Verified for five minutes.", { exact: false })).toBeVisible();
-    stage = "store creation succeeds on explicit retry";
+    const stepUp = page.locator(".founder-step-up");
+    await expect(stepUp).toBeVisible();
+    await expect(stepUp.getByRole("heading", { name: "Refresh verification" })).toBeFocused();
+    await expect(page.locator("#store-name")).toHaveValue("Isolated browser store");
+    const firstCreateKeys = operationKeys.get("/api/admin/stores") ?? [];
+    expect(firstCreateKeys).toHaveLength(1);
+    const storeOperationKey = firstCreateKeys[0];
+
+    stage = "step-up cancellation keeps the store input and operation key";
+    await stepUp.getByRole("button", { name: "Cancel verification", exact: true }).click();
+    await expect(stepUp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeFocused();
+    await expect(page.getByText("Verification cancelled. Your input is still here; retry the action when ready.", { exact: true }))
+      .toBeVisible();
+    await expect(page.locator("#store-name")).toHaveValue("Isolated browser store");
+    expect((operationKeys.get("/api/admin/stores") ?? [])).toHaveLength(1);
+    expect(await db.select().from(stores).where(eq(stores.name, "Isolated browser store"))).toHaveLength(0);
+
+    stage = "explicit store retry reuses the operation key and requests step-up";
+    await page.getByRole("button", { name: "Create draft", exact: true }).click();
+    await expect(stepUp).toBeVisible();
+    const retriedCreateKeys = operationKeys.get("/api/admin/stores") ?? [];
+    expect(retriedCreateKeys).toHaveLength(2);
+    expect(retriedCreateKeys[1]).toBe(storeOperationKey);
+
+    stage = "invalid step-up code keeps the form and shows feedback";
+    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill("000000");
+    await stepUp.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(stepUp.getByRole("alert")).toContainText("invalid or already used");
+    await expect(stepUp).toBeVisible();
+
+    stage = "step-up verification dismisses without replaying the store action";
+    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await authenticatorCode(seed, true));
+    await stepUp.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(stepUp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeFocused();
+    await expect(page.getByText("Verified for five minutes. You can retry your action.", { exact: true })).toBeVisible();
+    await expect(page.locator("#store-name")).toHaveValue("Isolated browser store");
+    expect((operationKeys.get("/api/admin/stores") ?? [])).toHaveLength(2);
+
+    stage = "single store write after explicit retry";
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
     await expect(page.getByRole("link", { name: "Isolated browser store" })).toBeVisible();
+    const createdStores = await db.select().from(stores).where(eq(stores.name, "Isolated browser store"));
+    expect(createdStores).toHaveLength(1);
+    const createdStore = createdStores[0];
+    const completedCreateKeys = operationKeys.get("/api/admin/stores") ?? [];
+    expect(completedCreateKeys).toHaveLength(3);
+    expect(completedCreateKeys[2]).toBe(storeOperationKey);
+
+    const [disableTarget] = await db.insert(users).values({
+      email: "disable-browser@example.test", passwordHash: await hashPassword(password),
+    }).returning({ id: users.id });
+    await db.insert(memberships).values({
+      storeId: createdStore.id, userId: disableTarget.id, role: "member", status: "active",
+    });
+
+    stage = "Arabic store page hides step-up while browsing with a stale session";
+    await resetThrottle(db, throttleKey("founder-mfa", user.id));
+    const storePath = `/ar/admin/stores/${createdStore.id}`;
+    await page.goto(`${origin}${storePath}`);
+    expect(await page.locator("html").getAttribute("dir")).toBe("rtl");
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+    await ageSession();
+    await page.goto(`${origin}${storePath}`);
+    await expect(page.getByRole("link", { name: "المتاجر" })).toBeVisible();
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+
+    stage = "Arabic stale invitation requests step-up and preserves input";
+    await page.locator("#invite-email").fill("invite-browser@example.test");
+    await page.getByRole("button", { name: "إنشاء دعوة", exact: true }).click();
+    const arabicStepUp = page.locator(".founder-step-up");
+    await expect(arabicStepUp).toBeVisible();
+    await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
+    await expect(page.locator("#invite-email")).toHaveValue("invite-browser@example.test");
+    const invitePath = `/api/admin/stores/${createdStore.id}/invitations`;
+    const firstInviteKeys = operationKeys.get(invitePath) ?? [];
+    expect(firstInviteKeys).toHaveLength(1);
+    const inviteOperationKey = firstInviteKeys[0];
+
+    stage = "concurrent Arabic prompts keep each label bound to its own input";
+    const disableButton = page.getByRole("button", { name: "تعطيل الحساب", exact: true });
+    await disableButton.click();
+    await expect(arabicStepUp).toHaveCount(2);
+    expect(await arabicStepUp.evaluateAll((prompts) => {
+      const labels = prompts.map((prompt) => prompt.querySelector("label"));
+      return labels.every((label, index) => label?.control === prompts[index].querySelector("input")) &&
+        labels[0]?.htmlFor !== labels[1]?.htmlFor;
+    })).toBe(true);
+    const disablePrompt = arabicStepUp.filter({ has: page.locator("h2:focus") });
+    await disablePrompt.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(1);
+    await expect(disableButton).toBeFocused();
+
+    stage = "Arabic step-up cancellation preserves the invitation input";
+    await arabicStepUp.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "إنشاء دعوة", exact: true })).toBeFocused();
+    const invitationStack = page.locator(".admin-stack").filter({ has: page.locator("#invite-email") });
+    await expect(invitationStack.getByText("أُلغي التحقق. ما أدخلته محفوظ؛ أعد الإجراء عندما تكون جاهزاً.", { exact: true }))
+      .toBeVisible();
+    await expect(page.locator("#invite-email")).toHaveValue("invite-browser@example.test");
+    expect((operationKeys.get(invitePath) ?? [])).toHaveLength(1);
+
+    stage = "Arabic invalid step-up feedback and explicit invitation retry";
+    await page.getByRole("button", { name: "إنشاء دعوة", exact: true }).click();
+    await expect(arabicStepUp).toBeVisible();
+    const retriedInviteKeys = operationKeys.get(invitePath) ?? [];
+    expect(retriedInviteKeys).toHaveLength(2);
+    expect(retriedInviteKeys[1]).toBe(inviteOperationKey);
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill("000000");
+    await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
+    await expect(arabicStepUp.getByRole("alert")).toContainText("الرمز غير صالح أو استُخدم بالفعل");
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(0);
+    await expect(page.getByText("تم التحقق لمدة خمس دقائق. يمكنك إعادة الإجراء.", { exact: true })).toBeVisible();
+    expect((operationKeys.get(invitePath) ?? [])).toHaveLength(2);
+    await page.getByRole("button", { name: "إنشاء دعوة", exact: true }).click();
+    await expect(page.locator("#invite-link")).toBeVisible();
+    const completedInviteKeys = operationKeys.get(invitePath) ?? [];
+    expect(completedInviteKeys).toHaveLength(3);
+    expect(completedInviteKeys[2]).toBe(inviteOperationKey);
+    const issuedInvitations = await db.select().from(invitations).where(eq(invitations.storeId, createdStore.id));
+    expect(issuedInvitations).toHaveLength(1);
+
+    stage = "Arabic revoke requests step-up and succeeds on explicit retry";
+    await resetThrottle(db, throttleKey("founder-mfa", user.id));
+    await ageSession();
+    await page.goto(`${origin}${storePath}`);
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+    await page.getByRole("button", { name: "إلغاء", exact: true }).click();
+    await expect(arabicStepUp).toBeVisible();
+    await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(0);
+    await page.getByRole("button", { name: "إلغاء", exact: true }).click();
+    await expect.poll(async () => {
+      const [stored] = await db.select().from(invitations).where(eq(invitations.id, issuedInvitations[0].id));
+      return stored?.revokedAt !== null;
+    }).toBe(true);
+
+    stage = "Arabic account disable requests step-up and succeeds on explicit retry";
+    await resetThrottle(db, throttleKey("founder-mfa", user.id));
+    await ageSession();
+    await page.goto(`${origin}${storePath}`);
+    await expect(page.locator(".founder-step-up")).toHaveCount(0);
+    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await expect(arabicStepUp).toBeVisible();
+    await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(0);
+    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await expect.poll(async () => {
+      const [stored] = await db.select({ status: users.status }).from(users).where(eq(users.id, disableTarget.id));
+      return stored?.status;
+    }).toBe("disabled");
 
     stage = "offline code grants recovery-only access";
     await context.clearCookies();
@@ -245,7 +429,7 @@ async function main() {
       expect((await postMfa(action, "000000")).status()).toBe(403);
     }
     expect(runtimeErrors).toHaveLength(0);
-    console.log("Founder browser flow passed: narrow EN/AR enrollment, pending-only authority, TOTP login, step-up, recovery and merchant regression.");
+    console.log("Founder browser flow passed: narrow EN/AR enrollment, hidden step-up while browsing, stale-action step-up, cancellation, invalid-code feedback, explicit retry, recovery and merchant regression.");
   } catch (error) {
     // Playwright errors may include text from recovery inputs; emit only the stage.
     console.error(`Founder browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);
