@@ -1995,7 +1995,9 @@ test.each(["classic", "smart"] as const)("%s displays a localized pause and keep
   const product = (await buyerSession(tenant.connectionId, from)).session;
   expect(product).toMatchObject({ view: "product", activeMessageKind: mode === "smart" ? "rich" : "text" });
   expect(await sendText(tenant, provider, from, "/simple")).toBe("processed");
-  expect((await buyerSession(tenant.connectionId, from)).session).toMatchObject({ view: "home", simpleView: true });
+  expect((await buyerSession(tenant.connectionId, from)).session).toMatchObject({
+    view: "product", simpleView: true, activeMessageKind: "text",
+  });
   expect(await sendText(tenant, provider, from, "/cart")).toBe("processed");
   expect((await buyerSession(tenant.connectionId, from)).session.view).toBe("cart");
 });

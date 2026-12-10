@@ -215,6 +215,23 @@ test("desired-state replay is bound to command, revision and store; no-op does n
   expect(await db.select().from(administrativeAuditEvents)).toHaveLength(2);
 });
 
+test("different Founders cannot both mutate the same revision", async () => {
+  const { db } = connection;
+  const [other] = await db.insert(users).values({
+    email: "other-founder@example.test", passwordHash: "fixture", isPlatformAdmin: true,
+  }).returning();
+  const { principal } = await seedVerifiedFounder(db, other);
+  const result = await Promise.allSettled([
+    change("pause"),
+    changeStoreControl(db, principal, {
+      storeId: fixture.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+    }),
+  ]);
+  expect(result.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(result.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "stale_revision" } });
+  expect(await db.select().from(administrativeAuditEvents)).toHaveLength(1);
+});
+
 test("failure to append the mandatory audit rolls back the policy and leaves the operation key retryable", async () => {
   const { db } = connection;
   const operationKey = randomUUID();
@@ -323,6 +340,9 @@ test("pause holds confirmation until commit and prevents all order effects; resu
   }
   expect(await getBuyerCart(db, actor)).toEqual(before);
   await expect(prepareCheckoutQuote(db, actor)).rejects.toMatchObject({ code: "store_orders_paused" });
+  const editingBuyer = { ...actor, buyerId: randomUUID() };
+  await setCartItemQuantity(db, editingBuyer, { skuId: fixture.skuId, quantity: 2 });
+  expect(await getBuyerCart(db, editingBuyer)).toMatchObject({ items: [{ quantity: 2 }] });
   await assertCommerceWrites(0);
   expect(await db.select().from(notificationEvents)).toEqual([]);
   await change("resume", 1);

@@ -9,7 +9,7 @@ import { migrateDatabase } from "../../src/db/migrate";
 import { notificationIntents, orders } from "../../src/db/schema";
 import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken } from "../../src/modules/identity";
 import { confirmCheckout } from "../../src/modules/checkout";
-import { acceptInvitation, createDraftStore, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
+import { acceptInvitation, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
 import { openOrReuseAndAppend } from "../../src/modules/conversations";
 import { conversationSource, seedConversationFixture } from "../fixtures/conversations";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
@@ -707,7 +707,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
     try {
       const fixture = await seedConversationFixture(db);
       const legacyRows = () => db.execute(sql`
-        select to_jsonb(s) as store, to_jsonb(o) as "order"
+        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' as store, to_jsonb(o) as "order"
         from stores s join orders o on o.store_id = s.id
         where o.id = ${fixture.order.id}
       `);
@@ -717,7 +717,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 30 });
+      expect(ledger).toEqual({ count: 31 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -811,7 +811,10 @@ test("0029 lets a founder add proof without changing a historical invitation or 
       const password = "legacy-upgrade-test-password";
       const founder = await bootstrapFirstAdmin(db, { email: "invitation-founder@example.test", password });
       const { principal } = await seedVerifiedFounder(db, founder);
-      const { store } = await createDraftStore(db, principal, { name: "Historical", operationKey: randomUUID() });
+      // Write only the columns available to the legacy binary.
+      const [store] = await db.execute<{ id: string }>(sql`
+        insert into stores (name, created_by) values ('Historical', ${founder.id}) returning id
+      `);
       const token = generateOpaqueToken();
       const email = "legacy-invite@example.test";
       const operationKey = randomUUID();
