@@ -893,6 +893,7 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 
 /* F01-E — Founder Console */
 .founder-shell { max-inline-size: 72rem; }
+.founder-shell .section-heading h1 { overflow-wrap: anywhere; }
 .console-eyebrow {
   margin: 0;
   color: var(--link);
@@ -909,6 +910,12 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   margin-block-start: .5rem;
 }
 .console-heading-actions .form-note { margin: 0; }
+.founder-shell .section-heading > .text-link,
+.founder-shell :is(.console-heading-actions, .store-detail-meta, .section-heading-inline, .store-admin-actions, .audit-pagination) .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+}
 .store-detail-meta {
   display: flex;
   flex-wrap: wrap;
@@ -964,6 +971,7 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   background: var(--surface);
   color: var(--text);
   overflow: auto;
+  box-shadow: 0 24px 60px rgb(15 27 43 / 28%);
 }
 .founder-confirmation::backdrop { background: rgb(15 27 43 / 55%); }
 @media (prefers-color-scheme: dark) {
