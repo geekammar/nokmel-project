@@ -309,7 +309,9 @@ async function main() {
     const inviteOperationKey = firstInviteKeys[0];
 
     stage = "concurrent Arabic prompts keep each label bound to its own input";
-    const disableButton = page.getByRole("button", { name: "تعطيل الحساب", exact: true });
+    const disableButton = page.getByRole("listitem")
+      .filter({ has: page.getByText("disable-browser@example.test", { exact: true }) })
+      .getByRole("button", { name: "تعطيل الحساب", exact: true });
     await disableButton.click();
     await expect(arabicStepUp).toHaveCount(2);
     expect(await arabicStepUp.evaluateAll((prompts) => {
@@ -450,13 +452,13 @@ async function main() {
     await ageSession();
     await page.goto(`${origin}${storePath}`);
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
-    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await disableButton.click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
     await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
-    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await disableButton.click();
     await expect.poll(async () => {
       const [stored] = await db.select({ status: users.status }).from(users).where(eq(users.id, disableTarget.id));
       return stored?.status;
