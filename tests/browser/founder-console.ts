@@ -235,8 +235,15 @@ async function main() {
     let holdControl = false;
     let releaseControl: (() => void) | null = null;
     let forceConflict = false;
+    let loseControlResponse = false;
     await page.route("**/api/admin/stores/*/control", async (route) => {
       if (route.request().method() !== "POST") return route.continue();
+      if (loseControlResponse) {
+        loseControlResponse = false;
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        return route.abort("failed");
+      }
       if (forceConflict) {
         forceConflict = false;
         return route.fulfill({
@@ -435,6 +442,32 @@ async function main() {
     await expect(page.getByText("New orders are resumed.", { exact: true })).toBeVisible();
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 12 });
+
+    stage = "lost response replay must show authoritative newer state";
+    await db.execute(sql`update sessions set mfa_verified_at = clock_timestamp()
+      where id = ${founder.principal.sessionId}`);
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    loseControlResponse = true;
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByText("The network request did not complete.", { exact: false })).toBeVisible();
+    const lostPause = controlPosts.at(-1)!;
+    expect(lostPause.expectedRevision).toBe(12);
+    [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
+    expect(stored).toMatchObject({ orderIntakeEnabled: false, orderIntakeRevision: 13 });
+    const externalResume = await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "resume", expectedRevision: 13, operationKey: randomUUID() },
+    });
+    expect(externalResume.ok()).toBe(true);
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(controlPosts.at(-1)!.operationKey).toBe(lostPause.operationKey);
+    const controlPanel = page.locator(".founder-control");
+    await expect(controlPanel.getByText("14", { exact: true })).toBeVisible();
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
+    await expect(controlPanel.getByRole("button", { name: "Resume new orders", exact: true })).toHaveCount(0);
+    [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
+    expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 14 });
 
     stage = "Support Lite distinguishes setup, unknown, stale, degraded and confirmed evidence";
     const supportPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Support Lite" }) });

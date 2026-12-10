@@ -132,6 +132,7 @@ export default async function AdminStorePage({
           <div className="admin-stack">
             {control ? (
               <FounderStoreControl
+                key={store.id}
                 locale={locale}
                 csrf={csrf}
                 copy={founder}

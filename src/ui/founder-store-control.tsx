@@ -157,7 +157,10 @@ export function FounderStoreControl({
 }) {
   const router = useRouter();
   const ready = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
-  const [current, setCurrent] = useState(initialStore);
+  const [observed, setObserved] = useState(initialStore);
+  // A server refresh can arrive after a newer GET. Never regress the revision.
+  const current = initialStore.orderIntakeRevision > observed.orderIntakeRevision
+    ? initialStore : observed;
   const [confirmation, setConfirmation] = useState<ControlCommand | null>(null);
   const [intent, setIntent] = useState<ControlIntent | null>(null);
   const [pending, setPending] = useState(false);
@@ -166,6 +169,7 @@ export function FounderStoreControl({
   const [notice, setNotice] = useState<string | null>(null);
   const [actionsBlocked, setActionsBlocked] = useState(false);
   const [focusStatusToken, setFocusStatusToken] = useState(0);
+  const inFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const status = useRef<HTMLDivElement>(null);
@@ -198,11 +202,12 @@ export function FounderStoreControl({
   }
 
   function openConfirmation(command: ControlCommand) {
-    if (!ready || pending || actionsBlocked) return;
+    if (!ready || inFlight.current || actionsBlocked) return;
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialogError(null);
     setPageError(null);
     setNotice(null);
+    setIntent(resolveControlIntent(intent, command, current.orderIntakeRevision, crypto.randomUUID()));
     setConfirmation(command);
     stepUp.reset();
   }
@@ -220,7 +225,7 @@ export function FounderStoreControl({
         `/api/admin/stores/${current.storeId}/control`,
         { timeoutMs: 10_000 },
       );
-      setCurrent(result.store);
+      setObserved(result.store);
       router.refresh();
       return true;
     } catch {
@@ -229,16 +234,19 @@ export function FounderStoreControl({
   }
 
   async function confirm() {
-    if (!ready || !confirmation || pending || actionsBlocked) return;
+    if (!ready || !confirmation || !intent || inFlight.current || actionsBlocked) return;
     const command = confirmation;
     if (command === "activate" && !canActivate) return;
-    const nextIntent = resolveControlIntent(
-      intent,
-      command,
-      current.orderIntakeRevision,
-      crypto.randomUUID(),
-    );
-    setIntent(nextIntent);
+    if (intent.expectedRevision !== current.orderIntakeRevision || command !== action) {
+      setIntent(null);
+      closeConfirmation(false);
+      setNotice(copy.control.staleBody);
+      setFocusStatusToken((value) => value + 1);
+      return;
+    }
+    // Bind the operation to the revision the founder actually reviewed.
+    const nextIntent = intent;
+    inFlight.current = true;
     setPending(true);
     setDialogError(null);
     setPageError(null);
@@ -254,7 +262,11 @@ export function FounderStoreControl({
         },
         { csrf },
       );
-      setCurrent(result.store);
+      // POST replays contain the historical operation snapshot, not today's state.
+      // Refresh even on ordinary success; if that fails, require a reload.
+      const refreshed = await refreshAuthoritativeState();
+      setActionsBlocked(!refreshed);
+      setPageError(refreshed ? null : copy.control.refreshFailed);
       setIntent(null);
       setConfirmation(null);
       const message = result.replayed
@@ -264,7 +276,6 @@ export function FounderStoreControl({
           : copy.control.successNoChange;
       setNotice(message);
       setFocusStatusToken((value) => value + 1);
-      router.refresh();
     } catch (caught) {
       if (stepUp.handleError(caught)) return;
       const code = caught instanceof Error ? caught.message : "internal";
@@ -284,11 +295,13 @@ export function FounderStoreControl({
       }
       setDialogError(errorMessage(errors, code));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   function cancelDialog() {
+    if (inFlight.current) return;
     closeConfirmation();
   }
 
@@ -369,7 +382,7 @@ export function FounderStoreControl({
         aria-labelledby="founder-confirmation-title"
         aria-describedby="founder-confirmation-body"
         onCancel={(event) => {
-          if (pending) event.preventDefault();
+          if (inFlight.current) event.preventDefault();
         }}
         onClose={() => {
           if (confirmation) closeConfirmation();
