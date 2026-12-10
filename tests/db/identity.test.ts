@@ -69,7 +69,6 @@ async function invite(
   storeId: string,
   email: string,
   role: "owner" | "member" = "owner",
-  now?: Date,
 ) {
   const result = await issueInvitation(db, admin, {
     storeId,
@@ -77,10 +76,9 @@ async function invite(
     role,
     ttlHours: 72,
     operationKey: randomUUID(),
-    now,
   });
-  if (!result.token) throw new Error("Expected a fresh invitation token.");
-  return { ...result, token: result.token };
+  if (result.replayed) throw new Error("Expected a fresh invitation token.");
+  return result;
 }
 
 test("bootstrap creates exactly one platform admin with Argon2id credentials", async () => {
@@ -148,7 +146,7 @@ test("invitations are bounded, single use and hashed at rest", async () => {
   expect(inspection.storeName).toBe("Demo Store");
   expect(inspection.accountExists).toBe(false);
 
-  const accepted = await acceptInvitation(db, { token: issued.token, password: PASSWORD });
+  const accepted = await acceptInvitation(db, { ...issued, password: PASSWORD });
   expect(accepted.newAccount).toBe(true);
   expect(accepted.role).toBe("owner");
   expect(accepted.user.email).toBe("merchant@example.com");
@@ -163,7 +161,7 @@ test("invitations are bounded, single use and hashed at rest", async () => {
   expect(membership.role).toBe("owner");
 
   await expect(
-    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
+    acceptInvitation(db, { ...issued, password: PASSWORD }),
   ).rejects.toMatchObject({ code: "invitation_used" });
   await expect(inspectInvitation(db, issued.token)).rejects.toMatchObject({
     code: "invitation_used",
@@ -173,21 +171,21 @@ test("invitations are bounded, single use and hashed at rest", async () => {
 test("expired and revoked invitations cannot be consumed", async () => {
   const admin = await bootstrapAdmin();
   const store = await createStore(admin);
-  const start = new Date("2026-11-01T10:00:00Z");
-  const expired = await invite(admin, store.store.id, "late@example.com", "owner", start);
-  const afterExpiry = new Date(start.getTime() + 73 * 60 * 60 * 1000);
+  const expired = await invite(admin, store.store.id, "late@example.com");
+  await db.update(invitations).set({ expiresAt: sql`clock_timestamp() - interval '1 second'` })
+    .where(eq(invitations.id, expired.invitation.id));
 
   await expect(
-    acceptInvitation(db, { token: expired.token, password: PASSWORD, now: afterExpiry }),
+    acceptInvitation(db, { ...expired, password: PASSWORD }),
   ).rejects.toMatchObject({ code: "invitation_expired" });
-  await expect(inspectInvitation(db, expired.token, afterExpiry)).rejects.toMatchObject({
+  await expect(inspectInvitation(db, expired.token)).rejects.toMatchObject({
     code: "invitation_expired",
   });
 
   const revoked = await invite(admin, store.store.id, "revoked@example.com");
   await revokeInvitation(db, admin, revoked.invitation.id);
   await expect(
-    acceptInvitation(db, { token: revoked.token, password: PASSWORD }),
+    acceptInvitation(db, { ...revoked, password: PASSWORD }),
   ).rejects.toMatchObject({ code: "invitation_revoked" });
 });
 
@@ -197,8 +195,8 @@ test("two concurrent accepts produce exactly one account and membership", async 
   const issued = await invite(admin, store.store.id, "race@example.com");
 
   const results = await Promise.allSettled([
-    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
-    acceptInvitation(db, { token: issued.token, password: PASSWORD }),
+    acceptInvitation(db, { ...issued, password: PASSWORD }),
+    acceptInvitation(db, { ...issued, password: PASSWORD }),
   ]);
   const fulfilled = results.filter((result) => result.status === "fulfilled");
   const rejected = results.filter((result) => result.status === "rejected");
@@ -221,8 +219,8 @@ test("merchant authorization enforces role, membership, store state and tenant s
   const storeB = await createStore(admin, "Store B");
   const inviteA = await invite(admin, storeA.store.id, "owner-a@example.com");
   const inviteB = await invite(admin, storeB.store.id, "owner-b@example.com", "member");
-  const acceptedA = await acceptInvitation(db, { token: inviteA.token, password: PASSWORD });
-  const acceptedB = await acceptInvitation(db, { token: inviteB.token, password: PASSWORD });
+  const acceptedA = await acceptInvitation(db, { ...inviteA, password: PASSWORD });
+  const acceptedB = await acceptInvitation(db, { ...inviteB, password: PASSWORD });
   const principalA = await authenticateSession(db, acceptedA.session.sessionToken);
   const principalB = await authenticateSession(db, acceptedB.session.sessionToken);
 
@@ -276,7 +274,7 @@ test("disabling an account revokes its sessions before the next request", async 
   const admin = await bootstrapAdmin();
   const store = await createStore(admin);
   const issued = await invite(admin, store.store.id, "disable@example.com");
-  const accepted = await acceptInvitation(db, { token: issued.token, password: PASSWORD });
+  const accepted = await acceptInvitation(db, { ...issued, password: PASSWORD });
   expect(await authenticateSession(db, accepted.session.sessionToken)).not.toBeNull();
 
   await disableUserAccount(db, admin, accepted.user.id);
@@ -355,14 +353,18 @@ test("existing accounts join another store only with their current password", as
   const storeA = await createStore(admin, "Store A");
   const storeB = await createStore(admin, "Store B");
   const firstInvite = await invite(admin, storeA.store.id, "multi@example.com");
-  const first = await acceptInvitation(db, { token: firstInvite.token, password: PASSWORD });
+  const first = await acceptInvitation(db, { ...firstInvite, password: PASSWORD });
+  const [credentials] = await db.select().from(users).where(eq(users.id, first.user.id));
 
   const secondInvite = await invite(admin, storeB.store.id, "multi@example.com", "member");
   const inspection = await inspectInvitation(db, secondInvite.token);
   expect(inspection.accountExists).toBe(true);
 
   await expect(
-    acceptInvitation(db, { token: secondInvite.token, password: WRONG_PASSWORD }),
+    acceptInvitation(db, { ...secondInvite, verificationCode: undefined, password: PASSWORD }),
+  ).rejects.toMatchObject({ code: "invitation_proof_invalid" });
+  await expect(
+    acceptInvitation(db, { ...secondInvite, password: WRONG_PASSWORD }),
   ).rejects.toMatchObject({ code: "invalid_credentials" });
   const [stillPending] = await db
     .select()
@@ -370,10 +372,11 @@ test("existing accounts join another store only with their current password", as
     .where(eq(invitations.id, secondInvite.invitation.id));
   expect(stillPending.acceptedAt).toBeNull();
 
-  const second = await acceptInvitation(db, { token: secondInvite.token, password: PASSWORD });
+  const second = await acceptInvitation(db, { ...secondInvite, password: PASSWORD });
   expect(second.newAccount).toBe(false);
   expect(second.user.id).toBe(first.user.id);
   expect(second.role).toBe("member");
+  expect(await db.select().from(users).where(eq(users.id, first.user.id))).toEqual([credentials]);
 
   const merchant = await authenticateSession(db, second.session.sessionToken);
   const storesForMerchant = await listStoresForMerchant(db, merchant);
@@ -386,11 +389,11 @@ test("a duplicate membership rolls back without consuming the invitation", async
   const admin = await bootstrapAdmin();
   const store = await createStore(admin);
   const first = await invite(admin, store.store.id, "duplicate@example.com");
-  const accepted = await acceptInvitation(db, { token: first.token, password: PASSWORD });
+  const accepted = await acceptInvitation(db, { ...first, password: PASSWORD });
 
   const duplicate = await invite(admin, store.store.id, "duplicate@example.com", "member");
   await expect(
-    acceptInvitation(db, { token: duplicate.token, password: PASSWORD }),
+    acceptInvitation(db, { ...duplicate, password: PASSWORD }),
   ).rejects.toMatchObject({ code: "membership_exists" });
 
   const [invitation] = await db

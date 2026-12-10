@@ -222,7 +222,8 @@ async function main() {
       operationKey: randomUUID(),
     });
     if (!invitation.token) throw new Error("Expected an invitation token.");
-    const accepted = await acceptInvitation(db, { token: invitation.token, password });
+    const { token, verificationCode } = invitation;
+    const accepted = await acceptInvitation(db, { token, verificationCode, password });
     const principal = await authenticateSession(db, accepted.session.sessionToken);
     if (!principal) throw new Error("Expected an authenticated merchant.");
     return { storeId: created.store.id, principal, ownerUserId: accepted.user.id };

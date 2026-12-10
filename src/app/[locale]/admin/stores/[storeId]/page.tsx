@@ -124,6 +124,7 @@ export default async function AdminStorePage({
           </div>
           <InvitationForm
             storeId={store.id}
+            pendingInvitations={invitations.filter(({ status }) => status === "pending")}
             locale={locale}
             csrf={csrf}
             copy={copy.admin}

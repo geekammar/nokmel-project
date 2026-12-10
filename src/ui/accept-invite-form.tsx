@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { postJson, readCookie } from "./api";
 import { errorMessage } from "./error-message";
 import { PREAUTH_COOKIE } from "@/shared/cookies";
@@ -13,21 +13,34 @@ type Inspection = {
   accountExists: boolean;
 };
 
-export function AcceptInviteForm({
-  locale,
-  copy,
-  errors,
-}: {
+type InviteProps = {
   locale: "ar" | "en";
   copy: IdentityCopy["invite"];
   errors: IdentityCopy["errors"];
-}) {
-  const tokenRef = useRef<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+};
+
+function subscribeToHash(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function readInviteToken() {
+  const fragment = window.location.hash.slice(1);
+  return /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : "";
+}
+
+export function AcceptInviteForm(props: InviteProps) {
+  const token = useSyncExternalStore(subscribeToHash, readInviteToken, () => null);
+  if (token === null) return <p className="status-panel">{props.copy.checking}</p>;
+  return <RecipientInvitation key={token} token={token} {...props} />;
+}
+
+function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { token: string }) {
   const [state, setState] = useState<"checking" | "ready" | "error">("checking");
   const [error, setError] = useState<string>(copy.missingToken);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [password, setPassword] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -35,26 +48,17 @@ export function AcceptInviteForm({
   useEffect(() => {
     let cancelled = false;
 
-    if (tokenRef.current === null) {
-      const fragment = window.location.hash.startsWith("#")
-        ? window.location.hash.slice(1)
-        : "";
-      tokenRef.current = /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : "";
-    }
-    const fragment = tokenRef.current;
-
     async function lookup() {
       await Promise.resolve();
       if (cancelled) return;
-      if (!fragment) {
+      if (!token) {
         setState("error");
         setError(copy.missingToken);
         return;
       }
-      setToken(fragment);
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       try {
-        const result = await postJson<Inspection>("/api/invitations/lookup", { token: fragment }, { csrf });
+        const result = await postJson<Inspection>("/api/invitations/lookup", { token }, { csrf });
         if (cancelled) return;
         setInspection(result);
         setState("ready");
@@ -69,11 +73,11 @@ export function AcceptInviteForm({
     return () => {
       cancelled = true;
     };
-  }, [copy.missingToken, errors]);
+  }, [token, copy.missingToken, errors]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || !inspection) return;
+    if (pending || !token || !inspection) return;
     if (!inspection.accountExists && password !== confirmPassword) {
       setSubmitError(copy.passwordMismatch);
       return;
@@ -84,7 +88,7 @@ export function AcceptInviteForm({
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<{ redirectTo: string }>(
         "/api/invitations/accept",
-        { token, password, locale },
+        { token, password, verificationCode, locale },
         { csrf },
       );
       window.location.replace(result.redirectTo);
@@ -113,7 +117,7 @@ export function AcceptInviteForm({
     : "";
 
   return (
-    <form className="form-card" onSubmit={submit} noValidate>
+    <form className="form-card" method="post" onSubmit={submit} noValidate>
       {inspection ? (
         <dl className="detail-list">
           <div>
@@ -130,6 +134,22 @@ export function AcceptInviteForm({
           </div>
         </dl>
       ) : null}
+      <div className="field">
+        <label htmlFor="recipient-code">{copy.verificationCode}</label>
+        <input
+          id="recipient-code"
+          dir="ltr"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={32}
+          required
+          aria-describedby="recipient-code-help"
+          value={verificationCode}
+          onChange={(event) => setVerificationCode(event.target.value)}
+        />
+        <p id="recipient-code-help" className="form-note">{copy.verificationHelp}</p>
+      </div>
       <div className="field">
         <label htmlFor="invite-password">
           {inspection?.accountExists ? copy.existingPassword : copy.newPassword}

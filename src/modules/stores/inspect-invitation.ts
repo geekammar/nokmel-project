@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { invitations, stores, users } from "@/db/schema";
 import { AppError, assertOpaqueToken, hashToken } from "../identity";
@@ -16,7 +16,6 @@ export type InvitationInspection = {
 export async function inspectInvitation(
   db: Database,
   rawToken: unknown,
-  now = new Date(),
 ): Promise<InvitationInspection> {
   const token = assertOpaqueToken(rawToken, "token");
   const [row] = await db
@@ -27,6 +26,7 @@ export async function inspectInvitation(
       email: invitations.email,
       role: invitations.role,
       expiresAt: invitations.expiresAt,
+      expired: sql<boolean>`${invitations.expiresAt} <= clock_timestamp()`,
       acceptedAt: invitations.acceptedAt,
       revokedAt: invitations.revokedAt,
     })
@@ -38,7 +38,7 @@ export async function inspectInvitation(
   if (!row) throw new AppError("invitation_invalid", 404);
   if (row.revokedAt) throw new AppError("invitation_revoked", 410);
   if (row.acceptedAt) throw new AppError("invitation_used", 409);
-  if (row.expiresAt.getTime() <= now.getTime()) throw new AppError("invitation_expired", 410);
+  if (row.expired) throw new AppError("invitation_expired", 410);
 
   const [account] = await db
     .select({ id: users.id })

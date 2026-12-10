@@ -9,9 +9,11 @@ import type { IdentityCopy } from "@/i18n/identity";
 
 type InvitationResponse = {
   invitation: { id: string; email: string; status: string };
-  inviteUrl?: string;
-  replayed?: boolean;
+  inviteUrl: string | null;
+  verificationCode: string | null;
 };
+
+type Ttl = keyof IdentityCopy["labels"]["ttl"];
 
 export function InvitationForm({
   storeId,
@@ -21,6 +23,7 @@ export function InvitationForm({
   common,
   labels,
   errors,
+  pendingInvitations,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -29,38 +32,52 @@ export function InvitationForm({
   common: IdentityCopy["common"];
   labels: IdentityCopy["labels"];
   errors: IdentityCopy["errors"];
+  pendingInvitations: { id: string; email: string; role: "owner" | "member"; hasRecipientCode: boolean }[];
 }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"owner" | "member">("owner");
-  const [ttlHours, setTtlHours] = useState<"24" | "72" | "168">("72");
+  const [ttlHours, setTtlHours] = useState<Ttl>("48");
+  const [action, setAction] = useState("");
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [credentials, setCredentials] = useState<{ link: string | null; code: string; email: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const stepUp = useFounderStepUp(trigger);
+  const [mode, invitationId] = action.split(":");
+  const preparing = mode === "prepare";
+  const replacing = mode === "replace";
+  const selectedInvitation = pendingInvitations.find(({ id }) => id === invitationId);
+  const submitLabel = preparing ? copy.prepareRecipient : replacing ? copy.reissue : copy.sendInvite;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending || (action && !selectedInvitation)) return;
     setPending(true);
     setError(null);
     setNotice(null);
-    setInviteUrl(null);
+    setCredentials(null);
     setCopied(null);
     stepUp.reset();
     try {
       const result = await postJson<InvitationResponse>(
         `/api/admin/stores/${storeId}/invitations`,
-        { email, role, ttlHours: Number(ttlHours), operationKey, locale },
+        preparing
+          ? { prepareRecipientFor: invitationId, operationKey, locale }
+          : {
+            ...(replacing ? { previousInvitationId: invitationId } : { email, role }),
+            ttlHours: Number(ttlHours), operationKey, locale,
+          },
         { csrf },
       );
       setOperationKey(crypto.randomUUID());
+      setAction("");
       router.refresh();
-      if (result.inviteUrl) {
-        setInviteUrl(result.inviteUrl);
+      if (result.verificationCode) {
+        setCredentials({ link: result.inviteUrl, code: result.verificationCode, email: result.invitation.email });
       } else {
         setNotice(copy.replayed);
       }
@@ -73,9 +90,9 @@ export function InvitationForm({
   }
 
   async function copyLink() {
-    if (!inviteUrl) return;
+    if (!credentials?.link) return;
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      await navigator.clipboard.writeText(credentials.link);
       setCopied(common.copied);
     } catch {
       setCopied(common.copyFailed);
@@ -84,9 +101,42 @@ export function InvitationForm({
 
   return (
     <div className="admin-stack">
-      <form className="form-card" onSubmit={submit} noValidate>
+      <form className="form-card" method="post" onSubmit={submit} noValidate>
         <h2>{copy.inviteTitle}</h2>
-        <div className="field">
+        {pendingInvitations.length > 0 || action ? (
+          <div className="field">
+            <label htmlFor="invite-action">{copy.inviteAction}</label>
+            <select
+              id="invite-action"
+              disabled={pending}
+              value={action}
+              onChange={(event) => {
+                setAction(event.target.value);
+                setOperationKey(crypto.randomUUID());
+                setCredentials(null);
+                setNotice(null);
+                setError(null);
+                stepUp.reset();
+              }}
+            >
+              <option value="">{copy.sendInvite}</option>
+              {pendingInvitations.map(({ id, email, role, hasRecipientCode }) => (
+                <optgroup key={id} label={`${email} (${labels.role[role]})`}>
+                  <option value={`replace:${id}`}>{copy.reissue}</option>
+                  {!hasRecipientCode ? <option value={`prepare:${id}`}>{copy.prepareRecipient}</option> : null}
+                </optgroup>
+              ))}
+            </select>
+            {selectedInvitation ? (
+              <p className="form-note invitation-recipient">
+                <bdi>{selectedInvitation.email}</bdi> · {labels.role[selectedInvitation.role]}
+              </p>
+            ) : null}
+            {replacing ? <p className="form-note">{copy.reissueWarning}</p> : null}
+            {preparing ? <p className="form-note">{copy.prepareRecipientHelp}</p> : null}
+          </div>
+        ) : null}
+        {!action ? <div className="field">
           <label htmlFor="invite-email">{copy.inviteEmail}</label>
           <input
             id="invite-email"
@@ -96,54 +146,66 @@ export function InvitationForm({
             inputMode="email"
             maxLength={254}
             required
+            disabled={pending}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
-        </div>
-        <div className="field-row">
-          <div className="field">
+        </div> : null}
+        {!preparing ? <div className="field-row">
+          {!action ? <div className="field">
             <label htmlFor="invite-role">{copy.inviteRole}</label>
             <select
               id="invite-role"
               name="role"
+              disabled={pending}
               value={role}
               onChange={(event) => setRole(event.target.value as "owner" | "member")}
             >
               <option value="owner">{labels.role.owner}</option>
               <option value="member">{labels.role.member}</option>
             </select>
-          </div>
+          </div> : null}
           <div className="field">
             <label htmlFor="invite-ttl">{copy.inviteTtl}</label>
             <select
               id="invite-ttl"
               name="ttlHours"
+              disabled={pending}
               value={ttlHours}
-              onChange={(event) => setTtlHours(event.target.value as "24" | "72" | "168")}
+              onChange={(event) => setTtlHours(event.target.value as Ttl)}
             >
               <option value="24">{labels.ttl["24"]}</option>
+              <option value="48">{labels.ttl["48"]}</option>
               <option value="72">{labels.ttl["72"]}</option>
               <option value="168">{labels.ttl["168"]}</option>
             </select>
           </div>
-        </div>
+        </div> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="form-notice" role="status">{notice}</p> : null}
-        <button ref={trigger} className="button" type="submit" disabled={pending}>
-          {pending ? copy.sending : copy.sendInvite}
+        <button ref={trigger} className="button" type="submit" disabled={pending || Boolean(action && !selectedInvitation)}>
+          {pending ? copy.sending : submitLabel}
         </button>
-        {inviteUrl ? (
+        {credentials ? (
           <div className="link-panel">
-            <h3>{copy.linkTitle}</h3>
+            {credentials.link ? (
+              <>
+                <div className="field">
+                  <label htmlFor="invite-link">{copy.linkTitle}</label>
+                  <input id="invite-link" dir="ltr" readOnly value={credentials.link} onFocus={(event) => event.target.select()} />
+                </div>
+                <p className="form-note">{copy.linkWarning}</p>
+                <button className="button button-secondary" type="button" onClick={copyLink}>
+                  {common.copy}
+                </button>
+                {copied ? <span className="inline-status" role="status">{copied}</span> : null}
+              </>
+            ) : null}
             <div className="field">
-              <label htmlFor="invite-link">{copy.linkTitle}</label>
-              <input id="invite-link" readOnly value={inviteUrl} onFocus={(event) => event.target.select()} />
+              <label htmlFor="invite-code">{copy.verificationCode}</label>
+              <input id="invite-code" dir="ltr" readOnly value={credentials.code} onFocus={(event) => event.target.select()} />
             </div>
-            <p className="form-note">{copy.linkWarning}</p>
-            <button className="button button-secondary" type="button" onClick={copyLink}>
-              {common.copy}
-            </button>
-            {copied ? <span className="inline-status" role="status">{copied}</span> : null}
+            <p className="form-note invitation-recipient">{copy.verificationHelp} <bdi>{credentials.email}</bdi></p>
           </div>
         ) : null}
       </form>

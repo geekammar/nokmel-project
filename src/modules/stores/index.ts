@@ -42,7 +42,8 @@ export {
   type SalesProcessSettingsView,
 } from "./sales-process";
 export { listStoreMemberships, type StoreMember } from "./list-memberships";
-export { issueInvitation, type IssuedInvitation, type InvitationStatus } from "./issue-invitation";
+export { issueInvitation, reissueInvitation, type IssuedInvitation, type InvitationStatus } from "./issue-invitation";
+export { prepareInvitationRecipient } from "./prepare-invitation-recipient";
 export { revokeInvitation } from "./revoke-invitation";
 export { listInvitations, type InvitationListItem } from "./list-invitations";
 export { inspectInvitation, type InvitationInspection } from "./inspect-invitation";

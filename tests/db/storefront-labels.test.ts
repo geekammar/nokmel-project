@@ -72,7 +72,7 @@ async function tenant(admin: Principal, suffix: string) {
     operationKey: randomUUID(),
   });
   if (!invitation.token) throw new Error("Expected a fresh invitation.");
-  const accepted = await acceptInvitation(db, { token: invitation.token, password: PASSWORD });
+  const accepted = await acceptInvitation(db, { ...invitation, password: PASSWORD });
   const merchant = await authenticateSession(db, accepted.session.sessionToken);
   if (!merchant) throw new Error("Expected an authenticated merchant.");
   const settings = await updateStoreSettings(db, merchant, {

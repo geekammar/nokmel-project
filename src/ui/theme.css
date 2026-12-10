@@ -210,6 +210,7 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .form-success { color: var(--success); font-weight: 600; }
 .form-notice { color: var(--text); }
 .form-note, .inline-status { color: var(--muted); font-size: .9375rem; }
+.invitation-recipient { overflow-wrap: anywhere; }
 .link-panel { display: grid; gap: .75rem; border: 1px dashed var(--border); border-radius: 12px; padding: 1rem; }
 .store-link-panel { inline-size: 100%; }
 .store-link-panel input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

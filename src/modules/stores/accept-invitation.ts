@@ -1,17 +1,20 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { invitations, memberships, stores, users } from "@/db/schema";
+import { invitationRecipientProofs, invitations, memberships, stores, users } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
   AppError,
   assertOpaqueToken,
   assertPassword,
+  databaseTime,
   hashPassword,
   hashToken,
   issueSession,
   verifyPassword,
   type IssuedSession,
 } from "../identity";
+import { checkRecipientProof } from "./invitation-recipient-proof";
+import { assertPendingInvitation } from "./issue-invitation";
 import type { MemberRole } from "./validation";
 
 export type AcceptedInvitation = {
@@ -33,15 +36,14 @@ function isUniqueViolation(error: unknown): boolean {
 
 export async function acceptInvitation(
   db: Database,
-  input: { token: unknown; password: unknown; now?: Date },
+  input: { token: unknown; password: unknown; verificationCode: unknown },
 ): Promise<AcceptedInvitation> {
   const token = assertOpaqueToken(input.token, "token");
   const password = assertPassword(input.password);
-  const now = input.now ?? new Date();
   const tokenHash = hashToken(token);
 
   try {
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const [recipient] = await tx.select({ email: invitations.email }).from(invitations)
         .where(eq(invitations.tokenHash, tokenHash));
       if (!recipient) throw new AppError("invitation_invalid", 404);
@@ -66,10 +68,11 @@ export async function acceptInvitation(
         .limit(1);
 
       if (!invitation || invitation.email !== recipient.email) throw new AppError("invitation_invalid", 404);
-      if (invitation.revokedAt) throw new AppError("invitation_revoked", 410);
-      if (invitation.acceptedAt) throw new AppError("invitation_used", 409);
-      if (invitation.expiresAt.getTime() <= now.getTime()) {
-        throw new AppError("invitation_expired", 410);
+      assertPendingInvitation(invitation, await databaseTime(tx));
+      const proof = await checkRecipientProof(tx, invitation, input.verificationCode);
+      if (!proof.valid) {
+        await proof.recordFailure();
+        return new AppError("invitation_proof_invalid", 403);
       }
 
       const [store] = await tx
@@ -79,21 +82,26 @@ export async function acceptInvitation(
         .limit(1);
       if (!store) throw new AppError("invitation_invalid", 404);
 
-      let user: { id: string; email: string; isPlatformAdmin: boolean };
       if (existingUser) {
         const valid = await verifyPassword(existingUser.passwordHash, password);
-        if (!valid) throw new AppError("invalid_credentials", 401);
+        if (!valid) {
+          await proof.recordFailure();
+          return new AppError("invalid_credentials", 401);
+        }
         if (existingUser.status !== "active") throw new AppError("account_disabled", 403);
-        user = {
-          id: existingUser.id,
-          email: existingUser.email,
-          isPlatformAdmin: existingUser.isPlatformAdmin,
-        };
+      }
+
+      const passwordHash = existingUser?.passwordHash ?? await hashPassword(password);
+      const writeStartedAt = await databaseTime(tx);
+      assertPendingInvitation(invitation, writeStartedAt);
+      let user: AcceptedInvitation["user"];
+      if (existingUser) {
+        const { id, email, isPlatformAdmin } = existingUser;
+        user = { id, email, isPlatformAdmin };
       } else {
-        const passwordHash = await hashPassword(password);
         const [created] = await tx
           .insert(users)
-          .values({ email: invitation.email, passwordHash, createdAt: now, updatedAt: now })
+          .values({ email: invitation.email, passwordHash, createdAt: writeStartedAt, updatedAt: writeStartedAt })
           .returning({ id: users.id, email: users.email, isPlatformAdmin: users.isPlatformAdmin });
         user = created;
       }
@@ -110,15 +118,24 @@ export async function acceptInvitation(
         userId: user.id,
         role: invitation.role,
         status: "active",
-        createdAt: now,
+        createdAt: writeStartedAt,
       });
 
+      // A concurrent account insert can make the unique index wait even when
+      // there was no user row to lock at the start of acceptance.
+      const now = await databaseTime(tx);
+      assertPendingInvitation(invitation, now);
       await tx
         .update(invitations)
         .set({ acceptedAt: now, acceptedBy: user.id })
         .where(eq(invitations.id, invitation.id));
 
+      await tx.delete(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, invitation.id));
       const session = await issueSession(tx, user.id, now);
+      await appendAdministrativeAudit(tx, {
+        action: "invitation.verify_recipient", actorUserId: user.id, targetId: invitation.id,
+        storeId: store.id, outcome: "succeeded", reason: "routine",
+      });
       await appendAdministrativeAudit(tx, {
         action: "invitation.accept", actorUserId: user.id, targetId: invitation.id,
         storeId: store.id, outcome: "succeeded", reason: "routine",
@@ -132,6 +149,9 @@ export async function acceptInvitation(
         newAccount: !existingUser,
       };
     });
+    // Proof denials commit only the bounded attempt counter.
+    if (result instanceof AppError) throw result;
+    return result;
   } catch (error) {
     if (error instanceof AppError) throw error;
     if (isUniqueViolation(error)) throw new AppError("conflict", 409);

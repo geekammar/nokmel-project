@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq, gt, isNull, ne } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { invitations, stores } from "@/db/schema";
+import { invitationRecipientProofs, invitations, stores } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
   AppError,
@@ -14,12 +15,8 @@ import {
   type Principal,
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
-import {
-  assertInvitationTtlHours,
-  assertMemberRole,
-  assertOperationKey,
-  type MemberRole,
-} from "./validation";
+import { createRecipientProof } from "./invitation-recipient-proof";
+import { assertInvitationTtlHours, assertMemberRole, assertOperationKey, type MemberRole } from "./validation";
 
 export type InvitationStatus = "pending" | "expired" | "used" | "revoked";
 
@@ -31,123 +28,142 @@ export type IssuedInvitation = {
     expiresAt: Date;
     status: InvitationStatus;
   };
-  token: string | null;
-  replayed: boolean;
-};
+} & (
+  | { token: string; verificationCode: string; replayed: false }
+  | { token: null; verificationCode: null; replayed: true }
+);
 
-function statusOf(
-  row: { acceptedAt: Date | null; revokedAt: Date | null; expiresAt: Date },
+export function invitationStatus(
+  row: Pick<typeof invitations.$inferSelect, "acceptedAt" | "revokedAt" | "expiresAt">,
   now: Date,
 ): InvitationStatus {
   if (row.revokedAt) return "revoked";
   if (row.acceptedAt) return "used";
-  if (row.expiresAt.getTime() <= now.getTime()) return "expired";
+  if (row.expiresAt <= now) return "expired";
   return "pending";
 }
+
+export function assertPendingInvitation(
+  row: Parameters<typeof invitationStatus>[0],
+  now: Date,
+): void {
+  const status = invitationStatus(row, now);
+  if (status === "revoked") throw new AppError("invitation_revoked", 410);
+  if (status === "used") throw new AppError("invitation_used", 409);
+  if (status === "expired") throw new AppError("invitation_expired", 410);
+}
+
+type InvitationInput = { storeId: unknown; ttlHours?: unknown; operationKey: unknown };
+type IssueIntent = { email: string; role: MemberRole };
 
 export async function issueInvitation(
   db: Database,
   actor: Principal | null,
-  input: {
-    storeId: unknown;
-    email: unknown;
-    role: unknown;
-    ttlHours?: unknown;
-    operationKey: unknown;
-    now?: Date;
-  },
+  input: InvitationInput & { email: unknown; role: unknown },
 ): Promise<IssuedInvitation> {
   const admin = requirePlatformAdmin(actor);
+  return writeInvitation(db, admin, input, {
+    email: normalizeEmail(input.email),
+    role: assertMemberRole(input.role),
+  });
+}
+
+export async function reissueInvitation(
+  db: Database,
+  actor: Principal | null,
+  input: InvitationInput & { invitationId: unknown },
+): Promise<IssuedInvitation> {
+  const admin = requirePlatformAdmin(actor);
+  return writeInvitation(db, admin, input, { previousInvitationId: assertUuid(input.invitationId, "invitationId") });
+}
+
+async function writeInvitation(
+  db: Database,
+  admin: Principal,
+  input: InvitationInput,
+  intent: IssueIntent | { previousInvitationId: string },
+): Promise<IssuedInvitation> {
   const storeId = assertUuid(input.storeId, "storeId");
-  const email = normalizeEmail(input.email);
-  const role = assertMemberRole(input.role);
   const ttlHours = assertInvitationTtlHours(input.ttlHours);
   const operationKey = assertOperationKey(input.operationKey);
-  const now = input.now ?? new Date();
-  const token = generateOpaqueToken();
-  const tokenHash = hashToken(token);
-  const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1000);
+  const action = "previousInvitationId" in intent ? "invitation.reissue" : "invitation.issue";
 
   return db.transaction(async (tx) => {
     await lockFounder(tx, admin.userId);
-    await lockOperation(tx, admin.userId, "invitation.issue", operationKey);
-    await lockAdminSession(tx, admin, true);
-    const existing = await findOperation(tx, admin.userId, "invitation.issue", operationKey);
+    await lockOperation(tx, admin.userId, action, operationKey);
+    const existing = await findOperation(tx, admin.userId, action, operationKey);
     if (existing) {
-      const invitationId = typeof existing.invitationId === "string" ? existing.invitationId : "";
-      const [stored] = await tx
-        .select({
-          id: invitations.id,
-          storeId: invitations.storeId,
-          email: invitations.email,
-          role: invitations.role,
-          createdAt: invitations.createdAt,
-          expiresAt: invitations.expiresAt,
-          acceptedAt: invitations.acceptedAt,
-          revokedAt: invitations.revokedAt,
-        })
-        .from(invitations)
-        .where(eq(invitations.id, invitationId))
-        .limit(1);
-      if (!stored || stored.storeId !== storeId || stored.email !== email || stored.role !== role
-        || stored.expiresAt.getTime() - stored.createdAt.getTime() !== ttlHours * 3_600_000) {
+      const { now } = await lockAdminSession(tx, admin, true);
+      const [stored] = typeof existing.invitationId === "string"
+        ? await tx.select().from(invitations).where(eq(invitations.id, existing.invitationId))
+        : [];
+      // Old records omit ttlHours; an omitted TTL then meant 72 hours.
+      const usedDefault = input.ttlHours === undefined || input.ttlHours === null || input.ttlHours === "";
+      const replayTtl = existing.ttlHours === undefined && usedDefault
+        ? 72 : ttlHours;
+      if (!stored || stored.storeId !== storeId
+        || stored.expiresAt.getTime() - stored.createdAt.getTime() !== replayTtl * 3_600_000
+        || ("previousInvitationId" in intent
+          ? existing.previousInvitationId !== intent.previousInvitationId
+          : stored.email !== intent.email || stored.role !== intent.role)) {
         throw new AppError("conflict", 409);
       }
+      const { id, email, role, expiresAt } = stored;
       return {
-        invitation: {
-          id: stored.id,
-          email: stored.email,
-          role: stored.role,
-          expiresAt: stored.expiresAt,
-          status: statusOf(stored, now),
-        },
-        token: null,
-        replayed: true,
+        invitation: { id, email, role, expiresAt, status: invitationStatus(stored, now) },
+        token: null, verificationCode: null, replayed: true,
       };
     }
 
-    const [store] = await tx
-      .select({ id: stores.id })
-      .from(stores)
-      .where(eq(stores.id, storeId))
-      .limit(1);
+    // Serialize issuance across founders. A store lock allows FK key-share
+    // locks from acceptance, so acceptance and replacement can race on the invite.
+    const [store] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, storeId))
+      .for("no key update");
     if (!store) throw new AppError("not_found", 404);
 
-    const [created] = await tx
-      .insert(invitations)
-      .values({
-        storeId,
-        email,
-        role,
-        tokenHash,
-        expiresAt,
-        createdBy: admin.userId,
-        createdAt: now,
-      })
-      .returning({
-        id: invitations.id,
-        email: invitations.email,
-        role: invitations.role,
-        expiresAt: invitations.expiresAt,
-      });
+    const replacing = "previousInvitationId" in intent;
+    const [previous] = replacing
+      ? await tx.select().from(invitations).where(and(
+        eq(invitations.id, intent.previousInvitationId), eq(invitations.storeId, storeId),
+      )).for("update")
+      : [];
+    const { now } = await lockAdminSession(tx, admin, true);
+    if (previous) assertPendingInvitation(previous, now);
+    const recipient = replacing ? previous : intent;
+    if (!recipient) throw new AppError("not_found", 404);
+    const { email, role } = recipient;
+    const [pending] = await tx.select({ id: invitations.id }).from(invitations).where(and(
+      eq(invitations.storeId, storeId), eq(invitations.email, email),
+      isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, now),
+      previous ? ne(invitations.id, previous.id) : undefined,
+    )).limit(1);
+    if (pending) throw new AppError("invitation_pending", 409);
 
-    await recordOperation(
-      tx,
-      admin.userId,
-      "invitation.issue",
-      operationKey,
-      { invitationId: created.id },
-      now,
-    );
+    if (previous) {
+      await tx.update(invitations).set({ revokedAt: now, revokedBy: admin.userId })
+        .where(eq(invitations.id, previous.id));
+      await tx.delete(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, previous.id));
+    }
 
-    await appendAdministrativeAudit(tx, {
-      action: "invitation.issue", actorUserId: admin.userId, targetId: created.id, storeId,
-      operationId: operationKey, outcome: "succeeded", reason: "routine",
+    const id = randomUUID();
+    const token = generateOpaqueToken();
+    const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
+    await tx.insert(invitations).values({
+      id, storeId, email, role, tokenHash: hashToken(token), expiresAt, createdBy: admin.userId, createdAt: now,
     });
+    const verificationCode = await createRecipientProof(tx, { id, email });
+    await recordOperation(tx, admin.userId, action, operationKey, {
+      invitationId: id, ttlHours, ...(previous ? { previousInvitationId: previous.id } : {}),
+    }, now);
+
+    const audit = { actorUserId: admin.userId, targetId: id, storeId, operationId: operationKey,
+      outcome: "succeeded", reason: "routine" } as const;
+    await appendAdministrativeAudit(tx, previous
+      ? { ...audit, action: "invitation.reissue", previousInvitationId: previous.id }
+      : { ...audit, action: "invitation.issue" });
     return {
-      invitation: { ...created, status: "pending" as const },
-      token,
-      replayed: false,
+      invitation: { id, email, role, expiresAt, status: "pending" },
+      token, verificationCode, replayed: false,
     };
   });
 }

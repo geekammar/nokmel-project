@@ -133,6 +133,7 @@ async function merchantAuth(
   if (!invitation.token) throw new Error("Expected a fresh invitation.");
   const accepted = await acceptInvitation(state.db, {
     token: invitation.token,
+    verificationCode: invitation.verificationCode,
     password: PASSWORD,
   });
   const principal = principalFor({

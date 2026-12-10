@@ -309,7 +309,9 @@ async function main() {
     const inviteOperationKey = firstInviteKeys[0];
 
     stage = "concurrent Arabic prompts keep each label bound to its own input";
-    const disableButton = page.getByRole("button", { name: "تعطيل الحساب", exact: true });
+    const disableButton = page.getByRole("listitem")
+      .filter({ has: page.getByText("disable-browser@example.test", { exact: true }) })
+      .getByRole("button", { name: "تعطيل الحساب", exact: true });
     await disableButton.click();
     await expect(arabicStepUp).toHaveCount(2);
     expect(await arabicStepUp.evaluateAll((prompts) => {
@@ -371,18 +373,92 @@ async function main() {
       return stored?.revokedAt !== null;
     }).toBe(true);
 
+    for (const locale of ["ar", "en"] as const) {
+      const arabic = locale === "ar";
+      const email = `recipient-${locale}@example.test`;
+      stage = `${locale} issue a link and separate code at 320px`;
+      await page.goto(`${origin}/${locale}/admin/stores/${createdStore.id}`);
+      await expect(page.locator("#invite-ttl")).toHaveValue("48");
+      await page.locator("#invite-email").fill(email);
+      await page.getByRole("button", { name: arabic ? "إنشاء دعوة" : "Create invitation", exact: true }).click();
+      await expect(page.locator("#invite-code")).toBeVisible();
+      const oldLink = await page.locator("#invite-link").inputValue();
+      const oldCode = await page.locator("#invite-code").inputValue();
+      expect(oldCode).toMatch(/^[a-f0-9]{32}$/);
+      expect(oldLink).not.toContain(oldCode);
+      await assertNoOverflow();
+
+      stage = `${locale} replace the invitation atomically`;
+      const [old] = await db.select({ id: invitations.id }).from(invitations).where(eq(invitations.email, email));
+      const replacement = `replace:${old.id}`;
+      await page.locator("#invite-action").selectOption(replacement);
+      const replaceButton = page.getByRole("button", { name: arabic ? "استبدال الدعوة" : "Replace invitation", exact: true });
+      if (arabic) {
+        await resetThrottle(db, throttleKey("founder-mfa", user.id));
+        await ageSession();
+        await replaceButton.click();
+        await expect(arabicStepUp).toBeVisible();
+        await arabicStepUp.getByRole("textbox").fill(await authenticatorCode(seed, true));
+        await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
+        await expect(arabicStepUp).toHaveCount(0);
+        await expect(page.locator("#invite-action")).toHaveValue(replacement);
+      }
+      await replaceButton.click();
+      await expect(page.locator("#invite-code")).toBeVisible();
+      const link = await page.locator("#invite-link").inputValue();
+      const code = await page.locator("#invite-code").inputValue();
+      expect(link).not.toBe(oldLink);
+      expect(code).not.toBe(oldCode);
+
+      const recipient = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+      try {
+        const invitePage = await recipient.newPage();
+        invitePage.setDefaultTimeout(45_000);
+        const inviteError = invitePage.locator("main").getByRole("alert");
+        stage = `${locale} old link is invalid`;
+        const oldLookup = invitePage.waitForResponse("**/api/invitations/lookup");
+        await invitePage.goto(oldLink);
+        expect((await oldLookup).status()).toBe(410);
+        await expect(inviteError)
+          .toHaveText(arabic ? "أُلغيت هذه الدعوة." : "This invitation was revoked.");
+        stage = `${locale} the same tab loads the replacement fragment`;
+        const replacementLookup = invitePage.waitForResponse("**/api/invitations/lookup");
+        await invitePage.goto(link);
+        expect((await replacementLookup).status()).toBe(200);
+        await expect(invitePage.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+        await expect(invitePage.locator("#recipient-code")).toBeVisible();
+        await invitePage.locator("#invite-password").fill(password);
+        await invitePage.locator("#invite-confirm").fill(password);
+        stage = `${locale} the replacement refuses link-only acceptance`;
+        const accept = invitePage.locator("form").getByRole("button", { name: arabic ? "قبول الدعوة" : "Accept invitation", exact: true });
+        await accept.click();
+        await expect(inviteError).toHaveText(arabic
+          ? "أدخل رمز التحقق الصحيح لهذه الدعوة." : "Enter the correct verification code for this invitation.");
+        expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
+        expect(await invitePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        stage = `${locale} independent code creates the recipient membership`;
+        await invitePage.locator("#recipient-code").fill(code);
+        await accept.click();
+        await invitePage.waitForURL(`**/${locale}/app`);
+        expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(true);
+        await expect(invitePage.locator(`main a[href="/${locale}/app/stores/${createdStore.id}"]`)).toBeVisible();
+      } finally {
+        await recipient.close();
+      }
+    }
+
     stage = "Arabic account disable requests step-up and succeeds on explicit retry";
     await resetThrottle(db, throttleKey("founder-mfa", user.id));
     await ageSession();
     await page.goto(`${origin}${storePath}`);
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
-    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await disableButton.click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
     await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
-    await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
+    await disableButton.click();
     await expect.poll(async () => {
       const [stored] = await db.select({ status: users.status }).from(users).where(eq(users.id, disableTarget.id));
       return stored?.status;
@@ -429,7 +505,7 @@ async function main() {
       expect((await postMfa(action, "000000")).status()).toBe(403);
     }
     expect(runtimeErrors).toHaveLength(0);
-    console.log("Founder browser flow passed: narrow EN/AR enrollment, hidden step-up while browsing, stale-action step-up, cancellation, invalid-code feedback, explicit retry, recovery and merchant regression.");
+    console.log("Founder browser flow passed: narrow EN/AR enrollment and verified invitations, step-up, explicit retry, recovery and merchant regression.");
   } catch (error) {
     // Playwright errors may include text from recovery inputs; emit only the stage.
     console.error(`Founder browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);

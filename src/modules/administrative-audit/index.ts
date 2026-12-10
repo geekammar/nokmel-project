@@ -17,6 +17,7 @@ type Action = (typeof administrativeAuditAction.enumValues)[number];
 type InvitationAction = Extract<Action, `invitation.${string}`>;
 type StoreAction = Extract<Action, `store.${string}`>;
 type IssueAction = "invitation.issue" | "invitation.reissue";
+type KeyedInvitationAction = IssueAction | "invitation.prepare_recipient";
 
 export type AdministrativeAuditEvent = {
   actorUserId: Principal["userId"];
@@ -28,8 +29,8 @@ export type AdministrativeAuditEvent = {
 } & (
   | { action: Exclude<Action, InvitationAction | StoreAction> }
   | { action: StoreAction; operationId: string }
-  | { action: Exclude<InvitationAction, IssueAction>; storeId: string }
-  | { action: "invitation.issue"; storeId: string; operationId: string }
+  | { action: Exclude<InvitationAction, KeyedInvitationAction>; storeId: string }
+  | { action: Exclude<KeyedInvitationAction, "invitation.reissue">; storeId: string; operationId: string }
   | { action: "invitation.reissue"; storeId: string; operationId: string; previousInvitationId: string }
 );
 
@@ -58,7 +59,7 @@ export async function appendAdministrativeAudit(
   const actorUserId = assertUuid(event.actorUserId, "actorUserId");
   const targetId = assertUuid(event.targetId, "targetId");
   const correlationId = event.correlationId === undefined ? null : assertUuid(event.correlationId, "correlationId");
-  const operationId = storeAction || issue || event.operationId !== undefined
+  const operationId = storeAction || issue || action === "invitation.prepare_recipient" || event.operationId !== undefined
     ? assertUuid(event.operationId, "operationId")
     : null;
   const previousInvitationId = reissue ? assertUuid(event.previousInvitationId, "previousInvitationId") : null;
