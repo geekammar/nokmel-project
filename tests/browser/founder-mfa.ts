@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser } from "@playwright/test";
 import { eq, sql } from "drizzle-orm";
@@ -33,6 +34,9 @@ async function authenticatorCode(seed: string, nextStep = false) {
 }
 
 async function main() {
+  // A production or earlier dev cache in .next can leave the dev server's
+  // client manifest stale and block hydration. The browser flow owns this cache.
+  rmSync(new URL("../../.next", import.meta.url), { recursive: true, force: true });
   const isolated = await createDisposableDatabase("founder_browser");
   const { db, close } = openDatabase(isolated.url);
   const password = `browser-fixture-${randomUUID()}`;

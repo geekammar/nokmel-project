@@ -11,6 +11,7 @@
 |---|---|
 | Conversation prompts, inbox, routing or delivery | [Conversations](features/conversations/README.md) |
 | Telegram rendering, product, cart or recovery | [Storefront](product/storefront/README.md) |
+| Founder console, MFA, store control or administrative audit | [Founder MFA](operations/founder-mfa.md), [audit read](operations/founder-audit-read.md), [release policy](operations/release-policy.md) |
 | Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) |
 | Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
 | Current project milestone and acceptance status | [Project status](project-status.md) |
