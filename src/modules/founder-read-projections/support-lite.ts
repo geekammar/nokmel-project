@@ -1,14 +1,15 @@
 import "server-only";
 
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import {
   channelConnections, channelUpdates, notificationBots, notificationDeliveryAttempts,
   notificationEvents, notificationTargets, stores,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
-import { getBuyerCatalog } from "@/modules/catalog";
+import { hasPublishedBuyerCatalogItem } from "@/modules/catalog";
 import { AppError, assertUuid } from "@/modules/identity";
 import { founderRead } from "./founder-read";
+import { hasVerifiedBuyerLink, readStorefrontConnection, storefrontIdentityConfigured } from "./storefront-readiness";
 
 // An age label for an observation, not a polling interval or a health SLA.
 const EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -33,6 +34,8 @@ type RecordedObservation = Omit<Observation, "observedAt"> & { observedAt: Date 
 export type SupportLite = {
   storeId: string;
   lifecycleStatus: (typeof stores.$inferSelect)["status"];
+  orderIntakeEnabled: boolean;
+  acceptingNewOrders: boolean;
   readiness: {
     storefrontIdentityConfigured: boolean;
     hasPublishedCatalogItem: boolean;
@@ -91,20 +94,9 @@ function setupObservation(verifiedAt: Date | null | undefined, now: Date) {
 }
 
 async function readStoreBot(tx: Transaction, storeId: string, now: Date) {
-  const [connection] = await tx.select({
-    id: channelConnections.id,
-    status: channelConnections.status,
-    providerBotId: channelConnections.providerBotId,
-    providerVerifiedAt: channelConnections.providerVerifiedAt,
-    activatedAt: channelConnections.activatedAt,
-    // Same username predicate as the buyer-link builder; only its boolean is needed here.
-    hasBuyerUsername: sql<boolean>`coalesce(${channelConnections.botUsername} ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$', false)`,
-  }).from(channelConnections).where(and(
-    eq(channelConnections.storeId, storeId), eq(channelConnections.provider, "telegram"),
-  )).limit(1);
+  const connection = await readStorefrontConnection(tx, storeId);
   const connectionStatus = connection?.status ?? "not_configured";
   const verified = setupObservation(connection?.providerVerifiedAt, now);
-  const hasVerifiedBuyerLink = connection?.status === "active" && verified !== null && connection.hasBuyerUsername;
 
   // Connection rows can be reused. Fence activity by both provider bot
   // identity and the current activation, even when relinking the same bot.
@@ -124,7 +116,7 @@ async function readStoreBot(tx: Transaction, storeId: string, now: Date) {
     )).orderBy(desc(channelUpdates.receivedAt), desc(channelUpdates.updateId)).limit(1))[0]
     : undefined;
   return {
-    hasVerifiedBuyerLink,
+    hasVerifiedBuyerLink: hasVerifiedBuyerLink(connection, now),
     bot: {
       connectionStatus,
       ...describeEvidence(connectionStatus, now, update ? {
@@ -204,23 +196,24 @@ export function getSupportLite(db: Database, sessionToken: string | undefined, s
     const storeId = assertUuid(storeIdValue, "storeId");
     const [store] = await tx.select({
       lifecycleStatus: stores.status,
-      // Match the merchant Home setup checklist without selecting contact values.
-      identityConfigured: sql<boolean>`(${stores.nameAr} <> '' and ${stores.nameEn} <> ''
-        and ${stores.greetingAr} <> '' and ${stores.greetingEn} <> '' and ${stores.supportPhone} <> '')`,
+      orderIntakeEnabled: stores.orderIntakeEnabled,
+      identityConfigured: storefrontIdentityConfigured,
     }).from(stores).where(eq(stores.id, storeId)).limit(1);
     if (!store) throw new AppError("not_found", 404);
 
-    const [{ hasVerifiedBuyerLink, bot: storeBot }, notificationBot, catalog] = await Promise.all([
+    const [{ hasVerifiedBuyerLink, bot: storeBot }, notificationBot, hasPublishedCatalogItem] = await Promise.all([
       readStoreBot(tx, storeId, now),
       readNotificationBot(tx, storeId, now),
-      getBuyerCatalog(tx, storeId, { locale: "en", limit: 1 }),
+      hasPublishedBuyerCatalogItem(tx, storeId),
     ]);
     return {
       storeId,
       lifecycleStatus: store.lifecycleStatus,
+      orderIntakeEnabled: store.orderIntakeEnabled,
+      acceptingNewOrders: store.lifecycleStatus === "active" && store.orderIntakeEnabled,
       readiness: {
         storefrontIdentityConfigured: store.identityConfigured,
-        hasPublishedCatalogItem: catalog.items.length > 0,
+        hasPublishedCatalogItem,
         hasVerifiedBuyerLink,
       },
       storeBot,

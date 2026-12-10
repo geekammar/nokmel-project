@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { changeStoreControl } from "../../src/modules/founder-store-control";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -491,6 +492,11 @@ test("sells zero-stock untracked delivery orders without reservations or stock m
 
   const shipped = buyer(setup.storeId);
   const { quote, order } = await confirmDeliveryOrder(shipped, setup);
+  const returned = await confirmDeliveryOrder(buyer(setup.storeId), setup);
+  const cancelled = await confirmDeliveryOrder(buyer(setup.storeId), setup);
+  await changeStoreControl(db, setup.admin, {
+    storeId: setup.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   expect(quote.inventoryTracking).toBe(false);
   expect(order.inventoryTracking).toBe(false);
   expect(await orderReservations(order.id)).toHaveLength(0);
@@ -503,7 +509,6 @@ test("sells zero-stock untracked delivery orders without reservations or stock m
   expect(await onHand(setup.product.skuId)).toBe(0);
   expect(await orderReservations(order.id)).toHaveLength(0);
 
-  const returned = await confirmDeliveryOrder(buyer(setup.storeId), setup);
   await runCommand(setup.merchant, setup.storeId, returned.order.id, { type: "accept" });
   await runCommand(setup.merchant, setup.storeId, returned.order.id, { type: "prepare" });
   await runCommand(setup.merchant, setup.storeId, returned.order.id, { type: "ship" });
@@ -518,7 +523,6 @@ test("sells zero-stock untracked delivery orders without reservations or stock m
   expect(returnResult.order.stockReturnedAt).toBeNull();
   expect(await onHand(setup.product.skuId)).toBe(0);
 
-  const cancelled = await confirmDeliveryOrder(buyer(setup.storeId), setup);
   const cancelResult = await runCommand(
     setup.merchant,
     setup.storeId,

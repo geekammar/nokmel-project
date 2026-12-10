@@ -12,7 +12,9 @@ import {
   type ContextRef, type DeliveryRoute,
 } from "../../src/modules/conversations";
 import { AppError } from "../../src/modules/identity";
+import { changeStoreControl } from "../../src/modules/founder-store-control";
 import { conversationRoute, conversationSource, seedConversationFixture } from "../fixtures/conversations";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, truncateIdentityTables, type DisposableDatabase } from "./support";
 
 let disposable: DisposableDatabase;
@@ -75,6 +77,13 @@ test("C05/C18: inbox survives absent merchant routes; blocked buyer delivery is 
 
 test("C06/C07: four exchanges retain exact parents and target the correct interleaved buyer", async () => {
   const { message: first } = await openOrReuseAndAppend(db, inquiry());
+  const [admin] = await db.insert(users).values({
+    email: "founder@example.test", passwordHash: "fixture", isPlatformAdmin: true,
+  }).returning({ id: users.id });
+  const { principal } = await seedVerifiedFounder(db, admin);
+  await changeStoreControl(db, principal, {
+    storeId: f.first.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   const { message: other } = await openOrReuseAndAppend(db, inquiry(f.otherBuyer));
   await appendReply(db, sellerReply(other));
   let parent = first;

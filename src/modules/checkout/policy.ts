@@ -11,7 +11,7 @@ import {
   type SalesFlowPolicy,
 } from "./sales-policy";
 
-export type StoreSalesSettings = {
+type SalesFlowSettings = {
   status: "draft" | "active" | "suspended";
   telegramDefaultZoneId: string | null;
   fulfillmentMethod: (typeof stores.$inferSelect)["fulfillmentMethod"];
@@ -24,6 +24,11 @@ export type StoreSalesSettings = {
   inventoryTrackingEnabled: boolean;
 };
 
+export type StoreSalesSettings = SalesFlowSettings & {
+  orderIntakeEnabled: boolean;
+  orderIntakeRevision: number;
+};
+
 export async function loadSalesSettings(
   executor: Executor,
   storeId: string,
@@ -32,6 +37,8 @@ export async function loadSalesSettings(
   const query = executor
     .select({
       status: stores.status,
+      orderIntakeEnabled: stores.orderIntakeEnabled,
+      orderIntakeRevision: stores.orderIntakeRevision,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
       fulfillmentMethod: stores.fulfillmentMethod,
       pickupInstructionsAr: stores.pickupInstructionsAr,
@@ -50,6 +57,11 @@ export async function loadSalesSettings(
   return store;
 }
 
+export function assertOrderIntakeOpen(store: StoreSalesSettings): void {
+  if (store.status !== "active") throw new AppError("store_inactive", 409);
+  if (!store.orderIntakeEnabled) throw new AppError("store_orders_paused", 409);
+}
+
 export function walletIsReady(
   wallet: Pick<ManualWalletSettings, "enabled" | "recipientName" | "recipientPhone">,
 ): boolean {
@@ -57,7 +69,7 @@ export function walletIsReady(
 }
 
 export function policyFromSalesSettings(
-  store: StoreSalesSettings,
+  store: SalesFlowSettings,
   methods: Parameters<typeof resolveSalesFlowPolicy>[0]["paymentMethods"],
   wallet: Pick<ManualWalletSettings, "enabled" | "recipientName" | "recipientPhone">,
 ): SalesFlowPolicy {
@@ -94,13 +106,15 @@ export function pickupWalletMatchesQuote(
 export async function loadCheckoutPolicy(
   executor: Executor,
   storeId: string,
-  options: { lock?: boolean } = {},
+  options: { lock?: boolean; lockStore?: boolean } = {},
 ): Promise<{
   store: StoreSalesSettings;
   policy: SalesFlowPolicy;
   wallet: ManualWalletSettings;
 }> {
-  const store = await loadSalesSettings(executor, storeId, options);
+  const store = await loadSalesSettings(executor, storeId, {
+    lock: options.lock || options.lockStore,
+  });
   const { methods, wallet } = await getCheckoutPaymentOptions(executor, storeId, options);
   return { store, wallet, policy: policyFromSalesSettings(store, methods, wallet) };
 }

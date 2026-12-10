@@ -33,4 +33,6 @@ The shared runtime role is not a per-user authorization boundary. Keep `listAdmi
 
 The restricted-role PostgreSQL regression in `tests/db/founder-read-projections.test.ts` demonstrates INSERT-only denial, SELECT+INSERT success, UPDATE/DELETE denial, and merchant denial. Verify database TRUNCATE denial in the environment as above. A missing grant is a release blocker for the audit viewer, not a reason to bypass Founder authorization.
 
+Support Lite now distinguishes stored `orderIntakeEnabled` from effective `acceptingNewOrders` (active lifecycle and intake enabled). These are checkout policy facts; they do not imply catalog readiness, a connected bot, or recent successful bot operation. Bot evidence and its Unknown state are unchanged.
+
 If rolling back the reader, leave the table and its data intact. Revoking SELECT may be considered only with separate approval after confirming no deployed reader needs it; retain INSERT.

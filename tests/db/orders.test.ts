@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { changeStoreControl } from "../../src/modules/founder-store-control";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -236,9 +237,12 @@ async function reservationRows(orderId: string) {
     .where(eq(inventoryReservations.orderId, orderId));
 }
 
-test("runs COD from acceptance through shipment, delivery and collection with audit and stable totals", async () => {
+test("runs existing COD through shipment, delivery and collection while intake is paused", async () => {
   const setup = await setupStore({ onHand: 5 });
   const placed = await placeOrder(setup, { quantity: 2 });
+  await changeStoreControl(db, setup.admin, {
+    storeId: setup.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   const orderId = placed.order.id;
   const originalSubtotal = placed.order.subtotalMinor;
   const originalShipping = placed.order.shippingFeeMinor;
@@ -382,6 +386,9 @@ test("runs COD from acceptance through shipment, delivery and collection with au
 test("pre-shipment cancel releases once without restocking and rejects later commands", async () => {
   const setup = await setupStore({ onHand: 5 });
   const placed = await placeOrder(setup, { quantity: 2 });
+  await changeStoreControl(db, setup.admin, {
+    storeId: setup.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   const orderId = placed.order.id;
   const accepted = await command(setup, orderId, 0, "accept");
   expect(accepted.order.fulfillmentStatus).toBe("accepted");
@@ -653,6 +660,9 @@ test("rejects stale versions, wrong merchants and cross-store order URLs", async
 test("requires reasons before shipping and keeps physical return restock separate", async () => {
   const setup = await setupStore({ onHand: 5 });
   const placed = await placeOrder(setup, { quantity: 2 });
+  await changeStoreControl(db, setup.admin, {
+    storeId: setup.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
   const orderId = placed.order.id;
 
   await expect(command(setup, orderId, 0, "cancel")).rejects.toMatchObject({

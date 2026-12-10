@@ -68,6 +68,7 @@ export type ChannelBotCopy = {
   noZones: string;
   checkoutInvalid: string;
   checkoutStale: string;
+  storeOrdersPaused: string;
   checkoutOutOfStock: string;
   cartAvailableQuantity: (quantity: number) => string;
   checkoutUnavailable: string;
@@ -192,6 +193,7 @@ const ar: ChannelBotCopy = {
   noZones: "لا توجد مناطق شحن متاحة الآن. تواصل مع المتجر.",
   checkoutInvalid: "القيمة غير صالحة. أرسلها مرة أخرى.",
   checkoutStale: "تغيّر السعر أو الشحن أو الطلب. راجع السلة ثم أعد الطلب.",
+  storeOrdersPaused: "المتجر لا يستقبل طلبات جديدة مؤقتًا. يمكنك متابعة التصفح أو تعديل سلتك.",
   checkoutOutOfStock: "المخزون لا يكفي. قلّل الكمية أو أزل الصنف من السلة.",
   cartAvailableQuantity: (quantity) => `المتاح: ${quantity}`,
   checkoutUnavailable: "أحد عناصر الطلب لم يعد متاحًا. راجع السلة.",
@@ -318,6 +320,7 @@ const en: ChannelBotCopy = {
   noZones: "No shipping zones are available now. Contact the store.",
   checkoutInvalid: "That value is invalid. Send it again.",
   checkoutStale: "The price, shipping or order changed. Review your cart and order again.",
+  storeOrdersPaused: "This store is temporarily not accepting new orders. You can still browse or edit your cart.",
   checkoutOutOfStock: "There is not enough stock. Reduce the quantity or remove the item from the cart.",
   cartAvailableQuantity: (quantity) => `Available: ${quantity}`,
   checkoutUnavailable: "An item in this order is no longer available. Review your cart.",

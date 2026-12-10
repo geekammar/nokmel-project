@@ -1,7 +1,7 @@
 import { assertManagedConfirmation } from "./managed-bot-binding";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { channelConnections, channelLinkAttempts } from "@/db/schema";
+import { channelConnections, channelLinkAttempts, stores } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -44,6 +44,14 @@ export async function confirmTelegramBotLink(
       }
       return { replayed: true as const, expired: false as const };
     }
+
+    // Founder draft activation locks the store before its readiness witness.
+    // Managed confirmation also checks the store; take that lock first to
+    // avoid a store -> connection / connection -> store deadlock.
+    const [store] = await tx.select({ id: stores.id, status: stores.status })
+      .from(stores).where(eq(stores.id, access.storeId)).for("share").limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
 
     const [connection] = await tx
       .select()
