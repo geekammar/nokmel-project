@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type RefObject } from "react";
 import { founderMfaCopy } from "@/i18n/founder-mfa";
 import type { IdentityCopy } from "@/i18n/identity";
 import { FounderMfaForm } from "./founder-mfa-form";
 
 type Phase = "idle" | "required" | "verified" | "cancelled";
 
-export function useFounderStepUp() {
+export function useFounderStepUp(trigger: RefObject<HTMLButtonElement | null>) {
   const [phase, setPhase] = useState<Phase>("idle");
   const handleError = useCallback((caught: unknown) => {
     if (!(caught instanceof Error) || caught.message !== "mfa_step_up_required") return false;
@@ -15,8 +15,14 @@ export function useFounderStepUp() {
     return true;
   }, []);
   const reset = useCallback(() => setPhase("idle"), []);
-  const verified = useCallback(() => setPhase("verified"), []);
-  const cancelled = useCallback(() => setPhase("cancelled"), []);
+  const verified = useCallback(() => {
+    setPhase("verified");
+    trigger.current?.focus();
+  }, [trigger]);
+  const cancelled = useCallback(() => {
+    setPhase("cancelled");
+    trigger.current?.focus();
+  }, [trigger]);
 
   return {
     required: phase === "required",

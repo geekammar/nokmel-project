@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { founderMfaCopy } from "@/i18n/founder-mfa";
 import type { IdentityCopy } from "@/i18n/identity";
@@ -29,6 +29,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
   const copy = founderMfaCopy[locale];
   const ready = useSyncExternalStore(subscribe, () => true, () => false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stepUpCodeId = useId();
   const [action, setAction] = useState<"activate" | "confirm-initial" | "verify" | "recover" | "enroll">(
     mode === "activation" ? "activate" : "verify",
   );
@@ -133,7 +134,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
   const activating = action === "activate";
   const initial = mode === "activation";
   const form = {
-    fieldId: "founder-mfa-code", code, disabled: !ready || pending, error, onSubmit: submit,
+    fieldId: csrf ? stepUpCodeId : "founder-mfa-code", code, disabled: !ready || pending, error, onSubmit: submit,
     onCodeChange: (value: string) => {
       setCode(activating || recovery ? value : normalizeAuthenticatorDigits(value));
       setError(undefined);

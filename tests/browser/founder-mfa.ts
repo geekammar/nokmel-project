@@ -237,8 +237,9 @@ async function main() {
     const storeOperationKey = firstCreateKeys[0];
 
     stage = "step-up cancellation keeps the store input and operation key";
-    await stepUp.getByRole("button", { name: "Cancel", exact: true }).click();
+    await stepUp.getByRole("button", { name: "Cancel verification", exact: true }).click();
     await expect(stepUp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeFocused();
     await expect(page.getByText("Verification cancelled. Your input is still here; retry the action when ready.", { exact: true }))
       .toBeVisible();
     await expect(page.locator("#store-name")).toHaveValue("Isolated browser store");
@@ -253,15 +254,16 @@ async function main() {
     expect(retriedCreateKeys[1]).toBe(storeOperationKey);
 
     stage = "invalid step-up code keeps the form and shows feedback";
-    await stepUp.locator("#founder-mfa-code").fill("000000");
+    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill("000000");
     await stepUp.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(stepUp.getByRole("alert")).toContainText("invalid or already used");
     await expect(stepUp).toBeVisible();
 
     stage = "step-up verification dismisses without replaying the store action";
-    await stepUp.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
+    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await authenticatorCode(seed, true));
     await stepUp.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(stepUp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeFocused();
     await expect(page.getByText("Verified for five minutes. You can retry your action.", { exact: true })).toBeVisible();
     await expect(page.locator("#store-name")).toHaveValue("Isolated browser store");
     expect((operationKeys.get("/api/admin/stores") ?? [])).toHaveLength(2);
@@ -306,8 +308,22 @@ async function main() {
     expect(firstInviteKeys).toHaveLength(1);
     const inviteOperationKey = firstInviteKeys[0];
 
+    stage = "concurrent Arabic prompts keep each label bound to its own input";
+    const disableButton = page.getByRole("button", { name: "تعطيل الحساب", exact: true });
+    await disableButton.click();
+    await expect(arabicStepUp).toHaveCount(2);
+    expect(await arabicStepUp.evaluateAll((prompts) => {
+      const labels = prompts.map((prompt) => prompt.querySelector("label"));
+      return labels.every((label, index) => label?.control === prompts[index].querySelector("input")) &&
+        labels[0]?.htmlFor !== labels[1]?.htmlFor;
+    })).toBe(true);
+    const disablePrompt = arabicStepUp.filter({ has: page.locator("h2:focus") });
+    await disablePrompt.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
+    await expect(arabicStepUp).toHaveCount(1);
+    await expect(disableButton).toBeFocused();
+
     stage = "Arabic step-up cancellation preserves the invitation input";
-    await arabicStepUp.getByRole("button", { name: "إلغاء", exact: true }).click();
+    await arabicStepUp.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
     await expect(page.getByText("أُلغي التحقق. ما أدخلته محفوظ؛ أعد الإجراء عندما تكون جاهزاً.", { exact: true }))
       .toBeVisible();
@@ -320,10 +336,10 @@ async function main() {
     const retriedInviteKeys = operationKeys.get(invitePath) ?? [];
     expect(retriedInviteKeys).toHaveLength(2);
     expect(retriedInviteKeys[1]).toBe(inviteOperationKey);
-    await arabicStepUp.locator("#founder-mfa-code").fill("000000");
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill("000000");
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp.getByRole("alert")).toContainText("الرمز غير صالح أو استُخدم بالفعل");
-    await arabicStepUp.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
     await expect(page.getByText("تم التحقق لمدة خمس دقائق. يمكنك إعادة الإجراء.", { exact: true })).toBeVisible();
@@ -344,7 +360,7 @@ async function main() {
     await page.getByRole("button", { name: "إلغاء", exact: true }).click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
-    await arabicStepUp.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
     await page.getByRole("button", { name: "إلغاء", exact: true }).click();
@@ -361,7 +377,7 @@ async function main() {
     await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
-    await arabicStepUp.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
+    await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
     await page.getByRole("button", { name: "تعطيل الحساب", exact: true }).click();

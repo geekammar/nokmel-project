@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FounderStepUp, FounderStepUpNotice, useFounderStepUp } from "./founder-step-up";
@@ -23,7 +23,8 @@ export function RevokeInvitationButton({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const stepUp = useFounderStepUp();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const stepUp = useFounderStepUp(trigger);
 
   async function revoke() {
     if (!window.confirm(copy.confirmRevoke)) return;
@@ -44,7 +45,7 @@ export function RevokeInvitationButton({
   return (
     <>
       <span className="inline-action">
-        <button className="button button-small button-secondary" type="button" onClick={revoke} disabled={pending}>
+        <button ref={trigger} className="button button-small button-secondary" type="button" onClick={revoke} disabled={pending}>
           {pending ? copy.revoking : copy.revoke}
         </button>
         {error ? <span className="inline-error" role="alert">{error}</span> : null}

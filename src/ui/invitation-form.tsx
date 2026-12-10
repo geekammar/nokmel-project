@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FounderStepUp, FounderStepUpNotice, useFounderStepUp } from "./founder-step-up";
@@ -40,7 +40,8 @@ export function InvitationForm({
   const [notice, setNotice] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const stepUp = useFounderStepUp();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const stepUp = useFounderStepUp(trigger);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -128,7 +129,7 @@ export function InvitationForm({
         </div>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="form-notice" role="status">{notice}</p> : null}
-        <button className="button" type="submit" disabled={pending}>
+        <button ref={trigger} className="button" type="submit" disabled={pending}>
           {pending ? copy.sending : copy.sendInvite}
         </button>
         {inviteUrl ? (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FounderStepUp, FounderStepUpNotice, useFounderStepUp } from "./founder-step-up";
@@ -24,7 +24,8 @@ export function CreateStoreForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const stepUp = useFounderStepUp();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const stepUp = useFounderStepUp(trigger);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,7 +64,7 @@ export function CreateStoreForm({
         </div>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {success ? <p className="form-success" role="status">{success}</p> : null}
-        <button className="button" type="submit" disabled={pending}>
+        <button ref={trigger} className="button" type="submit" disabled={pending}>
           {pending ? copy.creating : copy.create}
         </button>
       </form>
