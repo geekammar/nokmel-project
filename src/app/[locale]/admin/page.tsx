@@ -99,7 +99,7 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
                           <span className={`badge ${acceptanceClass(acceptance)}`}>{acceptanceLabel}</span>
                         </div>
                         <span className="muted">
-                          {founder.list.created} {formatFounderDateTime(locale, store.createdAt)}
+                          {founder.list.created} {formatFounderDateTime(locale, store.createdAt)} UTC
                         </span>
                       </div>
                       <div className="store-admin-actions">
