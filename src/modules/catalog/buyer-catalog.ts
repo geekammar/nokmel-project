@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, lt, or, type SelectedFields } from "drizzle-orm";
+import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products, stores } from "@/db/schema";
 import { assertUuid } from "../identity";
@@ -39,8 +39,25 @@ function likePattern(query: string): string {
   return `%${query.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
 }
 
-function buyerCatalogRows<T extends SelectedFields>(db: Executor, fields: T) {
-  return db.select(fields).from(products)
+function buyerCatalogRows(db: Executor) {
+  return db.select({
+    id: products.id,
+    skuId: productSkus.id,
+    slug: products.slug,
+    nameAr: products.nameAr,
+    nameEn: products.nameEn,
+    descriptionAr: products.descriptionAr,
+    descriptionEn: products.descriptionEn,
+    categoryId: categories.id,
+    categorySlug: categories.slug,
+    categoryNameAr: categories.nameAr,
+    categoryNameEn: categories.nameEn,
+    priceMinor: productSkus.priceMinor,
+    onHand: inventory.onHand,
+    inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
+    saleEnabled: products.saleEnabled,
+    createdAt: products.createdAt,
+  }).from(products)
     .innerJoin(stores, eq(stores.id, products.storeId))
     .innerJoin(categories, and(
       eq(categories.id, products.categoryId), eq(categories.storeId, products.storeId),
@@ -60,8 +77,7 @@ function visibleProducts(storeId: string) {
 export async function hasPublishedBuyerCatalogItem(
   db: Executor, storeId: string, options: { lock?: boolean } = {},
 ): Promise<boolean> {
-  const query = buyerCatalogRows(db, { id: products.id })
-    .where(visibleProducts(storeId)).limit(1);
+  const query = buyerCatalogRows(db).where(visibleProducts(storeId)).limit(1);
   // On activation, hold a visible item and its supporting rows through commit.
   const rows = await (options.lock ? query.for("share", { of: [products, categories, productSkus, inventory] }) : query);
   return rows.length > 0;
@@ -92,24 +108,7 @@ export async function getBuyerCatalog(
       : assertBuyerSearchQuery(input.query);
   const pattern = query ? likePattern(query) : undefined;
 
-  const rows = await buyerCatalogRows(db, {
-      id: products.id,
-      skuId: productSkus.id,
-      slug: products.slug,
-      nameAr: products.nameAr,
-      nameEn: products.nameEn,
-      descriptionAr: products.descriptionAr,
-      descriptionEn: products.descriptionEn,
-      categoryId: categories.id,
-      categorySlug: categories.slug,
-      categoryNameAr: categories.nameAr,
-      categoryNameEn: categories.nameEn,
-      priceMinor: productSkus.priceMinor,
-      onHand: inventory.onHand,
-      inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
-      saleEnabled: products.saleEnabled,
-      createdAt: products.createdAt,
-    })
+  const rows = await buyerCatalogRows(db)
     .where(
       and(
         visibleProducts(storeId),
