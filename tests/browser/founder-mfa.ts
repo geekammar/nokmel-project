@@ -412,18 +412,21 @@ async function main() {
       try {
         const invitePage = await recipient.newPage();
         invitePage.setDefaultTimeout(45_000);
-        stage = `${locale} old link is invalid and the replacement refuses link-only acceptance`;
+        stage = `${locale} old link is invalid`;
         await invitePage.goto(oldLink);
         await expect(invitePage.getByRole("alert"))
           .toHaveText(arabic ? "أُلغيت هذه الدعوة." : "This invitation was revoked.");
+        stage = `${locale} the same tab loads the replacement fragment`;
         await invitePage.goto(link);
         await expect(invitePage.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
         await expect(invitePage.locator("#recipient-code")).toBeVisible();
         await invitePage.locator("#invite-password").fill(password);
         await invitePage.locator("#invite-confirm").fill(password);
+        stage = `${locale} the replacement refuses link-only acceptance`;
         const accept = invitePage.locator("form").getByRole("button", { name: arabic ? "قبول الدعوة" : "Accept invitation", exact: true });
         await accept.click();
-        await expect(invitePage.getByRole("alert")).toBeVisible();
+        await expect(invitePage.getByRole("alert")).toHaveText(arabic
+          ? "أدخل رمز التحقق الصحيح لهذه الدعوة." : "Enter the correct verification code for this invitation.");
         expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
         expect(await invitePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         stage = `${locale} independent code creates the recipient membership`;
