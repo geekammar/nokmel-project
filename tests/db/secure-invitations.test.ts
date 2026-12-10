@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import * as schema from "../../src/db/schema";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
   administrativeAuditEvents, invitationRecipientProofs, invitations, memberships, operationKeys, sessions, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
-import { bootstrapFirstAdmin, hashPassword } from "../../src/modules/identity";
+import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword } from "../../src/modules/identity";
 import {
-  acceptInvitation, createDraftStore, inspectInvitation, issueInvitation, reissueInvitation, revokeInvitation,
+  acceptInvitation, createDraftStore, inspectInvitation, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
 } from "../../src/modules/stores";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, truncateIdentityTables, type DisposableDatabase } from "./support";
@@ -221,4 +224,52 @@ test("mandatory audit failures roll back issue, revoke, reissue, proof consumpti
   expect(replacement.replayed).toBe(false);
   expect(await issueInvitation(db, principal, issueInput)).toMatchObject({ replayed: false });
   expect(await acceptInvitation(db, { ...replacement, password })).toMatchObject({ newAccount: true });
+});
+
+
+test("invitation lifecycle works under least-privilege runtime grants", async () => {
+  const { founder, principal, store } = await setup();
+  const role = sql.identifier(`invite_runtime_${randomUUID().replaceAll("-", "")}`);
+  const client = postgres(isolated.url, { max: 1, prepare: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select, insert, update on users, sessions, invitations to ${role}`);
+    await db.execute(sql`grant select, update on stores, founder_mfa_factors to ${role}`);
+    await db.execute(sql`grant select, insert on memberships, operation_keys, administrative_audit_events to ${role}`);
+    await db.execute(sql`grant select, insert, delete on invitation_recipient_proofs to ${role}`);
+    await db.execute(sql`grant update (failed_attempts) on invitation_recipient_proofs to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+    const [privileges] = await runtime.execute<{ hash_update: boolean; truncate: boolean; failed_update: boolean }>(sql`
+      select has_column_privilege(current_user, 'invitation_recipient_proofs', 'code_hash', 'UPDATE') as hash_update,
+             has_table_privilege(current_user, 'invitation_recipient_proofs', 'TRUNCATE') as truncate,
+             has_column_privilege(current_user, 'invitation_recipient_proofs', 'failed_attempts', 'UPDATE') as failed_update
+    `);
+    expect(privileges).toEqual({ hash_update: false, truncate: false, failed_update: true });
+
+    const issued = await issueInvitation(runtime, principal, {
+      storeId: store.id, email, role: "owner", operationKey: randomUUID(),
+    });
+    await expect(acceptInvitation(runtime, { ...issued, verificationCode: "wrong", password }))
+      .rejects.toMatchObject({ code: "invitation_proof_invalid" });
+    const replacement = await reissueInvitation(runtime, principal, {
+      storeId: store.id, invitationId: issued.invitation.id, operationKey: randomUUID(),
+    });
+    await expect(acceptInvitation(runtime, { ...issued, password })).rejects.toMatchObject({ code: "invitation_revoked" });
+    await expect(acceptInvitation(runtime, { ...replacement, password })).resolves.toMatchObject({ newAccount: true });
+    const legacyToken = generateOpaqueToken();
+    const [legacy] = await db.insert(invitations).values({
+      storeId: store.id, email: "legacy-runtime@example.test", role: "member", tokenHash: hashToken(legacyToken),
+      createdBy: founder.id, expiresAt: new Date(Date.now() + 3_600_000),
+    }).returning({ id: invitations.id });
+    await expect(prepareInvitationRecipient(runtime, principal, {
+      storeId: store.id, invitationId: legacy.id, operationKey: randomUUID(),
+    })).resolves.toMatchObject({ verificationCode: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    await expect(revokeInvitation(runtime, principal, legacy.id)).resolves.toMatchObject({ status: "revoked" });
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
