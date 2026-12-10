@@ -325,7 +325,9 @@ async function main() {
     stage = "Arabic step-up cancellation preserves the invitation input";
     await arabicStepUp.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
-    await expect(page.getByText("أُلغي التحقق. ما أدخلته محفوظ؛ أعد الإجراء عندما تكون جاهزاً.", { exact: true }))
+    await expect(page.getByRole("button", { name: "إنشاء دعوة", exact: true })).toBeFocused();
+    const invitationStack = page.locator(".admin-stack").filter({ has: page.locator("#invite-email") });
+    await expect(invitationStack.getByText("أُلغي التحقق. ما أدخلته محفوظ؛ أعد الإجراء عندما تكون جاهزاً.", { exact: true }))
       .toBeVisible();
     await expect(page.locator("#invite-email")).toHaveValue("invite-browser@example.test");
     expect((operationKeys.get(invitePath) ?? [])).toHaveLength(1);
