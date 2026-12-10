@@ -126,11 +126,12 @@ async function withPendingChallenge<T>(
   return db.transaction(async (tx) => {
     const user = await lockFounder(tx, identity.userId);
     const factor = await lockMfaFactor(tx, user.id);
-    const [challenge] = await tx.select().from(founderMfaChallenges).where(predicate).for("update");
+    // Consume the challenge under its row lock using the runtime's DELETE grant.
+    // A failed proof rolls the deletion back with the rest of this transaction.
+    const [challenge] = await tx.delete(founderMfaChallenges).where(predicate).returning();
     const now = await databaseTime(tx);
     if (!challenge || challenge.userId !== user.id || challenge.expiresAt <= now
       || challenge.passwordBinding !== hashToken(user.passwordHash)) expired();
-    await tx.delete(founderMfaChallenges).where(predicate);
     return complete({ tx, user, factor, challenge, now });
   });
 }

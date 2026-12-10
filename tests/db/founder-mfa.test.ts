@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { generateSync } from "otplib";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   administrativeAuditEvents, authThrottles, founderMfaChallenges, founderMfaFactors, founderRecoveryCodes,
   invitations, memberships, sessions, stores, users,
 } from "../../src/db/schema";
+import * as schema from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
   authenticateSession, bootstrapFirstAdmin, cancelMfaChallenge, disableUserAccount, finishFounderEnrollment,
@@ -28,11 +31,13 @@ const PREAUTH = "browser-a";
 let db: Database;
 let other: Database;
 let observer: Database;
+let databaseUrl: string;
 let dispose: () => Promise<void>;
 
 beforeAll(async () => {
   configureTestMfa();
   const isolated = await createDisposableDatabase("founder_mfa");
+  databaseUrl = isolated.url;
   const connections = [openDatabase(isolated.url), openDatabase(isolated.url), openDatabase(isolated.url)];
   [db, other, observer] = connections.map((connection) => connection.db);
   dispose = async () => {
@@ -313,6 +318,39 @@ test("activation expires after ten minutes, is digest-only and is replaced on re
   const replacement = await issueFounderActivationCode(db, user.id);
   await expect(startFounderEnrollment(db, { ...pending, code })).rejects.toMatchObject({ code: "mfa_invalid" });
   await expect(startFounderEnrollment(db, { ...pending, code: replacement })).resolves.toHaveProperty("seed");
+});
+
+test("mobile enrollment works with Staging runtime privileges on challenge rows", async () => {
+  const user = await bootstrapFirstAdmin(db, { email: EMAIL, password: PASSWORD });
+  const pending = await challenge();
+  const code = await issueFounderActivationCode(db, user.id);
+  const roleName = `founder_runtime_${randomUUID().replaceAll("-", "")}`;
+  const role = sql.identifier(roleName);
+  const client = postgres(databaseUrl, { max: 1, prepare: false });
+  const runtime = drizzle(client, { schema });
+
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select, insert, delete on founder_mfa_challenges, founder_recovery_codes to ${role}`);
+    await db.execute(sql`grant select, insert, update, delete on founder_mfa_factors to ${role}`);
+    await db.execute(sql`grant select, insert, update on users, sessions, auth_throttles to ${role}`);
+    await db.execute(sql`grant insert on administrative_audit_events to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+    const [permissions] = await runtime.execute<{ can_update: boolean }>(sql`
+      select has_any_column_privilege(current_user, 'founder_mfa_challenges', 'UPDATE') as can_update
+    `);
+    expect(permissions.can_update).toBe(false);
+    const setup = await startFounderEnrollment(runtime, { ...pending, code });
+    const input = { token: setup.token, preauthToken: PREAUTH, code: await currentCode(setup.seed) };
+    const result = await finishFounderEnrollment(runtime, input);
+    expect(result.recoveryCodes).toHaveLength(8);
+    await expect(finishFounderEnrollment(runtime, input)).rejects.toMatchObject({ code: "mfa_expired" });
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
 
 test("activation requires the matching founder, environment, browser and purpose", async () => {
