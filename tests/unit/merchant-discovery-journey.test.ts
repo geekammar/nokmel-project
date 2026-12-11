@@ -9,9 +9,6 @@ test("isCompletedOrderSale distinguishes created, uncollected, cancelled, return
     fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "delivered", paymentStatus: "wallet_verified",
   })).toBe(true);
   expect(isCompletedOrderSale({
-    fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "collected", paymentStatus: "wallet_verified",
-  })).toBe(true);
-  expect(isCompletedOrderSale({
     fulfillmentMethod: "pickup", paymentMethod: "manual_wallet", fulfillmentStatus: "collected", paymentStatus: "wallet_verified",
   })).toBe(true);
 
@@ -24,6 +21,7 @@ test("isCompletedOrderSale distinguishes created, uncollected, cancelled, return
     { fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "delivered", paymentStatus: "wallet_under_review" },
     { fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "delivered", paymentStatus: "wallet_refund_due" },
     { fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "shipped", paymentStatus: "wallet_verified" },
+    { fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "collected", paymentStatus: "wallet_verified" },
     { fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "returned", paymentStatus: "wallet_verified" },
     { fulfillmentMethod: "pickup", paymentMethod: "manual_wallet", fulfillmentStatus: "ready_for_pickup", paymentStatus: "wallet_verified" },
     { fulfillmentMethod: "pickup", paymentMethod: "cod", fulfillmentStatus: "collected", paymentStatus: "cod_collected" },
