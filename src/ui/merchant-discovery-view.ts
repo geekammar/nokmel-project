@@ -138,20 +138,19 @@ export function optionalDate(form: FormData, name: string): string | undefined {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
 }
 
-/** Convert a datetime-local value using the browser's local zone to a UTC instant. */
-export function instantFromLocal(form: FormData, name: string): string | undefined {
+/** The wall-clock value entered in the datetime control is explicitly UTC. */
+export function instantFromUtcInput(form: FormData, name: string, original?: string): string | undefined {
   const value = optionalText(form, name);
   if (value === undefined) return undefined;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+  if (original && value === utcInputValue(original)) return original;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return "";
+  const instant = `${value}:00.000Z`;
+  const parsed = new Date(instant);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString() === instant ? instant : "";
 }
 
-export function localInputValue(instant: string): string {
-  if (!instant) return "";
-  const date = new Date(instant);
-  if (Number.isNaN(date.getTime())) return "";
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+export function utcInputValue(instant: string): string {
+  return instant.slice(0, 16);
 }
 
 /** Drop undefined values so adapters send only the fields the founder touched. */

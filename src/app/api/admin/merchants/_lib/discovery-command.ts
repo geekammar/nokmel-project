@@ -28,5 +28,8 @@ export async function discoveryCommand(
   }
   const payload = { ...body };
   delete payload.command;
+  if (command === "create" && !Object.hasOwn(payload, "expectedStoreId")) {
+    throw new AppError("invalid_input", 400, { field: "expectedStoreId" });
+  }
   return { db, admin, command, payload };
 }

@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { getJson, postJson } from "./api";
 import { CheckField, FieldGroup, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
 import { useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
+import { DiscoveryPickerField, DiscoveryPickerNavigation, useDiscoveryPicker, type PickerPage } from "./founder-discovery-picker";
 import { optionalDate, optionalInteger, optionalText } from "./merchant-discovery-view";
 
 type ProfileValue = {
@@ -50,6 +51,9 @@ type ProfileValue = {
 type MutationResult = { profileId: string; revision: number; changed: boolean; replayed: boolean };
 type StoreChoice = { id: string; name: string; lifecycleStatus: "draft" | "active" | "suspended" };
 type StoreLink = { id: string; name: string };
+type ProfileSnapshot = ProfileValue & { revision: number; archivedAt: string | null };
+type EditableField = Exclude<keyof ProfileValue, "id" | "storeId" | "storeName">;
+type ProfilePatch = Partial<Pick<ProfileValue, EditableField>>;
 
 const channels = ["telegram", "whatsapp", "instagram", "facebook", "marketplace", "web_store", "in_person", "other"] as const;
 
@@ -57,30 +61,40 @@ function options(map: Record<string, string>) {
   return Object.entries(map).map(([value, label]) => ({ value, label }));
 }
 
+function sameField(left: unknown, right: unknown) {
+  return JSON.stringify(Array.isArray(left) ? [...left].sort() : left)
+    === JSON.stringify(Array.isArray(right) ? [...right].sort() : right);
+}
+
 export function MerchantProfileEditor({
-  locale, csrf, copy, errors, profile, revision, archived, unlinkedStores, pickerQuery, back,
+  locale, csrf, copy, errors, profile: initialProfile, unlinkedStores, pickerQuery, back,
 }: {
   locale: "ar" | "en";
   csrf: string;
   copy: MerchantDiscoveryCopy;
   errors: IdentityCopy["errors"];
-  profile: ProfileValue;
-  revision: number;
-  archived: boolean;
-  unlinkedStores: StoreChoice[];
+  profile: ProfileSnapshot;
+  unlinkedStores: PickerPage<StoreChoice>;
   pickerQuery: string;
   back: string | null;
 }) {
-  const [currentRevision, setCurrentRevision] = useState(revision);
-  const revisionForWrite = Math.max(currentRevision, revision);
-  const [isArchived, setIsArchived] = useState(archived);
-  const [linked, setLinked] = useState<StoreLink | null>(
-    profile.storeId && profile.storeName
-      ? { id: profile.storeId, name: profile.storeName }
-      : null,
-  );
+  const [current, setCurrent] = useState(initialProfile);
+  const [editor, setEditor] = useState({ base: current, draft: initialProfile, version: 0 });
+  const [overlap, setOverlap] = useState<EditableField[]>([]);
+  const [confirmationVersion, setConfirmationVersion] = useState(0);
+  const submittedPatch = useRef<ProfilePatch>({});
+  const profile = editor.draft;
+  const revisionForWrite = current.revision;
+  const isArchived = current.archivedAt !== null;
+  const linked: StoreLink | null = current.storeId
+    ? { id: current.storeId, name: current.storeName ?? copy.common.unknown }
+    : null;
   const [formError, setFormError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [storeQuery, setStoreQuery] = useState(pickerQuery);
+  const storePicker = useDiscoveryPicker(unlinkedStores, "/api/admin/merchants/unlinked-stores");
   const editTrigger = useRef<HTMLButtonElement>(null);
+  const editAlert = useRef<HTMLParagraphElement>(null);
   const associateTrigger = useRef<HTMLButtonElement>(null);
   const lifecycleTrigger = useRef<HTMLButtonElement>(null);
   const editKey = useOperationKey();
@@ -88,17 +102,27 @@ export function MerchantProfileEditor({
   const unlinkKey = useOperationKey();
   const archiveKey = useOperationKey();
 
-  async function refresh(): Promise<boolean> {
+  async function refresh(editMode?: "saved" | "conflict"): Promise<boolean> {
     try {
-      const result = await getJson<{ profile: ProfileValue & { revision: number; archived: boolean } }>(
+      const { profile: latest } = await getJson<{ profile: ProfileSnapshot }>(
         `/api/admin/merchants/${profile.id}`,
         { timeoutMs: 10_000 },
       );
-      setCurrentRevision(result.profile.revision);
-      setIsArchived(result.profile.archived);
-      setLinked(result.profile.storeId && result.profile.storeName
-        ? { id: result.profile.storeId, name: result.profile.storeName }
-        : null);
+      setCurrent(latest);
+      setConfirmationVersion((value) => value + 1);
+      if (editMode) {
+        const draft = { ...latest };
+        const conflicts: EditableField[] = [];
+        if (editMode === "conflict") {
+          for (const field of Object.keys(submittedPatch.current) as EditableField[]) {
+            const value = submittedPatch.current[field];
+            if (!sameField(latest[field], value) && !sameField(latest[field], editor.base[field])) conflicts.push(field);
+            Object.assign(draft, { [field]: value });
+          }
+        }
+        setOverlap(conflicts);
+        setEditor((previous) => ({ base: latest, draft, version: previous.version + 1 }));
+      }
       return true;
     } catch {
       return false;
@@ -108,11 +132,13 @@ export function MerchantProfileEditor({
   const edit = useDiscoverySubmit<MutationResult>({
     errors,
     trigger: editTrigger,
-    after: () => refresh(),
+    after: () => refresh("saved"),
+    resetOperation: editKey.reset,
     success: () => copy.profile.editSuccess,
-    conflict: refresh,
+    conflict: () => refresh("conflict"),
     conflictMessage: copy.profile.conflict,
     refreshFailedMessage: copy.profile.conflictRefreshFailed,
+    postWriteRefreshFailedMessage: copy.profile.savedRefreshFailed,
     networkMessage: errors.network,
   });
   const associate = useDiscoverySubmit<MutationResult>({
@@ -120,9 +146,11 @@ export function MerchantProfileEditor({
     trigger: associateTrigger,
     after: () => refresh(),
     success: () => (linked ? copy.profile.unlinkSuccess : copy.profile.linkSuccess),
-    conflict: refresh,
+    resetOperation: () => { linkKey.reset(); unlinkKey.reset(); },
+    conflict: () => refresh(),
     conflictMessage: copy.profile.conflict,
     refreshFailedMessage: copy.profile.conflictRefreshFailed,
+    postWriteRefreshFailedMessage: copy.profile.savedRefreshFailed,
     networkMessage: errors.network,
   });
   const lifecycle = useDiscoverySubmit<MutationResult>({
@@ -130,17 +158,16 @@ export function MerchantProfileEditor({
     trigger: lifecycleTrigger,
     after: () => refresh(),
     success: () => (isArchived ? copy.profile.restoreSuccess : copy.profile.archiveSuccess),
-    conflict: refresh,
+    resetOperation: archiveKey.reset,
+    conflict: () => refresh(),
     conflictMessage: copy.profile.conflict,
     refreshFailedMessage: copy.profile.conflictRefreshFailed,
+    postWriteRefreshFailedMessage: copy.profile.savedRefreshFailed,
     networkMessage: errors.network,
   });
-
-  function numberField(form: FormData, name: string): number | undefined | null {
-    const value = optionalInteger(form, name);
-    if (Number.isNaN(value)) return null;
-    return value;
-  }
+  useEffect(() => {
+    if (edit.focusToken && edit.error) editAlert.current?.focus();
+  }, [edit.focusToken, edit.error]);
 
   async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -151,29 +178,21 @@ export function MerchantProfileEditor({
       setFormError(copy.directory.requiredName);
       return;
     }
-    const weeklyMin = numberField(form, "weeklyOrdersMin");
-    const weeklyMax = numberField(form, "weeklyOrdersMax");
-    const catalogMin = numberField(form, "catalogSizeMin");
-    const catalogMax = numberField(form, "catalogSizeMax");
-    const teamSize = numberField(form, "teamSize");
-    if ([weeklyMin, weeklyMax, catalogMin, catalogMax, teamSize].includes(null)) {
-      setFormError(errors.invalid_input);
-      return;
-    }
-    if (weeklyMin !== undefined && weeklyMax !== undefined && weeklyMin !== null && weeklyMax !== null && weeklyMin > weeklyMax) {
-      setFormError(errors.invalid_input);
-      return;
-    }
-    if (catalogMin !== undefined && catalogMax !== undefined && catalogMin !== null && catalogMax !== null && catalogMin > catalogMax) {
+    const weeklyMin = optionalInteger(form, "weeklyOrdersMin");
+    const weeklyMax = optionalInteger(form, "weeklyOrdersMax");
+    const catalogMin = optionalInteger(form, "catalogSizeMin");
+    const catalogMax = optionalInteger(form, "catalogSizeMax");
+    const teamSize = optionalInteger(form, "teamSize");
+    if ([weeklyMin, weeklyMax, catalogMin, catalogMax, teamSize].some(Number.isNaN)) {
       setFormError(errors.invalid_input);
       return;
     }
     const otherChannels = form.getAll("otherChannels").filter((value): value is string => typeof value === "string");
-    const fields: Record<string, unknown> = {
+    const fields: ProfilePatch = {
       displayName,
       businessName: optionalText(form, "businessName"),
       market: optionalText(form, "market"),
-      country: optionalText(form, "country"),
+      country: optionalText(form, "country")?.toUpperCase(),
       category: optionalText(form, "category"),
       segment: optionalText(form, "segment"),
       primaryChannel: optionalText(form, "primaryChannel"),
@@ -202,73 +221,86 @@ export function MerchantProfileEditor({
       followUpDate: optionalDate(form, "followUpDate"),
       nextAction: optionalText(form, "nextAction"),
     };
-    const cleaned = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+    const cleaned = Object.fromEntries((Object.keys(fields) as EditableField[]).flatMap((field) => {
+      const value = fields[field] ?? null;
+      const before = editor.base[field];
+      // Old rows may use an empty list for the same unchecked UI state.
+      if (field === "otherChannels" && value === null && Array.isArray(before) && before.length === 0) return [];
+      return sameField(value, before) ? [] : [[field, value]];
+    })) as ProfilePatch;
     if (Object.keys(cleaned).length === 0) {
       setFormError(errors.invalid_input);
       return;
     }
+    if (overlap.length && !form.has("acceptConflict")) return;
+    const expectedRevision = editor.base.revision;
     await edit.run(async () => {
-      const operationKey = editKey.keyFor({ revision: revisionForWrite, fields: cleaned });
+      submittedPatch.current = cleaned;
+      const operationKey = editKey.keyFor({ revision: expectedRevision, fields: cleaned });
       return postJson<MutationResult>(`/api/admin/merchants/${profile.id}`, {
-        command: "edit", expectedRevision: revisionForWrite, operationKey, fields: cleaned,
+        command: "edit", expectedRevision, operationKey, fields: cleaned,
       }, { csrf });
     });
   }
 
   async function submitLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFormError(null);
+    setLinkError(null);
     const form = new FormData(event.currentTarget);
     const storeId = optionalText(form, "storeId");
     if (!storeId) {
-      setFormError(copy.profile.linkNone);
+      setLinkError(copy.profile.linkNone);
       return;
     }
-    const store = unlinkedStores.find((item) => item.id === storeId) ?? null;
-    const result = await associate.run(async () => {
+    await associate.run(async () => {
       const operationKey = linkKey.keyFor({ command: "link", storeId, revision: revisionForWrite });
       return postJson<MutationResult>(`/api/admin/merchants/${profile.id}`, {
         command: "link", expectedRevision: revisionForWrite, operationKey, storeId,
       }, { csrf });
     });
-    if (result && store) setLinked(store);
+  }
+
+  async function searchStores(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = optionalText(new FormData(event.currentTarget), "storeQ") ?? "";
+    if (await storePicker.load(query ? { q: query } : {})) setStoreQuery(query);
   }
 
   async function submitUnlink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = await associate.run(async () => {
+    await associate.run(async () => {
       const operationKey = unlinkKey.keyFor({ command: "unlink", revision: revisionForWrite });
       return postJson<MutationResult>(`/api/admin/merchants/${profile.id}`, {
         command: "unlink", expectedRevision: revisionForWrite, operationKey,
       }, { csrf });
     });
-    if (result) setLinked(null);
   }
 
   async function submitLifecycle(event: FormEvent<HTMLFormElement>, command: "archive" | "restore") {
     event.preventDefault();
-    const result = await lifecycle.run(async () => {
+    await lifecycle.run(async () => {
       const operationKey = archiveKey.keyFor({ command, revision: revisionForWrite });
       return postJson<MutationResult>(`/api/admin/merchants/${profile.id}`, {
         command, expectedRevision: revisionForWrite, operationKey,
       }, { csrf });
     });
-    if (result) setIsArchived(command === "archive");
   }
 
-  const disabled = isArchived || edit.blocked || associate.blocked || lifecycle.blocked;
+  const blocked = edit.blocked || associate.blocked || lifecycle.blocked;
+  const busy = edit.pending || associate.pending || lifecycle.pending;
+  const disabled = !edit.ready || isArchived || blocked || busy;
   const backQuery = back ? `&back=${encodeURIComponent(back)}` : "";
 
-  function statusBlock() {
-    if (edit.error) return <div className="form-error" role="alert" tabIndex={-1}>{edit.error}</div>;
-    if (edit.notice) return <div className="console-notice" role="status" tabIndex={-1}>{edit.notice}</div>;
-    return null;
+  function refreshButton(submit: typeof edit) {
+    return submit.blocked ? (
+      <button type="button" className="button button-secondary" disabled={busy} onClick={submit.retryRefresh}>
+        {copy.common.retry}
+      </button>
+    ) : null;
   }
 
   return (
     <div className="merchant-stack">
-      {statusBlock()}
-
       <section className="panel" aria-labelledby="merchant-edit-title">
         <div className="section-heading-inline">
           <div>
@@ -279,9 +311,12 @@ export function MerchantProfileEditor({
             {copy.common.revision} <span className="numeric" dir="ltr">{revisionForWrite}</span>
           </span>
         </div>
+        {edit.notice ? <p className="form-success" role="status">{edit.notice}</p> : null}
+        {edit.error ? <p ref={editAlert} className="form-error" role="alert" tabIndex={-1}>{edit.error}</p> : null}
+        {refreshButton(edit)}
         {isArchived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
         <form className="merchant-form" onSubmit={submitEdit}>
-          <fieldset disabled={disabled}>
+          <fieldset key={editor.version} disabled={disabled}>
             <FieldGroup title={copy.directory.identityFields}>
               <TextField name="displayName" label={copy.fields.displayName} required maxLength={160} defaultValue={profile.displayName} dir="auto" />
               <TextField name="businessName" label={copy.fields.businessName} maxLength={160} defaultValue={profile.businessName ?? ""} dir="auto" />
@@ -290,18 +325,16 @@ export function MerchantProfileEditor({
               <TextField name="category" label={copy.fields.category} maxLength={100} defaultValue={profile.category ?? ""} dir="auto" />
               <SelectField name="segment" label={copy.fields.segment} includeEmpty={copy.common.optional} defaultValue={profile.segment ?? ""} options={options(copy.status.segment)} />
               <SelectField name="primaryChannel" label={copy.fields.primaryChannel} includeEmpty={copy.common.optional} defaultValue={profile.primaryChannel ?? ""} options={options(copy.status.channel)} />
+              <fieldset className="merchant-checkbox-fieldset merchant-grid-wide">
+                <legend>{copy.fields.otherChannels}</legend>
+                <div className="merchant-checkbox-grid">
+                  {channels.map((channel) => (
+                    <CheckField key={channel} name="otherChannels" value={channel} label={copy.status.channel[channel]}
+                      defaultChecked={profile.otherChannels?.includes(channel)} />
+                  ))}
+                </div>
+              </fieldset>
             </FieldGroup>
-            <fieldset className="merchant-checkbox-fieldset">
-              <legend>{copy.fields.otherChannels}</legend>
-              <div className="merchant-checkbox-grid">
-                {channels.map((channel) => (
-                  <label key={channel}>
-                    <input type="checkbox" name="otherChannels" value={channel} defaultChecked={profile.otherChannels?.includes(channel)} />
-                    <span>{copy.status.channel[channel]}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
             <FieldGroup title={copy.directory.operationsFields}>
               <TextField name="weeklyOrdersMin" label={copy.fields.weeklyOrdersMin} type="number" defaultValue={profile.weeklyOrdersMin !== null ? String(profile.weeklyOrdersMin) : ""} />
               <TextField name="weeklyOrdersMax" label={copy.fields.weeklyOrdersMax} type="number" defaultValue={profile.weeklyOrdersMax !== null ? String(profile.weeklyOrdersMax) : ""} />
@@ -315,7 +348,7 @@ export function MerchantProfileEditor({
               <TextField name="shippingWorkflow" label={copy.fields.shippingWorkflow} maxLength={500} defaultValue={profile.shippingWorkflow ?? ""} dir="auto" />
             </FieldGroup>
             <FieldGroup title={copy.directory.researchFields}>
-              <SelectField name="researchState" label={copy.fields.researchState} includeEmpty={copy.common.optional} defaultValue={profile.researchState ?? ""} options={options(copy.status.research)} />
+              <SelectField name="researchState" label={copy.fields.researchState} defaultValue={profile.researchState ?? ""} options={options(copy.status.research)} />
               <TextField name="interviewDate" label={copy.fields.interviewDate} type="date" defaultValue={profile.interviewDate ?? ""} />
               <TextField name="recruitmentSource" label={copy.fields.recruitmentSource} maxLength={160} defaultValue={profile.recruitmentSource ?? ""} dir="auto" />
               <TextAreaField name="primaryProblem" label={copy.fields.primaryProblem} maxLength={1000} defaultValue={profile.primaryProblem ?? ""} dir="auto" />
@@ -323,6 +356,16 @@ export function MerchantProfileEditor({
               <TextAreaField name="evidenceContext" label={copy.fields.evidenceContext} maxLength={1000} defaultValue={profile.evidenceContext ?? ""} dir="auto" />
               <p className="form-note">{copy.profile.researchStateNote} {copy.profile.evidenceContextNote}</p>
             </FieldGroup>
+            {overlap.length ? (
+              <div className="form-notice" role="alert">
+                <p>{copy.profile.sameFieldConflict}</p>
+                <ul>{overlap.map((field) => (
+                  <li key={field}>{copy.fields[field]}: <bdi>{Array.isArray(editor.base[field])
+                    ? editor.base[field].join(", ") : editor.base[field] ?? copy.common.unknown}</bdi></li>
+                ))}</ul>
+                <CheckField name="acceptConflict" label={copy.profile.acceptConflict} required />
+              </div>
+            ) : null}
             <FieldGroup title={copy.directory.pilotFields}>
               <SelectField name="pilotState" label={copy.fields.pilotState} includeEmpty={copy.common.optional} defaultValue={profile.pilotState ?? ""} options={options(copy.status.pilot)} />
               <SelectField name="pilotType" label={copy.fields.pilotType} includeEmpty={copy.common.optional} defaultValue={profile.pilotType ?? ""} options={options(copy.status.pilotType)} />
@@ -353,23 +396,24 @@ export function MerchantProfileEditor({
         <p className="muted">{copy.profile.storeDescription}</p>
         {associate.error ? <p className="form-error" role="alert">{associate.error}</p> : null}
         {associate.notice ? <p className="form-success" role="status">{associate.notice}</p> : null}
+        {refreshButton(associate)}
         {linked ? (
           <div className="merchant-store-linked">
             <dl className="console-facts">
               <div>
                 <dt>{copy.profile.storeTitle}</dt>
-                <dd><Link className="text-link" href={`/${locale}/admin/stores/${linked.id}`}>{linked.name}</Link></dd>
+                <dd><Link className="text-link" href={`/${locale}/admin/stores/${linked.id}`}>{linked.name}</Link> <bdi>· {linked.id.slice(0, 8)}</bdi></dd>
               </div>
             </dl>
             <form onSubmit={submitUnlink}>
-              <CheckField name="confirm" label={copy.profile.unlinkConfirm} required />
+              <CheckField key={confirmationVersion} name="confirm" label={copy.profile.unlinkConfirm} required />
               <div className="actions">
                 <Link className="button button-secondary" href={`/${locale}/admin/stores/${linked.id}`}>{copy.profile.openStore}</Link>
                 <button
                   ref={associateTrigger}
                   className="button button-secondary"
                   type="submit"
-                  disabled={associate.pending || associate.blocked || isArchived}
+                  disabled={!associate.ready || busy || blocked}
                   aria-busy={associate.pending || undefined}
                 >
                   {associate.pending ? copy.profile.unlinking : copy.profile.unlinkAction}
@@ -384,36 +428,36 @@ export function MerchantProfileEditor({
         ) : (
           <div className="merchant-store-link">
             <p className="form-note">{copy.profile.noStore}</p>
-            <form method="get" action={`/${locale}/admin/merchants/${profile.id}`} className="merchant-inline-form">
+            <form method="get" action={`/${locale}/admin/merchants/${profile.id}`} className="merchant-inline-form" onSubmit={searchStores}>
               <input type="hidden" name="tab" value="overview" />
               {back ? <input type="hidden" name="back" value={back} /> : null}
-              <TextField name="storeQ" label={copy.profile.linkPickerSearch} defaultValue={pickerQuery} />
-              <button className="button button-secondary" type="submit">{copy.common.apply}</button>
+              <TextField name="storeQ" label={copy.profile.linkPickerSearch} defaultValue={pickerQuery} maxLength={100} />
+              <button className="button button-secondary" type="submit" disabled={!storePicker.ready || storePicker.pending}>{copy.common.apply}</button>
             </form>
-            {unlinkedStores.length === 0 ? (
+            <DiscoveryPickerNavigation copy={copy} picker={storePicker} query={storeQuery ? { q: storeQuery } : {}} />
+            {storePicker.page.items.length === 0 ? (
               <p className="form-note">{copy.profile.linkPickerEmpty}</p>
-            ) : (
-              <>
+            ) : null}
+              <fieldset disabled={disabled || storePicker.pending}>
               <form className="merchant-inline-form" onSubmit={submitLink}>
-                <SelectField
+                <DiscoveryPickerField
                   name="storeId"
                   label={copy.profile.linkPicker}
-                  required
-                  includeEmpty={copy.profile.linkPicker}
-                  options={unlinkedStores.map((store) => ({ value: store.id, label: `${store.name} — ${copy.status.lifecycle[store.lifecycleStatus]}` }))}
+                  placeholder={copy.profile.linkPicker}
+                  onSelect={() => setConfirmationVersion((value) => value + 1)}
+                  options={storePicker.page.items.map((store) => ({ value: store.id, label: `${store.name} — ${copy.status.lifecycle[store.lifecycleStatus]} · ${store.id.slice(0, 8)}` }))}
                 />
-                <CheckField name="confirm" label={copy.profile.linkConfirm} required />
-                {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-                                <button ref={associateTrigger} className="button" type="submit" disabled={associate.pending || associate.blocked || isArchived} aria-busy={associate.pending || undefined}>
+                <CheckField key={confirmationVersion} name="confirm" label={copy.profile.linkConfirm} required />
+                {linkError ? <p className="form-error" role="alert">{linkError}</p> : null}
+                                <button ref={associateTrigger} className="button" type="submit" disabled={disabled} aria-busy={associate.pending || undefined}>
                   {associate.pending ? copy.profile.linking : copy.profile.linkSubmit}
                 </button>
               </form>
+              </fieldset>
 {associate.stepUp.required ? (
                   <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={associate.stepUp.verified} onCancel={associate.stepUp.cancelled} />
                 ) : null}
                 {associate.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={associate.stepUp.notice} /> : null}
-              </>
-            )}
           </div>
         )}
         {linked ? null : <p className="form-note">{copy.profile.linkPickerHint}</p>}
@@ -425,8 +469,10 @@ export function MerchantProfileEditor({
         {isArchived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
         {lifecycle.error ? <p className="form-error" role="alert">{lifecycle.error}</p> : null}
         {lifecycle.notice ? <p className="form-success" role="status">{lifecycle.notice}</p> : null}
+        {refreshButton(lifecycle)}
         <form onSubmit={(event) => submitLifecycle(event, isArchived ? "restore" : "archive")}>
           <CheckField
+            key={confirmationVersion}
             name="confirm"
             label={isArchived ? copy.profile.restoreConfirm : copy.profile.archiveConfirm}
             required
@@ -436,7 +482,7 @@ export function MerchantProfileEditor({
               ref={lifecycleTrigger}
               className={isArchived ? "button" : "button button-secondary"}
               type="submit"
-              disabled={lifecycle.pending || lifecycle.blocked}
+              disabled={!lifecycle.ready || busy || blocked}
               aria-busy={lifecycle.pending || undefined}
             >
               {lifecycle.pending

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, isNotNull } from "drizzle-orm";
 import {
   discoveryEvidenceSource, discoveryMetric, discoveryPhase, discoveryProfiles as profiles, valueObservations,
 } from "@/db/schema";
@@ -11,7 +11,7 @@ import type { DiscoveryPage, ValueObservation } from "./contracts";
 import {
   assertNotFuture, beforeEvidence, effectiveObservationSql, evidencePage, evidencePlainText, evidenceRetractionReason,
   evidenceUtc, evidenceWriteError, observationSuccessorExists, parseEvidenceHistory, writeDiscoveryEvidence,
-  type EvidenceHistoryQuery,
+  expectedEvidenceStore, requireEvidenceStore, type EvidenceHistoryQuery,
 } from "./evidence-support";
 import {
   allowFields, discoveryDate, discoveryEnum, discoveryInstant, discoveryMeasurement, discoveryObject,
@@ -79,10 +79,12 @@ export async function createValueObservation(
 ) {
   requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
-  allowFields(input, ["operationKey", "fields"]);
+  allowFields(input, ["operationKey", "expectedStoreId", "fields"]);
+  const expectedStoreId = expectedEvidenceStore(input.expectedStoreId);
   const fields = parseObservationCreate(input.fields);
   return writeDiscoveryEvidence(db, actor, operation, input.operationKey, profileIdValue,
-    { command: "create", fields }, async ({ tx, admin, now, profile }) => {
+    { command: "create", expectedStoreId, fields }, async ({ tx, admin, now, profile }) => {
+      requireEvidenceStore(profile, expectedStoreId);
       if (profile.archivedAt) throw new AppError("conflict", 409);
       assertNotFuture(fields.observedAt, now, "observedAt");
       const [row] = await tx.insert(valueObservations).values(
@@ -155,12 +157,15 @@ export function listValueObservations(
   sessionToken: string | undefined,
   profileIdValue: unknown,
   query: (EvidenceHistoryQuery & { metric?: Metric }) | URLSearchParams = {},
+  comparison?: { selected?: readonly string[] },
 ): Promise<DiscoveryPage<ValueObservationHistoryItem>> {
   return founderRead(db, sessionToken, async (tx) => {
     const profileId = assertUuid(profileIdValue, "profileId");
     const { input, before, effectiveOnly, storeId, limit } = parseEvidenceHistory(query, ["metric"]);
     const metric = input.metric === undefined ? undefined
       : discoveryEnum(input.metric, "metric", discoveryMetric.enumValues);
+    const selected = comparison?.selected?.map((id) => assertUuid(id, "observationId"));
+    if (selected && (selected.length === 0 || selected.length > 2)) invalid("observationId");
     await requireProfile(tx, profileId);
     const effective = effectiveObservationSql();
     const rows = await tx.select({
@@ -171,6 +176,8 @@ export function listValueObservations(
       .from(valueObservations)
       .where(and(
         eq(valueObservations.profileId, profileId),
+        comparison ? isNotNull(valueObservations.numericValue) : undefined,
+        selected ? inArray(valueObservations.id, selected) : undefined,
         metric ? eq(valueObservations.metric, metric) : undefined,
         storeId ? eq(valueObservations.storeId, storeId) : undefined,
         effectiveOnly ? effective : undefined,
@@ -184,6 +191,7 @@ export function listValueObservations(
 
 export function getValueComparison(
   db: Database, sessionToken: string | undefined, baselineIdValue: unknown, comparisonIdValue: unknown,
+  profileIdValue?: string,
 ): Promise<ValueComparison> {
   return founderRead(db, sessionToken, async (tx) => {
     const baselineId = assertUuid(baselineIdValue, "baselineId");
@@ -191,7 +199,10 @@ export function getValueComparison(
     const effective = effectiveObservationSql();
     const rows = await tx.select({ ...getTableColumns(valueObservations), effective })
       .from(valueObservations)
-      .where(inArray(valueObservations.id, [baselineId, comparisonId]));
+      .where(and(
+        inArray(valueObservations.id, [baselineId, comparisonId]),
+        profileIdValue === undefined ? undefined : eq(valueObservations.profileId, assertUuid(profileIdValue, "profileId")),
+      ));
     const baseline = rows.find(({ id }) => id === baselineId);
     const comparison = rows.find(({ id }) => id === comparisonId);
     if (!baseline || !comparison) throw new AppError("not_found", 404);

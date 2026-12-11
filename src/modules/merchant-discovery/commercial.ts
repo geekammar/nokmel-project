@@ -667,6 +667,7 @@ export function listCommercialEvidence(
   sessionToken: string | undefined,
   profileIdValue: unknown,
   query: CommercialListQuery | URLSearchParams = {},
+  scope?: { storeId: string | null },
 ): Promise<DiscoveryPage<CommercialHistoryItem>> {
   return founderRead(db, sessionToken, async (tx) => {
     const profileId = assertUuid(profileIdValue, "profileId");
@@ -735,6 +736,7 @@ export function listCommercialEvidence(
       .where(
         and(
           eq(commercialEvidence.profileId, profileId),
+          scope ? (scope.storeId ? eq(commercialEvidence.storeId, scope.storeId) : isNull(commercialEvidence.storeId)) : undefined,
           effectiveOnly ? isEffectivePredicate() : undefined,
           recordType ? eq(commercialEvidence.recordType, recordType) : undefined,
           offerId ? sql`(${commercialEvidence.offerId} = ${offerId}

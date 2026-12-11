@@ -13,7 +13,7 @@ import type { DiscoveryNote, DiscoveryHypothesis, DiscoveryPage, ManualJourneyKe
 import {
   assertNotFuture, beforeEvidence, effectiveNoteSql, evidencePage, evidencePlainText, evidenceRetractionReason,
   evidenceUtc, evidenceWriteError, noteSuccessorExists, parseEvidenceHistory, writeDiscoveryEvidence,
-  type EvidenceHistoryQuery,
+  expectedEvidenceStore, requireEvidenceStore, type EvidenceHistoryQuery,
 } from "./evidence-support";
 import {
   allowFields, discoveryEnum, discoveryInstant, discoveryInt, discoveryObject, discoveryReference, invalid,
@@ -68,10 +68,12 @@ export async function createDiscoveryNote(
 ) {
   requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
-  allowFields(input, ["operationKey", "fields"]);
+  allowFields(input, ["operationKey", "expectedStoreId", "fields"]);
+  const expectedStoreId = expectedEvidenceStore(input.expectedStoreId);
   const fields = parseNoteCreate(input.fields);
   return writeDiscoveryEvidence(db, actor, operation, input.operationKey, profileIdValue,
-    { command: "create", fields }, async ({ tx, admin, now, profile }) => {
+    { command: "create", expectedStoreId, fields }, async ({ tx, admin, now, profile }) => {
+      requireEvidenceStore(profile, expectedStoreId);
       if (profile.archivedAt) throw new AppError("conflict", 409);
       assertNotFuture(fields.occurredAt, now, "occurredAt");
       if (fields.kind === "journey" && !profile.storeId) throw new AppError("conflict", 409);
@@ -98,11 +100,12 @@ export async function recordManualJourneyEvidence(
 ) {
   requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
-  allowFields(input, ["operationKey", "fields"]);
+  allowFields(input, ["operationKey", "expectedStoreId", "fields"]);
   const fields = discoveryObject(input.fields);
   if (fields.kind !== undefined && fields.kind !== "journey") invalid("kind");
   return createDiscoveryNote(db, actor, profileIdValue, {
     operationKey: input.operationKey,
+    expectedStoreId: input.expectedStoreId,
     fields: { ...fields, kind: "journey" },
   });
 }

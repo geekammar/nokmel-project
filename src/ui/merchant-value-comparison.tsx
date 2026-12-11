@@ -1,5 +1,16 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import type { FormEvent } from "react";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
-import { formatExactDecimal } from "./merchant-discovery-view";
+import { formatExactDecimal, localized, merchantQuery } from "./merchant-discovery-view";
+import { formatFounderDateTime } from "./founder-format";
+import { DiscoveryPickerField, DiscoveryPickerNavigation, useDiscoveryPicker, type PickerPage } from "./founder-discovery-picker";
+import type { ObservationItem } from "./founder-merchant-value";
+
+export type ObservationChoice = Pick<ObservationItem, "id" | "metric" | "phase" | "numericValue" | "unit" | "observedAt" | "storeId"> & {
+  storeName?: string | null;
+};
 
 export type ComparisonResult =
   | {
@@ -19,41 +30,54 @@ export type ComparisonResult =
   | { comparable: false; reason: string };
 
 export function MerchantValueComparison({
-  copy, action, baseline, against, options, result, hidden,
+  locale, profileId, copy, action, baseline, against, initial, selected, result, hidden,
 }: {
+  locale: "en" | "ar";
+  profileId: string;
   copy: MerchantDiscoveryCopy;
   action: string;
   baseline: string;
   against: string;
-  options: Array<{ id: string; label: string }>;
+  initial: PickerPage<ObservationChoice>;
+  selected: ObservationChoice[];
   result: ComparisonResult | null;
   hidden: Record<string, string | undefined>;
 }) {
+  const router = useRouter();
+  const picker = useDiscoveryPicker(initial, `/api/admin/merchants/${profileId}/observations`);
+  const choices = [...picker.page.items, ...selected.filter(({ id }) => !picker.page.items.some((item) => item.id === id))];
+  const options = choices.map((row) => ({
+    value: row.id,
+    phase: row.phase,
+    label: `${localized(copy.status.metric, row.metric)} · ${localized(copy.status.phase, row.phase)} · ${formatExactDecimal(row.numericValue ?? "")} ${localized(copy.status.unit, row.unit) ?? ""} · ${formatFounderDateTime(locale, row.observedAt)} UTC · ${row.storeId
+      ? `${copy.notes.storeAtTime}: ${row.storeName ?? copy.common.unknown}`
+      : copy.common.profileOnly}`,
+  }));
   const unit = result?.comparable ? copy.status.unit[result.unit] : "";
+
+  function compare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    router.push(`${action}?${merchantQuery({
+      ...hidden, compareBaseline: String(data.get("compareBaseline")), compareAgainst: String(data.get("compareAgainst")),
+    })}`, { scroll: false });
+  }
+
   return (
     <section className="panel" aria-labelledby="merchant-value-comparison">
       <h2 id="merchant-value-comparison">{copy.value.comparisonTitle}</h2>
       <p className="muted">{copy.value.comparisonDescription}</p>
       {options.length === 0 ? <p className="form-note">{copy.value.noEligible}</p> : (
-        <form className="merchant-comparison-form" method="get" action={action}>
+        <form className="merchant-comparison-form" method="get" action={action} onSubmit={compare}>
           {Object.entries(hidden).map(([name, value]) => value ? <input key={name} type="hidden" name={name} value={value} /> : null)}
-          <div className="field">
-            <label htmlFor="compare-baseline">{copy.value.baseline}</label>
-            <select id="compare-baseline" name="compareBaseline" defaultValue={baseline} required>
-              <option value="">{copy.value.chooseObservations}</option>
-              {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="compare-against">{copy.value.against}</label>
-            <select id="compare-against" name="compareAgainst" defaultValue={against} required>
-              <option value="">{copy.value.chooseObservations}</option>
-              {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-            </select>
-          </div>
-          <button className="button button-small" type="submit">{copy.value.compare}</button>
+          <DiscoveryPickerField key={`baseline:${baseline}`} name="compareBaseline" label={copy.value.baseline}
+            placeholder={copy.value.chooseObservations} initialValue={baseline} options={options.filter(({ phase }) => phase === "before")} />
+          <DiscoveryPickerField key={`against:${against}`} name="compareAgainst" label={copy.value.against}
+            placeholder={copy.value.chooseObservations} initialValue={against} options={options.filter(({ phase }) => phase !== "before")} />
+          <button className="button button-small" type="submit" disabled={!picker.ready}>{copy.value.compare}</button>
         </form>
       )}
+      {initial.nextCursor || picker.page.nextCursor ? <DiscoveryPickerNavigation copy={copy} picker={picker} /> : null}
 
       {result ? (
         result.comparable ? (

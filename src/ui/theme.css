@@ -1192,6 +1192,13 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   font-weight: 700;
   box-shadow: inset 0 -3px 0 var(--action);
 }
+.merchant-section-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.merchant-section-links:empty { display: none; }
+.merchant-section-links a { display: inline-flex; align-items: center; min-block-size: 44px; }
+@media (max-width: 35.99rem) {
+  .merchant-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .merchant-tabs a { justify-content: center; white-space: normal; text-align: center; }
+}
 .merchant-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-inline-size: 0; }
 .merchant-badges .badge { margin-inline-start: 0; }
 .merchant-title-badges { margin-block: .35rem .15rem; }
@@ -1249,6 +1256,7 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   gap: .75rem;
   min-inline-size: 0;
 }
+.merchant-grid-wide { grid-column: 1 / -1; }
 .merchant-form { display: grid; gap: .85rem; min-inline-size: 0; }
 .merchant-form fieldset { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .merchant-inline-form { display: grid; gap: .75rem; min-inline-size: 0; }

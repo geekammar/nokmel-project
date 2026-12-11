@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
 import {
-  cairoToday, formatExactDecimal, formatMinorUnits, isPastDate, minorUnitsFromAmount,
-  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref,
+  cairoToday, formatExactDecimal, formatMinorUnits, instantFromUtcInput, isPastDate, minorUnitsFromAmount,
+  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, utcInputValue,
 } from "../../src/ui/merchant-discovery-view";
 
 function shape(value: unknown): unknown {
@@ -14,6 +14,19 @@ function shape(value: unknown): unknown {
   }
   return typeof value;
 }
+
+test("UTC wall-clock input keeps an unchanged timestamp exact and Cairo dates use the Cairo boundary", () => {
+  const original = "2026-01-05T22:00:03.123456Z";
+  const form = new FormData();
+  form.set("observedAt", utcInputValue(original));
+  expect(instantFromUtcInput(form, "observedAt", original)).toBe(original);
+  form.set("observedAt", "2026-01-05T21:59");
+  expect(instantFromUtcInput(form, "observedAt", original)).toBe("2026-01-05T21:59:00.000Z");
+  form.set("observedAt", "2026-02-30T21:59");
+  expect(instantFromUtcInput(form, "observedAt")).toBe("");
+  expect(cairoToday(new Date(original))).toBe("2026-01-06");
+  expect(cairoToday(new Date("2026-01-05T21:59:59.999Z"))).toBe("2026-01-05");
+});
 
 test("Arabic and English merchant discovery copy stay structurally identical", () => {
   expect(shape(merchantDiscoveryCopy.ar)).toEqual(shape(merchantDiscoveryCopy.en));

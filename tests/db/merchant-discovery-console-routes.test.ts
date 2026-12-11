@@ -85,6 +85,7 @@ function context(profileId: string) {
 
 const noteBody = (fields: Record<string, unknown> = {}) => ({
   command: "create",
+  expectedStoreId: fixture.store.id,
   operationKey: randomUUID(),
   fields: {
     kind: "general", body: "Synthetic note", source: "manual_record",
@@ -94,6 +95,7 @@ const noteBody = (fields: Record<string, unknown> = {}) => ({
 
 const journeyBody = (fields: Record<string, unknown> = {}) => ({
   command: "create",
+  expectedStoreId: fixture.store.id,
   operationKey: randomUUID(),
   fields: {
     body: "Synthetic journey observation", source: "founder_observed",
@@ -104,6 +106,7 @@ const journeyBody = (fields: Record<string, unknown> = {}) => ({
 
 const observationBody = (fields: Record<string, unknown> = {}) => ({
   command: "create",
+  expectedStoreId: fixture.store.id,
   operationKey: randomUUID(),
   fields: {
     metric: "manual_steps", phase: "before", numericValue: "10", unit: "count",
@@ -330,9 +333,9 @@ test("manual journey evidence requires a linked store and preserves its historic
     journeyKey: "independent_merchant_use",
   }));
   expect(invalidIndependent.status).toBe(400);
-  const independent = await postTo(journeyRoute, profileId, journeyBody({
+  const independent = await postTo(journeyRoute, profileId, { ...journeyBody({
     journeyKey: "independent_merchant_use", merchantActivity: "order_entry", independentlyCompleted: true,
-  }));
+  }), expectedStoreId: secondStore.id });
   expect(independent.status).toBe(200);
   const corrected = await listDiscoveryJourneyEvidence(connection.db, fixture.founder.sessionToken, profileId);
   const correctedItem = corrected.items.find((item) => item.journeyKey === "first_real_order")!;
@@ -347,7 +350,7 @@ test("manual journey evidence requires a linked store and preserves its historic
   await changeDiscoveryProfile(connection.db, fixture.founder.principal, profileId, {
     command: "unlink", expectedRevision: 3, operationKey: randomUUID(),
   });
-  const missingStore = await postTo(journeyRoute, profileId, journeyBody({ body: "Synthetic unlinked evidence" }));
+  const missingStore = await postTo(journeyRoute, profileId, { ...journeyBody(), expectedStoreId: null });
   expect(missingStore.status).toBe(409);
 });
 
@@ -437,4 +440,88 @@ test("commercial evidence is atomic, exact by currency and protected by fresh MF
   expect(afterCorrection.profileResponseStatus).toBe("declined");
   expect(afterCorrection.hasAcceptedOffer).toBe(false);
   expect(afterCorrection.offeredTotalsByCurrency).toEqual({ EGP: "1234", SAR: "500" });
+});
+
+test("create adapters fence the reviewed store, including null, without invalidating replay", async () => {
+  const { db } = connection;
+  const { profileId, founder, store, secondStore } = fixture;
+  const initial = noteBody({ body: "Recorded under original scope" });
+  const committed = await postTo(notesRoute, profileId, initial);
+  expect(committed.status).toBe(200);
+  const { evidenceId } = await committed.json();
+  const stale = [[notesRoute, noteBody()], [journeyRoute, journeyBody()], [observationsRoute, observationBody()]] as const;
+  await changeDiscoveryProfile(db, founder.principal, profileId, {
+    command: "unlink", expectedRevision: 1, operationKey: randomUUID(),
+  });
+  for (const [route, payload] of stale) {
+    await expect(postTo(route, profileId, payload).then((r) => r.json())).resolves.toEqual({ error: { code: "stale_revision" } });
+  }
+  const unlinked = { ...observationBody(), expectedStoreId: null };
+  expect((await postTo(observationsRoute, profileId, unlinked)).status).toBe(200);
+  await changeDiscoveryProfile(db, founder.principal, profileId, {
+    command: "link", expectedRevision: 2, operationKey: randomUUID(), storeId: secondStore.id,
+  });
+  for (const [route, payload] of stale) {
+    expect((await postTo(route, profileId, payload)).status).toBe(409);
+  }
+  expect((await postTo(notesRoute, profileId, { ...noteBody(), expectedStoreId: null })).status).toBe(409);
+  expect((await postTo(notesRoute, profileId, { ...noteBody(), expectedStoreId: undefined })).status).toBe(400);
+  await expect(postTo(notesRoute, profileId, initial).then((r) => r.json())).resolves.toMatchObject({ evidenceId, replayed: true });
+  expect((await postTo(notesRoute, profileId, { ...initial, expectedStoreId: secondStore.id })).status).toBe(409);
+  expect((await postTo(notesRoute, profileId, { ...noteBody(), expectedStoreId: secondStore.id })).status).toBe(200);
+  expect((await listDiscoveryNotes(db, founder.sessionToken, profileId)).items.map((row) => row.storeId).sort())
+    .toEqual([store.id, secondStore.id].sort());
+  expect((await listValueObservations(db, founder.sessionToken, profileId)).items.map((row) => row.storeId)).toEqual([null]);
+});
+
+test("scoped comparison rejects both IDs from a different profile", async () => {
+  const { db } = connection;
+  const { profileId, founder } = fixture;
+  const other = await createDiscoveryProfile(db, founder.principal, {
+    operationKey: randomUUID(), fields: { displayName: "Different research profile" },
+  });
+  const make = async (phase: string, numericValue: string) => {
+    const response = await postTo(observationsRoute, other.profileId, {
+      ...observationBody({ phase, numericValue }), expectedStoreId: null,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()).evidenceId as string;
+  };
+  const before = await make("before", "10");
+  const after = await make("after", "7");
+  await expect(getValueComparison(db, founder.sessionToken, before, after, other.profileId))
+    .resolves.toMatchObject({ comparable: true, percentageChange: "-30" });
+  await expect(getValueComparison(db, founder.sessionToken, before, after, profileId))
+    .rejects.toMatchObject({ code: "not_found" });
+});
+
+test("historical note and observation corrections can clear values without losing exact timestamps", async () => {
+  const { db } = connection;
+  const { profileId, founder, store } = fixture;
+  const instant = "2026-01-05T22:00:03.123456Z";
+  const note = await postTo(notesRoute, profileId, noteBody({
+    kind: "support", occurredAt: instant, durationMinutes: 0, reference: "Fixture reference", hypotheses: ["H1"],
+  }));
+  const observation = await postTo(observationsRoute, profileId, observationBody({
+    observedAt: instant, numericValue: "0", limitations: "Fixture limits", periodStart: "2026-01-04", periodEnd: "2026-01-05",
+  }));
+  expect(note.status).toBe(200);
+  expect(observation.status).toBe(200);
+  await changeDiscoveryProfile(db, founder.principal, profileId, {
+    command: "archive", expectedRevision: 1, operationKey: randomUUID(),
+  });
+  const correctedNote = await postTo(notesRoute, profileId, {
+    command: "correct", operationKey: randomUUID(), supersedesId: (await note.json()).evidenceId,
+    fields: { body: "Corrected description", durationMinutes: null, reference: null, hypotheses: null },
+  });
+  const correctedObservation = await postTo(observationsRoute, profileId, {
+    command: "correct", operationKey: randomUUID(), supersedesId: (await observation.json()).evidenceId,
+    fields: { comparisonContext: "Corrected comparison", limitations: null, periodStart: null, periodEnd: null },
+  });
+  expect(correctedNote.status).toBe(200);
+  expect(correctedObservation.status).toBe(200);
+  const notes = await listDiscoveryNotes(db, founder.sessionToken, profileId, { effectiveOnly: true });
+  expect(notes.items).toMatchObject([{ occurredAt: instant, storeId: store.id, durationMinutes: null, reference: null, hypotheses: null }]);
+  const values = await listValueObservations(db, founder.sessionToken, profileId, { effectiveOnly: true });
+  expect(values.items).toMatchObject([{ observedAt: instant, storeId: store.id, numericValue: "0", limitations: null, periodStart: null, periodEnd: null }]);
 });

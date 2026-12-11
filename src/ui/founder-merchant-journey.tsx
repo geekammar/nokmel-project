@@ -6,9 +6,10 @@ import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
 import { CheckField, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
-import { useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
+import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
 import { formatFounderDateTime } from "./founder-format";
-import { instantFromLocal, localInputValue, localized, optionalText } from "./merchant-discovery-view";
+import { instantFromUtcInput, utcInputValue, localized, optionalText } from "./merchant-discovery-view";
+import { EvidenceScopeNotice, useEvidenceScope, type EvidenceScope } from "./founder-evidence-scope";
 
 export type JourneyEvidenceItem = {
   id: string;
@@ -34,7 +35,7 @@ function sourceOptions(copy: MerchantDiscoveryCopy) {
 }
 
 export function MerchantJourneyEvidence({
-  locale, csrf, copy, errors, profileId, items, storeLabels, canRecord, archived,
+  locale, csrf, copy, errors, profileId, items, storeLabels, scope: initialScope, archived,
 }: {
   locale: "ar" | "en";
   csrf: string;
@@ -43,30 +44,35 @@ export function MerchantJourneyEvidence({
   profileId: string;
   items: JourneyEvidenceItem[];
   storeLabels: Record<string, string>;
-  canRecord: boolean;
+  scope: EvidenceScope;
   archived: boolean;
 }) {
   const createKey = useOperationKey();
   const actionKey = useOperationKey();
+  const scope = useEvidenceScope(profileId, initialScope, true);
+  const formRef = useRef<HTMLFormElement>(null);
   const [journeyKey, setJourneyKey] = useState<string>("first_real_order");
   const [formError, setFormError] = useState<string | null>(null);
   const [actionFormError, setActionFormError] = useState<string | null>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
-  const actionTrigger = useRef<HTMLButtonElement>(null);
+  const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
 
   const create = useDiscoverySubmit<{ evidenceId: string }>({
     errors,
     trigger: createTrigger,
     success: () => copy.journey.recordSuccess,
-    conflict: async () => false,
-    conflictMessage: copy.states.staleBody,
+    resetOperation: createKey.reset,
+    onSuccess: () => { formRef.current?.reset(); setJourneyKey("first_real_order"); },
+    conflict: scope.refresh,
+    conflictMessage: copy.profile.conflict,
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
   const action = useDiscoverySubmit<{ evidenceId: string; supersedesId: string | null }>({
     errors,
-    trigger: actionTrigger,
+    trigger: activeRecord.trigger,
+    resetOperation: actionKey.reset,
     success: () => lastAction.current === "retract" ? copy.journey.retractSuccess : copy.journey.correctSuccess,
     conflict: async () => false,
     conflictMessage: copy.states.staleBody,
@@ -76,13 +82,14 @@ export function MerchantJourneyEvidence({
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!scope.eligible || scope.changed) return;
     setFormError(null);
     const form = new FormData(event.currentTarget);
     const body = optionalText(form, "body");
     const source = optionalText(form, "source");
-    const occurredAt = instantFromLocal(form, "occurredAt");
+    const occurredAt = instantFromUtcInput(form, "occurredAt");
     const key = optionalText(form, "journeyKey");
-    if (!body || !source || !occurredAt || !key) {
+    if (!body || !source || !occurredAt || !key || !form.has("realCommerce")) {
       setFormError(errors.invalid_input);
       return;
     }
@@ -95,7 +102,7 @@ export function MerchantJourneyEvidence({
     };
     if (key === "independent_merchant_use") {
       const activity = optionalText(form, "merchantActivity");
-      if (!activity) {
+      if (!activity || !form.has("independentlyCompleted")) {
         setFormError(errors.invalid_input);
         return;
       }
@@ -103,26 +110,31 @@ export function MerchantJourneyEvidence({
       fields.independentlyCompleted = true;
     }
     await create.run(async () => {
-      const operationKey = createKey.keyFor(fields);
+      const operationKey = createKey.keyFor({ expectedStoreId: scope.expectedStoreId, fields });
       return postJson<{ evidenceId: string }>(`/api/admin/merchants/${profileId}/journey/evidence`, {
-        command: "create", operationKey, fields,
+        command: "create", operationKey, expectedStoreId: scope.expectedStoreId, fields,
       }, { csrf });
     });
   }
 
   async function submitCorrection(event: FormEvent<HTMLFormElement>, item: JourneyEvidenceItem) {
     event.preventDefault();
+    if (action.pending || action.blocked) return;
+    action.resetStatus();
+    activeRecord.select(event, item.id, "correct");
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const body = optionalText(form, "correctBody");
     const source = optionalText(form, "correctSource");
-    const occurredAt = instantFromLocal(form, "correctOccurredAt");
+    const occurredAt = instantFromUtcInput(form, "correctOccurredAt", item.occurredAt);
     if (!source || !occurredAt) {
       setActionFormError(errors.invalid_input);
       return;
     }
     lastAction.current = "correct";
-    const fields: Record<string, unknown> = { source, occurredAt, ...(body ? { body } : {}) };
+    const fields: Record<string, unknown> = {
+      source, ...(occurredAt === item.occurredAt ? {} : { occurredAt }), ...(body ? { body } : {}),
+    };
     if (item.journeyKey === "independent_merchant_use") {
       const activity = optionalText(form, "correctMerchantActivity");
       if (!activity) {
@@ -141,6 +153,9 @@ export function MerchantJourneyEvidence({
 
   async function submitRetraction(event: FormEvent<HTMLFormElement>, itemId: string) {
     event.preventDefault();
+    if (action.pending || action.blocked) return;
+    action.resetStatus();
+    activeRecord.select(event, itemId, "retract");
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
@@ -162,12 +177,13 @@ export function MerchantJourneyEvidence({
       <h2 id="merchant-journey-evidence-title">{copy.journey.evidenceTitle}</h2>
       <p className="muted">{copy.journey.evidenceDescription}</p>
       {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
-      {canRecord ? (
+      {initialScope.storeId || scope.current.storeId || scope.changed ? (
         <details className="merchant-field-group">
           <summary>{copy.journey.recordTitle}</summary>
-          <form className="merchant-form" onSubmit={submitCreate}>
+          <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
             <p className="form-note">{copy.journey.recordBody}</p>
-            <fieldset disabled={archived || create.blocked}>
+            <EvidenceScopeNotice copy={copy} scope={scope} />
+            <fieldset disabled={!create.ready || create.pending || create.blocked || !scope.eligible}>
               <div className="merchant-field-grid">
                 <SelectField
                   name="journeyKey"
@@ -189,19 +205,19 @@ export function MerchantJourneyEvidence({
                 <TextField name="occurredAt" label={copy.fields.occurredAt} type="datetime-local" required hint={copy.common.utc} />
               </div>
               <TextAreaField name="body" label={copy.fields.body} required maxLength={2000} rows={3} dir="auto" hint={copy.journey.bodyHint} />
+              <CheckField name="realCommerce" label={copy.journey.realCommerceConfirm} required />
+              {journeyKey === "independent_merchant_use" ? (
+                <CheckField name="independentlyCompleted" label={copy.journey.independentConfirm} required />
+              ) : null}
             </fieldset>
             {formError ? <p className="form-error" role="alert">{formError}</p> : null}
             {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
+            {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
             {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
             <div className="actions">
-              <button ref={createTrigger} className="button" type="submit" disabled={archived || create.pending || create.blocked} aria-busy={create.pending || undefined}>
+              <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || create.pending || create.blocked || !scope.eligible || scope.changed} aria-busy={create.pending || undefined}>
                 {create.pending ? copy.journey.recording : copy.journey.recordSubmit}
               </button>
-              {create.blocked ? (
-                <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-                  {copy.common.reload}
-                </button>
-              ) : null}
             </div>
           </form>
             {create.stepUp.required ? (
@@ -213,15 +229,18 @@ export function MerchantJourneyEvidence({
         <p className="form-note">{copy.journey.recordNoStore}</p>
       )}
 
-      {actionFormError ? <p className="form-error" role="alert">{actionFormError}</p> : null}
-      {action.error ? <p className="form-error" role="alert">{action.error}</p> : null}
-      {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
-      {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
+      {action.notice && !items.some(({ id }) => id === activeRecord.target?.id)
+        ? <p className="form-success" role="status">{action.notice}</p> : null}
 
       {items.length === 0 ? <p className="muted">{copy.journey.evidenceEmpty}</p> : (
         <ul className="merchant-evidence-list">
           {items.map((item) => (
             <li key={item.id} className="merchant-evidence-item">
+              {activeRecord.target?.id === item.id ? <>
+                {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
+                {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
+              </> : null}
               <div className="merchant-evidence-head">
                 <h3>{copy.status.journeyKey[item.journeyKey]}</h3>
                 <div className="merchant-badges">
@@ -240,16 +259,15 @@ export function MerchantJourneyEvidence({
                   <div><dt>{copy.journey.independentlyCompleted}</dt><dd>{copy.common.yes}</dd></div>
                 ) : null}
               </dl>
-              {archived ? null : (
-                <div className="merchant-evidence-actions">
+              <div className="merchant-evidence-actions">
                   <details className="merchant-evidence-detail">
                     <summary>{copy.journey.correctTitle}</summary>
                     <form className="merchant-form" onSubmit={(event) => submitCorrection(event, item)}>
-                      <fieldset disabled={action.blocked}>
+                      <fieldset disabled={action.pending || action.blocked}>
                         <TextAreaField name="correctBody" label={copy.fields.body} maxLength={2000} rows={3} dir="auto" hint={copy.journey.correctBodyHint} />
                         <div className="merchant-field-grid">
                           <SelectField name="correctSource" label={copy.fields.source} required defaultValue={item.source} options={sourceOptions(copy)} />
-                          <TextField name="correctOccurredAt" label={copy.fields.occurredAt} type="datetime-local" required defaultValue={localInputValue(item.occurredAt)} />
+                          <TextField name="correctOccurredAt" label={copy.fields.occurredAt} type="datetime-local" required defaultValue={utcInputValue(item.occurredAt)} />
                           {item.journeyKey === "independent_merchant_use" ? (
                             <SelectField
                               name="correctMerchantActivity"
@@ -262,31 +280,30 @@ export function MerchantJourneyEvidence({
                         </div>
                       </fieldset>
                       <CheckField name="confirm" label={copy.profile.correctConfirm} required />
-                      <button ref={actionTrigger} className="button button-small" type="submit" disabled={action.pending || action.blocked}>
+                      <button className="button button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
                         {action.pending ? copy.common.saving : copy.journey.correctSubmit}
                       </button>
                     </form>
-                      {action.stepUp.required ? (
+                      {action.stepUp.required && activeRecord.matches(item.id, "correct") ? (
                         <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
                       ) : null}
                   </details>
                   <details className="merchant-evidence-detail">
                     <summary>{copy.journey.retractTitle}</summary>
                     <form className="merchant-form" onSubmit={(event) => submitRetraction(event, item.id)}>
-                      <fieldset disabled={action.blocked}>
+                      <fieldset disabled={action.pending || action.blocked}>
                         <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.journey.retractReasonHint} />
                         <CheckField name="confirm" label={copy.profile.retractConfirm} required />
                       </fieldset>
-                      <button className="button button-secondary button-small" type="submit" disabled={action.pending || action.blocked}>
+                      <button className="button button-secondary button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
                         {copy.journey.retractSubmit}
                       </button>
                     </form>
-                      {action.stepUp.required ? (
+                      {action.stepUp.required && activeRecord.matches(item.id, "retract") ? (
                         <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
                       ) : null}
                   </details>
-                </div>
-              )}
+              </div>
             </li>
           ))}
         </ul>

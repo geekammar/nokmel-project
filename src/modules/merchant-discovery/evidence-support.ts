@@ -16,6 +16,16 @@ import { allowFields, discoveryInstant, discoveryInt, discoveryObject, discovery
 type Admin = ReturnType<typeof requirePlatformAdmin>;
 type LockedProfile = NonNullable<Awaited<ReturnType<typeof lockDiscoveryProfile>>>;
 
+// Internal callers predating the console may omit the expectation. The HTTP
+// adapters require it, including an explicit null for profile-only evidence.
+export function expectedEvidenceStore(value: unknown): string | null | undefined {
+  return value === undefined || value === null ? value : assertUuid(value, "expectedStoreId");
+}
+
+export function requireEvidenceStore(profile: LockedProfile, expected: string | null | undefined) {
+  if (expected !== undefined && profile.storeId !== expected) throw new AppError("stale_revision", 409);
+}
+
 export type EvidenceMutationResult = {
   profileId: string;
   evidenceId: string;

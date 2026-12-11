@@ -138,7 +138,7 @@ export function MerchantAddProspect({
   return (
     <>
       <div className="merchant-primary-action">
-        <button ref={trigger} className="button" type="button" onClick={() => { setOpen(true); submit.resetStatus(); }}>
+        <button ref={trigger} className="button" type="button" disabled={!submit.ready} onClick={() => { setOpen(true); submit.resetStatus(); }}>
           {copy.directory.add}
         </button>
       </div>

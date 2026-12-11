@@ -11,16 +11,17 @@ import {
   getSupportSummary, getValueComparison, listCommercialEvidence, listDiscoveryJourneyEvidence, listDiscoveryNotes,
   listUnlinkedDiscoveryStores, listValueObservations,
 } from "@/modules/merchant-discovery";
-import { MerchantCommercial, type CommercialHistory } from "@/ui/founder-merchant-commercial";
+import { MerchantCommercial, type CommercialHistory, type OfferChoice } from "@/ui/founder-merchant-commercial";
 import { MerchantJourneyEvidence } from "@/ui/founder-merchant-journey";
 import { MerchantJourneyDetails } from "@/ui/merchant-journey-details";
 import { MerchantNotes } from "@/ui/founder-merchant-notes";
 import { MerchantProfileEditor } from "@/ui/founder-merchant-profile";
-import { MerchantValueComparison, type ComparisonResult } from "@/ui/merchant-value-comparison";
+import { MerchantValueComparison, type ComparisonResult, type ObservationChoice } from "@/ui/merchant-value-comparison";
+import type { PickerPage } from "@/ui/founder-discovery-picker";
 import { MerchantValueObservations } from "@/ui/founder-merchant-value";
 import { formatFounderDateTime } from "@/ui/founder-format";
 import {
-  formatExactDecimal, parseBackQuery, parseDiscoveryTab, profileHref,
+  parseBackQuery, parseDiscoveryTab, profileHref,
 } from "@/ui/merchant-discovery-view";
 import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
@@ -55,14 +56,13 @@ async function readLabels(
   token: string,
   ids: Array<string | null | undefined>,
 ): Promise<Record<string, string>> {
-  const unique = [...new Set(ids.filter((id): id is string => typeof id === "string"))].slice(0, 20);
-  if (unique.length === 0) return {};
-  try {
-    const rows = await getDiscoveryStoreLabels(db, token, unique);
-    return Object.fromEntries(rows.map((row) => [row.id, row.name]));
-  } catch {
-    return {};
+  const unique = [...new Set(ids.filter((id): id is string => typeof id === "string"))];
+  const labels: Record<string, string> = {};
+  for (let offset = 0; offset < unique.length; offset += 20) {
+    const rows = await getDiscoveryStoreLabels(db, token, unique.slice(offset, offset + 20)).catch(() => []);
+    for (const row of rows) labels[row.id] = row.name;
   }
+  return labels;
 }
 
 export default async function AdminMerchantProfilePage({
@@ -93,6 +93,7 @@ export default async function AdminMerchantProfilePage({
   }
 
   const archived = profile.archivedAt !== null;
+  const scope = { storeId: profile.storeId, storeName: profile.storeName, revision: profile.revision, archivedAt: profile.archivedAt };
   const tabLinks = [
     { id: "overview" as const, label: text.profile.tabs.overview },
     { id: "journey" as const, label: text.profile.tabs.journey },
@@ -103,15 +104,15 @@ export default async function AdminMerchantProfilePage({
   const unavailable: Record<string, boolean> = {};
   const invalid: Record<string, boolean> = {};
   let storeLabels: Record<string, string> = {};
-  let storePickers: Awaited<ReturnType<typeof listUnlinkedDiscoveryStores>>["items"] = [];
+  let storePickers: Awaited<ReturnType<typeof listUnlinkedDiscoveryStores>> = { items: [], nextCursor: null };
   let storePickerUnavailable = false;
 
   const pickerQuery = one(raw.storeQ)?.slice(0, 100) ?? "";
   if (tab === "overview" && !profile.storeId) {
     try {
-      const query = new URLSearchParams({ limit: "50" });
+      const query = new URLSearchParams({ limit: "20" });
       if (pickerQuery) query.set("q", pickerQuery);
-      storePickers = (await listUnlinkedDiscoveryStores(db, sessionToken, query)).items;
+      storePickers = await listUnlinkedDiscoveryStores(db, sessionToken, query);
     } catch {
       storePickerUnavailable = true;
     }
@@ -119,7 +120,7 @@ export default async function AdminMerchantProfilePage({
 
   let commercial: Awaited<ReturnType<typeof getCommercialEvidenceSummary>> | null = null;
   let commercialHistory: Awaited<ReturnType<typeof listCommercialEvidence>> | null = null;
-  let commercialOffers: Awaited<ReturnType<typeof listCommercialEvidence>>["items"] = [];
+  let commercialOffers: PickerPage<OfferChoice> = { items: [], nextCursor: null };
   if (tab === "overview") {
     try {
       commercial = await getCommercialEvidenceSummary(db, sessionToken, profile.id);
@@ -139,9 +140,13 @@ export default async function AdminMerchantProfilePage({
         }
       }
       const offers = await listCommercialEvidence(db, sessionToken, profile.id, {
-        recordType: "offer", effectiveOnly: true, limit: 50,
-      });
-      commercialOffers = offers.items;
+        recordType: "offer", effectiveOnly: true, limit: 20,
+      }, scope);
+      commercialOffers = {
+        nextCursor: offers.nextCursor,
+        items: offers.items.map(({ id, amountMinor, currency, billingInterval, observedAt, offerTerms }) =>
+          ({ id, amountMinor, currency, billingInterval, observedAt, offerTerms })),
+      };
     } catch {
       unavailable.commercial = true;
     }
@@ -196,7 +201,8 @@ export default async function AdminMerchantProfilePage({
   }
 
   let observations: Awaited<ReturnType<typeof listValueObservations>> | null = null;
-  let effectiveObservations: Awaited<ReturnType<typeof listValueObservations>>["items"] = [];
+  let effectiveObservations: Awaited<ReturnType<typeof listValueObservations>> = { items: [], nextCursor: null };
+  let selectedObservations: ObservationChoice[] = [];
   let comparison: ComparisonResult | null = null;
   let comparisonNotice: string | null = null;
   if (tab === "value") {
@@ -216,9 +222,9 @@ export default async function AdminMerchantProfilePage({
           throw error;
         }
       }
-      effectiveObservations = (await listValueObservations(db, sessionToken, profile.id, {
-        effectiveOnly: true, limit: 50,
-      })).items;
+      effectiveObservations = await listValueObservations(db, sessionToken, profile.id, {
+        effectiveOnly: true, limit: 20,
+      }, {});
       const baseline = one(raw.compareBaseline);
       const against = one(raw.compareAgainst);
       if (baseline || against) {
@@ -226,7 +232,10 @@ export default async function AdminMerchantProfilePage({
           comparisonNotice = text.value.chooseObservations;
         } else {
           try {
-            comparison = await getValueComparison(db, sessionToken, baseline, against) as ComparisonResult;
+            comparison = await getValueComparison(db, sessionToken, baseline, against, profile.id) as ComparisonResult;
+            selectedObservations = (await listValueObservations(db, sessionToken, profile.id, {
+              effectiveOnly: true, limit: 2,
+            }, { selected: [baseline, against] })).items;
           } catch (error) {
             if (error instanceof AppError && (error.code === "invalid_input" || error.code === "not_found")) {
               comparisonNotice = text.value.chooseObservations;
@@ -243,9 +252,10 @@ export default async function AdminMerchantProfilePage({
 
   const labelIds: Array<string | null | undefined> = [profile.storeId];
   if (commercialHistory) labelIds.push(...commercialHistory.items.map((item) => item.storeId));
-  if (commercialOffers) labelIds.push(...commercialOffers.map((item) => item.storeId));
+  if (commercial) labelIds.push(...commercial.offers.map((item) => item.storeId));
   if (notes) labelIds.push(...notes.items.map((item) => item.storeId));
   if (observations) labelIds.push(...observations.items.map((item) => item.storeId));
+  labelIds.push(...effectiveObservations.items.map((item) => item.storeId), ...selectedObservations.map((item) => item.storeId));
   if (journeyEvidence) labelIds.push(...journeyEvidence.items.map((item) => item.storeId));
   if (journey) {
     labelIds.push(...journey.priorStoreHistory.events.map((event) => event.storeId));
@@ -254,16 +264,8 @@ export default async function AdminMerchantProfilePage({
   }
   storeLabels = await readLabels(db, sessionToken, labelIds);
 
-  const effectiveLabels = effectiveObservations.map((observation) => {
-    const unit = observation.unit ? text.status.unit[observation.unit] : "";
-    const value = observation.numericValue !== null
-      ? `${formatExactDecimal(observation.numericValue)} ${unit}`
-      : observation.qualitativeText ?? text.common.unknown;
-    return {
-      id: observation.id,
-      label: `${text.status.metric[observation.metric]} · ${text.status.phase[observation.phase]} · ${value} · ${formatFounderDateTime(locale, observation.observedAt)}`,
-    };
-  });
+  const observationChoice = ({ id, metric, unit, phase, numericValue, observedAt, storeId }: ObservationChoice): ObservationChoice =>
+    ({ id, metric, unit, phase, numericValue, observedAt, storeId, storeName: storeId ? storeLabels[storeId] : null });
 
   const profilePath = `/${locale}/admin/merchants/${profile.id}`;
   const commercialQuery = {
@@ -317,6 +319,15 @@ export default async function AdminMerchantProfilePage({
             </Link>
           ))}
         </nav>
+        <div className="merchant-section-links">
+          {tab === "overview" && commercial && commercialHistory ? (
+            <><a className="text-link" href="#merchant-commercial-record">{text.profile.recordOffer}</a>
+              <a className="text-link" href="#merchant-commercial-history">{text.profile.historyTitle}</a></>
+          ) : null}
+          {tab === "journey" && journey ? <a className="text-link" href="#merchant-journey-evidence-title">{text.journey.evidenceTitle}</a> : null}
+          {tab === "value" && observations ? <a className="text-link" href="#merchant-value-add-title">{text.value.addTitle}</a> : null}
+          {tab === "notes" && notes ? <a className="text-link" href="#merchant-notes-add-title">{text.notes.addTitle}</a> : null}
+        </div>
 
         {tab === "overview" ? (
           <>
@@ -332,8 +343,6 @@ export default async function AdminMerchantProfilePage({
               copy={text}
               errors={copy.errors}
               profile={profile}
-              revision={profile.revision}
-              archived={archived}
               unlinkedStores={storePickers}
               pickerQuery={pickerQuery}
               back={back}
@@ -371,12 +380,11 @@ export default async function AdminMerchantProfilePage({
                   copy={text}
                   errors={copy.errors}
                   profileId={profile.id}
-                  revision={profile.revision}
+                  scope={scope}
                   summary={commercial}
                   history={commercialHistory.items as CommercialHistory[]}
                   offers={commercialOffers}
                   storeLabels={storeLabels}
-                  archived={archived}
                 />
                 <div className="audit-pagination">
                   {one(raw.commercialCursor) ? (
@@ -417,7 +425,7 @@ export default async function AdminMerchantProfilePage({
                 profileId={profile.id}
                 items={journeyEvidence?.items ?? []}
                 storeLabels={storeLabels}
-                canRecord={journey.store.linked && !archived}
+                scope={scope}
                 archived={archived}
               />
               <div className="audit-pagination">
@@ -443,11 +451,14 @@ export default async function AdminMerchantProfilePage({
           ) : (
             <>
               <MerchantValueComparison
+                locale={locale}
+                profileId={profile.id}
                 copy={text}
                 action={profilePath}
                 baseline={one(raw.compareBaseline) ?? ""}
                 against={one(raw.compareAgainst) ?? ""}
-                options={effectiveLabels}
+                initial={{ items: effectiveObservations.items.map(observationChoice), nextCursor: effectiveObservations.nextCursor }}
+                selected={selectedObservations.map(observationChoice)}
                 result={comparison}
                 hidden={{ tab: "value", back: back ?? undefined, valueMetric: valueQuery.valueMetric, valueEffective: valueQuery.valueEffective }}
               />
@@ -483,6 +494,7 @@ export default async function AdminMerchantProfilePage({
                 observations={observations.items}
                 storeLabels={storeLabels}
                 archived={archived}
+                scope={scope}
               />
               <div className="audit-pagination">
                 {one(raw.valueCursor) ? (
@@ -549,6 +561,7 @@ export default async function AdminMerchantProfilePage({
                 notes={notes.items}
                 storeLabels={storeLabels}
                 archived={archived}
+                scope={scope}
               />
               <div className="audit-pagination">
                 {one(raw.noteCursor) ? (

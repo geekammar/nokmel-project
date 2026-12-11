@@ -6,9 +6,10 @@ import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
 import { CheckField, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
-import { useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
+import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
 import { formatFounderDateTime } from "./founder-format";
-import { instantFromLocal, localInputValue, localized, optionalInteger, optionalText } from "./merchant-discovery-view";
+import { instantFromUtcInput, utcInputValue, localized, optionalInteger, optionalText } from "./merchant-discovery-view";
+import { EvidenceScopeNotice, useEvidenceScope, type EvidenceScope } from "./founder-evidence-scope";
 
 export type NoteItem = {
   id: string;
@@ -39,7 +40,7 @@ function kindOptions(copy: MerchantDiscoveryCopy) {
 }
 
 export function MerchantNotes({
-  locale, csrf, copy, errors, profileId, notes, storeLabels, archived,
+  locale, csrf, copy, errors, profileId, notes, storeLabels, archived, scope: initialScope,
 }: {
   locale: "ar" | "en";
   csrf: string;
@@ -49,31 +50,35 @@ export function MerchantNotes({
   notes: NoteItem[];
   storeLabels: Record<string, string>;
   archived: boolean;
+  scope: EvidenceScope;
 }) {
   const createKey = useOperationKey();
   const actionKey = useOperationKey();
+  const scope = useEvidenceScope(profileId, initialScope);
   const [createFormError, setCreateFormError] = useState<string | null>(null);
   const [actionFormError, setActionFormError] = useState<string | null>(null);
   const addForm = useRef<HTMLFormElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
-  const actionTrigger = useRef<HTMLButtonElement>(null);
+  const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
 
   const create = useDiscoverySubmit<{ evidenceId: string }>({
     errors,
     trigger: createTrigger,
     success: () => copy.notes.success,
+    resetOperation: createKey.reset,
     onSuccess: () => {
       addForm.current?.reset();
     },
-    conflict: async () => false,
-    conflictMessage: copy.states.staleBody,
+    conflict: scope.refresh,
+    conflictMessage: copy.profile.conflict,
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
   const action = useDiscoverySubmit<{ evidenceId: string; supersedesId: string | null }>({
     errors,
-    trigger: actionTrigger,
+    trigger: activeRecord.trigger,
+    resetOperation: actionKey.reset,
     success: () => lastAction.current === "retract" ? copy.notes.retractSuccess : copy.notes.correctSuccess,
     conflict: async () => false,
     conflictMessage: copy.states.staleBody,
@@ -83,10 +88,11 @@ export function MerchantNotes({
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!scope.eligible || scope.changed) return;
     setCreateFormError(null);
     const form = new FormData(event.currentTarget);
     const body = optionalText(form, "body");
-    const occurredAt = instantFromLocal(form, "occurredAt");
+    const occurredAt = instantFromUtcInput(form, "occurredAt");
     const source = optionalText(form, "source");
     if (!body || !occurredAt || !source) {
       setCreateFormError(errors.invalid_input);
@@ -110,19 +116,22 @@ export function MerchantNotes({
     };
     const cleaned = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
     await create.run(async () => {
-      const operationKey = createKey.keyFor(cleaned);
+      const operationKey = createKey.keyFor({ expectedStoreId: scope.expectedStoreId, fields: cleaned });
       return postJson<{ evidenceId: string }>(`/api/admin/merchants/${profileId}/notes`, {
-        command: "create", operationKey, fields: cleaned,
+        command: "create", operationKey, expectedStoreId: scope.expectedStoreId, fields: cleaned,
       }, { csrf });
     });
   }
 
-  async function submitCorrection(event: FormEvent<HTMLFormElement>, noteId: string) {
+  async function submitCorrection(event: FormEvent<HTMLFormElement>, note: NoteItem) {
     event.preventDefault();
+    if (action.pending || action.blocked) return;
+    action.resetStatus();
+    activeRecord.select(event, note.id, "correct");
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const body = optionalText(form, "correctBody");
-    const occurredAt = instantFromLocal(form, "correctOccurredAt");
+    const occurredAt = instantFromUtcInput(form, "correctOccurredAt", note.occurredAt);
     const source = optionalText(form, "correctSource");
     if (!body || !occurredAt || !source) {
       setActionFormError(errors.invalid_input);
@@ -134,25 +143,34 @@ export function MerchantNotes({
       return;
     }
     lastAction.current = "correct";
+    const taskContext = optionalText(form, "correctTaskContext") ?? null;
+    const reference = optionalText(form, "correctReference") ?? null;
+    const selectedHypotheses = form.getAll("correctHypotheses").map(String);
+    const hypothesesChanged = selectedHypotheses.length !== (note.hypotheses?.length ?? 0)
+      || selectedHypotheses.some((item) => !note.hypotheses?.includes(item));
     const fields: Record<string, unknown> = {
       body,
-      occurredAt,
+      occurredAt: occurredAt === note.occurredAt ? undefined : occurredAt,
       source,
-      durationMinutes: duration,
-      taskContext: optionalText(form, "correctTaskContext"),
-      reference: optionalText(form, "correctReference"),
+      durationMinutes: form.has("correctDuration") && (duration ?? null) !== note.durationMinutes ? duration ?? null : undefined,
+      taskContext: taskContext !== note.taskContext ? taskContext : undefined,
+      reference: reference !== note.reference ? reference : undefined,
+      hypotheses: hypothesesChanged ? (selectedHypotheses.length ? selectedHypotheses : null) : undefined,
     };
     const cleaned = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
     await action.run(async () => {
-      const operationKey = actionKey.keyFor({ command: "correct", noteId, fields: cleaned });
+      const operationKey = actionKey.keyFor({ command: "correct", noteId: note.id, fields: cleaned });
       return postJson<{ evidenceId: string; supersedesId: string }>(`/api/admin/merchants/${profileId}/notes`, {
-        command: "correct", operationKey, supersedesId: noteId, fields: cleaned,
+        command: "correct", operationKey, supersedesId: note.id, fields: cleaned,
       }, { csrf });
     });
   }
 
   async function submitRetraction(event: FormEvent<HTMLFormElement>, noteId: string) {
     event.preventDefault();
+    if (action.pending || action.blocked) return;
+    action.resetStatus();
+    activeRecord.select(event, noteId, "retract");
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
@@ -176,7 +194,8 @@ export function MerchantNotes({
         <p className="muted">{copy.notes.addBody}</p>
         {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
         <form ref={addForm} className="merchant-form" onSubmit={submitCreate}>
-          <fieldset disabled={archived || create.blocked}>
+          <EvidenceScopeNotice copy={copy} scope={scope} />
+          <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
             <div className="merchant-field-grid">
               <SelectField
                 name="kind"
@@ -213,9 +232,10 @@ export function MerchantNotes({
           </fieldset>
           {createFormError ? <p className="form-error" role="alert">{createFormError}</p> : null}
           {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
+          {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
           {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
           <div className="actions">
-            <button ref={createTrigger} className="button" type="submit" disabled={archived || create.pending || create.blocked} aria-busy={create.pending || undefined}>
+            <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
               {create.pending ? copy.notes.submitting : copy.notes.submit}
             </button>
             {create.blocked ? (
@@ -235,9 +255,8 @@ export function MerchantNotes({
       <section className="panel" aria-labelledby="merchant-notes-list-title">
         <h2 id="merchant-notes-list-title">{copy.notes.listTitle}</h2>
         <p className="muted">{copy.notes.listDescription}</p>
-        {actionFormError ? <p className="form-error" role="alert">{actionFormError}</p> : null}
-        {action.error ? <p className="form-error" role="alert">{action.error}</p> : null}
-        {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
+        {action.notice && !notes.some(({ id }) => id === activeRecord.target?.id)
+          ? <p className="form-success" role="status">{action.notice}</p> : null}
         {notes.length === 0 ? <p className="muted">{copy.notes.empty}</p> : (
           <ul className="merchant-evidence-list">
             {notes.map((note) => {
@@ -245,6 +264,11 @@ export function MerchantNotes({
               const state = retracted ? copy.common.retracted : note.effective ? copy.common.effective : copy.common.superseded;
               return (
                 <li key={note.id} className="merchant-evidence-item">
+                  {activeRecord.target?.id === note.id ? <>
+                    {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                    {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
+                    {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
+                  </> : null}
                   <div className="merchant-evidence-head">
                     <h3>{localized(copy.status.noteKind, note.kind) ?? note.kind}</h3>
                     <div className="merchant-badges">
@@ -277,8 +301,8 @@ export function MerchantNotes({
                     <div className="merchant-evidence-actions">
                       <details className="merchant-evidence-detail">
                         <summary>{copy.notes.correctTitle}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, note.id)}>
-                          <fieldset disabled={archived || action.blocked}>
+                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, note)}>
+                          <fieldset disabled={action.pending || action.blocked}>
                             <TextAreaField name="correctBody" label={copy.notes.body} required maxLength={2000} rows={4} defaultValue={note.body} dir="auto" />
                             <div className="merchant-field-grid">
                               <SelectField
@@ -288,35 +312,43 @@ export function MerchantNotes({
                                 defaultValue={note.source}
                                 options={options({ founder_observed: copy.status.source.founder_observed, merchant_reported: copy.status.source.merchant_reported, manual_record: copy.status.source.manual_record })}
                               />
-                              <TextField name="correctOccurredAt" label={copy.fields.occurredAt} type="datetime-local" required defaultValue={localInputValue(note.occurredAt)} />
+                              <TextField name="correctOccurredAt" label={copy.fields.occurredAt} type="datetime-local" required defaultValue={utcInputValue(note.occurredAt)} />
                               {note.kind === "interview" || note.kind === "support" ? (
                                 <TextField name="correctDuration" label={copy.fields.durationMinutes} type="number" defaultValue={note.durationMinutes !== null ? String(note.durationMinutes) : ""} hint={copy.notes.durationHint} />
                               ) : null}
                               <TextField name="correctTaskContext" label={copy.fields.taskContext} maxLength={500} defaultValue={note.taskContext ?? ""} dir="auto" />
                               <TextField name="correctReference" label={copy.fields.reference} maxLength={240} defaultValue={note.reference ?? ""} dir="ltr" />
                             </div>
+                            <fieldset className="merchant-checkbox-fieldset">
+                              <legend>{copy.fields.hypotheses}</legend>
+                              <div className="merchant-checkbox-grid">
+                                {hypotheses.map((id) => (
+                                  <CheckField key={id} name="correctHypotheses" label={id} value={id} defaultChecked={note.hypotheses?.includes(id)} />
+                                ))}
+                              </div>
+                            </fieldset>
                           </fieldset>
                           <CheckField name="confirm" label={copy.profile.correctConfirm} required />
-                          <button ref={actionTrigger} className="button button-small" type="submit" disabled={archived || action.pending || action.blocked}>
+                          <button className="button button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
                             {action.pending ? copy.common.saving : copy.notes.correctSubmit}
                           </button>
                         </form>
-                          {action.stepUp.required ? (
+                          {action.stepUp.required && activeRecord.matches(note.id, "correct") ? (
                             <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
                           ) : null}
                       </details>
                       <details className="merchant-evidence-detail">
                         <summary>{copy.notes.retractTitle}</summary>
                         <form className="merchant-form" onSubmit={(event) => submitRetraction(event, note.id)}>
-                          <fieldset disabled={archived || action.blocked}>
+                          <fieldset disabled={action.pending || action.blocked}>
                             <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.notes.retractReasonHint} />
                             <CheckField name="confirm" label={copy.profile.retractConfirm} required />
                           </fieldset>
-                          <button className="button button-secondary button-small" type="submit" disabled={archived || action.pending || action.blocked}>
+                          <button className="button button-secondary button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
                             {copy.notes.retractSubmit}
                           </button>
                         </form>
-                          {action.stepUp.required ? (
+                          {action.stepUp.required && activeRecord.matches(note.id, "retract") ? (
                             <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
                           ) : null}
                       </details>
@@ -327,7 +359,6 @@ export function MerchantNotes({
             })}
           </ul>
         )}
-        {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
         {action.blocked ? (
           <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
             {copy.common.reload}

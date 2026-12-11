@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type FormEvent, type RefObject } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import { ApiClientError } from "./api";
 import { errorMessage } from "./error-message";
@@ -13,12 +13,22 @@ type Options<T> = {
   /** Verifies an authoritative read before the success state is claimed. */
   after?: (result: T) => Promise<boolean>;
   success: (result: T) => string;
+  resetOperation?: () => void;
   onSuccess?: (result: T) => void;
   conflict: () => Promise<boolean>;
   conflictMessage: string;
   refreshFailedMessage: string;
+  postWriteRefreshFailedMessage?: string;
   networkMessage: string;
 };
+
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
+export function useDiscoveryReady() {
+  return useSyncExternalStore(subscribe, clientReady, serverReady);
+}
 
 /**
  * Deliberate, single-flight command submission. A form that needs step-up
@@ -35,6 +45,25 @@ export function useDiscoverySubmit<T>(options: Options<T>) {
   const [blocked, setBlocked] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
   const stepUp = useFounderStepUp(options.trigger);
+  const ready = useDiscoveryReady();
+  const recovery = useRef<(() => Promise<boolean>) | null>(null);
+
+  async function retryRefresh() {
+    if (!recovery.current || inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    try {
+      if (await recovery.current()) {
+        recovery.current = null;
+        setBlocked(false);
+        router.refresh();
+      }
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+      setFocusToken((value) => value + 1);
+    }
+  }
 
   const run = useCallback(async (request: () => Promise<T>) => {
     if (inFlight.current) return undefined;
@@ -49,25 +78,38 @@ export function useDiscoverySubmit<T>(options: Options<T>) {
     stepUp.reset();
     try {
       const result = await request();
+      options.resetOperation?.();
+      setNotice(options.success(result));
       if (options.after) {
         const refreshed = await options.after(result);
         if (!refreshed) {
+          recovery.current = async () => {
+            if (!await options.after?.(result)) return false;
+            options.onSuccess?.(result);
+            setError(null);
+            return true;
+          };
           setBlocked(true);
-          setError(options.refreshFailedMessage);
+          setError(options.postWriteRefreshFailedMessage ?? options.refreshFailedMessage);
           setFocusToken((value) => value + 1);
           return result;
         }
       }
       options.onSuccess?.(result);
-      setNotice(options.success(result));
       setFocusToken((value) => value + 1);
       router.refresh();
       return result;
     } catch (caught) {
       if (stepUp.handleError(caught)) return undefined;
       const code = caught instanceof ApiClientError ? caught.code : "internal";
+      if (code !== "network" && code !== "internal") options.resetOperation?.();
       if (code === "stale_revision" || code === "conflict") {
         const refreshed = await options.conflict();
+        recovery.current = refreshed ? null : async () => {
+          if (!await options.conflict()) return false;
+          setError(options.conflictMessage);
+          return true;
+        };
         setBlocked(!refreshed);
         setError(refreshed ? options.conflictMessage : options.refreshFailedMessage);
         setFocusToken((value) => value + 1);
@@ -86,7 +128,8 @@ export function useDiscoverySubmit<T>(options: Options<T>) {
   const resetStatus = useCallback(() => {
     setError(null);
     setNotice(null);
-  }, []);
+    stepUp.reset();
+  }, [stepUp]);
 
   return {
     blocked,
@@ -94,6 +137,8 @@ export function useDiscoverySubmit<T>(options: Options<T>) {
     focusToken,
     notice,
     pending,
+    ready,
+    retryRefresh,
     run,
     resetStatus,
     stepUp,
@@ -118,4 +163,21 @@ export function useOperationKey() {
       current.current = null;
     },
   } as const;
+}
+
+export function useDiscoveryRecordTarget() {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [target, setTarget] = useState<{ id: string; command: "correct" | "retract" }>();
+  return {
+    trigger,
+    target,
+    select(event: FormEvent<HTMLFormElement>, id: string, command: "correct" | "retract") {
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      trigger.current = submitter instanceof HTMLButtonElement ? submitter : null;
+      setTarget({ id, command });
+    },
+    matches(id: string, command: "correct" | "retract") {
+      return target?.id === id && target.command === command;
+    },
+  };
 }
