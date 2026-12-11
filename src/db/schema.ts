@@ -641,9 +641,12 @@ export const discoveryNotes = pgTable("discovery_notes", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
   supersedesId: uuid("supersedes_id"),
+  retractionReason: varchar("retraction_reason", { length: 500 }),
 }, (table) => [
   foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "discovery_notes_supersedes_fk" }).onDelete("restrict"),
   unique("discovery_notes_supersedes_unique").on(table.supersedesId),
+  check("discovery_notes_retraction", sql`${table.retractionReason} is null or
+    (${table.supersedesId} is not null and ${table.retractionReason} ~ '[^[:space:]]')`),
   index("discovery_notes_timeline_idx").on(table.profileId, table.occurredAt, table.id),
   index("discovery_notes_journey_idx").on(table.profileId, table.storeId, table.journeyKey, table.occurredAt, table.id)
     .where(sql`${table.journeyKey} is not null`),
@@ -694,9 +697,12 @@ export const valueObservations = pgTable("value_observations", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
   supersedesId: uuid("supersedes_id"),
+  retractionReason: varchar("retraction_reason", { length: 500 }),
 }, (table) => [
   foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "value_observations_supersedes_fk" }).onDelete("restrict"),
   unique("value_observations_supersedes_unique").on(table.supersedesId),
+  check("value_observations_retraction", sql`${table.retractionReason} is null or
+    (${table.supersedesId} is not null and ${table.retractionReason} ~ '[^[:space:]]')`),
   index("value_observations_timeline_idx").on(table.profileId, table.metric, table.observedAt, table.id),
   check("value_observations_context", sql`btrim(${table.comparisonContext}) <> ''
     and (${table.periodStart} is null) = (${table.periodEnd} is null) and ${table.periodStart} <= ${table.periodEnd}`),
@@ -734,10 +740,13 @@ export const commercialEvidence = pgTable("commercial_evidence", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
   supersedesId: uuid("supersedes_id"),
+  retractionReason: varchar("retraction_reason", { length: 500 }),
 }, (table) => [
   foreignKey({ columns: [table.offerId], foreignColumns: [table.id], name: "commercial_evidence_offer_fk" }).onDelete("restrict"),
   foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "commercial_evidence_supersedes_fk" }).onDelete("restrict"),
   unique("commercial_evidence_supersedes_unique").on(table.supersedesId),
+  check("commercial_evidence_retraction", sql`${table.retractionReason} is null or
+    (${table.supersedesId} is not null and ${table.retractionReason} ~ '[^[:space:]]')`),
   index("commercial_evidence_timeline_idx").on(table.profileId, table.observedAt, table.id),
   index("commercial_evidence_offer_idx").on(table.offerId),
   check("commercial_evidence_amount", sql`(${table.amountMinor} is null) = (${table.currency} is null)

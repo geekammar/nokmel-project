@@ -47,6 +47,14 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
       expect(await snapshot()).toEqual(before);
       expect(await authenticateSession(db, founder.sessionToken)).toMatchObject({ userId: user.id, isPlatformAdmin: true });
       expect(await db.execute(sql`select id from discovery_profiles`)).toHaveLength(0);
+      const retractionColumns = await db.execute(sql`
+        select table_name from information_schema.columns
+        where table_schema = 'public' and column_name = 'retraction_reason'
+        order by table_name
+      `);
+      expect(retractionColumns).toEqual([
+        { table_name: "commercial_evidence" }, { table_name: "discovery_notes" }, { table_name: "value_observations" },
+      ]);
     } finally {
       await close();
       await database.drop();

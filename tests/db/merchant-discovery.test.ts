@@ -501,6 +501,170 @@ test("database enforces restrictive associations, append-only evidence and compa
     .resolves.toEqual([{ storeId: store.id }]);
 });
 
+async function effectiveEvidenceIds(tableName: "discovery_notes" | "value_observations" | "commercial_evidence", profileId: string) {
+  const table = sql.identifier(tableName);
+  const rows = await connection.db.execute<{ id: string }>(sql`
+    select e.id from ${table} e
+    where e.profile_id = ${profileId} and e.retraction_reason is null
+      and not exists (select 1 from ${table} successor where successor.supersedes_id = e.id)
+  `);
+  return rows.map(({ id }) => id);
+}
+
+test("retracting a corrected real order and an assisted-use claim withdraws both without reviving their history", async () => {
+  const { db } = connection;
+  const { store, secondStore, admin, otherFounder } = fixture;
+  const { profileId } = await create();
+  const other = await create();
+  await command(profileId, "link", 0, { storeId: store.id });
+  const order = {
+    profileId, storeId: store.id, createdBy: admin.id, kind: "journey", source: "merchant_reported",
+    body: "Apparent real order", journeyKey: "first_real_order", realCommerce: true,
+    occurredAt: "2025-01-05T10:00:00Z",
+  } as const;
+  const [original] = await db.insert(discoveryNotes).values(order).returning();
+  const [corrected] = await db.insert(discoveryNotes).values({
+    ...order, body: "Corrected order timing", occurredAt: "2025-01-05T10:15:00Z", supersedesId: original.id,
+  }).returning();
+  const [activity] = await db.insert(discoveryNotes).values({
+    ...order, journeyKey: "independent_merchant_use", merchantActivity: "fulfillment", independentlyCompleted: true,
+  }).returning();
+  expect(new Set(await effectiveEvidenceIds("discovery_notes", profileId))).toEqual(new Set([corrected.id, activity.id]));
+
+  await command(profileId, "unlink", 1);
+  await command(profileId, "link", 2, { storeId: secondStore.id });
+  const retraction = {
+    ...order, supersedesId: corrected.id, createdBy: otherFounder.principal.userId,
+    createdAt: "2024-01-01T00:00:00Z", retractionReason: "Order was a test",
+  };
+  for (const invalid of [
+    { supersedesId: null, storeId: secondStore.id },
+    { supersedesId: randomUUID() },
+    { profileId: other.profileId },
+    { storeId: secondStore.id },
+    { kind: "general", journeyKey: null },
+    { journeyKey: "first_completed_real_sale" },
+    { retractionReason: " \t\n" },
+  ] as const) {
+    await expect(db.insert(discoveryNotes).values({ ...retraction, ...invalid }))
+      .rejects.toMatchObject({ cause: { code: "23514" } });
+  }
+  const results = await Promise.allSettled([
+    db.insert(discoveryNotes).values(retraction).returning(),
+    db.insert(discoveryNotes).values(retraction).returning(),
+  ]);
+  const committed = results.filter((result) => result.status === "fulfilled");
+  expect(committed).toHaveLength(1);
+  expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { cause: { code: "23505" } } });
+  const [withdrawal] = committed[0].value;
+  expect(withdrawal).toMatchObject({
+    storeId: store.id, supersedesId: corrected.id, journeyKey: "first_real_order", retractionReason: "Order was a test",
+    createdBy: otherFounder.principal.userId, body: corrected.body, occurredAt: corrected.occurredAt, realCommerce: true,
+  });
+  expect(new Date(withdrawal.createdAt).getTime()).toBeGreaterThan(new Date(retraction.createdAt).getTime());
+  await expect(db.insert(discoveryNotes).values({ ...order, supersedesId: withdrawal.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.insert(discoveryNotes).values({ ...retraction, supersedesId: original.id }))
+    .rejects.toMatchObject({ cause: { code: "23505" } });
+
+  await db.execute(sql`
+    insert into discovery_notes (profile_id, store_id, kind, journey_key, created_by, supersedes_id, retraction_reason)
+    values (${profileId}, ${store.id}, 'journey', 'independent_merchant_use', ${admin.id}, ${activity.id}, 'Founder provided help')
+  `);
+  expect(await effectiveEvidenceIds("discovery_notes", profileId)).toEqual([]);
+  expect(await db.select().from(discoveryNotes).where(eq(discoveryNotes.id, original.id))).toEqual([original]);
+  expect(await db.select().from(discoveryNotes).where(eq(discoveryNotes.id, corrected.id))).toEqual([corrected]);
+  expect(await db.select().from(discoveryNotes).where(eq(discoveryNotes.id, activity.id))).toEqual([activity]);
+});
+
+test("measurement retractions preserve the record and exclude both numeric and qualitative results", async () => {
+  const { db } = connection;
+  const { profileId } = await create();
+  const base = {
+    profileId, createdBy: fixture.admin.id, source: "founder_observed", phase: "before",
+    observedAt: "2025-01-05T10:00:00Z", comparisonContext: "Synthetic task",
+  } as const;
+  const amount = { ...base, metric: "lost_orders", unit: "count", numericValue: "7" } as const;
+  const [numeric] = await db.insert(valueObservations).values(amount).returning();
+  const [qualitative] = await db.insert(valueObservations).values({
+    ...base, metric: "perceived_value", qualitativeText: "Mistaken report",
+  }).returning();
+  const [survivor] = await db.insert(valueObservations).values({ ...amount, phase: "after" }).returning();
+  for (const invalid of [
+    { supersedesId: null },
+    { supersedesId: numeric.id, phase: "during" },
+    { supersedesId: numeric.id, metric: "tool_count" },
+  ] as const) {
+    await expect(db.insert(valueObservations).values({ ...amount, retractionReason: "Not measured", ...invalid }))
+      .rejects.toMatchObject({ cause: { code: "23514" } });
+  }
+  for (const observation of [numeric, qualitative]) {
+    await db.execute(sql`
+      insert into value_observations (profile_id, metric, phase, created_by, supersedes_id, retraction_reason)
+      values (${profileId}, ${observation.metric}, ${observation.phase}, ${fixture.admin.id}, ${observation.id}, 'Not measured')
+    `);
+    const [withdrawal] = await db.select().from(valueObservations).where(eq(valueObservations.supersedesId, observation.id));
+    expect(withdrawal).toMatchObject({
+      numericValue: observation.numericValue, qualitativeText: observation.qualitativeText, retractionReason: "Not measured",
+    });
+    expect(await db.select().from(valueObservations).where(eq(valueObservations.id, observation.id))).toEqual([observation]);
+  }
+  expect(await effectiveEvidenceIds("value_observations", profileId)).toEqual([survivor.id]);
+});
+
+test("payment withdrawal never counts as payment, and offer withdrawal does not cascade to genuine dependents", async () => {
+  const { db } = connection;
+  const { admin } = fixture;
+  const { profileId } = await create();
+  const base = { profileId, createdBy: admin.id, source: "manual_record", observedAt: "2025-01-05T10:00:00Z" } as const;
+  const offer = { ...base, recordType: "offer", amountMinor: 500, currency: "EGP", offerTerms: "Synthetic", billingInterval: "one_time" } as const;
+  const [originalOffer, differentOffer] = await db.insert(commercialEvidence).values([offer, offer]).returning();
+  const payment = { ...base, recordType: "payment", offerId: originalOffer.id, amountMinor: 500, currency: "EGP" } as const;
+  const [mistake, genuinePayment] = await db.insert(commercialEvidence).values([payment, payment]).returning();
+  const response = { ...base, recordType: "response", offerId: originalOffer.id, responseState: "accepted" } as const;
+  const [genuineResponse] = await db.insert(commercialEvidence).values(response).returning();
+  for (const invalid of [
+    { ...payment, supersedesId: null },
+    { ...payment, supersedesId: mistake.id, offerId: differentOffer.id },
+    { ...response, supersedesId: mistake.id },
+  ]) {
+    await expect(db.insert(commercialEvidence).values({ ...invalid, retractionReason: "Never paid" }))
+      .rejects.toMatchObject({ cause: { code: "23514" } });
+  }
+  await db.execute(sql`
+    insert into commercial_evidence (profile_id, record_type, offer_id, created_by, supersedes_id, retraction_reason)
+    values (${profileId}, 'payment', ${originalOffer.id}, ${admin.id}, ${mistake.id}, 'Never paid')
+  `);
+  const [withdrawnPayment] = await db.select().from(commercialEvidence).where(eq(commercialEvidence.supersedesId, mistake.id));
+  expect(withdrawnPayment).toMatchObject({ recordType: "payment", amountMinor: 500, currency: "EGP", retractionReason: "Never paid" });
+  expect(await db.select().from(commercialEvidence).where(eq(commercialEvidence.id, mistake.id))).toEqual([mistake]);
+
+  const [withdrawnOffer] = await db.insert(commercialEvidence).values({
+    ...offer, supersedesId: originalOffer.id, retractionReason: "Offer wording was misrecorded",
+  }).returning();
+  await expect(db.insert(commercialEvidence).values({ ...response, offerId: withdrawnOffer.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  expect(new Set(await effectiveEvidenceIds("commercial_evidence", profileId)))
+    .toEqual(new Set([differentOffer.id, genuinePayment.id, genuineResponse.id]));
+  expect(await db.select().from(commercialEvidence).where(eq(commercialEvidence.id, genuinePayment.id))).toEqual([genuinePayment]);
+  expect(await db.select().from(commercialEvidence).where(eq(commercialEvidence.id, genuineResponse.id))).toEqual([genuineResponse]);
+});
+
+test("internal pilot history cannot be retracted and a retraction reason is bounded", async () => {
+  const { db } = connection;
+  const { profileId } = await create({ displayName: "Synthetic pilot", pilotState: "proposed" });
+  await command(profileId, "edit", 0, { fields: { pilotType: "free" } });
+  const [pilot] = await db.select().from(discoveryNotes).where(eq(discoveryNotes.profileId, profileId));
+  await expect(db.insert(discoveryNotes).values({
+    ...pilot, id: randomUUID(), supersedesId: pilot.id, retractionReason: "Do not withdraw internal history",
+  })).rejects.toMatchObject({ cause: { code: "23514" } });
+  const note = { profileId, kind: "general", source: "manual_record", body: "Synthetic note",
+    occurredAt: "2025-01-05T10:00:00Z", createdBy: fixture.admin.id } as const;
+  const [original] = await db.insert(discoveryNotes).values(note).returning();
+  await expect(db.insert(discoveryNotes).values({ ...note, supersedesId: original.id, retractionReason: "x".repeat(501) }))
+    .rejects.toMatchObject({ cause: { code: "22001" } });
+});
+
 test("Founder commands work with column-scoped profile updates and insert-only pilot history grants", async () => {
   const { db } = connection;
   const { founder, store } = fixture;

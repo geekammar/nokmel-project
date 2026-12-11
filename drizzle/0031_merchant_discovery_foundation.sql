@@ -43,7 +43,10 @@ CREATE TABLE "commercial_evidence" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"created_by" uuid NOT NULL,
 	"supersedes_id" uuid,
+	"retraction_reason" varchar(500),
 	CONSTRAINT "commercial_evidence_supersedes_unique" UNIQUE("supersedes_id"),
+	CONSTRAINT "commercial_evidence_retraction" CHECK ("commercial_evidence"."retraction_reason" is null or
+    ("commercial_evidence"."supersedes_id" is not null and "commercial_evidence"."retraction_reason" ~ '[^[:space:]]')),
 	CONSTRAINT "commercial_evidence_amount" CHECK (("commercial_evidence"."amount_minor" is null) = ("commercial_evidence"."currency" is null)
     and "commercial_evidence"."amount_minor" > 0),
 	CONSTRAINT "commercial_evidence_record" CHECK (
@@ -84,7 +87,10 @@ CREATE TABLE "discovery_notes" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"created_by" uuid NOT NULL,
 	"supersedes_id" uuid,
+	"retraction_reason" varchar(500),
 	CONSTRAINT "discovery_notes_supersedes_unique" UNIQUE("supersedes_id"),
+	CONSTRAINT "discovery_notes_retraction" CHECK ("discovery_notes"."retraction_reason" is null or
+    ("discovery_notes"."supersedes_id" is not null and "discovery_notes"."retraction_reason" ~ '[^[:space:]]')),
 	CONSTRAINT "discovery_notes_body" CHECK (btrim("discovery_notes"."body") <> ''),
 	CONSTRAINT "discovery_notes_duration" CHECK ("discovery_notes"."duration_minutes" is null or
     ("discovery_notes"."kind" in ('support', 'interview') and "discovery_notes"."duration_minutes" between 0 and 1440)),
@@ -187,7 +193,10 @@ CREATE TABLE "value_observations" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"created_by" uuid NOT NULL,
 	"supersedes_id" uuid,
+	"retraction_reason" varchar(500),
 	CONSTRAINT "value_observations_supersedes_unique" UNIQUE("supersedes_id"),
+	CONSTRAINT "value_observations_retraction" CHECK ("value_observations"."retraction_reason" is null or
+    ("value_observations"."supersedes_id" is not null and "value_observations"."retraction_reason" ~ '[^[:space:]]')),
 	CONSTRAINT "value_observations_context" CHECK (btrim("value_observations"."comparison_context") <> ''
     and ("value_observations"."period_start" is null) = ("value_observations"."period_end" is null) and "value_observations"."period_start" <= "value_observations"."period_end"),
 	CONSTRAINT "value_observations_measurement" CHECK (
@@ -244,6 +253,8 @@ ALTER TABLE "administrative_audit_events" ADD CONSTRAINT "administrative_audit_d
 -- competing corrections; historical store context is never reattributed.
 CREATE FUNCTION public.validate_discovery_evidence_insert() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE
+  predecessor record;
 BEGIN
   IF TG_TABLE_NAME = 'discovery_notes' THEN
     IF NEW.kind = 'journey' AND NEW.supersedes_id IS NULL THEN
@@ -258,27 +269,64 @@ BEGIN
 
   IF NEW.supersedes_id IS NOT NULL THEN
     IF TG_TABLE_NAME = 'discovery_notes' THEN
-      PERFORM 1 FROM public.discovery_notes p WHERE p.id = NEW.supersedes_id
+      SELECT p.* INTO predecessor FROM public.discovery_notes p WHERE p.id = NEW.supersedes_id
         AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id AND p.kind = NEW.kind
-        AND p.journey_key IS NOT DISTINCT FROM NEW.journey_key;
+        AND p.journey_key IS NOT DISTINCT FROM NEW.journey_key AND p.retraction_reason IS NULL;
     ELSIF TG_TABLE_NAME = 'value_observations' THEN
-      PERFORM 1 FROM public.value_observations p WHERE p.id = NEW.supersedes_id
+      SELECT p.* INTO predecessor FROM public.value_observations p WHERE p.id = NEW.supersedes_id
         AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id
-        AND p.metric = NEW.metric AND p.phase = NEW.phase;
+        AND p.metric = NEW.metric AND p.phase = NEW.phase AND p.retraction_reason IS NULL;
     ELSE
-      PERFORM 1 FROM public.commercial_evidence p WHERE p.id = NEW.supersedes_id
+      SELECT p.* INTO predecessor FROM public.commercial_evidence p WHERE p.id = NEW.supersedes_id
         AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id
-        AND p.record_type = NEW.record_type AND p.offer_id IS NOT DISTINCT FROM NEW.offer_id;
+        AND p.record_type = NEW.record_type AND p.offer_id IS NOT DISTINCT FROM NEW.offer_id
+        AND p.retraction_reason IS NULL;
     END IF;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Incompatible discovery predecessor' USING ERRCODE = '23514';
+    END IF;
+
+    -- Keep the original payload constraints for every row. A retraction
+    -- receives its factual fields only from the predecessor, never the caller.
+    IF NEW.retraction_reason IS NOT NULL THEN
+      NEW.source := predecessor.source;
+      NEW.created_at := clock_timestamp();
+      IF TG_TABLE_NAME = 'discovery_notes' THEN
+        NEW.body := predecessor.body;
+        NEW.reference := predecessor.reference;
+        NEW.hypotheses := predecessor.hypotheses;
+        NEW.duration_minutes := predecessor.duration_minutes;
+        NEW.task_context := predecessor.task_context;
+        NEW.independently_completed := predecessor.independently_completed;
+        NEW.real_commerce := predecessor.real_commerce;
+        NEW.merchant_activity := predecessor.merchant_activity;
+        NEW.occurred_at := predecessor.occurred_at;
+      ELSIF TG_TABLE_NAME = 'value_observations' THEN
+        NEW.numeric_value := predecessor.numeric_value;
+        NEW.unit := predecessor.unit;
+        NEW.qualitative_text := predecessor.qualitative_text;
+        NEW.period_start := predecessor.period_start;
+        NEW.period_end := predecessor.period_end;
+        NEW.comparison_context := predecessor.comparison_context;
+        NEW.limitations := predecessor.limitations;
+        NEW.observed_at := predecessor.observed_at;
+      ELSE
+        NEW.amount_minor := predecessor.amount_minor;
+        NEW.currency := predecessor.currency;
+        NEW.billing_interval := predecessor.billing_interval;
+        NEW.offer_terms := predecessor.offer_terms;
+        NEW.response_state := predecessor.response_state;
+        NEW.reference := predecessor.reference;
+        NEW.notes := predecessor.notes;
+        NEW.observed_at := predecessor.observed_at;
+      END IF;
     END IF;
   END IF;
 
   IF TG_TABLE_NAME = 'commercial_evidence' THEN
     IF NEW.offer_id IS NOT NULL THEN
       PERFORM 1 FROM public.commercial_evidence o WHERE o.id = NEW.offer_id AND o.record_type = 'offer'
-        AND o.profile_id = NEW.profile_id AND o.store_id IS NOT DISTINCT FROM NEW.store_id;
+        AND o.profile_id = NEW.profile_id AND o.store_id IS NOT DISTINCT FROM NEW.store_id AND o.retraction_reason IS NULL;
       IF NOT FOUND THEN
         RAISE EXCEPTION 'Incompatible discovery offer' USING ERRCODE = '23514';
       END IF;

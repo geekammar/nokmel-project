@@ -1,5 +1,5 @@
 {
-  "id": "b009a03e-c547-4b8e-85a8-94ff5ccff0af",
+  "id": "ac58fefd-fd92-4a26-bd35-1db0f9d96b0d",
   "prevId": "41805ec4-c5e1-4796-aa4a-8d28e96664de",
   "version": "7",
   "dialect": "postgresql",
@@ -2393,6 +2393,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "retraction_reason": {
+          "name": "retraction_reason",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2518,6 +2524,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "commercial_evidence_retraction": {
+          "name": "commercial_evidence_retraction",
+          "value": "\"commercial_evidence\".\"retraction_reason\" is null or\n    (\"commercial_evidence\".\"supersedes_id\" is not null and \"commercial_evidence\".\"retraction_reason\" ~ '[^[:space:]]')"
+        },
         "commercial_evidence_amount": {
           "name": "commercial_evidence_amount",
           "value": "(\"commercial_evidence\".\"amount_minor\" is null) = (\"commercial_evidence\".\"currency\" is null)\n    and \"commercial_evidence\".\"amount_minor\" > 0"
@@ -4318,6 +4328,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "retraction_reason": {
+          "name": "retraction_reason",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4455,6 +4471,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "discovery_notes_retraction": {
+          "name": "discovery_notes_retraction",
+          "value": "\"discovery_notes\".\"retraction_reason\" is null or\n    (\"discovery_notes\".\"supersedes_id\" is not null and \"discovery_notes\".\"retraction_reason\" ~ '[^[:space:]]')"
+        },
         "discovery_notes_body": {
           "name": "discovery_notes_body",
           "value": "btrim(\"discovery_notes\".\"body\") <> ''"
@@ -10662,6 +10682,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "retraction_reason": {
+          "name": "retraction_reason",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -10765,6 +10791,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "value_observations_retraction": {
+          "name": "value_observations_retraction",
+          "value": "\"value_observations\".\"retraction_reason\" is null or\n    (\"value_observations\".\"supersedes_id\" is not null and \"value_observations\".\"retraction_reason\" ~ '[^[:space:]]')"
+        },
         "value_observations_context": {
           "name": "value_observations_context",
           "value": "btrim(\"value_observations\".\"comparison_context\") <> ''\n    and (\"value_observations\".\"period_start\" is null) = (\"value_observations\".\"period_end\" is null) and \"value_observations\".\"period_start\" <= \"value_observations\".\"period_end\""

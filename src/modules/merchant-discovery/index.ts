@@ -8,6 +8,6 @@ export type {
 export type {
   ChangeDiscoveryProfileInput, CommercialEvidence, CommercialResponseStatus, CreateDiscoveryProfileInput, DiscoveryAttention,
   DiscoveryHypothesis, DiscoveryMilestone, DiscoveryNote, DiscoveryOrderClassification, DiscoveryPage,
-  DiscoveryProfileFields, ManualJourneyEvidence, ManualJourneyKey, ManualMerchantActivity, ObservedCommercialResponse,
+  DiscoveryProfileFields, EvidenceRetractionInput, ManualJourneyEvidence, ManualJourneyKey, ManualMerchantActivity, ObservedCommercialResponse,
   ProfileMutationResult, ValueObservation,
 } from "./contracts";

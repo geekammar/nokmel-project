@@ -15,10 +15,12 @@ export type ChangeDiscoveryProfileInput = { expectedRevision: number; operationK
 );
 
 // Evidence date/timestamp and numeric columns are strings on the wire. Preserve
-// original storeId and supersedesId when presenting historical records.
+// original storeId and supersedesId when presenting history. A non-null
+// retractionReason marks a withdrawal; the copied payload is not evidence.
 export type DiscoveryNote = typeof discoveryNotes.$inferSelect;
 export type ValueObservation = typeof valueObservations.$inferSelect;
 export type CommercialEvidence = typeof commercialEvidence.$inferSelect;
+export type EvidenceRetractionInput = { supersedesId: string; retractionReason: string };
 export type ObservedCommercialResponse = NonNullable<CommercialEvidence["responseState"]>;
 /** Projection only: absence of an observation must never be persisted as a response. */
 export type CommercialResponseStatus = ObservedCommercialResponse | "not_asked" | "unknown";
@@ -27,7 +29,7 @@ export type DiscoveryHypothesis = `H${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 1
 export type ManualJourneyKey = (typeof discoveryJourneyKey.enumValues)[number];
 export type ManualMerchantActivity = (typeof discoveryMerchantActivity.enumValues)[number];
 export type ManualJourneyEvidence = Pick<DiscoveryNote, "id" | "profileId" | "source" | "occurredAt" | "createdAt" | "createdBy" | "supersedesId">
-  & { kind: "journey"; storeId: string; realCommerce: true }
+  & { kind: "journey"; storeId: string; realCommerce: true; retractionReason: null }
   & (
     | { journeyKey: "independent_merchant_use"; merchantActivity: ManualMerchantActivity; independentlyCompleted: true }
     | { journeyKey: Exclude<ManualJourneyKey, "independent_merchant_use">; merchantActivity: null; independentlyCompleted: null }
