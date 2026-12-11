@@ -53,12 +53,12 @@ test("comparison uses exact decimal strings, absolute difference first and a pos
   });
 
   const lower = observation({ numericValue: "10" });
-  expect(compareValueObservations(lower, observation({ numericValue: "7.001" }))).toMatchObject({
+  expect(compareValueObservations(lower, observation({ phase: "during", numericValue: "7.001" }))).toMatchObject({
     absoluteDifference: "2.999", signedDifference: "-2.999", direction: "decrease", percentageChange: "-29.99",
   });
 
   const zero = observation({ metric: "lost_orders", numericValue: "0", unit: "count" });
-  expect(compareValueObservations(zero, observation({ metric: "lost_orders", numericValue: "7", unit: "count" })))
+  expect(compareValueObservations(zero, observation({ phase: "after", metric: "lost_orders", numericValue: "7", unit: "count" })))
     .toMatchObject({ absoluteDifference: "7", percentageChange: null, percentageUnavailableReason: "zero_baseline" });
 });
 
@@ -70,8 +70,13 @@ test("comparison rejects different metric, unit, task/volume context, period or 
     .toEqual({ comparable: false, reason: "different_unit" });
   expect(compareValueObservations(baseline, observation({ comparisonContext: "Different volume basis" })))
     .toEqual({ comparable: false, reason: "different_comparison_context" });
-  expect(compareValueObservations(baseline, observation({ periodStart: "2026-02-01", periodEnd: "2026-02-07" })))
+  expect(compareValueObservations(baseline, observation({ phase: "after", periodStart: "2026-02-01", periodEnd: "2026-02-08" })))
     .toEqual({ comparable: false, reason: "different_period" });
+  expect(compareValueObservations(baseline, observation({ phase: "after", periodStart: "2026-02-01", periodEnd: "2026-02-07" })))
+    .toMatchObject({ comparable: true });
+  expect(compareValueObservations(baseline, baseline)).toEqual({ comparable: false, reason: "invalid_phases" });
+  expect(compareValueObservations(baseline, observation({ phase: "after", storeId: baseline.id })))
+    .toEqual({ comparable: false, reason: "different_store" });
   const qualitative = observation({ metric: "perceived_value", numericValue: null, unit: null, qualitativeText: "Subjective" });
   expect(compareValueObservations(qualitative, qualitative)).toEqual({ comparable: false, reason: "qualitative_metric" });
   expect(compareValueObservations(baseline, observation({ retractionReason: "Mistake" })))

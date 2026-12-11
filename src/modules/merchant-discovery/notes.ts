@@ -7,12 +7,13 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { founderRead } from "@/modules/founder-read-projections";
-import { AppError, assertUuid, type Principal } from "@/modules/identity";
-import type { DiscoveryNote, DiscoveryHypothesis, ManualJourneyEvidence, ManualJourneyKey,
+import { AppError, assertUuid, requirePlatformAdmin, type Principal } from "@/modules/identity";
+import type { DiscoveryNote, DiscoveryHypothesis, DiscoveryPage, ManualJourneyKey,
   ManualMerchantActivity } from "./contracts";
 import {
-  assertNotFuture, effectiveNoteSql, evidencePlainText, evidenceRetractionReason, evidenceWriteError,
-  noteSuccessorExists, writeDiscoveryEvidence,
+  assertNotFuture, beforeEvidence, effectiveNoteSql, evidencePage, evidencePlainText, evidenceRetractionReason,
+  evidenceUtc, evidenceWriteError, noteSuccessorExists, parseEvidenceHistory, writeDiscoveryEvidence,
+  type EvidenceHistoryQuery,
 } from "./evidence-support";
 import {
   allowFields, discoveryEnum, discoveryInstant, discoveryInt, discoveryObject, discoveryReference, invalid,
@@ -65,6 +66,7 @@ export type DiscoverySupportSummary = {
 export async function createDiscoveryNote(
   db: Database, actor: Principal | null, profileIdValue: unknown, payload: unknown,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "fields"]);
   const fields = parseNoteCreate(input.fields);
@@ -94,6 +96,7 @@ export async function retractDiscoveryNote(
 export async function recordManualJourneyEvidence(
   db: Database, actor: Principal | null, profileIdValue: unknown, payload: unknown,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "fields"]);
   const fields = discoveryObject(input.fields);
@@ -120,40 +123,31 @@ export function listDiscoveryNotes(
   db: Database,
   sessionToken: string | undefined,
   profileIdValue: unknown,
-  options: { limit?: number; effectiveOnly?: boolean } = {},
-): Promise<DiscoveryNoteHistoryItem[]> {
+  query: (EvidenceHistoryQuery & { kind?: DiscoveryNote["kind"] }) | URLSearchParams = {},
+): Promise<DiscoveryPage<DiscoveryNoteHistoryItem>> {
   return founderRead(db, sessionToken, async (tx) => {
     const profileId = assertUuid(profileIdValue, "profileId");
+    const { input, before, effectiveOnly, storeId, limit } = parseEvidenceHistory(query, ["kind"]);
+    const kind = input.kind === undefined ? undefined
+      : discoveryEnum(input.kind, "kind", [...noteKinds, "pilot_history"]);
     await requireProfile(tx, profileId);
-    const limit = options.limit === undefined ? 100 : discoveryInt(options.limit, "limit", 1, 200);
     const effective = effectiveNoteSql();
-    return tx.select({ ...getTableColumns(discoveryNotes), effective })
+    const rows = await tx.select({
+      ...getTableColumns(discoveryNotes),
+      occurredAt: evidenceUtc(discoveryNotes.occurredAt),
+      effective,
+    })
       .from(discoveryNotes)
       .where(and(
         eq(discoveryNotes.profileId, profileId),
-        options.effectiveOnly ? effective : undefined,
+        kind ? eq(discoveryNotes.kind, kind) : undefined,
+        storeId ? eq(discoveryNotes.storeId, storeId) : undefined,
+        effectiveOnly ? effective : undefined,
+        beforeEvidence(before, discoveryNotes.occurredAt, discoveryNotes.id),
       ))
       .orderBy(desc(discoveryNotes.occurredAt), desc(discoveryNotes.id))
-      .limit(limit);
-  });
-}
-
-export function listManualJourneyEvidence(
-  db: Database,
-  sessionToken: string | undefined,
-  profileIdValue: unknown,
-  options: { limit?: number } = {},
-): Promise<ManualJourneyEvidence[]> {
-  return founderRead(db, sessionToken, async (tx) => {
-    const profileId = assertUuid(profileIdValue, "profileId");
-    await requireProfile(tx, profileId);
-    const limit = options.limit === undefined ? 200 : discoveryInt(options.limit, "limit", 1, 200);
-    const rows = await tx.select().from(discoveryNotes).where(and(
-      eq(discoveryNotes.profileId, profileId),
-      eq(discoveryNotes.kind, "journey"),
-      effectiveNoteSql(),
-    )).orderBy(desc(discoveryNotes.occurredAt), desc(discoveryNotes.id)).limit(limit);
-    return rows as ManualJourneyEvidence[];
+      .limit(limit + 1);
+    return evidencePage(rows, limit, ({ occurredAt }) => occurredAt);
   });
 }
 
@@ -371,6 +365,7 @@ async function correctNote(
   payload: unknown,
   expectedKind?: UserNoteKind,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "supersedesId", "fields"]);
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
@@ -386,7 +381,8 @@ async function correctNote(
         supersedesId: predecessor.id,
       }).returning({ id: discoveryNotes.id });
       return { evidenceId: row.id, supersedesId: predecessor.id };
-    }).catch(translateNoteError);
+    }, expectedKind && ((tx, profileId, id) => loadNotePredecessor(tx, profileId, id, expectedKind)))
+    .catch(translateNoteError);
 }
 
 async function retractNote(
@@ -396,6 +392,7 @@ async function retractNote(
   payload: unknown,
   expectedKind?: UserNoteKind,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "supersedesId", "retractionReason"]);
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
@@ -426,13 +423,16 @@ async function retractNote(
         retractionReason,
       }).returning({ id: discoveryNotes.id });
       return { evidenceId: row.id, supersedesId: predecessor.id };
-    }).catch(translateNoteError);
+    }, expectedKind && ((tx, profileId, id) => loadNotePredecessor(tx, profileId, id, expectedKind)))
+    .catch(translateNoteError);
 }
 
 async function loadNotePredecessor(
   tx: Transaction, profileId: string, id: string, expectedKind?: UserNoteKind,
 ): Promise<DiscoveryNote> {
-  const [predecessor] = await tx.select().from(discoveryNotes)
+  const [predecessor] = await tx.select({
+    ...getTableColumns(discoveryNotes), occurredAt: evidenceUtc(discoveryNotes.occurredAt),
+  }).from(discoveryNotes)
     .where(and(eq(discoveryNotes.id, id), eq(discoveryNotes.profileId, profileId)));
   if (!predecessor) throw new AppError("not_found", 404);
   if (predecessor.kind === "pilot_history") invalid("kind");

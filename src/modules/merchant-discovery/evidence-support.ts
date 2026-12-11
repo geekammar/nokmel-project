@@ -2,6 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Database, Transaction } from "@/db/types";
 import {
   AppError, assertUuid, lockAdminSession, requirePlatformAdmin, type Principal,
@@ -9,7 +10,8 @@ import {
 import { findOperation, recordOperation } from "@/modules/operations";
 import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from "@/shared/postgres-errors";
 import { lockDiscoveryProfile, lockDiscoveryWrite } from "./authorization";
-import { discoveryText, invalid } from "./validation";
+import type { DiscoveryPage } from "./contracts";
+import { allowFields, discoveryInstant, discoveryInt, discoveryObject, discoveryText, invalid } from "./validation";
 
 type Admin = ReturnType<typeof requirePlatformAdmin>;
 type LockedProfile = NonNullable<Awaited<ReturnType<typeof lockDiscoveryProfile>>>;
@@ -40,6 +42,7 @@ export async function writeDiscoveryEvidence(
   profileIdValue: unknown,
   digestInput: Record<string, unknown>,
   write: EvidenceWrite,
+  validateReplay?: (tx: Transaction, profileId: string, evidenceId: string) => Promise<unknown>,
 ): Promise<EvidenceMutationResult> {
   const admin = requirePlatformAdmin(actor);
   const operationKey = assertUuid(operationKeyValue, "operationKey");
@@ -57,6 +60,8 @@ export async function writeDiscoveryEvidence(
         || (replay.supersedesId !== null && typeof replay.supersedesId !== "string")) {
         throw new AppError("conflict", 409);
       }
+      await validateReplay?.(tx, profileId, replay.evidenceId);
+      await lockAdminSession(tx, admin, false);
       return {
         profileId,
         evidenceId: replay.evidenceId,
@@ -95,7 +100,59 @@ export function evidenceRetractionReason(value: unknown): string {
 }
 
 export function assertNotFuture(instant: string, now: Date, field: string): void {
-  if (new Date(instant).getTime() > now.getTime()) invalid(field);
+  const [seconds, fractional = ""] = instant.slice(0, -1).split(".");
+  const exact = `${seconds}.${fractional.padEnd(6, "0")}Z`;
+  if (exact > now.toISOString().replace("Z", "000Z")) invalid(field);
+}
+
+export const evidenceUtc = (column: AnyPgColumn) =>
+  sql<string>`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+type EvidenceCursor = { instant: string; id: string };
+export type EvidenceHistoryQuery = { limit?: number; cursor?: string; effectiveOnly?: boolean; storeId?: string };
+
+export function parseEvidenceHistory(query: unknown, extraFields: readonly string[]) {
+  const fields = ["limit", "cursor", "effectiveOnly", "storeId", ...extraFields];
+  let input: Record<string, unknown>;
+  if (query instanceof URLSearchParams) {
+    input = Object.create(null) as Record<string, unknown>;
+    for (const [key, value] of query) {
+      if (!fields.includes(key) || Object.hasOwn(input, key)) invalid();
+      input[key] = value;
+    }
+  } else {
+    input = discoveryObject(query);
+    allowFields(input, fields);
+  }
+  const { cursor, effectiveOnly, limit, storeId } = input;
+  let before: EvidenceCursor | undefined;
+  if (cursor !== undefined) {
+    if (typeof cursor !== "string" || cursor.length !== 64 || cursor[27] !== ".") invalid("cursor");
+    before = { instant: discoveryInstant(cursor.slice(0, 27), "cursor"), id: assertUuid(cursor.slice(28), "cursor") };
+  }
+  if (effectiveOnly !== undefined && effectiveOnly !== true && effectiveOnly !== false
+    && effectiveOnly !== "true" && effectiveOnly !== "false") invalid("effectiveOnly");
+  return {
+    input,
+    before,
+    effectiveOnly: effectiveOnly === true || effectiveOnly === "true",
+    storeId: storeId === undefined ? undefined : assertUuid(storeId, "storeId"),
+    limit: limit === undefined ? 20 : discoveryInt(
+      typeof limit === "string" && /^\d{1,2}$/.test(limit) ? Number(limit) : limit, "limit", 1, 50,
+    ),
+  };
+}
+
+export function beforeEvidence(cursor: EvidenceCursor | undefined, instant: AnyPgColumn, id: AnyPgColumn) {
+  return cursor ? sql`(${instant}, ${id}) < (${cursor.instant}::timestamptz, ${cursor.id}::uuid)` : undefined;
+}
+
+export function evidencePage<T extends { id: string }>(
+  rows: T[], limit: number, getInstant: (row: T) => string,
+): DiscoveryPage<T> {
+  const items = rows.slice(0, limit);
+  const last = items.at(-1);
+  return { items, nextCursor: last && rows.length > limit ? `${getInstant(last)}.${last.id}` : null };
 }
 
 export function evidenceWriteError(error: unknown): never {

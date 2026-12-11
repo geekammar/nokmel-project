@@ -64,7 +64,7 @@ export function listDiscoveryAttention(
                case when p.pilot_review_date < ${today}::date then 1 else 3 end
         from discovery_profiles p
         where p.archived_at is null
-          and p.pilot_state = 'participating'
+          and (p.pilot_state is null or p.pilot_state <> 'stopped')
           and p.pilot_review_date is not null
           and p.pilot_review_date <= ${reviewThrough}::date
         union all
@@ -77,6 +77,7 @@ export function listDiscoveryAttention(
           and not exists (
             select 1 from value_observations baseline
             where baseline.profile_id = p.id
+              and baseline.store_id is not distinct from p.store_id
               and baseline.phase = 'before'
               and baseline.retraction_reason is null
               and not exists (

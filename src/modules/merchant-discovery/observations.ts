@@ -6,14 +6,15 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { founderRead } from "@/modules/founder-read-projections";
-import { AppError, assertUuid, type Principal } from "@/modules/identity";
-import type { ValueObservation } from "./contracts";
+import { AppError, assertUuid, requirePlatformAdmin, type Principal } from "@/modules/identity";
+import type { DiscoveryPage, ValueObservation } from "./contracts";
 import {
-  assertNotFuture, effectiveObservationSql, evidencePlainText, evidenceRetractionReason, evidenceWriteError,
-  observationSuccessorExists, writeDiscoveryEvidence,
+  assertNotFuture, beforeEvidence, effectiveObservationSql, evidencePage, evidencePlainText, evidenceRetractionReason,
+  evidenceUtc, evidenceWriteError, observationSuccessorExists, parseEvidenceHistory, writeDiscoveryEvidence,
+  type EvidenceHistoryQuery,
 } from "./evidence-support";
 import {
-  allowFields, discoveryDate, discoveryEnum, discoveryInstant, discoveryInt, discoveryMeasurement, discoveryObject,
+  allowFields, discoveryDate, discoveryEnum, discoveryInstant, discoveryMeasurement, discoveryObject,
   invalid,
 } from "./validation";
 
@@ -76,6 +77,7 @@ export type ValueComparison =
 export async function createValueObservation(
   db: Database, actor: Principal | null, profileIdValue: unknown, payload: unknown,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "fields"]);
   const fields = parseObservationCreate(input.fields);
@@ -93,6 +95,7 @@ export async function createValueObservation(
 export async function correctValueObservation(
   db: Database, actor: Principal | null, profileIdValue: unknown, payload: unknown,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "supersedesId", "fields"]);
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
@@ -114,6 +117,7 @@ export async function correctValueObservation(
 export async function retractValueObservation(
   db: Database, actor: Principal | null, profileIdValue: unknown, payload: unknown,
 ) {
+  requirePlatformAdmin(actor);
   const input = discoveryObject(payload);
   allowFields(input, ["operationKey", "supersedesId", "retractionReason"]);
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
@@ -150,24 +154,31 @@ export function listValueObservations(
   db: Database,
   sessionToken: string | undefined,
   profileIdValue: unknown,
-  options: { limit?: number; effectiveOnly?: boolean; metric?: unknown } = {},
-): Promise<ValueObservationHistoryItem[]> {
+  query: (EvidenceHistoryQuery & { metric?: Metric }) | URLSearchParams = {},
+): Promise<DiscoveryPage<ValueObservationHistoryItem>> {
   return founderRead(db, sessionToken, async (tx) => {
     const profileId = assertUuid(profileIdValue, "profileId");
+    const { input, before, effectiveOnly, storeId, limit } = parseEvidenceHistory(query, ["metric"]);
+    const metric = input.metric === undefined ? undefined
+      : discoveryEnum(input.metric, "metric", discoveryMetric.enumValues);
     await requireProfile(tx, profileId);
-    const limit = options.limit === undefined ? 100 : discoveryInt(options.limit, "limit", 1, 200);
-    const metric = options.metric === undefined ? undefined
-      : discoveryEnum(options.metric, "metric", discoveryMetric.enumValues);
     const effective = effectiveObservationSql();
-    return tx.select({ ...getTableColumns(valueObservations), effective })
+    const rows = await tx.select({
+      ...getTableColumns(valueObservations),
+      observedAt: evidenceUtc(valueObservations.observedAt),
+      effective,
+    })
       .from(valueObservations)
       .where(and(
         eq(valueObservations.profileId, profileId),
         metric ? eq(valueObservations.metric, metric) : undefined,
-        options.effectiveOnly ? effective : undefined,
+        storeId ? eq(valueObservations.storeId, storeId) : undefined,
+        effectiveOnly ? effective : undefined,
+        beforeEvidence(before, valueObservations.observedAt, valueObservations.id),
       ))
       .orderBy(desc(valueObservations.observedAt), desc(valueObservations.id))
-      .limit(limit);
+      .limit(limit + 1);
+    return evidencePage(rows, limit, ({ observedAt }) => observedAt);
   });
 }
 
@@ -197,6 +208,7 @@ export function compareValueObservations(
     return { comparable: false, reason: "retracted" };
   }
   if (baseline.profileId !== comparison.profileId) return { comparable: false, reason: "different_profile" };
+  if (baseline.storeId !== comparison.storeId) return { comparable: false, reason: "different_store" };
   if (baseline.metric !== comparison.metric) return { comparable: false, reason: "different_metric" };
   if (baseline.metric === "perceived_value") return { comparable: false, reason: "qualitative_metric" };
   if (!baseline.unit || !comparison.unit) return { comparable: false, reason: "missing_unit" };
@@ -205,8 +217,11 @@ export function compareValueObservations(
   if (baseline.comparisonContext !== comparison.comparisonContext) {
     return { comparable: false, reason: "different_comparison_context" };
   }
-  if (baseline.periodStart !== comparison.periodStart || baseline.periodEnd !== comparison.periodEnd) {
+  if (periodSpan(baseline) !== periodSpan(comparison)) {
     return { comparable: false, reason: "different_period" };
+  }
+  if (baseline.phase !== "before" || comparison.phase === "before") {
+    return { comparable: false, reason: "invalid_phases" };
   }
 
   const numericPattern = baseline.unit === "seconds"
@@ -235,6 +250,12 @@ export function compareValueObservations(
     percentageChange: percentage === null ? null : formatScaled(percentage, 100n),
     percentageUnavailableReason: percentage === null ? "zero_baseline" : null,
   };
+}
+
+function periodSpan({ periodStart, periodEnd }: ValueObservation): number | null {
+  return periodStart && periodEnd
+    ? Date.parse(`${periodEnd}T00:00:00Z`) - Date.parse(`${periodStart}T00:00:00Z`)
+    : null;
 }
 
 function parseObservationCreate(value: unknown): ParsedObservation {
@@ -405,7 +426,9 @@ function insertObservation(
 async function loadObservationPredecessor(
   tx: Transaction, profileId: string, id: string,
 ): Promise<ValueObservation> {
-  const [predecessor] = await tx.select().from(valueObservations)
+  const [predecessor] = await tx.select({
+    ...getTableColumns(valueObservations), observedAt: evidenceUtc(valueObservations.observedAt),
+  }).from(valueObservations)
     .where(and(eq(valueObservations.id, id), eq(valueObservations.profileId, profileId)));
   if (!predecessor) throw new AppError("not_found", 404);
   return predecessor;

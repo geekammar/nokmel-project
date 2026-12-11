@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import * as schema from "../../src/db/schema";
 import {
   discoveryNotes, founderMfaFactors, memberships, operationKeys, sessions, stores, users, valueObservations,
 } from "../../src/db/schema";
@@ -10,7 +13,7 @@ import {
 } from "../../src/modules/merchant-discovery";
 import { addCalendarDays, cairoDateOf, listDiscoveryAttention } from "../../src/modules/merchant-discovery/attention";
 import {
-  correctDiscoveryNote, createDiscoveryNote, getSupportSummary, listDiscoveryNotes, listManualJourneyEvidence,
+  correctDiscoveryNote, correctManualJourneyEvidence, createDiscoveryNote, getSupportSummary, listDiscoveryNotes,
   recordManualJourneyEvidence, retractDiscoveryNote, retractManualJourneyEvidence,
 } from "../../src/modules/merchant-discovery/notes";
 import {
@@ -94,6 +97,8 @@ test("notes enforce Founder MFA and approved categories, bounds, hypotheses and 
 
   for (const actor of [null, fixture.merchantPrincipal, fixture.buyerPrincipal]) {
     await expect(createDiscoveryNote(db, actor, profileId, base)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(createDiscoveryNote(db, actor, "invalid", null)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(createValueObservation(db, actor, "invalid", null)).rejects.toMatchObject({ code: "forbidden" });
   }
   await expect(listDiscoveryNotes(db, undefined, profileId)).rejects.toMatchObject({ code: "forbidden" });
   await expect(getSupportSummary(db, fixture.merchant.sessionToken, profileId)).rejects.toMatchObject({ code: "forbidden" });
@@ -127,7 +132,7 @@ test("notes enforce Founder MFA and approved categories, bounds, hypotheses and 
   const supportUnknown = await createDiscoveryNote(db, fixture.founder.principal, profileId,
     note({ kind: "support", body: "Unknown-duration support", durationMinutes: null }));
 
-  const rows = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId);
+  const { items: rows } = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId);
   expect(rows).toHaveLength(kinds.length + 4);
   expect(rows.find(({ id }) => id === interview.evidenceId)).toMatchObject({
     kind: "interview", durationMinutes: 30, reference: "Interview 3", hypotheses: ["H2", "H10"], storeId: null,
@@ -159,9 +164,12 @@ test("notes enforce Founder MFA and approved categories, bounds, hypotheses and 
       .rejects.toMatchObject({ code: "invalid_input" });
   }
 
-  await correctDiscoveryNote(db, fixture.founder.principal, profileId, {
+  const correction = {
     operationKey: randomUUID(), supersedesId: supportUnknown.evidenceId, fields: { durationMinutes: 0 },
-  });
+  };
+  await correctDiscoveryNote(db, fixture.founder.principal, profileId, correction);
+  await expect(correctManualJourneyEvidence(db, fixture.founder.principal, profileId, correction))
+    .rejects.toMatchObject({ code: "invalid_input" });
   expect(await getSupportSummary(db, fixture.founder.sessionToken, profileId)).toEqual({
     effectiveSupportCount: 3, knownMinutes: 10, unknownDurationCount: 0,
   });
@@ -175,7 +183,7 @@ test("notes enforce Founder MFA and approved categories, bounds, hypotheses and 
   expect(await getSupportSummary(db, fixture.founder.sessionToken, profileId)).toEqual({
     effectiveSupportCount: 2, knownMinutes: 0, unknownDurationCount: 0,
   });
-  const effective = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
+  const { items: effective } = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
   expect(effective.map(({ id }) => id)).not.toContain(supportTen.evidenceId);
   expect(effective.map(({ id }) => id)).not.toContain(supportUnknown.evidenceId);
   expect(effective).toHaveLength(kinds.length + 3);
@@ -198,7 +206,8 @@ test("journey evidence requires explicit real commerce and the linked store, the
       merchantActivity: "fulfillment", independentlyCompleted: true, source: "founder_observed",
       occurredAt: "2025-01-05T22:01:00Z", realCommerce: true },
   });
-  expect(await listManualJourneyEvidence(db, fixture.founder.sessionToken, profileId)).toMatchObject([
+  const query = { kind: "journey", effectiveOnly: true } as const;
+  expect((await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, query)).items).toMatchObject([
     { id: expect.any(String), storeId: fixture.store.id, journeyKey: "independent_merchant_use" },
     { id: first.evidenceId, storeId: fixture.store.id, journeyKey: "first_real_order" },
   ]);
@@ -249,8 +258,17 @@ test("journey evidence requires explicit real commerce and the linked store, the
     storeId: fixture.store.id, supersedesId: corrected.evidenceId, retractionReason: "Founder-assisted, not independent commerce",
     body: "Corrected first real order timing", occurredAt: correctedRow.occurredAt,
   });
-  expect((await listManualJourneyEvidence(db, fixture.founder.sessionToken, profileId)).map(({ id }) => id))
+  expect((await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, query)).items.map(({ id }) => id))
     .toEqual([secondStoreEvidence.evidenceId, independent.evidenceId]);
+  const historical = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, {
+    kind: "journey", storeId: fixture.store.id, limit: 1,
+  });
+  expect(historical.items.map(({ id }) => id)).toEqual([independent.evidenceId]);
+  const older = await listDiscoveryNotes(db, fixture.founder.sessionToken, profileId, {
+    kind: "journey", storeId: fixture.store.id, cursor: historical.nextCursor!,
+  });
+  expect(older.items).toHaveLength(3);
+  expect(older.items.every(({ effective, storeId }) => !effective && storeId === fixture.store.id)).toBe(true);
   await expect(correctDiscoveryNote(db, fixture.founder.principal, profileId, {
     operationKey: randomUUID(), supersedesId: withdrawal.evidenceId, fields: { body: "No resurrection" },
   })).rejects.toMatchObject({ code: "conflict" });
@@ -328,9 +346,9 @@ test("value observations preserve exact decimals, zero and unknown, and reject i
   expect(await getValueComparison(db, fixture.founder.sessionToken, before.evidenceId, corrected.evidenceId)).toMatchObject({
     comparable: true, comparisonValue: "18.125", absoluteDifference: "5.75", percentageChange: "46.46",
   });
-  const effective = await listValueObservations(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
+  const { items: effective } = await listValueObservations(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
   expect(effective.map(({ id }) => id)).not.toContain(after.evidenceId);
-  expect((await listValueObservations(db, fixture.founder.sessionToken, profileId)).map(({ id }) => id))
+  expect((await listValueObservations(db, fixture.founder.sessionToken, profileId)).items.map(({ id }) => id))
     .toContain(after.evidenceId);
 
   await expect(retractValueObservation(db, fixture.founder.principal, profileId, {
@@ -343,9 +361,59 @@ test("value observations preserve exact decimals, zero and unknown, and reject i
   expect(await getValueComparison(db, fixture.founder.sessionToken, before.evidenceId, corrected.evidenceId))
     .toEqual({ comparable: false, reason: "not_effective" });
   expect((await listValueObservations(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true }))
-    .map(({ id }) => id)).not.toContain(corrected.evidenceId);
+    .items.map(({ id }) => id)).not.toContain(corrected.evidenceId);
   await expect(db.delete(valueObservations).where(eq(valueObservations.id, before.evidenceId)))
     .rejects.toMatchObject({ cause: { code: "23514" } });
+});
+
+test("evidence history preserves microseconds and UUID ties, including when a filter hides a successor", async () => {
+  const { db } = connection;
+  const { founder } = fixture;
+  const profileId = await linkedProfile();
+  const older = "2026-01-05T10:00:00.000001Z";
+  const later = "2026-01-05T10:00:00.000002Z";
+  for (const instant of [older, later, later]) {
+    await createDiscoveryNote(db, founder.principal, profileId,
+      note({ kind: "general", body: "Timed evidence", occurredAt: instant }));
+    await createValueObservation(db, founder.principal, profileId,
+      observation({ metric: "lost_orders", numericValue: "1", observedAt: instant }));
+  }
+  for (const list of [listDiscoveryNotes, listValueObservations] as const) {
+    const read = (query?: URLSearchParams) => list(db, founder.sessionToken, profileId, query);
+    const all = await read();
+    expect(all.items).toHaveLength(3);
+    expect(all.items[0].id > all.items[1].id).toBe(true);
+    const query = new URLSearchParams("limit=1");
+    const first = await read(query);
+    expect(first.nextCursor).toBe(`${later}.${all.items[0].id}`);
+    query.set("cursor", first.nextCursor!);
+    const second = await read(query);
+    expect(second.nextCursor).toBe(`${later}.${all.items[1].id}`);
+    query.set("cursor", second.nextCursor!);
+    expect(await read(query)).toEqual({ items: [all.items[2]], nextCursor: null });
+    for (const malformed of ["limit=51", "limit=1&limit=2", "unknown=x", "cursor=bad", "effectiveOnly=yes"]) {
+      await expect(read(new URLSearchParams(malformed))).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    await expect(list(db, undefined, "invalid", new URLSearchParams("cursor=bad")))
+      .rejects.toMatchObject({ code: "forbidden" });
+  }
+  const { items: original } = await listValueObservations(db, founder.sessionToken, profileId);
+  const successor = await correctValueObservation(db, founder.principal, profileId, {
+    operationKey: randomUUID(), supersedesId: original[0].id, fields: { observedAt: "2026-01-05T10:00:01.000003Z" },
+  });
+  const filtered = await listValueObservations(db, founder.sessionToken, profileId, {
+    effectiveOnly: true, metric: "lost_orders", storeId: fixture.store.id,
+    cursor: `2026-01-05T10:00:00.000003Z.${original[0].id}`,
+  });
+  expect(filtered.items.map(({ id }) => id)).toEqual(original.slice(1).map(({ id }) => id));
+  const otherMetric = await listValueObservations(db, founder.sessionToken, profileId, { metric: "tool_count" });
+  expect(otherMetric.items).toEqual([]);
+  const correctedAgain = await correctValueObservation(db, founder.principal, profileId, {
+    operationKey: randomUUID(), supersedesId: successor.evidenceId, fields: { numericValue: "2" },
+  });
+  expect((await listValueObservations(db, founder.sessionToken, profileId)).items[0]).toMatchObject({
+    id: correctedAgain.evidenceId, observedAt: "2026-01-05T10:00:01.000003Z",
+  });
 });
 
 test("corrections are serialized, replays are minimal and the full successor chain prevents resurrection", async () => {
@@ -391,7 +459,7 @@ test("corrections are serialized, replays are minimal and the full successor cha
   const withdrawal = await retractValueObservation(db, fixture.founder.principal, profileId, {
     operationKey: randomUUID(), supersedesId: successor!.evidenceId, retractionReason: "Wrong workflow",
   });
-  const effective = await listValueObservations(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
+  const { items: effective } = await listValueObservations(db, fixture.founder.sessionToken, profileId, { effectiveOnly: true });
   expect(effective).toHaveLength(0);
   expect(await getValueComparison(db, fixture.founder.sessionToken, successor!.evidenceId, withdrawal.evidenceId))
     .toEqual({ comparable: false, reason: "not_effective" });
@@ -414,11 +482,18 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   const reviewSoon = await create({ displayName: "Review soon", pilotState: "participating", pilotReviewDate: soon });
   const reviewOverdue = await create({ displayName: "Review overdue", pilotState: "participating", pilotReviewDate: yesterday });
   const reviewLater = await create({ displayName: "Review later", pilotState: "participating", pilotReviewDate: later });
+  const proposedReview = await create({ displayName: "Proposed with review", pilotState: "proposed", pilotReviewDate: soon });
   const baselinePresent = await create({ displayName: "Baseline present", pilotState: "participating",
     pilotReviewDate: later });
   await createValueObservation(db, fixture.founder.principal, baselinePresent.profileId, observation({
     metric: "lost_orders", numericValue: "2", unit: "count",
   }));
+  const relinked = await create({ displayName: "Needs a baseline under the new store", pilotState: "participating" });
+  await command(relinked.profileId, "link", 0, { storeId: fixture.store.id });
+  await createValueObservation(db, fixture.founder.principal, relinked.profileId,
+    observation({ metric: "lost_orders", numericValue: "2" }));
+  await command(relinked.profileId, "unlink", 1);
+  await command(relinked.profileId, "link", 2, { storeId: fixture.secondStore.id });
   const archived = await create({ displayName: "Archived", followUpDate: yesterday });
   await command(archived.profileId, "archive", 0);
   const stopped = await create({ displayName: "Stopped", pilotState: "stopped", followUpDate: yesterday });
@@ -443,6 +518,8 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
     reason: "missing_baseline", dueDate: null,
   });
   expect(items.some(({ profileId }) => profileId === baselinePresent.profileId)).toBe(false);
+  expect(pairs).toContain(`${relinked.profileId}:missing_baseline`);
+  expect(pairs).toContain(`${proposedReview.profileId}:review_due`);
   expect(items.some(({ profileId }) => profileId === archived.profileId)).toBe(false);
   expect(items.some(({ profileId }) => profileId === stopped.profileId)).toBe(false);
   expect(pairs.indexOf(`${overdue.profileId}:follow_up_due`))
@@ -462,4 +539,50 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   await expect(listDiscoveryAttention(db, fixture.founder.sessionToken, { limit: 21 }))
     .rejects.toMatchObject({ code: "invalid_input" });
   await expect(listDiscoveryAttention(db, undefined)).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("notes and observations work with insert/read-only evidence privileges", async () => {
+  const { db } = connection;
+  const profileId = await linkedProfile();
+  const { founder } = fixture;
+  const role = sql.identifier(`discovery_c_${randomUUID().replaceAll("-", "")}`);
+  const client = postgres(disposable.url, { max: 1, prepare: false, ssl: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select on users, sessions, founder_mfa_factors, discovery_profiles to ${role}`);
+    await db.execute(sql`grant update (id) on users, sessions to ${role}`);
+    await db.execute(sql`grant update (user_id) on founder_mfa_factors to ${role}`);
+    await db.execute(sql`grant update (revision) on discovery_profiles to ${role}`);
+    await db.execute(sql`grant select, insert on discovery_notes, value_observations, operation_keys to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+
+    const journey = await recordManualJourneyEvidence(runtime, founder.principal, profileId, note({
+      body: "Restricted journey note", journeyKey: "first_real_order", realCommerce: true,
+    }));
+    const measured = await createValueObservation(runtime, founder.principal, profileId, observation({
+      metric: "lost_orders", numericValue: "0",
+    }));
+    await retractManualJourneyEvidence(runtime, founder.principal, profileId, {
+      operationKey: randomUUID(), supersedesId: journey.evidenceId, retractionReason: "Wrong order",
+    });
+    await correctValueObservation(runtime, founder.principal, profileId, {
+      operationKey: randomUUID(), supersedesId: measured.evidenceId, fields: { numericValue: "1" },
+    });
+    expect((await listDiscoveryNotes(runtime, founder.sessionToken, profileId, { effectiveOnly: true })).items)
+      .toEqual([]);
+    expect((await listValueObservations(runtime, founder.sessionToken, profileId, { effectiveOnly: true })).items)
+      .toMatchObject([{ numericValue: "1" }]);
+    for (const table of ["discovery_notes", "value_observations"]) {
+      const relation = sql.identifier(table);
+      await expect(runtime.execute(sql`update ${relation} set id = id`)).rejects.toMatchObject({ cause: { code: "42501" } });
+      await expect(runtime.execute(sql`delete from ${relation}`)).rejects.toMatchObject({ cause: { code: "42501" } });
+      await expect(runtime.execute(sql`truncate ${relation}`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    }
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
