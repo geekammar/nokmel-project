@@ -38,3 +38,5 @@ The restricted-role PostgreSQL regression in `tests/db/founder-read-projections.
 Support Lite now distinguishes stored `orderIntakeEnabled` from effective `acceptingNewOrders` (active lifecycle and intake enabled). These are checkout policy facts; they do not imply catalog readiness, a connected bot, or recent successful bot operation. Bot evidence and its Unknown state are unchanged.
 
 If rolling back the reader, leave the table and its data intact. Revoking SELECT may be considered only with separate approval after confirming no deployed reader needs it; retain INSERT.
+
+F02 adds discovery action labels and keeps the existing scopes: link/unlink appears in the historical store's scope, while profile archive/restore and commercial evidence are platform-scoped. The target UUID denotes the discovery profile. The existing UI projection does not display evidence IDs or research contents. Once discovery audit history exists, pre-F02 readers are incompatible; keep them isolated and preserve the history. See the [0031 cutover and privilege requirements](release-policy.md#0031-merchant-discovery-foundation).

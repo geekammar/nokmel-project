@@ -18,6 +18,52 @@ import { createDisposableDatabase, openDatabase, type DisposableDatabase } from 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
 let disposable: DisposableDatabase;
 
+test("0031 upgrades exact 0030 without backfill or changing Founder and commerce rows", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-discovery-"));
+  try {
+    await copyLegacyMigrations(legacy, 30);
+    const database = await createDisposableDatabase("discovery_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const [user] = await db.execute<{ id: string }>(sql`
+        insert into users (email, password_hash, is_platform_admin)
+        values ('migration-founder@example.test', 'fixture', true) returning id
+      `);
+      const founder = await seedVerifiedFounder(db, user);
+      await db.execute(sql`
+        insert into administrative_audit_events (actor_user_id, action, target_id, outcome, reason)
+        values (${user.id}, 'founder.mfa.verify', ${user.id}, 'succeeded', 'routine')
+      `);
+      const snapshot = () => db.execute(sql`
+        select to_jsonb(o) as "order", to_jsonb(s) as store,
+               to_jsonb(a) - 'discovery_store_id' - 'discovery_evidence_id' as audit
+        from orders o join stores s on s.id = o.store_id
+        cross join administrative_audit_events a where o.id = ${fixture.order.id} and a.actor_user_id = ${user.id}
+      `);
+      const before = await snapshot();
+      expect(before).toHaveLength(1);
+      await migrateDatabase(database.url, migrations);
+      expect(await snapshot()).toEqual(before);
+      expect(await authenticateSession(db, founder.sessionToken)).toMatchObject({ userId: user.id, isPlatformAdmin: true });
+      expect(await db.execute(sql`select id from discovery_profiles`)).toHaveLength(0);
+      const retractionColumns = await db.execute(sql`
+        select table_name from information_schema.columns
+        where table_schema = 'public' and column_name = 'retraction_reason'
+        order by table_name
+      `);
+      expect(retractionColumns).toEqual([
+        { table_name: "commercial_evidence" }, { table_name: "discovery_notes" }, { table_name: "value_observations" },
+      ]);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
 async function copyLegacyMigrations(legacy: string, through: number) {
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8"));
   journal.entries = journal.entries.filter(({ idx }: { idx: number }) => idx <= through);
@@ -110,6 +156,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "checkout_cart_items",
       "checkout_carts",
       "checkout_quotes",
+      "commercial_evidence",
       "conversation_deliveries",
       "conversation_message_sources",
       "conversation_messages",
@@ -119,6 +166,8 @@ test("migrations create the identity schema once on a clean database", async () 
       "conversation_telegram_policies",
       "conversation_telegram_prompts",
       "conversations",
+      "discovery_notes",
+      "discovery_profiles",
       "founder_mfa_challenges",
       "founder_mfa_factors",
       "founder_recovery_codes",
@@ -155,12 +204,13 @@ test("migrations create the identity schema once on a clean database", async () 
       "store_shipping_zones",
       "stores",
       "users",
+      "value_observations",
     ]);
 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(31);
+    expect(Number(before[0].count)).toBe(32);
   } finally {
     await firstConnection.close();
   }
@@ -172,7 +222,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(31);
+    expect(Number(after[0].count)).toBe(32);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -259,6 +309,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
+            and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
             and not (table_name = 'stores' and column_name in (
@@ -293,6 +344,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
+            and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
@@ -717,7 +769,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 31 });
+      expect(ledger).toEqual({ count: 32 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
