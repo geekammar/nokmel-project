@@ -85,6 +85,7 @@ jobs:
           FOUNDER_CONSOLE_PRODUCTION: "1"
           NODE_ENV: production
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/founder-console-tls/server.crt
+          FOUNDER_CONSOLE_TLS_DIR: ${{ runner.temp }}/founder-console-tls
       - run: pnpm test:browser:founder
 
   catalog:

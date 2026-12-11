@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
@@ -21,7 +23,8 @@ import { CSRF_COOKIE, SESSION_COOKIE } from "../../src/shared/cookies";
 import { createDisposableDatabase, openDatabase } from "../db/support";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
 
-const origin = "http://127.0.0.1:3150";
+const productionBuild = process.env.FOUNDER_CONSOLE_PRODUCTION === "1";
+const origin = productionBuild ? "https://127.0.0.1:3151" : "http://127.0.0.1:3150";
 const screenshotDir = "test-results/founder-console";
 
 async function waitForServer(server: ChildProcess) {
@@ -99,13 +102,13 @@ async function assertVisibleFocus(locator: ReturnType<Page["locator"]>) {
 async function main() {
   // Start from the current source. A production or earlier dev cache in .next
   // can leave the dev server's client manifest stale and block hydration.
-  const productionBuild = process.env.FOUNDER_CONSOLE_PRODUCTION === "1";
   if (!productionBuild) rmSync(new URL("../../.next", import.meta.url), { recursive: true, force: true });
   const isolated = await createDisposableDatabase("founder_console_browser");
   const { db, close } = openDatabase(isolated.url);
   let stage = "fixture setup";
   let server: ChildProcess | undefined;
   let browser: Browser | undefined;
+  let httpsProxy: HttpsServer | undefined;
   try {
     configureTestMfa();
     const passwordHash = "fixture";
@@ -164,6 +167,34 @@ async function main() {
         NEXT_TELEMETRY_DISABLED: "1", NOKMEL_E2E: "1",
       },
     });
+    if (productionBuild) {
+      const tlsDirectory = process.env.FOUNDER_CONSOLE_TLS_DIR;
+      if (!tlsDirectory) throw new Error("Local fixture TLS directory is required.");
+      // The production-mode app keeps its Secure/Host-only session cookies.
+      // Terminate HTTPS on loopback using the ephemeral CI certificate.
+      httpsProxy = createHttpsServer({
+        key: readFileSync(`${tlsDirectory}/server.key`),
+        cert: readFileSync(`${tlsDirectory}/server.crt`),
+      }, (incoming, outgoing) => {
+        const upstream = httpRequest({
+          hostname: "127.0.0.1", port: 3150, path: incoming.url,
+          method: incoming.method,
+          headers: { ...incoming.headers, "x-forwarded-proto": "https" },
+        }, (response) => {
+          outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(outgoing);
+        });
+        upstream.on("error", () => {
+          if (!outgoing.headersSent) outgoing.writeHead(502);
+          outgoing.end();
+        });
+        incoming.pipe(upstream);
+      });
+      await new Promise<void>((resolve, reject) => {
+        httpsProxy!.once("error", reject);
+        httpsProxy!.listen(3151, "127.0.0.1", resolve);
+      });
+    }
     await waitForServer(server);
     const probe = await fetch(`${origin}/api/healthz`, { signal: AbortSignal.timeout(30_000) });
     expect(probe.ok).toBe(true);
@@ -172,7 +203,7 @@ async function main() {
     mkdirSync(screenshotDir, { recursive: true });
 
     stage = "founder-only access";
-    const anonymous = await browser.newContext();
+    const anonymous = await browser.newContext({ ignoreHTTPSErrors: productionBuild });
     try {
       stage = "founder-only access: anonymous denied";
       const anonymousPage = await anonymous.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
@@ -184,7 +215,7 @@ async function main() {
       await anonymous.close();
     }
 
-    const merchantContext = await browser.newContext();
+    const merchantContext = await browser.newContext({ ignoreHTTPSErrors: productionBuild });
     try {
       await addSession(merchantContext, merchant);
       stage = "founder-only access: merchant denied";
@@ -201,6 +232,7 @@ async function main() {
     }
 
     const context = await browser.newContext({
+      ignoreHTTPSErrors: productionBuild,
       viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, colorScheme: "light",
     });
     const page = await context.newPage();
@@ -719,6 +751,8 @@ async function main() {
     process.exitCode = 1;
   } finally {
     await browser?.close();
+    httpsProxy?.closeAllConnections();
+    httpsProxy?.close();
     if (server?.pid && server.exitCode === null && server.signalCode === null) process.kill(-server.pid, "SIGTERM");
     await close();
     await isolated.drop();
