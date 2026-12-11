@@ -52,12 +52,40 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:db
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:browser:founder
       - run: pnpm build
+      - name: Enable verified TLS for disposable PostgreSQL browser fixture
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/founder-console-tls"
+          cert="$RUNNER_TEMP/founder-console-tls/server.crt"
+          key="$RUNNER_TEMP/founder-console-tls/server.key"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$key" -out "$cert" -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -addext "basicConstraints=critical,CA:TRUE"
+          docker cp "$cert" "$PG_CONTAINER:/tmp/nokmel-ci-server.crt"
+          docker cp "$key" "$PG_CONTAINER:/tmp/nokmel-ci-server.key"
+          docker exec "$PG_CONTAINER" chown postgres:postgres /tmp/nokmel-ci-server.crt /tmp/nokmel-ci-server.key
+          docker exec "$PG_CONTAINER" chmod 600 /tmp/nokmel-ci-server.key
+          docker exec "$PG_CONTAINER" psql -U nokmel_ci -d nokmel_ci -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file = '/tmp/nokmel-ci-server.crt'"
+          docker exec "$PG_CONTAINER" psql -U nokmel_ci -d nokmel_ci -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file = '/tmp/nokmel-ci-server.key'"
+          docker exec "$PG_CONTAINER" psql -U nokmel_ci -d nokmel_ci -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = 'on'"
+          docker exec "$PG_CONTAINER" psql -U nokmel_ci -d nokmel_ci -v ON_ERROR_STOP=1 -c "SELECT pg_reload_conf()"
+          for attempt in {1..20}; do
+            if [ "$(docker exec "$PG_CONTAINER" psql -U nokmel_ci -d nokmel_ci -Atc 'SHOW ssl')" = on ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - run: pnpm test:browser:founder-console
         env:
           FOUNDER_CONSOLE_PRODUCTION: "1"
           NODE_ENV: production
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/founder-console-tls/server.crt
+      - run: pnpm test:browser:founder
 
   catalog:
     runs-on: ubuntu-latest
