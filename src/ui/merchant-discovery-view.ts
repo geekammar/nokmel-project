@@ -27,6 +27,32 @@ export function parseBackQuery(value: unknown): string | null {
   return normalized.length > 0 ? normalized : null;
 }
 
+const directoryFilterKeys = [
+  "q", "limit", "cursor", "segment", "primaryChannel", "pilotState", "archive", "followUp",
+  "followUpFrom", "followUpThrough",
+] as const;
+
+export function readDirectoryFilters(
+  query: Record<string, string | string[] | undefined>,
+): { params: URLSearchParams; invalid: boolean } {
+  const params = new URLSearchParams();
+  let invalid = false;
+  for (const [key, value] of Object.entries(query)) {
+    if (!(directoryFilterKeys as readonly string[]).includes(key)) {
+      invalid = true;
+      continue;
+    }
+    if (typeof value !== "string") {
+      invalid = true;
+      continue;
+    }
+    // Native GET forms submit "" for unset fields and whitespace-only searches.
+    if (value === "" || (key === "q" && value.trim() === "")) continue;
+    params.set(key, value);
+  }
+  return { params, invalid };
+}
+
 export function merchantQuery(
   entries: Record<string, string | number | undefined | null>,
 ): string {

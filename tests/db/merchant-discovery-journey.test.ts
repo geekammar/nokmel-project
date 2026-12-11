@@ -97,12 +97,13 @@ function recentCairoWeekBoundary(now: Date): { sundayEndUtc: string; mondayStart
   while (cairoDayFmt.format(probe) !== "Mon") {
     probe = new Date(probe.getTime() - 24 * 60 * 60 * 1000);
   }
-  // Binary-search/scan in 1-minute steps around Cairo midnight to find the exact Sunday 23:59 -> Monday 00:01 transition.
-  const baseUtcDay = new Date(Date.UTC(probe.getUTCFullYear(), probe.getUTCMonth(), probe.getUTCDate(), 0, 0, 0));
-  for (let offsetMin = -6 * 60; offsetMin <= 6 * 60; offsetMin += 1) {
-    const t0 = new Date(baseUtcDay.getTime() + offsetMin * 60_000);
+  // Scan backward in 1-minute steps from Cairo Monday to find Sunday 23:59 -> Monday 00:01 regardless of UTC hour.
+  const probeMinute = Math.floor(probe.getTime() / 60_000) * 60_000;
+  for (let offsetMin = 0; offsetMin >= -28 * 60; offsetMin -= 1) {
+    const t0 = new Date(probeMinute + offsetMin * 60_000);
+    const mid = new Date(t0.getTime() + 60_000);
     const t1 = new Date(t0.getTime() + 120_000);
-    if (cairoDayFmt.format(t0) === "Sun" && cairoDayFmt.format(t1) === "Mon") {
+    if (cairoDayFmt.format(t0) === "Sun" && cairoDayFmt.format(mid) === "Mon" && cairoDayFmt.format(t1) === "Mon") {
       return {
         sundayEndUtc: t0.toISOString(),
         mondayStartUtc: t1.toISOString(),
