@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
+import { deferPageScripts } from "./fixtures/defer-page-scripts";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
@@ -298,6 +299,32 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
 });
 
+
+test("catalog diagnosis: sign-in filled before hydration cannot complete merchant login", async ({ page }) => {
+  const release = await deferPageScripts(page);
+  const submit = page.getByRole("button", { name: "Sign in" });
+  try {
+    await page.goto("/en/login", { waitUntil: "commit" });
+    await expect(submit).toBeDisabled();
+    await page.getByLabel("Email").fill("merchant-a@example.test");
+    await page.getByLabel("Password").fill(password);
+  } finally {
+    release();
+  }
+  await expect(submit).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === "/api/auth/login"),
+    submit.click(),
+  ]);
+  console.info(`Pre-hydration merchant login response: ${response.status()}`);
+  expect(response.ok()).toBe(false);
+  await expect(page).toHaveURL("/en/login");
+  await expect(submit).toBeEnabled();
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(password);
+  await submit.click();
+  await expect(page).toHaveURL("/en/app");
+});
 
 test("signed-out merchant destinations return to the scoped settings page after login", async ({ page, context }) => {
   test.setTimeout(60_000);

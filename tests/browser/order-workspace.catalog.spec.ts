@@ -9,6 +9,7 @@ import {
 } from "../../src/db/schema";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { createOrderStore } from "./fixtures/merchant-order-store";
+import { deferPageScripts } from "./fixtures/defer-page-scripts";
 
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for order browser tests.");
 
@@ -105,6 +106,28 @@ const labels = {
     stale: "عُدّل هذا العنصر من مكان آخر.",
   },
 };
+
+test("catalog diagnosis: wallet review input before hydration does not enable verification", async ({ page }) => {
+  const { path } = await walletOrder("active");
+  await signIn(page, "en");
+  const release = await deferPageScripts(page);
+  const reason = page.getByLabel(labels.en.reason);
+  const verify = page.getByRole("button", { name: labels.en.verify, exact: true });
+  try {
+    await page.goto(`/en${path}`, { waitUntil: "commit" });
+    await reason.fill("Reason entered before hydration.");
+    await expect(verify).toBeDisabled();
+  } finally {
+    release();
+  }
+  await page.waitForFunction(() => {
+    const field = document.querySelector(".payment-review textarea");
+    return Boolean(field && Object.keys(field).some((key) => key.startsWith("__reactProps$")));
+  });
+  await expect(verify).toBeDisabled();
+  await reason.fill("Reason entered after hydration.");
+  await expect(verify).toBeEnabled();
+});
 
 for (const locale of ["ar", "en"] as const) {
   test(`${locale}: wallet review, stored pickup snapshots and handover`, async ({ page }) => {
