@@ -159,7 +159,7 @@ export default async function AdminMerchantsPage({
                       <div className="merchant-badges">
                         {item.dueDate ? (
                           <span className={`badge ${overdue ? "badge-tone-error" : "badge-tone-warning"}`}>
-                            {overdue ? text.directory.overdue : text.directory.due}: <span dir="ltr">{item.dueDate}</span>
+                            {overdue ? text.directory.overdue : text.directory.due}: <bdi className="merchant-calendar-date" dir="ltr">{item.dueDate}</bdi>
                           </span>
                         ) : null}
                         {item.nextAction ? <span className="merchant-next-action" dir="auto">{item.nextAction}</span> : (
@@ -297,7 +297,7 @@ export default async function AdminMerchantsPage({
                           <>
                             {" · "}
                             <span className={overdue ? "merchant-overdue" : undefined}>
-                              {overdue ? text.directory.overdue : text.directory.due}: <span dir="ltr">{profile.followUpDate}</span>
+                              {overdue ? text.directory.overdue : text.directory.due}: <bdi className="merchant-calendar-date" dir="ltr">{profile.followUpDate}</bdi>
                             </span>
                           </>
                         ) : null}

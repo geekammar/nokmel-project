@@ -4,7 +4,7 @@ import type { Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { generateSync } from "otplib";
 import { commercialEvidence, sessions, stores, users, valueObservations } from "../../src/db/schema";
 import { issueSession } from "../../src/modules/identity";
@@ -200,7 +200,9 @@ async function main() {
     await addSession(context, founder);
 
     stage = "directory at 320px";
-    await page.goto(`${origin}/en/admin/merchants`);
+    const directory = await page.goto(`${origin}/en/admin/merchants`);
+    expect(directory?.headers()["cache-control"]).toMatch(/\bprivate\b/);
+    expect(directory?.headers()["cache-control"]).toMatch(/\bno-store\b/);
     await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible();
     await expect(page.getByText("Attention prospect", { exact: true })).toBeVisible();
     await assertNoOverflow(page, "directory 320");
@@ -240,6 +242,13 @@ async function main() {
     await linkForm.getByRole("button", { name: "Link store" }).click();
     await expect(page.getByText("Store linked.", { exact: false })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console linkable store", exact: true })).toBeVisible();
+    const commercialRecord = page.locator("section[aria-labelledby=merchant-commercial-record]");
+    const acceptCommercialScope = commercialRecord.getByRole("button", { name: "Use the current scope for this draft" });
+    await expect(commercialRecord.getByText("This evidence will be recorded for: Console linkable store")).toBeVisible();
+    await expect(acceptCommercialScope).toHaveCount(0);
+    await commercialRecord.locator("summary", { hasText: "Record offer" }).click();
+    await expect(commercialRecord.getByRole("button", { name: "Record evidence" }).first()).toBeEnabled();
+    await commercialRecord.locator("summary", { hasText: "Record offer" }).click();
     await shot(page, "profile-overview-320-en");
 
     stage = "notes and support summary";
@@ -327,7 +336,34 @@ async function main() {
     await offerForm.locator("select[name=source]").selectOption("founder_observed");
     await offerForm.locator("input[name=observedAt]").fill("2026-12-11T12:00");
     await offerForm.locator("textarea[name=offerTerms]").fill("Synthetic terms");
-    await submitAndWait(page, offerForm.getByRole("button", { name: "Record evidence" }), "/commercial");
+    const offerProfile = await getDiscoveryProfile(db, secondFounder.sessionToken, profileId);
+    await changeDiscoveryProfile(db, secondFounder.principal, profileId, {
+      command: "edit", operationKey: randomUUID(), expectedRevision: offerProfile.revision,
+      fields: { market: "Synthetic market" },
+    });
+    await submitAndWait(page, offerForm.getByRole("button", { name: "Record evidence" }), "/commercial", 409);
+    await expect(acceptCommercialScope).toBeEnabled();
+    await expect(offerForm.getByRole("button", { name: "Record evidence" })).toBeDisabled();
+    await expect(offerForm.locator("textarea[name=offerTerms]")).toHaveValue("Synthetic terms");
+    await acceptCommercialScope.click();
+    await expect(offerForm.getByRole("button", { name: "Record evidence" })).toBeEnabled();
+    const commercialApi = `${origin}/api/admin/merchants/${profileId}/commercial`;
+    let allowOfferPost!: () => void;
+    const pendingOfferPost = new Promise<void>((resolve) => { allowOfferPost = resolve; });
+    await page.route(commercialApi, async (route) => {
+      if (route.request().method() === "POST") await pendingOfferPost;
+      await route.continue();
+    });
+    const offerResponse = submitAndWait(page, offerForm.getByRole("button", { name: "Record evidence" }), "/commercial");
+    try {
+      await expect(offerForm.locator("button[type=submit]")).toBeDisabled();
+      await expect(offerForm.locator("textarea[name=offerTerms]")).toBeDisabled();
+      await expect(offerForm.locator("textarea[name=offerTerms]")).toHaveValue("Synthetic terms");
+    } finally {
+      allowOfferPost();
+      await offerResponse;
+      await page.unroute(commercialApi);
+    }
     await expect(offerForm.getByText("Commercial evidence recorded.", { exact: true })).toBeVisible();
     await page.locator("summary", { hasText: "Record response" }).click();
     const responseForm = page.locator("form").filter({ has: page.getByLabel("Response to offer") });
@@ -668,6 +704,25 @@ async function main() {
     await expect(page.getByRole("link", { name: "Next page" })).toBeVisible();
     await page.getByRole("link", { name: "Next page" }).click();
     await expect(page).toHaveURL(/cursor=/);
+    stage = "directory loading and filtered empty state";
+    const directoryLocked = Promise.withResolvers<void>();
+    const releaseDirectory = Promise.withResolvers<void>();
+    const directoryDelay = db.transaction(async (tx) => {
+      await tx.execute(sql`lock table discovery_profiles in access exclusive mode`);
+      directoryLocked.resolve();
+      await releaseDirectory.promise;
+    });
+    try {
+      await Promise.race([directoryLocked.promise, directoryDelay]);
+      await page.goto(`${origin}/en/admin/merchants?q=No-matching-prospect`, { waitUntil: "commit" });
+      await expect(page.getByText("Loading… · جارٍ التحميل…")).toBeVisible();
+      await expect(page.getByText("Attention prospect", { exact: true })).toHaveCount(0);
+      await page.screenshot({ path: `${screenshotDir}/directory-loading-320-en.png` });
+    } finally {
+      releaseDirectory.resolve();
+      await directoryDelay;
+    }
+    await expect(page.getByText("No profiles match these filters.")).toBeVisible();
 
     stage = "Arabic RTL and responsive widths";
     await page.goto(`${origin}/ar/admin/merchants`);
@@ -681,12 +736,31 @@ async function main() {
     await shot(page, "directory-360-ar");
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoOverflow(page, "directory ar 390");
+    const cairoDueDate = page.locator(".merchant-overdue bdi[dir=ltr]").filter({ hasText: "2026-12-01" });
+    await expect(cairoDueDate).toBeVisible();
+    expect(await cairoDueDate.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    })).toBe(1);
     await shot(page, "directory-390-ar");
     await page.goto(`${origin}/ar/admin/merchants/${attentionProfile.profileId}?tab=notes`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.locator("section[aria-labelledby=merchant-notes-add-title]")).toBeVisible();
     await assertNoOverflow(page, "notes ar 390");
     await shot(page, "notes-390-ar");
+    for (const [tab, width, section] of [
+      ["overview", 320, "merchant-commercial-record"],
+      ["journey", 360, "merchant-journey-milestones"],
+      ["value", 390, "merchant-value-comparison"],
+    ] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${origin}/ar/admin/merchants/${attentionProfile.profileId}?tab=${tab}`);
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      await expect(page.locator(`section[aria-labelledby=${section}]`)).toBeVisible();
+      await assertNoOverflow(page, `${tab} ar ${width}`);
+      await shot(page, `${tab}-${width}-ar`);
+    }
 
     stage = "desktop layout";
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -702,6 +776,23 @@ async function main() {
     await expect(page.locator("section[aria-labelledby=merchant-commercial-record]")).toBeVisible();
     await assertNoOverflow(page, "commercial desktop");
     await shot(page, "commercial-1280-en");
+
+    stage = "expired session fails closed";
+    await page.goto(`${profileUrl}?tab=notes`);
+    const expiredForm = form(page, "Add note");
+    const expiredSubmit = expiredForm.getByRole("button", { name: "Add note" });
+    await expect(expiredSubmit).toBeEnabled();
+    await expiredForm.locator("[name=body]").fill("This expired session must not write");
+    await expiredForm.locator("[name=occurredAt]").fill("2026-12-10T22:20");
+    await db.update(sessions).set({ expiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(sessions.id, founder.principal.sessionId));
+    await submitAndWait(page, expiredSubmit, "/notes", 403);
+    await expect(expiredForm.getByRole("alert")).toBeVisible();
+    await expect(expiredForm.locator("[name=body]")).toHaveValue("This expired session must not write");
+    expect((await listDiscoveryNotes(db, secondFounder.sessionToken, profileId)).items
+      .some(({ body }) => body === "This expired session must not write")).toBe(false);
+    await page.reload();
+    await expect(page).toHaveURL(/\/en\/login/);
 
     expect(runtimeErrors).toEqual([]);
     console.log("Founder merchant discovery browser flow passed: directory, add, edit, link, notes, value comparison, journey, commercial, fresh MFA, stale revision, archive/restore, unlink, XSS, filters, keyset pagination, Arabic RTL, mobile and desktop layouts.");
