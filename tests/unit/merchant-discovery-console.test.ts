@@ -1,0 +1,97 @@
+import { expect, test } from "vitest";
+import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
+import {
+  cairoToday, formatExactDecimal, formatMinorUnits, isPastDate, minorUnitsFromAmount,
+  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref,
+} from "../../src/ui/merchant-discovery-view";
+
+function shape(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(shape);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => [key, shape(entry)]));
+  }
+  return typeof value;
+}
+
+test("Arabic and English merchant discovery copy stay structurally identical", () => {
+  expect(shape(merchantDiscoveryCopy.ar)).toEqual(shape(merchantDiscoveryCopy.en));
+});
+
+test("approved discovery, evidence and commercial enums have localized labels", () => {
+  expect(Object.keys(merchantDiscoveryCopy.en.status.segment)).toEqual(["S1", "S2", "S3", "S4"]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.channel)).toEqual([
+    "telegram", "whatsapp", "instagram", "facebook", "marketplace", "web_store", "in_person", "other",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.pilot)).toEqual([
+    "proposed", "participating", "completed", "stopped",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.metric)).toEqual([
+    "order_entry_duration", "order_admin_duration", "lost_orders", "operational_errors",
+    "tool_count", "manual_steps", "perceived_value",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.response)).toEqual([
+    "not_asked", "unknown", "interested", "accepted", "declined", "considering", "no_response",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.recordType)).toEqual([
+    "offer", "response", "payment", "renewal",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.journeyKey)).toEqual([
+    "first_real_order", "first_completed_real_sale", "independent_merchant_use",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.attention)).toEqual([
+    "follow_up_due", "review_due", "missing_baseline",
+  ]);
+});
+
+test("minor-unit formatting stays exact beyond the safe integer range", () => {
+  expect(formatMinorUnits("9223372036854775807")).toBe("92,233,720,368,547,758.07");
+  expect(formatMinorUnits("1234")).toBe("12.34");
+  expect(formatMinorUnits(0)).toBe("0.00");
+  expect(formatMinorUnits(-5)).toBe("-0.05");
+  expect(formatMinorUnits("not-a-number")).toBe("not-a-number");
+});
+
+test("major-unit input converts to exact minor units without float rounding", () => {
+  expect(minorUnitsFromAmount("0.1")).toBe("10");
+  expect(minorUnitsFromAmount("12.34")).toBe("1234");
+  expect(minorUnitsFromAmount("00012.3")).toBe("1230");
+  expect(minorUnitsFromAmount("21474836.47")).toBe("2147483647");
+  expect(minorUnitsFromAmount("21474836.48")).toBeNull();
+  expect(minorUnitsFromAmount("1,000")).toBeNull();
+  expect(minorUnitsFromAmount("1.234")).toBeNull();
+  expect(minorUnitsFromAmount("")).toBeNull();
+  expect(minorUnitsToInput("1234")).toBe("12.34");
+  expect(minorUnitsToInput("5")).toBe("0.05");
+});
+
+test("observation values keep their exact decimal text", () => {
+  expect(formatExactDecimal("120.000")).toBe("120");
+  expect(formatExactDecimal("0.500")).toBe("0.5");
+  expect(formatExactDecimal("0")).toBe("0");
+  expect(formatExactDecimal("0.000")).toBe("0");
+  expect(formatExactDecimal("-30")).toBe("-30");
+});
+
+test("return context accepts only the bounded directory query", () => {
+  expect(parseBackQuery("q=acme&archive=archived&cursor=abc")).toBe("q=acme&archive=archived&cursor=abc");
+  expect(parseBackQuery("?tab=value")).toBeNull();
+  expect(parseBackQuery("q=acme&q=other")).toBeNull();
+  expect(parseBackQuery("q=https%3A%2F%2Fevil.example")).toBe("q=https%3A%2F%2Fevil.example");
+  expect(parseBackQuery("q=acme&unknown=1")).toBeNull();
+  expect(parseBackQuery("x".repeat(1_001))).toBeNull();
+  expect(parseBackQuery(undefined)).toBeNull();
+  expect(parseDiscoveryTab("notes")).toBe("notes");
+  expect(parseDiscoveryTab("commercial")).toBe("overview");
+  expect(profileHref("en", "id", { tab: "journey", back: "q=acme&cursor=abc" })).toBe(
+    "/en/admin/merchants/id?tab=journey&back=q%3Dacme%26cursor%3Dabc",
+  );
+});
+
+test("follow-up presentation uses the Cairo calendar without inventing dates", () => {
+  expect(cairoToday(new Date("2026-12-11T22:30:00Z"))).toBe("2026-12-12");
+  expect(isPastDate("2026-12-10", "2026-12-11")).toBe(true);
+  expect(isPastDate("2026-12-11", "2026-12-11")).toBe(false);
+  expect(isPastDate(null, "2026-12-11")).toBe(false);
+});
