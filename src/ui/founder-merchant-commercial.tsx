@@ -102,6 +102,7 @@ export function MerchantCommercial({
 }) {
   const [reviewed, setReviewed] = useState(scope);
   const [latest, setLatest] = useState(scope);
+  const [refreshedOffers, setRefreshedOffers] = useState<{ revision: number; page: PickerPage<OfferChoice> }>();
   const [reviewRequired, setReviewRequired] = useState(false);
   const [offerEpoch, setOfferEpoch] = useState(0);
   const current = latest.revision >= scope.revision ? latest : scope;
@@ -109,7 +110,8 @@ export function MerchantCommercial({
   const archived = current.archivedAt !== null;
   const needsReview = reviewRequired || current.revision !== reviewed.revision;
   const picker = useDiscoveryPicker(
-    scope.revision === reviewed.revision ? offers : { items: [], nextCursor: null },
+    refreshedOffers?.revision === revisionForWrite ? refreshedOffers.page
+      : scope.revision === revisionForWrite ? offers : { items: [], nextCursor: null },
     `/api/admin/merchants/${profileId}/commercial`, `${revisionForWrite}:${offerEpoch}`, revisionForWrite,
   );
   const [formError, setFormError] = useState<string | null>(null);
@@ -126,14 +128,16 @@ export function MerchantCommercial({
   const renewalKey = useOperationKey();
   const actionKey = useOperationKey();
 
-  async function refresh(): Promise<boolean> {
+  async function refreshOffers({ review = false, resetTargets = false } = {}): Promise<boolean> {
     try {
-      const result = await getJson<{ profile: EvidenceScope }>(
-        `/api/admin/merchants/${profileId}`,
+      const result = await getJson<PickerPage<OfferChoice> & { scope: EvidenceScope }>(
+        `/api/admin/merchants/${profileId}/commercial`,
         { timeoutMs: 10_000 },
       );
-      setLatest(result.profile);
-      setReviewRequired(true);
+      setLatest(result.scope);
+      setRefreshedOffers({ revision: result.scope.revision, page: result });
+      if (review) setReviewRequired(true);
+      if (resetTargets) setOfferEpoch((value) => value + 1);
       return true;
     } catch {
       return false;
@@ -144,15 +148,17 @@ export function MerchantCommercial({
     return {
       errors,
       success: () => success,
-      conflict: refresh,
+      conflict: () => refreshOffers({ review: true }),
       conflictMessage: copy.profile.commercialConflict,
       refreshFailedMessage: copy.profile.commercialConflictRefreshFailed,
+      postWriteRefreshFailedMessage: copy.profile.savedRefreshFailed,
       networkMessage: errors.network,
     } as const;
   }
 
   const offerSubmit = useDiscoverySubmit<MutationResult>({
     ...hook(copy.profile.recordSuccess), trigger: offerTrigger, resetOperation: offerKey.reset,
+    after: () => refreshOffers(),
   });
   const responseSubmit = useDiscoverySubmit<MutationResult>({
     ...hook(copy.profile.recordSuccess), trigger: responseTrigger, resetOperation: responseKey.reset,
@@ -167,6 +173,7 @@ export function MerchantCommercial({
     ...hook(copy.profile.correctSuccess),
     trigger: activeRecord.trigger,
     resetOperation: actionKey.reset,
+    after: ({ recordType }) => recordType === "offer" ? refreshOffers({ resetTargets: true }) : Promise.resolve(true),
     success: () => lastAction.current === "retract" ? copy.profile.retractSuccess : copy.profile.correctSuccess,
   });
 

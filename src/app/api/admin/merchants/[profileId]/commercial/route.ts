@@ -25,7 +25,8 @@ export async function GET(request: NextRequest, { params }: Context) {
     }, { storeId: profile.storeId });
     const items = page.items.map(({ id, amountMinor, currency, billingInterval, observedAt, offerTerms }) =>
       ({ id, amountMinor, currency, billingInterval, observedAt, offerTerms }));
-    return apiJson({ items, nextCursor: page.nextCursor, revision: profile.revision });
+    const { storeId, storeName, revision, archivedAt } = profile;
+    return apiJson({ items, nextCursor: page.nextCursor, revision, scope: { storeId, storeName, revision, archivedAt } });
   } catch (error) {
     return apiError(error);
   }

@@ -295,6 +295,9 @@ async function main() {
     await page.getByText("Attest journey evidence", { exact: true }).click();
     const journeyForm = form(page, "Attest evidence");
     await expect(journeyForm.getByRole("button", { name: "Attest evidence" })).toBeEnabled();
+    await journeyForm.locator("select[name=journeyKey]").selectOption("independent_merchant_use");
+    await expect(journeyForm.locator("input[name=realCommerce]")).toBeVisible();
+    await expect(journeyForm.locator("input[name=independentlyCompleted]")).toBeVisible();
     await journeyForm.locator("select[name=journeyKey]").selectOption("first_real_order");
     await journeyForm.locator("select[name=source]").selectOption("founder_observed");
     await journeyForm.locator("input[name=occurredAt]").fill("2026-12-11T11:00");
@@ -662,6 +665,8 @@ async function main() {
     stage = "Arabic RTL and responsive widths";
     await page.goto(`${origin}/ar/admin/merchants`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(page.getByRole("heading", { level: 1, name: "استكشاف التجار" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "إضافة مهتم محتمل" })).toBeEnabled();
     await assertNoOverflow(page, "directory ar 320");
     await shot(page, "directory-320-ar");
     await page.setViewportSize({ width: 360, height: 800 });
