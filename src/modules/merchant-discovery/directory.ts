@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, gt, isNotNull, isNull, lte, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { discoveryChannel, discoveryPilotState, discoveryProfiles as profiles, discoverySegment, stores } from "@/db/schema";
 import type { Database } from "@/db/types";
@@ -35,7 +35,8 @@ const utc = (column: AnyPgColumn) =>
   sql<string>`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 const summaryFields = {
-  id: profiles.id, displayName: profiles.displayName, country: profiles.country, market: profiles.market,
+  id: profiles.id, displayName: profiles.displayName, businessName: profiles.businessName,
+  country: profiles.country, market: profiles.market,
   category: profiles.category, segment: profiles.segment, primaryChannel: profiles.primaryChannel,
   researchState: profiles.researchState, pilotState: profiles.pilotState, pilotType: profiles.pilotType,
   pilotReviewDate: profiles.pilotReviewDate, followUpDate: profiles.followUpDate, nextAction: profiles.nextAction,
@@ -122,7 +123,8 @@ export function listDiscoveryProfiles(db: Database, sessionToken: string | undef
     const rows = await tx.select(summaryFields).from(profiles)
       .leftJoin(stores, eq(stores.id, profiles.storeId))
       .where(and(
-        before(cursor, profiles.createdAt, profiles.id), prefixMatch(profiles.displayName, prefix),
+        before(cursor, profiles.createdAt, profiles.id),
+        or(prefixMatch(profiles.displayName, prefix), prefixMatch(profiles.businessName, prefix)),
         archive === "all" ? undefined : archive === "active" ? isNull(profiles.archivedAt) : isNotNull(profiles.archivedAt),
         knownFilter(profiles.segment, input.segment, "segment", discoverySegment.enumValues),
         knownFilter(profiles.primaryChannel, input.primaryChannel, "primaryChannel", discoveryChannel.enumValues),

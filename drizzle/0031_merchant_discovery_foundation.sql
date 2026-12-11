@@ -1,17 +1,19 @@
 CREATE TYPE "public"."commercial_currency" AS ENUM('EGP', 'SAR');--> statement-breakpoint
 CREATE TYPE "public"."commercial_evidence_type" AS ENUM('offer', 'response', 'payment', 'renewal');--> statement-breakpoint
 CREATE TYPE "public"."commercial_interval" AS ENUM('one_time', 'monthly', 'annual');--> statement-breakpoint
-CREATE TYPE "public"."commercial_response" AS ENUM('accepted', 'declined', 'considering', 'no_response');--> statement-breakpoint
+CREATE TYPE "public"."commercial_response" AS ENUM('interested', 'accepted', 'declined', 'considering', 'no_response');--> statement-breakpoint
 CREATE TYPE "public"."discovery_channel" AS ENUM('telegram', 'whatsapp', 'instagram', 'facebook', 'marketplace', 'web_store', 'in_person', 'other');--> statement-breakpoint
 CREATE TYPE "public"."discovery_complexity" AS ENUM('none', 'simple', 'complex');--> statement-breakpoint
 CREATE TYPE "public"."discovery_device" AS ENUM('phone', 'desktop', 'mixed', 'other');--> statement-breakpoint
 CREATE TYPE "public"."discovery_evidence_source" AS ENUM('founder_observed', 'merchant_reported', 'manual_record');--> statement-breakpoint
+CREATE TYPE "public"."discovery_journey_key" AS ENUM('first_real_order', 'first_completed_real_sale', 'independent_merchant_use');--> statement-breakpoint
+CREATE TYPE "public"."discovery_merchant_activity" AS ENUM('order_entry', 'order_management', 'payment_handling', 'fulfillment');--> statement-breakpoint
 CREATE TYPE "public"."discovery_metric" AS ENUM('order_entry_duration', 'order_admin_duration', 'lost_orders', 'operational_errors', 'tool_count', 'manual_steps', 'perceived_value');--> statement-breakpoint
 CREATE TYPE "public"."discovery_metric_unit" AS ENUM('seconds', 'count');--> statement-breakpoint
-CREATE TYPE "public"."discovery_note_kind" AS ENUM('interview', 'research', 'support', 'follow_up', 'journey', 'pilot_history');--> statement-breakpoint
+CREATE TYPE "public"."discovery_note_kind" AS ENUM('interview', 'friction', 'feature_request', 'support', 'positive_value', 'stop_reason', 'general', 'follow_up', 'journey', 'pilot_history');--> statement-breakpoint
 CREATE TYPE "public"."discovery_phase" AS ENUM('before', 'during', 'after');--> statement-breakpoint
 CREATE TYPE "public"."discovery_pilot_state" AS ENUM('proposed', 'participating', 'completed', 'stopped');--> statement-breakpoint
-CREATE TYPE "public"."discovery_pilot_type" AS ENUM('assisted', 'independent');--> statement-breakpoint
+CREATE TYPE "public"."discovery_pilot_type" AS ENUM('free', 'paid', 'other');--> statement-breakpoint
 CREATE TYPE "public"."discovery_research_state" AS ENUM('prospect', 'interviewed');--> statement-breakpoint
 CREATE TYPE "public"."discovery_segment" AS ENUM('S1', 'S2', 'S3', 'S4');--> statement-breakpoint
 ALTER TYPE "public"."administrative_audit_action" ADD VALUE 'discovery.link';--> statement-breakpoint
@@ -70,6 +72,9 @@ CREATE TABLE "discovery_notes" (
 	"duration_minutes" integer,
 	"task_context" varchar(500),
 	"independently_completed" boolean,
+	"journey_key" "discovery_journey_key",
+	"real_commerce" boolean,
+	"merchant_activity" "discovery_merchant_activity",
 	"pilot_state" "discovery_pilot_state",
 	"pilot_type" "discovery_pilot_type",
 	"pilot_start_date" date,
@@ -81,14 +86,25 @@ CREATE TABLE "discovery_notes" (
 	"supersedes_id" uuid,
 	CONSTRAINT "discovery_notes_supersedes_unique" UNIQUE("supersedes_id"),
 	CONSTRAINT "discovery_notes_body" CHECK (btrim("discovery_notes"."body") <> ''),
-	CONSTRAINT "discovery_notes_support" CHECK (("discovery_notes"."duration_minutes" is null or
-    ("discovery_notes"."kind" = 'support' and "discovery_notes"."duration_minutes" between 0 and 1440))
-    and ("discovery_notes"."independently_completed" is null or "discovery_notes"."task_context" is not null)),
+	CONSTRAINT "discovery_notes_duration" CHECK ("discovery_notes"."duration_minutes" is null or
+    ("discovery_notes"."kind" in ('support', 'interview') and "discovery_notes"."duration_minutes" between 0 and 1440)),
+	CONSTRAINT "discovery_notes_task" CHECK ("discovery_notes"."independently_completed" is null or
+    ("discovery_notes"."task_context" is not null and btrim("discovery_notes"."task_context") <> '') or "discovery_notes"."merchant_activity" is not null),
+	CONSTRAINT "discovery_notes_journey" CHECK (
+    case when "discovery_notes"."kind" = 'journey' then
+      "discovery_notes"."journey_key" is not null and "discovery_notes"."store_id" is not null and "discovery_notes"."real_commerce" is true
+      and isfinite("discovery_notes"."occurred_at") and isfinite("discovery_notes"."created_at") and "discovery_notes"."occurred_at" <= "discovery_notes"."created_at"
+      and case when "discovery_notes"."journey_key" = 'independent_merchant_use' then
+        "discovery_notes"."merchant_activity" is not null and "discovery_notes"."independently_completed" is true
+      else "discovery_notes"."merchant_activity" is null and "discovery_notes"."independently_completed" is null end
+    else "discovery_notes"."journey_key" is null and "discovery_notes"."real_commerce" is null and "discovery_notes"."merchant_activity" is null end),
 	CONSTRAINT "discovery_notes_hypotheses" CHECK (cardinality("discovery_notes"."hypotheses") <= 12 and "discovery_notes"."hypotheses" <@
     array['H1','H2','H3','H4','H5','H6','H7','H8','H9','H10','H11','H12']::varchar[]),
 	CONSTRAINT "discovery_notes_pilot_history" CHECK (("discovery_notes"."kind" = 'pilot_history') = ("discovery_notes"."pilot_state" is not null)
     and ("discovery_notes"."pilot_state" is not null or ("discovery_notes"."pilot_type" is null and "discovery_notes"."pilot_start_date" is null
       and "discovery_notes"."pilot_end_date" is null and "discovery_notes"."pilot_review_date" is null))
+    and ("discovery_notes"."pilot_end_date" is null or "discovery_notes"."pilot_state" in ('completed', 'stopped'))
+    and "discovery_notes"."pilot_start_date" <= "discovery_notes"."pilot_end_date"
     and ("discovery_notes"."kind" <> 'pilot_history' or "discovery_notes"."supersedes_id" is null))
 );
 --> statement-breakpoint
@@ -96,6 +112,7 @@ CREATE TABLE "discovery_profiles" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"store_id" uuid,
 	"display_name" varchar(160) NOT NULL,
+	"business_name" varchar(160),
 	"market" varchar(80),
 	"country" varchar(2),
 	"category" varchar(100),
@@ -134,6 +151,7 @@ CREATE TABLE "discovery_profiles" (
 	"revision" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "discovery_profiles_store_unique" UNIQUE("store_id"),
 	CONSTRAINT "discovery_profiles_name_country" CHECK (btrim("discovery_profiles"."display_name") <> ''
+    and ("discovery_profiles"."business_name" is null or btrim("discovery_profiles"."business_name") <> '')
     and ("discovery_profiles"."country" is null or "discovery_profiles"."country" ~ '^[A-Z]{2}$')),
 	CONSTRAINT "discovery_profiles_counts" CHECK ("discovery_profiles"."weekly_orders_min" >= 0 and "discovery_profiles"."weekly_orders_max" >= 0
     and "discovery_profiles"."catalog_size_min" >= 0 and "discovery_profiles"."catalog_size_max" >= 0 and "discovery_profiles"."team_size" >= 0
@@ -142,7 +160,8 @@ CREATE TABLE "discovery_profiles" (
     and array_position("discovery_profiles"."other_channels", null) is null
     and ("discovery_profiles"."primary_channel" is null or not ("discovery_profiles"."primary_channel" = any("discovery_profiles"."other_channels")))),
 	CONSTRAINT "discovery_profiles_archive" CHECK (("discovery_profiles"."archived_at" is null) = ("discovery_profiles"."archived_by" is null)),
-	CONSTRAINT "discovery_profiles_research" CHECK ("discovery_profiles"."interview_date" is null or "discovery_profiles"."research_state" = 'interviewed'),
+	CONSTRAINT "discovery_profiles_research" CHECK (("discovery_profiles"."research_state" = 'interviewed') = ("discovery_profiles"."interview_date" is not null)
+    and ("discovery_profiles"."interview_date" is null or isfinite("discovery_profiles"."interview_date"))),
 	CONSTRAINT "discovery_profiles_pilot" CHECK (("discovery_profiles"."pilot_state" is not null or
     ("discovery_profiles"."pilot_type" is null and "discovery_profiles"."pilot_start_date" is null and "discovery_profiles"."pilot_end_date" is null and "discovery_profiles"."pilot_review_date" is null))
     and ("discovery_profiles"."pilot_end_date" is null or "discovery_profiles"."pilot_state" in ('completed', 'stopped'))
@@ -204,9 +223,11 @@ ALTER TABLE "value_observations" ADD CONSTRAINT "value_observations_supersedes_f
 CREATE INDEX "commercial_evidence_timeline_idx" ON "commercial_evidence" USING btree ("profile_id","observed_at","id");--> statement-breakpoint
 CREATE INDEX "commercial_evidence_offer_idx" ON "commercial_evidence" USING btree ("offer_id");--> statement-breakpoint
 CREATE INDEX "discovery_notes_timeline_idx" ON "discovery_notes" USING btree ("profile_id","occurred_at","id");--> statement-breakpoint
+CREATE INDEX "discovery_notes_journey_idx" ON "discovery_notes" USING btree ("profile_id","store_id","journey_key","occurred_at","id") WHERE "discovery_notes"."journey_key" is not null;--> statement-breakpoint
 CREATE INDEX "discovery_profiles_created_idx" ON "discovery_profiles" USING btree ("created_at","id");--> statement-breakpoint
 CREATE INDEX "discovery_profiles_active_created_idx" ON "discovery_profiles" USING btree ("created_at","id") WHERE "discovery_profiles"."archived_at" is null;--> statement-breakpoint
 CREATE INDEX "discovery_profiles_name_prefix_idx" ON "discovery_profiles" USING btree (lower("display_name") text_pattern_ops);--> statement-breakpoint
+CREATE INDEX "discovery_profiles_business_prefix_idx" ON "discovery_profiles" USING btree (lower("business_name") text_pattern_ops);--> statement-breakpoint
 CREATE INDEX "stores_discovery_name_prefix_idx" ON "stores" USING btree (lower("name") text_pattern_ops);--> statement-breakpoint
 CREATE INDEX "discovery_profiles_follow_up_idx" ON "discovery_profiles" USING btree ("follow_up_date","id") WHERE "discovery_profiles"."follow_up_date" is not null;--> statement-breakpoint
 CREATE INDEX "discovery_profiles_pilot_review_idx" ON "discovery_profiles" USING btree ("pilot_review_date","id") WHERE "discovery_profiles"."archived_at" is null and "discovery_profiles"."pilot_state" = 'participating';--> statement-breakpoint
@@ -224,10 +245,22 @@ ALTER TABLE "administrative_audit_events" ADD CONSTRAINT "administrative_audit_d
 CREATE FUNCTION public.validate_discovery_evidence_insert() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 BEGIN
+  IF TG_TABLE_NAME = 'discovery_notes' THEN
+    IF NEW.kind = 'journey' AND NEW.supersedes_id IS NULL THEN
+      -- Lock the association for new evidence. Corrections use the original
+      -- record's historical scope even after the profile has been relinked.
+      PERFORM 1 FROM public.discovery_profiles p WHERE p.id = NEW.profile_id AND p.store_id = NEW.store_id FOR SHARE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Manual journey evidence requires the linked store' USING ERRCODE = '23514';
+      END IF;
+    END IF;
+  END IF;
+
   IF NEW.supersedes_id IS NOT NULL THEN
     IF TG_TABLE_NAME = 'discovery_notes' THEN
       PERFORM 1 FROM public.discovery_notes p WHERE p.id = NEW.supersedes_id
-        AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id AND p.kind = NEW.kind;
+        AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id AND p.kind = NEW.kind
+        AND p.journey_key IS NOT DISTINCT FROM NEW.journey_key;
     ELSIF TG_TABLE_NAME = 'value_observations' THEN
       PERFORM 1 FROM public.value_observations p WHERE p.id = NEW.supersedes_id
         AND p.profile_id = NEW.profile_id AND p.store_id IS NOT DISTINCT FROM NEW.store_id

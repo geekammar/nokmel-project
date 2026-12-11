@@ -37,7 +37,7 @@ Review effective grants using the approved migrator/operator connection against 
 ```sql
 GRANT SELECT, INSERT ON public.discovery_profiles TO nokmel_runtime;
 GRANT UPDATE (
-  store_id, display_name, market, country, category, segment, primary_channel, other_channels,
+  store_id, display_name, business_name, market, country, category, segment, primary_channel, other_channels,
   weekly_orders_min, weekly_orders_max, catalog_size_min, catalog_size_max, variant_complexity,
   tools, team_size, device_context, payment_workflow, shipping_workflow, recruitment_source,
   primary_problem, reason_for_interest, evidence_context, research_state, interview_date, pilot_state,
@@ -47,7 +47,7 @@ GRANT UPDATE (
 GRANT INSERT ON public.discovery_notes TO nokmel_runtime;
 ```
 
-The A pilot-history insert uses no `RETURNING`. The reference trigger reads existing evidence only when a correction or offer reference is supplied; provision SELECT alongside INSERT as needed in B/C/D for enabled evidence features. No evidence UPDATE, DELETE, TRUNCATE or ownership. No profile DELETE/TRUNCATE or UPDATE of identity/creation columns. Preserve F01 grants on stores, operations and Founder locks and existing audit SELECT/INSERT; if audit privileges are column-scoped, add SELECT on `discovery_store_id` and INSERT on `discovery_store_id`, `discovery_evidence_id`. No audit UPDATE/DELETE/TRUNCATE.
+The A pilot-history insert uses no `RETURNING`. The evidence trigger checks the profile's locked store association for new manual journey notes and reads existing evidence for corrections or offer references. Provision SELECT alongside INSERT as needed in B/C/D for enabled evidence features. No evidence UPDATE, DELETE, TRUNCATE or ownership. No profile DELETE/TRUNCATE or UPDATE of identity/creation columns. Preserve F01 grants on stores, operations and Founder locks and existing audit SELECT/INSERT; if audit privileges are column-scoped, add SELECT on `discovery_store_id` and INSERT on `discovery_store_id`, `discovery_evidence_id`. No audit UPDATE/DELETE/TRUNCATE.
 
 The independent reviewer verifies exact-head CI and the Stage ledger and privileges under the standing Staging authorization. Verify `/api/admin/merchants` and future localized pages remain under the QA-only rules before enabling access. No deployment workflow applies SQL or grants. [F02 contract](../features/merchant-discovery.md).
 

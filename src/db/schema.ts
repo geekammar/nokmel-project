@@ -532,12 +532,13 @@ export const discoveryComplexity = pgEnum("discovery_complexity", ["none", "simp
 export const discoveryDevice = pgEnum("discovery_device", ["phone", "desktop", "mixed", "other"]);
 export const discoveryResearchState = pgEnum("discovery_research_state", ["prospect", "interviewed"]);
 export const discoveryPilotState = pgEnum("discovery_pilot_state", ["proposed", "participating", "completed", "stopped"]);
-export const discoveryPilotType = pgEnum("discovery_pilot_type", ["assisted", "independent"]);
+export const discoveryPilotType = pgEnum("discovery_pilot_type", ["free", "paid", "other"]);
 
 export const discoveryProfiles = pgTable("discovery_profiles", {
   id: uuid("id").primaryKey().defaultRandom(),
   storeId: uuid("store_id").references(() => stores.id, { onDelete: "restrict" }),
   displayName: varchar("display_name", { length: 160 }).notNull(),
+  businessName: varchar("business_name", { length: 160 }),
   market: varchar("market", { length: 80 }),
   country: varchar("country", { length: 2 }),
   category: varchar("category", { length: 100 }),
@@ -579,10 +580,12 @@ export const discoveryProfiles = pgTable("discovery_profiles", {
   index("discovery_profiles_created_idx").on(table.createdAt, table.id),
   index("discovery_profiles_active_created_idx").on(table.createdAt, table.id).where(sql`${table.archivedAt} is null`),
   index("discovery_profiles_name_prefix_idx").on(sql`lower(${table.displayName}) text_pattern_ops`),
+  index("discovery_profiles_business_prefix_idx").on(sql`lower(${table.businessName}) text_pattern_ops`),
   index("discovery_profiles_follow_up_idx").on(table.followUpDate, table.id).where(sql`${table.followUpDate} is not null`),
   index("discovery_profiles_pilot_review_idx").on(table.pilotReviewDate, table.id)
     .where(sql`${table.archivedAt} is null and ${table.pilotState} = 'participating'`),
   check("discovery_profiles_name_country", sql`btrim(${table.displayName}) <> ''
+    and (${table.businessName} is null or btrim(${table.businessName}) <> '')
     and (${table.country} is null or ${table.country} ~ '^[A-Z]{2}$')`),
   check("discovery_profiles_counts", sql`${table.weeklyOrdersMin} >= 0 and ${table.weeklyOrdersMax} >= 0
     and ${table.catalogSizeMin} >= 0 and ${table.catalogSizeMax} >= 0 and ${table.teamSize} >= 0
@@ -591,7 +594,8 @@ export const discoveryProfiles = pgTable("discovery_profiles", {
     and array_position(${table.otherChannels}, null) is null
     and (${table.primaryChannel} is null or not (${table.primaryChannel} = any(${table.otherChannels})))`),
   check("discovery_profiles_archive", sql`(${table.archivedAt} is null) = (${table.archivedBy} is null)`),
-  check("discovery_profiles_research", sql`${table.interviewDate} is null or ${table.researchState} = 'interviewed'`),
+  check("discovery_profiles_research", sql`(${table.researchState} = 'interviewed') = (${table.interviewDate} is not null)
+    and (${table.interviewDate} is null or isfinite(${table.interviewDate}))`),
   check("discovery_profiles_pilot", sql`(${table.pilotState} is not null or
     (${table.pilotType} is null and ${table.pilotStartDate} is null and ${table.pilotEndDate} is null and ${table.pilotReviewDate} is null))
     and (${table.pilotEndDate} is null or ${table.pilotState} in ('completed', 'stopped'))
@@ -600,10 +604,17 @@ export const discoveryProfiles = pgTable("discovery_profiles", {
 ]);
 
 export const discoveryNoteKind = pgEnum("discovery_note_kind", [
-  "interview", "research", "support", "follow_up", "journey", "pilot_history",
+  "interview", "friction", "feature_request", "support", "positive_value", "stop_reason", "general",
+  "follow_up", "journey", "pilot_history",
 ]);
 export const discoveryEvidenceSource = pgEnum("discovery_evidence_source", [
   "founder_observed", "merchant_reported", "manual_record",
+]);
+export const discoveryJourneyKey = pgEnum("discovery_journey_key", [
+  "first_real_order", "first_completed_real_sale", "independent_merchant_use",
+]);
+export const discoveryMerchantActivity = pgEnum("discovery_merchant_activity", [
+  "order_entry", "order_management", "payment_handling", "fulfillment",
 ]);
 
 export const discoveryNotes = pgTable("discovery_notes", {
@@ -618,6 +629,9 @@ export const discoveryNotes = pgTable("discovery_notes", {
   durationMinutes: integer("duration_minutes"),
   taskContext: varchar("task_context", { length: 500 }),
   independentlyCompleted: boolean("independently_completed"),
+  journeyKey: discoveryJourneyKey("journey_key"),
+  realCommerce: boolean("real_commerce"),
+  merchantActivity: discoveryMerchantActivity("merchant_activity"),
   pilotState: discoveryPilotState("pilot_state"),
   pilotType: discoveryPilotType("pilot_type"),
   pilotStartDate: date("pilot_start_date"),
@@ -631,15 +645,28 @@ export const discoveryNotes = pgTable("discovery_notes", {
   foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "discovery_notes_supersedes_fk" }).onDelete("restrict"),
   unique("discovery_notes_supersedes_unique").on(table.supersedesId),
   index("discovery_notes_timeline_idx").on(table.profileId, table.occurredAt, table.id),
+  index("discovery_notes_journey_idx").on(table.profileId, table.storeId, table.journeyKey, table.occurredAt, table.id)
+    .where(sql`${table.journeyKey} is not null`),
   check("discovery_notes_body", sql`btrim(${table.body}) <> ''`),
-  check("discovery_notes_support", sql`(${table.durationMinutes} is null or
-    (${table.kind} = 'support' and ${table.durationMinutes} between 0 and 1440))
-    and (${table.independentlyCompleted} is null or ${table.taskContext} is not null)`),
+  check("discovery_notes_duration", sql`${table.durationMinutes} is null or
+    (${table.kind} in ('support', 'interview') and ${table.durationMinutes} between 0 and 1440)`),
+  check("discovery_notes_task", sql`${table.independentlyCompleted} is null or
+    (${table.taskContext} is not null and btrim(${table.taskContext}) <> '') or ${table.merchantActivity} is not null`),
+  check("discovery_notes_journey", sql`
+    case when ${table.kind} = 'journey' then
+      ${table.journeyKey} is not null and ${table.storeId} is not null and ${table.realCommerce} is true
+      and isfinite(${table.occurredAt}) and isfinite(${table.createdAt}) and ${table.occurredAt} <= ${table.createdAt}
+      and case when ${table.journeyKey} = 'independent_merchant_use' then
+        ${table.merchantActivity} is not null and ${table.independentlyCompleted} is true
+      else ${table.merchantActivity} is null and ${table.independentlyCompleted} is null end
+    else ${table.journeyKey} is null and ${table.realCommerce} is null and ${table.merchantActivity} is null end`),
   check("discovery_notes_hypotheses", sql`cardinality(${table.hypotheses}) <= 12 and ${table.hypotheses} <@
     array['H1','H2','H3','H4','H5','H6','H7','H8','H9','H10','H11','H12']::varchar[]`),
   check("discovery_notes_pilot_history", sql`(${table.kind} = 'pilot_history') = (${table.pilotState} is not null)
     and (${table.pilotState} is not null or (${table.pilotType} is null and ${table.pilotStartDate} is null
       and ${table.pilotEndDate} is null and ${table.pilotReviewDate} is null))
+    and (${table.pilotEndDate} is null or ${table.pilotState} in ('completed', 'stopped'))
+    and ${table.pilotStartDate} <= ${table.pilotEndDate}
     and (${table.kind} <> 'pilot_history' or ${table.supersedesId} is null)`),
 ]);
 
@@ -687,7 +714,7 @@ export const valueObservations = pgTable("value_observations", {
 export const commercialEvidenceType = pgEnum("commercial_evidence_type", ["offer", "response", "payment", "renewal"]);
 export const commercialCurrency = pgEnum("commercial_currency", ["EGP", "SAR"]);
 export const commercialInterval = pgEnum("commercial_interval", ["one_time", "monthly", "annual"]);
-export const commercialResponse = pgEnum("commercial_response", ["accepted", "declined", "considering", "no_response"]);
+export const commercialResponse = pgEnum("commercial_response", ["interested", "accepted", "declined", "considering", "no_response"]);
 
 export const commercialEvidence = pgTable("commercial_evidence", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -6,7 +6,8 @@ export type {
   DiscoveryDirectoryQuery, DiscoveryProfile, DiscoveryStoreQuery, DiscoverySummary, DiscoveryUnlinkedStore,
 } from "./directory";
 export type {
-  ChangeDiscoveryProfileInput, CommercialEvidence, CreateDiscoveryProfileInput, DiscoveryAttention,
+  ChangeDiscoveryProfileInput, CommercialEvidence, CommercialResponseStatus, CreateDiscoveryProfileInput, DiscoveryAttention,
   DiscoveryHypothesis, DiscoveryMilestone, DiscoveryNote, DiscoveryOrderClassification, DiscoveryPage,
-  DiscoveryProfileFields, ProfileMutationResult, ValueObservation,
+  DiscoveryProfileFields, ManualJourneyEvidence, ManualJourneyKey, ManualMerchantActivity, ObservedCommercialResponse,
+  ProfileMutationResult, ValueObservation,
 } from "./contracts";

@@ -79,6 +79,7 @@ export function parseProfileFields(input: unknown) {
     optional(fields[field], (value) => discoveryEnum(value, field, choices));
   const result = {
     displayName: fields.displayName === undefined ? undefined : discoveryText(fields.displayName, "displayName", 160),
+    businessName: text("businessName", 160),
     market: text("market", 80),
     country: optional(fields.country, (value) => {
       if (typeof value !== "string" || !/^[a-z]{2}$/i.test(value)) invalid("country");

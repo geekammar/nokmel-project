@@ -144,6 +144,8 @@ test("API enforces Origin, CSRF, JSON shape, size, IDs and five-minute freshness
     { ...createBody(), role: "admin" },
     { ...createBody(), fields: { displayName: "X", storeId: fixture.store.id } },
     { ...createBody(), fields: { displayName: "X".repeat(17_000) } },
+    { ...createBody(), fields: { displayName: "X", businessName: "X".repeat(161) } },
+    { ...createBody(), fields: { displayName: "X", businessName: " " } },
     { ...createBody(), fields: { displayName: "X", followUpDate: "2026-02-29" } },
     { ...createBody(), fields: { displayName: "X", teamSize: 2.5 } },
     { ...createBody(), fields: { displayName: "X", catalogSizeMin: 5, catalogSizeMax: 2 } },
@@ -272,6 +274,21 @@ test("concurrent edits respect revision and a session revoked under the Founder 
   expect(await db.select().from(operationKeys).where(eq(operationKeys.key, key))).toHaveLength(0);
 });
 
+test("business names are optional, repeatable and editable without affecting display name or store scope", async () => {
+  const { db } = connection;
+  const { founder } = fixture;
+  const first = await create({ displayName: "Prospect A", businessName: "  Synthetic Studio  " });
+  const second = await create({ displayName: "Prospect B", businessName: "Synthetic Studio" });
+  expect(first.profileId).not.toBe(second.profileId);
+  const get = () => getDiscoveryProfile(db, founder.sessionToken, first.profileId);
+  expect(await get()).toMatchObject({ displayName: "Prospect A", businessName: "Synthetic Studio", storeId: null });
+  await command(first.profileId, "edit", 0, { fields: { businessName: "Changed studio" } });
+  const found = await listDiscoveryProfiles(db, founder.sessionToken, { q: "changed" });
+  expect(found.items).toMatchObject([{ id: first.profileId, businessName: "Changed studio", displayName: "Prospect A" }]);
+  await command(first.profileId, "edit", 1, { fields: { businessName: null } });
+  expect(await get()).toMatchObject({ displayName: "Prospect A", businessName: null, storeId: null });
+});
+
 test("keyset uses exact microsecond ordering, UUID ties, literal prefix and bounded filters", async () => {
   const { db } = connection;
   const { admin, founder } = fixture;
@@ -280,11 +297,11 @@ test("keyset uses exact microsecond ordering, UUID ties, literal prefix and boun
   ];
   await db.execute(sql`
     insert into discovery_profiles
-      (id, display_name, segment, primary_channel, pilot_state, follow_up_date, created_at, created_by, updated_by)
+      (id, display_name, business_name, segment, primary_channel, pilot_state, follow_up_date, created_at, created_by, updated_by)
     values
-      (${ids[0]}, 'A% one', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
-      (${ids[1]}, 'A% two', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
-      (${ids[2]}, 'A% three', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123455Z', ${admin.id}, ${admin.id})
+      (${ids[0]}, 'A% one', null, 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
+      (${ids[1]}, 'Separate label', 'A% two', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
+      (${ids[2]}, 'A% three', 'A% also matches', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123455Z', ${admin.id}, ${admin.id})
   `);
   await create({ displayName: "AX other" });
   const query = { q: "a%", segment: "S2", primaryChannel: "instagram", pilotState: "proposed",
@@ -302,6 +319,111 @@ test("keyset uses exact microsecond ordering, UUID ties, literal prefix and boun
   await expect(list("forged")).rejects.toMatchObject({ code: "invalid_input" });
   const duplicates = await directory(request(`${root}?limit=1&limit=2`, founder));
   expect(duplicates.status).toBe(400);
+});
+
+test("interviewed state requires an explicit valid date and pilot changes preserve commercial type history", async () => {
+  const { db } = connection;
+  const { founder, store } = fixture;
+  await expect(create({ displayName: "Undated", researchState: "interviewed" })).rejects.toMatchObject({ code: "invalid_input" });
+  await expect(create({ displayName: "Undated", interviewDate: "2025-02-06" })).rejects.toMatchObject({ code: "invalid_input" });
+  const { profileId } = await create({
+    displayName: "Dated", researchState: "interviewed", interviewDate: "2025-02-06", pilotState: "proposed",
+  });
+  const get = () => getDiscoveryProfile(db, founder.sessionToken, profileId);
+  expect(await get()).toMatchObject({ researchState: "interviewed", interviewDate: "2025-02-06", pilotType: null });
+  await expect(command(profileId, "edit", 0, { fields: { interviewDate: null } }))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await expect(command(profileId, "edit", 0, { fields: { researchState: "prospect" } }))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await command(profileId, "link", 0, { storeId: store.id });
+  await command(profileId, "edit", 1, { fields: { pilotType: "free" } });
+  await command(profileId, "edit", 2, { fields: { pilotType: "paid", pilotState: "participating" } });
+  await command(profileId, "edit", 3, { fields: { pilotType: "other", researchState: "prospect", interviewDate: null } });
+  expect(await get()).toMatchObject({ pilotType: "other", pilotState: "participating", interviewDate: null, revision: 4 });
+  const snapshots = await db.select().from(discoveryNotes).where(eq(discoveryNotes.profileId, profileId));
+  expect(snapshots).toHaveLength(3);
+  expect(snapshots).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: "pilot_history", pilotState: "proposed", pilotType: null }),
+    expect.objectContaining({ kind: "pilot_history", storeId: store.id, pilotState: "proposed", pilotType: "free" }),
+    expect.objectContaining({ kind: "pilot_history", storeId: store.id, pilotState: "participating", pilotType: "paid" }),
+  ]));
+});
+
+test("note categories keep timed interviews separate from support and reject incompatible corrections", async () => {
+  const { db } = connection;
+  const { profileId } = await create();
+  const base = { profileId, source: "founder_observed", occurredAt: "2025-01-01T12:00:00Z",
+    createdBy: fixture.admin.id, body: "Synthetic note" } as const;
+  const kinds = ["friction", "feature_request", "positive_value", "stop_reason", "general", "follow_up"] as const;
+  await db.insert(discoveryNotes).values(kinds.map((kind) => ({ ...base, kind })));
+  const [interview] = await db.insert(discoveryNotes).values({ ...base, kind: "interview", durationMinutes: 25 }).returning();
+  const [support] = await db.insert(discoveryNotes).values({ ...base, kind: "support", durationMinutes: 0 }).returning();
+  expect(interview).toMatchObject({ kind: "interview", durationMinutes: 25 });
+  expect(support).toMatchObject({ kind: "support", durationMinutes: 0 });
+  expect(await db.select({ duration: discoveryNotes.durationMinutes }).from(discoveryNotes)
+    .where(eq(discoveryNotes.kind, "support"))).toEqual([{ duration: 0 }]);
+  for (const invalid of [
+    { kind: "interview", durationMinutes: 1441 },
+    { kind: "support", durationMinutes: -1 },
+    { kind: "friction", durationMinutes: 5 },
+    { kind: "support", supersedesId: interview.id },
+  ] as const) {
+    await expect(db.insert(discoveryNotes).values({ ...base, ...invalid })).rejects.toMatchObject({ cause: { code: "23514" } });
+  }
+});
+
+test("manual journey notes require explicit scope and structured real merchant activity, including across Cairo weeks", async () => {
+  const { db } = connection;
+  const { store, secondStore, admin } = fixture;
+  const { profileId } = await create();
+  const other = await create();
+  await command(profileId, "link", 0, { storeId: store.id });
+  const order = {
+    profileId, storeId: store.id, createdBy: admin.id, kind: "journey", source: "merchant_reported",
+    body: "Synthetic milestone", journeyKey: "first_real_order", realCommerce: true, occurredAt: "2025-01-05T10:00:00Z",
+  } as const;
+  const [first] = await db.insert(discoveryNotes).values(order).returning();
+  await db.insert(discoveryNotes).values({ ...order, journeyKey: "first_completed_real_sale" });
+  const activity = { ...order, journeyKey: "independent_merchant_use", merchantActivity: "fulfillment",
+    independentlyCompleted: true, occurredAt: "2025-01-05T21:59:00Z" } as const;
+  await db.insert(discoveryNotes).values([activity, { ...activity, occurredAt: "2025-01-05T22:01:00Z" }]);
+  // These are two Cairo calendar weeks even though both timestamps fall on
+  // the same UTC day; order/sale notes do not supply independent use.
+  const [weeks] = await db.execute(sql`
+    select count(distinct date_trunc('week', occurred_at at time zone 'Africa/Cairo'))::int as weeks
+    from discovery_notes
+    where profile_id = ${profileId} and store_id = ${store.id} and journey_key = 'independent_merchant_use'
+      and occurred_at >= '2024-12-13T00:00:00Z' and occurred_at < '2025-01-10T00:00:00Z'
+  `);
+  expect(weeks).toEqual({ weeks: 2 });
+  for (const invalid of [
+    { ...order, kind: "general" },
+    { ...order, journeyKey: null },
+    { ...order, storeId: null },
+    { ...order, storeId: secondStore.id },
+    { ...order, source: "authoritative" },
+    { ...order, realCommerce: false },
+    { ...order, realCommerce: null },
+    { ...order, occurredAt: "infinity" },
+    { ...order, createdAt: "2025-01-01T00:00:00Z" },
+    { ...order, merchantActivity: "order_entry" },
+    { ...activity, merchantActivity: null },
+    { ...activity, independentlyCompleted: false },
+    { ...activity, independentlyCompleted: null },
+    { ...order, profileId: other.profileId, supersedesId: first.id },
+    { ...order, journeyKey: "first_completed_real_sale", supersedesId: first.id },
+  ] as const) {
+    await expect(db.insert(discoveryNotes).values(invalid as typeof discoveryNotes.$inferInsert))
+      .rejects.toMatchObject({ cause: { code: invalid.source === "authoritative" ? "22P02" : "23514" } });
+  }
+  await command(profileId, "unlink", 1);
+  await command(profileId, "link", 2, { storeId: secondStore.id });
+  await expect(db.insert(discoveryNotes).values({ ...order, storeId: secondStore.id, supersedesId: first.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.insert(discoveryNotes).values(order)).rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.insert(discoveryNotes).values({ ...order, supersedesId: first.id }).returning())
+    .resolves.toMatchObject([{ storeId: store.id, journeyKey: "first_real_order", supersedesId: first.id }]);
+  expect(await db.select().from(discoveryNotes).where(eq(discoveryNotes.id, first.id))).toEqual([first]);
 });
 
 test("database enforces restrictive associations, append-only evidence and compatible references", async () => {
@@ -345,9 +467,20 @@ test("database enforces restrictive associations, append-only evidence and compa
   const offer = { ...common, observedAt: instant, recordType: "offer", offerTerms: "Synthetic terms",
     billingInterval: "monthly", currency: "EGP", amountMinor: 12345 } as const;
   const [record] = await db.insert(commercialEvidence).values(offer).returning();
+  expect(record.responseState).toBeNull();
+  expect(await db.select().from(commercialEvidence).where(eq(commercialEvidence.offerId, record.id))).toHaveLength(0);
   const response = { ...common, observedAt: instant, recordType: "response", offerId: record.id, responseState: "accepted" } as const;
+  const observations = ["interested", "declined", "considering", "no_response"] as const;
+  const states = await db.insert(commercialEvidence).values(observations.map((responseState) => ({ ...response, responseState })))
+    .returning({ state: commercialEvidence.responseState, amount: commercialEvidence.amountMinor });
+  expect(states).toEqual(observations.map((state) => ({ state, amount: null })));
+  await expect(db.insert(commercialEvidence).values({ ...response, responseState: null }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.execute(sql`insert into commercial_evidence (profile_id, offer_id, record_type, response_state, source, observed_at, created_by)
+    values (${profileId}, ${record.id}, 'response', 'not_asked', 'manual_record', ${instant}, ${admin.id})`))
+    .rejects.toMatchObject({ cause: { code: "22P02" } });
   const [accepted] = await db.insert(commercialEvidence).values(response).returning();
-  expect(accepted.amountMinor).toBeNull();
+  expect(accepted).toMatchObject({ responseState: "accepted", amountMinor: null, currency: null });
   await expect(db.insert(commercialEvidence).values({ ...response, offerId: accepted.id }))
     .rejects.toMatchObject({ cause: { code: "23514" } });
   await expect(db.insert(commercialEvidence).values({ ...response, profileId: other.profileId }))
@@ -383,7 +516,7 @@ test("Founder commands work with column-scoped profile updates and insert-only p
     await db.execute(sql`grant select, insert on discovery_profiles, operation_keys, administrative_audit_events to ${role}`);
     await db.execute(sql`grant insert on discovery_notes to ${role}`);
     await db.execute(sql`grant update (
-      store_id, display_name, market, country, category, segment, primary_channel, other_channels,
+      store_id, display_name, business_name, market, country, category, segment, primary_channel, other_channels,
       weekly_orders_min, weekly_orders_max, catalog_size_min, catalog_size_max, variant_complexity,
       tools, team_size, device_context, payment_workflow, shipping_workflow, recruitment_source,
       primary_problem, reason_for_interest, evidence_context, research_state, interview_date, pilot_state,
@@ -398,11 +531,11 @@ test("Founder commands work with column-scoped profile updates and insert-only p
     const change = (command: string, expectedRevision: number, extra: object = {}) =>
       changeDiscoveryProfile(runtime, founder.principal, profileId, { command, operationKey: randomUUID(), expectedRevision, ...extra });
     await expect(change("link", 0, { storeId: store.id })).resolves.toMatchObject({ revision: 1 });
-    await expect(change("edit", 1, { fields: { displayName: "Renamed fixture", pilotState: "participating" } }))
+    await expect(change("edit", 1, { fields: { displayName: "Renamed fixture", businessName: "Synthetic studio", pilotState: "participating" } }))
       .resolves.toMatchObject({ revision: 2 });
     await expect(change("archive", 2)).resolves.toMatchObject({ revision: 3 });
     await expect(getDiscoveryProfile(runtime, founder.sessionToken, profileId))
-      .resolves.toMatchObject({ archived: true, displayName: "Renamed fixture" });
+      .resolves.toMatchObject({ archived: true, displayName: "Renamed fixture", businessName: "Synthetic studio" });
     await expect(runtime.delete(discoveryProfiles).where(eq(discoveryProfiles.id, profileId)))
       .rejects.toMatchObject({ cause: { code: "42501" } });
     await expect(runtime.execute(sql`truncate discovery_profiles`)).rejects.toMatchObject({ cause: { code: "42501" } });

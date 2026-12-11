@@ -12,6 +12,17 @@ test("profile validation keeps zero, null and omission distinct and rejects extr
   expect(() => parseProfileFields({ displayName: "invalid\u0000" })).toThrow("invalid_input");
 });
 
+test("business label is bounded and pilot type describes commercial terms only", () => {
+  expect(parseProfileFields({ displayName: "Label", businessName: "  Business  ", pilotType: "free" }))
+    .toMatchObject({ displayName: "Label", businessName: "Business", pilotType: "free" });
+  expect(parseProfileFields({ businessName: null, pilotType: null })).toMatchObject({ businessName: null, pilotType: null });
+  for (const pilotType of ["paid", "other"]) expect(parseProfileFields({ pilotType }).pilotType).toBe(pilotType);
+  for (const pilotType of ["assisted", "independent", "unknown"]) {
+    expect(() => parseProfileFields({ pilotType })).toThrow("invalid_input");
+  }
+  expect(() => parseProfileFields({ businessName: "x".repeat(161) })).toThrow("invalid_input");
+});
+
 test("evidence dates, exact decimals and inert references reject ambiguous values", () => {
   expect(discoveryDate("2028-02-29", "date")).toBe("2028-02-29");
   expect(discoveryInstant("2028-02-29T01:02:03.123456Z", "date")).toBe("2028-02-29T01:02:03.123456Z");

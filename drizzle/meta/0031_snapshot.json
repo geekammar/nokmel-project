@@ -1,5 +1,5 @@
 {
-  "id": "9b6c4cad-bb4c-4fc2-86e0-0bcdc1c2ddd2",
+  "id": "b009a03e-c547-4b8e-85a8-94ff5ccff0af",
   "prevId": "41805ec4-c5e1-4796-aa4a-8d28e96664de",
   "version": "7",
   "dialect": "postgresql",
@@ -132,8 +132,8 @@
           "columns": [
             {
               "expression": "coalesce(\"store_id\", \"discovery_store_id\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
@@ -4242,6 +4242,26 @@
           "primaryKey": false,
           "notNull": false
         },
+        "journey_key": {
+          "name": "journey_key",
+          "type": "discovery_journey_key",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "real_commerce": {
+          "name": "real_commerce",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "merchant_activity": {
+          "name": "merchant_activity",
+          "type": "discovery_merchant_activity",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
         "pilot_state": {
           "name": "pilot_state",
           "type": "discovery_pilot_state",
@@ -4327,6 +4347,46 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "discovery_notes_journey_idx": {
+          "name": "discovery_notes_journey_idx",
+          "columns": [
+            {
+              "expression": "profile_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "store_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "journey_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"discovery_notes\".\"journey_key\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4399,9 +4459,17 @@
           "name": "discovery_notes_body",
           "value": "btrim(\"discovery_notes\".\"body\") <> ''"
         },
-        "discovery_notes_support": {
-          "name": "discovery_notes_support",
-          "value": "(\"discovery_notes\".\"duration_minutes\" is null or\n    (\"discovery_notes\".\"kind\" = 'support' and \"discovery_notes\".\"duration_minutes\" between 0 and 1440))\n    and (\"discovery_notes\".\"independently_completed\" is null or \"discovery_notes\".\"task_context\" is not null)"
+        "discovery_notes_duration": {
+          "name": "discovery_notes_duration",
+          "value": "\"discovery_notes\".\"duration_minutes\" is null or\n    (\"discovery_notes\".\"kind\" in ('support', 'interview') and \"discovery_notes\".\"duration_minutes\" between 0 and 1440)"
+        },
+        "discovery_notes_task": {
+          "name": "discovery_notes_task",
+          "value": "\"discovery_notes\".\"independently_completed\" is null or\n    (\"discovery_notes\".\"task_context\" is not null and btrim(\"discovery_notes\".\"task_context\") <> '') or \"discovery_notes\".\"merchant_activity\" is not null"
+        },
+        "discovery_notes_journey": {
+          "name": "discovery_notes_journey",
+          "value": "\n    case when \"discovery_notes\".\"kind\" = 'journey' then\n      \"discovery_notes\".\"journey_key\" is not null and \"discovery_notes\".\"store_id\" is not null and \"discovery_notes\".\"real_commerce\" is true\n      and isfinite(\"discovery_notes\".\"occurred_at\") and isfinite(\"discovery_notes\".\"created_at\") and \"discovery_notes\".\"occurred_at\" <= \"discovery_notes\".\"created_at\"\n      and case when \"discovery_notes\".\"journey_key\" = 'independent_merchant_use' then\n        \"discovery_notes\".\"merchant_activity\" is not null and \"discovery_notes\".\"independently_completed\" is true\n      else \"discovery_notes\".\"merchant_activity\" is null and \"discovery_notes\".\"independently_completed\" is null end\n    else \"discovery_notes\".\"journey_key\" is null and \"discovery_notes\".\"real_commerce\" is null and \"discovery_notes\".\"merchant_activity\" is null end"
         },
         "discovery_notes_hypotheses": {
           "name": "discovery_notes_hypotheses",
@@ -4409,7 +4477,7 @@
         },
         "discovery_notes_pilot_history": {
           "name": "discovery_notes_pilot_history",
-          "value": "(\"discovery_notes\".\"kind\" = 'pilot_history') = (\"discovery_notes\".\"pilot_state\" is not null)\n    and (\"discovery_notes\".\"pilot_state\" is not null or (\"discovery_notes\".\"pilot_type\" is null and \"discovery_notes\".\"pilot_start_date\" is null\n      and \"discovery_notes\".\"pilot_end_date\" is null and \"discovery_notes\".\"pilot_review_date\" is null))\n    and (\"discovery_notes\".\"kind\" <> 'pilot_history' or \"discovery_notes\".\"supersedes_id\" is null)"
+          "value": "(\"discovery_notes\".\"kind\" = 'pilot_history') = (\"discovery_notes\".\"pilot_state\" is not null)\n    and (\"discovery_notes\".\"pilot_state\" is not null or (\"discovery_notes\".\"pilot_type\" is null and \"discovery_notes\".\"pilot_start_date\" is null\n      and \"discovery_notes\".\"pilot_end_date\" is null and \"discovery_notes\".\"pilot_review_date\" is null))\n    and (\"discovery_notes\".\"pilot_end_date\" is null or \"discovery_notes\".\"pilot_state\" in ('completed', 'stopped'))\n    and \"discovery_notes\".\"pilot_start_date\" <= \"discovery_notes\".\"pilot_end_date\"\n    and (\"discovery_notes\".\"kind\" <> 'pilot_history' or \"discovery_notes\".\"supersedes_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -4436,6 +4504,12 @@
           "type": "varchar(160)",
           "primaryKey": false,
           "notNull": true
+        },
+        "business_name": {
+          "name": "business_name",
+          "type": "varchar(160)",
+          "primaryKey": false,
+          "notNull": false
         },
         "market": {
           "name": "market",
@@ -4725,6 +4799,21 @@
           "method": "btree",
           "with": {}
         },
+        "discovery_profiles_business_prefix_idx": {
+          "name": "discovery_profiles_business_prefix_idx",
+          "columns": [
+            {
+              "expression": "lower(\"business_name\") text_pattern_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "discovery_profiles_follow_up_idx": {
           "name": "discovery_profiles_follow_up_idx",
           "columns": [
@@ -4838,7 +4927,7 @@
       "checkConstraints": {
         "discovery_profiles_name_country": {
           "name": "discovery_profiles_name_country",
-          "value": "btrim(\"discovery_profiles\".\"display_name\") <> ''\n    and (\"discovery_profiles\".\"country\" is null or \"discovery_profiles\".\"country\" ~ '^[A-Z]{2}$')"
+          "value": "btrim(\"discovery_profiles\".\"display_name\") <> ''\n    and (\"discovery_profiles\".\"business_name\" is null or btrim(\"discovery_profiles\".\"business_name\") <> '')\n    and (\"discovery_profiles\".\"country\" is null or \"discovery_profiles\".\"country\" ~ '^[A-Z]{2}$')"
         },
         "discovery_profiles_counts": {
           "name": "discovery_profiles_counts",
@@ -4854,7 +4943,7 @@
         },
         "discovery_profiles_research": {
           "name": "discovery_profiles_research",
-          "value": "\"discovery_profiles\".\"interview_date\" is null or \"discovery_profiles\".\"research_state\" = 'interviewed'"
+          "value": "(\"discovery_profiles\".\"research_state\" = 'interviewed') = (\"discovery_profiles\".\"interview_date\" is not null)\n    and (\"discovery_profiles\".\"interview_date\" is null or isfinite(\"discovery_profiles\".\"interview_date\"))"
         },
         "discovery_profiles_pilot": {
           "name": "discovery_profiles_pilot",
@@ -10944,6 +11033,7 @@
       "name": "commercial_response",
       "schema": "public",
       "values": [
+        "interested",
         "accepted",
         "declined",
         "considering",
@@ -10992,6 +11082,25 @@
         "manual_record"
       ]
     },
+    "public.discovery_journey_key": {
+      "name": "discovery_journey_key",
+      "schema": "public",
+      "values": [
+        "first_real_order",
+        "first_completed_real_sale",
+        "independent_merchant_use"
+      ]
+    },
+    "public.discovery_merchant_activity": {
+      "name": "discovery_merchant_activity",
+      "schema": "public",
+      "values": [
+        "order_entry",
+        "order_management",
+        "payment_handling",
+        "fulfillment"
+      ]
+    },
     "public.discovery_metric": {
       "name": "discovery_metric",
       "schema": "public",
@@ -11018,8 +11127,12 @@
       "schema": "public",
       "values": [
         "interview",
-        "research",
+        "friction",
+        "feature_request",
         "support",
+        "positive_value",
+        "stop_reason",
+        "general",
         "follow_up",
         "journey",
         "pilot_history"
@@ -11048,8 +11161,9 @@
       "name": "discovery_pilot_type",
       "schema": "public",
       "values": [
-        "assisted",
-        "independent"
+        "free",
+        "paid",
+        "other"
       ]
     },
     "public.discovery_research_state": {
