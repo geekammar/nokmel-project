@@ -23,15 +23,20 @@ async function waitForHydration(page: Page) {
 }
 
 async function login(page: Page, email: string, locale: "ar" | "en") {
-  const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
+  await submitLogin(page, email, locale);
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+}
+
+async function submitLogin(page: Page, email: string, locale: "ar" | "en") {
+  const ar = locale === "ar";
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
   const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
+  // Login keeps submit disabled until React can record the credentials.
   await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
   await submit.click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
 }
 
 const arabicStoreNames: Record<string, string> = {
@@ -311,9 +316,7 @@ test("signed-out merchant destinations return to the scoped settings page after 
     await page.goto(target);
     await expect(page).toHaveURL(`/en/login?next=${encodeURIComponent(target)}`);
   }
-  await page.getByLabel("Email").fill("merchant-a@example.test");
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await submitLogin(page, "merchant-a@example.test", "en");
   await expect(page).toHaveURL(base + "/settings/payments");
   await expect(page.locator(".store-nav a[aria-current=page]")).toHaveText("My store");
 
