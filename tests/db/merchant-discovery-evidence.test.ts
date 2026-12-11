@@ -412,6 +412,7 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
     nextAction: "Call back" });
   const dueToday = await create({ displayName: "Due follow-up", followUpDate: today });
   const reviewSoon = await create({ displayName: "Review soon", pilotState: "participating", pilotReviewDate: soon });
+  const reviewOverdue = await create({ displayName: "Review overdue", pilotState: "participating", pilotReviewDate: yesterday });
   const reviewLater = await create({ displayName: "Review later", pilotState: "participating", pilotReviewDate: later });
   const baselinePresent = await create({ displayName: "Baseline present", pilotState: "participating",
     pilotReviewDate: later });
@@ -435,6 +436,9 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   expect(items.find(({ profileId }) => profileId === reviewSoon.profileId)).toMatchObject({
     reason: "review_due", dueDate: soon,
   });
+  expect(items.find(({ profileId }) => profileId === reviewOverdue.profileId)).toMatchObject({
+    reason: "review_due", dueDate: yesterday,
+  });
   expect(items.find(({ profileId }) => profileId === reviewLater.profileId)).toMatchObject({
     reason: "missing_baseline", dueDate: null,
   });
@@ -442,6 +446,8 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   expect(items.some(({ profileId }) => profileId === archived.profileId)).toBe(false);
   expect(items.some(({ profileId }) => profileId === stopped.profileId)).toBe(false);
   expect(pairs.indexOf(`${overdue.profileId}:follow_up_due`))
+    .toBeLessThan(pairs.indexOf(`${reviewOverdue.profileId}:review_due`));
+  expect(pairs.indexOf(`${reviewOverdue.profileId}:review_due`))
     .toBeLessThan(pairs.indexOf(`${dueToday.profileId}:follow_up_due`));
   expect(pairs.indexOf(`${dueToday.profileId}:follow_up_due`))
     .toBeLessThan(pairs.indexOf(`${reviewSoon.profileId}:review_due`));

@@ -52,7 +52,7 @@ export function listDiscoveryAttention(
         select p.id as profile_id, 'follow_up_due'::text as reason,
                null::text as evidence_at, p.next_action,
                to_char(p.follow_up_date, 'YYYY-MM-DD') as due_date,
-               case when p.follow_up_date < ${today}::date then 0 else 1 end as priority
+               case when p.follow_up_date < ${today}::date then 0 else 2 end as priority
         from discovery_profiles p
         where p.archived_at is null
           and (p.pilot_state is null or p.pilot_state <> 'stopped')
@@ -61,7 +61,7 @@ export function listDiscoveryAttention(
         union all
         select p.id, 'review_due'::text, null::text, p.next_action,
                to_char(p.pilot_review_date, 'YYYY-MM-DD'),
-               case when p.pilot_review_date < ${today}::date then 2 else 3 end
+               case when p.pilot_review_date < ${today}::date then 1 else 3 end
         from discovery_profiles p
         where p.archived_at is null
           and p.pilot_state = 'participating'
