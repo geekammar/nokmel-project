@@ -8,7 +8,7 @@ import { ToneIcon } from "./order-status";
 type ConnectionStatus = "active" | "linking" | "suspended" | "revoked" | "not_configured";
 type EvidenceState = "not_configured" | "unknown" | "stale" | "degraded" | "confirmed";
 type ObservationSource = "provider_verification" | "storefront_update" | "notification_test" | "notification_delivery";
-type ObservationOutcome = "verified_setup" | "processed" | "delivering" | "sent" | "failed" | "abandoned" | "unknown";
+type ObservationOutcome = "verified_setup" | "handled_unverified" | "delivering" | "sent" | "failed" | "abandoned" | "unknown";
 type Failure = "provider_rejected" | "provider_unavailable" | "ambiguous"
   | "destination_rejected" | "bot_blocked" | "rate_limited";
 
@@ -60,9 +60,11 @@ function evidenceLabel(copy: FounderConsoleCopy, state: EvidenceState): string {
   return copy.support.confirmed;
 }
 
-function evidenceHint(copy: FounderConsoleCopy, state: EvidenceState): string {
+function evidenceHint(copy: FounderConsoleCopy, { evidenceState: state, lastObservation }: BotEvidence): string {
   if (state === "not_configured") return copy.support.notConfiguredHint;
-  if (state === "unknown") return copy.support.unknownHint;
+  if (state === "unknown") {
+    return lastObservation?.outcome === "handled_unverified" ? copy.support.handledUnverifiedHint : copy.support.unknownHint;
+  }
   if (state === "stale") return copy.support.staleHint;
   if (state === "degraded") return copy.support.degradedHint;
   return copy.support.confirmedHint;
@@ -106,7 +108,7 @@ function BotCard({
           <ToneIcon tone={evidenceTone[bot.evidenceState]} />
           {evidenceLabel(copy, bot.evidenceState)}
         </span>
-        <p className="form-note">{evidenceHint(copy, bot.evidenceState)}</p>
+        <p className="form-note">{evidenceHint(copy, bot)}</p>
       </div>
       <div className="support-observation">
         <h4>{copy.support.lastObservation}</h4>

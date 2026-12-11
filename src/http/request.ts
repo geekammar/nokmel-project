@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { AppError, equalToken, hashToken, type Principal } from "@/modules/identity";
+import { AppError, assertSessionCsrfProof, equalToken, hashToken, type Principal } from "@/modules/identity";
 import {
   CSRF_COOKIE,
   CSRF_HEADER,
@@ -30,14 +30,7 @@ export function assertPreauthCsrf(request: NextRequest): string {
 }
 
 export function assertSessionCsrf(request: NextRequest, principal: Principal): void {
-  const cookie = request.cookies.get(CSRF_COOKIE)?.value;
-  const header = request.headers.get(CSRF_HEADER);
-  if (!cookie || !header || !equalToken(cookie, header)) {
-    throw new AppError("csrf_rejected", 403);
-  }
-  if (!equalToken(hashToken(header), principal.csrfTokenHash)) {
-    throw new AppError("csrf_rejected", 403);
-  }
+  assertSessionCsrfProof(principal.csrfTokenHash, request.cookies.get(CSRF_COOKIE)?.value, request.headers.get(CSRF_HEADER));
 }
 
 export function clientIpHash(request: NextRequest): string {

@@ -20,7 +20,7 @@ type Failure = "provider_rejected" | "provider_unavailable" | "ambiguous"
 type Observation = {
   source: "provider_verification" | "storefront_update" | "notification_test" | "notification_delivery";
   observedAt: string;
-  outcome: "verified_setup" | "processed" | "delivering" | "sent" | "failed" | "abandoned" | "unknown";
+  outcome: "verified_setup" | "handled_unverified" | "delivering" | "sent" | "failed" | "abandoned" | "unknown";
   failure: Failure | null;
 };
 
@@ -78,9 +78,8 @@ function describeEvidence(
   if (observation.outcome === "failed" || observation.outcome === "abandoned") {
     return { evidenceState: "degraded", lastObservation };
   }
-  // Confirmation applies only to the named observation. Setup and ambiguous
-  // outcomes never confirm current operation.
-  if (observation.outcome === "processed" || observation.outcome === "sent") {
+  if (observation.outcome === "sent"
+    && (observation.source === "notification_test" || observation.source === "notification_delivery")) {
     return { evidenceState: "confirmed", lastObservation };
   }
   return { evidenceState: "unknown", lastObservation };
@@ -122,7 +121,9 @@ async function readStoreBot(tx: Transaction, storeId: string, now: Date) {
       ...describeEvidence(connectionStatus, now, update ? {
         source: "storefront_update",
         observedAt: update.observedAt,
-        outcome: update.outcome,
+        // The same marker is used for ingress deduplication and handling
+        // without a verified render or delivery.
+        outcome: update.outcome === "processed" ? "handled_unverified" : update.outcome,
         failure: update.outcome === "failed" || update.outcome === "abandoned" ? safeFailure(update.errorCode) : null,
       } : verified),
     },

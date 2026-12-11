@@ -403,6 +403,19 @@ test("Founder logout rolls back when its required audit insert fails", async () 
   expect(await readLogoutAudits()).toHaveLength(1);
 });
 
+test("logout safely clears cookies without a live session", async () => {
+  const { auth } = await createAdmin();
+  await state.db.update(sessions).set({ expiresAt: new Date(Date.now() - 1_000) })
+    .where(eq(sessions.tokenHash, hashToken(auth.session)));
+  for (const cookies of [undefined, { ...auth, session: "unknown" }, auth]) {
+    const response = await logoutRoute(request("/api/auth/logout", {}, { auth: cookies }));
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(SESSION_COOKIE)?.maxAge).toBe(0);
+  }
+  expect(await readSessionRevocation(auth)).toEqual([{ revokedAt: null }]);
+  expect(await readLogoutAudits()).toEqual([]);
+});
+
 test("logout, invitation revocation and account disable invalidate access", async () => {
   const admin = await createAdmin();
   const storeId = await createStore(admin.auth);
@@ -416,6 +429,9 @@ test("logout, invitation revocation and account disable invalidate access", asyn
   );
   expect(revocation.status).toBe(409);
 
+  const missingCsrf = await logoutRoute(request("/api/auth/logout", {}, { auth: merchantAuth }));
+  expect(missingCsrf.status).toBe(403);
+  expect(await authenticateSession(state.db, merchantAuth.session)).not.toBeNull();
   const logout = await logoutRoute(
     request("/api/auth/logout", {}, { auth: merchantAuth, csrf: merchantAuth.csrf }),
   );

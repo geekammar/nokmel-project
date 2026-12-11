@@ -11,8 +11,12 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+export function isOpaqueToken(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 export function assertOpaqueToken(value: unknown, field: string): string {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) {
+  if (!isOpaqueToken(value)) {
     throw new AppError("invalid_input", 400, { field });
   }
   return value;
