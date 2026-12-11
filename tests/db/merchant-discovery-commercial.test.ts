@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { closeDatabase } from "../../src/db/client";
+import * as schema from "../../src/db/schema";
 import {
   administrativeAuditEvents,
   commercialEvidence,
@@ -231,8 +234,8 @@ test("distinguishes not_asked, unknown, no_response, interest, acceptance, payme
   const afterOffer = await getCommercialEvidenceSummary(db, founder.sessionToken, profileId);
   expect(afterOffer.profileResponseStatus).toBe("unknown");
   expect(afterOffer.offers[0].responseStatus).toBe("unknown");
-  expect(afterOffer.offeredTotalsByCurrency).toEqual({ EGP: 50000, SAR: 0 });
-  expect(afterOffer.paidTotalsByCurrency).toEqual({ EGP: 0, SAR: 0 });
+  expect(afterOffer.offeredTotalsByCurrency).toEqual({ EGP: "50000", SAR: "0" });
+  expect(afterOffer.paidTotalsByCurrency).toEqual({ EGP: "0", SAR: "0" });
 
   // 3. Interested != accepted != paid.
   const resp1 = await recordCommercialResponse(db, founder.principal, profileId, {
@@ -259,7 +262,7 @@ test("distinguishes not_asked, unknown, no_response, interest, acceptance, payme
   expect(afterAccept.profileResponseStatus).toBe("accepted");
   expect(afterAccept.hasAcceptedOffer).toBe(true);
   expect(afterAccept.hasRecordedPayment).toBe(false);
-  expect(afterAccept.paidTotalsByCurrency).toEqual({ EGP: 0, SAR: 0 });
+  expect(afterAccept.paidTotalsByCurrency).toEqual({ EGP: "0", SAR: "0" });
 
   // 5. Second offer in SAR with explicit no_response + payment in EGP + renewal without amount.
   const offerSar = await recordCommercialOffer(db, founder.principal, profileId, offerPayload({
@@ -294,9 +297,9 @@ test("distinguishes not_asked, unknown, no_response, interest, acceptance, payme
   const finalSummary = await getCommercialEvidenceSummary(db, founder.sessionToken, profileId);
   expect(finalSummary.hasRecordedPayment).toBe(true);
   expect(finalSummary.hasRecordedRenewal).toBe(true);
-  expect(finalSummary.offeredTotalsByCurrency).toEqual({ EGP: 50000, SAR: 15000 });
-  expect(finalSummary.paidTotalsByCurrency).toEqual({ EGP: 50000, SAR: 0 });
-  expect(finalSummary.renewedTotalsByCurrency).toEqual({ EGP: 0, SAR: 0 });
+  expect(finalSummary.offeredTotalsByCurrency).toEqual({ EGP: "50000", SAR: "15000" });
+  expect(finalSummary.paidTotalsByCurrency).toEqual({ EGP: "50000", SAR: "0" });
+  expect(finalSummary.renewedTotalsByCurrency).toEqual({ EGP: "0", SAR: "0" });
 
   const sarOfferSummary = finalSummary.offers.find((o) => o.id === offerSar.evidenceId);
   expect(sarOfferSummary?.responseStatus).toBe("no_response");
@@ -364,8 +367,11 @@ test("correction, retraction, no resurrection, offer dependent blocking and hist
   });
   const afterPayRetract = await getCommercialEvidenceSummary(db, founder.sessionToken, profileId);
   expect(afterPayRetract.hasRecordedPayment).toBe(false);
-  expect(afterPayRetract.paidTotalsByCurrency).toEqual({ EGP: 0, SAR: 0 });
+  expect(afterPayRetract.paidTotalsByCurrency).toEqual({ EGP: "0", SAR: "0" });
   expect(afterPayRetract.responses[0].offerId).toBe(o1.evidenceId);
+  expect(afterPayRetract.profileResponseStatus).toBe("unknown");
+  expect(afterPayRetract.hasAcceptedOffer).toBe(true);
+  expect(afterPayRetract.offers[0]).toMatchObject({ id: o2.evidenceId, responseStatus: "unknown", latestResponse: null });
 
   // Cannot target a retraction row as predecessor or as offerId.
   await expect(retractCommercialEvidence(db, founder.principal, profileId, {
@@ -397,10 +403,150 @@ test("correction, retraction, no resurrection, offer dependent blocking and hist
 
   const effectiveList = await listCommercialEvidence(db, founder.sessionToken, profileId, { effectiveOnly: true });
   expect(effectiveList.items).toHaveLength(0);
+  expect(await getCommercialEvidenceSummary(db, founder.sessionToken, profileId))
+    .toMatchObject({ hasEffectiveOffer: false, hasAcceptedOffer: false, profileResponseStatus: "unknown" });
 
   const fullHistory = await listCommercialEvidence(db, founder.sessionToken, profileId, { limit: 20 });
   expect(fullHistory.items.length).toBeGreaterThanOrEqual(6);
   expect(fullHistory.items.some((item) => item.isRetraction && !item.effective)).toBe(true);
+  expect((await listCommercialEvidence(db, founder.sessionToken, profileId, { offerId: o1.evidenceId }))
+    .items.map(({ id }) => id)).toEqual(expect.arrayContaining([o1.evidenceId, r1.evidenceId, p1.evidenceId]));
+});
+
+test("summary keeps older offers, acceptance, renewal and exact payment totals beyond 500 newer records", async () => {
+  const { db } = connection;
+  const { founder, profileId, admin, storeA } = fixture;
+  const offer = await recordCommercialOffer(db, founder.principal, profileId, offerPayload({
+    amountMinor: 2_147_483_647,
+  }));
+  const dependent = { profileId, storeId: storeA.id, offerId: offer.evidenceId, createdBy: admin.id,
+    observedAt: t1, source: "manual_record" } as const;
+  await db.insert(commercialEvidence).values([
+    { ...dependent, recordType: "payment", currency: "EGP", amountMinor: 2_147_483_647 },
+    { ...dependent, recordType: "payment", currency: "EGP", amountMinor: 2_147_483_647 },
+    { ...dependent, recordType: "payment", currency: "SAR", amountMinor: 25 },
+    { ...dependent, recordType: "renewal", billingInterval: "annual", currency: "EGP", amountMinor: 400 },
+    { ...dependent, recordType: "response", responseState: "accepted" },
+  ]);
+  await db.insert(commercialEvidence).values(Array.from({ length: 501 }, () => ({
+    ...dependent, recordType: "response", responseState: "considering", observedAt: t2,
+  })));
+
+  expect(await getCommercialEvidenceSummary(db, founder.sessionToken, profileId)).toMatchObject({
+    effectivePreviewTruncated: true, offers: [], payments: [], renewals: [],
+    hasEffectiveOffer: true, hasAcceptedOffer: true, hasRecordedPayment: true, hasRecordedRenewal: true,
+    profileResponseStatus: "considering",
+    offeredTotalsByCurrency: { EGP: "2147483647", SAR: "0" },
+    paidTotalsByCurrency: { EGP: "4294967294", SAR: "25" },
+    renewedTotalsByCurrency: { EGP: "400", SAR: "0" },
+  });
+  const detail = await listCommercialEvidence(db, founder.sessionToken, profileId, { offerId: offer.evidenceId, recordType: "payment" });
+  expect(detail.items).toHaveLength(3);
+  expect(detail.items.every(({ offerId }) => offerId === offer.evidenceId)).toBe(true);
+});
+
+test("offer retraction checks beyond 100 correction links and ignores withdrawn dependents", async () => {
+  const { db } = connection;
+  const { founder, profileId, admin, storeA } = fixture;
+  const offer = await recordCommercialOffer(db, founder.principal, profileId, offerPayload());
+  const response = await recordCommercialResponse(db, founder.principal, profileId, {
+    operationKey: randomUUID(), offerId: offer.evidenceId, responseState: "accepted", source: "merchant_reported", observedAt: t1,
+  });
+  const head = await db.transaction(async (tx) => {
+    let predecessorId = offer.evidenceId;
+    for (let index = 0; index < 102; index++) {
+      const [next] = await tx.insert(commercialEvidence).values({
+        profileId, storeId: storeA.id, recordType: "offer", amountMinor: 50000 + index, currency: "EGP",
+        billingInterval: "monthly", offerTerms: "Amended terms", source: "manual_record",
+        observedAt: t0, createdBy: admin.id, supersedesId: predecessorId,
+      }).returning({ id: commercialEvidence.id });
+      predecessorId = next.id;
+    }
+    return predecessorId;
+  });
+  const retraction = { operationKey: randomUUID(), supersedesId: head, retractionReason: "Withdraw offer" };
+  await expect(retractCommercialEvidence(db, founder.principal, profileId, retraction)).rejects.toMatchObject({ code: "conflict" });
+  await retractCommercialEvidence(db, founder.principal, profileId, {
+    operationKey: randomUUID(), supersedesId: response.evidenceId, retractionReason: "Response was misrecorded",
+  });
+  await expect(retractCommercialEvidence(db, founder.principal, profileId, retraction)).resolves.toMatchObject({ replayed: false });
+});
+
+test("different Founders cannot both withdraw an offer and record a new dependent", async () => {
+  const { db } = connection;
+  const { founder, profileId } = fixture;
+  const [otherUser] = await db.insert(users).values({
+    email: "second-founder@fixture.test", passwordHash: "fixture", isPlatformAdmin: true,
+  }).returning({ id: users.id });
+  const otherFounder = await seedVerifiedFounder(db, otherUser);
+  const offer = await recordCommercialOffer(db, founder.principal, profileId, offerPayload());
+  const results = await Promise.allSettled([
+    retractCommercialEvidence(db, founder.principal, profileId, {
+      operationKey: randomUUID(), supersedesId: offer.evidenceId, retractionReason: "Withdraw offer",
+    }),
+    recordCommercialResponse(db, otherFounder.principal, profileId, {
+      operationKey: randomUUID(), offerId: offer.evidenceId, responseState: "accepted", source: "merchant_reported", observedAt: t1,
+    }),
+  ]);
+  expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
+});
+
+test("commercial writes, audit and predecessor checks need no evidence UPDATE privilege", async () => {
+  const { db } = connection;
+  const { founder, profileId } = fixture;
+  const role = sql.identifier(`discovery_d_${randomUUID().replaceAll("-", "")}`);
+  const client = postgres(disposable.url, { max: 1, prepare: false, ssl: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select on users, sessions, founder_mfa_factors, discovery_profiles to ${role}`);
+    await db.execute(sql`grant update (id) on users, sessions to ${role}`);
+    await db.execute(sql`grant update (user_id) on founder_mfa_factors to ${role}`);
+    await db.execute(sql`grant update (revision) on discovery_profiles to ${role}`);
+    await db.execute(sql`grant select, insert on commercial_evidence, operation_keys to ${role}`);
+    await db.execute(sql`grant insert on administrative_audit_events to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+
+    const offer = await recordCommercialOffer(runtime, founder.principal, profileId, offerPayload());
+    const payment = await recordCommercialPayment(runtime, founder.principal, profileId, {
+      operationKey: randomUUID(), offerId: offer.evidenceId, amountMinor: 200, currency: "EGP",
+      source: "manual_record", observedAt: t1,
+    });
+    const correction = {
+      ...offerPayload({ amountMinor: 65000, offerTerms: "Updated offer" }),
+      supersedesId: offer.evidenceId,
+    };
+    const amended = await correctCommercialEvidence(runtime, founder.principal, profileId, correction);
+    await expect(correctCommercialEvidence(runtime, founder.principal, profileId, {
+      ...correction, offerTerms: " Updated offer ",
+    })).resolves.toMatchObject({ evidenceId: amended.evidenceId, replayed: true });
+    await expect(retractCommercialEvidence(runtime, founder.principal, profileId, {
+      operationKey: randomUUID(), supersedesId: amended.evidenceId, retractionReason: "Still has a payment",
+    })).rejects.toMatchObject({ code: "conflict" });
+    expect(await getCommercialEvidenceSummary(runtime, founder.sessionToken, profileId))
+      .toMatchObject({ hasRecordedPayment: true, paidTotalsByCurrency: { EGP: "200", SAR: "0" } });
+    expect(await db.select({ action: administrativeAuditEvents.action }).from(administrativeAuditEvents)
+      .where(eq(administrativeAuditEvents.discoveryEvidenceId, payment.evidenceId)))
+      .toEqual([{ action: "discovery.commercial.payment" }]);
+
+    const [privileges] = await runtime.execute(sql`
+      select pg_has_role(relowner, 'USAGE') as owner,
+             has_table_privilege(oid, 'SELECT WITH GRANT OPTION') as grantable_select,
+             has_table_privilege(oid, 'INSERT WITH GRANT OPTION') as grantable_insert,
+             has_any_column_privilege(oid, 'UPDATE') as can_update
+      from pg_class where oid = 'public.commercial_evidence'::regclass
+    `);
+    expect(privileges).toEqual({ owner: false, grantable_select: false, grantable_insert: false, can_update: false });
+    await expect(runtime.execute(sql`update commercial_evidence set id = id`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    await expect(runtime.execute(sql`delete from commercial_evidence`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    await expect(runtime.execute(sql`truncate commercial_evidence`)).rejects.toMatchObject({ cause: { code: "42501" } });
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
 
 test("historical store scope preserved after relink, wrong profile/store/revision/archive checks", async () => {

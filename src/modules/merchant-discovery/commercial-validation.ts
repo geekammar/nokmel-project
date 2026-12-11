@@ -210,12 +210,14 @@ const correctionAllowedFields = [
 ] as const;
 
 export function parseCorrectionEnvelope(payload: unknown) {
-  const input = discoveryObject(payload);
-  allowFields(input, correctionAllowedFields);
+  const request = discoveryObject(payload);
+  allowFields(request, correctionAllowedFields);
+  const input = { ...request };
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
   const expectedRevision = parseExpectedRevision(input.expectedRevision);
   const common = parseCommonEvidence(input);
+  if (Object.hasOwn(input, "offerTerms")) input.offerTerms = discoveryText(input.offerTerms, "offerTerms", 1000);
   return { operationKey, supersedesId, expectedRevision, input, common };
 }
 

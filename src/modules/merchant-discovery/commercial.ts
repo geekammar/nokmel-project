@@ -27,7 +27,7 @@ import { allowFields, discoveryEnum, discoveryInstant, discoveryInt, discoveryOb
 
 const COMMERCIAL_OPERATION = "discovery.commercial";
 const recordTypes = ["offer", "response", "payment", "renewal"] as const;
-const MAX_SUMMARY_ROWS = 500;
+const SUMMARY_PREVIEW_LIMIT = 20;
 
 type Admin = ReturnType<typeof requirePlatformAdmin>;
 
@@ -44,19 +44,22 @@ export type CommercialOfferSummary = CommercialEvidence & {
   latestResponse: CommercialEvidence | null;
 };
 
-export type CurrencyTotals = Record<CommercialCurrency, number>;
+/** Exact decimal minor-unit totals, including sums beyond JavaScript's safe integer range. */
+export type CurrencyTotals = Record<CommercialCurrency, string>;
 
 export type CommercialEvidenceSummary = {
   profileId: string;
   currentStoreId: string | null;
   profileResponseStatus: CommercialResponseStatus;
   hasEffectiveOffer: boolean;
+  /** Effective acceptance evidence can refer to historical offer terms. */
   hasAcceptedOffer: boolean;
   hasRecordedPayment: boolean;
   hasRecordedRenewal: boolean;
   offeredTotalsByCurrency: CurrencyTotals;
   paidTotalsByCurrency: CurrencyTotals;
   renewedTotalsByCurrency: CurrencyTotals;
+  effectivePreviewTruncated: boolean;
   offers: CommercialOfferSummary[];
   responses: CommercialEvidence[];
   payments: CommercialEvidence[];
@@ -301,7 +304,7 @@ export async function correctCommercialEvidence(
     fresh: true,
     auditAction: "discovery.commercial.correct",
     execute: async (tx, _locked, now) => {
-      const predecessor = await lockAndValidatePredecessor(tx, profileId, supersedesId);
+      const predecessor = await validatePredecessor(tx, profileId, supersedesId);
       const parsed = parseCorrectionForType(predecessor.recordType, input, common);
       return insertCommercialRow(tx, {
         profileId: predecessor.profileId,
@@ -347,7 +350,7 @@ export async function retractCommercialEvidence(
     fresh: true,
     auditAction: "discovery.commercial.correct",
     execute: async (tx, _locked, now) => {
-      const predecessor = await lockAndValidatePredecessor(tx, profileId, supersedesId);
+      const predecessor = await validatePredecessor(tx, profileId, supersedesId);
       if (predecessor.recordType === "offer") {
         await assertNoEffectiveOfferDependents(tx, profileId, predecessor.id);
       }
@@ -401,12 +404,13 @@ async function executeCommercialWrite(
     if (replay) {
       if (
         replay.digest !== digest
-        || typeof replay.profileId !== "string"
+        || replay.profileId !== profileId
         || typeof replay.evidenceId !== "string"
         || !isRecordType(replay.recordType)
       ) {
         throw new AppError("conflict", 409);
       }
+      await lockAdminSession(tx, admin, fresh);
       return {
         profileId: replay.profileId,
         evidenceId: replay.evidenceId,
@@ -462,6 +466,8 @@ async function assertEligibleOffer(
   currentStoreId: string | null,
   offerId: string,
 ) {
+  // The caller holds the profile lock. Evidence rows are immutable, and a row
+  // lock here would require UPDATE privileges on the append-only table.
   const [offer] = await tx
     .select({
       id: commercialEvidence.id,
@@ -471,8 +477,7 @@ async function assertEligibleOffer(
       hasSuccessor: hasSuccessorSql(),
     })
     .from(commercialEvidence)
-    .where(and(eq(commercialEvidence.id, offerId), eq(commercialEvidence.profileId, profileId)))
-    .for("share");
+    .where(and(eq(commercialEvidence.id, offerId), eq(commercialEvidence.profileId, profileId)));
 
   if (!offer) throw new AppError("not_found", 404);
   if (offer.recordType !== "offer") invalid("offerId");
@@ -481,12 +486,11 @@ async function assertEligibleOffer(
   return offer;
 }
 
-async function lockAndValidatePredecessor(tx: Transaction, profileId: string, supersedesId: string) {
+async function validatePredecessor(tx: Transaction, profileId: string, supersedesId: string) {
   const [predecessor] = await tx
-    .select()
+    .select(evidenceSelect)
     .from(commercialEvidence)
-    .where(and(eq(commercialEvidence.id, supersedesId), eq(commercialEvidence.profileId, profileId)))
-    .for("share");
+    .where(and(eq(commercialEvidence.id, supersedesId), eq(commercialEvidence.profileId, profileId)));
 
   if (!predecessor) throw new AppError("not_found", 404);
   if (predecessor.retractionReason !== null) throw new AppError("conflict", 409);
@@ -502,32 +506,24 @@ async function lockAndValidatePredecessor(tx: Transaction, profileId: string, su
 }
 
 async function assertNoEffectiveOfferDependents(tx: Transaction, profileId: string, offerId: string) {
-  // Collect this offer and any prior offer versions in its supersession chain
-  // so correcting an offer cannot bypass the dependent check before retracting.
-  const offerIds: string[] = [offerId];
-  let cursorId: string | null = offerId;
-  for (let depth = 0; depth < 100 && cursorId !== null; depth++) {
-    const [row] = await tx
-      .select({ supersedesId: commercialEvidence.supersedesId })
-      .from(commercialEvidence)
-      .where(and(eq(commercialEvidence.id, cursorId), eq(commercialEvidence.profileId, profileId)));
-    if (!row?.supersedesId) break;
-    offerIds.push(row.supersedesId);
-    cursorId = row.supersedesId;
-  }
-
-  const [dependent] = await tx
-    .select({ id: commercialEvidence.id })
-    .from(commercialEvidence)
-    .where(
-      and(
-        eq(commercialEvidence.profileId, profileId),
-        inArray(commercialEvidence.offerId, offerIds),
-        inArray(commercialEvidence.recordType, ["response", "payment", "renewal"]),
-        isEffectivePredicate(),
-      ),
+  // Each step joins the predecessor by primary key. The final lookup uses the
+  // offer_id and unique supersedes_id indexes; there is no depth/row cap.
+  const [dependent] = await tx.execute(sql`
+    with recursive offer_chain(id, supersedes_id) as (
+      select id, supersedes_id from commercial_evidence
+      where id = ${offerId} and profile_id = ${profileId} and record_type = 'offer'
+      union
+      select parent.id, parent.supersedes_id
+      from offer_chain chain
+      join commercial_evidence parent on parent.id = chain.supersedes_id
+      where parent.profile_id = ${profileId} and parent.record_type = 'offer'
     )
-    .limit(1);
+    select d.id from offer_chain chain
+    join commercial_evidence d on d.offer_id = chain.id
+    where d.profile_id = ${profileId} and d.retraction_reason is null
+      and not exists (select 1 from commercial_evidence s where s.supersedes_id = d.id)
+    limit 1
+  `);
 
   if (dependent) throw new AppError("conflict", 409);
 }
@@ -563,19 +559,58 @@ export function getCommercialEvidenceSummary(
       .limit(1);
     if (!profile) throw new AppError("not_found", 404);
 
-    const effectiveRows = await tx
+    const effective = and(eq(commercialEvidence.profileId, profileId), isEffectivePredicate());
+    const latestFirst = [desc(commercialEvidence.observedAt), desc(commercialEvidence.createdAt), desc(commercialEvidence.id)];
+    const [flags] = await tx.select({
+      hasEffectiveOffer: sql<boolean>`coalesce(bool_or(${commercialEvidence.recordType} = 'offer'), false)`,
+      hasAcceptedOffer: sql<boolean>`coalesce(bool_or(${commercialEvidence.responseState} = 'accepted'), false)`,
+      hasRecordedPayment: sql<boolean>`coalesce(bool_or(${commercialEvidence.recordType} = 'payment'), false)`,
+      hasRecordedRenewal: sql<boolean>`coalesce(bool_or(${commercialEvidence.recordType} = 'renewal'), false)`,
+    }).from(commercialEvidence).where(effective);
+    const totals = await tx.select({
+      recordType: commercialEvidence.recordType,
+      currency: commercialEvidence.currency,
+      total: sql<string>`sum(${commercialEvidence.amountMinor}::numeric)::text`,
+    }).from(commercialEvidence).where(effective)
+      .groupBy(commercialEvidence.recordType, commercialEvidence.currency);
+    const byType = {
+      offer: { EGP: "0", SAR: "0" },
+      payment: { EGP: "0", SAR: "0" },
+      renewal: { EGP: "0", SAR: "0" },
+    };
+    for (const { recordType, currency, total } of totals) {
+      if (recordType !== "response" && currency !== null) byType[recordType][currency] = total;
+    }
+
+    // A response describes the exact offer version it references. A historic
+    // response remains readable and can establish historical acceptance, but
+    // cannot establish a response to any amended terms.
+    const eligibleOffers = tx.select({ id: commercialEvidence.id }).from(commercialEvidence)
+      .where(and(effective, eq(commercialEvidence.recordType, "offer")));
+    const [latestResponse] = await tx.select({ responseState: commercialEvidence.responseState })
+      .from(commercialEvidence)
+      .where(and(effective, eq(commercialEvidence.recordType, "response"), inArray(commercialEvidence.offerId, eligibleOffers)))
+      .orderBy(...latestFirst).limit(1);
+    const [offerInHistory] = flags.hasEffectiveOffer ? [undefined] : await tx.select({ id: commercialEvidence.id })
+      .from(commercialEvidence)
+      .where(and(eq(commercialEvidence.profileId, profileId), eq(commercialEvidence.recordType, "offer")))
+      .limit(1);
+    const profileResponseStatus: CommercialResponseStatus = latestResponse?.responseState
+      ?? (flags.hasEffectiveOffer || offerInHistory ? "unknown" : "not_asked");
+
+    const preview = await tx
       .select(evidenceSelect)
       .from(commercialEvidence)
-      .where(and(eq(commercialEvidence.profileId, profileId), isEffectivePredicate()))
-      .orderBy(desc(commercialEvidence.observedAt), desc(commercialEvidence.createdAt), desc(commercialEvidence.id))
-      .limit(MAX_SUMMARY_ROWS);
+      .where(effective)
+      .orderBy(...latestFirst)
+      .limit(SUMMARY_PREVIEW_LIMIT + 1);
 
     const offersRaw: CommercialEvidence[] = [];
     const responses: CommercialEvidence[] = [];
     const payments: CommercialEvidence[] = [];
     const renewals: CommercialEvidence[] = [];
 
-    for (const row of effectiveRows) {
+    for (const row of preview.slice(0, SUMMARY_PREVIEW_LIMIT)) {
       switch (row.recordType) {
         case "offer":
           offersRaw.push(row);
@@ -592,12 +627,13 @@ export function getCommercialEvidenceSummary(
       }
     }
 
-    const latestResponseByOffer = new Map<string, CommercialEvidence>();
-    for (const resp of responses) {
-      if (resp.offerId && !latestResponseByOffer.has(resp.offerId)) {
-        latestResponseByOffer.set(resp.offerId, resp);
-      }
-    }
+    const previewResponses = offersRaw.length === 0 ? [] : await tx
+      .selectDistinctOn([commercialEvidence.offerId], evidenceSelect)
+      .from(commercialEvidence)
+      .where(and(effective, eq(commercialEvidence.recordType, "response"),
+        inArray(commercialEvidence.offerId, offersRaw.map(({ id }) => id))))
+      .orderBy(commercialEvidence.offerId, ...latestFirst);
+    const latestResponseByOffer = new Map(previewResponses.map((response) => [response.offerId, response]));
 
     const offers: CommercialOfferSummary[] = offersRaw.map((offer) => {
       const latestResponse = latestResponseByOffer.get(offer.id) ?? null;
@@ -610,38 +646,21 @@ export function getCommercialEvidenceSummary(
       };
     });
 
-    const latestResponse = responses[0] ?? null;
-    const profileResponseStatus: CommercialResponseStatus = offers.length === 0
-      ? "not_asked"
-      : latestResponse?.responseState ?? "unknown";
-
     return {
       profileId,
       currentStoreId: profile.storeId,
       profileResponseStatus,
-      hasEffectiveOffer: offers.length > 0,
-      hasAcceptedOffer: responses.some((r) => r.responseState === "accepted"),
-      hasRecordedPayment: payments.length > 0,
-      hasRecordedRenewal: renewals.length > 0,
-      offeredTotalsByCurrency: sumByCurrency(offersRaw),
-      paidTotalsByCurrency: sumByCurrency(payments),
-      renewedTotalsByCurrency: sumByCurrency(renewals),
+      ...flags,
+      offeredTotalsByCurrency: byType.offer,
+      paidTotalsByCurrency: byType.payment,
+      renewedTotalsByCurrency: byType.renewal,
+      effectivePreviewTruncated: preview.length > SUMMARY_PREVIEW_LIMIT,
       offers,
       responses,
       payments,
       renewals,
     };
   });
-}
-
-function sumByCurrency(rows: readonly CommercialEvidence[]): CurrencyTotals {
-  const totals: CurrencyTotals = { EGP: 0, SAR: 0 };
-  for (const row of rows) {
-    if (row.amountMinor !== null && row.currency !== null) {
-      totals[row.currency] += row.amountMinor;
-    }
-  }
-  return totals;
 }
 
 export function listCommercialEvidence(
@@ -719,7 +738,8 @@ export function listCommercialEvidence(
           eq(commercialEvidence.profileId, profileId),
           effectiveOnly ? isEffectivePredicate() : undefined,
           recordType ? eq(commercialEvidence.recordType, recordType) : undefined,
-          offerId ? eq(commercialEvidence.offerId, offerId) : undefined,
+          offerId ? sql`(${commercialEvidence.offerId} = ${offerId}
+            or (${commercialEvidence.recordType} = 'offer' and ${commercialEvidence.id} = ${offerId}))` : undefined,
           cursor
             ? sql`(${commercialEvidence.observedAt}, ${commercialEvidence.id}) < (${cursor.observedAt}::timestamptz, ${cursor.id}::uuid)`
             : undefined,
