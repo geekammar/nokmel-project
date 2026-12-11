@@ -137,12 +137,20 @@ for (const locale of ["ar", "en"] as const) {
     try {
       const reason = page.getByLabel(copy.reason);
       const verify = page.getByRole("button", { name: copy.verify, exact: true });
+      // The textarea is editable in server HTML, before React can record input.
+      await page.waitForFunction(() => {
+        const field = document.querySelector(".payment-review textarea");
+        return Boolean(field && Object.keys(field).some((key) => key.startsWith("__reactProps$")));
+      });
       await reason.fill("Synthetic wallet match.");
+      await expect(verify).toBeEnabled();
       // Simulate a concurrent edit after this operator loaded the review.
       await db.update(orders).set({ revision: order.revision + 1 }).where(eq(orders.id, order.id));
-      const response = page.waitForResponse((result) => result.url().endsWith("/payment/review"));
-      await verify.click();
-      expect((await response).status()).toBe(409);
+      const [response] = await Promise.all([
+        page.waitForResponse((result) => result.request().method() === "POST" && result.url().endsWith("/payment/review")),
+        verify.click(),
+      ]);
+      expect(response.status()).toBe(409);
       await expect(page.locator(".payment-review .form-error")).toContainText(copy.stale);
       await expect(reason).toBeEnabled();
       expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))

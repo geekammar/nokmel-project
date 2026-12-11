@@ -193,32 +193,34 @@ async function readNotificationBot(tx: Transaction, storeId: string, now: Date):
 }
 
 export function getSupportLite(db: Database, sessionToken: string | undefined, storeIdValue: unknown): Promise<SupportLite> {
-  return founderRead(db, sessionToken, async (tx, now) => {
-    const storeId = assertUuid(storeIdValue, "storeId");
-    const [store] = await tx.select({
-      lifecycleStatus: stores.status,
-      orderIntakeEnabled: stores.orderIntakeEnabled,
-      identityConfigured: storefrontIdentityConfigured,
-    }).from(stores).where(eq(stores.id, storeId)).limit(1);
-    if (!store) throw new AppError("not_found", 404);
+  return founderRead(db, sessionToken, (tx, now) => readSupportLiteTx(tx, now, assertUuid(storeIdValue, "storeId")));
+}
 
-    const [{ hasVerifiedBuyerLink, bot: storeBot }, notificationBot, hasPublishedCatalogItem] = await Promise.all([
-      readStoreBot(tx, storeId, now),
-      readNotificationBot(tx, storeId, now),
-      hasPublishedBuyerCatalogItem(tx, storeId),
-    ]);
-    return {
-      storeId,
-      lifecycleStatus: store.lifecycleStatus,
-      orderIntakeEnabled: store.orderIntakeEnabled,
-      acceptingNewOrders: store.lifecycleStatus === "active" && store.orderIntakeEnabled,
-      readiness: {
-        storefrontIdentityConfigured: store.identityConfigured,
-        hasPublishedCatalogItem,
-        hasVerifiedBuyerLink,
-      },
-      storeBot,
-      notificationBot,
-    };
-  });
+/** Internal projection for callers already inside an authorized founderRead. */
+export async function readSupportLiteTx(tx: Transaction, now: Date, storeId: string): Promise<SupportLite> {
+  const [store] = await tx.select({
+    lifecycleStatus: stores.status,
+    orderIntakeEnabled: stores.orderIntakeEnabled,
+    identityConfigured: storefrontIdentityConfigured,
+  }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!store) throw new AppError("not_found", 404);
+
+  const [{ hasVerifiedBuyerLink, bot: storeBot }, notificationBot, hasPublishedCatalogItem] = await Promise.all([
+    readStoreBot(tx, storeId, now),
+    readNotificationBot(tx, storeId, now),
+    hasPublishedBuyerCatalogItem(tx, storeId),
+  ]);
+  return {
+    storeId,
+    lifecycleStatus: store.lifecycleStatus,
+    orderIntakeEnabled: store.orderIntakeEnabled,
+    acceptingNewOrders: store.lifecycleStatus === "active" && store.orderIntakeEnabled,
+    readiness: {
+      storefrontIdentityConfigured: store.identityConfigured,
+      hasPublishedCatalogItem,
+      hasVerifiedBuyerLink,
+    },
+    storeBot,
+    notificationBot,
+  };
 }
