@@ -8,10 +8,12 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -20,6 +22,7 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  varchar,
 } from "drizzle-orm/pg-core";
 
 export const userStatus = pgEnum("user_status", ["active", "disabled"]);
@@ -288,6 +291,7 @@ export const stores = pgTable(
   },
   (table) => [
     index("stores_created_at_id_idx").on(table.createdAt, table.id),
+    index("stores_discovery_name_prefix_idx").on(sql`lower(${table.name}) text_pattern_ops`),
     check("stores_settings_revision_nonnegative", sql`${table.settingsRevision} >= 0`),
     check("stores_order_intake_revision_nonnegative", sql`${table.orderIntakeRevision} >= 0`),
     check("stores_storefront_label_overrides_shape", sql`
@@ -455,6 +459,15 @@ export const administrativeAuditAction = pgEnum("administrative_audit_action", [
   "store.activate",
   "store.orders.pause",
   "store.orders.resume",
+  "discovery.link",
+  "discovery.unlink",
+  "discovery.archive",
+  "discovery.restore",
+  "discovery.commercial.offer",
+  "discovery.commercial.response",
+  "discovery.commercial.payment",
+  "discovery.commercial.renewal",
+  "discovery.commercial.correct",
 ]);
 export const administrativeAuditOutcome = pgEnum("administrative_audit_outcome", ["succeeded"]);
 export const administrativeAuditReason = pgEnum("administrative_audit_reason", [
@@ -479,9 +492,18 @@ export const administrativeAuditEvents = pgTable(
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
     invitationRole: membershipRole("invitation_role"),
     previousInvitationId: uuid("previous_invitation_id"),
+    discoveryStoreId: uuid("discovery_store_id"),
+    discoveryEvidenceId: uuid("discovery_evidence_id"),
   },
   (table) => [
     uniqueIndex("administrative_audit_operation_unique").on(table.actorUserId, table.action, table.operationId),
+    index("administrative_audit_discovery_store_idx").on(table.discoveryStoreId, table.occurredAt, table.id)
+      .where(sql`${table.discoveryStoreId} is not null`),
+    check("administrative_audit_discovery_scope", sql`
+      (${table.discoveryStoreId} is not null) = (${table.action}::text in ('discovery.link', 'discovery.unlink'))
+      and (${table.discoveryEvidenceId} is not null) = (${table.action}::text like 'discovery.commercial.%')
+      and (${table.action}::text not like 'discovery.%' or ${table.operationId} is not null)
+    `),
     check("administrative_audit_scope", sql`
       case
         when ${table.action}::text like 'invitation.%' then ${table.storeId} is not null
@@ -500,6 +522,207 @@ export const administrativeAuditEvents = pgTable(
     `),
   ],
 );
+
+export const discoverySegment = pgEnum("discovery_segment", ["S1", "S2", "S3", "S4"]);
+export const discoveryChannel = pgEnum("discovery_channel", [
+  "telegram", "whatsapp", "instagram", "facebook", "marketplace", "web_store", "in_person", "other",
+]);
+export const discoveryComplexity = pgEnum("discovery_complexity", ["none", "simple", "complex"]);
+export const discoveryDevice = pgEnum("discovery_device", ["phone", "desktop", "mixed", "other"]);
+export const discoveryResearchState = pgEnum("discovery_research_state", ["prospect", "interviewed"]);
+export const discoveryPilotState = pgEnum("discovery_pilot_state", ["proposed", "participating", "completed", "stopped"]);
+export const discoveryPilotType = pgEnum("discovery_pilot_type", ["assisted", "independent"]);
+
+export const discoveryProfiles = pgTable("discovery_profiles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").references(() => stores.id, { onDelete: "restrict" }),
+  displayName: varchar("display_name", { length: 160 }).notNull(),
+  market: varchar("market", { length: 80 }),
+  country: varchar("country", { length: 2 }),
+  category: varchar("category", { length: 100 }),
+  segment: discoverySegment("segment"),
+  primaryChannel: discoveryChannel("primary_channel"),
+  otherChannels: discoveryChannel("other_channels").array(),
+  weeklyOrdersMin: integer("weekly_orders_min"),
+  weeklyOrdersMax: integer("weekly_orders_max"),
+  catalogSizeMin: integer("catalog_size_min"),
+  catalogSizeMax: integer("catalog_size_max"),
+  variantComplexity: discoveryComplexity("variant_complexity"),
+  tools: varchar("tools", { length: 500 }),
+  teamSize: integer("team_size"),
+  deviceContext: discoveryDevice("device_context"),
+  paymentWorkflow: varchar("payment_workflow", { length: 500 }),
+  shippingWorkflow: varchar("shipping_workflow", { length: 500 }),
+  recruitmentSource: varchar("recruitment_source", { length: 160 }),
+  primaryProblem: varchar("primary_problem", { length: 1000 }),
+  reasonForInterest: varchar("reason_for_interest", { length: 1000 }),
+  evidenceContext: varchar("evidence_context", { length: 1000 }),
+  researchState: discoveryResearchState("research_state").notNull().default("prospect"),
+  interviewDate: date("interview_date"),
+  pilotState: discoveryPilotState("pilot_state"),
+  pilotType: discoveryPilotType("pilot_type"),
+  pilotStartDate: date("pilot_start_date"),
+  pilotEndDate: date("pilot_end_date"),
+  pilotReviewDate: date("pilot_review_date"),
+  followUpDate: date("follow_up_date"),
+  nextAction: varchar("next_action", { length: 500 }),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "restrict" }),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  updatedBy: uuid("updated_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  revision: integer("revision").notNull().default(0),
+}, (table) => [
+  unique("discovery_profiles_store_unique").on(table.storeId),
+  index("discovery_profiles_created_idx").on(table.createdAt, table.id),
+  index("discovery_profiles_active_created_idx").on(table.createdAt, table.id).where(sql`${table.archivedAt} is null`),
+  index("discovery_profiles_name_prefix_idx").on(sql`lower(${table.displayName}) text_pattern_ops`),
+  index("discovery_profiles_follow_up_idx").on(table.followUpDate, table.id).where(sql`${table.followUpDate} is not null`),
+  index("discovery_profiles_pilot_review_idx").on(table.pilotReviewDate, table.id)
+    .where(sql`${table.archivedAt} is null and ${table.pilotState} = 'participating'`),
+  check("discovery_profiles_name_country", sql`btrim(${table.displayName}) <> ''
+    and (${table.country} is null or ${table.country} ~ '^[A-Z]{2}$')`),
+  check("discovery_profiles_counts", sql`${table.weeklyOrdersMin} >= 0 and ${table.weeklyOrdersMax} >= 0
+    and ${table.catalogSizeMin} >= 0 and ${table.catalogSizeMax} >= 0 and ${table.teamSize} >= 0
+    and ${table.weeklyOrdersMin} <= ${table.weeklyOrdersMax} and ${table.catalogSizeMin} <= ${table.catalogSizeMax}`),
+  check("discovery_profiles_channels", sql`cardinality(${table.otherChannels}) <= 7
+    and array_position(${table.otherChannels}, null) is null
+    and (${table.primaryChannel} is null or not (${table.primaryChannel} = any(${table.otherChannels})))`),
+  check("discovery_profiles_archive", sql`(${table.archivedAt} is null) = (${table.archivedBy} is null)`),
+  check("discovery_profiles_research", sql`${table.interviewDate} is null or ${table.researchState} = 'interviewed'`),
+  check("discovery_profiles_pilot", sql`(${table.pilotState} is not null or
+    (${table.pilotType} is null and ${table.pilotStartDate} is null and ${table.pilotEndDate} is null and ${table.pilotReviewDate} is null))
+    and (${table.pilotEndDate} is null or ${table.pilotState} in ('completed', 'stopped'))
+    and ${table.pilotStartDate} <= ${table.pilotEndDate}`),
+  check("discovery_profiles_revision", sql`${table.revision} >= 0`),
+]);
+
+export const discoveryNoteKind = pgEnum("discovery_note_kind", [
+  "interview", "research", "support", "follow_up", "journey", "pilot_history",
+]);
+export const discoveryEvidenceSource = pgEnum("discovery_evidence_source", [
+  "founder_observed", "merchant_reported", "manual_record",
+]);
+
+export const discoveryNotes = pgTable("discovery_notes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  profileId: uuid("profile_id").notNull().references(() => discoveryProfiles.id, { onDelete: "restrict" }),
+  storeId: uuid("store_id").references(() => stores.id, { onDelete: "restrict" }),
+  kind: discoveryNoteKind("kind").notNull(),
+  body: varchar("body", { length: 2000 }).notNull(),
+  source: discoveryEvidenceSource("source").notNull(),
+  reference: varchar("reference", { length: 240 }),
+  hypotheses: varchar("hypotheses", { length: 3 }).array(),
+  durationMinutes: integer("duration_minutes"),
+  taskContext: varchar("task_context", { length: 500 }),
+  independentlyCompleted: boolean("independently_completed"),
+  pilotState: discoveryPilotState("pilot_state"),
+  pilotType: discoveryPilotType("pilot_type"),
+  pilotStartDate: date("pilot_start_date"),
+  pilotEndDate: date("pilot_end_date"),
+  pilotReviewDate: date("pilot_review_date"),
+  occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "string" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  supersedesId: uuid("supersedes_id"),
+}, (table) => [
+  foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "discovery_notes_supersedes_fk" }).onDelete("restrict"),
+  unique("discovery_notes_supersedes_unique").on(table.supersedesId),
+  index("discovery_notes_timeline_idx").on(table.profileId, table.occurredAt, table.id),
+  check("discovery_notes_body", sql`btrim(${table.body}) <> ''`),
+  check("discovery_notes_support", sql`(${table.durationMinutes} is null or
+    (${table.kind} = 'support' and ${table.durationMinutes} between 0 and 1440))
+    and (${table.independentlyCompleted} is null or ${table.taskContext} is not null)`),
+  check("discovery_notes_hypotheses", sql`cardinality(${table.hypotheses}) <= 12 and ${table.hypotheses} <@
+    array['H1','H2','H3','H4','H5','H6','H7','H8','H9','H10','H11','H12']::varchar[]`),
+  check("discovery_notes_pilot_history", sql`(${table.kind} = 'pilot_history') = (${table.pilotState} is not null)
+    and (${table.pilotState} is not null or (${table.pilotType} is null and ${table.pilotStartDate} is null
+      and ${table.pilotEndDate} is null and ${table.pilotReviewDate} is null))
+    and (${table.kind} <> 'pilot_history' or ${table.supersedesId} is null)`),
+]);
+
+export const discoveryMetric = pgEnum("discovery_metric", [
+  "order_entry_duration", "order_admin_duration", "lost_orders", "operational_errors", "tool_count", "manual_steps", "perceived_value",
+]);
+export const discoveryPhase = pgEnum("discovery_phase", ["before", "during", "after"]);
+export const discoveryMetricUnit = pgEnum("discovery_metric_unit", ["seconds", "count"]);
+
+export const valueObservations = pgTable("value_observations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  profileId: uuid("profile_id").notNull().references(() => discoveryProfiles.id, { onDelete: "restrict" }),
+  storeId: uuid("store_id").references(() => stores.id, { onDelete: "restrict" }),
+  metric: discoveryMetric("metric").notNull(),
+  phase: discoveryPhase("phase").notNull(),
+  numericValue: numeric("numeric_value"),
+  unit: discoveryMetricUnit("unit"),
+  qualitativeText: varchar("qualitative_text", { length: 1000 }),
+  periodStart: date("period_start"),
+  periodEnd: date("period_end"),
+  comparisonContext: varchar("comparison_context", { length: 500 }).notNull(),
+  limitations: varchar("limitations", { length: 500 }),
+  source: discoveryEvidenceSource("source").notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true, mode: "string" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  supersedesId: uuid("supersedes_id"),
+}, (table) => [
+  foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "value_observations_supersedes_fk" }).onDelete("restrict"),
+  unique("value_observations_supersedes_unique").on(table.supersedesId),
+  index("value_observations_timeline_idx").on(table.profileId, table.metric, table.observedAt, table.id),
+  check("value_observations_context", sql`btrim(${table.comparisonContext}) <> ''
+    and (${table.periodStart} is null) = (${table.periodEnd} is null) and ${table.periodStart} <= ${table.periodEnd}`),
+  check("value_observations_measurement", sql`
+    case when ${table.metric} = 'perceived_value' then ${table.numericValue} is null and ${table.unit} is null
+      and ${table.qualitativeText} is not null and btrim(${table.qualitativeText}) <> ''
+    else ${table.qualitativeText} is null and ${table.numericValue} is not null and ${table.unit} is not null
+      and ${table.numericValue} between 0 and 999999999
+      and case when ${table.metric} in ('order_entry_duration', 'order_admin_duration')
+        then ${table.unit} = 'seconds' and scale(${table.numericValue}) <= 3
+        else ${table.unit} = 'count' and scale(${table.numericValue}) = 0 end
+    end`),
+]);
+
+export const commercialEvidenceType = pgEnum("commercial_evidence_type", ["offer", "response", "payment", "renewal"]);
+export const commercialCurrency = pgEnum("commercial_currency", ["EGP", "SAR"]);
+export const commercialInterval = pgEnum("commercial_interval", ["one_time", "monthly", "annual"]);
+export const commercialResponse = pgEnum("commercial_response", ["accepted", "declined", "considering", "no_response"]);
+
+export const commercialEvidence = pgTable("commercial_evidence", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  profileId: uuid("profile_id").notNull().references(() => discoveryProfiles.id, { onDelete: "restrict" }),
+  storeId: uuid("store_id").references(() => stores.id, { onDelete: "restrict" }),
+  recordType: commercialEvidenceType("record_type").notNull(),
+  offerId: uuid("offer_id"),
+  amountMinor: integer("amount_minor"),
+  currency: commercialCurrency("currency"),
+  billingInterval: commercialInterval("billing_interval"),
+  offerTerms: varchar("offer_terms", { length: 1000 }),
+  responseState: commercialResponse("response_state"),
+  source: discoveryEvidenceSource("source").notNull(),
+  reference: varchar("reference", { length: 240 }),
+  notes: varchar("notes", { length: 1000 }),
+  observedAt: timestamp("observed_at", { withTimezone: true, mode: "string" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  supersedesId: uuid("supersedes_id"),
+}, (table) => [
+  foreignKey({ columns: [table.offerId], foreignColumns: [table.id], name: "commercial_evidence_offer_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [table.supersedesId], foreignColumns: [table.id], name: "commercial_evidence_supersedes_fk" }).onDelete("restrict"),
+  unique("commercial_evidence_supersedes_unique").on(table.supersedesId),
+  index("commercial_evidence_timeline_idx").on(table.profileId, table.observedAt, table.id),
+  index("commercial_evidence_offer_idx").on(table.offerId),
+  check("commercial_evidence_amount", sql`(${table.amountMinor} is null) = (${table.currency} is null)
+    and ${table.amountMinor} > 0`),
+  check("commercial_evidence_record", sql`
+    (${table.recordType} = 'offer') = (${table.offerId} is null)
+    and (${table.recordType} = 'offer') = (${table.offerTerms} is not null)
+    and (${table.offerTerms} is null or btrim(${table.offerTerms}) <> '')
+    and (${table.recordType} in ('offer', 'renewal')) = (${table.billingInterval} is not null)
+    and (${table.recordType} <> 'renewal' or ${table.billingInterval} <> 'one_time')
+    and (${table.recordType} = 'response') = (${table.responseState} is not null)
+    and (${table.recordType} in ('offer', 'payment')) = (${table.amountMinor} is not null)`),
+]);
 
 
 export const storeShippingZones = pgTable(

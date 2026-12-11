@@ -1,0 +1,323 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { GET as directory, POST as createRoute } from "../../src/app/api/admin/merchants/route";
+import { GET as detail, POST as changeRoute } from "../../src/app/api/admin/merchants/[profileId]/route";
+import { GET as picker } from "../../src/app/api/admin/merchants/unlinked-stores/route";
+import { closeDatabase } from "../../src/db/client";
+import {
+  administrativeAuditEvents, commercialEvidence, discoveryNotes, discoveryProfiles, founderMfaFactors, memberships,
+  operationKeys, sessions, stores, users, valueObservations,
+} from "../../src/db/schema";
+import { appendAdministrativeAudit } from "../../src/modules/administrative-audit";
+import { listAdministrativeAudit } from "../../src/modules/founder-read-projections";
+import { authenticateSession, issueSession, requireMerchantAccess } from "../../src/modules/identity";
+import { changeDiscoveryProfile, createDiscoveryProfile, getDiscoveryProfile, listDiscoveryProfiles,
+  listUnlinkedDiscoveryStores } from "../../src/modules/merchant-discovery";
+import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "../../src/shared/cookies";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { createDisposableDatabase, openDatabase, truncateIdentityTables } from "./support";
+
+let disposable: Awaited<ReturnType<typeof createDisposableDatabase>>;
+let connection: ReturnType<typeof openDatabase>;
+let fixture: Awaited<ReturnType<typeof seed>>;
+const origin = "https://discovery.example.test";
+const root = "/api/admin/merchants";
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("merchant_discovery");
+  connection = openDatabase(disposable.url);
+});
+beforeEach(async () => {
+  await truncateIdentityTables(connection.db);
+  await connection.db.delete(administrativeAuditEvents);
+  fixture = await seed();
+  vi.stubEnv("DATABASE_URL", disposable.url);
+  vi.stubEnv("APP_ORIGIN", origin);
+});
+afterEach(async () => {
+  await closeDatabase();
+  vi.unstubAllEnvs();
+});
+afterAll(async () => {
+  await connection?.close();
+  await disposable?.drop();
+});
+
+async function seed() {
+  const { db } = connection;
+  const [admin, otherAdmin, merchantUser, buyerUser] = await db.insert(users).values([
+    { email: "founder@fixture.test", passwordHash: "fixture", isPlatformAdmin: true },
+    { email: "other-founder@fixture.test", passwordHash: "fixture", isPlatformAdmin: true },
+    { email: "merchant@fixture.test", passwordHash: "fixture" },
+    { email: "buyer@fixture.test", passwordHash: "fixture" },
+  ]).returning({ id: users.id });
+  const founder = await seedVerifiedFounder(db, admin);
+  const otherFounder = await seedVerifiedFounder(db, otherAdmin);
+  const merchant = await issueSession(db, merchantUser.id);
+  const buyer = await issueSession(db, buyerUser.id);
+  const [store, secondStore] = await db.insert(stores).values([
+    { name: "Synthetic store", status: "active", createdBy: admin.id },
+    { name: "Different store", status: "draft", createdBy: admin.id },
+  ]).returning({ id: stores.id });
+  await db.insert(memberships).values({ userId: merchantUser.id, storeId: store.id, role: "owner" });
+  return { admin, founder, otherFounder, merchant, buyer, store, secondStore };
+}
+
+function create(fields: Record<string, unknown> = { displayName: "Synthetic prospect" }, operationKey = randomUUID()) {
+  return createDiscoveryProfile(connection.db, fixture.founder.principal, { fields, operationKey });
+}
+
+function command(profileId: string, name: string, expectedRevision: number, fields: object = {}, operationKey = randomUUID()) {
+  return changeDiscoveryProfile(connection.db, fixture.founder.principal, profileId,
+    { command: name, expectedRevision, operationKey, ...fields });
+}
+
+function request(path: string, credentials?: { sessionToken: string; csrfToken: string }, body?: unknown, options?: HeadersInit) {
+  const headers = new Headers(body === undefined ? undefined : { origin, "content-type": "application/json" });
+  if (credentials) {
+    headers.set("cookie", `${SESSION_COOKIE}=${credentials.sessionToken}; ${CSRF_COOKIE}=${credentials.csrfToken}`);
+    headers.set(CSRF_HEADER, credentials.csrfToken);
+  }
+  new Headers(options).forEach((value, key) => headers.set(key, value));
+  return new NextRequest(`${origin}${path}`, {
+    headers, method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+const context = (profileId: string) => ({ params: Promise.resolve({ profileId }) });
+const createBody = () => ({ operationKey: randomUUID(), fields: { displayName: "Synthetic" } });
+
+test("directory, detail, picker and writes enforce request credential and current MFA state", async () => {
+  const { db } = connection;
+  const { founder, merchant, buyer } = fixture;
+  const { profileId } = await create();
+  for (const credentials of [undefined, merchant, buyer, { sessionToken: "forged", csrfToken: "forged" }]) {
+    const headers = { "x-role": "founder" };
+    const responses = await Promise.all([
+      directory(request(root, credentials, undefined, headers)),
+      detail(request(`${root}/${profileId}`, credentials), context(profileId)),
+      picker(request(`${root}/unlinked-stores`, credentials)),
+      createRoute(request(root, credentials, createBody(), headers)),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(403);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  }
+
+  const merchantPrincipal = await authenticateSession(db, merchant.sessionToken);
+  await expect(createDiscoveryProfile(db, { ...founder.principal, sessionId: merchantPrincipal!.sessionId }, createBody()))
+    .rejects.toMatchObject({ code: "forbidden" });
+  await expect(requireMerchantAccess(db, founder.principal, fixture.store.id, "write")).rejects.toMatchObject({ code: "forbidden" });
+
+  const session = eq(sessions.id, founder.principal.sessionId);
+  await db.update(sessions).set({ expiresAt: new Date(Date.now() - 1000) }).where(session);
+  expect((await directory(request(root, founder))).status).toBe(403);
+  await db.update(sessions).set({ expiresAt: founder.principal.sessionExpiresAt }).where(session);
+  const factor = eq(founderMfaFactors.userId, founder.principal.userId);
+  const [original] = await db.select({ encrypted: founderMfaFactors.encryptedSeed }).from(founderMfaFactors).where(factor);
+  await db.update(founderMfaFactors).set({ encryptedSeed: "unusable" }).where(factor);
+  expect((await createRoute(request(root, founder, createBody()))).status).toBe(403);
+  await db.update(founderMfaFactors).set({ encryptedSeed: original.encrypted }).where(factor);
+  await db.update(sessions).set({ revokedAt: new Date() }).where(session);
+  expect((await detail(request(`${root}/${profileId}`, founder), context(profileId))).status).toBe(403);
+  await expect(command(randomUUID(), "archive", 0)).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("API enforces Origin, CSRF, JSON shape, size, IDs and five-minute freshness", async () => {
+  const { db } = connection;
+  const { founder } = fixture;
+  for (const [headers, code] of [
+    [{ origin: "https://wrong.example.test" }, "origin_rejected"],
+    [{ [CSRF_HEADER]: "invalid" }, "csrf_rejected"],
+  ] as const) {
+    const response = await createRoute(request(root, founder, createBody(), headers));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: { code } });
+  }
+  for (const body of [
+    { ...createBody(), role: "admin" },
+    { ...createBody(), fields: { displayName: "X", storeId: fixture.store.id } },
+    { ...createBody(), fields: { displayName: "X".repeat(17_000) } },
+    { ...createBody(), fields: { displayName: "X", followUpDate: "2026-02-29" } },
+    { ...createBody(), fields: { displayName: "X", teamSize: 2.5 } },
+    { ...createBody(), fields: { displayName: "X", catalogSizeMin: 5, catalogSizeMax: 2 } },
+  ]) expect((await createRoute(request(root, founder, body))).status).toBe(400);
+
+  const response = await createRoute(request(root, founder, {
+    ...createBody(), fields: { displayName: "<b>Literal text</b>", primaryProblem: "Private synthetic field" },
+  }));
+  expect(response.status).toBe(201);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const { profileId } = await response.json();
+  expect((await detail(request(`${root}/invalid`, founder), context("invalid"))).status).toBe(400);
+  const missing = randomUUID();
+  expect((await detail(request(`${root}/${missing}`, founder), context(missing))).status).toBe(404);
+  const get = await detail(request(`${root}/${profileId}`, founder), context(profileId));
+  expect(get.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(await get.json()).toMatchObject({ profile: { displayName: "<b>Literal text</b>", storeId: null } });
+  const list = await directory(request(root, founder));
+  expect(JSON.stringify(await list.json())).not.toContain("Private synthetic field");
+
+  await db.update(sessions).set({ mfaVerifiedAt: new Date(Date.now() - 300_000) })
+    .where(eq(sessions.id, founder.principal.sessionId));
+  const stale = await changeRoute(request(`${root}/${profileId}`, founder,
+    { command: "link", expectedRevision: 0, storeId: fixture.store.id, operationKey: randomUUID() }), context(profileId));
+  expect(await stale.json()).toEqual({ error: { code: "mfa_step_up_required" } });
+  await expect(command(profileId, "edit", 0, { fields: { teamSize: 0 } })).resolves.toMatchObject({ revision: 1 });
+});
+
+test("explicit association, replay, pilot history, archive and restore preserve tenant data", async () => {
+  const { db } = connection;
+  const { founder, store, secondStore } = fixture;
+  const commerceBefore = await db.select().from(stores);
+  const key = randomUUID();
+  const input = { displayName: "Same label", evidenceContext: "Private synthetic field" };
+  const prospect = await create(input, key);
+  expect(await create({ evidenceContext: input.evidenceContext, displayName: input.displayName }, key))
+    .toEqual({ ...prospect, replayed: true });
+  await expect(create({ displayName: "Different label" }, key)).rejects.toMatchObject({ code: "conflict" });
+  expect((await create(input)).profileId).not.toBe(prospect.profileId);
+  const { profileId } = prospect;
+  await expect(command(profileId, "link", 0, { storeId: randomUUID() })).rejects.toMatchObject({ code: "not_found" });
+  const linkKey = randomUUID();
+  await expect(command(profileId, "link", 0, { storeId: store.id }, linkKey)).resolves.toMatchObject({ revision: 1, changed: true });
+  await expect(command(profileId, "link", 0, { storeId: store.id }, linkKey)).resolves.toMatchObject({ revision: 1, replayed: true });
+  await expect(command(profileId, "link", 0, { storeId: secondStore.id }, linkKey)).rejects.toMatchObject({ code: "conflict" });
+  await expect(command(profileId, "link", 0, { storeId: store.id })).rejects.toMatchObject({ code: "stale_revision" });
+  await expect(command(profileId, "link", 1, { storeId: store.id })).resolves.toMatchObject({ revision: 1, changed: false });
+  await command(profileId, "edit", 1, { fields: { pilotState: "participating", pilotStartDate: "2026-12-01" } });
+  await command(profileId, "edit", 2, { fields: { pilotState: "completed", pilotEndDate: "2026-12-11" } });
+  const archiveKey = randomUUID();
+  await command(profileId, "archive", 3, {}, archiveKey);
+  expect(await command(profileId, "archive", 3, {}, archiveKey)).toMatchObject({ revision: 4, replayed: true });
+  expect(await getDiscoveryProfile(db, founder.sessionToken, profileId)).toMatchObject({
+    archived: true, storeId: store.id, pilotState: "completed", pilotEndDate: "2026-12-11",
+  });
+  expect((await listDiscoveryProfiles(db, founder.sessionToken)).items.map(({ id }) => id)).not.toContain(profileId);
+  expect((await listUnlinkedDiscoveryStores(db, founder.sessionToken)).items.map(({ id }) => id)).not.toContain(store.id);
+  await command(profileId, "restore", 4);
+  await command(profileId, "unlink", 5);
+  await command(profileId, "link", 6, { storeId: secondStore.id });
+  expect(await db.select().from(discoveryNotes)).toMatchObject([{ profileId, storeId: store.id, pilotState: "participating" }]);
+  expect(await db.select().from(stores)).toEqual(commerceBefore);
+  const storeAudit = await listAdministrativeAudit(db, founder.sessionToken, { storeId: store.id, targetId: profileId });
+  expect(new Set(storeAudit.items.map(({ action }) => action))).toEqual(new Set(["discovery.link", "discovery.unlink"]));
+  const operations = await db.select({ result: operationKeys.result }).from(operationKeys);
+  expect(operations.every(({ result }) => Object.keys(result).sort().join(",") === "changed,digest,profileId,revision")).toBe(true);
+  expect(JSON.stringify(operations)).not.toMatch(/Private synthetic|Same label/);
+});
+
+test("association uniqueness survives genuinely concurrent Founders and audit failure rolls back", async () => {
+  const { db } = connection;
+  const { admin, founder, otherFounder, store, secondStore } = fixture;
+  const first = await create();
+  const second = await create();
+  const results = await Promise.allSettled([
+    command(first.profileId, "link", 0, { storeId: store.id }),
+    changeDiscoveryProfile(db, otherFounder.principal, second.profileId, {
+      command: "link", expectedRevision: 0, storeId: store.id, operationKey: randomUUID(),
+    }),
+  ]);
+  expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
+  const third = await create();
+  const rollbackKey = randomUUID();
+  await db.insert(administrativeAuditEvents).values({
+    actorUserId: admin.id, action: "discovery.link", targetId: third.profileId, discoveryStoreId: secondStore.id,
+    outcome: "succeeded", reason: "operator_request", operationId: rollbackKey,
+  });
+  await expect(command(third.profileId, "link", 0, { storeId: secondStore.id }, rollbackKey)).rejects.toThrow();
+  expect(await getDiscoveryProfile(db, founder.sessionToken, third.profileId)).toMatchObject({ revision: 0, storeId: null });
+  expect(await db.select().from(operationKeys).where(eq(operationKeys.key, rollbackKey))).toHaveLength(0);
+});
+
+test("keyset uses exact microsecond ordering, UUID ties, literal prefix and bounded filters", async () => {
+  const { db } = connection;
+  const { admin, founder } = fixture;
+  const ids = [
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  ];
+  await db.execute(sql`
+    insert into discovery_profiles
+      (id, display_name, segment, primary_channel, pilot_state, follow_up_date, created_at, created_by, updated_by)
+    values
+      (${ids[0]}, 'A% one', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
+      (${ids[1]}, 'A% two', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123456Z', ${admin.id}, ${admin.id}),
+      (${ids[2]}, 'A% three', 'S2', 'instagram', 'proposed', '2025-01-01', '2026-04-01 00:00:00.123455Z', ${admin.id}, ${admin.id})
+  `);
+  await create({ displayName: "AX other" });
+  const query = { q: "a%", segment: "S2", primaryChannel: "instagram", pilotState: "proposed",
+    followUp: "due", followUpFrom: "2025-01-01", followUpThrough: "2025-01-01", limit: 1 } as const;
+  const list = (cursor?: string) => listDiscoveryProfiles(db, founder.sessionToken, { ...query, cursor });
+  const first = await list();
+  const second = await list(first.nextCursor!);
+  const third = await list(second.nextCursor!);
+  expect([first, second, third].map(({ items }) => items[0].id)).toEqual([ids[1], ids[0], ids[2]]);
+  expect(first.items[0].createdAt).toBe("2026-04-01T00:00:00.123456Z");
+  expect(third.nextCursor).toBeNull();
+  expect((await listDiscoveryProfiles(db, founder.sessionToken, { segment: "unknown" })).items)
+    .toMatchObject([{ segment: null, storeId: null }]);
+  await expect(listDiscoveryProfiles(db, founder.sessionToken, { limit: 51 })).rejects.toMatchObject({ code: "invalid_input" });
+  await expect(list("forged")).rejects.toMatchObject({ code: "invalid_input" });
+  const duplicates = await directory(request(`${root}?limit=1&limit=2`, founder));
+  expect(duplicates.status).toBe(400);
+});
+
+test("database enforces restrictive associations, append-only evidence and compatible references", async () => {
+  const { db } = connection;
+  const { admin, store } = fixture;
+  const { profileId } = await create();
+  const other = await create();
+  await command(profileId, "link", 0, { storeId: store.id });
+  await expect(db.delete(stores).where(eq(stores.id, store.id))).rejects.toMatchObject({ cause: { code: "23503" } });
+  await expect(db.update(discoveryProfiles).set({ storeId: store.id }).where(eq(discoveryProfiles.id, other.profileId)))
+    .rejects.toMatchObject({ cause: { code: "23505" } });
+  const common = { profileId, storeId: store.id, source: "manual_record", createdBy: admin.id } as const;
+  const instant = "2026-12-01T11:12:13.123456Z";
+  const note = { ...common, kind: "support", body: "Synthetic support note", occurredAt: instant } as const;
+  const [original] = await db.insert(discoveryNotes).values(note).returning();
+  expect(original.durationMinutes).toBeNull();
+  await expect(db.insert(discoveryNotes).values({ ...note, profileId: other.profileId, supersedesId: original.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  const self = randomUUID();
+  await expect(db.insert(discoveryNotes).values({ ...note, id: self, supersedesId: self }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  const [correction] = await db.insert(discoveryNotes).values({ ...note, supersedesId: original.id, durationMinutes: 0 }).returning();
+  expect(correction.durationMinutes).toBe(0);
+  await expect(db.insert(discoveryNotes).values({ ...note, supersedesId: original.id }))
+    .rejects.toMatchObject({ cause: { code: "23505" } });
+  await expect(db.update(discoveryNotes).set({ body: "overwrite" }).where(eq(discoveryNotes.id, original.id)))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+
+  const value = { ...common, metric: "order_entry_duration", phase: "before", observedAt: instant,
+    comparisonContext: "Same synthetic task", unit: "seconds", numericValue: "12.375" } as const;
+  const [measurement] = await db.insert(valueObservations).values(value).returning();
+  expect(measurement.numericValue).toBe("12.375");
+  for (const invalidValue of [
+    { ...value, numericValue: "NaN" }, { ...value, numericValue: "Infinity" },
+    { ...value, numericValue: "-0.5" }, { ...value, unit: "count" as const }, { ...value, qualitativeText: "mixed" },
+    { ...value, phase: "after" as const, supersedesId: measurement.id },
+  ]) await expect(db.insert(valueObservations).values(invalidValue)).rejects.toMatchObject({ cause: { code: "23514" } });
+
+  const offer = { ...common, observedAt: instant, recordType: "offer", offerTerms: "Synthetic terms",
+    billingInterval: "monthly", currency: "EGP", amountMinor: 12345 } as const;
+  const [record] = await db.insert(commercialEvidence).values(offer).returning();
+  const response = { ...common, observedAt: instant, recordType: "response", offerId: record.id, responseState: "accepted" } as const;
+  const [accepted] = await db.insert(commercialEvidence).values(response).returning();
+  expect(accepted.amountMinor).toBeNull();
+  await expect(db.insert(commercialEvidence).values({ ...response, offerId: accepted.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.insert(commercialEvidence).values({ ...response, profileId: other.profileId }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.delete(commercialEvidence).where(eq(commercialEvidence.id, record.id)))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await db.transaction((tx) => appendAdministrativeAudit(tx, { action: "discovery.commercial.response",
+    actorUserId: admin.id, targetId: profileId, discoveryEvidenceId: accepted.id, outcome: "succeeded",
+    reason: "operator_request", operationId: randomUUID() }));
+  await expect(db.transaction((tx) => appendAdministrativeAudit(tx, { action: "discovery.commercial.payment",
+    actorUserId: admin.id, targetId: profileId, discoveryEvidenceId: accepted.id, outcome: "succeeded",
+    reason: "operator_request", operationId: randomUUID() }))).rejects.toThrow("outside its profile scope");
+});

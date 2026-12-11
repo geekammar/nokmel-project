@@ -218,6 +218,13 @@
       "when": 1796930099874,
       "tag": "0030_store_order_intake",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796968497051,
+      "tag": "0031_merchant_discovery_foundation",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,29 @@ Verify the active firewall rule set and the configured `/api/channels/telegram/:
 
 The repository journal reaches `0030` (store order intake), following `0029` (merchant invitation recipient proof), `0028` (founder mobile enrollment), `0027` (founder MFA) and `0026` (administrative audit). The [founder MFA runbook](founder-mfa.md) covers migration compatibility, key custody, Vercel alias isolation and founder-session revocation. Apply reviewed migrations before the corresponding application revision receives traffic. For Staging, the standing authorization above applies; Production remains separately owner-approved.
 
+### 0031 merchant discovery foundation
+
+`0031` follows the F01 baseline ledger of `0030`. Apply the reviewed migration before serving the new Founder-only routes. It adds research tables, a store-name lookup index and an additive audit extension. It does not backfill profiles or change commerce, sessions or invitation rows. Existing binaries ignore the new tables and continue to enforce F01; a rollback to the reviewed F01 app leaves F02 records and audit intact. Roll forward if a correction is needed.
+
+Review effective grants using the approved migrator/operator connection against the verified target. For A, the runtime needs SELECT/INSERT on `discovery_profiles`, and only the following UPDATE columns (including columns used by profile mutations):
+
+```sql
+GRANT SELECT, INSERT ON public.discovery_profiles TO nokmel_runtime;
+GRANT UPDATE (
+  store_id, display_name, market, country, category, segment, primary_channel, other_channels,
+  weekly_orders_min, weekly_orders_max, catalog_size_min, catalog_size_max, variant_complexity,
+  tools, team_size, device_context, payment_workflow, shipping_workflow, recruitment_source,
+  primary_problem, reason_for_interest, evidence_context, research_state, interview_date, pilot_state,
+  pilot_type, pilot_start_date, pilot_end_date, pilot_review_date, follow_up_date, next_action, archived_at,
+  archived_by, updated_by, updated_at, revision
+) ON public.discovery_profiles TO nokmel_runtime;
+GRANT INSERT ON public.discovery_notes TO nokmel_runtime;
+```
+
+The A pilot-history insert uses no `RETURNING`. The reference trigger reads existing evidence only when a correction or offer reference is supplied; provision SELECT alongside INSERT as needed in B/C/D for enabled evidence features. No evidence UPDATE, DELETE, TRUNCATE or ownership. No profile DELETE/TRUNCATE or UPDATE of identity/creation columns. Preserve F01 grants on stores, operations and Founder locks and existing audit SELECT/INSERT; if audit privileges are column-scoped, add SELECT on `discovery_store_id` and INSERT on `discovery_store_id`, `discovery_evidence_id`. No audit UPDATE/DELETE/TRUNCATE.
+
+The independent reviewer verifies exact-head CI and the Stage ledger and privileges under the standing Staging authorization. Verify `/api/admin/merchants` and future localized pages remain under the QA-only rules before enabling access. No deployment workflow applies SQL or grants. [F02 contract](../features/merchant-discovery.md).
+
 ### 0030 store order intake cutover
 
 `0030` adds defaulted columns to `stores` (intake enabled, revision 0) and `checkout_quotes` (revision 0). Existing active stores and version-zero intake quotes remain compatible; drafts and suspended stores retain their lifecycle. No cart/order snapshots are rewritten. With existing table-level privileges there are no additional grants. If privileges are column-scoped, verify SELECT of the new columns, UPDATE of the two store columns plus `status` and `updated_at`, and INSERT of the quote revision. Activation checks use existing catalog and connection reads and row locks (PostgreSQL requires UPDATE privilege on at least one column of each locked table). Keep the existing Founder locks, operation-key grants and audit SELECT/INSERT; no audit mutation grants.
