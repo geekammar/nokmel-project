@@ -411,7 +411,7 @@ test("evidence history preserves microseconds and UUID ties, including when a fi
   const correctedAgain = await correctValueObservation(db, founder.principal, profileId, {
     operationKey: randomUUID(), supersedesId: successor.evidenceId, fields: { numericValue: "2" },
   });
-  expect((await listValueObservations(db, founder.sessionToken, profileId)).items[0]).toMatchObject({
+  expect((await listValueObservations(db, founder.sessionToken, profileId, { effectiveOnly: true })).items[0]).toMatchObject({
     id: correctedAgain.evidenceId, observedAt: "2026-01-05T10:00:01.000003Z",
   });
 });
