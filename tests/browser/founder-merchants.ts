@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import type { Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
@@ -13,9 +14,12 @@ import {
 import { CSRF_COOKIE, SESSION_COOKIE } from "../../src/shared/cookies";
 import { createDisposableDatabase, openDatabase } from "../db/support";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { startFounderBrowserTlsProxy } from "../fixtures/founder-browser-tls";
 
-const origin = "http://127.0.0.1:3152";
+const productionBuild = process.env.FOUNDER_MERCHANTS_PRODUCTION === "1";
+const origin = productionBuild ? "https://127.0.0.1:3153" : "http://127.0.0.1:3152";
 const screenshotDir = "test-results/founder-merchants";
+const contextOptions = { ignoreHTTPSErrors: productionBuild };
 
 async function waitForUpstream(server: ChildProcess) {
   const end = Date.now() + 180_000;
@@ -34,11 +38,11 @@ function authenticatorCode(seed: string) {
 async function addSession(context: BrowserContext, session: { sessionToken: string; csrfToken: string }) {
   await context.addCookies([
     {
-      name: SESSION_COOKIE, value: session.sessionToken, url: origin, secure: false,
+      name: SESSION_COOKIE, value: session.sessionToken, url: origin, secure: productionBuild,
       httpOnly: true, sameSite: "Lax",
     },
     {
-      name: CSRF_COOKIE, value: session.csrfToken, url: origin, secure: false,
+      name: CSRF_COOKIE, value: session.csrfToken, url: origin, secure: productionBuild,
       httpOnly: false, sameSite: "Lax",
     },
   ]);
@@ -89,6 +93,7 @@ async function main() {
   let stage = "fixture setup";
   let server: ChildProcess | undefined;
   let browser: Browser | undefined;
+  let httpsProxy: HttpsServer | undefined;
   try {
     configureTestMfa();
     const [founderUser, merchantUser, buyerUser, secondFounderUser] = await db.insert(users).values([
@@ -133,20 +138,21 @@ async function main() {
     }
 
     stage = "local server startup";
-    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3152"], {
+    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", "3152"], {
       detached: true,
       stdio: process.env.F02E_DEBUG === "1" ? "inherit" : "ignore",
       env: {
-        ...process.env, NODE_ENV: "development", DATABASE_URL: isolated.url, APP_ORIGIN: origin,
+        ...process.env, NODE_ENV: productionBuild ? "production" : "development", DATABASE_URL: isolated.url, APP_ORIGIN: origin,
         NEXT_TELEMETRY_DISABLED: "1", NOKMEL_E2E: "1",
       },
     });
+    if (productionBuild) httpsProxy = await startFounderBrowserTlsProxy(3153, 3152);
     await waitForUpstream(server);
     browser = await chromium.launch();
     mkdirSync(screenshotDir, { recursive: true });
 
     stage = "founder-only access";
-    const anonymous = await browser.newContext();
+    const anonymous = await browser.newContext(contextOptions);
     try {
       const page = await anonymous.request.get(`${origin}/en/admin/merchants`, { maxRedirects: 0 });
       expect(page.status()).toBe(307);
@@ -156,7 +162,7 @@ async function main() {
       await anonymous.close();
     }
 
-    const merchantContext = await browser.newContext();
+    const merchantContext = await browser.newContext(contextOptions);
     try {
       await addSession(merchantContext, merchant);
       const page = await merchantContext.request.get(`${origin}/en/admin/merchants`, { maxRedirects: 0 });
@@ -170,7 +176,7 @@ async function main() {
       await merchantContext.close();
     }
 
-    const buyerContext = await browser.newContext();
+    const buyerContext = await browser.newContext(contextOptions);
     try {
       await addSession(buyerContext, buyer);
       const page = await buyerContext.request.get(`${origin}/en/admin/merchants`, { maxRedirects: 0 });
@@ -181,6 +187,7 @@ async function main() {
     }
 
     const context = await browser.newContext({
+      ...contextOptions,
       viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, timezoneId: "America/Los_Angeles",
     });
     const page = await context.newPage();
@@ -357,7 +364,7 @@ async function main() {
     stage = "stale revision preserves the draft";
     const profileUrl = `${origin}/en/admin/merchants/${profileId}`;
     await page.goto(profileUrl);
-    const secondContext = await browser.newContext();
+    const secondContext = await browser.newContext(contextOptions);
     await addSession(secondContext, secondFounder);
     const secondPage = await secondContext.newPage();
     const secondForm = form(secondPage, "Save profile");
@@ -708,6 +715,8 @@ async function main() {
     throw error;
   } finally {
     await browser?.close();
+    httpsProxy?.closeAllConnections();
+    httpsProxy?.close();
     if (server?.pid) {
       try { process.kill(-server.pid, "SIGTERM"); } catch { /* already stopped */ }
     }
