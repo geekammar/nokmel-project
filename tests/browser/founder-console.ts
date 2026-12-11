@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { request as httpRequest } from "node:http";
-import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+import { mkdirSync, rmSync } from "node:fs";
+import type { Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
@@ -22,6 +21,7 @@ import { issueSession } from "../../src/modules/identity";
 import { CSRF_COOKIE, SESSION_COOKIE } from "../../src/shared/cookies";
 import { createDisposableDatabase, openDatabase } from "../db/support";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { startFounderBrowserTlsProxy } from "../fixtures/founder-browser-tls";
 
 const productionBuild = process.env.FOUNDER_CONSOLE_PRODUCTION === "1";
 const origin = productionBuild ? "https://127.0.0.1:3151" : "http://127.0.0.1:3150";
@@ -168,32 +168,7 @@ async function main() {
       },
     });
     if (productionBuild) {
-      const tlsDirectory = process.env.FOUNDER_CONSOLE_TLS_DIR;
-      if (!tlsDirectory) throw new Error("Local fixture TLS directory is required.");
-      // The production-mode app keeps its Secure/Host-only session cookies.
-      // Terminate HTTPS on loopback using the ephemeral CI certificate.
-      httpsProxy = createHttpsServer({
-        key: readFileSync(`${tlsDirectory}/server.key`),
-        cert: readFileSync(`${tlsDirectory}/server.crt`),
-      }, (incoming, outgoing) => {
-        const upstream = httpRequest({
-          hostname: "127.0.0.1", port: 3150, path: incoming.url,
-          method: incoming.method,
-          headers: { ...incoming.headers, "x-forwarded-proto": "https" },
-        }, (response) => {
-          outgoing.writeHead(response.statusCode ?? 502, response.headers);
-          response.pipe(outgoing);
-        });
-        upstream.on("error", () => {
-          if (!outgoing.headersSent) outgoing.writeHead(502);
-          outgoing.end();
-        });
-        incoming.pipe(upstream);
-      });
-      await new Promise<void>((resolve, reject) => {
-        httpsProxy!.once("error", reject);
-        httpsProxy!.listen(3151, "127.0.0.1", resolve);
-      });
+      httpsProxy = await startFounderBrowserTlsProxy(3151, 3150);
     }
     await waitForServer(server);
     const probe = await fetch(`${origin}/api/healthz`, { signal: AbortSignal.timeout(30_000) });

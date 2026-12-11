@@ -7,6 +7,7 @@ import {
   founderConsoleCopy,
 } from "@/i18n/founder-console";
 import { isLocale } from "@/i18n/locale";
+import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { identityCopy } from "@/i18n/identity";
 import { listAdministrativeAudit } from "@/modules/founder-read-projections";
 import { AppError } from "@/modules/identity";
@@ -97,6 +98,7 @@ export default async function AdminAuditPage({
 
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
+  const merchants = merchantDiscoveryCopy[locale];
   const items = audit ? auditItemsFrom(audit) : [];
   const currentQuery = {
     scope: normalized.scope,
@@ -127,6 +129,9 @@ export default async function AdminAuditPage({
         <div className="section-heading">
           <Link className="text-link" href={`/${locale}/admin`}>
             {founder.common.backToStores}
+          </Link>
+          <Link className="text-link" href={`/${locale}/admin/merchants`}>
+            {merchants.common.merchants}
           </Link>
           <p className="console-eyebrow">{founder.common.founderConsole}</p>
           <h1>{founder.audit.title}</h1>

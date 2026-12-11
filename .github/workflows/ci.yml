@@ -86,7 +86,22 @@ jobs:
           NODE_ENV: production
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/founder-console-tls/server.crt
           FOUNDER_CONSOLE_TLS_DIR: ${{ runner.temp }}/founder-console-tls
+      - name: Founder merchant discovery browser acceptance
+        run: pnpm test:browser:founder-merchants
+        env:
+          FOUNDER_MERCHANTS_PRODUCTION: "1"
+          NODE_ENV: production
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/founder-console-tls/server.crt
+          FOUNDER_CONSOLE_TLS_DIR: ${{ runner.temp }}/founder-console-tls
       - run: pnpm test:browser:founder
+      - name: Upload Founder merchant browser evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: founder-merchants-browser
+          path: test-results/founder-merchants/
+          if-no-files-found: ignore
+          retention-days: 7
 
   catalog:
     runs-on: ubuntu-latest
