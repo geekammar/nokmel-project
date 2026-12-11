@@ -420,6 +420,40 @@ test("ACT-02: separates >50 invitation history, latest invitation status, active
   expect(JSON.stringify(pickupReady)).not.toContain(phone);
 });
 
+test("ACT-02: journey and Support Lite share one snapshot on a single-connection pool", async () => {
+  const { db: writer } = connection;
+  const { founder, store } = fixture;
+  const profile = await createProfile();
+  await linkProfile(profile.profileId, profile.revision, store.id);
+  const client = postgres(disposable.url, { max: 1, prepare: false, ssl: false });
+  const reader = drizzle(client, { schema });
+  const transaction = reader.transaction.bind(reader);
+  const read = vi.spyOn(reader, "transaction").mockImplementationOnce((callback, options) =>
+    transaction(async (tx) => {
+      // Pin the real PostgreSQL snapshot before the independent writer commits.
+      await tx.execute(sql`select pg_current_snapshot()`);
+      await writer.update(stores).set({
+        status: "active", orderIntakeEnabled: true, fulfillmentMethod: "pickup",
+      }).where(eq(stores.id, store.id));
+      return callback(tx);
+    }, options),
+  );
+
+  try {
+    const before = await getDiscoveryJourney(reader, founder.sessionToken, profile.profileId);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(before.readiness).toMatchObject({
+      lifecycleStatus: "draft", acceptingNewOrders: false, fulfillment: { method: "delivery" },
+    });
+    const after = await getDiscoveryJourney(reader, founder.sessionToken, profile.profileId);
+    expect(after.readiness).toMatchObject({
+      lifecycleStatus: "active", acceptingNewOrders: true, fulfillment: { method: "pickup" },
+    });
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+});
+
 test("ACT-02: distinguishes active/suspended stores without activation audit and delivery wallet-incomplete payment", async () => {
   const { db } = connection;
   const { admin, founder, store, secondStore } = fixture;

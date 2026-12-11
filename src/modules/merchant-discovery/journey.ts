@@ -8,7 +8,7 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { loadCheckoutPolicy, walletIsReady } from "@/modules/checkout";
-import { founderRead, getSupportLite, type SupportLite } from "@/modules/founder-read-projections";
+import { founderRead, readSupportLiteTx, type SupportLite } from "@/modules/founder-read-projections";
 import { AppError, assertUuid } from "@/modules/identity";
 import type { InvitationStatus } from "@/modules/stores";
 import type {
@@ -724,14 +724,16 @@ export async function getDiscoveryJourney(
         priorStoreHistory,
         coverage: null,
         storeFacts: null,
+        supportLite: null,
         firstRealOrder: null,
         firstCompletedRealSale: null,
         cairoWeeks: [] as DiscoveryCairoWeekSummary[],
       };
     }
 
-    const [storeFacts, firstRealOrder, firstCompletedRealSale, cairoWeeks] = await Promise.all([
+    const [storeFacts, supportLite, firstRealOrder, firstCompletedRealSale, cairoWeeks] = await Promise.all([
       loadStoreJourneyFacts(tx, profileId, profile.storeId, now),
+      readSupportLiteTx(tx, now, profile.storeId),
       findEarliestJourneyNote(tx, profileId, profile.storeId, "first_real_order"),
       findEarliestJourneyNote(tx, profileId, profile.storeId, "first_completed_real_sale"),
       loadCairoWeeksIndependentUse(tx, profileId, profile.storeId, window.startsAtDate, now),
@@ -746,18 +748,14 @@ export async function getDiscoveryJourney(
       priorStoreHistory,
       coverage: { startsAt: window.startsAt, endsAt: window.endsAt },
       storeFacts,
+      supportLite,
       firstRealOrder,
       firstCompletedRealSale,
       cairoWeeks,
     };
   });
 
-  // Run Support Lite sequentially outside founderRead so single-connection pools never deadlock.
-  const supportLite = core.profile.storeId
-    ? await getSupportLite(db, sessionToken, core.profile.storeId)
-    : null;
-
-  const { profile, observedAt, storeFacts, coverage } = core;
+  const { profile, observedAt, storeFacts, supportLite, coverage } = core;
   const readiness: DiscoveryStoreReadiness | null = profile.storeId && storeFacts && supportLite
     ? {
       storeId: profile.storeId,
