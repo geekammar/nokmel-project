@@ -1162,3 +1162,182 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   .audit-store-picker,
   .audit-store-picker .button { inline-size: 100%; }
 }
+
+/* F02-E — Founder merchant discovery console */
+.merchant-primary-action { display: flex; flex-wrap: wrap; gap: .75rem; }
+.merchant-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
+.merchant-two-column { display: grid; gap: 1.25rem; min-inline-size: 0; }
+.merchant-tabs {
+  display: flex;
+  gap: .25rem;
+  overflow-x: auto;
+  padding-block-end: .35rem;
+  border-block-end: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+.merchant-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-inline: .9rem;
+  border-radius: 10px 10px 0 0;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.merchant-tabs a:hover { background: var(--surface-subtle); }
+.merchant-tabs a[aria-current="page"] {
+  background: var(--surface-selected);
+  color: var(--nav-active-text);
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 var(--action);
+}
+.merchant-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-inline-size: 0; }
+.merchant-badges .badge { margin-inline-start: 0; }
+.merchant-title-badges { margin-block: .35rem .15rem; }
+.merchant-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  padding: .9rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  min-inline-size: 0;
+}
+.merchant-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; }
+.merchant-filter-actions .text-link { display: inline-flex; align-items: center; min-block-size: 44px; }
+.merchant-directory-list > li { align-items: flex-start; }
+.merchant-directory-main { display: grid; gap: .3rem; min-inline-size: 0; flex: 1 1 18rem; }
+.merchant-directory-main .muted, .merchant-directory-main .form-note { margin: 0; }
+.merchant-directory-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.merchant-attention-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.merchant-attention-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .5rem .75rem;
+  padding: .7rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-inline-size: 0;
+}
+.merchant-attention-main { display: grid; gap: .3rem; min-inline-size: 0; flex: 1 1 16rem; }
+.merchant-attention-main .text-link { display: inline-flex; align-items: center; min-block-size: 44px; }
+.merchant-next-action { overflow-wrap: anywhere; }
+.merchant-overdue { color: var(--error); font-weight: 600; }
+.merchant-unavailable { display: grid; gap: .75rem; justify-items: start; }
+.merchant-field-group {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: .75rem .85rem;
+  background: var(--page);
+  min-inline-size: 0;
+}
+.merchant-field-group > summary {
+  cursor: pointer;
+  min-block-size: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+}
+.merchant-field-group[open] > summary { margin-block-end: .65rem; }
+.merchant-field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  min-inline-size: 0;
+}
+.merchant-form { display: grid; gap: .85rem; min-inline-size: 0; }
+.merchant-form fieldset { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.merchant-inline-form { display: grid; gap: .75rem; min-inline-size: 0; }
+.merchant-checkbox-fieldset { border: 1px solid var(--border); border-radius: 12px; padding: .6rem .75rem; min-inline-size: 0; }
+.merchant-checkbox-fieldset legend { padding-inline: .3rem; font-weight: 600; }
+.merchant-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: .35rem .8rem;
+  min-inline-size: 0;
+}
+.merchant-checkbox-grid label, .check-field label {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  min-block-size: 44px;
+  padding-block: .35rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.merchant-checkbox-grid input, .check-field input { inline-size: 1.15rem; block-size: 1.15rem; margin-block-start: .15rem; flex: 0 0 auto; }
+.check-field { display: grid; gap: .25rem; min-inline-size: 0; }
+.check-field .form-note { margin: 0; }
+.merchant-research-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin: 0; }
+.merchant-evidence-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .85rem; }
+.merchant-evidence-item {
+  display: grid;
+  gap: .6rem;
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  min-inline-size: 0;
+}
+.merchant-evidence-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .4rem .75rem; min-inline-size: 0; }
+.merchant-evidence-head h3, .merchant-evidence-head h4 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.merchant-evidence-value { margin: 0; font-size: 1.4rem; font-weight: 700; overflow-wrap: anywhere; }
+.merchant-evidence-meta { display: grid; gap: .45rem; margin: 0; min-inline-size: 0; }
+.merchant-evidence-meta div { display: grid; gap: .1rem; min-inline-size: 0; }
+.merchant-evidence-meta dt { color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.merchant-evidence-meta dd { margin: 0; overflow-wrap: anywhere; }
+.merchant-evidence-actions { display: grid; gap: .5rem; min-inline-size: 0; }
+.merchant-evidence-detail { border-block-start: 1px dashed var(--border); padding-block-start: .5rem; min-inline-size: 0; }
+.merchant-evidence-detail > summary { cursor: pointer; min-block-size: 44px; display: flex; align-items: center; font-weight: 600; }
+.merchant-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.merchant-history-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; min-inline-size: 0; }
+.merchant-milestones { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+.merchant-milestones > li {
+  padding: .7rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  min-inline-size: 0;
+}
+.merchant-milestone-main { display: grid; gap: .35rem; min-inline-size: 0; }
+.merchant-milestone-main h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.merchant-milestone-main .form-note { margin: 0; }
+.merchant-total-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.merchant-total-groups h3 { margin: 0 0 .25rem; font-size: .95rem; }
+.merchant-totals { display: flex; flex-wrap: wrap; gap: .35rem .9rem; font-weight: 600; overflow-wrap: anywhere; }
+.merchant-comparison-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  align-items: end;
+  padding: .9rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  min-inline-size: 0;
+}
+.merchant-comparison-result { display: grid; gap: .65rem; min-inline-size: 0; }
+.merchant-comparison-result h3 { margin: 0; font-size: 1rem; }
+.merchant-store-linked, .merchant-store-link { display: grid; gap: .75rem; min-inline-size: 0; }
+.merchant-dialog { max-inline-size: min(42rem, calc(100vw - 2rem)); }
+.merchant-pilot-current { display: grid; gap: .5rem; }
+
+@media (min-width: 40rem) {
+  .merchant-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .merchant-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .merchant-comparison-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .merchant-total-groups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 52rem) {
+  .merchant-two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .merchant-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .merchant-filter-actions { grid-column: 1 / -1; }
+}
+
+/* Labels wrap their control so repeated forms never share element IDs. */
+.field > label { display: grid; gap: .4rem; min-inline-size: 0; font-weight: 600; }
+.field > label > input, .field > label > select, .field > label > textarea { font-weight: 400; min-inline-size: 0; }

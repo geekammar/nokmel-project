@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, gt, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { discoveryChannel, discoveryPilotState, discoveryProfiles as profiles, discoverySegment, stores } from "@/db/schema";
 import type { Database } from "@/db/types";
@@ -154,6 +154,19 @@ export function listUnlinkedDiscoveryStores(db: Database, sessionToken: string |
       notExists(tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.storeId, stores.id))),
     )).orderBy(desc(stores.createdAt), desc(stores.id)).limit(limit + 1);
     return page(rows, limit);
+  });
+}
+
+/** Bounded lookup used only to label historical store evidence; never for authorization. */
+export function getDiscoveryStoreLabels(
+  db: Database, sessionToken: string | undefined, idsValue: unknown,
+) {
+  return founderRead(db, sessionToken, async (tx) => {
+    if (!Array.isArray(idsValue) || idsValue.length === 0 || idsValue.length > 20) invalid("storeIds");
+    const ids = idsValue.map((id) => assertUuid(id, "storeIds"));
+    if (new Set(ids).size !== ids.length) invalid("storeIds");
+    return tx.select({ id: stores.id, name: stores.name, lifecycleStatus: stores.status }).from(stores)
+      .where(inArray(stores.id, ids));
   });
 }
 

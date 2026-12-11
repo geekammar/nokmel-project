@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { founderConsoleCopy } from "@/i18n/founder-console";
+import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
 import { AppError } from "@/modules/identity";
@@ -42,6 +43,7 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
 
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
+  const merchants = merchantDiscoveryCopy[locale];
   return (
     <div className="shell auth-shell founder-shell">
       <PageHeader
@@ -58,6 +60,9 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
           <h1>{founder.list.title}</h1>
           <p>{founder.list.description}</p>
           <div className="console-heading-actions">
+            <Link className="text-link" href={`/${locale}/admin/merchants`}>
+              {merchants.common.merchants}
+            </Link>
             <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
               {founder.list.auditLink}
             </Link>
