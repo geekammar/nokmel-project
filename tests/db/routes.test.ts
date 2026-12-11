@@ -62,6 +62,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await truncateIdentityTables(state.db);
+  await state.db.execute(sql`truncate administrative_audit_events`);
 });
 
 function request(
