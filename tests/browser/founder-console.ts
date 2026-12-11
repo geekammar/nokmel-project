@@ -689,7 +689,7 @@ async function main() {
     await expect(page.locator(".audit-list")).toHaveCount(0);
 
     for (const path of [detailPath, auditPath]) {
-      for (const headers of [{}, { RSC: "1" }]) {
+      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
         const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
         expect(await denied.text()).not.toContain("Console ready store");
         expect(await denied.text()).not.toContain("Store activated");
@@ -703,7 +703,7 @@ async function main() {
     await expect(page).toHaveURL(/\/en\/app/);
     await expect(page.locator(".audit-list")).toHaveCount(0);
     for (const path of [detailPath, auditPath]) {
-      for (const headers of [{}, { RSC: "1" }]) {
+      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
         const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
         expect(await denied.text()).not.toContain("Console ready store");
         expect(await denied.text()).not.toContain("Store activated");
