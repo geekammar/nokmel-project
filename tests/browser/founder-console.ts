@@ -562,7 +562,7 @@ async function main() {
     await expect(controlPanel.getByText("16", { exact: true })).toBeVisible();
     await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
 
-    stage = "Support Lite distinguishes setup, unknown, stale, degraded and confirmed evidence";
+    stage = "Support Lite distinguishes setup, unknown, stale, degraded and unverified storefront evidence";
     const supportPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Support Lite" }) });
     await expect(supportPanel.getByText("A verified setup or connection is not proof", { exact: false })).toBeVisible();
     await expect(supportPanel.getByText("Notification bot")).toBeVisible();
@@ -590,12 +590,19 @@ async function main() {
     await expect(supportPanel.getByText("Degraded", { exact: true })).toBeVisible();
     await expect(supportPanel.getByText("Provider rejected", { exact: true })).toBeVisible();
 
+    const receivedAt = new Date(Date.now() - 500);
     await db.insert(channelUpdates).values({
       connectionId: storeBot.id, providerBotId: "910001", updateId: 3, storeId: ready.id, kind: "browse",
-      status: "processed", telegramChatId: "fixture-chat", receivedAt: new Date(Date.now() - 500),
+      status: "processed", telegramChatId: "fixture-chat", receivedAt,
     });
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(supportPanel.getByText("Confirmed by recent observation", { exact: true })).toBeVisible();
+    const storefrontEvidence = supportPanel.getByRole("article", { name: "Storefront bot" });
+    await expect(storefrontEvidence.getByText("Active", { exact: true })).toBeVisible();
+    await expect(storefrontEvidence.getByText("Unknown", { exact: true })).toBeVisible();
+    await expect(storefrontEvidence.getByText("Handled — success unverified", { exact: true })).toBeVisible();
+    await expect(storefrontEvidence.getByText("This update does not confirm that the storefront rendered or a message was delivered.", { exact: false })).toBeVisible();
+    await expect(storefrontEvidence.locator("time")).toHaveAttribute("datetime", receivedAt.toISOString());
+    await expect(storefrontEvidence.getByText("Confirmed by recent observation", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-support-evidence-360-light.png`, fullPage: true });
 
@@ -654,6 +661,13 @@ async function main() {
     await open(page, `${origin}/ar/admin/stores/${ready.id}`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.getByRole("heading", { name: "التحكم بالمتجر" })).toBeVisible();
+    const storefrontEvidenceAr = page.getByRole("article", { name: "بوت واجهة المتجر" });
+    await expect(storefrontEvidenceAr.getByText("نشط", { exact: true })).toBeVisible();
+    await expect(storefrontEvidenceAr.getByText("غير معروف", { exact: true })).toBeVisible();
+    await expect(storefrontEvidenceAr.getByText("تمت المعالجة — النجاح غير متحقق منه", { exact: true })).toBeVisible();
+    await expect(storefrontEvidenceAr.getByText("هذا التحديث لا يؤكد عرض واجهة المتجر أو تسليم رسالة.", { exact: false })).toBeVisible();
+    await expect(storefrontEvidenceAr.locator("time")).toHaveAttribute("datetime", receivedAt.toISOString());
+    await expect(storefrontEvidenceAr.getByText("مؤكد برصد حديث", { exact: true })).toHaveCount(0);
     await expect(page.getByText("يستقبل طلبات جديدة", { exact: true }).first()).toBeVisible();
     await assertNoOverflow(page);
     await expect(page.getByRole("button", { name: "إيقاف الطلبات الجديدة", exact: true })).toBeEnabled({ timeout: 20_000 });

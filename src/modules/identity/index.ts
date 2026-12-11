@@ -10,6 +10,8 @@ export {
 export {
   issueSession,
   authenticateSession,
+  assertSessionCsrfProof,
+  revokePresentedSession,
   revokeSession,
   sessionTtlSeconds,
   type IssuedSession,

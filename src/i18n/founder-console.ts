@@ -183,8 +183,9 @@ const en = {
     confirmed: "Confirmed by recent observation",
     staleHint: "The last observation is older than 24 hours. It does not confirm current operation.",
     degradedHint: "The latest evidence shows a failed or abandoned observation, or the connection is not active.",
-    confirmedHint: "A recent observation completed for this connection. This is not a guarantee of future delivery.",
+    confirmedHint: "A recent notification test or delivery was recorded as sent. This does not guarantee future delivery.",
     unknownHint: "The connection is configured, but no observation confirms current operation. Verified setup is not live delivery proof.",
+    handledUnverifiedHint: "This update does not confirm that the storefront rendered or a message was delivered.",
     notConfiguredHint: "No bot is configured for this role.",
     evidenceNote: "Evidence age is a label, not a polling interval or health SLA.",
     connectionStatus: {
@@ -202,7 +203,7 @@ const en = {
     },
     outcomeLabel: {
       verified_setup: "Verified setup",
-      processed: "Processed",
+      handled_unverified: "Handled — success unverified",
       delivering: "Delivering",
       sent: "Sent",
       failed: "Failed",
@@ -447,8 +448,9 @@ const ar: Copy = {
     confirmed: "مؤكد برصد حديث",
     staleHint: "آخر رصد أقدم من 24 ساعة. لا يؤكد التشغيل الحالي.",
     degradedHint: "أحدث دليل يظهر رصدًا فاشلًا أو متروكًا، أو أن الاتصال غير نشط.",
-    confirmedHint: "اكتمل رصد حديث لهذا الاتصال. هذا ليس ضمانًا للتسليم المستقبلي.",
+    confirmedHint: "سُجّل إرسال إشعار حديث، سواء كان اختبارًا أو عملية تسليم. هذا لا يضمن التسليم مستقبلًا.",
     unknownHint: "الاتصال مُهيأ، لكن لا يوجد رصد يؤكد التشغيل الحالي. الإعداد الموثّق ليس دليل تسليم حي.",
+    handledUnverifiedHint: "هذا التحديث لا يؤكد عرض واجهة المتجر أو تسليم رسالة.",
     notConfiguredHint: "لا يوجد بوت مُهيأ لهذا الدور.",
     evidenceNote: "عمر الدليل تصنيف وليس فترة استطلاع أو اتفاقية صحة.",
     connectionStatus: {
@@ -466,7 +468,7 @@ const ar: Copy = {
     },
     outcomeLabel: {
       verified_setup: "إعداد موثّق",
-      processed: "تمت المعالجة",
+      handled_unverified: "تمت المعالجة — النجاح غير متحقق منه",
       delivering: "قيد التسليم",
       sent: "أُرسل",
       failed: "فشل",

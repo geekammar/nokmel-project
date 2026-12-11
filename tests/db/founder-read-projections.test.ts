@@ -10,6 +10,10 @@ import {
   products, productSkus, sessions, stores, users,
 } from "../../src/db/schema";
 import { appendAdministrativeAudit } from "../../src/modules/administrative-audit";
+import { deliverUpdate } from "../../src/modules/channels/deliver";
+import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
+import { TelegramProviderError } from "../../src/modules/channels/telegram-provider";
 import {
   getSupportLite, listAdministrativeAudit, type AdministrativeAuditQuery,
 } from "../../src/modules/founder-read-projections";
@@ -165,7 +169,7 @@ test("Support Lite isolates stores, reports only observed evidence, and redacts 
       { ...update, updateId: 3, kind: "link", status: "processed", receivedAt: ages.recent },
     ]);
     expect((await read()).storeBot).toMatchObject({
-      evidenceState: "stale", lastObservation: { source: "storefront_update", outcome: "processed", observedAt: ages.stale.toISOString() },
+      evidenceState: "stale", lastObservation: { source: "storefront_update", observedAt: ages.stale.toISOString() },
     });
     await db.insert(channelUpdates).values({
       ...update, updateId: 4, receivedAt: ages.recent, status: "failed", lastErrorCode: `${privateValue} ${phone}`,
@@ -183,8 +187,27 @@ test("Support Lite isolates stores, reports only observed evidence, and redacts 
     });
     expect(JSON.stringify(projection)).not.toMatch(/private-fixture|Fixture customer|201001001001|1122334499|PrivateFixtureBot|payment|payload/i);
 
-    await db.insert(channelUpdates).values({ ...update, updateId: 5, receivedAt: ages.recent, status: "processed" });
-    expect((await read()).storeBot).toMatchObject({ evidenceState: "confirmed", lastObservation: { outcome: "processed" } });
+    const [otherStoreBot] = await db.insert(channelConnections).values({
+      ...privateBotFields, storeId: otherStoreId, providerBotId: "33333", linkedByUserId: founderId,
+      status: "active", providerVerifiedAt: ages.old, activatedAt: ages.old,
+    }).returning({ id: channelConnections.id });
+    await db.insert(channelUpdates).values([
+      // The conversation ingress claims browse update IDs as processed before handling them.
+      { ...update, updateId: 5, receivedAt: ages.recent, status: "processed" },
+      {
+        ...update, storeId: otherStoreId, connectionId: otherStoreBot.id, providerBotId: "33333",
+        updateId: 5, receivedAt: ages.recent, status: "abandoned", lastErrorCode: "ambiguous",
+      },
+    ]);
+    expect((await read()).storeBot).toEqual({
+      connectionStatus: "active", evidenceState: "unknown",
+      lastObservation: {
+        source: "storefront_update", observedAt: ages.recent.toISOString(), outcome: "handled_unverified", failure: null,
+      },
+    });
+    expect((await read(otherStoreId)).storeBot).toMatchObject({
+      evidenceState: "degraded", lastObservation: { outcome: "abandoned", failure: "ambiguous" },
+    });
 
     await db.update(notificationBots).set({ generation: 2 }).where(eq(notificationBots.id, notificationBot.id));
     const [target] = await db.insert(notificationTargets).values({
@@ -214,8 +237,19 @@ test("Support Lite isolates stores, reports only observed evidence, and redacts 
       lastObservation: { source: "notification_delivery", observedAt: observedAt.toISOString(), outcome: "failed", failure: "bot_blocked" },
     });
 
+    const sentAt = new Date(observedAt.getTime() + 50);
+    await db.insert(notificationDeliveryAttempts).values({
+      storeId, eventId: currentEvent.id, attempt: 2, outcome: "sent",
+      startedAt: observedAt, finishedAt: sentAt, providerMessageId: 942128,
+    });
+    expect((await read()).notificationBot).toEqual({
+      connectionStatus: "active", evidenceState: "confirmed",
+      lastObservation: { source: "notification_delivery", observedAt: sentAt.toISOString(), outcome: "sent", failure: null },
+    });
+    expect((await read(otherStoreId)).notificationBot).toEqual(notConfigured);
+
     // Relinking the same bot must not inherit a prior activation's observation.
-    const reactivation = new Date(ages.recent.getTime() + 100);
+    const reactivation = new Date(ages.recent.getTime() + 200);
     await db.update(channelConnections).set({ activatedAt: reactivation, providerVerifiedAt: reactivation })
       .where(eq(channelConnections.id, storeBot.id));
     await db.update(notificationBots).set({ activatedAt: reactivation, providerVerifiedAt: reactivation })
@@ -226,6 +260,48 @@ test("Support Lite isolates stores, reports only observed evidence, and redacts 
     }
     expect(network).not.toHaveBeenCalled();
   } finally {
+    network.mockRestore();
+  }
+});
+
+test("Support Lite does not confirm a stale storefront callback that Telegram failed to acknowledge", async () => {
+  const { db } = connection;
+  const [store] = await db.insert(stores).values({
+    name: "Stale callback fixture", status: "active", createdBy: founderId,
+  }).returning({ id: stores.id });
+  const [bot] = await db.insert(channelConnections).values({
+    storeId: store.id, providerBotId: "44444", linkedByUserId: founderId,
+    status: "active", providerVerifiedAt: ages.recent, activatedAt: ages.recent,
+    botTokenCiphertext: privateValue, webhookSecretHash: privateValue,
+    webhookSecretCiphertext: privateValue, webhookUrl: "https://fixture.test",
+  }).returning();
+  const receivedAt = new Date();
+  const [update] = await db.insert(channelUpdates).values({
+    storeId: store.id, connectionId: bot.id, providerBotId: "44444", updateId: 6, kind: "browse", status: "delivering",
+    telegramChatId: "fixture-chat", callbackQueryId: "fixture-callback", notice: "stale_menu", receivedAt,
+  }).returning();
+  const provider = createTelegramProvider();
+  const acknowledge = vi.spyOn(provider, "answerCallbackQuery")
+    .mockRejectedValue(new TelegramProviderError("provider_unavailable"));
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network call"));
+  vi.stubEnv("CHANNEL_SECRET_KEY", generateOpaqueToken());
+  try {
+    const botTokenCiphertext = encryptChannelSecret("synthetic-bot-token");
+    await expect(deliverUpdate(db, {
+      connection: { ...bot, botTokenCiphertext }, update, provider, appOrigin: "https://fixture.test",
+    })).resolves.toBe("processed");
+    expect(acknowledge).toHaveBeenCalledOnce();
+    expect(network).not.toHaveBeenCalled();
+    const [persisted] = await db.select().from(channelUpdates).where(eq(channelUpdates.updateId, update.updateId));
+    expect(persisted.status).toBe("processed");
+    expect((await getSupportLite(db, founder.sessionToken, store.id)).storeBot).toEqual({
+      connectionStatus: "active", evidenceState: "unknown",
+      lastObservation: {
+        source: "storefront_update", observedAt: receivedAt.toISOString(), outcome: "handled_unverified", failure: null,
+      },
+    });
+  } finally {
+    vi.unstubAllEnvs();
     network.mockRestore();
   }
 });
