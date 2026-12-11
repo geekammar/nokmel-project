@@ -53,11 +53,11 @@ function authenticatorCode(seed: string) {
 async function addSession(context: BrowserContext, session: { sessionToken: string; csrfToken: string }) {
   await context.addCookies([
     {
-      name: SESSION_COOKIE, value: session.sessionToken, domain: "127.0.0.1", path: "/",
+      name: SESSION_COOKIE, value: session.sessionToken, url: origin, secure: process.env.NODE_ENV === "production",
       httpOnly: true, sameSite: "Lax",
     },
     {
-      name: CSRF_COOKIE, value: session.csrfToken, domain: "127.0.0.1", path: "/",
+      name: CSRF_COOKIE, value: session.csrfToken, url: origin, secure: process.env.NODE_ENV === "production",
       httpOnly: false, sameSite: "Lax",
     },
   ]);
@@ -174,6 +174,7 @@ async function main() {
     stage = "founder-only access";
     const anonymous = await browser.newContext();
     try {
+      stage = "founder-only access: anonymous denied";
       const anonymousPage = await anonymous.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(anonymousPage.status()).toBe(307);
       expect(anonymousPage.headers().location).toContain("/en/login");
@@ -186,6 +187,7 @@ async function main() {
     const merchantContext = await browser.newContext();
     try {
       await addSession(merchantContext, merchant);
+      stage = "founder-only access: merchant denied";
       const merchantAdmin = await merchantContext.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(merchantAdmin.status()).toBe(307);
       expect(merchantAdmin.headers().location).toContain("/en/app");
@@ -687,7 +689,7 @@ async function main() {
     await expect(page.locator(".audit-list")).toHaveCount(0);
 
     for (const path of [detailPath, auditPath]) {
-      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+      for (const headers of [{}, { RSC: "1" }]) {
         const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
         expect(await denied.text()).not.toContain("Console ready store");
         expect(await denied.text()).not.toContain("Store activated");
@@ -701,7 +703,7 @@ async function main() {
     await expect(page).toHaveURL(/\/en\/app/);
     await expect(page.locator(".audit-list")).toHaveCount(0);
     for (const path of [detailPath, auditPath]) {
-      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+      for (const headers of [{}, { RSC: "1" }]) {
         const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
         expect(await denied.text()).not.toContain("Console ready store");
         expect(await denied.text()).not.toContain("Store activated");
@@ -713,7 +715,7 @@ async function main() {
     console.log("Founder Console browser flow passed: access, responsive themes, readiness, activation, pause/resume, step-up, stale/conflict, Support Lite, scoped audit, filters, pagination and keyboard.");
   } catch (error) {
     console.error(`Founder Console browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);
-    if (process.env.F01E_DEBUG === "1") console.error(error);
+    if (process.env.F01E_DEBUG === "1" || productionBuild) console.error(error instanceof Error ? error.message : "Unknown test failure");
     process.exitCode = 1;
   } finally {
     await browser?.close();

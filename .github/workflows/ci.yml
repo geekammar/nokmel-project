@@ -57,6 +57,7 @@ jobs:
       - run: pnpm test:browser:founder-console
         env:
           FOUNDER_CONSOLE_PRODUCTION: "1"
+          NODE_ENV: production
 
   catalog:
     runs-on: ubuntu-latest
