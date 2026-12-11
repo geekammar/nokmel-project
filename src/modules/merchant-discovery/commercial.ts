@@ -105,14 +105,13 @@ const evidenceSelect = {
 };
 
 function hasSuccessorSql() {
-  return sql<boolean>`exists (select 1 from commercial_evidence s where s.supersedes_id = ${commercialEvidence.id})`;
+  // Keep the outer reference qualified even in Drizzle's single-table SELECT
+  // projection, where a column expression may otherwise become bare "id".
+  return sql<boolean>`exists (select 1 from commercial_evidence s where s.supersedes_id = commercial_evidence.id)`;
 }
 
 function isEffectivePredicate() {
-  return and(
-    isNull(commercialEvidence.retractionReason),
-    sql`not exists (select 1 from commercial_evidence s where s.supersedes_id = ${commercialEvidence.id})`,
-  );
+  return and(isNull(commercialEvidence.retractionReason), sql`not ${hasSuccessorSql()}`);
 }
 
 export async function recordCommercialOffer(

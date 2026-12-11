@@ -372,6 +372,13 @@ test("correction, retraction, no resurrection, offer dependent blocking and hist
   expect(afterPayRetract.profileResponseStatus).toBe("unknown");
   expect(afterPayRetract.hasAcceptedOffer).toBe(true);
   expect(afterPayRetract.offers[0]).toMatchObject({ id: o2.evidenceId, responseStatus: "unknown", latestResponse: null });
+  await expect(recordCommercialResponse(db, founder.principal, profileId, {
+    operationKey: randomUUID(),
+    offerId: o1.evidenceId,
+    responseState: "accepted",
+    source: "merchant_reported",
+    observedAt: t2,
+  })).rejects.toMatchObject({ code: "conflict" });
 
   // Cannot target a retraction row as predecessor or as offerId.
   await expect(retractCommercialEvidence(db, founder.principal, profileId, {
@@ -409,6 +416,9 @@ test("correction, retraction, no resurrection, offer dependent blocking and hist
   const fullHistory = await listCommercialEvidence(db, founder.sessionToken, profileId, { limit: 20 });
   expect(fullHistory.items.length).toBeGreaterThanOrEqual(6);
   expect(fullHistory.items.some((item) => item.isRetraction && !item.effective)).toBe(true);
+  expect(fullHistory.items.find(({ id }) => id === o1.evidenceId)).toMatchObject({
+    isSuperseded: true, effective: false,
+  });
   expect((await listCommercialEvidence(db, founder.sessionToken, profileId, { offerId: o1.evidenceId }))
     .items.map(({ id }) => id)).toEqual(expect.arrayContaining([o1.evidenceId, r1.evidenceId, p1.evidenceId]));
 });
@@ -428,9 +438,10 @@ test("summary keeps older offers, acceptance, renewal and exact payment totals b
     { ...dependent, recordType: "renewal", billingInterval: "annual", currency: "EGP", amountMinor: 400 },
     { ...dependent, recordType: "response", responseState: "accepted" },
   ]);
-  await db.insert(commercialEvidence).values(Array.from({ length: 501 }, () => ({
+  const recentResponses = Array.from({ length: 501 }, (): typeof commercialEvidence.$inferInsert => ({
     ...dependent, recordType: "response", responseState: "considering", observedAt: t2,
-  })));
+  }));
+  await db.insert(commercialEvidence).values(recentResponses);
 
   expect(await getCommercialEvidenceSummary(db, founder.sessionToken, profileId)).toMatchObject({
     effectivePreviewTruncated: true, offers: [], payments: [], renewals: [],
