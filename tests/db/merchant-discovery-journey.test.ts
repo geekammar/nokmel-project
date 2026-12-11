@@ -514,6 +514,12 @@ test("ACT-03/04: real commerce, Cairo week boundaries, rolling 4-week window, re
     fulfillmentMethod: "delivery", paymentMethod: "cod", fulfillmentStatus: "pending", paymentStatus: "cod_pending",
   });
   await seedOrder(store.id, buyerUser.id, {
+    fulfillmentMethod: "delivery", paymentMethod: "manual_wallet", fulfillmentStatus: "collected", paymentStatus: "wallet_verified",
+  });
+  expect((await getDiscoveryJourney(db, founder.sessionToken, profileId)).store.systemOrderEvidence).toEqual({
+    classification: "unknown", hasAnyOrder: true, hasCompletedSale: false,
+  });
+  await seedOrder(store.id, buyerUser.id, {
     fulfillmentMethod: "delivery", paymentMethod: "cod", fulfillmentStatus: "collected", paymentStatus: "cod_collected",
   });
   await seedOrder(store.id, buyerUser.id, {

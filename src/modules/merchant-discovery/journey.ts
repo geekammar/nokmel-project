@@ -175,7 +175,7 @@ export function rollingFourWeekWindow(now: Date): { startsAt: string; endsAt: st
   return { startsAt: startsAtDate.toISOString(), endsAt: now.toISOString(), startsAtDate };
 }
 
-/** Match F01 `orders/state.ts` completed-sale semantics without inferring real/test status. */
+/** F02's completed-sale evidence rules do not infer real/test status. */
 export function isCompletedOrderSale(order: OrderRow): boolean {
   if (order.fulfillmentStatus === "cancelled" || order.fulfillmentStatus === "returned") return false;
   if (order.fulfillmentMethod === "delivery" && order.paymentMethod === "cod") {
@@ -183,7 +183,7 @@ export function isCompletedOrderSale(order: OrderRow): boolean {
   }
   if (order.paymentMethod !== "manual_wallet" || order.paymentStatus !== "wallet_verified") return false;
   if (order.fulfillmentMethod === "delivery") {
-    return order.fulfillmentStatus === "delivered" || order.fulfillmentStatus === "collected";
+    return order.fulfillmentStatus === "delivered";
   }
   return order.fulfillmentStatus === "collected";
 }
@@ -399,7 +399,7 @@ async function loadStoreJourneyFacts(tx: Transaction, profileId: string, storeId
         eq(orders.fulfillmentMethod, "delivery"),
         eq(orders.paymentMethod, "manual_wallet"),
         eq(orders.paymentStatus, "wallet_verified"),
-        inArray(orders.fulfillmentStatus, ["delivered", "collected"]),
+        eq(orders.fulfillmentStatus, "delivered"),
       ),
       and(
         eq(orders.fulfillmentMethod, "pickup"),
