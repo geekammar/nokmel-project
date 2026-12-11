@@ -51,7 +51,11 @@ CREATE TABLE "commercial_evidence" (
     and ("commercial_evidence"."record_type" in ('offer', 'renewal')) = ("commercial_evidence"."billing_interval" is not null)
     and ("commercial_evidence"."record_type" <> 'renewal' or "commercial_evidence"."billing_interval" <> 'one_time')
     and ("commercial_evidence"."record_type" = 'response') = ("commercial_evidence"."response_state" is not null)
-    and ("commercial_evidence"."record_type" in ('offer', 'payment')) = ("commercial_evidence"."amount_minor" is not null))
+    and case "commercial_evidence"."record_type"
+      when 'response' then "commercial_evidence"."amount_minor" is null
+      when 'renewal' then true
+      else "commercial_evidence"."amount_minor" is not null
+    end)
 );
 --> statement-breakpoint
 CREATE TABLE "discovery_notes" (
@@ -207,7 +211,7 @@ CREATE INDEX "stores_discovery_name_prefix_idx" ON "stores" USING btree (lower("
 CREATE INDEX "discovery_profiles_follow_up_idx" ON "discovery_profiles" USING btree ("follow_up_date","id") WHERE "discovery_profiles"."follow_up_date" is not null;--> statement-breakpoint
 CREATE INDEX "discovery_profiles_pilot_review_idx" ON "discovery_profiles" USING btree ("pilot_review_date","id") WHERE "discovery_profiles"."archived_at" is null and "discovery_profiles"."pilot_state" = 'participating';--> statement-breakpoint
 CREATE INDEX "value_observations_timeline_idx" ON "value_observations" USING btree ("profile_id","metric","observed_at","id");--> statement-breakpoint
-CREATE INDEX "administrative_audit_discovery_store_idx" ON "administrative_audit_events" USING btree ("discovery_store_id","occurred_at","id") WHERE "administrative_audit_events"."discovery_store_id" is not null;--> statement-breakpoint
+CREATE INDEX "administrative_audit_scope_page_idx" ON "administrative_audit_events" USING btree (coalesce("store_id", "discovery_store_id"),"occurred_at","id");--> statement-breakpoint
 ALTER TABLE "administrative_audit_events" ADD CONSTRAINT "administrative_audit_discovery_scope" CHECK (
       ("administrative_audit_events"."discovery_store_id" is not null) = ("administrative_audit_events"."action"::text in ('discovery.link', 'discovery.unlink'))
       and ("administrative_audit_events"."discovery_evidence_id" is not null) = ("administrative_audit_events"."action"::text like 'discovery.commercial.%')

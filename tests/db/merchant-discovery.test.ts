@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { NextRequest } from "next/server";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { GET as directory, POST as createRoute } from "../../src/app/api/admin/merchants/route";
 import { GET as detail, POST as changeRoute } from "../../src/app/api/admin/merchants/[profileId]/route";
 import { GET as picker } from "../../src/app/api/admin/merchants/unlinked-stores/route";
 import { closeDatabase } from "../../src/db/client";
+import * as schema from "../../src/db/schema";
 import {
   administrativeAuditEvents, commercialEvidence, discoveryNotes, discoveryProfiles, founderMfaFactors, memberships,
   operationKeys, sessions, stores, users, valueObservations,
@@ -234,6 +237,31 @@ test("association uniqueness survives genuinely concurrent Founders and audit fa
   expect(await db.select().from(operationKeys).where(eq(operationKeys.key, rollbackKey))).toHaveLength(0);
 });
 
+test("concurrent edits respect revision and a session revoked under the Founder lock cannot mutate", async () => {
+  const { db } = connection;
+  const { founder, otherFounder } = fixture;
+  const { profileId } = await create();
+  const changes = await Promise.allSettled([
+    command(profileId, "edit", 0, { fields: { market: "A" } }),
+    changeDiscoveryProfile(db, otherFounder.principal, profileId, {
+      command: "edit", expectedRevision: 0, fields: { market: "B" }, operationKey: randomUUID(),
+    }),
+  ]);
+  expect(changes.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(changes.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "stale_revision" } });
+
+  const key = randomUUID();
+  let pending: Promise<unknown> | undefined;
+  await db.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, founder.principal.userId)).for("update");
+    pending = command(profileId, "archive", 1, {}, key).catch((error: unknown) => error);
+    await tx.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, founder.principal.sessionId));
+  });
+  expect(await pending).toMatchObject({ code: "forbidden" });
+  expect(await getDiscoveryProfile(db, otherFounder.sessionToken, profileId)).toMatchObject({ archived: false, revision: 1 });
+  expect(await db.select().from(operationKeys).where(eq(operationKeys.key, key))).toHaveLength(0);
+});
+
 test("keyset uses exact microsecond ordering, UUID ties, literal prefix and bounded filters", async () => {
   const { db } = connection;
   const { admin, founder } = fixture;
@@ -272,7 +300,9 @@ test("database enforces restrictive associations, append-only evidence and compa
   const { profileId } = await create();
   const other = await create();
   await command(profileId, "link", 0, { storeId: store.id });
-  await expect(db.delete(stores).where(eq(stores.id, store.id))).rejects.toMatchObject({ cause: { code: "23503" } });
+  await expect(db.delete(stores).where(eq(stores.id, store.id))).rejects.toMatchObject({ cause: {
+    code: "23001", constraint_name: "discovery_profiles_store_id_stores_id_fk",
+  } });
   await expect(db.update(discoveryProfiles).set({ storeId: store.id }).where(eq(discoveryProfiles.id, other.profileId)))
     .rejects.toMatchObject({ cause: { code: "23505" } });
   const common = { profileId, storeId: store.id, source: "manual_record", createdBy: admin.id } as const;
@@ -320,4 +350,50 @@ test("database enforces restrictive associations, append-only evidence and compa
   await expect(db.transaction((tx) => appendAdministrativeAudit(tx, { action: "discovery.commercial.payment",
     actorUserId: admin.id, targetId: profileId, discoveryEvidenceId: accepted.id, outcome: "succeeded",
     reason: "operator_request", operationId: randomUUID() }))).rejects.toThrow("outside its profile scope");
+  await command(profileId, "unlink", 1);
+  await command(profileId, "link", 2, { storeId: fixture.secondStore.id });
+  await expect(db.insert(discoveryNotes).values({ ...note, storeId: fixture.secondStore.id, supersedesId: correction.id }))
+    .rejects.toMatchObject({ cause: { code: "23514" } });
+  await expect(db.insert(discoveryNotes).values({ ...note, supersedesId: correction.id }).returning({ storeId: discoveryNotes.storeId }))
+    .resolves.toEqual([{ storeId: store.id }]);
+});
+
+test("Founder commands work with column-scoped profile updates and insert-only pilot history grants", async () => {
+  const { db } = connection;
+  const { founder, store } = fixture;
+  const role = sql.identifier(`discovery_runtime_${randomUUID().replaceAll("-", "")}`);
+  const client = postgres(disposable.url, { max: 1, prepare: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    await db.execute(sql`grant select on users, founder_mfa_factors, sessions, stores to ${role}`);
+    await db.execute(sql`grant update (id) on users, sessions to ${role}`);
+    await db.execute(sql`grant update (user_id) on founder_mfa_factors to ${role}`);
+    await db.execute(sql`grant select, insert on discovery_profiles, operation_keys, administrative_audit_events to ${role}`);
+    await db.execute(sql`grant insert on discovery_notes to ${role}`);
+    await db.execute(sql`grant update (pilot_state, store_id, archived_at, archived_by, updated_by, updated_at, revision)
+      on discovery_profiles to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+
+    const { profileId } = await createDiscoveryProfile(runtime, founder.principal, {
+      operationKey: randomUUID(), fields: { displayName: "Restricted fixture", pilotState: "proposed" },
+    });
+    const change = (command: string, expectedRevision: number, extra: object = {}) =>
+      changeDiscoveryProfile(runtime, founder.principal, profileId, { command, operationKey: randomUUID(), expectedRevision, ...extra });
+    await expect(change("link", 0, { storeId: store.id })).resolves.toMatchObject({ revision: 1 });
+    await expect(change("edit", 1, { fields: { pilotState: "participating" } })).resolves.toMatchObject({ revision: 2 });
+    await expect(change("archive", 2)).resolves.toMatchObject({ revision: 3 });
+    await expect(getDiscoveryProfile(runtime, founder.sessionToken, profileId)).resolves.toMatchObject({ archived: true });
+    await expect(runtime.delete(discoveryProfiles).where(eq(discoveryProfiles.id, profileId)))
+      .rejects.toMatchObject({ cause: { code: "42501" } });
+    await expect(runtime.update(discoveryNotes).set({ body: "forbidden" }))
+      .rejects.toMatchObject({ cause: { code: "42501" } });
+    await expect(runtime.execute(sql`truncate administrative_audit_events`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    expect(await db.select({ pilotState: discoveryNotes.pilotState }).from(discoveryNotes)).toEqual([{ pilotState: "proposed" }]);
+  } finally {
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });

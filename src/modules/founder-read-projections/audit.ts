@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { administrativeAuditAction, administrativeAuditEvents as events, administrativeAuditReason } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { AppError, assertUuid } from "@/modules/identity";
@@ -70,9 +70,9 @@ export function listAdministrativeAudit(
 
     // Store and target references are historical. Match the audit row itself
     // rather than joining live resources that may since have been deleted.
+    const scopedStore = sql<string | null>`coalesce(${events.storeId}, ${events.discoveryStoreId})`;
     const scope = and(
-      storeId === null ? and(isNull(events.storeId), isNull(events.discoveryStoreId))
-        : or(eq(events.storeId, storeId), eq(events.discoveryStoreId, storeId)),
+      storeId === null ? isNull(scopedStore) : eq(scopedStore, storeId),
       action === undefined ? undefined : eq(events.action, action),
       reason === undefined ? undefined : eq(events.reason, reason),
       targetId === undefined ? undefined : eq(events.targetId, targetId),
@@ -90,7 +90,7 @@ export function listAdministrativeAudit(
       actorUserId: events.actorUserId,
       action: events.action,
       targetId: events.targetId,
-      storeId: sql<string | null>`coalesce(${events.storeId}, ${events.discoveryStoreId})`,
+      storeId: scopedStore,
       outcome: events.outcome,
       reason: events.reason,
       correlationId: events.correlationId,

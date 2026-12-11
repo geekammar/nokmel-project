@@ -24,7 +24,7 @@ The Staging QA host is `https://nokmel-rebuild-qa-ammarjab.vercel.app`, the only
 
 Verify the active firewall rule set and the configured `/api/channels/telegram/:connectionId/webhook` ingress origin after each Staging deployment. Do not delete the permanent authentication rule. Repository changes, pull requests and coding-agent sessions must not change the Vercel firewall or any live setting; that remains an owner or separately authorized reviewer action.
 
-The repository journal reaches `0030` (store order intake), following `0029` (merchant invitation recipient proof), `0028` (founder mobile enrollment), `0027` (founder MFA) and `0026` (administrative audit). The [founder MFA runbook](founder-mfa.md) covers migration compatibility, key custody, Vercel alias isolation and founder-session revocation. Apply reviewed migrations before the corresponding application revision receives traffic. For Staging, the standing authorization above applies; Production remains separately owner-approved.
+The F01 baseline journal reaches `0030` (store order intake), following `0029` (merchant invitation recipient proof), `0028` (founder mobile enrollment), `0027` (founder MFA) and `0026` (administrative audit). The [founder MFA runbook](founder-mfa.md) covers migration compatibility, key custody, Vercel alias isolation and founder-session revocation. Apply reviewed migrations before the corresponding application revision receives traffic. For Staging, the standing authorization above applies; Production remains separately owner-approved.
 
 ### 0031 merchant discovery foundation
 

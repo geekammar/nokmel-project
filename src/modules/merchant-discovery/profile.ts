@@ -7,7 +7,7 @@ import type { Database, Transaction } from "@/db/types";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { AppError, assertUuid, lockAdminSession, requirePlatformAdmin, type Principal } from "@/modules/identity";
 import { findOperation, recordOperation } from "@/modules/operations";
-import { isCheckViolation, isUniqueViolation } from "@/shared/postgres-errors";
+import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from "@/shared/postgres-errors";
 import { lockDiscoveryProfile, lockDiscoveryWrite, requireDiscoveryRevision } from "./authorization";
 import type { ProfileMutationResult } from "./contracts";
 import { allowFields, discoveryEnum, discoveryInt, discoveryObject, invalid, parseProfileFields } from "./validation";
@@ -148,6 +148,7 @@ async function updateProfile(
     }).where(eq(profiles.id, profileId));
   } catch (error) {
     if (command === "link" && isUniqueViolation(error)) throw new AppError("conflict", 409);
+    if (command === "link" && isForeignKeyViolation(error)) throw new AppError("not_found", 404);
     if (command === "edit" && isCheckViolation(error)) invalid("fields");
     throw error;
   }
@@ -156,7 +157,7 @@ async function updateProfile(
     if (current.pilotState && pilotFields.some((field) => update[field] !== undefined && update[field] !== current[field])) {
       await tx.insert(discoveryNotes).values({
         profileId, storeId: current.storeId, kind: "pilot_history", body: "Previous pilot state",
-        source: "manual_record", occurredAt: now.toISOString(), createdBy: admin.userId,
+        source: "manual_record", occurredAt: now.toISOString(), createdAt: now.toISOString(), createdBy: admin.userId,
         pilotState: current.pilotState, pilotType: current.pilotType, pilotStartDate: current.pilotStartDate,
         pilotEndDate: current.pilotEndDate, pilotReviewDate: current.pilotReviewDate,
       });

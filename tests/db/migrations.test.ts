@@ -301,6 +301,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
+            and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
             and not (table_name = 'stores' and column_name in (
@@ -335,6 +336,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
+            and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'

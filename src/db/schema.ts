@@ -497,8 +497,9 @@ export const administrativeAuditEvents = pgTable(
   },
   (table) => [
     uniqueIndex("administrative_audit_operation_unique").on(table.actorUserId, table.action, table.operationId),
-    index("administrative_audit_discovery_store_idx").on(table.discoveryStoreId, table.occurredAt, table.id)
-      .where(sql`${table.discoveryStoreId} is not null`),
+    index("administrative_audit_scope_page_idx").on(
+      sql`coalesce(${table.storeId}, ${table.discoveryStoreId})`, table.occurredAt, table.id,
+    ),
     check("administrative_audit_discovery_scope", sql`
       (${table.discoveryStoreId} is not null) = (${table.action}::text in ('discovery.link', 'discovery.unlink'))
       and (${table.discoveryEvidenceId} is not null) = (${table.action}::text like 'discovery.commercial.%')
@@ -721,7 +722,11 @@ export const commercialEvidence = pgTable("commercial_evidence", {
     and (${table.recordType} in ('offer', 'renewal')) = (${table.billingInterval} is not null)
     and (${table.recordType} <> 'renewal' or ${table.billingInterval} <> 'one_time')
     and (${table.recordType} = 'response') = (${table.responseState} is not null)
-    and (${table.recordType} in ('offer', 'payment')) = (${table.amountMinor} is not null)`),
+    and case ${table.recordType}
+      when 'response' then ${table.amountMinor} is null
+      when 'renewal' then true
+      else ${table.amountMinor} is not null
+    end`),
 ]);
 
 

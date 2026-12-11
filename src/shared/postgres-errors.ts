@@ -6,6 +6,10 @@ export function isCheckViolation(error: unknown): boolean {
   return hasPostgresCode(error, "23514");
 }
 
+export function isForeignKeyViolation(error: unknown): boolean {
+  return hasPostgresCode(error, "23503");
+}
+
 function hasPostgresCode(error: unknown, code: string): boolean {
   let current: unknown = error;
   while (current && typeof current === "object") {

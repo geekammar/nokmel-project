@@ -127,12 +127,12 @@
           "method": "btree",
           "with": {}
         },
-        "administrative_audit_discovery_store_idx": {
-          "name": "administrative_audit_discovery_store_idx",
+        "administrative_audit_scope_page_idx": {
+          "name": "administrative_audit_scope_page_idx",
           "columns": [
             {
-              "expression": "discovery_store_id",
-              "isExpression": false,
+              "expression": "coalesce(\"store_id\", \"discovery_store_id\")",
+              "isExpression": true,
               "asc": true,
               "nulls": "last"
             },
@@ -150,7 +150,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"administrative_audit_events\".\"discovery_store_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2525,7 +2524,7 @@
         },
         "commercial_evidence_record": {
           "name": "commercial_evidence_record",
-          "value": "\n    (\"commercial_evidence\".\"record_type\" = 'offer') = (\"commercial_evidence\".\"offer_id\" is null)\n    and (\"commercial_evidence\".\"record_type\" = 'offer') = (\"commercial_evidence\".\"offer_terms\" is not null)\n    and (\"commercial_evidence\".\"offer_terms\" is null or btrim(\"commercial_evidence\".\"offer_terms\") <> '')\n    and (\"commercial_evidence\".\"record_type\" in ('offer', 'renewal')) = (\"commercial_evidence\".\"billing_interval\" is not null)\n    and (\"commercial_evidence\".\"record_type\" <> 'renewal' or \"commercial_evidence\".\"billing_interval\" <> 'one_time')\n    and (\"commercial_evidence\".\"record_type\" = 'response') = (\"commercial_evidence\".\"response_state\" is not null)\n    and (\"commercial_evidence\".\"record_type\" in ('offer', 'payment')) = (\"commercial_evidence\".\"amount_minor\" is not null)"
+          "value": "\n    (\"commercial_evidence\".\"record_type\" = 'offer') = (\"commercial_evidence\".\"offer_id\" is null)\n    and (\"commercial_evidence\".\"record_type\" = 'offer') = (\"commercial_evidence\".\"offer_terms\" is not null)\n    and (\"commercial_evidence\".\"offer_terms\" is null or btrim(\"commercial_evidence\".\"offer_terms\") <> '')\n    and (\"commercial_evidence\".\"record_type\" in ('offer', 'renewal')) = (\"commercial_evidence\".\"billing_interval\" is not null)\n    and (\"commercial_evidence\".\"record_type\" <> 'renewal' or \"commercial_evidence\".\"billing_interval\" <> 'one_time')\n    and (\"commercial_evidence\".\"record_type\" = 'response') = (\"commercial_evidence\".\"response_state\" is not null)\n    and case \"commercial_evidence\".\"record_type\"\n      when 'response' then \"commercial_evidence\".\"amount_minor\" is null\n      when 'renewal' then true\n      else \"commercial_evidence\".\"amount_minor\" is not null\n    end"
         }
       },
       "isRLSEnabled": false
