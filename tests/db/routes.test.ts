@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { generateSync } from "otplib";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
+import { administrativeAuditEvents, founderMfaChallenges, sessions, users } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
+  hashToken,
 } from "../../src/modules/identity";
 import {
   CSRF_COOKIE,
@@ -17,6 +20,7 @@ import {
 import { POST as loginRoute } from "../../src/app/api/auth/login/route";
 import { POST as logoutRoute } from "../../src/app/api/auth/logout/route";
 import { POST as mfaRoute } from "../../src/app/api/auth/mfa/route";
+import { POST as stepUpRoute } from "../../src/app/api/admin/mfa/step-up/route";
 import { POST as createStoreRoute } from "../../src/app/api/admin/stores/route";
 import { POST as inviteRoute } from "../../src/app/api/admin/stores/[storeId]/invitations/route";
 import { POST as revokeRoute } from "../../src/app/api/admin/invitations/[invitationId]/revoke/route";
@@ -196,10 +200,23 @@ test("founder HTTP login issues only a pending cookie, checks Origin and CSRF, t
   expect(await authenticateSession(state.db, verified.cookies.get(SESSION_COOKIE)?.value)).toMatchObject({ userId: user.id });
   expect((await mfaRoute(request("/api/auth/mfa", body, { ...preauthOption(), pending: pending.value }))).status).toBe(403);
 
-  const restarted = await password("https://wrong.example.test");
+  const restarted = await password(next);
   const restartedToken = restarted.cookies.get(MFA_PENDING_COOKIE)!.value;
+  const missingCsrf = await logoutRoute(request("/api/auth/logout", {}, { pending: restartedToken }));
+  expect(missingCsrf.status).toBe(403);
+  expect(await missingCsrf.json()).toEqual({ error: { code: "csrf_rejected" } });
+  const wrongOrigin = await logoutRoute(request("/api/auth/logout", {}, {
+    ...preauthOption(), pending: restartedToken, origin: "https://wrong.example.test",
+  }));
+  expect(wrongOrigin.status).toBe(403);
+  expect(await wrongOrigin.json()).toEqual({ error: { code: "origin_rejected" } });
+  const pendingRows = () => state.db.select({ userId: founderMfaChallenges.userId }).from(founderMfaChallenges)
+    .where(eq(founderMfaChallenges.userId, user.id));
+  expect(await pendingRows()).toEqual([{ userId: user.id }]);
   const loggedOut = await logoutRoute(request("/api/auth/logout", {}, { ...preauthOption(), pending: restartedToken }));
+  expect(loggedOut.status).toBe(200);
   expect(loggedOut.cookies.get(MFA_PENDING_COOKIE)?.maxAge).toBe(0);
+  expect(await pendingRows()).toEqual([]);
   expect((await mfaRoute(request("/api/auth/mfa", body, { ...preauthOption(), pending: restartedToken }))).status).toBe(403);
 });
 
@@ -289,6 +306,101 @@ test("handlers enforce origin, CSRF, session and admin permissions server side",
   );
   expect(noCsrf.status).toBe(403);
   expect(await noCsrf.json()).toEqual({ error: { code: "csrf_rejected" } });
+});
+
+function readSessionRevocation(auth: AuthCookies) {
+  return state.db.select({ revokedAt: sessions.revokedAt }).from(sessions)
+    .where(eq(sessions.tokenHash, hashToken(auth.session)));
+}
+
+function readLogoutAudits() {
+  return state.db.select().from(administrativeAuditEvents)
+    .where(eq(administrativeAuditEvents.action, "founder.sessions.revoke"));
+}
+
+test.each([undefined, "invalid-keyset"])("Founder logout revokes despite unusable MFA keys (%s)", async (keyset) => {
+  const { auth } = await createAdmin();
+  const principal = await authenticateSession(state.db, auth.session);
+  expect(principal?.mfaVerifiedAt).toBeInstanceOf(Date);
+  const [otherFounder] = await state.db.insert(users).values({
+    email: "other-founder@example.test", passwordHash: "synthetic", isPlatformAdmin: true,
+  }).returning({ id: users.id });
+  const { sessionToken: otherToken, csrfToken: otherCsrf } = await seedVerifiedFounder(state.db, otherFounder);
+  const logout = (options: Parameters<typeof request>[2] = {}) =>
+    logoutRoute(request("/api/auth/logout", {}, { auth, ...options }));
+  const stepUp = () => stepUpRoute(request("/api/admin/mfa/step-up", { code: "000000" }, { auth, csrf: auth.csrf }));
+
+  vi.stubEnv("FOUNDER_MFA_SEED_KEYS", keyset);
+  try {
+    expect(await authenticateSession(state.db, auth.session)).toBeNull();
+    const denied = await stepUp();
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: { code: "forbidden" } });
+    const crossOrigin = await logout({ csrf: auth.csrf, origin: "https://wrong.example.test" });
+    expect(crossOrigin.status).toBe(403);
+    expect(await crossOrigin.json()).toEqual({ error: { code: "origin_rejected" } });
+    for (const options of [{}, { csrf: otherCsrf }, { auth: { ...auth, csrf: otherCsrf }, csrf: otherCsrf }]) {
+      const rejected = await logout(options);
+      expect(rejected.status).toBe(403);
+      expect(await rejected.json()).toEqual({ error: { code: "csrf_rejected" } });
+      expect(rejected.cookies.get(SESSION_COOKIE)).toBeUndefined();
+      expect(await readSessionRevocation(auth)).toEqual([{ revokedAt: null }]);
+    }
+    expect(await readLogoutAudits()).toEqual([]);
+
+    const responses = await Promise.all([logout({ csrf: auth.csrf }), logout({ csrf: auth.csrf })]);
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(response.cookies.get(SESSION_COOKIE)?.maxAge).toBe(0);
+      expect(response.cookies.get(CSRF_COOKIE)?.maxAge).toBe(0);
+    }
+    expect(await readSessionRevocation(auth)).toEqual([{ revokedAt: expect.any(Date) }]);
+    expect(await readLogoutAudits()).toEqual([expect.objectContaining({
+      actorUserId: principal?.userId, targetId: principal?.userId, outcome: "succeeded", reason: "routine",
+    })]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+
+  expect(await authenticateSession(state.db, auth.session)).toBeNull();
+  const denied = await stepUp();
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toEqual({ error: { code: "forbidden" } });
+  expect(await authenticateSession(state.db, otherToken)).toMatchObject({ userId: otherFounder.id });
+  expect((await logout()).status).toBe(200);
+  expect(await readLogoutAudits()).toHaveLength(1);
+});
+
+test("Founder logout rolls back when its required audit insert fails", async () => {
+  const { auth } = await createAdmin();
+  await state.db.execute(sql`
+    create function reject_logout_audit() returns trigger language plpgsql as $$
+    begin
+      raise exception 'synthetic logout audit failure';
+    end
+    $$;
+    create trigger reject_logout_audit before insert on administrative_audit_events
+      for each row when (new.action = 'founder.sessions.revoke') execute function reject_logout_audit();
+  `);
+  const logout = () => logoutRoute(request("/api/auth/logout", {}, { auth, csrf: auth.csrf }));
+  vi.stubEnv("FOUNDER_MFA_SEED_KEYS", undefined);
+  try {
+    const failed = await logout();
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: { code: "internal" } });
+    expect(failed.cookies.get(SESSION_COOKIE)).toBeUndefined();
+    expect(await readSessionRevocation(auth)).toEqual([{ revokedAt: null }]);
+    expect(await readLogoutAudits()).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+    await state.db.execute(sql`
+      drop trigger reject_logout_audit on administrative_audit_events;
+      drop function reject_logout_audit();
+    `);
+  }
+  expect(await authenticateSession(state.db, auth.session)).not.toBeNull();
+  expect((await logout()).status).toBe(200);
+  expect(await readLogoutAudits()).toHaveLength(1);
 });
 
 test("logout, invitation revocation and account disable invalidate access", async () => {
