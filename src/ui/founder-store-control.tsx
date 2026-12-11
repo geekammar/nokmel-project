@@ -266,7 +266,7 @@ export function FounderStoreControl({
       // Refresh even on ordinary success; if that fails, require a reload.
       const refreshed = await refreshAuthoritativeState();
       setActionsBlocked(!refreshed);
-      setPageError(refreshed ? null : copy.control.refreshFailed);
+      setPageError(refreshed ? null : copy.control.refreshFailedAfterCommand);
       setIntent(null);
       setConfirmation(null);
       const message = result.replayed
@@ -274,7 +274,7 @@ export function FounderStoreControl({
         : result.changed
           ? copy.control[commandSuccess[command]]
           : copy.control.successNoChange;
-      setNotice(message);
+      setNotice(refreshed ? message : null);
       setFocusStatusToken((value) => value + 1);
     } catch (caught) {
       if (stepUp.handleError(caught)) return;
@@ -283,7 +283,7 @@ export function FounderStoreControl({
         setIntent(null);
         const refreshed = await refreshAuthoritativeState();
         setConfirmation(null);
-        setNotice(code === "conflict" ? copy.control.conflictBody : copy.control.staleBody);
+        setNotice(refreshed ? (code === "conflict" ? copy.control.conflictBody : copy.control.staleBody) : null);
         setActionsBlocked(!refreshed);
         setPageError(refreshed ? null : copy.control.refreshFailed);
         setFocusStatusToken((value) => value + 1);
@@ -314,7 +314,7 @@ export function FounderStoreControl({
         </div>
       </div>
 
-      <dl className="console-facts">
+      {!actionsBlocked ? <dl className="console-facts">
         <div>
           <dt>{copy.control.lifecycle}</dt>
           <dd>
@@ -341,9 +341,9 @@ export function FounderStoreControl({
           <dt>{copy.control.revision}</dt>
           <dd className="numeric" dir="ltr">{current.orderIntakeRevision}</dd>
         </div>
-      </dl>
+      </dl> : null}
 
-      {pageError ? <p className="form-error" role="alert">{pageError}</p> : null}
+      {pageError ? <div className="form-error" role="alert" tabIndex={-1} ref={status}>{pageError}</div> : null}
       {notice ? (
         <div className="console-notice" role="status" tabIndex={-1} ref={status}>
           {notice}
@@ -351,6 +351,11 @@ export function FounderStoreControl({
       ) : null}
 
       <div className="founder-control-action">
+        {actionsBlocked ? (
+          <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+            {copy.control.refreshState}
+          </button>
+        ) : <>
         {action ? (
           <button
             className="button"
@@ -374,6 +379,7 @@ export function FounderStoreControl({
         ) : null}
         {current.lifecycleStatus === "draft" ? <p className="form-note">{copy.control.draftNote}</p> : null}
         {current.lifecycleStatus === "suspended" ? <p className="form-note">{copy.control.suspendedNote}</p> : null}
+        </>}
       </div>
 
       <dialog
