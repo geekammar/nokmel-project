@@ -206,8 +206,18 @@ test("explicit association, replay, pilot history, archive and restore preserve 
   await command(profileId, "link", 6, { storeId: secondStore.id });
   expect(await db.select().from(discoveryNotes)).toMatchObject([{ profileId, storeId: store.id, pilotState: "participating" }]);
   expect(await db.select().from(stores)).toEqual(commerceBefore);
-  const storeAudit = await listAdministrativeAudit(db, founder.sessionToken, { storeId: store.id, targetId: profileId });
-  expect(new Set(storeAudit.items.map(({ action }) => action))).toEqual(new Set(["discovery.link", "discovery.unlink"]));
+  const auditScope = async (storeId: string | null) =>
+    (await listAdministrativeAudit(db, founder.sessionToken, { storeId, targetId: profileId })).items
+      .map(({ action, storeId }) => ({ action, storeId })).sort((first, second) => first.action.localeCompare(second.action));
+  expect(await auditScope(store.id)).toEqual([
+    { action: "discovery.link", storeId: store.id },
+    { action: "discovery.unlink", storeId: store.id },
+  ]);
+  expect(await auditScope(secondStore.id)).toEqual([{ action: "discovery.link", storeId: secondStore.id }]);
+  expect(await auditScope(null)).toEqual([
+    { action: "discovery.archive", storeId: null },
+    { action: "discovery.restore", storeId: null },
+  ]);
   const operations = await db.select({ result: operationKeys.result }).from(operationKeys);
   expect(operations.every(({ result }) => Object.keys(result).sort().join(",") === "changed,digest,profileId,revision")).toBe(true);
   expect(JSON.stringify(operations)).not.toMatch(/Private synthetic|Same label/);
@@ -372,8 +382,14 @@ test("Founder commands work with column-scoped profile updates and insert-only p
     await db.execute(sql`grant update (user_id) on founder_mfa_factors to ${role}`);
     await db.execute(sql`grant select, insert on discovery_profiles, operation_keys, administrative_audit_events to ${role}`);
     await db.execute(sql`grant insert on discovery_notes to ${role}`);
-    await db.execute(sql`grant update (pilot_state, store_id, archived_at, archived_by, updated_by, updated_at, revision)
-      on discovery_profiles to ${role}`);
+    await db.execute(sql`grant update (
+      store_id, display_name, market, country, category, segment, primary_channel, other_channels,
+      weekly_orders_min, weekly_orders_max, catalog_size_min, catalog_size_max, variant_complexity,
+      tools, team_size, device_context, payment_workflow, shipping_workflow, recruitment_source,
+      primary_problem, reason_for_interest, evidence_context, research_state, interview_date, pilot_state,
+      pilot_type, pilot_start_date, pilot_end_date, pilot_review_date, follow_up_date, next_action, archived_at,
+      archived_by, updated_by, updated_at, revision
+    ) on discovery_profiles to ${role}`);
     await runtime.execute(sql`set role ${role}`);
 
     const { profileId } = await createDiscoveryProfile(runtime, founder.principal, {
@@ -382,14 +398,26 @@ test("Founder commands work with column-scoped profile updates and insert-only p
     const change = (command: string, expectedRevision: number, extra: object = {}) =>
       changeDiscoveryProfile(runtime, founder.principal, profileId, { command, operationKey: randomUUID(), expectedRevision, ...extra });
     await expect(change("link", 0, { storeId: store.id })).resolves.toMatchObject({ revision: 1 });
-    await expect(change("edit", 1, { fields: { pilotState: "participating" } })).resolves.toMatchObject({ revision: 2 });
+    await expect(change("edit", 1, { fields: { displayName: "Renamed fixture", pilotState: "participating" } }))
+      .resolves.toMatchObject({ revision: 2 });
     await expect(change("archive", 2)).resolves.toMatchObject({ revision: 3 });
-    await expect(getDiscoveryProfile(runtime, founder.sessionToken, profileId)).resolves.toMatchObject({ archived: true });
+    await expect(getDiscoveryProfile(runtime, founder.sessionToken, profileId))
+      .resolves.toMatchObject({ archived: true, displayName: "Renamed fixture" });
     await expect(runtime.delete(discoveryProfiles).where(eq(discoveryProfiles.id, profileId)))
       .rejects.toMatchObject({ cause: { code: "42501" } });
-    await expect(runtime.update(discoveryNotes).set({ body: "forbidden" }))
-      .rejects.toMatchObject({ cause: { code: "42501" } });
-    await expect(runtime.execute(sql`truncate administrative_audit_events`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    await expect(runtime.execute(sql`truncate discovery_profiles`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    for (const column of ["id", "created_by", "created_at"]) {
+      const field = sql.identifier(column);
+      await expect(runtime.execute(sql`update discovery_profiles set ${field} = ${field} where id = ${profileId}`))
+        .rejects.toMatchObject({ cause: { code: "42501" } });
+    }
+    for (const name of ["discovery_notes", "value_observations", "commercial_evidence", "administrative_audit_events"]) {
+      const table = sql.identifier(name);
+      await expect(runtime.execute(sql`update ${table} set id = ${randomUUID()}`))
+        .rejects.toMatchObject({ cause: { code: "42501" } });
+      await expect(runtime.execute(sql`delete from ${table}`)).rejects.toMatchObject({ cause: { code: "42501" } });
+      await expect(runtime.execute(sql`truncate ${table}`)).rejects.toMatchObject({ cause: { code: "42501" } });
+    }
     expect(await db.select({ pilotState: discoveryNotes.pilotState }).from(discoveryNotes)).toEqual([{ pilotState: "proposed" }]);
   } finally {
     await client.end({ timeout: 5 });

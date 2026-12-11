@@ -28,7 +28,9 @@ The F01 baseline journal reaches `0030` (store order intake), following `0029` (
 
 ### 0031 merchant discovery foundation
 
-`0031` follows the F01 baseline ledger of `0030`. Apply the reviewed migration before serving the new Founder-only routes. It adds research tables, a store-name lookup index and an additive audit extension. It does not backfill profiles or change commerce, sessions or invitation rows. Existing binaries ignore the new tables and continue to enforce F01; a rollback to the reviewed F01 app leaves F02 records and audit intact. Roll forward if a correction is needed.
+`0031` follows the F01 baseline ledger of `0030`. Apply the reviewed migration before serving the new Founder-only routes. It adds research tables, a store-name lookup index and an additive audit extension. It does not backfill profiles or change commerce, sessions or invitation rows. The pre-F02 application remains compatible with the migrated schema before F02 writes are enabled and while discovery audit history is absent.
+
+Once discovery audit entries exist, roll forward with a compatible admin reader. The pre-F02 reader filters by `store_id` alone and lacks the discovery action labels. It would place discovery link/unlink entries in platform scope instead of their historical store's scope. Preserve all audit history. Before enabling F02 writes, isolate older incompatible admin deployments sharing the database, including direct deployment URLs, branch/Preview aliases and custom aliases. Verify the exact approved SHA serving QA and that Founder admin routes remain QA-only. If the enforcing revision is unavailable, keep affected admin traffic closed until a compatible revision is restored.
 
 Review effective grants using the approved migrator/operator connection against the verified target. For A, the runtime needs SELECT/INSERT on `discovery_profiles`, and only the following UPDATE columns (including columns used by profile mutations):
 
