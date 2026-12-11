@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
@@ -21,7 +23,8 @@ import { CSRF_COOKIE, SESSION_COOKIE } from "../../src/shared/cookies";
 import { createDisposableDatabase, openDatabase } from "../db/support";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
 
-const origin = "http://127.0.0.1:3150";
+const productionBuild = process.env.FOUNDER_CONSOLE_PRODUCTION === "1";
+const origin = productionBuild ? "https://127.0.0.1:3151" : "http://127.0.0.1:3150";
 const screenshotDir = "test-results/founder-console";
 
 async function waitForServer(server: ChildProcess) {
@@ -53,11 +56,11 @@ function authenticatorCode(seed: string) {
 async function addSession(context: BrowserContext, session: { sessionToken: string; csrfToken: string }) {
   await context.addCookies([
     {
-      name: SESSION_COOKIE, value: session.sessionToken, domain: "127.0.0.1", path: "/",
+      name: SESSION_COOKIE, value: session.sessionToken, url: origin, secure: process.env.NODE_ENV === "production",
       httpOnly: true, sameSite: "Lax",
     },
     {
-      name: CSRF_COOKIE, value: session.csrfToken, domain: "127.0.0.1", path: "/",
+      name: CSRF_COOKIE, value: session.csrfToken, url: origin, secure: process.env.NODE_ENV === "production",
       httpOnly: false, sameSite: "Lax",
     },
   ]);
@@ -99,12 +102,13 @@ async function assertVisibleFocus(locator: ReturnType<Page["locator"]>) {
 async function main() {
   // Start from the current source. A production or earlier dev cache in .next
   // can leave the dev server's client manifest stale and block hydration.
-  rmSync(new URL("../../.next", import.meta.url), { recursive: true, force: true });
+  if (!productionBuild) rmSync(new URL("../../.next", import.meta.url), { recursive: true, force: true });
   const isolated = await createDisposableDatabase("founder_console_browser");
   const { db, close } = openDatabase(isolated.url);
   let stage = "fixture setup";
   let server: ChildProcess | undefined;
   let browser: Browser | undefined;
+  let httpsProxy: HttpsServer | undefined;
   try {
     configureTestMfa();
     const passwordHash = "fixture";
@@ -155,14 +159,42 @@ async function main() {
     })));
 
     stage = "local server startup";
-    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3150"], {
+    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", "3150"], {
       detached: true,
       stdio: process.env.F01E_DEBUG === "1" ? "inherit" : "ignore",
       env: {
-        ...process.env, NODE_ENV: "development", DATABASE_URL: isolated.url, APP_ORIGIN: origin,
+        ...process.env, NODE_ENV: productionBuild ? "production" : "development", DATABASE_URL: isolated.url, APP_ORIGIN: origin,
         NEXT_TELEMETRY_DISABLED: "1", NOKMEL_E2E: "1",
       },
     });
+    if (productionBuild) {
+      const tlsDirectory = process.env.FOUNDER_CONSOLE_TLS_DIR;
+      if (!tlsDirectory) throw new Error("Local fixture TLS directory is required.");
+      // The production-mode app keeps its Secure/Host-only session cookies.
+      // Terminate HTTPS on loopback using the ephemeral CI certificate.
+      httpsProxy = createHttpsServer({
+        key: readFileSync(`${tlsDirectory}/server.key`),
+        cert: readFileSync(`${tlsDirectory}/server.crt`),
+      }, (incoming, outgoing) => {
+        const upstream = httpRequest({
+          hostname: "127.0.0.1", port: 3150, path: incoming.url,
+          method: incoming.method,
+          headers: { ...incoming.headers, "x-forwarded-proto": "https" },
+        }, (response) => {
+          outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(outgoing);
+        });
+        upstream.on("error", () => {
+          if (!outgoing.headersSent) outgoing.writeHead(502);
+          outgoing.end();
+        });
+        incoming.pipe(upstream);
+      });
+      await new Promise<void>((resolve, reject) => {
+        httpsProxy!.once("error", reject);
+        httpsProxy!.listen(3151, "127.0.0.1", resolve);
+      });
+    }
     await waitForServer(server);
     const probe = await fetch(`${origin}/api/healthz`, { signal: AbortSignal.timeout(30_000) });
     expect(probe.ok).toBe(true);
@@ -171,8 +203,9 @@ async function main() {
     mkdirSync(screenshotDir, { recursive: true });
 
     stage = "founder-only access";
-    const anonymous = await browser.newContext();
+    const anonymous = await browser.newContext({ ignoreHTTPSErrors: productionBuild });
     try {
+      stage = "founder-only access: anonymous denied";
       const anonymousPage = await anonymous.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(anonymousPage.status()).toBe(307);
       expect(anonymousPage.headers().location).toContain("/en/login");
@@ -182,9 +215,10 @@ async function main() {
       await anonymous.close();
     }
 
-    const merchantContext = await browser.newContext();
+    const merchantContext = await browser.newContext({ ignoreHTTPSErrors: productionBuild });
     try {
       await addSession(merchantContext, merchant);
+      stage = "founder-only access: merchant denied";
       const merchantAdmin = await merchantContext.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(merchantAdmin.status()).toBe(307);
       expect(merchantAdmin.headers().location).toContain("/en/app");
@@ -198,6 +232,7 @@ async function main() {
     }
 
     const context = await browser.newContext({
+      ignoreHTTPSErrors: productionBuild,
       viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, colorScheme: "light",
     });
     const page = await context.newPage();
@@ -236,7 +271,13 @@ async function main() {
     let releaseControl: (() => void) | null = null;
     let forceConflict = false;
     let loseControlResponse = false;
+    let failControlGet = false;
+    let failedControlGets = 0;
     await page.route("**/api/admin/stores/*/control", async (route) => {
+      if (route.request().method() === "GET" && failControlGet) {
+        failedControlGets += 1;
+        return route.abort("failed");
+      }
       if (route.request().method() !== "POST") return route.continue();
       if (loseControlResponse) {
         loseControlResponse = false;
@@ -354,7 +395,7 @@ async function main() {
     releaseControl!();
     holdControl = false;
     await expect(activationDialog).toHaveCount(0);
-    await expect(page.getByText("Store activated. New orders are now accepted.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Store activation was recorded.", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Pause new orders", exact: true })).toBeVisible();
     expect(controlPosts.at(-1)).toMatchObject({ command: "activate", expectedRevision: 0 });
     let [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
@@ -392,7 +433,7 @@ async function main() {
     await expect(pauseDialog.getByRole("button", { name: "Pause new orders", exact: true })).toBeFocused();
     await pauseDialog.getByRole("button", { name: "Pause new orders", exact: true }).click();
     await expect(pauseDialog).toHaveCount(0);
-    await expect(page.getByText("New orders are paused. Existing obligations continue.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Order intake pause was recorded. Existing obligations continue.", { exact: true })).toBeVisible();
     expect(controlPosts.at(-1)!.operationKey).toBe(secondPauseAttempt.operationKey);
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ status: "active", orderIntakeEnabled: false, orderIntakeRevision: 2 });
@@ -403,7 +444,7 @@ async function main() {
     await expect(resumeDialog.getByRole("heading", { name: "Resume new orders?" })).toBeVisible();
     await resumeDialog.getByRole("button", { name: "Resume new orders", exact: true }).click();
     await expect(resumeDialog).toHaveCount(0);
-    await expect(page.getByText("New orders are resumed.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Order intake resume was recorded.", { exact: true })).toBeVisible();
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 3 });
 
@@ -439,7 +480,7 @@ async function main() {
     expect((await db.select().from(stores).where(eq(stores.id, ready.id)))[0]).toMatchObject({ orderIntakeEnabled: false });
     await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Resume new orders", exact: true }).click();
-    await expect(page.getByText("New orders are resumed.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Order intake resume was recorded.", { exact: true })).toBeVisible();
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 12 });
 
@@ -468,6 +509,58 @@ async function main() {
     await expect(controlPanel.getByRole("button", { name: "Resume new orders", exact: true })).toHaveCount(0);
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 14 });
+
+    stage = "real stale command and failed state refresh";
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const otherPause = await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "pause", expectedRevision: 14, operationKey: randomUUID() },
+    });
+    expect(otherPause.ok()).toBe(true);
+    const beforeRejected = await db.select().from(administrativeAuditEvents);
+    failControlGet = true;
+    const staleResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/control"));
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    expect((await staleResponse).status()).toBe(409);
+    const blocked = controlPanel.getByRole("alert");
+    await expect(blocked).toContainText("The command was not applied. Current store state could not be verified");
+    await expect(blocked).toBeFocused();
+    await expect(controlPanel.locator(".console-facts")).toHaveCount(0);
+    await expect(controlPanel.getByText("The latest state is shown", { exact: false })).toHaveCount(0);
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toHaveCount(0);
+    await expect(controlPanel.getByRole("button", { name: "Resume new orders", exact: true })).toHaveCount(0);
+    expect(failedControlGets).toBe(1);
+    expect(await db.select().from(administrativeAuditEvents)).toHaveLength(beforeRejected.length);
+    failControlGet = false;
+    const postsBeforeRefresh = controlPosts.length;
+    await controlPanel.getByRole("button", { name: "Refresh state", exact: true }).click();
+    await expect(controlPanel.getByText("15", { exact: true })).toBeVisible();
+    await expect(controlPanel.getByRole("button", { name: "Resume new orders", exact: true })).toBeEnabled();
+    expect(controlPosts.length).toBe(postsBeforeRefresh);
+
+    stage = "committed command and failed state refresh in Arabic";
+    await open(page, `${origin}/ar/admin/stores/${ready.id}`);
+    const resumeAr = controlPanel.getByRole("button", { name: "استئناف الطلبات الجديدة", exact: true });
+    await expect(resumeAr).toBeEnabled();
+    await resumeAr.click();
+    failControlGet = true;
+    const committedResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/control"));
+    await page.getByRole("dialog").getByRole("button", { name: "استئناف الطلبات الجديدة", exact: true }).click();
+    expect((await committedResponse).ok()).toBe(true);
+    await expect(blocked).toContainText("أكد الخادم معالجة الأمر، لكن تعذر التحقق من حالة المتجر الحالية");
+    await expect(blocked).toBeFocused();
+    await expect(controlPanel.locator(".console-facts")).toHaveCount(0);
+    await expect(controlPanel.getByRole("button", { name: "إيقاف الطلبات الجديدة", exact: true })).toHaveCount(0);
+    await expect(resumeAr).toHaveCount(0);
+    expect(failedControlGets).toBe(2);
+    [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
+    expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 16 });
+    failControlGet = false;
+    await open(page, `${origin}/en/admin/stores/${ready.id}`);
+    await expect(controlPanel.getByText("16", { exact: true })).toBeVisible();
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
 
     stage = "Support Lite distinguishes setup, unknown, stale, degraded and confirmed evidence";
     const supportPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Support Lite" }) });
@@ -607,14 +700,59 @@ async function main() {
     await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-store-list-1280-light.png`, fullPage: true });
 
+    stage = "warm Founder navigation then logout and merchant reuse";
+    // Use the same tab and browser context, including client navigation history.
+    const detailPath = `/en/admin/stores/${ready.id}`;
+    const auditPath = `/en/admin/audit?scope=store&storeId=${ready.id}`;
+    const founderDocument = await context.request.get(origin + detailPath);
+    expect(founderDocument.ok()).toBe(true);
+    expect(founderDocument.headers()["cache-control"]).toContain("no-store");
+    await page.getByRole("link", { name: "Console ready store", exact: true }).click();
+    await expect(page).toHaveURL(origin + detailPath);
+    await expect(controlPanel).toBeVisible();
+    await page.getByRole("link", { name: "Store activity", exact: true }).first().click();
+    await expect(page).toHaveURL(origin + auditPath);
+    await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(/\/en\/login/);
+    await page.goBack({ waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(/\/en\/login/);
+    await expect(controlPanel).toHaveCount(0);
+    await expect(page.locator(".audit-list")).toHaveCount(0);
+
+    for (const path of [detailPath, auditPath]) {
+      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+        const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
+        expect(await denied.text()).not.toContain("Console ready store");
+        expect(await denied.text()).not.toContain("Store activated");
+      }
+    }
+    await addSession(context, merchant);
+    await open(page, origin + detailPath);
+    await expect(page).toHaveURL(/\/en\/app/);
+    await expect(controlPanel).toHaveCount(0);
+    await open(page, origin + auditPath);
+    await expect(page).toHaveURL(/\/en\/app/);
+    await expect(page.locator(".audit-list")).toHaveCount(0);
+    for (const path of [detailPath, auditPath]) {
+      for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+        const denied = await context.request.get(origin + path, { headers, maxRedirects: 0 });
+        expect(await denied.text()).not.toContain("Console ready store");
+        expect(await denied.text()).not.toContain("Store activated");
+      }
+    }
+    console.log(`Founder Console refresh-failure and warm-role cache/history checks passed (${productionBuild ? "production build" : "development server"}).`);
+
     expect(runtimeErrors).toEqual([]);
     console.log("Founder Console browser flow passed: access, responsive themes, readiness, activation, pause/resume, step-up, stale/conflict, Support Lite, scoped audit, filters, pagination and keyboard.");
   } catch (error) {
     console.error(`Founder Console browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);
-    if (process.env.F01E_DEBUG === "1") console.error(error);
+    if (process.env.F01E_DEBUG === "1" || productionBuild) console.error(error instanceof Error ? error.message : "Unknown test failure");
     process.exitCode = 1;
   } finally {
     await browser?.close();
+    httpsProxy?.closeAllConnections();
+    httpsProxy?.close();
     if (server?.pid && server.exitCode === null && server.signalCode === null) process.kill(-server.pid, "SIGTERM");
     await close();
     await isolated.drop();
