@@ -11,8 +11,8 @@ import {
   effectiveAcceptance,
   isReady,
   missingReadiness,
+  reconcileControlSnapshot,
   resolveControlIntent,
-  selectLatestControlState,
   type ControlCommand,
   type ControlIntent,
   type ReadinessFacts,
@@ -158,9 +158,7 @@ export function FounderStoreControl({
 }) {
   const router = useRouter();
   const ready = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
-  const [observed, setObserved] = useState(initialStore);
-  // A server refresh can arrive after a newer GET. Never regress the revision.
-  const current = selectLatestControlState(observed, initialStore);
+  const [retained, setRetained] = useState(initialStore);
   const [confirmation, setConfirmation] = useState<ControlCommand | null>(null);
   const [intent, setIntent] = useState<ControlIntent | null>(null);
   const [pending, setPending] = useState(false);
@@ -175,6 +173,22 @@ export function FounderStoreControl({
   const status = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const stepUp = useFounderStepUp(trigger);
+
+  // Fold newer server props into retained state so subsequent older GET or prop
+  // snapshots cannot regress a revision that was already displayed.
+  const current = reconcileControlSnapshot(retained, initialStore, "props");
+  if (current !== retained) {
+    setRetained(current);
+    if (current.storeId !== retained.storeId) {
+      setConfirmation(null);
+      setIntent(null);
+      setDialogError(null);
+      setPageError(null);
+      setNotice(null);
+      setActionsBlocked(false);
+      stepUp.reset();
+    }
+  }
 
   const action = availableControlAction(current.lifecycleStatus, current.orderIntakeEnabled);
   const acceptance = effectiveAcceptance(current.lifecycleStatus, current.orderIntakeEnabled);
@@ -225,7 +239,7 @@ export function FounderStoreControl({
         `/api/admin/stores/${current.storeId}/control`,
         { timeoutMs: 10_000 },
       );
-      setObserved((previous) => selectLatestControlState(previous, result.store));
+      setRetained((previous) => reconcileControlSnapshot(previous, result.store, "get"));
       router.refresh();
       return true;
     } catch {

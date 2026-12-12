@@ -61,13 +61,22 @@ export function resolveControlIntent(
   return { command, expectedRevision, operationKey: newOperationKey };
 }
 
+export type ControlSnapshotSource = "props" | "get";
+
 /**
- * Keep the highest observed revision so an older in-flight refresh can never
- * overwrite newer authoritative state.
+ * Reconcile incoming server-prop or GET control snapshots monotonically within
+ * a store boundary. A prop change for a different store resets retained state,
+ * while an out-of-order GET for another store or an older revision is ignored.
  */
-export function selectLatestControlState<T extends { orderIntakeRevision: number }>(
-  current: T,
+export function reconcileControlSnapshot<
+  T extends { storeId: string; orderIntakeRevision: number },
+>(
+  retained: T,
   incoming: T,
+  source: ControlSnapshotSource,
 ): T {
-  return incoming.orderIntakeRevision > current.orderIntakeRevision ? incoming : current;
+  if (incoming.storeId !== retained.storeId) {
+    return source === "props" ? incoming : retained;
+  }
+  return incoming.orderIntakeRevision > retained.orderIntakeRevision ? incoming : retained;
 }

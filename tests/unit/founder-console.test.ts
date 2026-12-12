@@ -10,8 +10,8 @@ import {
   effectiveAcceptance,
   isReady,
   missingReadiness,
+  reconcileControlSnapshot,
   resolveControlIntent,
-  selectLatestControlState,
   type ReadinessFacts,
 } from "../../src/ui/founder-console-view";
 
@@ -81,29 +81,39 @@ test("operation keys survive retries for the same command and revision only", ()
   });
 });
 
-test("concurrent refreshes never regress store control revision", () => {
-  const revisionThree = {
-    storeId: "store-1",
+test("cross-source reconciliation never regresses after newer server props and isolates store boundaries", () => {
+  const snapshot = (storeId: string, rev: number, enabled = rev % 2 === 1) => ({
+    storeId,
     lifecycleStatus: "active" as const,
-    orderIntakeEnabled: true,
-    orderIntakeRevision: 3,
-    acceptingNewOrders: true,
-  };
-  const staleRevisionTwo = {
-    ...revisionThree,
-    orderIntakeEnabled: false,
-    orderIntakeRevision: 2,
-    acceptingNewOrders: false,
-  };
-  const newerRevisionFour = {
-    ...revisionThree,
-    orderIntakeEnabled: false,
-    orderIntakeRevision: 4,
-    acceptingNewOrders: false,
-  };
-  expect(selectLatestControlState(revisionThree, staleRevisionTwo)).toBe(revisionThree);
-  expect(selectLatestControlState(revisionThree, { ...revisionThree })).toBe(revisionThree);
-  expect(selectLatestControlState(revisionThree, newerRevisionFour)).toBe(newerRevisionFour);
+    orderIntakeEnabled: enabled,
+    orderIntakeRevision: rev,
+    acceptingNewOrders: enabled,
+  });
+
+  // Exact R01 sequence: retained=17 -> props=19 -> get=18 -> props=18 -> stays 19.
+  let retained = snapshot("store-1", 17);
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 19), "props");
+  expect(retained.orderIntakeRevision).toBe(19);
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 18), "get");
+  expect(retained.orderIntakeRevision).toBe(19);
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 18), "props");
+  expect(retained.orderIntakeRevision).toBe(19);
+
+  // Newer GET still advances beyond 19, and older subsequent snapshots cannot regress it.
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 20), "get");
+  expect(retained.orderIntakeRevision).toBe(20);
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 19), "props");
+  expect(retained.orderIntakeRevision).toBe(20);
+
+  // Store identity boundary: prop change to store-2 resets retained state; late store-1 GET is ignored.
+  retained = reconcileControlSnapshot(retained, snapshot("store-2", 0, false), "props");
+  expect(retained).toMatchObject({ storeId: "store-2", orderIntakeRevision: 0, orderIntakeEnabled: false });
+  retained = reconcileControlSnapshot(retained, snapshot("store-1", 25), "get");
+  expect(retained).toMatchObject({ storeId: "store-2", orderIntakeRevision: 0, orderIntakeEnabled: false });
+  retained = reconcileControlSnapshot(retained, snapshot("store-2", 2, true), "props");
+  expect(retained).toMatchObject({ storeId: "store-2", orderIntakeRevision: 2, orderIntakeEnabled: true });
+  retained = reconcileControlSnapshot(retained, snapshot("store-2", 1, false), "get");
+  expect(retained).toMatchObject({ storeId: "store-2", orderIntakeRevision: 2, orderIntakeEnabled: true });
 });
 
 test("audit search uses explicit scope and allowlisted filters", () => {

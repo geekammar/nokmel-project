@@ -260,16 +260,41 @@ async function main() {
     let loseControlResponse = false;
     let failControlGet = false;
     let failedControlGets = 0;
+    let overrideControlGetBody: string | null = null;
+    let overrideStoreRsc: { status: number; headers: Record<string, string>; body: Buffer } | null = null;
+    let captureControlGetBody: ((body: string) => void) | null = null;
     await page.route("**/admin/stores/*", async (route) => {
-      if (route.request().method() === "GET" && route.request().headers()["rsc"] && holdStoreRsc) {
-        await new Promise<void>((resolve) => { releaseStoreRsc = resolve; });
+      if (route.request().method() === "GET" && route.request().headers()["rsc"]) {
+        if (overrideStoreRsc) {
+          const reply = overrideStoreRsc;
+          overrideStoreRsc = null;
+          return route.fulfill(reply);
+        }
+        if (holdStoreRsc) {
+          await new Promise<void>((resolve) => { releaseStoreRsc = resolve; });
+        }
       }
       return route.continue();
     });
     await page.route("**/api/admin/stores/*/control", async (route) => {
-      if (route.request().method() === "GET" && failControlGet) {
-        failedControlGets += 1;
-        return route.abort("failed");
+      if (route.request().method() === "GET") {
+        if (failControlGet) {
+          failedControlGets += 1;
+          return route.abort("failed");
+        }
+        if (overrideControlGetBody !== null) {
+          const body = overrideControlGetBody;
+          overrideControlGetBody = null;
+          return route.fulfill({ status: 200, contentType: "application/json", body });
+        }
+        if (captureControlGetBody) {
+          const response = await route.fetch();
+          const body = await response.text();
+          const capture = captureControlGetBody;
+          captureControlGetBody = null;
+          capture(body);
+          return route.fulfill({ response, body });
+        }
       }
       if (route.request().method() !== "POST") return route.continue();
       if (loseControlResponse) {
@@ -650,6 +675,110 @@ async function main() {
     failControlGet = false;
     await controlPanel.getByRole("button", { name: "Refresh state", exact: true }).click();
     await expect(controlPanel.locator("dd.numeric")).toHaveText("22");
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
+
+    stage = "cross-source monotonic reconciliation prevents regression after newer server prop";
+    let capturedGet23 = "";
+    captureControlGetBody = (body) => { capturedGet23 = body; };
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const pause23RefreshDone = waitForStoreRefresh(page, ready.id);
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await pause23RefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("23");
+    expect(JSON.parse(capturedGet23).store.orderIntakeRevision).toBe(23);
+
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "resume", expectedRevision: 23, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    const capturedGet24 = await (await context.request.get(`${origin}/api/admin/stores/${ready.id}/control`)).text();
+    expect(JSON.parse(capturedGet24).store.orderIntakeRevision).toBe(24);
+    let capturedRsc24: { status: number; headers: Record<string, string>; body: Buffer } | null = null;
+    const capturePage = await context.newPage();
+    try {
+      await capturePage.route("**/admin/stores/*", async (route) => {
+        if (route.request().method() === "GET" && route.request().headers()["rsc"]) {
+          const response = await route.fetch();
+          const body = await response.body();
+          const headers = { ...response.headers() };
+          delete headers["content-encoding"];
+          delete headers["content-length"];
+          delete headers["transfer-encoding"];
+          capturedRsc24 = { status: response.status(), headers, body };
+          return route.fulfill({ status: response.status(), headers, body });
+        }
+        return route.continue();
+      });
+      await capturePage.route("**/api/admin/stores/*/control", async (route) => {
+        if (route.request().method() === "POST") {
+          return route.fulfill({
+            status: 409,
+            contentType: "application/json",
+            body: JSON.stringify({ error: { code: "conflict" } }),
+          });
+        }
+        return route.continue();
+      });
+      await open(capturePage, `${origin}/en/admin/stores/${ready.id}`);
+      await expect(capturePage.locator(".founder-control dd.numeric")).toHaveText("24");
+      const captureRscDone = waitForStoreRefresh(capturePage, ready.id);
+      await capturePage.getByRole("button", { name: "Pause new orders", exact: true }).click();
+      await capturePage.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+      await captureRscDone;
+    } finally {
+      await capturePage.close();
+    }
+    expect(capturedRsc24).not.toBeNull();
+
+    // Advance main page via initialStore to 26 while holding observed at 23.
+    await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    overrideControlGetBody = capturedGet23;
+    holdStoreRsc = true;
+    await page.getByRole("dialog").getByRole("button", { name: "Resume new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(() => releaseStoreRsc !== null).toBe(true);
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "pause", expectedRevision: 24, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "resume", expectedRevision: 25, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    const prop26RefreshDone = waitForStoreRefresh(page, ready.id);
+    holdStoreRsc = false;
+    const release26 = releaseStoreRsc!;
+    releaseStoreRsc = null;
+    release26();
+    await prop26RefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("26");
+
+    // Replay older revision 24 GET followed by older revision 24 RSC prop; UI must remain at 26.
+    forceConflict = true;
+    overrideControlGetBody = capturedGet24;
+    overrideStoreRsc = capturedRsc24;
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const stale24RefreshDone = waitForStoreRefresh(page, ready.id);
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await stale24RefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("26");
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
+
+    // Fresh decision at 26 succeeds normally (26 -> 27 -> 28, leaving intake enabled).
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const pause27RefreshDone = waitForStoreRefresh(page, ready.id);
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await pause27RefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("27");
+    await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    const resume28RefreshDone = waitForStoreRefresh(page, ready.id);
+    await page.getByRole("dialog").getByRole("button", { name: "Resume new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await resume28RefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("28");
     await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
 
     stage = "Support Lite distinguishes setup, unknown, stale, degraded and unverified storefront evidence";
