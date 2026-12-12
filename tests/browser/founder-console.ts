@@ -24,8 +24,18 @@ import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { startFounderBrowserTlsProxy } from "../fixtures/founder-browser-tls";
 
 const productionBuild = process.env.FOUNDER_CONSOLE_PRODUCTION === "1";
-const origin = productionBuild ? "https://127.0.0.1:3151" : "http://127.0.0.1:3150";
+const serverPort = Number(process.env.FOUNDER_CONSOLE_PORT ?? 3150);
+const tlsPort = Number(process.env.FOUNDER_CONSOLE_TLS_PORT ?? 3151);
+const origin = productionBuild ? `https://127.0.0.1:${tlsPort}` : `http://127.0.0.1:${serverPort}`;
 const screenshotDir = "test-results/founder-console";
+
+function waitForStoreRefresh(page: Page, storeId: string) {
+  return page.waitForResponse((response) => {
+    if (response.request().method() !== "GET") return false;
+    if (!response.request().headers()["rsc"]) return false;
+    return new URL(response.url()).pathname.endsWith(`/admin/stores/${storeId}`);
+  }).then((response) => response.finished());
+}
 
 async function waitForServer(server: ChildProcess) {
   const end = Date.now() + 90_000;
@@ -159,7 +169,7 @@ async function main() {
     })));
 
     stage = "local server startup";
-    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", "3150"], {
+    server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", String(serverPort)], {
       detached: true,
       stdio: process.env.F01E_DEBUG === "1" ? "inherit" : "ignore",
       env: {
@@ -168,7 +178,7 @@ async function main() {
       },
     });
     if (productionBuild) {
-      httpsProxy = await startFounderBrowserTlsProxy(3151, 3150);
+      httpsProxy = await startFounderBrowserTlsProxy(tlsPort, serverPort);
     }
     await waitForServer(server);
     const probe = await fetch(`${origin}/api/healthz`, { signal: AbortSignal.timeout(30_000) });
@@ -244,10 +254,18 @@ async function main() {
 
     let holdControl = false;
     let releaseControl: (() => void) | null = null;
+    let holdStoreRsc = false;
+    let releaseStoreRsc: (() => void) | null = null;
     let forceConflict = false;
     let loseControlResponse = false;
     let failControlGet = false;
     let failedControlGets = 0;
+    await page.route("**/admin/stores/*", async (route) => {
+      if (route.request().method() === "GET" && route.request().headers()["rsc"] && holdStoreRsc) {
+        await new Promise<void>((resolve) => { releaseStoreRsc = resolve; });
+      }
+      return route.continue();
+    });
     await page.route("**/api/admin/stores/*/control", async (route) => {
       if (route.request().method() === "GET" && failControlGet) {
         failedControlGets += 1;
@@ -417,29 +435,46 @@ async function main() {
     await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
     const resumeDialog = page.getByRole("dialog");
     await expect(resumeDialog.getByRole("heading", { name: "Resume new orders?" })).toBeVisible();
+    const resumeRefreshDone = waitForStoreRefresh(page, ready.id);
     await resumeDialog.getByRole("button", { name: "Resume new orders", exact: true }).click();
     await expect(resumeDialog).toHaveCount(0);
     await expect(page.getByText("Order intake resume was recorded.", { exact: true })).toBeVisible();
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 3 });
+    await resumeRefreshDone;
+    const controlPanel = page.locator(".founder-control");
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("3");
 
     stage = "stale revision refreshes state and requires a fresh decision";
     await db.update(stores).set({ orderIntakeRevision: 10 }).where(eq(stores.id, ready.id));
     const auditBeforeStale = await db.select().from(administrativeAuditEvents);
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("3");
     await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const stalePostResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/control"));
+    const staleRefreshDone = waitForStoreRefresh(page, ready.id);
     await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const staleReply = await stalePostResponse;
+    expect(staleReply.status()).toBe(409);
+    expect(await staleReply.json()).toEqual({ error: { code: "stale_revision" } });
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("The store changed since this page loaded. The latest state is shown. Review it and choose an action again.", { exact: true }))
       .toBeVisible();
+    await staleRefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("10");
     const staleKey = controlPosts.at(-1)!.operationKey;
+    expect(controlPosts.at(-1)).toMatchObject({ command: "pause", expectedRevision: 3, operationKey: staleKey });
     expect(await db.select().from(administrativeAuditEvents)).toHaveLength(auditBeforeStale.length);
     expect((await db.select().from(stores).where(eq(stores.id, ready.id)))[0]).toMatchObject({
       orderIntakeEnabled: true, orderIntakeRevision: 10,
     });
     await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    const freshPauseRefreshDone = waitForStoreRefresh(page, ready.id);
     await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await freshPauseRefreshDone;
     expect(controlPosts.at(-1)!.operationKey).not.toBe(staleKey);
+    expect(controlPosts.at(-1)!.expectedRevision).toBe(10);
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: false, orderIntakeRevision: 11 });
 
@@ -475,15 +510,16 @@ async function main() {
       data: { command: "resume", expectedRevision: 13, operationKey: randomUUID() },
     });
     expect(externalResume.ok()).toBe(true);
+    const lostReplayRefreshDone = waitForStoreRefresh(page, ready.id);
     await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(controlPosts.at(-1)!.operationKey).toBe(lostPause.operationKey);
-    const controlPanel = page.locator(".founder-control");
     await expect(controlPanel.getByText("14", { exact: true })).toBeVisible();
     await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
     await expect(controlPanel.getByRole("button", { name: "Resume new orders", exact: true })).toHaveCount(0);
     [stored] = await db.select().from(stores).where(eq(stores.id, ready.id));
     expect(stored).toMatchObject({ orderIntakeEnabled: true, orderIntakeRevision: 14 });
+    await lostReplayRefreshDone;
 
     stage = "real stale command and failed state refresh";
     await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
@@ -535,6 +571,85 @@ async function main() {
     failControlGet = false;
     await open(page, `${origin}/en/admin/stores/${ready.id}`);
     await expect(controlPanel.getByText("16", { exact: true })).toBeVisible();
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
+
+    stage = "mid-confirmation server refresh never rebinds same-action command";
+    holdStoreRsc = true;
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("17");
+    await expect.poll(() => releaseStoreRsc !== null).toBe(true);
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "resume", expectedRevision: 17, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "pause", expectedRevision: 18, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    const midRefreshDialog = page.getByRole("dialog");
+    await expect(midRefreshDialog.getByRole("heading", { name: "Resume new orders?" })).toBeVisible();
+    const heldRefreshDone = waitForStoreRefresh(page, ready.id);
+    holdStoreRsc = false;
+    const release = releaseStoreRsc!;
+    releaseStoreRsc = null;
+    release();
+    await heldRefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("19");
+    const postsBeforeMidConfirm = controlPosts.length;
+    const auditBeforeMidConfirm = await db.select().from(administrativeAuditEvents);
+    const midRefreshGet = page.waitForResponse((response) =>
+      response.request().method() === "GET" && response.url().endsWith("/control"));
+    const midReconcileRefreshDone = waitForStoreRefresh(page, ready.id);
+    await midRefreshDialog.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    expect((await midRefreshGet).ok()).toBe(true);
+    await expect(midRefreshDialog).toHaveCount(0);
+    await expect(page.getByText("The store changed since this page loaded. The latest state is shown. Review it and choose an action again.", { exact: true }))
+      .toBeVisible();
+    await midReconcileRefreshDone;
+    expect(controlPosts.length).toBe(postsBeforeMidConfirm);
+    expect(await db.select().from(administrativeAuditEvents)).toHaveLength(auditBeforeMidConfirm.length);
+    const prevKeyBeforeMidRefresh = controlPosts.at(-1)!.operationKey;
+    await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    const freshResumeRefreshDone = waitForStoreRefresh(page, ready.id);
+    await page.getByRole("dialog").getByRole("button", { name: "Resume new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await freshResumeRefreshDone;
+    expect(controlPosts.at(-1)!.operationKey).not.toBe(prevKeyBeforeMidRefresh);
+    expect(controlPosts.at(-1)).toMatchObject({ command: "resume", expectedRevision: 19 });
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("20");
+    await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
+
+    stage = "mid-confirmation server refresh with failed GET blocks commands";
+    holdStoreRsc = true;
+    await page.getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Pause new orders", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("21");
+    await expect.poll(() => releaseStoreRsc !== null).toBe(true);
+    expect((await context.request.post(`${origin}/api/admin/stores/${ready.id}/control`, {
+      headers: { Origin: origin, "x-nokmel-csrf": founder.csrfToken },
+      data: { command: "resume", expectedRevision: 21, operationKey: randomUUID() },
+    })).ok()).toBe(true);
+    await page.getByRole("button", { name: "Resume new orders", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("heading", { name: "Resume new orders?" })).toBeVisible();
+    const secondHeldRefreshDone = waitForStoreRefresh(page, ready.id);
+    holdStoreRsc = false;
+    const releaseSecond = releaseStoreRsc!;
+    releaseStoreRsc = null;
+    releaseSecond();
+    await secondHeldRefreshDone;
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("22");
+    failControlGet = true;
+    await page.getByRole("dialog").getByRole("button", { name: "Resume new orders", exact: true }).click();
+    await expect(blocked).toContainText("The command was not applied. Current store state could not be verified");
+    await expect(controlPanel.getByText("The latest state is shown", { exact: false })).toHaveCount(0);
+    await expect(controlPanel.locator(".console-facts")).toHaveCount(0);
+    failControlGet = false;
+    await controlPanel.getByRole("button", { name: "Refresh state", exact: true }).click();
+    await expect(controlPanel.locator("dd.numeric")).toHaveText("22");
     await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
 
     stage = "Support Lite distinguishes setup, unknown, stale, degraded and unverified storefront evidence";

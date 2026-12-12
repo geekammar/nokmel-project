@@ -11,6 +11,7 @@ import {
   isReady,
   missingReadiness,
   resolveControlIntent,
+  selectLatestControlState,
   type ReadinessFacts,
 } from "../../src/ui/founder-console-view";
 
@@ -78,6 +79,31 @@ test("operation keys survive retries for the same command and revision only", ()
   expect(resolveControlIntent(first, "pause", 5, "key-d")).toEqual({
     command: "pause", expectedRevision: 5, operationKey: "key-d",
   });
+});
+
+test("concurrent refreshes never regress store control revision", () => {
+  const revisionThree = {
+    storeId: "store-1",
+    lifecycleStatus: "active" as const,
+    orderIntakeEnabled: true,
+    orderIntakeRevision: 3,
+    acceptingNewOrders: true,
+  };
+  const staleRevisionTwo = {
+    ...revisionThree,
+    orderIntakeEnabled: false,
+    orderIntakeRevision: 2,
+    acceptingNewOrders: false,
+  };
+  const newerRevisionFour = {
+    ...revisionThree,
+    orderIntakeEnabled: false,
+    orderIntakeRevision: 4,
+    acceptingNewOrders: false,
+  };
+  expect(selectLatestControlState(revisionThree, staleRevisionTwo)).toBe(revisionThree);
+  expect(selectLatestControlState(revisionThree, { ...revisionThree })).toBe(revisionThree);
+  expect(selectLatestControlState(revisionThree, newerRevisionFour)).toBe(newerRevisionFour);
 });
 
 test("audit search uses explicit scope and allowlisted filters", () => {

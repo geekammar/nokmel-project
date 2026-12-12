@@ -60,3 +60,14 @@ export function resolveControlIntent(
   if (current?.command === command && current.expectedRevision === expectedRevision) return current;
   return { command, expectedRevision, operationKey: newOperationKey };
 }
+
+/**
+ * Keep the highest observed revision so an older in-flight refresh can never
+ * overwrite newer authoritative state.
+ */
+export function selectLatestControlState<T extends { orderIntakeRevision: number }>(
+  current: T,
+  incoming: T,
+): T {
+  return incoming.orderIntakeRevision > current.orderIntakeRevision ? incoming : current;
+}
