@@ -9,10 +9,14 @@ import { AppError } from "@/modules/identity";
 import { DISCOVERY_ATTENTION_LIMIT } from "@/modules/merchant-discovery";
 import { MerchantAddProspect } from "@/ui/founder-merchant-add";
 import { formatFounderDateTime } from "@/ui/founder-format";
+import { FounderPageHeading } from "@/ui/founder-page-heading";
+import { FounderSection } from "@/ui/founder-section";
+import { FounderShell } from "@/ui/founder-shell";
+import { FounderStatePanel } from "@/ui/founder-state-panel";
+import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import {
   cairoToday, directoryHref, directoryQueryRecord, hasDirectoryFilters, isPastDate, merchantQuery, profileHref,
 } from "@/ui/merchant-discovery-view";
-import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
 import { loadMerchantsDirectoryPage } from "./_lib/load-merchants";
 
@@ -65,83 +69,89 @@ export default async function AdminMerchantsPage({
   }));
 
   return (
-    <div className="shell auth-shell founder-shell">
-      <PageHeader locale={locale} path="/admin/merchants" copy={copy.common} errors={copy.errors} csrf={csrf} isAdmin />
-      <main className="admin-main">
-        <div className="section-heading">
-          <Link className="text-link" href={`/${locale}/admin`}>{text.common.backToConsole}</Link>
-          <p className="console-eyebrow">{founder.common.founderConsole}</p>
-          <h1>{text.directory.title}</h1>
-          <p>{text.directory.description}</p>
-          <div className="console-heading-actions">
-            <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
-              {founder.common.platformActivity}
-            </Link>
+    <FounderShell locale={locale} csrf={csrf}>
+      <FounderPageHeading
+        title={text.directory.title}
+        subtitle={text.directory.description}
+        actions={
+          <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
+            {founder.common.platformActivity}
+          </Link>
+        }
+      />
+
+      <MerchantAddProspect locale={locale} csrf={csrf} copy={text} errors={copy.errors} />
+
+      {invalidQuery ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p>
+        : ignoredQueryParams ? <p className="form-notice" role="status">{text.directory.ignoredQuery}</p>
+          : null}
+
+      <FounderSection
+        title={text.directory.attentionTitle}
+        titleId="merchant-attention-title"
+        description={text.directory.attentionDescription}
+        badge={
+          !attentionUnavailable && attention.length > 0 ? (
+            <FounderStatusBadge
+              tone="neutral"
+              label={text.directory.attentionCount.replace("{count}", String(attention.length))}
+            />
+          ) : undefined
+        }
+        footer={attentionCapped ? <p className="form-note">{text.directory.attentionCapped}</p> : undefined}
+      >
+        {attentionUnavailable ? (
+          <div className="merchant-unavailable">
+            <FounderStatePanel
+              kind="unavailable"
+              title={founder.common.unavailable}
+              body={text.directory.attentionUnavailable}
+              action={
+                <Link className="button button-secondary" href={directoryHref(locale, current)}>{text.common.retry}</Link>
+              }
+            />
           </div>
-        </div>
-
-        <MerchantAddProspect locale={locale} csrf={csrf} copy={text} errors={copy.errors} />
-
-        {invalidQuery ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p>
-          : ignoredQueryParams ? <p className="form-notice" role="status">{text.directory.ignoredQuery}</p>
-            : null}
-
-        <section className="panel" aria-labelledby="merchant-attention-title">
-          <div className="section-heading-inline">
-            <div>
-              <h2 id="merchant-attention-title">{text.directory.attentionTitle}</h2>
-              <p className="muted">{text.directory.attentionDescription}</p>
-            </div>
-            {!attentionUnavailable && attention.length > 0 ? (
-              <span className="badge badge-tone-neutral">
-                {text.directory.attentionCount.replace("{count}", String(attention.length))}
-              </span>
-            ) : null}
-          </div>
-          {attentionUnavailable ? (
-            <div className="merchant-unavailable">
-              <p className="form-note">{text.directory.attentionUnavailable}</p>
-              <Link className="button button-secondary" href={directoryHref(locale, current)}>{text.common.retry}</Link>
-            </div>
-          ) : attention.length === 0 ? (
-            <p className="muted">{text.directory.attentionEmpty}</p>
-          ) : (
-            <ul className="merchant-attention-list">
-              {attention.map((item) => {
-                const overdue = item.reason === "follow_up_due" && isPastDate(item.dueDate, today);
-                const targetTab = item.reason === "missing_baseline" ? "value" : "overview";
-                return (
-                  <li key={`${item.profileId}-${item.reason}`}>
-                    <div className="merchant-attention-main">
-                      <Link className="entity-title" href={profileHref(locale, item.profileId, { tab: targetTab, back })}>
-                        {text.status.attention[item.reason]}
-                      </Link>
-                      <div className="merchant-badges">
-                        {item.dueDate ? (
-                          <span className={`badge ${overdue ? "badge-tone-error" : "badge-tone-warning"}`}>
-                            {overdue ? text.directory.overdue : text.directory.due}: <span dir="ltr">{item.dueDate}</span>
-                          </span>
-                        ) : null}
-                        {item.nextAction ? <span className="merchant-next-action" dir="auto">{item.nextAction}</span> : (
-                          <span className="form-note">{text.directory.noNextAction}</span>
-                        )}
-                      </div>
-                    </div>
-                    <Link className="text-link" href={profileHref(locale, item.profileId, { tab: targetTab, back })}>
-                      {text.directory.openProfile}
+        ) : attention.length === 0 ? (
+          <p className="muted">{text.directory.attentionEmpty}</p>
+        ) : (
+          <ul className="merchant-attention-list">
+            {attention.map((item) => {
+              const overdue = item.reason === "follow_up_due" && isPastDate(item.dueDate, today);
+              const targetTab = item.reason === "missing_baseline" ? "value" : "overview";
+              return (
+                <li key={`${item.profileId}-${item.reason}`}>
+                  <div className="merchant-attention-main">
+                    <Link className="entity-title" href={profileHref(locale, item.profileId, { tab: targetTab, back })}>
+                      {text.status.attention[item.reason]}
                     </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {attentionCapped ? <p className="form-note">{text.directory.attentionCapped}</p> : null}
-        </section>
+                    <div className="merchant-badges">
+                      {item.dueDate ? (
+                        <FounderStatusBadge
+                          tone={overdue ? "error" : "warning"}
+                          label={
+                            <>
+                              {overdue ? text.directory.overdue : text.directory.due}:{" "}
+                              <span dir="ltr">{item.dueDate}</span>
+                            </>
+                          }
+                        />
+                      ) : null}
+                      {item.nextAction ? <span className="merchant-next-action" dir="auto">{item.nextAction}</span> : (
+                        <span className="form-note">{text.directory.noNextAction}</span>
+                      )}
+                    </div>
+                  </div>
+                  <Link className="text-link" href={profileHref(locale, item.profileId, { tab: targetTab, back })}>
+                    {text.directory.openProfile}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </FounderSection>
 
-        <section className="panel" aria-labelledby="merchant-directory-title">
-          <div className="section-heading-inline">
-            <h2 id="merchant-directory-title">{text.directory.listTitle}</h2>
-          </div>
+      <FounderSection title={text.directory.listTitle} titleId="merchant-directory-title">
 
           <form key={back || "default"} className="merchant-filters" method="get" action={`/${locale}/admin/merchants`}>
             <div className="field">
@@ -306,8 +316,7 @@ export default async function AdminMerchantsPage({
               ) : null}
             </div>
           ) : null}
-        </section>
-      </main>
-    </div>
+        </FounderSection>
+    </FounderShell>
   );
 }

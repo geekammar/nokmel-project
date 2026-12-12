@@ -320,6 +320,27 @@ async function main() {
     stage = "store list and lifecycle facts";
     await open(page, `${origin}/en/admin`);
     await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.locator("header")).toHaveCount(1);
+    await expect(page.locator("main")).toHaveCount(1);
+    const founderNav = page.getByRole("navigation", { name: "Founder navigation" });
+    await expect(founderNav).toHaveCount(1);
+    await expect(founderNav.getByRole("link", { name: "Stores", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(founderNav.getByRole("link", { name: "Merchants", exact: true })).not.toHaveAttribute("aria-current", "page");
+    await expect(founderNav.getByRole("link", { name: "Today" })).toHaveCount(0);
+    await expect(founderNav.getByRole("link", { name: "Analytics" })).toHaveCount(0);
+    await expect(page.locator("header a[href*='/app'], nav a[href*='/app']")).toHaveCount(0);
+    const moreToggle = founderNav.getByRole("button", { name: "More", exact: true });
+    await expect(moreToggle).toBeEnabled({ timeout: 20_000 });
+    await assertTouchTarget(moreToggle);
+    await moreToggle.click();
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(founderNav.getByRole("link", { name: "Activity", exact: true })).toHaveAttribute(
+      "href",
+      "/en/admin/audit?scope=platform",
+    );
+    await page.keyboard.press("Escape");
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(moreToggle).toBeFocused();
     await expect(page.getByRole("link", { name: "Console unready draft" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console suspended store" })).toBeVisible();
@@ -334,6 +355,8 @@ async function main() {
       { locale: "ar" as const, width: 320, scheme: "dark" as const },
       { locale: "en" as const, width: 360, scheme: "dark" as const },
       { locale: "ar" as const, width: 360, scheme: "light" as const },
+      { locale: "en" as const, width: 768, scheme: "light" as const },
+      { locale: "ar" as const, width: 768, scheme: "dark" as const },
       { locale: "en" as const, width: 1280, scheme: "light" as const },
       { locale: "ar" as const, width: 1280, scheme: "dark" as const },
     ];
@@ -837,7 +860,12 @@ async function main() {
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toBeVisible();
     await expect(page.locator(".audit-list").getByText("New orders paused", { exact: true })).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(page.locator(".founder-nav").getByRole("link", { name: "Activity", exact: true }))
+      .toHaveAttribute("aria-current", "page");
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-audit-store-1280-light.png`, fullPage: true });
+    await page.locator(".founder-nav a[lang=ar]").click();
+    await expect(page).toHaveURL(new RegExp(`/ar/admin/audit\\?scope=store&storeId=${ready.id}&action=store\\.activate`));
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 
     await open(page, `${origin}/en/admin/audit?scope=store&storeId=${ready.id}&action=store.create`);
     await expect(page.locator(".audit-list li")).toHaveCount(25);

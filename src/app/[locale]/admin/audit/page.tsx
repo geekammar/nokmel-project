@@ -7,15 +7,15 @@ import {
   founderConsoleCopy,
 } from "@/i18n/founder-console";
 import { isLocale } from "@/i18n/locale";
-import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
-import { identityCopy } from "@/i18n/identity";
 import { listAdministrativeAudit } from "@/modules/founder-read-projections";
 import { AppError } from "@/modules/identity";
 import { getStoreForAdmin, listStoresForAdmin } from "@/modules/stores";
 import { FounderAuditList, type FounderAuditItemView } from "@/ui/founder-audit";
 import type { AuditScope } from "@/ui/founder-audit-query";
 import { auditHref, normalizeAuditSearch } from "@/ui/founder-audit-query";
-import { PageHeader } from "@/ui/page-header";
+import { FounderPageHeading } from "@/ui/founder-page-heading";
+import { FounderShell } from "@/ui/founder-shell";
+import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -96,9 +96,7 @@ export default async function AdminAuditPage({
     }
   }
 
-  const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
-  const merchants = merchantDiscoveryCopy[locale];
   const items = audit ? auditItemsFrom(audit) : [];
   const currentQuery = {
     scope: normalized.scope,
@@ -116,29 +114,14 @@ export default async function AdminAuditPage({
     : founder.audit.storeScope;
 
   return (
-    <div className="shell auth-shell founder-shell">
-      <PageHeader
-        locale={locale}
-        path="/admin/audit"
-        copy={copy.common}
-        errors={copy.errors}
-        csrf={csrf}
-        isAdmin
+    <FounderShell locale={locale} csrf={csrf}>
+      <FounderPageHeading
+        backLink={{ href: `/${locale}/admin`, label: founder.common.backToStores }}
+        title={founder.audit.title}
+        subtitle={founder.audit.description}
       />
-      <main className="admin-main">
-        <div className="section-heading">
-          <Link className="text-link" href={`/${locale}/admin`}>
-            {founder.common.backToStores}
-          </Link>
-          <Link className="text-link" href={`/${locale}/admin/merchants`}>
-            {merchants.common.merchants}
-          </Link>
-          <p className="console-eyebrow">{founder.common.founderConsole}</p>
-          <h1>{founder.audit.title}</h1>
-          <p>{founder.audit.description}</p>
-        </div>
 
-        <nav className="audit-scope-tabs" aria-label={founder.audit.scope}>
+      <nav className="audit-scope-tabs" aria-label={founder.audit.scope}>
           <Link
             href={auditHref(locale, { ...currentQuery, scope: "platform" })}
             aria-current={normalized.scope === "platform" ? "page" : undefined}
@@ -161,12 +144,16 @@ export default async function AdminAuditPage({
               <p className="form-notice" role="status">{founder.audit.invalidFilters}</p>
             ) : null}
             {auditUnavailable ? (
-              <>
-                <p className="form-note">{founder.audit.unavailableBody}</p>
-                <Link className="button button-secondary" href={`/${locale}/admin/audit?scope=store`}>
-                  {founder.common.retry}
-                </Link>
-              </>
+              <FounderStatePanel
+                kind="unavailable"
+                title={founder.common.unavailable}
+                body={founder.audit.unavailableBody}
+                action={
+                  <Link className="button button-secondary" href={`/${locale}/admin/audit?scope=store`}>
+                    {founder.common.retry}
+                  </Link>
+                }
+              />
             ) : stores.length === 0 ? (
               <p className="muted">{founder.audit.emptyStore}</p>
             ) : (
@@ -245,15 +232,19 @@ export default async function AdminAuditPage({
             {invalidCursor ? <p className="form-notice" role="status">{founder.audit.invalidCursor}</p> : null}
 
             {auditUnavailable ? (
-              <div className="audit-unavailable">
-                <p className="form-note">{founder.audit.unavailableBody}</p>
-                <Link
-                  className="button button-secondary"
-                  href={auditHref(locale, { scope: normalized.scope, storeId: normalized.storeId })}
-                >
-                  {founder.common.retry}
-                </Link>
-              </div>
+              <FounderStatePanel
+                kind="unavailable"
+                title={founder.common.unavailable}
+                body={founder.audit.unavailableBody}
+                action={
+                  <Link
+                    className="button button-secondary"
+                    href={auditHref(locale, { scope: normalized.scope, storeId: normalized.storeId })}
+                  >
+                    {founder.common.retry}
+                  </Link>
+                }
+              />
             ) : (
               <FounderAuditList items={items} locale={locale} copy={founder} emptyLabel={emptyLabel} />
             )}
@@ -273,7 +264,6 @@ export default async function AdminAuditPage({
             <p className="form-note">{founder.common.utc}</p>
           </section>
         )}
-      </main>
-    </div>
+    </FounderShell>
   );
 }

@@ -221,6 +221,11 @@ async function main() {
     const directoryPanel = page.locator("section[aria-labelledby=merchant-directory-title]");
     await page.goto(`${origin}/en/admin/merchants`);
     await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible({ timeout: 90_000 });
+    await expect(page.locator("header")).toHaveCount(1);
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.locator("header a[href*='/app'], nav a[href*='/app']")).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Founder navigation" }).getByRole("link", { name: "Merchants", exact: true }))
+      .toHaveAttribute("aria-current", "page");
     await expect(attentionPanel.getByText("Nothing needs attention right now.", { exact: true })).toBeVisible();
     await expect(attentionPanel.locator(".badge")).toHaveCount(0);
     await expect(attentionPanel.getByText("20", { exact: true })).toHaveCount(0);
@@ -779,6 +784,12 @@ async function main() {
     await expect(page.locator(".merchant-directory-list").getByText("Pagination one", { exact: true })).toBeVisible();
     await expect(page.locator(".merchant-directory-list").getByText("Attention prospect", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Pagination one", exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator(".founder-nav a[lang=ar]").click();
+    await expect(page).toHaveURL(/\/ar\/admin\/merchants\/[0-9a-f-]+\?tab=overview&back=q%3DPagination/);
+    await page.locator(".founder-nav a[lang=en]").click();
+    await expect(page).toHaveURL(/\/en\/admin\/merchants\/[0-9a-f-]+\?tab=overview&back=q%3DPagination/);
+    await page.setViewportSize({ width: 320, height: 640 });
     await page.getByRole("link", { name: "All merchants" }).click();
     await expect(page).toHaveURL(/q=Pagination/);
     await filterForm.locator("input[name=q]").fill("No matching fixture");
@@ -851,6 +862,10 @@ async function main() {
     await page.setViewportSize({ width: 430, height: 932 });
     await assertNoOverflow(page, "directory ar 430");
     await shot(page, "directory-430-ar");
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await assertNoOverflow(page, "directory ar 768");
+    await shot(page, "directory-768-ar");
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/ar/admin/merchants/${pickerProfile.profileId}?tab=journey`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.locator("section[aria-labelledby=merchant-journey-readiness]")).toBeVisible();

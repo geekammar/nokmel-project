@@ -48,6 +48,7 @@ export type DiscoveryMilestone = {
 export type DiscoveryOrderClassification = "real" | "test" | "unknown";
 export type DiscoveryAttention = {
   profileId: string;
+  displayName: string;
   reason: "follow_up_due" | "review_due" | "missing_baseline";
   evidenceAt: string | null;
   nextAction: string | null;

@@ -43,13 +43,14 @@ export function listDiscoveryAttention(
     // inferred activity or automatic churn signal participates in this view.
     const rows = await tx.execute<{
       profile_id: string;
+      display_name: string;
       reason: DiscoveryAttention["reason"];
       evidence_at: string | null;
       next_action: string | null;
       due_date: string | null;
     }>(sql`
       with candidates as (
-        select p.id as profile_id, 'follow_up_due'::text as reason,
+        select p.id as profile_id, p.display_name, 'follow_up_due'::text as reason,
                null::text as evidence_at, p.next_action,
                to_char(p.follow_up_date, 'YYYY-MM-DD') as due_date,
                case when p.follow_up_date < ${today}::date then 0 else 2 end as priority
@@ -59,7 +60,7 @@ export function listDiscoveryAttention(
           and p.follow_up_date is not null
           and p.follow_up_date <= ${today}::date
         union all
-        select p.id, 'review_due'::text, null::text, p.next_action,
+        select p.id, p.display_name, 'review_due'::text, null::text, p.next_action,
                to_char(p.pilot_review_date, 'YYYY-MM-DD'),
                case when p.pilot_review_date < ${today}::date then 1 else 3 end
         from discovery_profiles p
@@ -70,7 +71,7 @@ export function listDiscoveryAttention(
         union all
         -- A baseline is any effective before observation; a retracted or
         -- superseded baseline never counts as present.
-        select p.id, 'missing_baseline'::text, null::text, p.next_action, null::text, 4
+        select p.id, p.display_name, 'missing_baseline'::text, null::text, p.next_action, null::text, 4
         from discovery_profiles p
         where p.archived_at is null
           and p.pilot_state = 'participating'
@@ -85,13 +86,14 @@ export function listDiscoveryAttention(
               )
           )
       )
-      select profile_id, reason, evidence_at, next_action, due_date
+      select profile_id, display_name, reason, evidence_at, next_action, due_date
       from candidates
       order by priority, due_date asc nulls last, profile_id
       limit ${limit}
     `);
     return rows.map((row) => ({
       profileId: row.profile_id,
+      displayName: row.display_name,
       reason: row.reason,
       evidenceAt: row.evidence_at,
       nextAction: row.next_action,
