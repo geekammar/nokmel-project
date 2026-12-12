@@ -1,0 +1,215 @@
+/* F02-UX-D Founder operations scoped styles.
+   Reuses existing Deep Sapphire semantic tokens from theme.css and logical CSS properties only. */
+
+.founder-today-grid {
+  display: grid;
+  gap: 1.25rem;
+  min-inline-size: 0;
+}
+
+@media (min-width: 56rem) {
+  .founder-today-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    align-items: start;
+  }
+}
+
+.founder-quick-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.625rem;
+}
+
+.founder-quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  padding-inline: 0.875rem;
+  padding-block: 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.founder-quick-link:hover {
+  background: var(--secondary-hover);
+  border-color: var(--border-control);
+}
+
+.founder-quick-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.founder-quick-link::after {
+  content: "";
+  inline-size: 0.42rem;
+  block-size: 0.42rem;
+  border-block-start: 1.5px solid var(--muted);
+  border-inline-end: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  flex: none;
+}
+
+[dir="rtl"] .founder-quick-link::after {
+  transform: rotate(225deg);
+}
+
+.founder-attention-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.5rem;
+}
+
+.founder-attention-action {
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.founder-stores-grid {
+  display: grid;
+  gap: 1.25rem;
+  min-inline-size: 0;
+}
+
+@media (min-width: 56rem) {
+  .founder-stores-grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(17rem, 0.9fr);
+    align-items: start;
+  }
+}
+
+.founder-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.founder-pagination .text-link {
+  min-block-size: 44px;
+}
+
+.founder-support-priority {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--error-border);
+  border-inline-start-width: 4px;
+  border-radius: 10px;
+  background: var(--error-bg);
+}
+
+.founder-support-priority-title {
+  margin: 0;
+  color: var(--error);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.founder-support-priority-body {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.founder-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.founder-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 44px;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface-selected);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.founder-filter-chip:hover {
+  background: var(--secondary-hover);
+}
+
+.founder-filter-chip:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.founder-audit-scope-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+}
+
+.founder-audit-scope-meta .text-link {
+  min-block-size: 44px;
+}
+
+.founder-dialog-identity {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--page);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.founder-button-danger {
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+.founder-button-danger:hover:not(:disabled) {
+  background: var(--error-bg);
+  border-color: var(--error);
+}
+
+.founder-readiness-details {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  min-inline-size: 0;
+}
+
+.founder-readiness-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  padding: 0.5rem 0.875rem;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.founder-readiness-summary::-webkit-details-marker {
+  display: none;
+}
+
+.founder-readiness-body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 0.875rem 0.875rem;
+}

@@ -4,28 +4,37 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { Locale } from "@/i18n/locale";
+import type { IdentityCopy } from "@/i18n/identity";
+import { FounderDialog } from "./founder-dialog";
 import { FounderLocaleSwitch } from "./founder-locale-switch-link";
+import { FounderMfaForm } from "./founder-mfa-form";
 import { LogoutButton } from "./logout-button";
 
 export type FounderNavKey = "today" | "merchants" | "stores" | "activity";
 
 export type FounderNavItemConfig = {
-  key: "merchants" | "stores";
+  key: "today" | "merchants" | "stores";
   href: string;
   label: string;
   isActive: (pathname: string, locale: Locale) => boolean;
 };
 
 /**
- * Primary navigation items for F02-UX-A.
- * When F02-UX-D introduces Today (/admin) and the separate /admin/stores index,
- * prepend Today here and update Stores href/isActive without altering shell layout.
+ * Primary navigation items for Founder Workspace:
+ * Today (/admin), Merchants (/admin/merchants), and Stores (/admin/stores),
+ * paired with the More menu (Activity, authenticator refresh, language, sign out).
  */
 export function buildFounderPrimaryNavItems(
   locale: Locale,
-  labels: { merchants: string; stores: string },
+  labels: { today: string; merchants: string; stores: string },
 ): FounderNavItemConfig[] {
   return [
+    {
+      key: "today",
+      href: `/${locale}/admin`,
+      label: labels.today,
+      isActive: (pathname, currentLocale) => pathname === `/${currentLocale}/admin`,
+    },
     {
       key: "merchants",
       href: `/${locale}/admin/merchants`,
@@ -36,10 +45,9 @@ export function buildFounderPrimaryNavItems(
     },
     {
       key: "stores",
-      href: `/${locale}/admin`,
+      href: `/${locale}/admin/stores`,
       label: labels.stores,
       isActive: (pathname, currentLocale) =>
-        pathname === `/${currentLocale}/admin` ||
         pathname === `/${currentLocale}/admin/stores` ||
         pathname.startsWith(`/${currentLocale}/admin/stores/`),
     },
@@ -109,24 +117,30 @@ export function FounderNav({
 }: {
   locale: Locale;
   csrf?: string;
-  errors: Record<string, string>;
+  errors: IdentityCopy["errors"];
   copy: {
     navLabel: string;
+    today: string;
     merchants: string;
     stores: string;
     more: string;
     activity: string;
+    verifyAuthenticator: string;
+    verifyAuthenticatorHint: string;
     language: string;
     signOut: string;
     closeMenu: string;
+    closeDialog: string;
   };
 }) {
   const pathname = usePathname();
   const navRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const verifyTriggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const locationKey = `${locale}:${pathname}`;
   const [openForLocation, setOpenForLocation] = useState<string | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const moreOpen = openForLocation === locationKey;
   const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     setOpenForLocation((prev) => {
@@ -136,9 +150,11 @@ export function FounderNav({
     });
   };
   const moreMenuId = useId();
+  const verifyDialogTitleId = useId();
   const otherLocale: Locale = locale === "ar" ? "en" : "ar";
 
   const items = buildFounderPrimaryNavItems(locale, {
+    today: copy.today,
     merchants: copy.merchants,
     stores: copy.stores,
   });
@@ -281,6 +297,19 @@ export function FounderNav({
             <NavIcon name="activity" />
             <span>{copy.activity}</span>
           </Link>
+          {csrf ? (
+            <button
+              ref={verifyTriggerRef}
+              type="button"
+              className="founder-locale-link"
+              onClick={() => {
+                setMoreOpen(false);
+                setVerifyOpen(true);
+              }}
+            >
+              {copy.verifyAuthenticator}
+            </button>
+          ) : null}
           <Suspense
             fallback={
               <Link className="founder-locale-link" href={`/${otherLocale}/admin`} lang={otherLocale}>
@@ -305,6 +334,27 @@ export function FounderNav({
           ) : null}
         </div>
       </div>
+
+      {csrf ? (
+        <FounderDialog
+          open={verifyOpen}
+          onClose={() => setVerifyOpen(false)}
+          titleId={verifyDialogTitleId}
+          title={copy.verifyAuthenticator}
+          triggerRef={verifyTriggerRef}
+          closeLabel={copy.closeDialog}
+        >
+          <p className="muted">{copy.verifyAuthenticatorHint}</p>
+          {verifyOpen ? (
+            <FounderMfaForm
+              locale={locale}
+              errors={errors}
+              csrf={csrf}
+              onCancel={() => setVerifyOpen(false)}
+            />
+          ) : null}
+        </FounderDialog>
+      ) : null}
     </nav>
   );
 }

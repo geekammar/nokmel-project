@@ -215,7 +215,7 @@ async function main() {
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(seed, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page.waitForURL("**/en/admin");
-    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
 
     stage = "dashboard hides step-up on initial load";
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
@@ -225,11 +225,14 @@ async function main() {
     await ageSession();
     stage = "browsing with stale verification never prompts for step-up";
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
     await expect(page.locator("#founder-mfa-code")).toHaveCount(0);
 
-    stage = "stale store creation requests step-up without losing input";
+    stage = "stale store creation on /admin/stores requests step-up without losing input";
+    await page.getByRole("navigation", { name: "Founder navigation" }).getByRole("link", { name: "Stores", exact: true }).click();
+    await page.waitForURL("**/en/admin/stores");
+    await expect(page.getByRole("heading", { name: "Stores", level: 1 })).toBeVisible();
     await page.locator("#store-name").fill("Isolated browser store");
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
     const stepUp = page.locator(".founder-step-up");
@@ -317,6 +320,10 @@ async function main() {
       .filter({ has: page.getByText("disable-browser@example.test", { exact: true }) })
       .getByRole("button", { name: "تعطيل الحساب", exact: true });
     await disableButton.click();
+    const disableDialog = page.getByRole("dialog");
+    await expect(disableDialog.getByRole("heading", { name: "تعطيل هذا الحساب؟" })).toBeVisible();
+    await expect(disableDialog.getByText("disable-browser@example.test", { exact: true })).toBeVisible();
+    await disableDialog.getByRole("button", { name: "تأكيد تعطيل الحساب", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(2);
     expect(await arabicStepUp.evaluateAll((prompts) => {
       const labels = prompts.map((prompt) => prompt.querySelector("label"));
@@ -326,6 +333,9 @@ async function main() {
     const disablePrompt = arabicStepUp.filter({ has: page.locator("h2:focus") });
     await disablePrompt.getByRole("button", { name: "إلغاء التحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(1);
+    await expect(disableDialog.getByRole("button", { name: "تأكيد تعطيل الحساب", exact: true })).toBeFocused();
+    await disableDialog.getByRole("button", { name: "إلغاء", exact: true }).click();
+    await expect(disableDialog).toHaveCount(0);
     await expect(disableButton).toBeFocused();
 
     stage = "Arabic step-up cancellation preserves the invitation input";
@@ -366,12 +376,17 @@ async function main() {
     await page.goto(`${origin}${storePath}`);
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
     await page.getByRole("button", { name: "إلغاء", exact: true }).click();
+    const revokeDialog = page.getByRole("dialog");
+    await expect(revokeDialog.getByRole("heading", { name: "إلغاء هذه الدعوة؟" })).toBeVisible();
+    await revokeDialog.getByRole("button", { name: "تأكيد إلغاء الدعوة", exact: true }).click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
     await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
-    await page.getByRole("button", { name: "إلغاء", exact: true }).click();
+    await expect(revokeDialog.getByRole("button", { name: "تأكيد إلغاء الدعوة", exact: true })).toBeFocused();
+    await revokeDialog.getByRole("button", { name: "تأكيد إلغاء الدعوة", exact: true }).click();
+    await expect(revokeDialog).toHaveCount(0);
     await expect.poll(async () => {
       const [stored] = await db.select().from(invitations).where(eq(invitations.id, issuedInvitations[0].id));
       return stored?.revokedAt !== null;
@@ -457,12 +472,17 @@ async function main() {
     await page.goto(`${origin}${storePath}`);
     await expect(page.locator(".founder-step-up")).toHaveCount(0);
     await disableButton.click();
+    const disableConfirmDialog = page.getByRole("dialog");
+    await expect(disableConfirmDialog.getByRole("heading", { name: "تعطيل هذا الحساب؟" })).toBeVisible();
+    await disableConfirmDialog.getByRole("button", { name: "تأكيد تعطيل الحساب", exact: true }).click();
     await expect(arabicStepUp).toBeVisible();
     await expect(arabicStepUp.getByRole("heading", { name: "تجديد التحقق" })).toBeFocused();
     await arabicStepUp.getByRole("textbox", { name: "رمز تطبيق المصادقة المكوّن من ستة أرقام" }).fill(await authenticatorCode(seed, true));
     await arabicStepUp.getByRole("button", { name: "تحقق", exact: true }).click();
     await expect(arabicStepUp).toHaveCount(0);
-    await disableButton.click();
+    await expect(disableConfirmDialog.getByRole("button", { name: "تأكيد تعطيل الحساب", exact: true })).toBeFocused();
+    await disableConfirmDialog.getByRole("button", { name: "تأكيد تعطيل الحساب", exact: true }).click();
+    await expect(disableConfirmDialog).toHaveCount(0);
     await expect.poll(async () => {
       const [stored] = await db.select({ status: users.status }).from(users).where(eq(users.id, disableTarget.id));
       return stored?.status;
@@ -558,7 +578,7 @@ async function main() {
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page.waitForURL("**/en/admin");
-    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
 
     expect(runtimeErrors).toHaveLength(0);
     console.log("Founder browser flow passed: narrow EN/AR enrollment and verified invitations, step-up, explicit retry, recovery, dedicated founder entry and merchant regression.");

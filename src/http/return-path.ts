@@ -61,7 +61,7 @@ function validStoreCursor(value: string): boolean {
   }
 }
 
-function validRootQuery(search: string): boolean {
+function validStoreListQuery(search: string): boolean {
   if (!search) return true;
   const params = new URLSearchParams(search);
   const entries = [...params.entries()];
@@ -246,8 +246,8 @@ export function assertFounderDestination(value: unknown, locale: string): string
   const { url, kind } = target;
   const search = url.search;
   const validQuery =
-    kind === "root"
-      ? validRootQuery(search)
+    kind === "root" || kind === "stores"
+      ? validStoreListQuery(search)
       : kind === "merchants"
         ? search === "" || validDiscoveryQuery(search)
         : kind === "profile"

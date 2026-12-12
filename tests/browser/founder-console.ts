@@ -12,12 +12,14 @@ import {
   channelConnections,
   channelUpdates,
   inventory,
+  memberships,
   products,
   productSkus,
   stores,
   users,
 } from "../../src/db/schema";
 import { issueSession } from "../../src/modules/identity";
+import { createDiscoveryProfile } from "../../src/modules/merchant-discovery";
 import { CSRF_COOKIE, SESSION_COOKIE } from "../../src/shared/cookies";
 import { createDisposableDatabase, openDatabase } from "../db/support";
 import { configureTestMfa, seedVerifiedFounder } from "../fixtures/founder-mfa";
@@ -317,18 +319,24 @@ async function main() {
       return route.continue();
     });
 
-    stage = "store list and lifecycle facts";
+    stage = "Today landing, navigation contract, and Stores directory";
     await open(page, `${origin}/en/admin`);
-    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Today", level: 1 })).toBeVisible();
     await expect(page.locator("header")).toHaveCount(1);
     await expect(page.locator("main")).toHaveCount(1);
     const founderNav = page.getByRole("navigation", { name: "Founder navigation" });
     await expect(founderNav).toHaveCount(1);
-    await expect(founderNav.getByRole("link", { name: "Stores", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(founderNav.getByRole("link", { name: "Today", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(founderNav.getByRole("link", { name: "Merchants", exact: true })).not.toHaveAttribute("aria-current", "page");
-    await expect(founderNav.getByRole("link", { name: "Today" })).toHaveCount(0);
+    await expect(founderNav.getByRole("link", { name: "Stores", exact: true })).not.toHaveAttribute("aria-current", "page");
     await expect(founderNav.getByRole("link", { name: "Analytics" })).toHaveCount(0);
     await expect(page.locator("header a[href*='/app'], nav a[href*='/app']")).toHaveCount(0);
+    await expect(page.getByText("Nothing needs attention right now", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Due follow-ups", exact: true })).toHaveAttribute("href", "/en/admin/merchants?followUp=due");
+    await expect(page.getByRole("link", { name: "Active pilots", exact: true })).toHaveAttribute("href", "/en/admin/merchants?pilotState=participating");
+    await expect(page.getByRole("link", { name: "Console ready store", exact: true })).toBeVisible();
+    await assertNoOverflow(page);
+
     const moreToggle = founderNav.getByRole("button", { name: "More", exact: true });
     await expect(moreToggle).toBeEnabled({ timeout: 20_000 });
     await assertTouchTarget(moreToggle);
@@ -338,9 +346,50 @@ async function main() {
       "href",
       "/en/admin/audit?scope=platform",
     );
+    await expect(founderNav.getByRole("button", { name: "Verify authenticator", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
     await expect(moreToggle).toBeFocused();
+
+    stage = "Today populated and capped attention states plus invalid legacy cursor";
+    await createDiscoveryProfile(db, founder.principal, {
+      operationKey: randomUUID(),
+      fields: {
+        displayName: "Today urgent merchant",
+        followUpDate: "2026-12-01",
+        nextAction: "Follow up on catalog",
+        pilotState: "participating",
+      },
+    });
+    await open(page, `${origin}/en/admin`);
+    const attentionSection = page.locator("section[aria-labelledby=today-attention-title]");
+    await expect(attentionSection.getByText("Items: 2", { exact: true })).toBeVisible();
+    await expect(attentionSection.getByRole("link", { name: "Today urgent merchant" }).first()).toBeVisible();
+    await expect(attentionSection.getByText("Overdue:", { exact: false })).toBeVisible();
+
+    for (let idx = 0; idx < 18; idx += 1) {
+      await createDiscoveryProfile(db, founder.principal, {
+        operationKey: randomUUID(),
+        fields: {
+          displayName: `Today queued merchant ${idx + 1}`,
+          followUpDate: "2026-12-02",
+        },
+      });
+    }
+    await open(page, `${origin}/en/admin`);
+    await expect(attentionSection.getByText("Items: 20", { exact: true })).toBeVisible();
+    await expect(attentionSection.getByText("Showing 20 items; more may exist.", { exact: true })).toBeVisible();
+
+    await open(page, `${origin}/en/admin?cursor=invalid-legacy-cursor`);
+    await expect(page).toHaveURL(/\/en\/admin\?cursor=invalid-legacy-cursor$/);
+    await expect(page.getByText("That store page link is no longer valid.", { exact: false })).toBeVisible();
+
+    stage = "Stores directory, pagination, legacy cursor redirect, and return path";
+    await founderNav.getByRole("link", { name: "Stores", exact: true }).click();
+    await expect(page).toHaveURL(/\/en\/admin\/stores$/);
+    await expect(page.getByRole("heading", { name: "Stores", level: 1 })).toBeVisible();
+    await expect(founderNav.getByRole("link", { name: "Stores", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(founderNav.getByRole("link", { name: "Today", exact: true })).not.toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("link", { name: "Console unready draft" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console suspended store" })).toBeVisible();
@@ -349,12 +398,53 @@ async function main() {
     await expect(page.getByText("Suspended").first()).toBeVisible();
     await assertNoOverflow(page);
 
+    await db.insert(stores).values(
+      Array.from({ length: 19 }, (_, idx) => ({
+        name: `Console paged store ${String(idx + 1).padStart(2, "0")}`,
+        status: "draft" as const,
+        createdBy: founderUser.id,
+        createdAt: new Date(Date.now() - (idx + 10) * 60_000),
+      })),
+    );
+    await open(page, `${origin}/en/admin/stores`);
+    const storesNextLink = page.getByRole("link", { name: "Next page", exact: true });
+    await expect(storesNextLink).toBeVisible();
+    const storesNextHref = await storesNextLink.getAttribute("href");
+    expect(storesNextHref).toContain("/en/admin/stores?cursor=");
+    const validStoreCursor = new URL(storesNextHref!, origin).searchParams.get("cursor")!;
+    await storesNextLink.click();
+    await expect(page).toHaveURL(new RegExp(`/en/admin/stores\\?cursor=${validStoreCursor}$`));
+    await expect(page.getByRole("link", { name: "First page", exact: true })).toBeVisible();
+
+    const anonStoresCtx = await browser.newContext({ ignoreHTTPSErrors: productionBuild });
+    try {
+      const anonStores = await anonStoresCtx.request.get(`${origin}/en/admin/stores?cursor=${validStoreCursor}`, { maxRedirects: 0 });
+      expect(anonStores.status()).toBe(307);
+      expect(anonStores.headers().location).toContain(`/en/admin/login?next=${encodeURIComponent(`/en/admin/stores?cursor=${validStoreCursor}`)}`);
+    } finally {
+      await anonStoresCtx.close();
+    }
+
+    await open(page, `${origin}/en/admin?cursor=${validStoreCursor}`);
+    await expect(page).toHaveURL(new RegExp(`/en/admin/stores\\?cursor=${validStoreCursor}$`));
+
+    await moreToggle.click();
+    await founderNav.locator("a[lang=ar]").click();
+    await expect(page).toHaveURL(new RegExp(`/ar/admin/stores\\?cursor=${validStoreCursor}$`));
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+
+    await open(page, `${origin}/en/admin/stores?cursor=bad-cursor`);
+    await expect(page.getByText("That page link is no longer valid. Showing the newest stores.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
+
     stage = "responsive, theme, direction, focus and touch matrix";
     const matrix = [
       { locale: "en" as const, width: 320, scheme: "light" as const },
       { locale: "ar" as const, width: 320, scheme: "dark" as const },
       { locale: "en" as const, width: 360, scheme: "dark" as const },
       { locale: "ar" as const, width: 360, scheme: "light" as const },
+      { locale: "en" as const, width: 390, scheme: "light" as const },
+      { locale: "ar" as const, width: 430, scheme: "dark" as const },
       { locale: "en" as const, width: 768, scheme: "light" as const },
       { locale: "ar" as const, width: 768, scheme: "dark" as const },
       { locale: "en" as const, width: 1280, scheme: "light" as const },
@@ -363,9 +453,16 @@ async function main() {
     for (const item of matrix) {
       await page.setViewportSize({ width: item.width, height: 800 });
       await page.emulateMedia({ colorScheme: item.scheme });
+      await open(page, `${origin}/${item.locale}/admin`);
+      await assertNoOverflow(page);
+      await open(page, `${origin}/${item.locale}/admin/stores`);
+      await assertNoOverflow(page);
       await open(page, `${origin}/${item.locale}/admin/stores/${ready.id}`);
       await expect(page.locator("html")).toHaveAttribute("dir", item.locale === "ar" ? "rtl" : "ltr");
       await expect(page.getByRole("heading", { name: "Console ready store", level: 1 })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: item.locale === "ar" ? "تنقل المؤسس" : "Founder navigation" })
+        .getByRole("link", { name: item.locale === "ar" ? "المتاجر" : "Stores", exact: true }))
+        .toHaveAttribute("aria-current", "page");
       await expect.poll(async () => {
         try {
           return await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
@@ -804,8 +901,10 @@ async function main() {
     await expect(controlPanel.locator("dd.numeric")).toHaveText("28");
     await expect(controlPanel.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled();
 
-    stage = "Support Lite distinguishes setup, unknown, stale, degraded and unverified storefront evidence";
+    stage = "Support Lite distinguishes setup, unknown, stale, degraded and unverified storefront evidence without duplication";
     const supportPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Support Lite" }) });
+    await expect(supportPanel.getByText("Readiness facts", { exact: true })).toHaveCount(0);
+    await expect(supportPanel.getByText("Configured order intake", { exact: true })).toHaveCount(0);
     await expect(supportPanel.getByText("A verified setup or connection is not proof", { exact: false })).toBeVisible();
     await expect(supportPanel.getByText("Notification bot")).toBeVisible();
     await expect(supportPanel.getByText("Not configured", { exact: true }).first()).toBeVisible();
@@ -829,6 +928,7 @@ async function main() {
       status: "failed", telegramChatId: "fixture-chat", receivedAt: new Date(Date.now() - 1000), lastErrorCode: "provider_rejected",
     });
     await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(supportPanel.getByText("Actionable bot issue detected", { exact: true })).toBeVisible();
     await expect(supportPanel.getByText("Degraded", { exact: true })).toBeVisible();
     await expect(supportPanel.getByText("Provider rejected", { exact: true })).toBeVisible();
 
@@ -848,17 +948,22 @@ async function main() {
     await expect(page.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-support-evidence-360-light.png`, fullPage: true });
 
-    stage = "store-scoped audit, filters and pagination";
+    stage = "store-scoped audit, collapsed filter disclosure, active chips, and pagination";
     await page.getByRole("link", { name: "Store activity", exact: true }).first().click();
     await expect(page).toHaveURL(new RegExp(`/en/admin/audit\\?scope=store&storeId=${ready.id}`));
     await expect(page.getByRole("heading", { name: "Administrative activity" })).toBeVisible();
+    await expect(founderNav.getByRole("button", { name: "More", exact: true })).toHaveAttribute("data-active", "true");
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toBeVisible();
     await expect(page.locator(".audit-list").getByText("Founder verified authenticator", { exact: true })).toHaveCount(0);
+    await expect(page.locator("#audit-action")).not.toBeVisible();
+    await page.locator(".founder-filter-summary").click();
+    await expect(page.locator("#audit-action")).toBeVisible();
     await page.locator("#audit-action").selectOption("store.activate");
     await page.getByRole("button", { name: "Apply filters", exact: true }).click();
     await expect(page).toHaveURL(/action=store\.activate/);
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toBeVisible();
     await expect(page.locator(".audit-list").getByText("New orders paused", { exact: true })).toHaveCount(0);
+    await expect(page.locator(".founder-filter-chip")).toHaveCount(1);
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.locator(".founder-nav").getByRole("link", { name: "Activity", exact: true }))
       .toHaveAttribute("aria-current", "page");
@@ -879,18 +984,24 @@ async function main() {
     await nextLink.click();
     await expect(page).toHaveURL(/cursor=/);
     await expect(page).toHaveURL(/action=store\.create/);
+    await page.locator(".founder-filter-summary").click();
     await expect(page.locator("#audit-action")).toHaveValue("store.create");
     expect(await page.locator(".audit-list li").count()).toBe(5);
 
-    stage = "platform-only audit scope";
+    stage = "platform-only audit scope and filtered-empty state";
     await open(page, `${origin}/en/admin/audit?scope=platform`);
     await expect(page.locator(".audit-list").getByText("Founder verified authenticator", { exact: true }).first()).toBeVisible();
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Founder security and platform-only events.")).toBeVisible();
+    await page.locator(".founder-filter-summary").click();
     await page.locator("#audit-reason").selectOption("security");
     await page.getByRole("button", { name: "Apply filters", exact: true }).click();
     await expect(page).toHaveURL(/reason=security/);
     await expect(page.locator(".audit-list").getByText("Founder verified authenticator", { exact: true }).first()).toBeVisible();
+    await page.locator(".founder-filter-chip").click();
+    await expect(page).toHaveURL(/\/en\/admin\/audit\?scope=platform$/);
+    await open(page, `${origin}/en/admin/audit?scope=platform&action=store.activate`);
+    await expect(page.getByText("No matching activity", { exact: true })).toBeVisible();
     await open(page, `${origin}/en/admin/audit?scope=platform&storeId=${ready.id}`);
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toHaveCount(0);
     await assertNoOverflow(page);
@@ -943,12 +1054,43 @@ async function main() {
     await expect(keyboardDialog).toHaveCount(0);
     await expect(pauseAction).toBeFocused();
 
-    stage = "existing invitation flow remains present";
+    stage = "existing invitation flow and accessible revocation dialog";
     await expect(page.locator("#invite-email")).toBeVisible();
     await page.locator("#invite-email").fill("console-invite@example.test");
     await page.getByRole("button", { name: "Create invitation", exact: true }).click();
     await expect(page.locator("#invite-link")).toBeVisible();
     await expect(page.locator("#invite-code")).toBeVisible();
+    const revokeBtn = page.getByRole("button", { name: "Revoke", exact: true }).first();
+    await revokeBtn.click();
+    const revokeConfirmDialog = page.getByRole("dialog");
+    await expect(revokeConfirmDialog.getByRole("heading", { name: "Revoke this invitation?" })).toBeVisible();
+    await expect(revokeConfirmDialog.getByText("console-invite@example.test", { exact: true })).toBeVisible();
+    await revokeConfirmDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(revokeConfirmDialog).toHaveCount(0);
+    await expect(revokeBtn).toBeFocused();
+    await revokeBtn.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Revoke invitation", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    const [memberTarget] = await db.insert(users).values({
+      email: "console-disable@example.test", passwordHash,
+    }).returning({ id: users.id });
+    await db.insert(memberships).values({
+      storeId: ready.id, userId: memberTarget.id, role: "member", status: "active",
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const disableMemberBtn = page.getByRole("button", { name: "Disable account", exact: true }).first();
+    await disableMemberBtn.click();
+    const disableConfirmDialog = page.getByRole("dialog");
+    await expect(disableConfirmDialog.getByRole("heading", { name: "Disable this account?" })).toBeVisible();
+    await expect(disableConfirmDialog.getByText("console-disable@example.test", { exact: true })).toBeVisible();
+    await disableConfirmDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(disableConfirmDialog).toHaveCount(0);
+    await expect(disableMemberBtn).toBeFocused();
+    await disableMemberBtn.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disable account", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
 
     stage = "desktop screenshots";
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -957,7 +1099,7 @@ async function main() {
     await assertNoOverflow(page);
     await expect(page.getByRole("button", { name: "Pause new orders", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-store-ready-1280-light.png`, fullPage: true });
-    await open(page, `${origin}/en/admin`);
+    await open(page, `${origin}/en/admin/stores`);
     await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-store-list-1280-light.png`, fullPage: true });
 

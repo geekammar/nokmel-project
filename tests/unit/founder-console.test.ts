@@ -10,6 +10,7 @@ import { buildFounderPrimaryNavItems } from "../../src/ui/founder-nav";
 import {
   availableControlAction,
   effectiveAcceptance,
+  isPastCairoDate,
   isReady,
   missingReadiness,
   reconcileControlSnapshot,
@@ -175,19 +176,35 @@ test("pagination links preserve scope, store and allowlisted filters", () => {
   expect(href).not.toContain("targetId");
 });
 
-test("Founder navigation contract preserves Stores and Merchants without dead Today or Analytics routes", () => {
-  const enItems = buildFounderPrimaryNavItems("en", { merchants: "Merchants", stores: "Stores" });
+test("Founder navigation contract exposes Today, Merchants, and Stores with accurate nested active states", () => {
+  const enItems = buildFounderPrimaryNavItems("en", {
+    today: "Today",
+    merchants: "Merchants",
+    stores: "Stores",
+  });
   expect(enItems.map(({ key, href, label }) => ({ key, href, label }))).toEqual([
+    { key: "today", href: "/en/admin", label: "Today" },
     { key: "merchants", href: "/en/admin/merchants", label: "Merchants" },
-    { key: "stores", href: "/en/admin", label: "Stores" },
+    { key: "stores", href: "/en/admin/stores", label: "Stores" },
   ]);
-  const [merchants, stores] = enItems;
-  expect(stores.isActive("/en/admin", "en")).toBe(true);
+  const [today, merchants, stores] = enItems;
+  expect(today.isActive("/en/admin", "en")).toBe(true);
+  expect(today.isActive("/en/admin/stores", "en")).toBe(false);
+  expect(today.isActive("/en/admin/merchants", "en")).toBe(false);
+  expect(stores.isActive("/en/admin", "en")).toBe(false);
+  expect(stores.isActive("/en/admin/stores", "en")).toBe(true);
   expect(stores.isActive("/en/admin/stores/00000000-0000-4000-8000-000000000001", "en")).toBe(true);
   expect(stores.isActive("/en/admin/merchants", "en")).toBe(false);
   expect(merchants.isActive("/en/admin/merchants", "en")).toBe(true);
   expect(merchants.isActive("/en/admin/merchants/00000000-0000-4000-8000-000000000001", "en")).toBe(true);
   expect(merchants.isActive("/en/admin", "en")).toBe(false);
+});
+
+test("Cairo calendar helper flags overdue dates strictly before today", () => {
+  expect(isPastCairoDate("2026-12-11", "2026-12-12")).toBe(true);
+  expect(isPastCairoDate("2026-12-12", "2026-12-12")).toBe(false);
+  expect(isPastCairoDate("2026-12-13", "2026-12-12")).toBe(false);
+  expect(isPastCairoDate(null, "2026-12-12")).toBe(false);
 });
 
 test("Founder locale switcher preserves per-route allowlisted context and rejects unsafe queries", () => {
@@ -202,6 +219,10 @@ test("Founder locale switcher preserves per-route allowlisted context and reject
 
   expect(buildFounderLocaleHref("/en/admin", `cursor=${storeCursor}&extra=drop`, "ar"))
     .toBe(`/ar/admin?cursor=${storeCursor}`);
+  expect(buildFounderLocaleHref("/en/admin/stores", `cursor=${storeCursor}&extra=drop`, "ar"))
+    .toBe(`/ar/admin/stores?cursor=${storeCursor}`);
+  expect(buildFounderLocaleHref("/en/admin/stores", "cursor=not-valid-base64", "ar"))
+    .toBe("/ar/admin/stores");
   expect(buildFounderLocaleHref("/en/admin", "cursor=not-valid-base64", "ar"))
     .toBe("/ar/admin");
 
