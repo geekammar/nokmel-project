@@ -13,8 +13,8 @@
 | Staging/QA | تحقق المراجع من نشر `dpl_5ctxHPBWHmbb2Yv4cvssL1iwKBrX` (READY) ومن `/api/healthz` على QA: HTTP 200، status ok، SHA مطابق. |
 | Neon Staging | تحقق مباشر من سجل 32 ترحيلًا؛ آخره 0031 (SHA-256 `67e9ca75f3268800c496b6fbf85bbcffdd7e885d53174c80276427e4a3d3774f`). المنح الفعلية: SELECT/INSERT على جداول البحث الأربعة والتدقيق، UPDATE محصور في أعمدة discovery_profiles المعتمدة، لا DELETE/TRUNCATE أو UPDATE على جداول الأدلة/التدقيق. |
 | عزل Staging | Firewall v5 نشط: قاعدتا منع auth/admin/invite وstorefront webhook على غير مضيف QA. |
-| Telegram | اتصال واحد نشط، عنوان webhook المسجل يطابق Telegram Ingress، وNOKMEL_DASHBOARD_ORIGIN في مشروع ingress يطابق QA. طلبا POST دون سر وبسر عشوائي مرفوضان 401. آخر تحديث معالج مرصود 6 ديسمبر؛ ليس إثباتًا للتسليم بعد هذا النشر. **getWebhookInfo المباشر لم يُثبت:** مفتاح القناة Sensitive غير قابل للاسترجاع من Vercel. لا تغيير للـwebhook. |
-| الجولة المصادق عليها | الوصول المحمي إلى QA ناجح لكن مسار إدارة التجار يعيد توجيه غير المصادق إلى صفحة دخول Nokmel. **لم تكتمل جولة Founder المصادق عليها**؛ لا تجاوز للمصادقة أو توليد جلسة مصطنعة. |
+| Telegram | اتصال واحد نشط، عنوان webhook المسجل يطابق Telegram Ingress، وNOKMEL_DASHBOARD_ORIGIN في مشروع ingress يطابق QA. طلبا POST دون سر وبسر عشوائي مرفوضان 401. اختبار المالك الفعلي في 12 ديسمبر: ظهرت واجهة المتجر بعد /start، وتحقق المراجع مباشرة من ثلاثة تحديثات browse processed بين 11:53:55 و11:54:56 UTC بلا last_error_code على الاتصال المعتمد، وQA health أكد SHA الدمج. قبول smoke للتسليم الفعلي ناجح؛ لا يعادل getWebhookInfo أو قبول Android الكامل. **getWebhookInfo المباشر لم يُثبت:** مفتاح القناة Sensitive غير قابل للاسترجاع من Vercel. لا تغيير للـwebhook. |
+| الجولة المصادق عليها | الوصول المحمي إلى QA ناجح لكن مسار إدارة التجار يعيد توجيه غير المصادق إلى صفحة دخول Nokmel. صورة المالك على هاتف فعلي تؤكد فتح لوحة المنصة العربية بعد تسجيل الدخول؛ بقي فتح صفحة التجار وجولة F02 المحددة. لا تجاوز للمصادقة أو توليد جلسة مصطنعة. |
 | القبول الميداني | Telegram Android 05، Founder MFA وقبول الدعوة على جهاز فعلي مؤجلة. |
 | Production | لم يُمس ولم يُنشر إليه؛ يحتاج قرار المالك. |
 
