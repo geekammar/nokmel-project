@@ -186,3 +186,27 @@ test("follow-up presentation uses the Cairo calendar without inventing dates", (
   expect(isPastDate("2026-12-11", "2026-12-11")).toBe(false);
   expect(isPastDate(null, "2026-12-11")).toBe(false);
 });
+
+test("progressive directory filter copy distinguishes states and reset affordances", () => {
+  for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
+    expect(copy.directory.removeFilter).toContain("{label}");
+    expect(copy.directory.showAllAttention).toContain("{count}");
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.emptyTitle);
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.noResultsTitle);
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.emptyCursorTitle);
+    expect(copy.directory.quickDue).toMatch(/due|مستحقة/i);
+    expect(copy.directory.quickPilot).toMatch(/pilot|تجار/i);
+    expect(copy.directory.quickArchived).toMatch(/archiv|مؤرشفة/i);
+    expect(copy.directory.quickAll).toMatch(/active|نشط/i);
+    expect(copy.directory.resetAll).toMatch(/reset|تعيين/i);
+  }
+});
+
+test("journey and profile snapshot copy keep disclosures bounded and read-only", () => {
+  for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
+    expect(copy.journey.showAllMilestones).toContain("{count}");
+    expect(copy.profile.snapshotTitle).not.toBe(copy.profile.editTitle);
+    expect(copy.profile.editDisclosure).toMatch(/edit|تعديل/i);
+    expect(copy.profile.recordSection).toMatch(/record|تسجيل/i);
+  }
+});

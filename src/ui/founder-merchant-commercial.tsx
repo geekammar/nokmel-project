@@ -456,9 +456,132 @@ export function MerchantCommercial({
         </details>
       </section>
 
+      <section className="panel" aria-labelledby="merchant-commercial-history">
+        <h2 id="merchant-commercial-history">{copy.profile.historyTitle}</h2>
+        <p className="muted">{copy.profile.historyDescription}</p>
+        {action.notice && !history.some(({ id }) => id === activeRecord.target?.id)
+          ? <p className="form-success" role="status">{action.notice}</p> : null}
+        {history.length === 0 ? <p className="muted">{copy.profile.historyEmpty}</p> : (
+          <ul className="merchant-evidence-list">
+            {history.map((record) => {
+              const retracted = record.retractionReason !== null || record.isRetraction;
+              return (
+                <li key={record.id} className="merchant-evidence-item">
+                  {activeRecord.target?.id === record.id ? <>
+                    {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                    {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
+                    {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
+                  </> : null}
+                  <div className="merchant-evidence-head">
+                    <h3>{copy.status.recordType[record.recordType]}</h3>
+                    <div className="merchant-badges">
+                      <span className={`badge ${record.effective ? "badge-tone-success" : "badge-tone-neutral"}`}>
+                        {retracted ? copy.common.retracted : record.effective ? copy.common.effective : copy.common.superseded}
+                      </span>
+                      <span className="badge badge-tone-neutral">{localized(copy.status.source, record.source) ?? record.source}</span>
+                      {record.storeId ? (
+                        <span className="badge badge-tone-neutral">
+                          {copy.notes.storeAtTime}: {storeLabels[record.storeId] ?? copy.common.unknown}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <dl className="merchant-evidence-meta">
+                    {record.amountMinor !== null ? (
+                      <div><dt>{copy.fields.amount}</dt><dd className="numeric" dir="ltr">{formatMinorUnits(record.amountMinor)} {record.currency}</dd></div>
+                    ) : null}
+                    {record.recordType === "response" && record.responseState ? (
+                      <div><dt>{copy.fields.responseState}</dt><dd>{localized(copy.status.response, record.responseState) ?? record.responseState}</dd></div>
+                    ) : null}
+                    {record.offerTerms ? <div><dt>{copy.fields.offerTerms}</dt><dd dir="auto">{record.offerTerms}</dd></div> : null}
+                    {record.billingInterval ? <div><dt>{copy.fields.billingInterval}</dt><dd>{copy.status.interval[record.billingInterval]}</dd></div> : null}
+                    {record.offerId ? <div><dt>{copy.fields.offerId}</dt><dd className="numeric" dir="ltr">{record.offerId}</dd></div> : null}
+                    <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, record.observedAt)} UTC</dd></div>
+                    <div><dt>{copy.fields.createdAt}</dt><dd>{formatFounderDateTime(locale, record.createdAt)} UTC</dd></div>
+                    {record.reference ? <div><dt>{copy.fields.reference}</dt><dd dir="auto">{record.reference}</dd></div> : null}
+                    {record.notes ? <div><dt>{copy.fields.notes}</dt><dd dir="auto">{record.notes}</dd></div> : null}
+                    {record.retractionReason ? <div><dt>{copy.fields.retractionReason}</dt><dd dir="auto">{record.retractionReason}</dd></div> : null}
+                  </dl>
+                  {record.effective && !retracted ? (
+                    <div className="merchant-evidence-actions">
+                      <details className="merchant-evidence-detail">
+                        <summary>{copy.profile.correct}</summary>
+                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, record)}>
+                          <fieldset disabled={!canOffer}>
+                            {record.recordType === "offer" ? (
+                              <>
+                                <div className="merchant-field-grid">
+                                  <TextField name="amount" label={copy.fields.amount} required dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor).replaceAll(",", "") : ""} />
+                                  <SelectField name="currency" label={copy.fields.currency} required defaultValue={record.currency ?? "EGP"} options={currencies.map((value) => ({ value, label: value }))} />
+                                  <SelectField name="billingInterval" label={copy.fields.billingInterval} required defaultValue={record.billingInterval ?? "one_time"} options={options(copy.status.interval, intervals)} />
+                                </div>
+                                <TextAreaField name="offerTerms" label={copy.fields.offerTerms} required maxLength={1000} rows={2} defaultValue={record.offerTerms ?? ""} dir="auto" />
+                              </>
+                            ) : null}
+                            {record.recordType === "response" ? (
+                              <SelectField name="responseState" label={copy.fields.responseState} required defaultValue={record.responseState ?? ""} options={options(copy.status.response, responseStates)} />
+                            ) : null}
+                            {record.recordType === "payment" ? (
+                              <div className="merchant-field-grid">
+                                <TextField name="amount" label={copy.fields.amount} required dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor) : ""} />
+                                <SelectField name="currency" label={copy.fields.currency} required defaultValue={record.currency ?? "EGP"} options={currencies.map((value) => ({ value, label: value }))} />
+                              </div>
+                            ) : null}
+                            {record.recordType === "renewal" ? (
+                              <div className="merchant-field-grid">
+                                <SelectField name="billingInterval" label={copy.fields.billingInterval} required defaultValue={record.billingInterval ?? "monthly"} options={options(copy.status.interval, renewalIntervals)} />
+                                <TextField name="amount" label={copy.profile.amountOptional} dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor) : ""} />
+                                <SelectField name="currency" label={copy.profile.currencyOptional} includeEmpty={copy.profile.currencyOptional} defaultValue={record.currency ?? ""} options={currencies.map((value) => ({ value, label: value }))} />
+                              </div>
+                            ) : null}
+                            <div className="merchant-field-grid">
+                              <SelectField name="source" label={copy.fields.source} required defaultValue={record.source} options={sourceOptions(copy)} />
+                              <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required defaultValue={utcInputValue(record.observedAt)} />
+                              <TextField name="reference" label={copy.fields.reference} maxLength={240} defaultValue={record.reference ?? ""} dir="ltr" />
+                            </div>
+                            <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} defaultValue={record.notes ?? ""} dir="auto" />
+                          </fieldset>
+                          <CheckField key={offerEpoch} name="confirm" label={copy.profile.correctConfirm} required />
+                          <button className="button button-small" type="submit" disabled={!canOffer}>
+                            {action.pending ? copy.common.saving : copy.profile.correct}
+                          </button>
+                        </form>
+                          {action.stepUp.required && activeRecord.matches(record.id, "correct") ? (
+                            <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
+                          ) : null}
+                      </details>
+                      <details className="merchant-evidence-detail">
+                        <summary>{copy.profile.retract}</summary>
+                        <form className="merchant-form" onSubmit={(event) => submitRetraction(event, record.id)}>
+                          <fieldset disabled={!canOffer}>
+                            <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" />
+                            <CheckField name="confirm" label={copy.profile.retractConfirm} required />
+                          </fieldset>
+                          <button className="button button-secondary button-small" type="submit" disabled={!canOffer}>
+                            {copy.profile.retract}
+                          </button>
+                        </form>
+                          {action.stepUp.required && activeRecord.matches(record.id, "retract") ? (
+                            <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
+                          ) : null}
+                      </details>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {action.blocked ? (
+          <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+            {copy.common.reload}
+          </button>
+        ) : null}
+        <p className="form-note">{copy.profile.correctionNote}</p>
+      </section>
       <section className="panel" aria-labelledby="merchant-commercial-record">
-        <h2 id="merchant-commercial-record">{copy.profile.recordOffer}</h2>
-        <p className="muted">{copy.profile.correctionNote}</p>
+        <h2 id="merchant-commercial-record">{copy.profile.recordSection}</h2>
+        <p className="muted">{copy.profile.recordSectionBody}</p>
         {archived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
         {formError ? <p className="form-error" role="alert">{formError}</p> : null}
         <p className="form-note">{copy.common.evidenceScope}: <bdi>{current.storeName ?? copy.common.profileOnly}</bdi></p>
@@ -592,129 +715,6 @@ export function MerchantCommercial({
         </details>
       </section>
 
-      <section className="panel" aria-labelledby="merchant-commercial-history">
-        <h2 id="merchant-commercial-history">{copy.profile.historyTitle}</h2>
-        <p className="muted">{copy.profile.historyDescription}</p>
-        {action.notice && !history.some(({ id }) => id === activeRecord.target?.id)
-          ? <p className="form-success" role="status">{action.notice}</p> : null}
-        {history.length === 0 ? <p className="muted">{copy.profile.historyEmpty}</p> : (
-          <ul className="merchant-evidence-list">
-            {history.map((record) => {
-              const retracted = record.retractionReason !== null || record.isRetraction;
-              return (
-                <li key={record.id} className="merchant-evidence-item">
-                  {activeRecord.target?.id === record.id ? <>
-                    {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
-                    {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
-                    {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
-                  </> : null}
-                  <div className="merchant-evidence-head">
-                    <h3>{copy.status.recordType[record.recordType]}</h3>
-                    <div className="merchant-badges">
-                      <span className={`badge ${record.effective ? "badge-tone-success" : "badge-tone-neutral"}`}>
-                        {retracted ? copy.common.retracted : record.effective ? copy.common.effective : copy.common.superseded}
-                      </span>
-                      <span className="badge badge-tone-neutral">{localized(copy.status.source, record.source) ?? record.source}</span>
-                      {record.storeId ? (
-                        <span className="badge badge-tone-neutral">
-                          {copy.notes.storeAtTime}: {storeLabels[record.storeId] ?? copy.common.unknown}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <dl className="merchant-evidence-meta">
-                    {record.amountMinor !== null ? (
-                      <div><dt>{copy.fields.amount}</dt><dd className="numeric" dir="ltr">{formatMinorUnits(record.amountMinor)} {record.currency}</dd></div>
-                    ) : null}
-                    {record.recordType === "response" && record.responseState ? (
-                      <div><dt>{copy.fields.responseState}</dt><dd>{localized(copy.status.response, record.responseState) ?? record.responseState}</dd></div>
-                    ) : null}
-                    {record.offerTerms ? <div><dt>{copy.fields.offerTerms}</dt><dd dir="auto">{record.offerTerms}</dd></div> : null}
-                    {record.billingInterval ? <div><dt>{copy.fields.billingInterval}</dt><dd>{copy.status.interval[record.billingInterval]}</dd></div> : null}
-                    {record.offerId ? <div><dt>{copy.fields.offerId}</dt><dd className="numeric" dir="ltr">{record.offerId}</dd></div> : null}
-                    <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, record.observedAt)} UTC</dd></div>
-                    <div><dt>{copy.fields.createdAt}</dt><dd>{formatFounderDateTime(locale, record.createdAt)} UTC</dd></div>
-                    {record.reference ? <div><dt>{copy.fields.reference}</dt><dd dir="auto">{record.reference}</dd></div> : null}
-                    {record.notes ? <div><dt>{copy.fields.notes}</dt><dd dir="auto">{record.notes}</dd></div> : null}
-                    {record.retractionReason ? <div><dt>{copy.fields.retractionReason}</dt><dd dir="auto">{record.retractionReason}</dd></div> : null}
-                  </dl>
-                  {record.effective && !retracted ? (
-                    <div className="merchant-evidence-actions">
-                      <details className="merchant-evidence-detail">
-                        <summary>{copy.profile.correct}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, record)}>
-                          <fieldset disabled={!canOffer}>
-                            {record.recordType === "offer" ? (
-                              <>
-                                <div className="merchant-field-grid">
-                                  <TextField name="amount" label={copy.fields.amount} required dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor).replaceAll(",", "") : ""} />
-                                  <SelectField name="currency" label={copy.fields.currency} required defaultValue={record.currency ?? "EGP"} options={currencies.map((value) => ({ value, label: value }))} />
-                                  <SelectField name="billingInterval" label={copy.fields.billingInterval} required defaultValue={record.billingInterval ?? "one_time"} options={options(copy.status.interval, intervals)} />
-                                </div>
-                                <TextAreaField name="offerTerms" label={copy.fields.offerTerms} required maxLength={1000} rows={2} defaultValue={record.offerTerms ?? ""} dir="auto" />
-                              </>
-                            ) : null}
-                            {record.recordType === "response" ? (
-                              <SelectField name="responseState" label={copy.fields.responseState} required defaultValue={record.responseState ?? ""} options={options(copy.status.response, responseStates)} />
-                            ) : null}
-                            {record.recordType === "payment" ? (
-                              <div className="merchant-field-grid">
-                                <TextField name="amount" label={copy.fields.amount} required dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor) : ""} />
-                                <SelectField name="currency" label={copy.fields.currency} required defaultValue={record.currency ?? "EGP"} options={currencies.map((value) => ({ value, label: value }))} />
-                              </div>
-                            ) : null}
-                            {record.recordType === "renewal" ? (
-                              <div className="merchant-field-grid">
-                                <SelectField name="billingInterval" label={copy.fields.billingInterval} required defaultValue={record.billingInterval ?? "monthly"} options={options(copy.status.interval, renewalIntervals)} />
-                                <TextField name="amount" label={copy.profile.amountOptional} dir="ltr" defaultValue={record.amountMinor !== null ? minorUnitsToInput(record.amountMinor) : ""} />
-                                <SelectField name="currency" label={copy.profile.currencyOptional} includeEmpty={copy.profile.currencyOptional} defaultValue={record.currency ?? ""} options={currencies.map((value) => ({ value, label: value }))} />
-                              </div>
-                            ) : null}
-                            <div className="merchant-field-grid">
-                              <SelectField name="source" label={copy.fields.source} required defaultValue={record.source} options={sourceOptions(copy)} />
-                              <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required defaultValue={utcInputValue(record.observedAt)} />
-                              <TextField name="reference" label={copy.fields.reference} maxLength={240} defaultValue={record.reference ?? ""} dir="ltr" />
-                            </div>
-                            <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} defaultValue={record.notes ?? ""} dir="auto" />
-                          </fieldset>
-                          <CheckField key={offerEpoch} name="confirm" label={copy.profile.correctConfirm} required />
-                          <button className="button button-small" type="submit" disabled={!canOffer}>
-                            {action.pending ? copy.common.saving : copy.profile.correct}
-                          </button>
-                        </form>
-                          {action.stepUp.required && activeRecord.matches(record.id, "correct") ? (
-                            <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
-                          ) : null}
-                      </details>
-                      <details className="merchant-evidence-detail">
-                        <summary>{copy.profile.retract}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitRetraction(event, record.id)}>
-                          <fieldset disabled={!canOffer}>
-                            <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" />
-                            <CheckField name="confirm" label={copy.profile.retractConfirm} required />
-                          </fieldset>
-                          <button className="button button-secondary button-small" type="submit" disabled={!canOffer}>
-                            {copy.profile.retract}
-                          </button>
-                        </form>
-                          {action.stepUp.required && activeRecord.matches(record.id, "retract") ? (
-                            <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
-                          ) : null}
-                      </details>
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {action.blocked ? (
-          <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-            {copy.common.reload}
-          </button>
-        ) : null}
-        <p className="form-note">{copy.profile.correctionNote}</p>
-      </section>
     </div>
   );
 }

@@ -248,70 +248,9 @@ export function MerchantValueObservations({
   }
 
   return (
-    <section className="panel" aria-labelledby="merchant-value-add-title">
-      <h2 id="merchant-value-add-title">{copy.value.addTitle}</h2>
-      <p className="muted">{copy.value.addBody}</p>
-      {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
-      <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
-        <EvidenceScopeNotice copy={copy} scope={scope} />
-        <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
-          <div className="merchant-field-grid">
-            <SelectField
-              name="metric"
-              label={copy.value.metric}
-              required
-              value={metric}
-              onChange={setMetric}
-              options={metrics.map((value) => ({ value, label: copy.status.metric[value] }))}
-            />
-            <SelectField
-              name="phase"
-              label={copy.value.phase}
-              required
-              options={phases.map((value) => ({ value, label: copy.status.phase[value] }))}
-            />
-            <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
-            <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
-            <TextField name="periodStart" label={copy.value.periodStart} type="date" />
-            <TextField name="periodEnd" label={copy.value.periodEnd} type="date" />
-          </div>
-          <p className="form-note">{copy.value.metricHint} {copy.value.periodHint}</p>
-          {metricUnits[metric] === null ? (
-            <TextAreaField name="qualitativeText" label={copy.value.qualitative} required maxLength={1000} rows={3} dir="auto" />
-          ) : (
-            <TextField
-              name="numericValue"
-              label={copy.value.numericValue}
-              required
-              dir="ltr"
-              placeholder={metricUnits[metric] === "seconds" ? "12.5" : "3"}
-              hint={`${copy.value.numericHint} ${copy.value.suggestedRange}`}
-            />
-          )}
-          <TextAreaField name="comparisonContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} dir="auto" hint={copy.value.comparisonHint} />
-          <TextAreaField name="limitations" label={copy.value.limitations} maxLength={500} rows={2} dir="auto" />
-        </fieldset>
-        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-        {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
-        {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
-        {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
-        <div className="actions">
-          <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
-            {create.pending ? copy.value.submitting : copy.value.submit}
-          </button>
-          {create.blocked ? (
-            <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-              {copy.common.reload}
-            </button>
-          ) : null}
-        </div>
-      </form>
-        {create.stepUp.required ? (
-          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
-        ) : null}
-        {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
-
-      <h3>{copy.value.listTitle}</h3>
+    <div className="merchant-stack">
+    <section className="panel" aria-labelledby="merchant-value-list-title">
+      <h2 id="merchant-value-list-title">{copy.value.listTitle}</h2>
       <p className="muted">{copy.value.listDescription}</p>
       <p className="form-note">{copy.value.zeroRecorded} {copy.value.historyNote}</p>
       {action.notice && !observations.some(({ id }) => id === activeRecord.target?.id)
@@ -415,5 +354,73 @@ export function MerchantValueObservations({
         </button>
       ) : null}
     </section>
+    <section className="panel" aria-labelledby="merchant-value-add-title">
+      <h2 id="merchant-value-add-title">{copy.value.addTitle}</h2>
+      <p className="muted">{copy.value.addBody}</p>
+      {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
+        <details className="merchant-composer" data-merchant-composer="value">
+          <summary>{copy.value.addTitle}</summary>
+      <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
+        <EvidenceScopeNotice copy={copy} scope={scope} />
+        <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
+          <div className="merchant-field-grid">
+            <SelectField
+              name="metric"
+              label={copy.value.metric}
+              required
+              value={metric}
+              onChange={setMetric}
+              options={metrics.map((value) => ({ value, label: copy.status.metric[value] }))}
+            />
+            <SelectField
+              name="phase"
+              label={copy.value.phase}
+              required
+              options={phases.map((value) => ({ value, label: copy.status.phase[value] }))}
+            />
+            <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
+            <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
+            <TextField name="periodStart" label={copy.value.periodStart} type="date" />
+            <TextField name="periodEnd" label={copy.value.periodEnd} type="date" />
+          </div>
+          <p className="form-note">{copy.value.metricHint} {copy.value.periodHint}</p>
+          {metricUnits[metric] === null ? (
+            <TextAreaField name="qualitativeText" label={copy.value.qualitative} required maxLength={1000} rows={3} dir="auto" />
+          ) : (
+            <TextField
+              name="numericValue"
+              label={copy.value.numericValue}
+              required
+              dir="ltr"
+              placeholder={metricUnits[metric] === "seconds" ? "12.5" : "3"}
+              hint={`${copy.value.numericHint} ${copy.value.suggestedRange}`}
+            />
+          )}
+          <TextAreaField name="comparisonContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} dir="auto" hint={copy.value.comparisonHint} />
+          <TextAreaField name="limitations" label={copy.value.limitations} maxLength={500} rows={2} dir="auto" />
+        </fieldset>
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
+        {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
+        {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
+        {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
+        <div className="actions">
+          <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
+            {create.pending ? copy.value.submitting : copy.value.submit}
+          </button>
+          {create.blocked ? (
+            <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+              {copy.common.reload}
+            </button>
+          ) : null}
+        </div>
+      </form>
+        {create.stepUp.required ? (
+          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
+        ) : null}
+        {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
+        </details>
+
+    </section>
+    </div>
   );
 }

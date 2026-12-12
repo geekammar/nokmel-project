@@ -315,7 +315,12 @@ export function MerchantProfileEditor({
         {edit.error ? <p ref={editAlert} className="form-error" role="alert" tabIndex={-1}>{edit.error}</p> : null}
         {refreshButton(edit)}
         {isArchived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
-        <form className="merchant-form" onSubmit={submitEdit}>
+        <details className="merchant-field-group merchant-edit-disclosure">
+          <summary>
+            <span>{copy.profile.editDisclosure}</span>
+            <span className="merchant-edit-disclosure-hint">{copy.profile.editDisclosureHint}</span>
+          </summary>
+          <form className="merchant-form" onSubmit={submitEdit}>
           <fieldset key={editor.version} disabled={disabled}>
             <FieldGroup title={copy.directory.identityFields}>
               <TextField name="displayName" label={copy.fields.displayName} required maxLength={160} defaultValue={profile.displayName} dir="auto" />
@@ -385,6 +390,7 @@ export function MerchantProfileEditor({
             <span className="form-note">{copy.profile.revisionHint}</span>
           </div>
         </form>
+        </details>
 {edit.stepUp.required ? (
             <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={edit.stepUp.verified} onCancel={edit.stepUp.cancelled} />
           ) : null}

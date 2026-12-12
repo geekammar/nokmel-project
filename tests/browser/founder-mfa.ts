@@ -528,7 +528,7 @@ async function main() {
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page.waitForURL(url => url.pathname === "/en/admin/merchants" && url.searchParams.get("segment") === "S1");
-    await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Merchants" })).toBeVisible();
 
     stage = "dedicated founder entry denies a merchant generically without a session or challenge";
     await context.clearCookies();
