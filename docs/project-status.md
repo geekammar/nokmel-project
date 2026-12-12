@@ -6,7 +6,7 @@
 
 | المجال | الحالة |
 |---|---|
-| خط الأساس | main عند `03bc09e0e9fcb9399e37da32c091dca9c1ca764f`، دمج PR #117. |
+| خط الأساس | main عند `bd2c3cb7008a086331aa26e3de6277baea16c943`، دمج PR #118؛ خط أساس PR #117 هو `03bc09e0e9fcb9399e37da32c091dca9c1ca764f`. |
 | F02 | اكتملت ودمجت F02-A/B/C/D/E وF02-Q: [#108](https://github.com/geekammar/nokmel-project/pull/108)، [#109](https://github.com/geekammar/nokmel-project/pull/109)، [#111](https://github.com/geekammar/nokmel-project/pull/111)، [#110](https://github.com/geekammar/nokmel-project/pull/110)، [#113](https://github.com/geekammar/nokmel-project/pull/113)، [#115](https://github.com/geekammar/nokmel-project/pull/115). |
 | حادثة CI | [run 48902586602](https://github.com/geekammar/nokmel-project/actions/runs/48902586602) على دمج #115 فشل مرتين في اختبار Founder Console stale revision. لا تُسجّل المحاولتان كنجاح. إصلاح سباق الاختبار والمصالحة عبر مصدري الحالة في [PR #117](https://github.com/geekammar/nokmel-project/pull/117)، رأس `86b1a4bf4c9285a7a865cde43d27c693bedb13c4`، [CI 48965613923](https://github.com/geekammar/nokmel-project/actions/runs/48965613923) 5/5 ناجح، ثم مراجعة مستقلة ودمج المالك. |
 | CI بعد دمج #117 | [run 48967885729](https://github.com/geekammar/nokmel-project/actions/runs/48967885729) 6/6 ناجح على SHA الدمج، بما في ذلك اختبار Founder Console السابق ووظيفة نشر Staging. بوابة CI مغلقة. |
@@ -17,6 +17,11 @@
 | الجولة المصادق عليها | الوصول المحمي إلى QA ناجح لكن مسار إدارة التجار يعيد توجيه غير المصادق إلى صفحة دخول Nokmel. صورة المالك على هاتف فعلي تؤكد فتح لوحة المنصة العربية بعد تسجيل الدخول؛ أكدت صور المالك اللاحقة فتح صفحة استكشاف التجار والفلاتر على هاتف فعلي بعد المصادقة. قبول فتح الصفحتين للقراءة PASS بسند صور المالك؛ لا يعادل جولة كتابة كاملة أو تحقق المراجع بجلسة مصادق عليها. لاحظ المالك ضعف التسلسل البصري والمصطلحات وكثافة الفلاتر؛ مراجعة الكود أثبتت عرض حد 20 بدل عدد عناصر الانتباه. تحسين UX مطلوب للتصميم المتكامل، لا تغيير في الأمان. لا تجاوز للمصادقة أو توليد جلسة مصطنعة. |
 | القبول الميداني | Telegram Android 05، Founder MFA وقبول الدعوة على جهاز فعلي مؤجلة. |
 | Production | لم يُمس ولم يُنشر إليه؛ يحتاج قرار المالك. |
+
+## F02-UX-R1/R2 بعد الدمج
+
+- [PR #118](https://github.com/geekammar/nokmel-project/pull/118)، الرأس المراجع `a3e2659cc4688fe163aa321ae008c0807ec4fd76`، أُصلحت حالات العدد المضلل، الفلاتر، الفراغ، فشل القراءة وتعززت اختبارات الصلاحيات. [CI على الرأس](https://github.com/geekammar/nokmel-project/actions/runs/48986079514) ناجح.
+- [CI بعد الدمج](https://github.com/geekammar/nokmel-project/actions/runs/48990482944) جميع الوظائف الست ناجحة. تحقق مباشر من QA `/api/healthz`: HTTP 200، status ok، SHA `bd2c3cb7008a086331aa26e3de6277baea16c943`. لا ترحيل جديد. الأدلة السابقة على Telegram والميدان لا تُعد تحققًا جديدًا على هذا SHA؛ البوابات المتبقية لا تزال مفتوحة. إعادة تصميم Founder Workspace الكاملة لم تبدأ.
 
 ## أولويات الاستكمال
 
