@@ -32,7 +32,7 @@ export {
   LOGIN_THROTTLE,
   INVITATION_THROTTLE,
 } from "./throttle";
-export { signIn, type SignInResult } from "./sign-in";
+export { signIn, type SignInResult, type LoginEntry } from "./sign-in";
 export { bootstrapFirstAdmin } from "./bootstrap-admin";
 export { disableUserAccount } from "./disable-user";
 export { databaseTime, hasFreshMfa, lockFounder } from "./mfa-state";

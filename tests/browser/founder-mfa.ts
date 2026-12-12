@@ -508,8 +508,58 @@ async function main() {
     for (const action of ["activate", "confirm-initial"]) {
       expect((await postMfa(action, "000000")).status()).toBe(403);
     }
+
+    stage = "dedicated founder entry renders founder copy without merchant guidance";
+    await context.clearCookies();
+    await page.goto(`${origin}/ar/admin/login`);
+    expect(await page.locator("html").getAttribute("dir")).toBe("rtl");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("دخول المؤسس");
+    await expect(page.getByText("لا يوجد تسجيل عام")).toHaveCount(0);
+    await assertNoOverflow();
+
+    stage = "dedicated founder entry issues only the pending challenge and honors the validated return path";
+    await resetThrottle(db, throttleKey("founder-mfa", user.id));
+    await signIn(founder, `/en/admin/login?next=${encodeURIComponent("/en/admin/merchants")}`);
+    await page.waitForURL("**/en/login/mfa");
+    expect((await context.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
+    await assertNoAdminAccess();
+    await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await page.waitForURL("**/en/admin/merchants");
+    await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible();
+
+    stage = "dedicated founder entry denies a merchant generically without a session or challenge";
+    await context.clearCookies();
+    await page.goto(`${origin}/en/admin/login`);
+    const founderSubmit = page.locator("form").getByRole("button", { name: "Sign in" });
+    await expect(founderSubmit).toBeEnabled();
+    await page.locator("#login-email").fill(merchant);
+    await page.locator("#login-password").fill(password);
+    await founderSubmit.click();
+    await expect(page.locator("form .form-error")).toHaveText("The email or password is incorrect.");
+    expect((await context.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
+    expect((await context.cookies()).some(({ name }) => name.endsWith("mfa_pending"))).toBe(false);
+    await assertNoAdminAccess();
+
+    stage = "an authenticated merchant cannot gain founder access through the founder entry";
+    await signIn(merchant);
+    await page.waitForURL("**/en/app");
+    await page.goto(`${origin}/en/admin/login?next=${encodeURIComponent("/en/admin")}`);
+    await page.waitForURL("**/en/app");
+    await expect(page.getByRole("heading", { name: "Your stores" })).toBeVisible();
+
+    stage = "unsafe dedicated-entry destinations fall back to founder home after MFA";
+    await context.clearCookies();
+    await resetThrottle(db, throttleKey("founder-mfa", user.id));
+    await signIn(founder, `/en/admin/login?next=${encodeURIComponent("https://evil.example/en/admin")}`);
+    await page.waitForURL("**/en/login/mfa");
+    await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await page.waitForURL("**/en/admin");
+    await expect(page.getByRole("heading", { name: "Platform admin" })).toBeVisible();
+
     expect(runtimeErrors).toHaveLength(0);
-    console.log("Founder browser flow passed: narrow EN/AR enrollment and verified invitations, step-up, explicit retry, recovery and merchant regression.");
+    console.log("Founder browser flow passed: narrow EN/AR enrollment and verified invitations, step-up, explicit retry, recovery, dedicated founder entry and merchant regression.");
   } catch (error) {
     // Playwright errors may include text from recovery inputs; emit only the stage.
     console.error(`Founder browser flow failed at: ${stage} (${error instanceof Error ? error.name : "error"}).`);

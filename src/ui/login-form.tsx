@@ -24,11 +24,17 @@ export function LoginForm({
   copy,
   errors,
   returnTo,
+  entry,
+  showInvitationNote = true,
 }: {
   locale: "ar" | "en";
   copy: IdentityCopy["login"];
   errors: IdentityCopy["errors"];
   returnTo: string | null;
+  /** Validated authentication-entry discriminator; merchant login omits it. */
+  entry?: "founder";
+  /** The Founder entry hides the merchant invitation-only guidance. */
+  showInvitationNote?: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -44,7 +50,7 @@ export function LoginForm({
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<{ redirectTo: string }>(
         "/api/auth/login",
-        { email, password, locale, next: returnTo },
+        { email, password, locale, next: returnTo, ...(entry ? { entry } : {}) },
         { csrf },
       );
       window.location.assign(result.redirectTo);
@@ -91,7 +97,7 @@ export function LoginForm({
       <button className="button" type="submit" disabled={pending || !ready}>
         {pending ? copy.submitting : copy.submit}
       </button>
-      <p className="form-note">{copy.invitationOnly}</p>
+      {showInvitationNote ? <p className="form-note">{copy.invitationOnly}</p> : null}
     </form>
   );
 }
