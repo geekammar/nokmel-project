@@ -1,21 +1,20 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { founderConsoleCopy } from "@/i18n/founder-console";
 import { isLocale } from "@/i18n/locale";
 import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { identityCopy } from "@/i18n/identity";
 import { AppError } from "@/modules/identity";
-import {
-  DISCOVERY_ATTENTION_LIMIT, listDiscoveryAttention, listDiscoveryProfiles,
-} from "@/modules/merchant-discovery";
+import { DISCOVERY_ATTENTION_LIMIT } from "@/modules/merchant-discovery";
 import { MerchantAddProspect } from "@/ui/founder-merchant-add";
 import { formatFounderDateTime } from "@/ui/founder-format";
 import {
-  cairoToday, directoryHref, isPastDate, merchantQuery, profileHref, readDirectoryFilters,
+  cairoToday, directoryHref, directoryQueryRecord, hasDirectoryFilters, isPastDate, merchantQuery, profileHref,
 } from "@/ui/merchant-discovery-view";
 import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
+import { loadMerchantsDirectoryPage } from "./_lib/load-merchants";
 
 export const dynamic = "force-dynamic";
 
@@ -36,53 +35,31 @@ export default async function AdminMerchantsPage({
   const csrf = await pageCsrfToken(locale);
   const sessionToken = await pageSessionToken(locale);
   const raw = await searchParams as Query;
-  const { params: filters, invalid: invalidFilters } = readDirectoryFilters(raw);
   const db = database();
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
   const text = merchantDiscoveryCopy[locale];
 
-  let page;
-  let invalidQuery = invalidFilters;
-  let unavailable = false;
+  let loaded;
   try {
-    page = await listDiscoveryProfiles(db, sessionToken, filters);
+    loaded = await loadMerchantsDirectoryPage(db, sessionToken, raw);
   } catch (error) {
-    if (error instanceof AppError && error.code === "invalid_input") {
-      invalidQuery = true;
-      try {
-        page = await listDiscoveryProfiles(db, sessionToken, { limit: 20 });
-      } catch {
-        unavailable = true;
-        page = null;
-      }
-    } else {
-      throw error;
+    if (error instanceof AppError && error.code === "forbidden") {
+      redirect(`/${locale}/login?next=${encodeURIComponent(`/${locale}/admin/merchants`)}`);
     }
+    throw error;
   }
 
-  let attention: Awaited<ReturnType<typeof listDiscoveryAttention>> = [];
-  let attentionUnavailable = false;
-  try {
-    attention = await listDiscoveryAttention(db, sessionToken);
-  } catch {
-    attentionUnavailable = true;
-  }
+  const {
+    page, attention, effectiveFilters, invalidQuery, ignoredQueryParams, unavailable, attentionUnavailable,
+  } = loaded;
 
-  const current = {
-    q: filters.get("q") ?? undefined,
-    archive: filters.get("archive") ?? undefined,
-    segment: filters.get("segment") ?? undefined,
-    primaryChannel: filters.get("primaryChannel") ?? undefined,
-    pilotState: filters.get("pilotState") ?? undefined,
-    followUp: filters.get("followUp") ?? undefined,
-    followUpFrom: filters.get("followUpFrom") ?? undefined,
-    followUpThrough: filters.get("followUpThrough") ?? undefined,
-    limit: filters.get("limit") ?? undefined,
-    cursor: filters.get("cursor") ?? undefined,
-  };
+  const current = directoryQueryRecord(effectiveFilters);
   const back = merchantQuery(current);
   const today = cairoToday();
+  const filtered = hasDirectoryFilters(effectiveFilters);
+  const hasCursor = Boolean(current.cursor);
+  const attentionCapped = !attentionUnavailable && attention.length === DISCOVERY_ATTENTION_LIMIT;
   const statusOptions = (values: readonly string[], map: Record<string, string>) => values.map((value) => ({
     value, label: map[value] ?? value,
   }));
@@ -100,13 +77,14 @@ export default async function AdminMerchantsPage({
             <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
               {founder.common.platformActivity}
             </Link>
-            <span className="form-note">{founder.list.auditHint}</span>
           </div>
         </div>
 
         <MerchantAddProspect locale={locale} csrf={csrf} copy={text} errors={copy.errors} />
 
-        {invalidQuery ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p> : null}
+        {invalidQuery ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p>
+          : ignoredQueryParams ? <p className="form-notice" role="status">{text.directory.ignoredQuery}</p>
+            : null}
 
         <section className="panel" aria-labelledby="merchant-attention-title">
           <div className="section-heading-inline">
@@ -114,11 +92,15 @@ export default async function AdminMerchantsPage({
               <h2 id="merchant-attention-title">{text.directory.attentionTitle}</h2>
               <p className="muted">{text.directory.attentionDescription}</p>
             </div>
-            <span className="badge badge-tone-neutral">{DISCOVERY_ATTENTION_LIMIT}</span>
+            {!attentionUnavailable && attention.length > 0 ? (
+              <span className="badge badge-tone-neutral">
+                {text.directory.attentionCount.replace("{count}", String(attention.length))}
+              </span>
+            ) : null}
           </div>
           {attentionUnavailable ? (
             <div className="merchant-unavailable">
-              <p className="form-note">{text.directory.unavailable}</p>
+              <p className="form-note">{text.directory.attentionUnavailable}</p>
               <Link className="button button-secondary" href={directoryHref(locale, current)}>{text.common.retry}</Link>
             </div>
           ) : attention.length === 0 ? (
@@ -153,19 +135,15 @@ export default async function AdminMerchantsPage({
               })}
             </ul>
           )}
-          <p className="form-note">{text.directory.attentionLimit}</p>
+          {attentionCapped ? <p className="form-note">{text.directory.attentionCapped}</p> : null}
         </section>
 
         <section className="panel" aria-labelledby="merchant-directory-title">
           <div className="section-heading-inline">
-            <div>
-              <h2 id="merchant-directory-title">{text.directory.listTitle}</h2>
-              <p className="muted">{text.directory.directoryNote}</p>
-            </div>
-            <span className="badge badge-tone-neutral">{text.directory.listCount}</span>
+            <h2 id="merchant-directory-title">{text.directory.listTitle}</h2>
           </div>
 
-          <form className="merchant-filters" method="get" action={`/${locale}/admin/merchants`}>
+          <form key={back || "default"} className="merchant-filters" method="get" action={`/${locale}/admin/merchants`}>
             <div className="field">
               <label htmlFor="merchant-q">{text.directory.search}</label>
               <input id="merchant-q" name="q" defaultValue={current.q ?? ""} maxLength={100} dir="auto" />
@@ -238,10 +216,32 @@ export default async function AdminMerchantsPage({
               <Link className="button button-secondary" href={directoryHref(locale, current)}>{text.common.retry}</Link>
             </div>
           ) : !page ? null : page.items.length === 0 ? (
-            <div className="empty-panel">
-              <h3>{text.directory.emptyTitle}</h3>
-              <p className="muted">{filters.size > 0 ? text.directory.noResults : text.directory.emptyBody}</p>
-            </div>
+            hasCursor ? (
+              <div className="empty-panel">
+                <h3>{text.directory.emptyCursorTitle}</h3>
+                <p className="muted">{text.directory.emptyCursorBody}</p>
+                <div className="merchant-primary-action">
+                  <Link className="button button-secondary" href={directoryHref(locale, { ...current, cursor: undefined })}>
+                    {text.directory.first}
+                  </Link>
+                </div>
+              </div>
+            ) : filtered ? (
+              <div className="empty-panel">
+                <h3>{text.directory.noResultsTitle}</h3>
+                <p className="muted">{text.directory.noResults}</p>
+              </div>
+            ) : (
+              <div className="empty-panel">
+                <h3>{text.directory.emptyTitle}</h3>
+                <p className="muted">{text.directory.emptyBody}</p>
+                <div className="merchant-primary-action">
+                  <Link className="button button-secondary" href={directoryHref(locale, { ...current, archive: "archived", cursor: undefined })}>
+                    {text.directory.viewArchived}
+                  </Link>
+                </div>
+              </div>
+            )
           ) : (
             <ul className="entity-list merchant-directory-list">
               {page.items.map((profile) => {
@@ -292,18 +292,20 @@ export default async function AdminMerchantsPage({
             </ul>
           )}
 
-          <div className="audit-pagination">
-            {current.cursor ? (
-              <Link className="text-link" href={directoryHref(locale, { ...current, cursor: undefined })}>
-                {text.directory.first}
-              </Link>
-            ) : null}
-            {page?.nextCursor ? (
-              <Link className="text-link" href={directoryHref(locale, { ...current, cursor: page.nextCursor })}>
-                {text.directory.next}
-              </Link>
-            ) : null}
-          </div>
+          {!unavailable && page && page.items.length > 0 && (hasCursor || page.nextCursor) ? (
+            <div className="audit-pagination">
+              {hasCursor ? (
+                <Link className="text-link" href={directoryHref(locale, { ...current, cursor: undefined })}>
+                  {text.directory.first}
+                </Link>
+              ) : null}
+              {page.nextCursor ? (
+                <Link className="text-link" href={directoryHref(locale, { ...current, cursor: page.nextCursor })}>
+                  {text.directory.next}
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       </main>
     </div>
