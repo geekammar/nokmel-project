@@ -254,3 +254,12 @@ test("the dedicated entry is founder-scoped while the legacy founder return path
   expect(assertFounderReturnPath(`/en/admin/audit?scope=platform`, "en")).toBe("/en/admin/audit?scope=platform");
   expect(assertFounderReturnPath("https://evil.example/en/admin", "en")).toBeNull();
 });
+
+test("Founder return paths reject malformed encodings at both query layers and empty fragments", () => {
+  for (const query of ["q=%FF", "q=%", "q=%E0%A4%A"]) {
+    expect(assertFounderDestination(`/en/admin/merchants?${query}`, "en")).toBeNull();
+    expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=${encodeURIComponent(query)}`, "en")).toBeNull();
+  }
+  expect(assertFounderDestination("/en/admin#", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=%3Fq%3DCairo`, "en")).toBeNull();
+});

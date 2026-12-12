@@ -89,6 +89,7 @@ function validDiscoveryQuery(value: string): boolean {
   if (value.length === 0 || value.length > 1_000) return false;
   const raw = value.startsWith("?") ? value.slice(1) : value;
   if (raw.length === 0) return false;
+  try { decodeURIComponent(raw); } catch { return false; }
   const params = new URLSearchParams(raw);
   const seen = new Set<string>();
   for (const [key, entry] of params) {
@@ -182,7 +183,7 @@ function validProfileQuery(search: string): boolean {
   const tab = params.get("tab");
   if (tab !== null && !(discoveryTabs as readonly string[]).includes(tab)) return false;
   const back = params.get("back");
-  if (back !== null && !validDiscoveryQuery(back)) return false;
+  if (back !== null && (back.startsWith("?") || !validDiscoveryQuery(back))) return false;
   return true;
 }
 
@@ -202,7 +203,8 @@ function parseFounderTarget(value: unknown, locale: string): { url: URL; kind: F
   } catch {
     return null;
   }
-  if (url.origin !== BASE || url.hash) return null;
+  if (url.origin !== BASE || value.includes("#")) return null;
+  try { decodeURIComponent(url.search); } catch { return null; }
   const { pathname } = url;
   if (!pathname.startsWith(`/${locale}/admin`)) return null;
   if (pathname === `/${locale}/admin`) return { url, kind: "root" };
