@@ -472,6 +472,7 @@ test("corrections are serialized, replays are minimal and the full successor cha
 
 test("attention is bounded, deduplicated by profile and reason, excludes archived/stopped and uses Cairo dates", async () => {
   const { db } = connection;
+  expect(await listDiscoveryAttention(db, fixture.founder.sessionToken)).toEqual([]);
   const today = cairoDateOf(new Date());
   const yesterday = addCalendarDays(today, -1);
   const soon = addCalendarDays(today, 2);
@@ -539,6 +540,18 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   await expect(listDiscoveryAttention(db, fixture.founder.sessionToken, { limit: 21 }))
     .rejects.toMatchObject({ code: "invalid_input" });
   await expect(listDiscoveryAttention(db, undefined)).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("an attention projection failure is not converted into an empty success", async () => {
+  const { db } = connection;
+  const renamed = "value_observations_attention_failure";
+  await db.execute(sql.raw(`alter table value_observations rename to ${renamed}`));
+  try {
+    await expect(listDiscoveryAttention(db, fixture.founder.sessionToken)).rejects.toBeTruthy();
+  } finally {
+    await db.execute(sql.raw(`alter table ${renamed} rename to value_observations`));
+  }
+  expect(await listDiscoveryAttention(db, fixture.founder.sessionToken)).toEqual([]);
 });
 
 test("notes and observations work with insert/read-only evidence privileges", async () => {

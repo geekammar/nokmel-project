@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
 import {
-  cairoToday, formatExactDecimal, formatMinorUnits, instantFromUtcInput, isPastDate, minorUnitsFromAmount,
-  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, readDirectoryFilters, utcInputValue,
+  cairoToday, formatExactDecimal, formatMinorUnits, hasDirectoryFilters, instantFromUtcInput, isPastDate,
+  minorUnitsFromAmount, minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, readDirectoryFilters,
+  utcInputValue,
 } from "../../src/ui/merchant-discovery-view";
 
 function shape(value: unknown): unknown {
@@ -94,6 +95,25 @@ test("directory filter parsing ignores empty GET form defaults without dropping 
   const unknown = readDirectoryFilters({ bogus: "1", segment: "S2" });
   expect(unknown.invalid).toBe(true);
   expect(unknown.params.toString()).toBe("segment=S2");
+});
+
+test("only meaningful directory filters distinguish no records from no matches", () => {
+  expect(hasDirectoryFilters(new URLSearchParams())).toBe(false);
+  expect(hasDirectoryFilters(new URLSearchParams("archive=active"))).toBe(false);
+  expect(hasDirectoryFilters(new URLSearchParams("limit=2&cursor=abc"))).toBe(false);
+  expect(hasDirectoryFilters(new URLSearchParams("q=Pagination"))).toBe(true);
+  expect(hasDirectoryFilters(new URLSearchParams("archive=archived"))).toBe(true);
+  expect(hasDirectoryFilters(new URLSearchParams("followUp=due"))).toBe(true);
+});
+
+test("attention copy labels returned items without implementation or global-total language", () => {
+  for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
+    expect(copy.directory.attentionCount).toContain("{count}");
+    expect(copy.directory.attentionDescription).not.toMatch(/projection|bounded|current-store|الإسقاط|محدود/i);
+    expect(copy.directory.attentionCapped).not.toMatch(/total|إجمالي/i);
+  }
+  expect(merchantDiscoveryCopy.en.directory.attentionCapped).toContain("more may exist");
+  expect(merchantDiscoveryCopy.ar.directory.attentionCapped).toContain("عناصر أخرى");
 });
 
 test("minor-unit formatting stays exact beyond the safe integer range", () => {

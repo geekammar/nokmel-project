@@ -32,6 +32,17 @@ const directoryFilterKeys = [
   "followUpFrom", "followUpThrough",
 ] as const;
 
+const directorySearchKeys = [
+  "q", "segment", "primaryChannel", "pilotState", "followUp", "followUpFrom", "followUpThrough",
+] as const;
+
+/** True when the request narrows the directory beyond the default active view. */
+export function hasDirectoryFilters(params: URLSearchParams): boolean {
+  if (directorySearchKeys.some((key) => (params.get(key) ?? "").trim() !== "")) return true;
+  const archive = params.get("archive");
+  return archive !== null && archive !== "" && archive !== "active";
+}
+
 export function readDirectoryFilters(
   query: Record<string, string | string[] | undefined>,
 ): { params: URLSearchParams; invalid: boolean } {

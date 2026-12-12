@@ -4,7 +4,7 @@ import type { Server as HttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { generateSync } from "otplib";
 import { commercialEvidence, sessions, stores, users, valueObservations } from "../../src/db/schema";
 import { issueSession } from "../../src/modules/identity";
@@ -87,6 +87,33 @@ async function openProfile(page: Page, name: string) {
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
 }
 
+async function seedDiscoveryFixtures(
+  db: Parameters<typeof createDiscoveryProfile>[0],
+  principal: Parameters<typeof createDiscoveryProfile>[1],
+) {
+  const attentionProfile = await createDiscoveryProfile(db, principal, {
+    operationKey: randomUUID(),
+    fields: {
+      displayName: "Attention prospect", followUpDate: "2026-12-01", nextAction: "Call the merchant",
+      pilotState: "participating",
+    },
+  });
+  await createDiscoveryProfile(db, principal, {
+    operationKey: randomUUID(),
+    fields: { displayName: "Archived prospect" },
+  }).then(async (result) => {
+    await changeDiscoveryProfile(db, principal, result.profileId, {
+      command: "archive", expectedRevision: 0, operationKey: randomUUID(),
+    });
+  });
+  for (const name of ["Pagination one", "Pagination two", "Pagination three"]) {
+    await createDiscoveryProfile(db, principal, {
+      operationKey: randomUUID(), fields: { displayName: name },
+    });
+  }
+  return attentionProfile;
+}
+
 async function main() {
   const isolated = await createDisposableDatabase("founder_merchants_browser");
   const { db, close } = openDatabase(isolated.url);
@@ -114,28 +141,6 @@ async function main() {
     const [otherStore] = await db.insert(stores).values({
       name: "Second reviewed store", status: "active", createdBy: founderUser.id,
     }).returning({ id: stores.id });
-
-    stage = "discovery fixtures";
-    const attentionProfile = await createDiscoveryProfile(db, founder.principal, {
-      operationKey: randomUUID(),
-      fields: {
-        displayName: "Attention prospect", followUpDate: "2026-12-01", nextAction: "Call the merchant",
-        pilotState: "participating",
-      },
-    });
-    await createDiscoveryProfile(db, founder.principal, {
-      operationKey: randomUUID(),
-      fields: { displayName: "Archived prospect" },
-    }).then(async (result) => {
-      await changeDiscoveryProfile(db, founder.principal, result.profileId, {
-        command: "archive", expectedRevision: 0, operationKey: randomUUID(),
-      });
-    });
-    for (const name of ["Pagination one", "Pagination two", "Pagination three"]) {
-      await createDiscoveryProfile(db, founder.principal, {
-        operationKey: randomUUID(), fields: { displayName: name },
-      });
-    }
 
     stage = "local server startup";
     server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", "3152"], {
@@ -168,7 +173,7 @@ async function main() {
       const page = await merchantContext.request.get(`${origin}/en/admin/merchants`, { maxRedirects: 0 });
       expect(page.status()).toBe(307);
       expect(page.headers().location).toContain("/en/app");
-      expect((await merchantContext.request.post(`${origin}/api/admin/merchants/${attentionProfile.profileId}/notes`, {
+      expect((await merchantContext.request.post(`${origin}/api/admin/merchants/${randomUUID()}/notes`, {
         headers: { Origin: origin, "Content-Type": "application/json" },
         data: { command: "create", operationKey: randomUUID(), fields: {} },
       })).status()).toBe(403);
@@ -199,10 +204,38 @@ async function main() {
     });
     await addSession(context, founder);
 
+    stage = "empty directory and empty attention";
+    const attentionPanel = page.locator("section[aria-labelledby=merchant-attention-title]");
+    const directoryPanel = page.locator("section[aria-labelledby=merchant-directory-title]");
+    await page.goto(`${origin}/en/admin/merchants`);
+    await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible({ timeout: 90_000 });
+    await expect(attentionPanel.getByText("Nothing needs attention right now.", { exact: true })).toBeVisible();
+    await expect(attentionPanel.locator(".badge")).toHaveCount(0);
+    await expect(attentionPanel.getByText("20", { exact: true })).toHaveCount(0);
+    await expect(directoryPanel.getByText("No merchants added yet", { exact: true })).toBeVisible();
+    await expect(directoryPanel.getByText("Add the first prospect to start discovery research.", { exact: true })).toBeVisible();
+    await expect(directoryPanel.locator(".badge")).toHaveCount(0);
+    await shot(page, "directory-empty-320-en");
+
+    await page.goto(`${origin}/ar/admin/merchants`);
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(attentionPanel.getByText("لا شيء يحتاج انتباهك الآن.", { exact: true })).toBeVisible();
+    await expect(attentionPanel.locator(".badge")).toHaveCount(0);
+    await expect(directoryPanel.getByText("لم تُضف أي تاجر بعد", { exact: true })).toBeVisible();
+    await expect(directoryPanel.getByText("أضف أول مهتم محتمل لبدء البحث.", { exact: true })).toBeVisible();
+    await shot(page, "directory-empty-320-ar");
+
+    stage = "discovery fixtures";
+    const attentionProfile = await seedDiscoveryFixtures(db, founder.principal);
+
     stage = "directory at 320px";
     await page.goto(`${origin}/en/admin/merchants`);
     await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible();
     await expect(page.getByText("Attention prospect", { exact: true })).toBeVisible();
+    await expect(attentionPanel.getByText("Items: 2", { exact: true })).toBeVisible();
+    await expect(attentionPanel.locator("li")).toHaveCount(2);
+    await expect(attentionPanel.getByText("20", { exact: true })).toHaveCount(0);
+    await expect(attentionPanel.getByText("more may exist", { exact: false })).toHaveCount(0);
     await assertNoOverflow(page, "directory 320");
     await shot(page, "directory-320-en");
 
@@ -671,6 +704,11 @@ async function main() {
     await page.getByRole("link", { name: "Pagination one", exact: true }).click();
     await page.getByRole("link", { name: "All merchants" }).click();
     await expect(page).toHaveURL(/q=Pagination/);
+    await filterForm.locator("input[name=q]").fill("No matching fixture");
+    await filterForm.getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByRole("heading", { level: 3, name: "No matching merchants" })).toBeVisible();
+    await expect(page.getByText("No merchants match the selected filters.", { exact: true })).toBeVisible();
+    await expect(page.getByText("No merchants added yet", { exact: true })).toHaveCount(0);
     await filterForm.locator("input[name=q]").fill("");
     await filterForm.locator("select[name=archive]").selectOption("archived");
     await filterForm.getByRole("button", { name: "Apply" }).click();
@@ -686,6 +724,7 @@ async function main() {
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.getByRole("heading", { level: 1, name: "استكشاف التجار" })).toBeVisible();
     await expect(page.getByRole("button", { name: "إضافة مهتم محتمل" })).toBeEnabled();
+    await expect(attentionPanel.getByText("العناصر: 2", { exact: true })).toBeVisible();
     await assertNoOverflow(page, "directory ar 320");
     await shot(page, "directory-320-ar");
     await page.setViewportSize({ width: 360, height: 800 });
@@ -694,6 +733,9 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoOverflow(page, "directory ar 390");
     await shot(page, "directory-390-ar");
+    await page.setViewportSize({ width: 430, height: 932 });
+    await assertNoOverflow(page, "directory ar 430");
+    await shot(page, "directory-430-ar");
     await page.goto(`${origin}/ar/admin/merchants/${pickerProfile.profileId}?tab=journey`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.locator("section[aria-labelledby=merchant-journey-readiness]")).toBeVisible();
@@ -720,8 +762,49 @@ async function main() {
     await assertNoOverflow(page, "commercial desktop");
     await shot(page, "commercial-1280-en");
 
+    stage = "attention projection failure";
+    await page.setViewportSize({ width: 320, height: 640 });
+    const attentionTable = "value_observations";
+    const failedAttentionTable = "value_observations_attention_failure";
+    await db.execute(sql.raw(`alter table ${attentionTable} rename to ${failedAttentionTable}`));
+    try {
+      await page.goto(`${origin}/en/admin/merchants`);
+      await expect(attentionPanel.getByText("Attention items could not be loaded. No cached or estimated items are shown.", { exact: true })).toBeVisible();
+      await expect(attentionPanel.getByRole("link", { name: "Try again" })).toBeVisible();
+      await expect(attentionPanel.locator(".badge")).toHaveCount(0);
+      await expect(attentionPanel.locator("li")).toHaveCount(0);
+      await expect(attentionPanel.getByText("20", { exact: true })).toHaveCount(0);
+      await expect(attentionPanel.getByText("Showing", { exact: false })).toHaveCount(0);
+      await shot(page, "directory-attention-unavailable-320-en");
+    } finally {
+      await db.execute(sql.raw(`alter table ${failedAttentionTable} rename to ${attentionTable}`));
+    }
+    await page.goto(`${origin}/en/admin/merchants`);
+    await expect(attentionPanel.getByText("Items: 2", { exact: true })).toBeVisible();
+
+    stage = "capped attention";
+    for (let index = 0; index < 20; index += 1) {
+      await createDiscoveryProfile(db, founder.principal, {
+        operationKey: randomUUID(),
+        fields: { displayName: `Attention fixture ${index}`, followUpDate: "2026-12-01" },
+      });
+    }
+    await page.goto(`${origin}/en/admin/merchants`);
+    await expect(attentionPanel.locator("li")).toHaveCount(20);
+    await expect(attentionPanel.getByText("Items: 20", { exact: true })).toBeVisible();
+    await expect(attentionPanel.getByText("Showing 20 items; more may exist.", { exact: true })).toBeVisible();
+    await expect(attentionPanel.getByText("Merchants: 20", { exact: true })).toHaveCount(0);
+    await assertNoOverflow(page, "directory capped 320");
+    await shot(page, "directory-attention-capped-320-en");
+    await page.setViewportSize({ width: 430, height: 932 });
+    await page.goto(`${origin}/ar/admin/merchants`);
+    await expect(attentionPanel.getByText("العناصر: 20", { exact: true })).toBeVisible();
+    await expect(attentionPanel.getByText("يُعرض 20 عنصراً، وقد توجد عناصر أخرى.", { exact: true })).toBeVisible();
+    await assertNoOverflow(page, "directory capped ar 430");
+    await shot(page, "directory-attention-capped-430-ar");
+
     expect(runtimeErrors).toEqual([]);
-    console.log("Founder merchant discovery browser flow passed: directory, add, edit, link, notes, value comparison, journey, commercial, fresh MFA, stale revision, archive/restore, unlink, XSS, filters, keyset pagination, Arabic RTL, mobile and desktop layouts.");
+    console.log("Founder merchant discovery browser flow passed: empty directory and attention, add, edit, link, notes, value comparison, journey, commercial, fresh MFA, stale revision, archive/restore, unlink, XSS, filters, truthful attention counts, unavailable attention, capped attention, keyset pagination, Arabic RTL, mobile and desktop layouts.");
   } catch (error) {
     console.error(`Merchant console browser stage failed: ${stage}`);
     const debugPage = browser?.contexts().flatMap((entry) => entry.pages())[0];

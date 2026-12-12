@@ -12,7 +12,8 @@ import {
 import { MerchantAddProspect } from "@/ui/founder-merchant-add";
 import { formatFounderDateTime } from "@/ui/founder-format";
 import {
-  cairoToday, directoryHref, isPastDate, merchantQuery, profileHref, readDirectoryFilters,
+  cairoToday, directoryHref, hasDirectoryFilters, isPastDate, merchantQuery, profileHref,
+  readDirectoryFilters,
 } from "@/ui/merchant-discovery-view";
 import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
@@ -83,6 +84,8 @@ export default async function AdminMerchantsPage({
   };
   const back = merchantQuery(current);
   const today = cairoToday();
+  const filtered = hasDirectoryFilters(filters);
+  const attentionCapped = !attentionUnavailable && attention.length === DISCOVERY_ATTENTION_LIMIT;
   const statusOptions = (values: readonly string[], map: Record<string, string>) => values.map((value) => ({
     value, label: map[value] ?? value,
   }));
@@ -100,7 +103,6 @@ export default async function AdminMerchantsPage({
             <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
               {founder.common.platformActivity}
             </Link>
-            <span className="form-note">{founder.list.auditHint}</span>
           </div>
         </div>
 
@@ -114,11 +116,15 @@ export default async function AdminMerchantsPage({
               <h2 id="merchant-attention-title">{text.directory.attentionTitle}</h2>
               <p className="muted">{text.directory.attentionDescription}</p>
             </div>
-            <span className="badge badge-tone-neutral">{DISCOVERY_ATTENTION_LIMIT}</span>
+            {!attentionUnavailable && attention.length > 0 ? (
+              <span className="badge badge-tone-neutral">
+                {text.directory.attentionCount.replace("{count}", String(attention.length))}
+              </span>
+            ) : null}
           </div>
           {attentionUnavailable ? (
             <div className="merchant-unavailable">
-              <p className="form-note">{text.directory.unavailable}</p>
+              <p className="form-note">{text.directory.attentionUnavailable}</p>
               <Link className="button button-secondary" href={directoryHref(locale, current)}>{text.common.retry}</Link>
             </div>
           ) : attention.length === 0 ? (
@@ -153,16 +159,12 @@ export default async function AdminMerchantsPage({
               })}
             </ul>
           )}
-          <p className="form-note">{text.directory.attentionLimit}</p>
+          {attentionCapped ? <p className="form-note">{text.directory.attentionCapped}</p> : null}
         </section>
 
         <section className="panel" aria-labelledby="merchant-directory-title">
           <div className="section-heading-inline">
-            <div>
-              <h2 id="merchant-directory-title">{text.directory.listTitle}</h2>
-              <p className="muted">{text.directory.directoryNote}</p>
-            </div>
-            <span className="badge badge-tone-neutral">{text.directory.listCount}</span>
+            <h2 id="merchant-directory-title">{text.directory.listTitle}</h2>
           </div>
 
           <form className="merchant-filters" method="get" action={`/${locale}/admin/merchants`}>
@@ -239,8 +241,8 @@ export default async function AdminMerchantsPage({
             </div>
           ) : !page ? null : page.items.length === 0 ? (
             <div className="empty-panel">
-              <h3>{text.directory.emptyTitle}</h3>
-              <p className="muted">{filters.size > 0 ? text.directory.noResults : text.directory.emptyBody}</p>
+              <h3>{filtered ? text.directory.noResultsTitle : text.directory.emptyTitle}</h3>
+              <p className="muted">{filtered ? text.directory.noResults : text.directory.emptyBody}</p>
             </div>
           ) : (
             <ul className="entity-list merchant-directory-list">
