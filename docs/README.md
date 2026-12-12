@@ -15,6 +15,7 @@
 | Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) |
 | Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
 | Founder merchant discovery, F02 profile or evidence | [Merchant Discovery contract](features/merchant-discovery.md) |
+| Product instrumentation and activation metrics | Start with the [current project gates](project-status.md); the next proposed task is a read-only F03-00 audit after the post-merge CI and QA gates pass. |
 | Current project milestone and acceptance status | [Project status](project-status.md) |
 
 Use current code to establish behavior and approved product requirements to establish intent. Read deeper source material for decisions that affect the task. When they disagree, record the conflict for review. Update the relevant guide when its contracts change.
