@@ -27,6 +27,10 @@ export type IdentityCopy = {
     submitting: string;
     invitationOnly: string;
   };
+  founderLogin: {
+    title: string;
+    description: string;
+  };
   app: {
     title: string;
     description: string;
@@ -129,6 +133,10 @@ const ar: IdentityCopy = {
     submit: "تسجيل الدخول",
     submitting: "جارٍ تسجيل الدخول…",
     invitationOnly: "لست مدعوًا؟ تواصل مع مدير المنصة.",
+  },
+  founderLogin: {
+    title: "دخول المؤسس",
+    description: "هذا الدخول مخصص لمؤسس نكمل، ويفتح لوحة المنصة بعد التحقق بكلمة المرور ورمز تطبيق المصادقة.",
   },
   app: {
     title: "متاجرك",
@@ -341,6 +349,10 @@ const en: IdentityCopy = {
     submit: "Sign in",
     submitting: "Signing in…",
     invitationOnly: "Not invited? Contact the platform admin.",
+  },
+  founderLogin: {
+    title: "Founder sign in",
+    description: "This sign-in is reserved for the Nokmel founder and opens the admin console after password and authenticator verification.",
   },
   app: {
     title: "Your stores",

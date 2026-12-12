@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { assertReturnPath } from "../../src/http/return-path";
+import { assertFounderDestination, assertFounderReturnPath, assertReturnPath } from "../../src/http/return-path";
 
 test("accepts the store workspace path with the known section parameter", () => {
   expect(assertReturnPath("/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111", "ar"))
@@ -98,4 +98,168 @@ test("preserves the conversation pagination context after login", () => {
   expect(assertReturnPath(inbox + "?inboxCursor=def", "en")).toBeNull();
   expect(assertReturnPath(thread + "?cursor=def&cursor=abc", "en")).toBeNull();
   expect(assertReturnPath(thread + "?cursor=abc&view=attention", "en")).toBeNull();
+});
+
+const STORE_ID = "7a0bc9d0-2c6e-4d5a-8f2b-111111111111";
+const PROFILE_ID = "7a0bc9d0-2c6e-4d5a-8f2b-222222222222";
+const DISCOVERY_CURSOR = `2026-12-12T10:00:00.000000Z.${PROFILE_ID}`;
+const STORE_CURSOR = Buffer.from(
+  JSON.stringify({ createdAt: "2026-12-12T10:00:00.000Z", id: STORE_ID }),
+  "utf8",
+).toString("base64url");
+
+test("founder destinations accept the bounded admin routes with validated query contexts", () => {
+  expect(assertFounderDestination("/en/admin", "en")).toBe("/en/admin");
+  expect(assertFounderDestination(`/ar/admin?cursor=${STORE_CURSOR}`, "ar")).toBe(`/ar/admin?cursor=${STORE_CURSOR}`);
+  expect(assertFounderDestination("/en/admin/merchants", "en")).toBe("/en/admin/merchants");
+  expect(assertFounderDestination(
+    `/en/admin/merchants?q=cafe&segment=S1&primaryChannel=telegram&pilotState=participating&archive=active&followUp=due&followUpFrom=2026-12-01&followUpThrough=2026-12-12&limit=20&cursor=${DISCOVERY_CURSOR}`,
+    "en",
+  )).toBe(
+    `/en/admin/merchants?q=cafe&segment=S1&primaryChannel=telegram&pilotState=participating&archive=active&followUp=due&followUpFrom=2026-12-01&followUpThrough=2026-12-12&limit=20&cursor=${DISCOVERY_CURSOR}`,
+  );
+  const arabicQuery = "/en/admin/merchants?q=بقالة";
+  expect(assertFounderDestination(arabicQuery, "en")).toBe(new URL(arabicQuery, "https://nokmel.invalid").pathname + new URL(arabicQuery, "https://nokmel.invalid").search);
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=journey`, "en"))
+    .toBe(`/en/admin/merchants/${PROFILE_ID}?tab=journey`);
+  expect(assertFounderDestination(
+    `/en/admin/merchants/${PROFILE_ID}?tab=value&back=${encodeURIComponent(`q=بقالة&segment=unknown&cursor=${DISCOVERY_CURSOR}`)}`, "en",
+  )).toBe(`/en/admin/merchants/${PROFILE_ID}?tab=value&back=${encodeURIComponent(`q=بقالة&segment=unknown&cursor=${DISCOVERY_CURSOR}`)}`);
+  expect(assertFounderDestination("/en/admin/stores", "en")).toBe("/en/admin/stores");
+  expect(assertFounderDestination(`/en/admin/stores/${STORE_ID}`, "en")).toBe(`/en/admin/stores/${STORE_ID}`);
+  expect(assertFounderDestination("/en/admin/audit?scope=platform", "en")).toBe("/en/admin/audit?scope=platform");
+  expect(assertFounderDestination("/en/admin/audit", "en")).toBe("/en/admin/audit");
+  expect(assertFounderDestination(`/en/admin/audit?scope=store&storeId=${STORE_ID}`, "en"))
+    .toBe(`/en/admin/audit?scope=store&storeId=${STORE_ID}`);
+  expect(assertFounderDestination(
+    `/en/admin/audit?scope=store&storeId=${STORE_ID}&action=founder.sessions.revoke&reason=recovery&cursor=${STORE_ID}`, "en",
+  )).toBe(`/en/admin/audit?scope=store&storeId=${STORE_ID}&action=founder.sessions.revoke&reason=recovery&cursor=${STORE_ID}`);
+});
+
+test("founder destinations reject external, cross-locale, traversal and malformed paths", () => {
+  expect(assertFounderDestination("https://evil.example/en/admin", "en")).toBeNull();
+  expect(assertFounderDestination("//evil.example/en/admin", "en")).toBeNull();
+  expect(assertFounderDestination("http://nokmel.invalid/en/admin", "en")).toBeNull();
+  expect(assertFounderDestination("/ar/admin", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/merchants", "ar")).toBeNull();
+  expect(assertFounderDestination("/en/admin/../admin", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/stores/../../app", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin\\stores", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin\u0000", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin#fragment", "en")).toBeNull();
+  expect(assertFounderDestination("/en%2Fadmin", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin%2Fmerchants", "en")).toBeNull();
+  expect(assertFounderDestination("/%65n/admin", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/whatever", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}/extra`, "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/login", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/${"a".repeat(600)}`, "en")).toBeNull();
+});
+
+test("founder destinations reject unknown, duplicate, unbounded and unsafe query contexts", () => {
+  expect(assertFounderDestination("/en/admin?x=1", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin?cursor=${"a".repeat(300)}`, "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin?cursor=a+b", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin?cursor=a&cursor=b", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/merchants?nope=1", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/merchants?q=a&q=b", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants?q=${"a".repeat(500)}`, "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/stores?cursor=1", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/stores/${STORE_ID}?tab=overview`, "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=unknown`, "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=journey&extra=1`, "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=journey&tab=notes`, "en")).toBeNull();
+  expect(assertFounderDestination(
+    `/en/admin/merchants/${PROFILE_ID}?back=${encodeURIComponent("next=//evil.example")}`, "en",
+  )).toBeNull();
+  expect(assertFounderDestination(
+    `/en/admin/merchants/${PROFILE_ID}?back=${encodeURIComponent("cursor=a&cursor=b")}`, "en",
+  )).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=${encodeURIComponent("q=" + "a".repeat(500))}`, "en"))
+    .toBeNull();
+  expect(assertFounderDestination("/en/admin/audit?scope=store", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/audit?scope=store&storeId=nope`, "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/audit?scope=platform&storeId=${STORE_ID}`, "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/audit?scope=weird", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/audit?scope=platform&scope=store", "en")).toBeNull();
+  expect(assertFounderDestination("/en/admin/audit?scope=platform&action=unknown", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/audit?scope=platform&cursor=nope`, "en")).toBeNull();
+});
+
+test("R01: founder directory and nested back queries enforce semantic discovery validation", () => {
+  const invalidQueries = [
+    "segment=S9",
+    "pilotState=active",
+    "primaryChannel=tiktok",
+    "archive=deleted",
+    "followUp=overdue",
+    "followUpFrom=2026-02-30",
+    "followUpThrough=2026-13-01",
+    "followUpFrom=0000-01-01",
+    "followUpFrom=2026-12-20&followUpThrough=2026-12-10",
+    "followUp=unset&followUpFrom=2026-12-01",
+    "followUp=unset&followUpThrough=2026-12-10",
+    "limit=0",
+    "limit=51",
+    "limit=100",
+    "limit=abc",
+    "cursor=abc",
+    `cursor=2026-02-30T10:00:00.000000Z.${PROFILE_ID}`,
+    `cursor=2026-12-12T10:00:00.000000Z.00000000-0000-0000-0000-000000000000`,
+    `q=${"a".repeat(101)}`,
+    "q=%20%20",
+    "q=cafe%00",
+    "q=cafe%0a",
+    "q=",
+    "archive=",
+  ];
+  for (const query of invalidQueries) {
+    expect(assertFounderDestination(`/en/admin/merchants?${query}`, "en"), `direct: ${query}`).toBeNull();
+    expect(
+      assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=overview&back=${encodeURIComponent(query)}`, "en"),
+      `back: ${query}`,
+    ).toBeNull();
+  }
+});
+
+test("R02: founder destinations enforce strict RFC UUIDs and valid store cursor payloads", () => {
+  const nonRfcUuid = "00000000-0000-0000-0000-000000000000";
+  const badVariantUuid = "7a0bc9d0-2c6e-4d5a-0f2b-111111111111";
+  const badVersionUuid = "7a0bc9d0-2c6e-9d5a-8f2b-111111111111";
+  for (const id of [nonRfcUuid, badVariantUuid, badVersionUuid]) {
+    expect(assertFounderDestination(`/en/admin/stores/${id}`, "en"), `store: ${id}`).toBeNull();
+    expect(assertFounderDestination(`/en/admin/merchants/${id}`, "en"), `profile: ${id}`).toBeNull();
+    expect(assertFounderDestination(`/en/admin/audit?scope=store&storeId=${id}`, "en"), `audit storeId: ${id}`).toBeNull();
+    expect(assertFounderDestination(`/en/admin/audit?scope=platform&cursor=${id}`, "en"), `audit cursor: ${id}`).toBeNull();
+  }
+  const badCursors = [
+    "Abc-_123",
+    "abc",
+    Buffer.from("not json", "utf8").toString("base64url"),
+    Buffer.from(JSON.stringify({ createdAt: "not-a-date", id: STORE_ID }), "utf8").toString("base64url"),
+    Buffer.from(JSON.stringify({ createdAt: "2026-12-12T10:00:00.000Z", id: nonRfcUuid }), "utf8").toString("base64url"),
+    Buffer.from(JSON.stringify({ createdAt: "2026-12-12T10:00:00.000Z" }), "utf8").toString("base64url"),
+  ];
+  for (const cursor of badCursors) {
+    expect(assertFounderDestination(`/ar/admin?cursor=${cursor}`, "ar"), `store cursor: ${cursor}`).toBeNull();
+  }
+});
+
+test("the dedicated entry is founder-scoped while the legacy founder return path stays merchant-compatible", () => {
+  const merchant = "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?return=storefront";
+  expect(assertFounderDestination(merchant, "ar")).toBeNull();
+  expect(assertFounderReturnPath(merchant, "ar")).toBe(merchant);
+  expect(assertFounderDestination("/ar/app", "ar")).toBeNull();
+  expect(assertFounderReturnPath("/en/admin/merchants?q=cafe", "en")).toBe("/en/admin/merchants?q=cafe");
+  expect(assertFounderReturnPath(`/en/admin/audit?scope=platform`, "en")).toBe("/en/admin/audit?scope=platform");
+  expect(assertFounderReturnPath("https://evil.example/en/admin", "en")).toBeNull();
+});
+
+test("Founder return paths reject malformed encodings at both query layers and empty fragments", () => {
+  for (const query of ["q=%FF", "q=%", "q=%E0%A4%A"]) {
+    expect(assertFounderDestination(`/en/admin/merchants?${query}`, "en")).toBeNull();
+    expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=${encodeURIComponent(query)}`, "en")).toBeNull();
+  }
+  expect(assertFounderDestination("/en/admin#", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=%3Fq%3DCairo`, "en")).toBeNull();
 });
