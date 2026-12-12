@@ -1,6 +1,8 @@
 import { founderAuditActions, founderAuditReasons } from "@/i18n/founder-console";
 import { discoveryTabs } from "@/ui/merchant-discovery-view";
 
+export const FOUNDER_RETURN_CONTEXT_HEADER = "x-nokmel-founder-return-context";
+
 const BASE = "https://nokmel.invalid";
 const PREVIEW_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f-]+\/preview$/i;
 const PREVIEW_QUERY_PATTERN = /^\?lang=(ar|en)$/;
@@ -176,12 +178,28 @@ function validProfileQuery(search: string): boolean {
   if (!search) return true;
   const params = new URLSearchParams(search);
   const seen = new Set<string>();
+  const tab = params.get("tab") ?? "overview";
+  if (!(discoveryTabs as readonly string[]).includes(tab)) return false;
+  const tabKeys: Record<string, readonly string[]> = {
+    overview: ["storeQ", "commercialType", "commercialEffective", "commercialCursor"],
+    journey: ["journeyCursor"],
+    notes: ["noteKind", "noteEffective", "noteCursor"],
+    value: ["valueMetric", "valueEffective", "valueCursor", "compareBaseline", "compareAgainst"],
+  };
+  const choices: Record<string, readonly string[]> = {
+    commercialType: ["offer", "response", "payment", "renewal"],
+    noteKind: ["interview", "friction", "feature_request", "support", "positive_value", "stop_reason", "general", "follow_up"],
+    valueMetric: ["order_entry_duration", "order_admin_duration", "lost_orders", "operational_errors", "tool_count", "manual_steps", "perceived_value"],
+  };
   for (const [key, value] of params) {
-    if (seen.has(key) || !["tab", "back"].includes(key) || value.length > 1_000) return false;
+    if (seen.has(key) || !["tab", "back", ...tabKeys[tab]].includes(key) || value.length > 1_000 || CONTROL_OR_SURROGATE.test(value)) return false;
+    if (choices[key] && !choices[key].includes(value)) return false;
+    if (key.endsWith("Effective") && value !== "1") return false;
+    if (key.endsWith("Cursor") && !validDiscoveryCursor(value)) return false;
+    if (key.startsWith("compare") && !UUID_PATTERN.test(value)) return false;
+    if (key === "storeQ" && value.length > 100) return false;
     seen.add(key);
   }
-  const tab = params.get("tab");
-  if (tab !== null && !(discoveryTabs as readonly string[]).includes(tab)) return false;
   const back = params.get("back");
   if (back !== null && (back.startsWith("?") || !validDiscoveryQuery(back))) return false;
   return true;
@@ -237,7 +255,8 @@ export function assertFounderDestination(value: unknown, locale: string): string
           : kind === "audit"
             ? search === "" || validAuditQuery(search)
             : search === "";
-  return validQuery ? url.pathname + url.search : null;
+  const destination = url.pathname + url.search;
+  return validQuery && destination.length <= 512 ? destination : null;
 }
 
 /**
@@ -283,4 +302,10 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
     return null;
   }
   return url.pathname + url.search;
+}
+
+/** Build the dedicated entry using only a validated local Founder destination. */
+export function founderLoginHref(locale: string, destination?: string | null): string {
+  const next = assertFounderDestination(destination, locale);
+  return `/${locale}/admin/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 }

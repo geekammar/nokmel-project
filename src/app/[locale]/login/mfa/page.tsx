@@ -14,7 +14,7 @@ export default async function FounderMfaPage({ params }: PageProps<"/[locale]/lo
   if (!isLocale(locale)) notFound();
   const jar = await cookies();
   const token = jar.get(MFA_PENDING_COOKIE)?.value;
-  if (!token) redirect(`/${locale}/login`);
+  if (!token) redirect(`/${locale}/admin/login`);
   const mode = await pendingFounderLoginMode(database(), token, jar.get(PREAUTH_COOKIE)?.value);
   return (
     <div className="shell auth-shell">

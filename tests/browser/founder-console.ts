@@ -193,7 +193,7 @@ async function main() {
       stage = "founder-only access: anonymous denied";
       const anonymousPage = await anonymous.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(anonymousPage.status()).toBe(307);
-      expect(anonymousPage.headers().location).toContain("/en/login");
+      expect(anonymousPage.headers().location).toContain("/en/admin/login");
       const anonymousAudit = await anonymous.request.get(`${origin}/en/admin/audit?scope=platform`, { maxRedirects: 0 });
       expect(anonymousAudit.status()).toBe(307);
     } finally {
@@ -975,9 +975,9 @@ async function main() {
     await expect(page).toHaveURL(origin + auditPath);
     await expect(page.locator(".audit-list").getByText("Store activated", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page).toHaveURL(/\/en\/login/);
+    await expect(page).toHaveURL(/\/en\/admin\/login/);
     await page.goBack({ waitUntil: "domcontentloaded" });
-    await expect(page).toHaveURL(/\/en\/login/);
+    await expect(page).toHaveURL(/\/en\/admin\/login/);
     await expect(controlPanel).toHaveCount(0);
     await expect(page.locator(".audit-list")).toHaveCount(0);
 

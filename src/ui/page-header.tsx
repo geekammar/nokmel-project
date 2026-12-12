@@ -10,6 +10,7 @@ export function PageHeader({
   errors,
   csrf,
   isAdmin,
+  localeHref,
 }: {
   locale: "ar" | "en";
   path: string;
@@ -23,6 +24,7 @@ export function PageHeader({
   errors?: Record<string, string>;
   csrf?: string;
   isAdmin?: boolean;
+  localeHref?: string;
 }) {
   const other = locale === "ar" ? "en" : "ar";
   const accountActions = (
@@ -45,7 +47,7 @@ export function PageHeader({
           />
         </>
       ) : null}
-      <LocaleSwitchLink href={`/${other}${path}`} lang={other} label={copy.language} />
+      <LocaleSwitchLink href={localeHref ?? `/${other}${path}`} lang={other} label={copy.language} />
     </>
   );
   return (

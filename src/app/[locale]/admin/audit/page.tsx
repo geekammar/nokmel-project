@@ -41,8 +41,8 @@ export default async function AdminAuditPage({
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireAdminPage(locale, `/${locale}/admin/audit`);
-  const csrf = await pageCsrfToken(locale);
-  const sessionToken = await pageSessionToken(locale);
+  const csrf = await pageCsrfToken(locale, true);
+  const sessionToken = await pageSessionToken(locale, true);
   const query = await searchParams;
   const normalized = normalizeAuditSearch(query);
   const db = database();

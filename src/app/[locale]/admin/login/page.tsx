@@ -1,9 +1,11 @@
+import { cookies } from "next/headers";
+import { CSRF_COOKIE } from "@/shared/cookies";
 import { notFound, redirect } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
 import { LoginForm } from "@/ui/login-form";
 import { PageHeader } from "@/ui/page-header";
-import { assertFounderDestination } from "@/http/return-path";
+import { assertFounderDestination, founderLoginHref } from "@/http/return-path";
 import { optionalPageSession } from "../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +19,7 @@ export default async function FounderLoginPage({
 
   const { next } = await searchParams;
   const principal = await optionalPageSession();
-  if (principal) {
+  if (principal && (!principal.isPlatformAdmin || (await cookies()).get(CSRF_COOKIE)?.value)) {
     // A pre-existing session never gains access here: an authenticated founder
     // continues to a validated founder destination, and an authenticated
     // merchant returns to their own dashboard. Neither can loop back to this
@@ -28,10 +30,12 @@ export default async function FounderLoginPage({
   }
 
   const returnTo = assertFounderDestination(next, locale);
+  const other = locale === "ar" ? "en" : "ar";
+  const localeHref = founderLoginHref(other, returnTo ? `/${other}${returnTo.slice(3)}` : null);
   const copy = identityCopy[locale];
   return (
     <div className="shell auth-shell">
-      <PageHeader locale={locale} path="/admin/login" copy={copy.common} />
+      <PageHeader locale={locale} path="/admin/login" localeHref={localeHref} copy={copy.common} />
       <main className="auth-main">
         <div className="auth-intro">
           <h1>{copy.founderLogin.title}</h1>

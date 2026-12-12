@@ -33,8 +33,8 @@ export default async function AdminStorePage({
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireAdminPage(locale, `/${locale}/admin/stores/${storeId}`);
-  const csrf = await pageCsrfToken(locale);
-  const sessionToken = await pageSessionToken(locale);
+  const csrf = await pageCsrfToken(locale, true);
+  const sessionToken = await pageSessionToken(locale, true);
   const db = database();
 
   let store;

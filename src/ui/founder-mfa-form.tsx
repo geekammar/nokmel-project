@@ -116,7 +116,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
     setExitError(undefined);
     try {
       await postJson("/api/auth/mfa", { action: "cancel" }, { csrf: readCookie(PREAUTH_COOKIE) ?? "" });
-      window.location.replace(`/${locale}/login`);
+      window.location.replace(`/${locale}/admin/login`);
     } catch (caught) {
       setExitError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setPending(false);
