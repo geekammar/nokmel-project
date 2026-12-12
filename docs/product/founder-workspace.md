@@ -36,15 +36,19 @@ Mobile: compact header and persistent 3–4 destinations (Today, Merchants, Stor
 ## Design system and implementation boundary
 Reuse existing brand, primitives and tokens where suitable; introduce founder-scoped shell/nav, page heading, compact list/card, status, filters disclosure and empty/unavailable patterns. Avoid global CSS regressions in merchant experience; logical CSS properties for RTL, bidi-safe labels/values, readable Arabic copy written for business tasks, EN parity. Target 320/360/390/430px and desktop/tablet, no horizontal page overflow, touch targets ~44px, visible keyboard focus, semantic headings/labels, meaningful accessible names, contrast, appropriate aria-current and status announcements, reduced-motion. Do not make every screen a client component: server renders trusted projections, small interactive islands for controls; preserve no-store and authorization on data reads. No direct client DB access, new global cache, duplicate service or artificial count. Query limits, cursor integrity, actual session, audit immutability and module dependencies remain unchanged.
 
-## Slices and sequencing
-- F02-UX-R1: targeted truthful directory attention indicator, concise bilingual copy, empty/unavailable distinction, regression tests. No architectural churn. Can be prepared while live QA evidence is unresolved; not an F03 start. Optional advanced filters deferred to workspace slice.
-- QA gate: direct Telegram getWebhookInfo and independent authenticated acceptance remain open; owner field smoke is not a substitute. No F03 until these are resolved or explicitly deferred by owner under release rules.
-- F03-00: read-only measurement architecture audit, sources of truth, real/test/unknown, coverage, privacy, event contracts and rollout boundaries. No schema/ingestion/UI until review.
-- F03 implementation slices: decided only after F03-00 independent review; likely event contracts/classification, ingestion/projections, and read model/verification. No false completeness, no dashboards until accurate metrics are defined.
-- F04-A: founder shell/IA and dedicated login (may split auth into separate PR after impact audit). Preserve existing URLs/flows; no shared env changes.
-- F04-B: merchants directory/detail UX, advanced disclosure and evidence workflows. Use existing F02 projections.
-- F04-C: overview/stores/support/activity UX; only existing reliable facts, no invented analytics. Keep authorization and all operational guarantees.
-- F04-D: analytics UI only against approved F03 read contracts; real/test/unknown coverage and period/source visibility; zero vs unavailable, currencies not mixed.
-- F04-Q: cross-route security, responsive/accessibility, browser workflows and independent final review; real Android/MFA/invite acceptance tracked separately.
+## Slices and sequencing — owner-approved 2026-12-12 pre-pilot reprioritization
+
+F02-UX-R1/R2 is merged (#118, main `bd2c3cb7008a086331aa26e3de6277baea16c943`). Extract the existing-function redesign from F04 and deliver it before the first closed pilot. This is not approval to launch Production, start full F03/F04, or skip live QA gates.
+
+- F02-UX-00A: read-only architecture/route/auth/component impact audit, file boundaries, migration and compatibility risks.
+- F02-UX-00B: read-only mobile-first UX/visual design and task-flow audit for all existing Founder screens, screen/state specs, bilingual copy and usability acceptance. Parallel with 00A; Codex reconciles both.
+- F02-UX-A: founder shell, scoped design primitives and navigation.
+- F02-UX-B: dedicated founder login and existing auth lifecycle, separate implementation review; no weakening security.
+- F02-UX-C: merchant directory/detail and existing discovery/evidence workflows.
+- F02-UX-D: overview, stores, contextual support, activity and account/security using existing facts only.
+- F02-UX-Q: integrated release candidate, security/responsive/browser regression and owner physical acceptance. Split independent implementation PRs only after contracts are approved.
+- Pilot measurement readiness: separate read-only inventory of the minimum reliable metrics/events and real/test/unknown coverage; implement only explicitly approved essential gaps before pilot. No full F03 ingestion, migrations or analytics dashboard by default.
+- Live QA closure: direct Telegram getWebhookInfo, authenticated QA tour, physical MFA/invitation/Android acceptance remain open and are tracked independently. Pre-pilot UI work may proceed in parallel; no Production or real pilot until required release/security/commerce gates and owner decision.
+- Full F03 and F04 analytics/expansion deferred until pilot feedback; F04 must not repeat already delivered UX work.
 
 Each batch: small independent Draft PR based on latest reviewed main, no merge by agents. Local isolated PostgreSQL/TLS tests as applicable; all required Foundation CI jobs on exact final head, keep existing tests and add regression coverage. Review agent independently reads diff, baseline code, tests and CI then repairs only confirmed findings on same draft; final Codex review before owner merge. No Staging/Production access for coding or review agents. Report to established Drive handoff folder `1r9TU89yg10qLDqRqrtmT3vTqmXlbs1z7` via existing rclone, verify SHA-256 readback, no secrets/PII. Report baseline/head, actual model, changed files, issue evidence, tests, exact run/job links, screenshots if safe, limitations and no merge/no shared environment changes. Stop on unavailable model or access; do not substitute silently.
