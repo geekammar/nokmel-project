@@ -60,3 +60,23 @@ export function resolveControlIntent(
   if (current?.command === command && current.expectedRevision === expectedRevision) return current;
   return { command, expectedRevision, operationKey: newOperationKey };
 }
+
+export type ControlSnapshotSource = "props" | "get";
+
+/**
+ * Reconcile incoming server-prop or GET control snapshots monotonically within
+ * a store boundary. A prop change for a different store resets retained state,
+ * while an out-of-order GET for another store or an older revision is ignored.
+ */
+export function reconcileControlSnapshot<
+  T extends { storeId: string; orderIntakeRevision: number },
+>(
+  retained: T,
+  incoming: T,
+  source: ControlSnapshotSource,
+): T {
+  if (incoming.storeId !== retained.storeId) {
+    return source === "props" ? incoming : retained;
+  }
+  return incoming.orderIntakeRevision > retained.orderIntakeRevision ? incoming : retained;
+}

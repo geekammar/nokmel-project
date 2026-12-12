@@ -11,6 +11,7 @@ import {
   effectiveAcceptance,
   isReady,
   missingReadiness,
+  reconcileControlSnapshot,
   resolveControlIntent,
   type ControlCommand,
   type ControlIntent,
@@ -157,10 +158,7 @@ export function FounderStoreControl({
 }) {
   const router = useRouter();
   const ready = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
-  const [observed, setObserved] = useState(initialStore);
-  // A server refresh can arrive after a newer GET. Never regress the revision.
-  const current = initialStore.orderIntakeRevision > observed.orderIntakeRevision
-    ? initialStore : observed;
+  const [retained, setRetained] = useState(initialStore);
   const [confirmation, setConfirmation] = useState<ControlCommand | null>(null);
   const [intent, setIntent] = useState<ControlIntent | null>(null);
   const [pending, setPending] = useState(false);
@@ -175,6 +173,22 @@ export function FounderStoreControl({
   const status = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const stepUp = useFounderStepUp(trigger);
+
+  // Fold newer server props into retained state so subsequent older GET or prop
+  // snapshots cannot regress a revision that was already displayed.
+  const current = reconcileControlSnapshot(retained, initialStore, "props");
+  if (current !== retained) {
+    setRetained(current);
+    if (current.storeId !== retained.storeId) {
+      setConfirmation(null);
+      setIntent(null);
+      setDialogError(null);
+      setPageError(null);
+      setNotice(null);
+      setActionsBlocked(false);
+      stepUp.reset();
+    }
+  }
 
   const action = availableControlAction(current.lifecycleStatus, current.orderIntakeEnabled);
   const acceptance = effectiveAcceptance(current.lifecycleStatus, current.orderIntakeEnabled);
@@ -225,7 +239,7 @@ export function FounderStoreControl({
         `/api/admin/stores/${current.storeId}/control`,
         { timeoutMs: 10_000 },
       );
-      setObserved(result.store);
+      setRetained((previous) => reconcileControlSnapshot(previous, result.store, "get"));
       router.refresh();
       return true;
     } catch {
@@ -233,17 +247,22 @@ export function FounderStoreControl({
     }
   }
 
+  async function reconcileStaleState(message: string) {
+    setIntent(null);
+    const refreshed = await refreshAuthoritativeState();
+    setConfirmation(null);
+    setDialogError(null);
+    stepUp.reset();
+    setNotice(refreshed ? message : null);
+    setActionsBlocked(!refreshed);
+    setPageError(refreshed ? null : copy.control.refreshFailed);
+    setFocusStatusToken((value) => value + 1);
+  }
+
   async function confirm() {
     if (!ready || !confirmation || !intent || inFlight.current || actionsBlocked) return;
     const command = confirmation;
     if (command === "activate" && !canActivate) return;
-    if (intent.expectedRevision !== current.orderIntakeRevision || command !== action) {
-      setIntent(null);
-      closeConfirmation(false);
-      setNotice(copy.control.staleBody);
-      setFocusStatusToken((value) => value + 1);
-      return;
-    }
     // Bind the operation to the revision the founder actually reviewed.
     const nextIntent = intent;
     inFlight.current = true;
@@ -253,6 +272,10 @@ export function FounderStoreControl({
     setNotice(null);
     stepUp.reset();
     try {
+      if (nextIntent.expectedRevision !== current.orderIntakeRevision || command !== action) {
+        await reconcileStaleState(copy.control.staleBody);
+        return;
+      }
       const result = await postJson<ControlResponse>(
         `/api/admin/stores/${current.storeId}/control`,
         {
@@ -280,13 +303,7 @@ export function FounderStoreControl({
       if (stepUp.handleError(caught)) return;
       const code = caught instanceof Error ? caught.message : "internal";
       if (code === "stale_revision" || code === "conflict" || code === "store_suspended" || code === "store_inactive") {
-        setIntent(null);
-        const refreshed = await refreshAuthoritativeState();
-        setConfirmation(null);
-        setNotice(refreshed ? (code === "conflict" ? copy.control.conflictBody : copy.control.staleBody) : null);
-        setActionsBlocked(!refreshed);
-        setPageError(refreshed ? null : copy.control.refreshFailed);
-        setFocusStatusToken((value) => value + 1);
+        await reconcileStaleState(code === "conflict" ? copy.control.conflictBody : copy.control.staleBody);
         return;
       }
       if (code === "network") {
