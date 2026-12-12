@@ -1,13 +1,10 @@
+import { FounderLoadingSkeleton } from "@/ui/founder-state-panel";
+
 export default function MerchantsLoading() {
   return (
-    <div className="shell auth-shell founder-shell">
-      <main className="admin-main">
-        <section className="panel admin-loading" role="status" aria-live="polite">
-          <span className="admin-loading-label">Loading… · جارٍ التحميل…</span>
-          <span className="admin-skeleton admin-skeleton-title" />
-          <span className="admin-skeleton" />
-          <span className="admin-skeleton admin-skeleton-short" />
-        </section>
+    <div className="founder-workspace founder-shell">
+      <main id="founder-main" className="founder-main" tabIndex={-1}>
+        <FounderLoadingSkeleton label="Loading… · جارٍ التحميل…" />
       </main>
     </div>
   );

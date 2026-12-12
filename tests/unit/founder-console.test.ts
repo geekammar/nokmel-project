@@ -5,6 +5,8 @@ import {
   founderConsoleCopy,
 } from "../../src/i18n/founder-console";
 import { auditHref, normalizeAuditSearch } from "../../src/ui/founder-audit-query";
+import { buildFounderLocaleHref } from "../../src/ui/founder-locale-switch";
+import { buildFounderPrimaryNavItems } from "../../src/ui/founder-nav";
 import {
   availableControlAction,
   effectiveAcceptance,
@@ -171,4 +173,101 @@ test("pagination links preserve scope, store and allowlisted filters", () => {
   });
   expect(href).not.toContain("actorUserId");
   expect(href).not.toContain("targetId");
+});
+
+test("Founder navigation contract preserves Stores and Merchants without dead Today or Analytics routes", () => {
+  const enItems = buildFounderPrimaryNavItems("en", { merchants: "Merchants", stores: "Stores" });
+  expect(enItems.map(({ key, href, label }) => ({ key, href, label }))).toEqual([
+    { key: "merchants", href: "/en/admin/merchants", label: "Merchants" },
+    { key: "stores", href: "/en/admin", label: "Stores" },
+  ]);
+  const [merchants, stores] = enItems;
+  expect(stores.isActive("/en/admin", "en")).toBe(true);
+  expect(stores.isActive("/en/admin/stores/00000000-0000-4000-8000-000000000001", "en")).toBe(true);
+  expect(stores.isActive("/en/admin/merchants", "en")).toBe(false);
+  expect(merchants.isActive("/en/admin/merchants", "en")).toBe(true);
+  expect(merchants.isActive("/en/admin/merchants/00000000-0000-4000-8000-000000000001", "en")).toBe(true);
+  expect(merchants.isActive("/en/admin", "en")).toBe(false);
+});
+
+test("Founder locale switcher preserves per-route allowlisted context and rejects unsafe queries", () => {
+  const storeId = "00000000-0000-4000-8000-000000000001";
+  const profileId = "00000000-0000-4000-8000-000000000002";
+  const cursorUuid = "00000000-0000-4000-8000-000000000003";
+  const discoveryCursor = `2026-12-10T12:00:00.000000Z.${profileId}`;
+  const storeCursor = Buffer.from(JSON.stringify({
+    createdAt: "2026-12-10T12:00:00.000Z",
+    id: storeId,
+  })).toString("base64url");
+
+  expect(buildFounderLocaleHref("/en/admin", `cursor=${storeCursor}&extra=drop`, "ar"))
+    .toBe(`/ar/admin?cursor=${storeCursor}`);
+  expect(buildFounderLocaleHref("/en/admin", "cursor=not-valid-base64", "ar"))
+    .toBe("/ar/admin");
+
+  expect(buildFounderLocaleHref(`/en/admin/stores/${storeId}`, "foo=bar#hash", "ar"))
+    .toBe(`/ar/admin/stores/${storeId}`);
+
+  const merchantsHref = buildFounderLocaleHref(
+    "/en/admin/merchants",
+    `q=Nokmel&segment=S1&archive=active&followUp=due&cursor=${encodeURIComponent(discoveryCursor)}&evil=1`,
+    "ar",
+  );
+  const merchantsUrl = new URL(merchantsHref, "https://nokmel.test");
+  expect(merchantsUrl.pathname).toBe("/ar/admin/merchants");
+  expect(Object.fromEntries(merchantsUrl.searchParams)).toEqual({
+    q: "Nokmel",
+    segment: "S1",
+    archive: "active",
+    followUp: "due",
+    cursor: discoveryCursor,
+  });
+
+  // Duplicate keys, invalid enums, and conflicting date ranges are dropped.
+  expect(buildFounderLocaleHref("/en/admin/merchants", "q=one&q=two&segment=BOGUS&followUp=unset&followUpFrom=2026-12-01", "ar"))
+    .toBe("/ar/admin/merchants?followUp=unset");
+
+  const validBack = "q=Cairo&archive=archived";
+  const profileHref = buildFounderLocaleHref(
+    `/en/admin/merchants/${profileId}`,
+    `tab=value&back=${encodeURIComponent(validBack)}&valueMetric=manual_steps&valueEffective=1&evil=drop`,
+    "ar",
+  );
+  const profileUrl = new URL(profileHref, "https://nokmel.test");
+  expect(profileUrl.pathname).toBe(`/ar/admin/merchants/${profileId}`);
+  expect(Object.fromEntries(profileUrl.searchParams)).toEqual({
+    tab: "value",
+    back: validBack,
+    valueMetric: "manual_steps",
+    valueEffective: "1",
+  });
+
+  // Nested back, external back, query prefix, and unsafe fragments are rejected.
+  for (const unsafeBack of [
+    "https://evil.example/admin",
+    "?q=Cairo",
+    "q=Cairo&back=q=nested",
+    "q=Cairo#frag",
+    "segment=BOGUS",
+  ]) {
+    expect(buildFounderLocaleHref(
+      `/en/admin/merchants/${profileId}`,
+      `tab=notes&back=${encodeURIComponent(unsafeBack)}`,
+      "ar",
+    )).toBe(`/ar/admin/merchants/${profileId}?tab=notes`);
+  }
+
+  // Audit preserves explicit platform vs store scope and allowlisted filters only.
+  expect(buildFounderLocaleHref("/ar/admin/audit", `scope=platform&storeId=${storeId}&action=store.create`, "en"))
+    .toBe("/en/admin/audit?scope=platform&action=store.create");
+  expect(buildFounderLocaleHref("/en/admin/audit", `scope=store&storeId=${storeId}&reason=security&cursor=${cursorUuid}&evil=1`, "ar"))
+    .toBe(`/ar/admin/audit?scope=store&storeId=${storeId}&reason=security&cursor=${cursorUuid}`);
+  expect(buildFounderLocaleHref("/en/admin/audit", "scope=platform&action=evil.action", "en"))
+    .toBe("/en/admin/audit?scope=platform");
+
+  // External paths, non-admin paths, malformed encoding, and fragments fail closed to default Founder route.
+  expect(buildFounderLocaleHref("//evil.example/en/admin", "", "ar")).toBe("/ar/admin");
+  expect(buildFounderLocaleHref("/en/app/stores", "", "ar")).toBe("/ar/admin");
+  expect(buildFounderLocaleHref("/en/admin/merchants", "q=a#unsafe-fragment", "ar")).toBe("/ar/admin/merchants");
+  expect(buildFounderLocaleHref("/en/admin/merchants", "q=%E0%A4%A", "ar")).toBe("/ar/admin/merchants");
 });

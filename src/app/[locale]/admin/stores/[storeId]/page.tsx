@@ -10,11 +10,14 @@ import { AppError } from "@/modules/identity";
 import { getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
 import { DisableUserButton } from "@/ui/disable-user-button";
 import { FounderAuditList, type FounderAuditItemView } from "@/ui/founder-audit";
+import { FounderPageHeading } from "@/ui/founder-page-heading";
+import { FounderShell } from "@/ui/founder-shell";
+import { FounderStatePanel } from "@/ui/founder-state-panel";
+import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { FounderStoreControl } from "@/ui/founder-store-control";
 import { missingReadiness } from "@/ui/founder-console-view";
 import { FounderSupportLite } from "@/ui/founder-support-lite";
 import { InvitationForm } from "@/ui/invitation-form";
-import { PageHeader } from "@/ui/page-header";
 import { RevokeInvitationButton } from "@/ui/revoke-invitation-button";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
 
@@ -97,58 +100,54 @@ export default async function AdminStorePage({
     { key: "buyerLink", detail: "buyerLinkDetail", value: support.readiness.hasVerifiedBuyerLink },
   ] : [];
 
-  return (
-    <div className="shell auth-shell founder-shell">
-      <PageHeader
-        locale={locale}
-        path={`/admin/stores/${store.id}`}
-        copy={copy.common}
-        errors={copy.errors}
-        csrf={csrf}
-        isAdmin
-      />
-      <main className="admin-main">
-        <div className="section-heading">
-          <Link className="text-link" href={`/${locale}/admin`}>
-            {copy.admin.stores}
-          </Link>
-          <p className="console-eyebrow">{founder.store.eyebrow}</p>
-          <h1 dir="auto">{store.name}</h1>
-          <div className="store-detail-meta">
-            <span className={`badge badge-${lifecycle}`}>{founder.common.storeStatus[lifecycle]}</span>
-            <span className="muted">
-              {founder.store.created} {dateTime.format(store.createdAt)} UTC
-            </span>
-            <Link
-              className="text-link"
-              href={`/${locale}/admin/audit?scope=store&storeId=${encodeURIComponent(store.id)}`}
-            >
-              {founder.store.activity}
-            </Link>
-          </div>
-        </div>
+  const lifecycleTone = lifecycle === "active" ? "success" : lifecycle === "suspended" ? "error" : "warning";
 
-        <div className="admin-grid">
-          <div className="admin-stack">
-            {control ? (
-              <FounderStoreControl
-                key={store.id}
-                locale={locale}
-                csrf={csrf}
-                copy={founder}
-                errors={copy.errors}
-                store={control}
-                readiness={support?.readiness ?? null}
+  return (
+    <FounderShell locale={locale} csrf={csrf}>
+      <FounderPageHeading
+        backLink={{ href: `/${locale}/admin`, label: founder.store.backToStores }}
+        title={store.name}
+        badges={
+          <FounderStatusBadge tone={lifecycleTone} label={founder.common.storeStatus[lifecycle]} />
+        }
+        meta={`${founder.store.created} ${dateTime.format(store.createdAt)} UTC`}
+        actions={
+          <Link
+            className="text-link"
+            href={`/${locale}/admin/audit?scope=store&storeId=${encodeURIComponent(store.id)}`}
+          >
+            {founder.store.activity}
+          </Link>
+        }
+      />
+
+      <div className="admin-grid">
+        <div className="admin-stack">
+          {control ? (
+            <FounderStoreControl
+              key={store.id}
+              locale={locale}
+              csrf={csrf}
+              copy={founder}
+              errors={copy.errors}
+              store={control}
+              readiness={support?.readiness ?? null}
+            />
+          ) : (
+            <section className="panel" aria-labelledby="control-unavailable-title">
+              <h2 id="control-unavailable-title">{founder.control.title}</h2>
+              <FounderStatePanel
+                kind="unavailable"
+                title={founder.common.unavailable}
+                body={founder.control.unavailable}
+                action={
+                  <Link className="button button-secondary" href={`/${locale}/admin/stores/${store.id}`}>
+                    {founder.common.retry}
+                  </Link>
+                }
               />
-            ) : (
-              <section className="panel" aria-labelledby="control-unavailable-title">
-                <h2 id="control-unavailable-title">{founder.control.title}</h2>
-                <p className="form-note">{founder.control.unavailable}</p>
-                <Link className="button button-secondary" href={`/${locale}/admin/stores/${store.id}`}>
-                  {founder.common.retry}
-                </Link>
-              </section>
-            )}
+            </section>
+          )}
 
             <section className="panel" aria-labelledby="readiness-title">
               <div>
@@ -299,7 +298,6 @@ export default async function AdminStorePage({
             errors={copy.errors}
           />
         </div>
-      </main>
-    </div>
+    </FounderShell>
   );
 }

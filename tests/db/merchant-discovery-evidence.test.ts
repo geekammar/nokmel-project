@@ -504,22 +504,25 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
 
   const items = await listDiscoveryAttention(db, fixture.founder.sessionToken);
   expect(items.every(({ evidenceAt }) => evidenceAt === null)).toBe(true);
+  expect(items.every((item) =>
+    Object.keys(item).sort().join(",") === "displayName,dueDate,evidenceAt,nextAction,profileId,reason"
+  )).toBe(true);
   const pairs = items.map(({ profileId, reason }) => `${profileId}:${reason}`);
   expect(new Set(pairs).size).toBe(pairs.length);
   expect(items.find(({ profileId }) => profileId === overdue.profileId)).toMatchObject({
-    reason: "follow_up_due", dueDate: yesterday, nextAction: "Call back",
+    displayName: "Overdue follow-up", reason: "follow_up_due", dueDate: yesterday, nextAction: "Call back",
   });
   expect(items.find(({ profileId }) => profileId === dueToday.profileId)).toMatchObject({
-    reason: "follow_up_due", dueDate: today,
+    displayName: "Due follow-up", reason: "follow_up_due", dueDate: today,
   });
   expect(items.find(({ profileId }) => profileId === reviewSoon.profileId)).toMatchObject({
-    reason: "review_due", dueDate: soon,
+    displayName: "Review soon", reason: "review_due", dueDate: soon,
   });
   expect(items.find(({ profileId }) => profileId === reviewOverdue.profileId)).toMatchObject({
-    reason: "review_due", dueDate: yesterday,
+    displayName: "Review overdue", reason: "review_due", dueDate: yesterday,
   });
   expect(items.find(({ profileId }) => profileId === reviewLater.profileId)).toMatchObject({
-    reason: "missing_baseline", dueDate: null,
+    displayName: "Review later", reason: "missing_baseline", dueDate: null,
   });
   expect(items.some(({ profileId }) => profileId === baselinePresent.profileId)).toBe(false);
   expect(pairs).toContain(`${relinked.profileId}:missing_baseline`);
@@ -543,6 +546,8 @@ test("attention is bounded, deduplicated by profile and reason, excludes archive
   await expect(listDiscoveryAttention(db, fixture.founder.sessionToken, { limit: 21 }))
     .rejects.toMatchObject({ code: "invalid_input" });
   await expect(listDiscoveryAttention(db, undefined)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(listDiscoveryAttention(db, fixture.merchant.sessionToken)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(listDiscoveryAttention(db, fixture.buyer.sessionToken)).rejects.toMatchObject({ code: "forbidden" });
 });
 
 test("an attention projection failure is not converted into an empty success", async () => {
