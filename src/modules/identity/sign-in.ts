@@ -57,7 +57,11 @@ export async function signIn(
 
   const valid = await verifyPassword(user.passwordHash, password);
   if (!valid) throw new AppError("invalid_credentials", 401);
-  if (user.status !== "active") throw new AppError("account_disabled", 403);
+  if (user.status !== "active") {
+    throw input.entry === "founder" && !user.isPlatformAdmin
+      ? new AppError("invalid_credentials", 401)
+      : new AppError("account_disabled", 403);
+  }
 
   return db.transaction(async (tx): Promise<SignInResult> => {
     const [current] = await tx
@@ -66,16 +70,22 @@ export async function signIn(
       .where(eq(users.id, user.id))
       .for("update")
       .limit(1);
-    if (!current || current.status !== "active") throw new AppError("account_disabled", 403);
+    if (!current) {
+      throw input.entry === "founder"
+        ? new AppError("invalid_credentials", 401)
+        : new AppError("account_disabled", 403);
+    }
     if (current.passwordHash !== user.passwordHash || current.email !== email) throw new AppError("invalid_credentials", 401);
     // The dedicated Founder entry accepts only platform-admin accounts. The role
     // is re-checked here under the account lock, before any session or MFA
     // challenge exists, so a merchant attempt can never issue a session. The
-    // generic error keeps account roles unenumerable, and the throw leaves the
-    // login throttles unreset so denied entry attempts still count.
+    // generic error keeps account roles and merchant disabled state unenumerable,
+    // and the throw leaves the login throttles unreset so denied entry attempts
+    // still count.
     if (input.entry === "founder" && !current.isPlatformAdmin) {
       throw new AppError("invalid_credentials", 401);
     }
+    if (current.status !== "active") throw new AppError("account_disabled", 403);
     let result: SignInResult;
     if (current.isPlatformAdmin) {
       if (!input.mfa) throw new AppError("forbidden", 403);

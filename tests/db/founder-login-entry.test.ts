@@ -213,3 +213,51 @@ test("a Founder-entry return path to merchants survives valid MFA completion", a
   });
   expect(verified.returnPath).toBe(next);
 });
+
+test("R03: disabled merchant credentials at the Founder entry return generic invalid_credentials while legacy keeps account_disabled", async () => {
+  const [disabledMerchant] = await state.db.insert(users).values({
+    email: "disabled-merchant@example.test",
+    passwordHash: await hashPassword(PASSWORD),
+    status: "disabled",
+  }).returning();
+
+  await expect(
+    signIn(state.db, {
+      email: disabledMerchant.email, password: PASSWORD, ipHash: "disabled-founder-ip",
+      entry: "founder", mfa: { preauthToken: PREAUTH, returnPath: "/en/admin" },
+    }),
+  ).rejects.toMatchObject({ code: "invalid_credentials", status: 401 });
+
+  const denied = await loginRoute(request("/api/auth/login", {
+    email: disabledMerchant.email, password: PASSWORD, locale: "en", entry: "founder", next: "/en/admin",
+  }, { csrf: PREAUTH }));
+  expect(denied.status).toBe(401);
+  expect(await denied.json()).toEqual({ error: { code: "invalid_credentials" } });
+  expect(denied.cookies.get(SESSION_COOKIE)).toBeUndefined();
+  expect(denied.cookies.get(MFA_PENDING_COOKIE)?.maxAge).toBe(0);
+
+  // Legacy shared login keeps account_disabled for valid credentials of a disabled account.
+  await expect(
+    signIn(state.db, {
+      email: disabledMerchant.email, password: PASSWORD, ipHash: "disabled-legacy-ip",
+    }),
+  ).rejects.toMatchObject({ code: "account_disabled", status: 403 });
+
+  // No session or challenge was issued, and throttles count the denials.
+  expect(await state.db.select().from(sessions)).toHaveLength(0);
+  expect(await state.db.select().from(founderMfaChallenges)).toHaveLength(0);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await expect(
+      signIn(state.db, {
+        email: disabledMerchant.email, password: PASSWORD, ipHash: "disabled-throttle-ip",
+        entry: "founder", mfa: { preauthToken: PREAUTH, returnPath: "/en/admin" },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_credentials", status: 401 });
+  }
+  await expect(
+    signIn(state.db, {
+      email: disabledMerchant.email, password: PASSWORD, ipHash: "disabled-throttle-ip",
+      entry: "founder", mfa: { preauthToken: PREAUTH, returnPath: "/en/admin" },
+    }),
+  ).rejects.toMatchObject({ code: "rate_limited", status: 429 });
+});
