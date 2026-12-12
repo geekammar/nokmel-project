@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
-import { founderConsoleCopy } from "@/i18n/founder-console";
 import { isLocale } from "@/i18n/locale";
 import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { identityCopy } from "@/i18n/identity";
@@ -20,10 +19,12 @@ import { MerchantValueComparison, type ComparisonResult, type ObservationChoice 
 import type { PickerPage } from "@/ui/founder-discovery-picker";
 import { MerchantValueObservations } from "@/ui/founder-merchant-value";
 import { formatFounderDateTime } from "@/ui/founder-format";
+import { FounderPageHeading } from "@/ui/founder-page-heading";
+import { FounderShell } from "@/ui/founder-shell";
+import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import {
   parseBackQuery, parseDiscoveryTab, profileHref,
 } from "@/ui/merchant-discovery-view";
-import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -79,7 +80,6 @@ export default async function AdminMerchantProfilePage({
   const back = parseBackQuery(one(raw.back));
   const db = database();
   const copy = identityCopy[locale];
-  const founder = founderConsoleCopy[locale];
   const text = merchantDiscoveryCopy[locale];
   const login = `/${locale}/login?next=${encodeURIComponent(`/${locale}/admin/merchants/${profileId}`)}`;
 
@@ -282,31 +282,32 @@ export default async function AdminMerchantProfilePage({
   };
 
   return (
-    <div className="shell auth-shell founder-shell">
-      <PageHeader locale={locale} path={`/admin/merchants/${profile.id}`} copy={copy.common} errors={copy.errors} csrf={csrf} isAdmin />
-      <main className="admin-main">
-        <div className="section-heading">
-          <Link className="text-link" href={backHref}>{text.common.backToMerchants}</Link>
-          <p className="console-eyebrow">{founder.common.founderConsole}</p>
-          <h1 dir="auto">{profile.displayName}</h1>
-          <div className="merchant-badges merchant-title-badges">
-            <span className={`badge ${archived ? "badge-tone-neutral" : "badge-tone-success"}`}>
-              {archived ? text.status.merchant.archived : text.status.merchant.active}
-            </span>
-            <span className="badge badge-tone-info">{text.status.research[profile.researchState]}</span>
-            {profile.pilotState ? <span className="badge badge-tone-neutral">{text.status.pilot[profile.pilotState]}</span> : null}
-            <span className={`badge ${profile.storeId ? "badge-tone-success" : "badge-tone-neutral"}`}>
-              {profile.storeId ? text.status.storeLink.linked : text.status.storeLink.unlinked}
-            </span>
+    <FounderShell locale={locale} csrf={csrf}>
+      <FounderPageHeading
+        backLink={{ href: backHref, label: text.common.backToMerchants }}
+        title={profile.displayName}
+        badges={
+          <>
+            <FounderStatusBadge
+              tone={archived ? "neutral" : "success"}
+              label={archived ? text.status.merchant.archived : text.status.merchant.active}
+            />
+            <FounderStatusBadge tone="info" label={text.status.research[profile.researchState]} />
+            {profile.pilotState ? (
+              <FounderStatusBadge tone="neutral" label={text.status.pilot[profile.pilotState]} />
+            ) : null}
+            <FounderStatusBadge
+              tone={profile.storeId ? "success" : "neutral"}
+              label={profile.storeId ? text.status.storeLink.linked : text.status.storeLink.unlinked}
+            />
             <span className="badge badge-tone-neutral">
               {text.common.revision} <span className="numeric" dir="ltr">{profile.revision}</span>
             </span>
-          </div>
-          <p className="muted">{text.profile.description}</p>
-          <p className="form-note">
-            {formatFounderDateTime(locale, profile.createdAt)} UTC · {text.common.utc}
-          </p>
-        </div>
+          </>
+        }
+        subtitle={text.profile.description}
+        meta={`${formatFounderDateTime(locale, profile.createdAt)} UTC · ${text.common.utc}`}
+      />
 
         <nav className="merchant-tabs" aria-label={text.profile.tabLabel}>
           {tabLinks.map((item) => (
@@ -578,7 +579,6 @@ export default async function AdminMerchantProfilePage({
             </>
           )
         ) : null}
-      </main>
-    </div>
+    </FounderShell>
   );
 }
