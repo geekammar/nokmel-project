@@ -1,33 +1,35 @@
 # حالة مشروع نكمل — 12 ديسمبر 2026
 
-هذه لقطة حالة مختصرة، وليست إذنًا بالدمج أو النشر. سجلات المراحل في [الأرشيف](archive/README.md)، وسياسة الإصدار الملزمة في [سياسة الإصدار والترحيلات](operations/release-policy.md).
+هذه لقطة حالة وليست إذنًا بالدمج أو النشر. سجلات المراحل في [الأرشيف](archive/README.md)، والسياسة الملزمة في [سياسة الإصدار والترحيلات](operations/release-policy.md).
 
 ## الحالة الحالية
 
 | المجال | الحالة |
 |---|---|
-| خط الأساس | main عند 5e1f9d02be3af2a962a4a14f2fbb5ceb1be4ca0a، وهو دمج PR #115. |
-| F02 | اكتملت ودمجت F02-A/B/C/D/E وF02-Q: PRs [#108](https://github.com/geekammar/nokmel-project/pull/108)، [#109](https://github.com/geekammar/nokmel-project/pull/109)، [#111](https://github.com/geekammar/nokmel-project/pull/111)، [#110](https://github.com/geekammar/nokmel-project/pull/110)، [#113](https://github.com/geekammar/nokmel-project/pull/113)، [#115](https://github.com/geekammar/nokmel-project/pull/115). |
-| قبول PR #115 | نجح Foundation CI على رأس PR الدقيق في [run 48896431594](https://github.com/geekammar/nokmel-project/actions/runs/48896431594): وظائف التحقق وPostgreSQL والكتالوج والبوت المُدار والمحادثات نجحت؛ تخطي نشر Staging متوقع لحدث PR. |
-| CI بعد دمج #115 | **بوابة مفتوحة.** فشل [Foundation CI run 48902586602](https://github.com/geekammar/nokmel-project/actions/runs/48902586602) على SHA الدمج: وظائف verify وcatalog وmanaged-bot وconversations نجحت، ووظيفة postgres أخفقت في اختبار متصفح Founder Console القديم stale revision refreshes state and requires a fresh decision. لم يظهر النص المتوقع خلال 5 ثوانٍ. اكتملت اختبارات DB والبناء في الوظيفة؛ تخطت اختبارات المتصفح التابعة لها بعد الفشل. لا يوجد حتى هذه اللقطة ما يثبت إن كان هذا عابرًا أم تراجعًا. |
-| نشر Staging | لم تثبت هذه اللقطة نشر SHA الدمج والتحقق منه على QA؛ وظيفة نشر Staging في تشغيل ما بعد الدمج لم تنفذ. لا تعتبر إشارة Vercel منفردة قبولًا كاملًا. |
-| F02-Q والبيئة | تقرير F02-Q سجل قبول البرمجيات والأمان ضمن نطاقه PASS، لكنه وثّق تعذر التحقق المباشر من سجل ترحيل Staging 0031 والمنح، وأصل Telegram getWebhookInfo، والجولة الموثقة بعد المصادقة. يلزم توثيق تحقق المراجع على SHA المدمج. |
-| القبول الميداني | قبول Telegram Android (الدفعة 05)، خطوة Founder MFA على جهاز فعلي، وقبول الدعوة على جهاز فعلي ما زالت مؤجلة؛ لا تدّعِ أنها اجتازت. |
-| Production | غير جاهز وغير مصرح بتغييره. لم يُنفذ نشر Production أو تغيير بيانات مشتركة ضمن هذه المرحلة. |
+| خط الأساس | main عند `03bc09e0e9fcb9399e37da32c091dca9c1ca764f`، دمج PR #117. |
+| F02 | اكتملت ودمجت F02-A/B/C/D/E وF02-Q: [#108](https://github.com/geekammar/nokmel-project/pull/108)، [#109](https://github.com/geekammar/nokmel-project/pull/109)، [#111](https://github.com/geekammar/nokmel-project/pull/111)، [#110](https://github.com/geekammar/nokmel-project/pull/110)، [#113](https://github.com/geekammar/nokmel-project/pull/113)، [#115](https://github.com/geekammar/nokmel-project/pull/115). |
+| حادثة CI | [run 48902586602](https://github.com/geekammar/nokmel-project/actions/runs/48902586602) على دمج #115 فشل مرتين في اختبار Founder Console stale revision. لا تُسجّل المحاولتان كنجاح. إصلاح سباق الاختبار والمصالحة عبر مصدري الحالة في [PR #117](https://github.com/geekammar/nokmel-project/pull/117)، رأس `86b1a4bf4c9285a7a865cde43d27c693bedb13c4`، [CI 48965613923](https://github.com/geekammar/nokmel-project/actions/runs/48965613923) 5/5 ناجح، ثم مراجعة مستقلة ودمج المالك. |
+| CI بعد دمج #117 | [run 48967885729](https://github.com/geekammar/nokmel-project/actions/runs/48967885729) 6/6 ناجح على SHA الدمج، بما في ذلك اختبار Founder Console السابق ووظيفة نشر Staging. بوابة CI مغلقة. |
+| Staging/QA | تحقق المراجع من نشر `dpl_5ctxHPBWHmbb2Yv4cvssL1iwKBrX` (READY) ومن `/api/healthz` على QA: HTTP 200، status ok، SHA مطابق. |
+| Neon Staging | تحقق مباشر من سجل 32 ترحيلًا؛ آخره 0031 (SHA-256 `67e9ca75f3268800c496b6fbf85bbcffdd7e885d53174c80276427e4a3d3774f`). المنح الفعلية: SELECT/INSERT على جداول البحث الأربعة والتدقيق، UPDATE محصور في أعمدة discovery_profiles المعتمدة، لا DELETE/TRUNCATE أو UPDATE على جداول الأدلة/التدقيق. |
+| عزل Staging | Firewall v5 نشط: قاعدتا منع auth/admin/invite وstorefront webhook على غير مضيف QA. |
+| Telegram | اتصال واحد نشط، عنوان webhook المسجل يطابق Telegram Ingress، وNOKMEL_DASHBOARD_ORIGIN في مشروع ingress يطابق QA. طلبا POST دون سر وبسر عشوائي مرفوضان 401. آخر تحديث معالج مرصود 6 ديسمبر؛ ليس إثباتًا للتسليم بعد هذا النشر. **getWebhookInfo المباشر لم يُثبت:** مفتاح القناة Sensitive غير قابل للاسترجاع من Vercel. لا تغيير للـwebhook. |
+| الجولة المصادق عليها | الوصول المحمي إلى QA ناجح لكن مسار إدارة التجار يعيد توجيه غير المصادق إلى صفحة دخول Nokmel. **لم تكتمل جولة Founder المصادق عليها**؛ لا تجاوز للمصادقة أو توليد جلسة مصطنعة. |
+| القبول الميداني | Telegram Android 05، Founder MFA وقبول الدعوة على جهاز فعلي مؤجلة. |
+| Production | لم يُمس ولم يُنشر إليه؛ يحتاج قرار المالك. |
 
 ## أولويات الاستكمال
 
-1. إعادة تشغيل الوظيفة الفاشلة وحدها على SHA الدمج لتحديد هل كانت عابرة. لا تعتبر إعادة التشغيل بديلًا عن الإصلاح إذا تكرر الفشل.
-2. إذا تكرر فشل Founder Console: مراجعة السبب على الكود الحالي، إصلاحه في Draft PR مستقل، إضافة/تثبيت اختبار الانحدار، ثم مراجعة مستقلة وFoundation CI أخضر على الرأس الدقيق.
-3. بعد إغلاق بوابة CI، تحقق من SHA المنشور على QA عبر مسار الصحة المعتمد، ومن سجل 0031 والمنح الفعلية، وقواعد QA/firewall وأصل Telegram، ثم نفّذ الجولة المصادق عليها وفق سياسة الإصدار. لا تنفذ تغييرات Production.
-4. بعد اجتياز هذه البوابات، ابدأ F03-00 كتدقيق معماري/منتجي للقراءة فقط لتعريف القياس والأحداث ومصادرها وتغطية تصنيف الطلبات real/test/unknown. لا تبدأ إنشاء جداول أو ingestion أو لوحة Analytics قبل قرار المالك ومراجعة Codex.
+1. إغلاق التحقق المباشر من Telegram getWebhookInfo والجولة المصادق عليها باستخدام وصول مصرح به، أو قرار صريح من المالك بتأجيلهما مع توثيق المخاطر. لا يُعتبر هذا القبول ناجحًا لمجرد نجاح CI أو صحة التكوين.
+2. بعد إغلاق البوابات أو إعادة ترتيبها بقرار المالك، F03-00 تدقيق قراءة فقط لتعريف القياس والأحداث ومصادر الحقيقة وتغطية real/test/unknown. لا جداول أو migrations أو ingestion أو لوحة Analytics قبل مراجعة Codex وقرار المالك.
+3. F04 بعد تصميم F03 واعتمادها.
 
 ## حدود الإصدار والتعاون
 
-- يدمج المالك PR بعد المراجعة المستقلة ونجاح CI المطلوب. لا تدمج PR من وكيل البرمجة.
-- التغييرات المعتمدة تُنشر إلى Staging من main وفق [سياسة الإصدار](operations/release-policy.md)؛ النشر لا يطبق migrations ولا يضبط Telegram تلقائيًا.
-- للمراجع المستقل تفويض Staging المحدود الموضح في السياسة للتحقق والتغييرات غير المدمرة والمنح الأقل صلاحية بعد مراجعة الكود والاختبارات؛ هذا التفويض لا ينتقل إلى وكلاء البرمجة.
-- Production والتغييرات المدمرة أو التي تحمل خطر فقدان البيانات تحتاج موافقة المالك الصريحة. Production لم يُمس هنا.
-- اختبارات المتصفح/CI لا تحل محل قبول Android/MFA الفعلي؛ تبقى تلك الاختبارات منفصلة بيد المالك.
+- يدمج المالك PR بعد المراجعة المستقلة ونجاح CI المطلوب؛ لا تدمج الوكلاء.
+- main يقود Staging وفق [سياسة الإصدار](operations/release-policy.md)؛ النشر لا يطبق migrations ولا يضبط Telegram تلقائيًا.
+- تفويض Staging المحدود للمراجع المستقل فقط ولا ينتقل لوكلاء البرمجة.
+- Production والتغييرات المدمرة أو التي تحمل خطر فقدان البيانات تحتاج موافقة المالك الصريحة.
+- CI لا يحل محل القبول الميداني أو تحقق البيئة المصادق عليه.
 
 [خريطة الوثائق](README.md) · [عقد Merchant Discovery](features/merchant-discovery.md) · [سياسة الإصدار والترحيلات](operations/release-policy.md)
