@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
 import {
-  cairoToday, formatExactDecimal, formatMinorUnits, hasDirectoryFilters, instantFromUtcInput, isPastDate,
-  minorUnitsFromAmount, minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, readDirectoryFilters,
-  utcInputValue,
+  cairoToday, directoryQueryRecord, formatExactDecimal, formatMinorUnits, hasDirectoryFilters, instantFromUtcInput,
+  isPastDate, minorUnitsFromAmount, minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref,
+  readDirectoryFilters, utcInputValue,
 } from "../../src/ui/merchant-discovery-view";
 
 function shape(value: unknown): unknown {
@@ -106,14 +106,34 @@ test("only meaningful directory filters distinguish no records from no matches",
   expect(hasDirectoryFilters(new URLSearchParams("followUp=due"))).toBe(true);
 });
 
-test("attention copy labels returned items without implementation or global-total language", () => {
+test("attention copy labels returned items without implementation jargon and preserves current-store baseline scope", () => {
   for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
     expect(copy.directory.attentionCount).toContain("{count}");
-    expect(copy.directory.attentionDescription).not.toMatch(/projection|bounded|current-store|الإسقاط|محدود/i);
+    expect(copy.directory.attentionDescription).not.toMatch(/projection|bounded|الإسقاط|محدود/i);
     expect(copy.directory.attentionCapped).not.toMatch(/total|إجمالي/i);
   }
   expect(merchantDiscoveryCopy.en.directory.attentionCapped).toContain("more may exist");
   expect(merchantDiscoveryCopy.ar.directory.attentionCapped).toContain("عناصر أخرى");
+  expect(merchantDiscoveryCopy.en.status.attention.missing_baseline).toMatch(/current-store baseline/i);
+  expect(merchantDiscoveryCopy.en.directory.attentionDescription).toMatch(/current-store baseline/i);
+  expect(merchantDiscoveryCopy.ar.status.attention.missing_baseline).toContain("للمتجر الحالي");
+  expect(merchantDiscoveryCopy.ar.directory.attentionDescription).toContain("للمتجر الحالي");
+});
+
+test("directory empty-state copy avoids false global claims and distinguishes exhausted cursor pages", () => {
+  expect(merchantDiscoveryCopy.en.directory.emptyTitle).toMatch(/active/i);
+  expect(merchantDiscoveryCopy.en.directory.emptyTitle).not.toMatch(/added yet/i);
+  expect(merchantDiscoveryCopy.en.directory.emptyBody).toMatch(/Profile visibility|archived/i);
+  expect(merchantDiscoveryCopy.ar.directory.emptyTitle).toContain("نشطة");
+  expect(merchantDiscoveryCopy.ar.directory.emptyTitle).not.toContain("لم تُضف");
+  expect(merchantDiscoveryCopy.ar.directory.emptyBody).toContain("المؤرشفة");
+  expect(merchantDiscoveryCopy.en.directory.emptyCursorTitle).not.toBe(merchantDiscoveryCopy.en.directory.emptyTitle);
+  expect(merchantDiscoveryCopy.en.directory.emptyCursorTitle).not.toBe(merchantDiscoveryCopy.en.directory.noResultsTitle);
+  expect(merchantDiscoveryCopy.ar.directory.emptyCursorTitle).not.toBe(merchantDiscoveryCopy.ar.directory.emptyTitle);
+  expect(merchantDiscoveryCopy.ar.directory.emptyCursorTitle).not.toBe(merchantDiscoveryCopy.ar.directory.noResultsTitle);
+  expect(directoryQueryRecord(new URLSearchParams("q=Acme&archive=archived&limit=10"))).toMatchObject({
+    q: "Acme", archive: "archived", limit: "10", cursor: undefined,
+  });
 });
 
 test("minor-unit formatting stays exact beyond the safe integer range", () => {

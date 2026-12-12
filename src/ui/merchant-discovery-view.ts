@@ -43,6 +43,21 @@ export function hasDirectoryFilters(params: URLSearchParams): boolean {
   return archive !== null && archive !== "" && archive !== "active";
 }
 
+export function directoryQueryRecord(params: URLSearchParams): Record<string, string | undefined> {
+  return {
+    q: params.get("q") ?? undefined,
+    archive: params.get("archive") ?? undefined,
+    segment: params.get("segment") ?? undefined,
+    primaryChannel: params.get("primaryChannel") ?? undefined,
+    pilotState: params.get("pilotState") ?? undefined,
+    followUp: params.get("followUp") ?? undefined,
+    followUpFrom: params.get("followUpFrom") ?? undefined,
+    followUpThrough: params.get("followUpThrough") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+    cursor: params.get("cursor") ?? undefined,
+  };
+}
+
 export function readDirectoryFilters(
   query: Record<string, string | string[] | undefined>,
 ): { params: URLSearchParams; invalid: boolean } {

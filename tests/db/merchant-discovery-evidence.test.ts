@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { redirect } from "next/navigation";
+import { loadMerchantsDirectoryPage } from "../../src/app/[locale]/admin/merchants/_lib/load-merchants";
+import * as merchantDiscoveryModule from "../../src/modules/merchant-discovery";
 import * as schema from "../../src/db/schema";
 import {
   discoveryNotes, founderMfaFactors, memberships, operationKeys, sessions, stores, users, valueObservations,
@@ -552,6 +555,74 @@ test("an attention projection failure is not converted into an empty success", a
     await db.execute(sql.raw(`alter table ${renamed} rename to value_observations`));
   }
   expect(await listDiscoveryAttention(db, fixture.founder.sessionToken)).toEqual([]);
+});
+
+test("directory page loader resets effective filters on invalid_input, handles operational read failures and recovery, and never swallows auth or control flow", async () => {
+  const { db } = connection;
+  await createDiscoveryProfile(db, fixture.founder.principal, {
+    operationKey: randomUUID(),
+    fields: { displayName: "Loader Fixture One" },
+  });
+
+  // R03: invalid enum, invalid date, incompatible follow-up, invalid cursor all reset effectiveFilters to default
+  for (const rawQuery of [
+    { segment: "BOGUS", q: "Loader" },
+    { followUpFrom: "2026-02-30", q: "Loader" },
+    { followUp: "unset", followUpFrom: "2026-12-01" },
+    { cursor: "bad-cursor", q: "Loader" },
+  ]) {
+    const res = await loadMerchantsDirectoryPage(db, fixture.founder.sessionToken, rawQuery);
+    expect(res.invalidQuery).toBe(true);
+    expect(res.ignoredQueryParams).toBe(false);
+    expect(res.unavailable).toBe(false);
+    expect(res.effectiveFilters.toString()).toBe("");
+    expect(res.page?.items.map((item) => item.displayName)).toEqual(["Loader Fixture One"]);
+  }
+
+  // Unknown parameter alongside valid filter preserves the valid filter and marks ignoredQueryParams
+  const unknown = await loadMerchantsDirectoryPage(db, fixture.founder.sessionToken, {
+    bogus: "1", q: "Loader",
+  });
+  expect(unknown.invalidQuery).toBe(false);
+  expect(unknown.ignoredQueryParams).toBe(true);
+  expect(unknown.effectiveFilters.toString()).toBe("q=Loader");
+  expect(unknown.page?.items.map((item) => item.displayName)).toEqual(["Loader Fixture One"]);
+
+  // R04: ordinary DB read failure sets unavailable=true without failing attention or returning empty items
+  await db.execute(sql.raw("alter table stores rename to stores_loader_failure"));
+  try {
+    const failed = await loadMerchantsDirectoryPage(db, fixture.founder.sessionToken, { q: "Loader" });
+    expect(failed.unavailable).toBe(true);
+    expect(failed.page).toBeNull();
+    expect(failed.attentionUnavailable).toBe(false);
+    expect(failed.effectiveFilters.toString()).toBe("q=Loader");
+  } finally {
+    await db.execute(sql.raw("alter table stores_loader_failure rename to stores"));
+  }
+
+  // Recovery after DB failure
+  const recovered = await loadMerchantsDirectoryPage(db, fixture.founder.sessionToken, { q: "Loader" });
+  expect(recovered.unavailable).toBe(false);
+  expect(recovered.page?.items.map((item) => item.displayName)).toEqual(["Loader Fixture One"]);
+
+  // R04: authorization failures must never be swallowed as unavailable or empty
+  await expect(loadMerchantsDirectoryPage(db, undefined, {})).rejects.toMatchObject({ code: "forbidden" });
+  await expect(loadMerchantsDirectoryPage(db, fixture.merchant.sessionToken, {})).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  await expect(loadMerchantsDirectoryPage(db, fixture.buyer.sessionToken, {})).rejects.toMatchObject({
+    code: "forbidden",
+  });
+
+  // R04: framework control-flow exceptions (e.g. redirect) must propagate untouched
+  const spy = vi.spyOn(merchantDiscoveryModule, "listDiscoveryProfiles").mockImplementationOnce(() => {
+    redirect("/en/login");
+  });
+  try {
+    await expect(loadMerchantsDirectoryPage(db, fixture.founder.sessionToken, {})).rejects.toThrow("NEXT_REDIRECT");
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test("notes and observations work with insert/read-only evidence privileges", async () => {
