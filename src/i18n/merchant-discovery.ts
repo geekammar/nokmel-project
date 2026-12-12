@@ -160,6 +160,39 @@ const en = {
       in_person: "In person",
       other: "Other",
     },
+    invitation: {
+      pending: "Pending",
+      used: "Accepted",
+      revoked: "Revoked",
+      expired: "Expired",
+      none: "None",
+    },
+    paymentMethod: {
+      cod: "Cash on delivery",
+      manual_wallet: "Manual wallet",
+    },
+    pickupPaymentReason: {
+      wallet_disabled: "Manual wallet disabled",
+      wallet_incomplete: "Manual wallet details incomplete",
+    },
+    fulfillmentMethod: {
+      delivery: "Delivery",
+      pickup: "Pickup",
+    },
+    deliveryMode: {
+      shipping: "Shipping",
+      pickup: "Pickup",
+    },
+    shippingZonesStatus: {
+      ready: "Ready",
+      missing: "Missing",
+      not_applicable: "Not applicable",
+    },
+    zoneSelection: {
+      store_default: "Store default",
+      buyer_selection: "Buyer selection",
+      none: "None",
+    },
     complexity: {
       none: "None",
       simple: "Simple",
@@ -857,6 +890,39 @@ const ar: Copy = {
       web_store: "متجر ويب",
       in_person: "حضورياً",
       other: "أخرى",
+    },
+    invitation: {
+      pending: "معلقة",
+      used: "مقبولة",
+      revoked: "ملغاة",
+      expired: "منتهية",
+      none: "لا يوجد",
+    },
+    paymentMethod: {
+      cod: "الدفع عند الاستلام",
+      manual_wallet: "محفظة يدوية",
+    },
+    pickupPaymentReason: {
+      wallet_disabled: "المحفظة اليدوية معطلة",
+      wallet_incomplete: "بيانات المحفظة اليدوية غير مكتملة",
+    },
+    fulfillmentMethod: {
+      delivery: "توصيل",
+      pickup: "استلام",
+    },
+    deliveryMode: {
+      shipping: "شحن",
+      pickup: "استلام",
+    },
+    shippingZonesStatus: {
+      ready: "جاهزة",
+      missing: "ناقصة",
+      not_applicable: "لا ينطبق",
+    },
+    zoneSelection: {
+      store_default: "منطقة افتراضية للمتجر",
+      buyer_selection: "اختيار المشتري",
+      none: "لا يوجد",
     },
     complexity: {
       none: "بلا متغيرات",

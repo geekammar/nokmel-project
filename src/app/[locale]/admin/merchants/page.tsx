@@ -12,36 +12,14 @@ import {
 import { MerchantAddProspect } from "@/ui/founder-merchant-add";
 import { formatFounderDateTime } from "@/ui/founder-format";
 import {
-  cairoToday, directoryHref, isPastDate, merchantQuery, profileHref,
+  cairoToday, directoryHref, isPastDate, merchantQuery, profileHref, readDirectoryFilters,
 } from "@/ui/merchant-discovery-view";
 import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
-const filterKeys = [
-  "q", "limit", "cursor", "segment", "primaryChannel", "pilotState", "archive", "followUp",
-  "followUpFrom", "followUpThrough",
-] as const;
-
 type Query = Record<string, string | string[] | undefined>;
-
-function readFilters(query: Query): { params: URLSearchParams; invalid: boolean } {
-  const params = new URLSearchParams();
-  let invalid = false;
-  for (const [key, value] of Object.entries(query)) {
-    if (!(filterKeys as readonly string[]).includes(key)) {
-      invalid = true;
-      continue;
-    }
-    if (typeof value !== "string") {
-      invalid = true;
-      continue;
-    }
-    params.set(key, value);
-  }
-  return { params, invalid };
-}
 
 const directoryStates = {
   pilot: ["proposed", "participating", "completed", "stopped"] as const,
@@ -58,7 +36,7 @@ export default async function AdminMerchantsPage({
   const csrf = await pageCsrfToken(locale);
   const sessionToken = await pageSessionToken(locale);
   const raw = await searchParams as Query;
-  const { params: filters, invalid: invalidFilters } = readFilters(raw);
+  const { params: filters, invalid: invalidFilters } = readDirectoryFilters(raw);
   const db = database();
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];

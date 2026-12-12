@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
 import {
   cairoToday, formatExactDecimal, formatMinorUnits, instantFromUtcInput, isPastDate, minorUnitsFromAmount,
-  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, utcInputValue,
+  minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref, readDirectoryFilters, utcInputValue,
 } from "../../src/ui/merchant-discovery-view";
 
 function shape(value: unknown): unknown {
@@ -56,6 +56,44 @@ test("approved discovery, evidence and commercial enums have localized labels", 
   expect(Object.keys(merchantDiscoveryCopy.en.status.attention)).toEqual([
     "follow_up_due", "review_due", "missing_baseline",
   ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.invitation)).toEqual([
+    "pending", "used", "revoked", "expired", "none",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.paymentMethod)).toEqual(["cod", "manual_wallet"]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.pickupPaymentReason)).toEqual([
+    "wallet_disabled", "wallet_incomplete",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.fulfillmentMethod)).toEqual(["delivery", "pickup"]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.deliveryMode)).toEqual(["shipping", "pickup"]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.shippingZonesStatus)).toEqual([
+    "ready", "missing", "not_applicable",
+  ]);
+  expect(Object.keys(merchantDiscoveryCopy.en.status.zoneSelection)).toEqual([
+    "store_default", "buyer_selection", "none",
+  ]);
+});
+
+test("directory filter parsing ignores empty GET form defaults without dropping active filters", () => {
+  const { params, invalid } = readDirectoryFilters({
+    q: "   ",
+    archive: "archived",
+    pilotState: "",
+    segment: "S1",
+    primaryChannel: "",
+    followUp: "",
+    followUpFrom: "",
+    followUpThrough: "",
+  });
+  expect(invalid).toBe(false);
+  expect(params.toString()).toBe("archive=archived&segment=S1");
+
+  const withQuery = readDirectoryFilters({ q: "Pagination", pilotState: "" });
+  expect(withQuery.invalid).toBe(false);
+  expect(withQuery.params.toString()).toBe("q=Pagination");
+
+  const unknown = readDirectoryFilters({ bogus: "1", segment: "S2" });
+  expect(unknown.invalid).toBe(true);
+  expect(unknown.params.toString()).toBe("segment=S2");
 });
 
 test("minor-unit formatting stays exact beyond the safe integer range", () => {

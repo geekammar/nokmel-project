@@ -985,6 +985,7 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .founder-confirmation-panel h2 { margin: 0; font-size: 1.25rem; }
 .founder-confirmation-copy { display: grid; gap: .75rem; }
 .founder-confirmation-copy p { margin: 0; line-height: 1.65; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 .founder-confirmation-panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .founder-confirmation-panel .actions .button { min-block-size: 44px; }
 .activation-readiness { display: grid; gap: .6rem; }

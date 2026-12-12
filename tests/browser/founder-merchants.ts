@@ -660,10 +660,22 @@ async function main() {
     await expect(heading.locator("img")).toHaveCount(0);
 
     stage = "directory filters, return context and keyset pagination";
-    await page.goto(`${origin}/en/admin/merchants?q=Pagination&archive=active`);
+    await page.goto(`${origin}/en/admin/merchants`);
+    const filterForm = page.locator("form.merchant-filters");
+    await filterForm.locator("input[name=q]").fill("Pagination");
+    await filterForm.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/q=Pagination/);
+    await expect(page.getByText("Some filters were invalid", { exact: false })).toHaveCount(0);
+    await expect(page.locator(".merchant-directory-list").getByText("Pagination one", { exact: true })).toBeVisible();
+    await expect(page.locator(".merchant-directory-list").getByText("Attention prospect", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Pagination one", exact: true }).click();
     await page.getByRole("link", { name: "All merchants" }).click();
     await expect(page).toHaveURL(/q=Pagination/);
+    await filterForm.locator("input[name=q]").fill("");
+    await filterForm.locator("select[name=archive]").selectOption("archived");
+    await filterForm.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/archive=archived/);
+    await expect(page.locator(".merchant-directory-list").getByText("Archived prospect", { exact: true })).toBeVisible();
     await page.goto(`${origin}/en/admin/merchants?limit=2`);
     await expect(page.getByRole("link", { name: "Next page" })).toBeVisible();
     await page.getByRole("link", { name: "Next page" }).click();
@@ -682,6 +694,11 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoOverflow(page, "directory ar 390");
     await shot(page, "directory-390-ar");
+    await page.goto(`${origin}/ar/admin/merchants/${pickerProfile.profileId}?tab=journey`);
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(page.locator("section[aria-labelledby=merchant-journey-readiness]")).toBeVisible();
+    await expect(page.locator("section[aria-labelledby=merchant-journey-readiness]").getByText("buyer_selection")).toHaveCount(0);
+    await expect(page.locator("section[aria-labelledby=merchant-journey-readiness]").getByText("اختيار المشتري")).toBeVisible();
     await page.goto(`${origin}/ar/admin/merchants/${attentionProfile.profileId}?tab=notes`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.locator("section[aria-labelledby=merchant-notes-add-title]")).toBeVisible();

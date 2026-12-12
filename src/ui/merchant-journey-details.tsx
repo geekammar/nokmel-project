@@ -243,7 +243,7 @@ export function MerchantJourneyDetails({
                   <dl className="merchant-evidence-meta">
                     <div><dt>{copy.journey.invitationIssued}</dt><dd>{store.invitations.earliestIssuedAt ? fact(locale, store.invitations.earliestIssuedAt) : copy.common.notRecorded}</dd></div>
                     <div><dt>{copy.journey.invitationAccepted}</dt><dd>{store.invitations.earliestAcceptedAt ? fact(locale, store.invitations.earliestAcceptedAt) : copy.common.notRecorded}</dd></div>
-                    <div><dt>{copy.journey.invitationLatest}</dt><dd>{store.invitations.latestStatus}</dd></div>
+                    <div><dt>{copy.journey.invitationLatest}</dt><dd>{localized(copy.status.invitation, store.invitations.latestStatus) ?? store.invitations.latestStatus}</dd></div>
                   </dl>
                 ) : <p className="form-note">{copy.common.unknown}</p>}
               </div>
@@ -288,18 +288,18 @@ export function MerchantJourneyDetails({
                   <div><dt>{copy.journey.codEnabled}</dt><dd>{readiness.payment.cashOnDeliveryEnabled ? copy.common.yes : copy.common.no}</dd></div>
                   <div><dt>{copy.journey.walletEnabled}</dt><dd>{readiness.payment.walletEnabled ? copy.common.yes : copy.common.no}</dd></div>
                   <div><dt>{copy.journey.walletReady}</dt><dd>{readiness.payment.walletReady ? copy.common.yes : copy.common.no}</dd></div>
-                  <div><dt>{copy.journey.availableMethods}</dt><dd>{readiness.payment.availableMethods.join(" · ") || copy.common.none}</dd></div>
-                  <div><dt>{copy.journey.pickupPayment}</dt><dd>{readiness.payment.pickupPaymentReason ?? copy.common.notApplicable}</dd></div>
+                  <div><dt>{copy.journey.availableMethods}</dt><dd>{readiness.payment.availableMethods.map((method) => localized(copy.status.paymentMethod, method) ?? method).join(" · ") || copy.common.none}</dd></div>
+                  <div><dt>{copy.journey.pickupPayment}</dt><dd>{readiness.payment.pickupPaymentReason ? (localized(copy.status.pickupPaymentReason, readiness.payment.pickupPaymentReason) ?? readiness.payment.pickupPaymentReason) : copy.common.notApplicable}</dd></div>
                 </dl>
               </div>
               <div>
                 <h3>{copy.journey.fulfillmentReady}</h3>
                 <dl className="merchant-evidence-meta">
                   <div><dt>{copy.journey.ready}</dt><dd>{readiness.fulfillment.ready ? copy.common.yes : copy.common.no}</dd></div>
-                  <div><dt>{copy.journey.fulfillmentMethod}</dt><dd>{readiness.fulfillment.method}</dd></div>
-                  <div><dt>{copy.journey.deliveryMode}</dt><dd>{readiness.fulfillment.deliveryMode}</dd></div>
-                  <div><dt>{copy.journey.shippingZones}</dt><dd>{readiness.fulfillment.shippingZonesStatus}</dd></div>
-                  <div><dt>{copy.journey.zoneSelection}</dt><dd>{readiness.fulfillment.zoneSelection}</dd></div>
+                  <div><dt>{copy.journey.fulfillmentMethod}</dt><dd>{localized(copy.status.fulfillmentMethod, readiness.fulfillment.method) ?? readiness.fulfillment.method}</dd></div>
+                  <div><dt>{copy.journey.deliveryMode}</dt><dd>{localized(copy.status.deliveryMode, readiness.fulfillment.deliveryMode) ?? readiness.fulfillment.deliveryMode}</dd></div>
+                  <div><dt>{copy.journey.shippingZones}</dt><dd>{localized(copy.status.shippingZonesStatus, readiness.fulfillment.shippingZonesStatus) ?? readiness.fulfillment.shippingZonesStatus}</dd></div>
+                  <div><dt>{copy.journey.zoneSelection}</dt><dd>{localized(copy.status.zoneSelection, readiness.fulfillment.zoneSelection) ?? readiness.fulfillment.zoneSelection}</dd></div>
                 </dl>
               </div>
             </div>
@@ -335,7 +335,7 @@ export function MerchantJourneyDetails({
             {journey.independentUse.weeks.map((week) => (
               <li key={week.weekStartCairo}>
                 <span className="badge badge-tone-neutral" dir="ltr">{week.weekStartCairo}</span>
-                <span className="form-note">{copy.journey.independentActivities}: {week.activities.join(" · ")}</span>
+                <span className="form-note">{copy.journey.independentActivities}: {week.activities.map((activity) => localized(copy.status.activity, activity) ?? activity).join(" · ")}</span>
                 <span className="form-note">{copy.journey.activityCount}: {week.activityCount}</span>
               </li>
             ))}
