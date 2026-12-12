@@ -271,3 +271,15 @@ test("Founder locale switcher preserves per-route allowlisted context and reject
   expect(buildFounderLocaleHref("/en/admin/merchants", "q=a#unsafe-fragment", "ar")).toBe("/ar/admin/merchants");
   expect(buildFounderLocaleHref("/en/admin/merchants", "q=%E0%A4%A", "ar")).toBe("/ar/admin/merchants");
 });
+
+test("Founder locale switch rejects dates outside the directory domain and malformed search text", () => {
+  const route = "/en/admin/merchants";
+  for (const query of [
+    "followUpFrom=0000-01-01",
+    "q=%C2%85",
+    new URLSearchParams({ q: "\uFFFD" }),
+    new URLSearchParams({ q: " ".repeat(101) + "a" }),
+  ]) {
+    expect(buildFounderLocaleHref(route, query, "ar")).toBe("/ar/admin/merchants");
+  }
+});

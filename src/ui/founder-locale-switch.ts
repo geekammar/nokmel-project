@@ -52,7 +52,7 @@ function hasUnsafeQueryString(value: string): boolean {
 }
 
 function isValidCalendarDate(value: string): boolean {
-  if (!DATE_PATTERN.test(value)) return false;
+  if (!DATE_PATTERN.test(value) || value.startsWith("0000")) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
@@ -60,6 +60,7 @@ function isValidCalendarDate(value: string): boolean {
 function isValidDiscoveryCursor(value: string): boolean {
   if (!DISCOVERY_CURSOR_PATTERN.test(value)) return false;
   const iso = value.slice(0, 27);
+  if (!isValidCalendarDate(iso.slice(0, 10))) return false;
   const parsed = new Date(iso);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === iso.slice(0, 19);
 }
@@ -81,7 +82,7 @@ function isValidStoreCursor(value: string): boolean {
 
 function isSafeText(value: string, maxLength: number): boolean {
   const trimmed = value.trim();
-  return trimmed.length > 0 && trimmed.length <= maxLength && !UNSAFE_VALUE_CHARS.test(value);
+  return trimmed.length > 0 && value.length <= maxLength && !UNSAFE_VALUE_CHARS.test(value) && !/[\p{Cc}\p{Cs}\uFFFD]/u.test(value);
 }
 
 function readUniqueParams(search: URLSearchParams | string | null | undefined): Map<string, string> | null {
