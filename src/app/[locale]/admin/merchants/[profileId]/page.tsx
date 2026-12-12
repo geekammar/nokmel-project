@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { merchantDiscoveryCopy } from "@/i18n/merchant-discovery";
@@ -25,7 +25,7 @@ import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import {
   parseBackQuery, parseDiscoveryTab, profileHref,
 } from "@/ui/merchant-discovery-view";
-import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
+import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -73,22 +73,21 @@ export default async function AdminMerchantProfilePage({
   const { locale, profileId } = await params;
   if (!isLocale(locale)) notFound();
   await requireAdminPage(locale, `/${locale}/admin/merchants/${profileId}`);
-  const csrf = await pageCsrfToken(locale);
-  const sessionToken = await pageSessionToken(locale);
+  const csrf = await pageCsrfToken(locale, true);
+  const sessionToken = await pageSessionToken(locale, true);
   const raw = await searchParams as Query;
   const tab = parseDiscoveryTab(one(raw.tab));
   const back = parseBackQuery(one(raw.back));
   const db = database();
   const copy = identityCopy[locale];
   const text = merchantDiscoveryCopy[locale];
-  const login = `/${locale}/login?next=${encodeURIComponent(`/${locale}/admin/merchants/${profileId}`)}`;
 
   let profile;
   try {
     profile = await getDiscoveryProfile(db, sessionToken, profileId);
   } catch (error) {
     if (error instanceof AppError && (error.code === "not_found" || error.code === "invalid_input")) notFound();
-    if (error instanceof AppError && error.code === "forbidden") redirect(login);
+    if (error instanceof AppError && error.code === "forbidden") await redirectFounderLogin(locale, `/${locale}/admin/merchants/${profileId}`);
     throw error;
   }
 

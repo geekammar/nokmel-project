@@ -296,6 +296,7 @@ export function FounderNav({
           </Suspense>
           {csrf ? (
             <LogoutButton
+              founder
               locale={locale}
               csrf={csrf}
               label={copy.signOut}

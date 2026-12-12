@@ -166,9 +166,10 @@ async function main() {
     stage = "founder-only access";
     const anonymous = await browser.newContext(contextOptions);
     try {
-      const page = await anonymous.request.get(`${origin}/en/admin/merchants`, { maxRedirects: 0 });
+      const page = await anonymous.request.get(`${origin}/en/admin/merchants?segment=S1`, { maxRedirects: 0, headers: { "x-nokmel-founder-return-context": "/en/admin" } });
       expect(page.status()).toBe(307);
-      expect(page.headers().location).toContain("/en/login");
+      expect(page.headers().location).toContain("/en/admin/login");
+      expect(new URL(page.headers().location, origin).searchParams.get("next")).toBe("/en/admin/merchants?segment=S1");
       expect((await anonymous.request.get(`${origin}/ar/admin/merchants`, { maxRedirects: 0 })).status()).toBe(307);
     } finally {
       await anonymous.close();

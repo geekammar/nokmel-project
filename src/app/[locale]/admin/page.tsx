@@ -37,7 +37,7 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireAdminPage(locale);
-  const csrf = await pageCsrfToken(locale);
+  const csrf = await pageCsrfToken(locale, true);
   const query = await searchParams;
   const cursor = typeof query.cursor === "string" ? query.cursor : undefined;
 

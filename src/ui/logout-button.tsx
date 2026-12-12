@@ -10,11 +10,13 @@ export function LogoutButton({
   csrf,
   label,
   errors,
+  founder = false,
 }: {
   locale: string;
   csrf: string;
   label: string;
   errors: Record<string, string>;
+  founder?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -25,7 +27,7 @@ export function LogoutButton({
     setError(null);
     try {
       await postJson("/api/auth/logout", {}, { csrf });
-      router.replace(`/${locale}/login`);
+      router.replace(founder ? `/${locale}/admin/login` : `/${locale}/login`);
       router.refresh();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));

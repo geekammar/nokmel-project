@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { founderConsoleCopy } from "@/i18n/founder-console";
 import { isLocale } from "@/i18n/locale";
@@ -17,7 +17,7 @@ import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import {
   cairoToday, directoryHref, directoryQueryRecord, hasDirectoryFilters, isPastDate, merchantQuery, profileHref,
 } from "@/ui/merchant-discovery-view";
-import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
+import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../_lib/page-session";
 import { loadMerchantsDirectoryPage } from "./_lib/load-merchants";
 
 export const dynamic = "force-dynamic";
@@ -36,8 +36,8 @@ export default async function AdminMerchantsPage({
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
   await requireAdminPage(locale, `/${locale}/admin/merchants`);
-  const csrf = await pageCsrfToken(locale);
-  const sessionToken = await pageSessionToken(locale);
+  const csrf = await pageCsrfToken(locale, true);
+  const sessionToken = await pageSessionToken(locale, true);
   const raw = await searchParams as Query;
   const db = database();
   const copy = identityCopy[locale];
@@ -49,7 +49,7 @@ export default async function AdminMerchantsPage({
     loaded = await loadMerchantsDirectoryPage(db, sessionToken, raw);
   } catch (error) {
     if (error instanceof AppError && error.code === "forbidden") {
-      redirect(`/${locale}/login?next=${encodeURIComponent(`/${locale}/admin/merchants`)}`);
+      await redirectFounderLogin(locale, `/${locale}/admin/merchants`);
     }
     throw error;
   }

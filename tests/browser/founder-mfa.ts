@@ -108,7 +108,7 @@ async function main() {
       stage = `${current}: admin page redirect`;
       const adminPage = await page.request.get(`${origin}/en/admin`, { maxRedirects: 0 });
       expect(adminPage.status()).toBe(307);
-      expect(adminPage.headers().location).toContain("/en/login");
+      expect(adminPage.headers().location).toContain("/en/admin/login");
       stage = `${current}: protected write rejected`;
       const response = await page.request.post(`${origin}/api/admin/stores`, {
         headers: { Origin: origin }, data: { name: "Denied attempt", operationKey: randomUUID() },
@@ -485,7 +485,7 @@ async function main() {
     await assertNoAdminAccess();
     stage = "full sign-in after recovery";
     await page.getByRole("button", { name: "Start sign-in again" }).click();
-    await page.waitForURL("**/en/login");
+    await page.waitForURL("**/en/admin/login");
     await signIn(founder);
     await page.waitForURL("**/en/login/mfa");
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
@@ -519,13 +519,15 @@ async function main() {
 
     stage = "dedicated founder entry issues only the pending challenge and honors the validated return path";
     await resetThrottle(db, throttleKey("founder-mfa", user.id));
-    await signIn(founder, `/en/admin/login?next=${encodeURIComponent("/en/admin/merchants")}`);
+    await page.goto(`${origin}/en/admin/merchants?segment=S1`);
+    await page.waitForURL(url => url.pathname === "/en/admin/login" && url.searchParams.get("next") === "/en/admin/merchants?segment=S1");
+    await signIn(founder, `/en/admin/login?next=${encodeURIComponent("/en/admin/merchants?segment=S1")}`);
     await page.waitForURL("**/en/login/mfa");
     expect((await context.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(false);
     await assertNoAdminAccess();
     await page.locator("#founder-mfa-code").fill(await authenticatorCode(replacement, true));
     await page.getByRole("button", { name: "Verify", exact: true }).click();
-    await page.waitForURL("**/en/admin/merchants");
+    await page.waitForURL(url => url.pathname === "/en/admin/merchants" && url.searchParams.get("segment") === "S1");
     await expect(page.getByRole("heading", { level: 1, name: "Merchant discovery" })).toBeVisible();
 
     stage = "dedicated founder entry denies a merchant generically without a session or challenge";
