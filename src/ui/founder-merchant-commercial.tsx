@@ -100,15 +100,15 @@ export function MerchantCommercial({
   offers: PickerPage<OfferChoice>;
   storeLabels: Record<string, string>;
 }) {
-  const [reviewed, setReviewed] = useState(scope);
+  const [reviewed, setReviewed] = useState<EvidenceScope | null>(null);
   const [latest, setLatest] = useState(scope);
   const [refreshedOffers, setRefreshedOffers] = useState<{ revision: number; page: PickerPage<OfferChoice> }>();
   const [reviewRequired, setReviewRequired] = useState(false);
   const [offerEpoch, setOfferEpoch] = useState(0);
   const current = latest.revision >= scope.revision ? latest : scope;
-  const revisionForWrite = reviewed.revision;
+  const revisionForWrite = reviewed?.revision ?? current.revision;
   const archived = current.archivedAt !== null;
-  const needsReview = reviewRequired || current.revision !== reviewed.revision;
+  const needsReview = reviewRequired || current.revision !== revisionForWrite;
   const picker = useDiscoveryPicker(
     refreshedOffers?.revision === revisionForWrite ? refreshedOffers.page
       : scope.revision === revisionForWrite ? offers : { items: [], nextCursor: null },
@@ -127,6 +127,10 @@ export function MerchantCommercial({
   const paymentKey = useOperationKey();
   const renewalKey = useOperationKey();
   const actionKey = useOperationKey();
+
+  function rememberDraftScope() {
+    setReviewed((previous) => previous ?? current);
+  }
 
   async function refreshOffers({ review = false, resetTargets = false } = {}): Promise<boolean> {
     try {
@@ -456,7 +460,7 @@ export function MerchantCommercial({
         </details>
       </section>
 
-      <section className="panel" aria-labelledby="merchant-commercial-record">
+      <section className="panel" aria-labelledby="merchant-commercial-record" onChangeCapture={rememberDraftScope}>
         <h2 id="merchant-commercial-record">{copy.profile.recordOffer}</h2>
         <p className="muted">{copy.profile.correctionNote}</p>
         {archived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
@@ -592,7 +596,7 @@ export function MerchantCommercial({
         </details>
       </section>
 
-      <section className="panel" aria-labelledby="merchant-commercial-history">
+      <section className="panel" aria-labelledby="merchant-commercial-history" onChangeCapture={rememberDraftScope}>
         <h2 id="merchant-commercial-history">{copy.profile.historyTitle}</h2>
         <p className="muted">{copy.profile.historyDescription}</p>
         {action.notice && !history.some(({ id }) => id === activeRecord.target?.id)

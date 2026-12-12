@@ -6,10 +6,9 @@
 |---|---|
 | خط أساس F01 | دمج [PR #107](https://github.com/geekammar/nokmel-project/pull/107) في `main` عند `e91b4c5b07a76b284460136aee7fcf25b71dcce3`. |
 | F01 والتحقق الآلي | التطوير مكتمل، ونجحت وظائف [Foundation CI الستّ](https://github.com/geekammar/nokmel-project/actions/runs/48715898402) على SHA الدمج. |
-| Staging/QA | وثّق [تدقيق F02-00](https://drive.google.com/file/d/1e0Nj0xbGqUgHjrIWDWlJIlfAupUT_u5v/view) نشر SHA الدمج في QA. سجلّ الترحيلات في خط الأساس عند `0030`. لا يثبت ذلك وحده سجلّ قاعدة البيانات المباشر. |
-| القبول على الهاتف | أجّل المالك اختبار خطوة MFA الحديثة للمؤسس وقبول الدعوات على هاتف فعلي، وكذلك الدفعة 05 من قبول Telegram على Android. لم تُنفّذ هذه الاختبارات ضمن F02-A. |
-| F02-A/B/C/D | العقود والخدمات مدمجة في خط الأساس `6b3533dead98cc1953f2cf8f4e372e32f6101ae1` بعد [PR #110](https://github.com/geekammar/nokmel-project/pull/110). لا يثبت ذلك صلاحيات التشغيل في Staging. |
-| F02-E | وحدة استكشاف التجّار في [مسودة PR #113](https://github.com/geekammar/nokmel-project/pull/113) للمراجعة النهائية. أضيف اختبار قبول المتصفّح إلى Foundation CI. صلاحيات Staging والقبول على أجهزة فعلية منفصلان عن المراجعة البرمجية. لا بدء لـF03 أو F04. |
+| Staging/QA | تحقّق [نشر Staging](https://github.com/geekammar/nokmel-project/actions/runs/48875731635/job/150307919375) من SHA الدمج `96e2da4` على اسم QA. يتضمّن المستودع الترحيل `0031`؛ وسجلّ قاعدة البيانات الفعلي وصلاحيات التشغيل يحتاجان تحققاً منفصلاً. |
+| القبول على الهاتف | أجّل المالك اختبار خطوة MFA الحديثة للمؤسس وقبول الدعوات على هاتف فعلي، وكذلك الدفعة 05 من قبول Telegram على Android. لم تُنفّذ هذه الاختبارات ضمن F02-Q. |
+| F02-A إلى F02-E | اكتمل الدمج عبر [PR #113](https://github.com/geekammar/nokmel-project/pull/113) ونجح [Foundation CI](https://github.com/geekammar/nokmel-project/actions/runs/48875731635) على SHA الدمج. إصلاحا F02-Q وأدلّة القبول بانتظار المراجعة المستقلة. لا بدء لـF03 أو F04. |
 
 ## حدود الإصدار
 

@@ -1235,6 +1235,7 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .merchant-attention-main .text-link { display: inline-flex; align-items: center; min-block-size: 44px; }
 .merchant-next-action { overflow-wrap: anywhere; }
 .merchant-overdue { color: var(--error); font-weight: 600; }
+.merchant-calendar-date { white-space: nowrap; }
 .merchant-unavailable { display: grid; gap: .75rem; justify-items: start; }
 .merchant-field-group {
   border: 1px solid var(--border);
