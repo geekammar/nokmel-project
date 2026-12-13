@@ -14,8 +14,8 @@
 | Founder console, MFA, store control or administrative audit | [Founder MFA](operations/founder-mfa.md), [audit read](operations/founder-audit-read.md), [release policy](operations/release-policy.md) |
 | Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) |
 | Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
-| Founder merchant discovery, F02 profile or evidence | [Merchant Discovery contract](features/merchant-discovery.md) 
-| Merchant Assistant bot or notification delivery | [Conversations](features/conversations/README.md), [architecture](architecture.md), and current implementation under `src/modules/channels` and `src/modules/notifications` 
+| Founder merchant discovery, F02 profile or evidence | [Merchant Discovery contract](features/merchant-discovery.md) |
+| Merchant Assistant bot or notification delivery | [Conversations](features/conversations/README.md), [architecture](architecture.md), and current implementation under `src/modules/channels` and `src/modules/notifications` |
 | Merchant dashboard PWA or installability | [Architecture](architecture.md), current routing and auth code, and [release policy](operations/release-policy.md) |
 | Current project milestone and acceptance status | [Project status](project-status.md) |
 
