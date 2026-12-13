@@ -272,3 +272,16 @@ test("Founder return paths reject malformed encodings at both query layers and e
   expect(assertFounderDestination("/en/admin#", "en")).toBeNull();
   expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?back=%3Fq%3DCairo`, "en")).toBeNull();
 });
+
+test("Founder return context preserves maximal encoded search and nested filters, without widening route scope", () => {
+  const q = "漢".repeat(99) + "#";
+  const query = new URLSearchParams({ q, archive: "all", segment: "S1", primaryChannel: "telegram", pilotState: "participating", followUp: "due", followUpFrom: "2026-12-01", followUpThrough: "2026-12-31", limit: "50", cursor: DISCOVERY_CURSOR }).toString();
+  const directory = "/ar/admin/merchants?" + query;
+  const profile = "/ar/admin/merchants/" + PROFILE_ID + "?" + new URLSearchParams({ back: query, storeQ: "漢".repeat(100), tab: "overview", commercialType: "offer", commercialCursor: DISCOVERY_CURSOR });
+  expect(assertFounderDestination(directory, "ar")).toBe(directory);
+  expect(assertFounderDestination(profile, "ar")).toBe(profile);
+  expect(assertFounderDestination(directory + "#fragment", "ar")).toBeNull();
+  expect(assertFounderDestination(directory + "&next=https%3A%2F%2Fevil.example", "ar")).toBeNull();
+  expect(assertFounderDestination("/ar/admin/merchants?q=" + "a".repeat(101), "ar")).toBeNull();
+  expect(assertFounderDestination("/ar/admin/merchants?q=" + "a".repeat(4096), "ar")).toBeNull();
+});

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import "@/ui/founder-merchant.css";
 import { isLocale } from "@/i18n/locale";
 import { requireAdminPage } from "../../_lib/page-session";
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
@@ -59,6 +59,8 @@ export function MerchantNotes({
   const [actionFormError, setActionFormError] = useState<string | null>(null);
   const addForm = useRef<HTMLFormElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
+  const createAlert = useRef<HTMLParagraphElement>(null);
+  const actionAlert = useRef<HTMLParagraphElement>(null);
   const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
 
@@ -85,6 +87,13 @@ export function MerchantNotes({
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
+
+  useEffect(() => {
+    if (createFormError || (create.focusToken && create.error)) createAlert.current?.focus();
+  }, [createFormError, create.focusToken, create.error]);
+  useEffect(() => {
+    if (actionFormError || (action.focusToken && action.error)) actionAlert.current?.focus();
+  }, [actionFormError, action.focusToken, action.error]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -133,7 +142,7 @@ export function MerchantNotes({
     const body = optionalText(form, "correctBody");
     const occurredAt = instantFromUtcInput(form, "correctOccurredAt", note.occurredAt);
     const source = optionalText(form, "correctSource");
-    if (!body || !occurredAt || !source) {
+    if (!body || !occurredAt || !source || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -174,7 +183,7 @@ export function MerchantNotes({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
-    if (!reason) {
+    if (!reason || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -189,69 +198,6 @@ export function MerchantNotes({
 
   return (
     <div className="merchant-stack">
-      <section className="panel" aria-labelledby="merchant-notes-add-title">
-        <h2 id="merchant-notes-add-title">{copy.notes.addTitle}</h2>
-        <p className="muted">{copy.notes.addBody}</p>
-        {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
-        <form ref={addForm} className="merchant-form" onSubmit={submitCreate}>
-          <EvidenceScopeNotice copy={copy} scope={scope} />
-          <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
-            <div className="merchant-field-grid">
-              <SelectField
-                name="kind"
-                label={copy.notes.kind}
-                hint={copy.notes.kindHint}
-                required
-                options={kindOptions(copy)}
-                defaultValue="general"
-              />
-              <SelectField
-                name="source"
-                label={copy.fields.source}
-                required
-                options={options({ founder_observed: copy.status.source.founder_observed, merchant_reported: copy.status.source.merchant_reported, manual_record: copy.status.source.manual_record })}
-              />
-              <TextField name="occurredAt" label={copy.fields.occurredAt} type="datetime-local" required hint={copy.common.utc} />
-              <TextField name="durationMinutes" label={copy.notes.duration} type="number" hint={copy.notes.durationHint} />
-              <TextField name="taskContext" label={copy.fields.taskContext} maxLength={500} dir="auto" />
-              <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" hint={copy.notes.referenceHint} />
-            </div>
-            <TextAreaField name="body" label={copy.notes.body} required maxLength={2000} rows={4} dir="auto" hint={copy.notes.bodyHint} />
-            <fieldset className="merchant-checkbox-fieldset">
-              <legend>{copy.notes.hypotheses}</legend>
-              <div className="merchant-checkbox-grid">
-                {hypotheses.map((hypothesis) => (
-                  <label key={hypothesis}>
-                    <input type="checkbox" name="hypotheses" value={hypothesis} />
-                    <span>{hypothesis}</span>
-                  </label>
-                ))}
-              </div>
-              <p className="form-note">{copy.notes.hypothesesHint}</p>
-            </fieldset>
-          </fieldset>
-          {createFormError ? <p className="form-error" role="alert">{createFormError}</p> : null}
-          {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
-          {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
-          {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
-          <div className="actions">
-            <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
-              {create.pending ? copy.notes.submitting : copy.notes.submit}
-            </button>
-            {create.blocked ? (
-              <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-                {copy.common.reload}
-              </button>
-            ) : null}
-          </div>
-        </form>
-          {create.stepUp.required ? (
-            <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
-          ) : null}
-          {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
-        <p className="form-note">{copy.notes.pilotHistoryReadOnly} {copy.notes.inertTextNote}</p>
-      </section>
-
       <section className="panel" aria-labelledby="merchant-notes-list-title">
         <h2 id="merchant-notes-list-title">{copy.notes.listTitle}</h2>
         <p className="muted">{copy.notes.listDescription}</p>
@@ -265,7 +211,9 @@ export function MerchantNotes({
               return (
                 <li key={note.id} className="merchant-evidence-item">
                   {activeRecord.target?.id === note.id ? <>
-                    {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                    {actionFormError || action.error ? (
+                      <p ref={actionAlert} className="form-error" role="alert" tabIndex={-1}>{actionFormError ?? action.error}</p>
+                    ) : null}
                     {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
                     {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
                   </> : null}
@@ -276,7 +224,7 @@ export function MerchantNotes({
                       <span className="badge badge-tone-neutral">{localized(copy.status.source, note.source) ?? note.source}</span>
                       {note.storeId ? (
                         <span className="badge badge-tone-info">
-                          {copy.notes.storeAtTime}: {storeLabels[note.storeId] ?? copy.common.unknown}
+                          {copy.notes.storeAtTime}: <bdi dir="auto">{storeLabels[note.storeId] ?? copy.common.unknown}</bdi>
                         </span>
                       ) : null}
                     </div>
@@ -301,7 +249,7 @@ export function MerchantNotes({
                     <div className="merchant-evidence-actions">
                       <details className="merchant-evidence-detail">
                         <summary>{copy.notes.correctTitle}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, note)}>
+                        <form className="merchant-form" noValidate onSubmit={(event) => submitCorrection(event, note)}>
                           <fieldset disabled={action.pending || action.blocked}>
                             <TextAreaField name="correctBody" label={copy.notes.body} required maxLength={2000} rows={4} defaultValue={note.body} dir="auto" />
                             <div className="merchant-field-grid">
@@ -339,7 +287,7 @@ export function MerchantNotes({
                       </details>
                       <details className="merchant-evidence-detail">
                         <summary>{copy.notes.retractTitle}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitRetraction(event, note.id)}>
+                        <form className="merchant-form" noValidate onSubmit={(event) => submitRetraction(event, note.id)}>
                           <fieldset disabled={action.pending || action.blocked}>
                             <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.notes.retractReasonHint} />
                             <CheckField name="confirm" label={copy.profile.retractConfirm} required />
@@ -365,6 +313,75 @@ export function MerchantNotes({
           </button>
         ) : null}
       </section>
+      <section className="panel" aria-labelledby="merchant-notes-add-title">
+        <h2 id="merchant-notes-add-title">{copy.notes.addTitle}</h2>
+        <p className="muted">{copy.notes.addBody}</p>
+        {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
+        {createFormError || create.error ? (
+          <p ref={createAlert} className="form-error" role="alert" tabIndex={-1}>{createFormError ?? create.error}</p>
+        ) : null}
+        {create.blocked ? (
+          <div className="actions">
+            <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button>
+            <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+              {copy.common.reload}
+            </button>
+          </div>
+        ) : null}
+        {create.stepUp.required ? (
+          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
+        ) : null}
+        {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
+        <details className="merchant-composer" data-merchant-composer="notes">
+          <summary>{copy.notes.addTitle}</summary>
+          <form ref={addForm} className="merchant-form" noValidate onSubmit={submitCreate}>
+          <EvidenceScopeNotice copy={copy} scope={scope} />
+          <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
+            <div className="merchant-field-grid">
+              <SelectField
+                name="kind"
+                label={copy.notes.kind}
+                hint={copy.notes.kindHint}
+                required
+                options={kindOptions(copy)}
+                defaultValue="general"
+              />
+              <SelectField
+                name="source"
+                label={copy.fields.source}
+                required
+                options={options({ founder_observed: copy.status.source.founder_observed, merchant_reported: copy.status.source.merchant_reported, manual_record: copy.status.source.manual_record })}
+              />
+              <TextField name="occurredAt" label={copy.fields.occurredAt} type="datetime-local" required hint={copy.common.utc} />
+              <TextField name="durationMinutes" label={copy.notes.duration} type="number" hint={copy.notes.durationHint} />
+              <TextField name="taskContext" label={copy.fields.taskContext} maxLength={500} dir="auto" />
+              <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" hint={copy.notes.referenceHint} />
+            </div>
+            <TextAreaField name="body" label={copy.notes.body} required maxLength={2000} rows={4} dir="auto" hint={copy.notes.bodyHint} />
+            <fieldset className="merchant-checkbox-fieldset">
+              <legend>{copy.notes.hypotheses}</legend>
+              <div className="merchant-checkbox-grid">
+                {hypotheses.map((hypothesis) => (
+                  <label key={hypothesis}>
+                    <input type="checkbox" name="hypotheses" value={hypothesis} />
+                    <span>{hypothesis}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="form-note">{copy.notes.hypothesesHint}</p>
+            </fieldset>
+          </fieldset>
+          {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
+          <div className="actions">
+            <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
+              {create.pending ? copy.notes.submitting : copy.notes.submit}
+            </button>
+          </div>
+        </form>
+        </details>
+        <p className="form-note">{copy.notes.pilotHistoryReadOnly} {copy.notes.inertTextNote}</p>
+      </section>
+
     </div>
   );
 }

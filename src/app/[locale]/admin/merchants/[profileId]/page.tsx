@@ -23,7 +23,7 @@ import { FounderPageHeading } from "@/ui/founder-page-heading";
 import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import {
-  parseBackQuery, parseDiscoveryTab, profileHref,
+  parseBackQuery, parseDiscoveryTab, profileHref, isPastDate, cairoToday, localized,
 } from "@/ui/merchant-discovery-view";
 import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../../_lib/page-session";
 
@@ -268,7 +268,7 @@ export default async function AdminMerchantProfilePage({
 
   const profilePath = `/${locale}/admin/merchants/${profile.id}`;
   const commercialQuery = {
-    commercialType: one(raw.commercialType),
+    commercialType: membership(one(raw.commercialType), recordTypes),
     commercialEffective: one(raw.commercialEffective) === "1" ? "1" : undefined,
   };
   const noteQuery = {
@@ -305,7 +305,7 @@ export default async function AdminMerchantProfilePage({
           </>
         }
         subtitle={text.profile.description}
-        meta={`${formatFounderDateTime(locale, profile.createdAt)} UTC · ${text.common.utc}`}
+        meta={<><span dir="ltr">{formatFounderDateTime(locale, profile.createdAt)} UTC</span> · {text.common.utc}</>}
       />
 
         <nav className="merchant-tabs" aria-label={text.profile.tabLabel}>
@@ -331,6 +331,87 @@ export default async function AdminMerchantProfilePage({
 
         {tab === "overview" ? (
           <>
+            <section className="panel merchant-snapshot" aria-labelledby="merchant-snapshot-title">
+              <div className="section-heading-inline">
+                <div>
+                  <h2 id="merchant-snapshot-title">{text.profile.snapshotTitle}</h2>
+                  <p className="muted">{text.profile.snapshotDescription}</p>
+                </div>
+              </div>
+              {archived ? <p className="form-notice">{text.profile.archivedNotice}</p> : null}
+              <dl className="console-facts">
+                {profile.businessName ? (
+                  <div><dt>{text.fields.businessName}</dt><dd dir="auto">{profile.businessName}</dd></div>
+                ) : null}
+                {profile.category ? (
+                  <div><dt>{text.fields.category}</dt><dd dir="auto">{profile.category}</dd></div>
+                ) : null}
+                <div>
+                  <dt>{text.profile.snapshotSegment}</dt>
+                  <dd>{profile.segment ? (text.status.segment[profile.segment] ?? profile.segment) : text.common.unknown}</dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotChannel}</dt>
+                  <dd>{profile.primaryChannel ? (text.status.channel[profile.primaryChannel] ?? profile.primaryChannel) : text.common.unknown}</dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotFollowUp}</dt>
+                  <dd>
+                    {profile.followUpDate ? (
+                      <span className={isPastDate(profile.followUpDate, cairoToday()) ? "merchant-overdue" : undefined}>
+                        {isPastDate(profile.followUpDate, cairoToday()) ? `${text.directory.overdue} · ` : ""}
+                        <span className="merchant-snapshot-numeric" dir="ltr">{profile.followUpDate}</span>
+                      </span>
+                    ) : text.common.unknown}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotNextAction}</dt>
+                  <dd>{profile.nextAction ? <span dir="auto">{profile.nextAction}</span> : text.directory.noNextAction}</dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotStore}</dt>
+                  <dd>
+                    {profile.storeId ? (
+                      <Link className="text-link merchant-snapshot-store-link" href={`/${locale}/admin/stores/${profile.storeId}`}>
+                        {profile.storeName ?? text.common.unknown}
+                      </Link>
+                    ) : text.directory.unlinkedStore}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotPilotDates}</dt>
+                  <dd className="merchant-snapshot-numeric" dir="ltr">
+                    {[profile.pilotStartDate, profile.pilotEndDate].filter(Boolean).length > 0
+                      ? [profile.pilotStartDate, profile.pilotEndDate].filter(Boolean).join(" — ")
+                      : text.common.unknown}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotPilotReview}</dt>
+                  <dd className="merchant-snapshot-numeric" dir="ltr">
+                    {profile.pilotReviewDate ?? text.common.unknown}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.profile.snapshotCommercial}</dt>
+                  <dd>
+                    {commercial ? (
+                      <span className="badge badge-tone-info">
+                        {localized(text.status.response, commercial.profileResponseStatus) ?? commercial.profileResponseStatus}
+                      </span>
+                    ) : unavailable.commercial ? text.common.notAvailable : text.common.unknown}
+                  </dd>
+                </div>
+                {profile.primaryProblem ? (
+                  <div><dt>{text.profile.snapshotPrimaryProblem}</dt><dd dir="auto">{profile.primaryProblem}</dd></div>
+                ) : null}
+                {profile.reasonForInterest ? (
+                  <div><dt>{text.profile.snapshotReasonForInterest}</dt><dd dir="auto">{profile.reasonForInterest}</dd></div>
+                ) : null}
+              </dl>
+            </section>
+
             {unavailable.commercial ? (
               <p className="form-notice" role="status">{text.profile.historyUnavailable}</p>
             ) : null}

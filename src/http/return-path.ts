@@ -1,5 +1,5 @@
 import { founderAuditActions, founderAuditReasons } from "@/i18n/founder-console";
-import { discoveryTabs } from "@/ui/merchant-discovery-view";
+import { discoveryTabs, FOUNDER_CONTEXT_MAX, FOUNDER_DIRECTORY_QUERY_MAX } from "@/ui/merchant-discovery-view";
 
 export const FOUNDER_RETURN_CONTEXT_HEADER = "x-nokmel-founder-return-context";
 
@@ -88,7 +88,7 @@ function validDiscoveryCursor(value: string): boolean {
  * and src/db/schema.ts for both /admin/merchants queries and nested `back`.
  */
 function validDiscoveryQuery(value: string): boolean {
-  if (value.length === 0 || value.length > 1_000) return false;
+  if (value.length === 0 || value.length > FOUNDER_DIRECTORY_QUERY_MAX) return false;
   const raw = value.startsWith("?") ? value.slice(1) : value;
   if (raw.length === 0) return false;
   try { decodeURIComponent(raw); } catch { return false; }
@@ -192,7 +192,7 @@ function validProfileQuery(search: string): boolean {
     valueMetric: ["order_entry_duration", "order_admin_duration", "lost_orders", "operational_errors", "tool_count", "manual_steps", "perceived_value"],
   };
   for (const [key, value] of params) {
-    if (seen.has(key) || !["tab", "back", ...tabKeys[tab]].includes(key) || value.length > 1_000 || CONTROL_OR_SURROGATE.test(value)) return false;
+    if (seen.has(key) || !["tab", "back", ...tabKeys[tab]].includes(key) || value.length > FOUNDER_DIRECTORY_QUERY_MAX || CONTROL_OR_SURROGATE.test(value)) return false;
     if (choices[key] && !choices[key].includes(value)) return false;
     if (key.endsWith("Effective") && value !== "1") return false;
     if (key.endsWith("Cursor") && !validDiscoveryCursor(value)) return false;
@@ -206,7 +206,7 @@ function validProfileQuery(search: string): boolean {
 }
 
 function parseFounderTarget(value: unknown, locale: string): { url: URL; kind: FounderTarget } | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > 512) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > FOUNDER_CONTEXT_MAX) return null;
   if (!value.startsWith("/") || value.includes("//") || value.includes("\\")) return null;
   if (/[\u0000-\u001f\u007f@]/.test(value)) return null;
   // Dot segments are rejected raw: URL canonicalization must never be relied
@@ -256,7 +256,7 @@ export function assertFounderDestination(value: unknown, locale: string): string
             ? search === "" || validAuditQuery(search)
             : search === "";
   const destination = url.pathname + url.search;
-  return validQuery && destination.length <= 512 ? destination : null;
+  return validQuery && destination.length <= FOUNDER_CONTEXT_MAX ? destination : null;
 }
 
 /**

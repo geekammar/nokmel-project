@@ -1,0 +1,562 @@
+/* F02-UX-C merchant discovery workspace styles.
+   Scoped additions over the Founder shell and Deep Sapphire tokens.
+   Imported only by the merchant directory and profile pages; never alters
+   global, shell, or merchant-appearance styles. Logical properties only. */
+
+/* Compact directory workflow density without shrinking 44px targets */
+.merchant-directory-page {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-directory-page .founder-page-heading-top {
+  align-items: center;
+}
+
+.merchant-directory-page .founder-page-heading-main {
+  flex: 1 1 8rem;
+}
+
+.merchant-directory-page .founder-section {
+  padding: 0.75rem 0.875rem;
+  gap: 0.625rem;
+}
+
+.merchant-directory-page .founder-section-head {
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+/* Compact page-level primary action (Add prospect). */
+.merchant-primary-action .button {
+  min-block-size: 44px;
+  white-space: nowrap;
+}
+
+/* Directory search row */
+.merchant-search {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-search .merchant-search-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.merchant-search input {
+  inline-size: 100%;
+  min-block-size: 44px;
+  border-radius: 10px;
+  font-size: 1rem;
+}
+
+.merchant-search button {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  flex: none;
+}
+
+.merchant-search button svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+/* Quick preset chips */
+.merchant-quick-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+.merchant-quick-chips a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.merchant-quick-chips a:hover {
+  border-color: var(--action);
+}
+
+.merchant-quick-chips a[aria-current="true"] {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+
+.merchant-quick-chips a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Advanced filter disclosure */
+.merchant-filters-disclosure .founder-filter-body {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.merchant-advanced-filters {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-advanced-filters .field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.merchant-advanced-filters .field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.merchant-advanced-filters input,
+.merchant-advanced-filters select {
+  min-block-size: 44px;
+  font-size: 1rem;
+}
+
+@media (min-width: 30rem) {
+  .merchant-advanced-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 48rem) {
+  .merchant-advanced-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.merchant-filter-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* Active filter chips */
+.merchant-filter-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 44px;
+  padding-inline-start: 0.75rem;
+  border: 1px solid var(--info-border);
+  border-radius: 999px;
+  background: var(--info-bg);
+  color: var(--info-text, var(--info));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.merchant-filter-chip a {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  margin-inline-start: 0.125rem;
+  border-radius: 50%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.merchant-filter-chip a:hover {
+  background: var(--surface);
+}
+
+.merchant-filter-chip a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+
+.merchant-filter-chip svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.merchant-filter-reset {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--link);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Compact directory rows */
+.merchant-directory-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  padding-block: 0.55rem;
+}
+
+.merchant-directory-main {
+  gap: 0.2rem;
+}
+
+.merchant-directory-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-directory-title .entity-title,
+.merchant-directory-link,
+.merchant-attention-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.merchant-directory-business {
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.merchant-directory-next {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.merchant-directory-next .numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact attention summary */
+.merchant-attention-list {
+  gap: 0.375rem;
+}
+
+.merchant-attention-list > li {
+  padding: 0.25rem 0.65rem;
+  gap: 0.15rem 0.5rem;
+}
+
+.merchant-attention-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-attention-main {
+  gap: 0.15rem;
+}
+
+.merchant-attention-main .merchant-next-action {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.merchant-attention-more {
+  border-block-start: 1px dashed var(--border);
+  padding-block-start: 0.25rem;
+  min-inline-size: 0;
+}
+
+.merchant-attention-more > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.merchant-attention-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.merchant-attention-more > summary::after {
+  content: "";
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  margin-inline-start: 0.5rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.merchant-attention-more[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.merchant-attention-more > .merchant-attention-list {
+  margin-block-start: 0.5rem;
+}
+
+/* Profile overview: read-only key snapshot */
+.merchant-snapshot .console-facts {
+  gap: 0.5rem;
+}
+
+.merchant-snapshot .console-facts > div {
+  padding: 0.55rem 0.7rem;
+}
+
+.merchant-snapshot .console-facts .badge {
+  margin-inline-start: 0;
+}
+
+.merchant-snapshot-store-link {
+  overflow-wrap: anywhere;
+}
+
+/* Collapsed edit composer */
+.merchant-edit-disclosure {
+  margin-block-start: 0.25rem;
+}
+
+.merchant-edit-disclosure > summary {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.merchant-edit-disclosure-hint {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+/* Evidence composers (notes / value): keep history above the form. */
+.merchant-composer {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-composer > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.merchant-composer > summary::-webkit-details-marker {
+  display: none;
+}
+
+.merchant-composer > summary::after {
+  content: "";
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  margin-inline-start: 0.5rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.merchant-composer[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.merchant-composer > .merchant-form {
+  margin-block-start: 0.75rem;
+}
+
+/* Journey progress strip */
+.merchant-progress-strip {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-progress-line dt {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.merchant-progress-line dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-inline-size: 0;
+}
+
+.merchant-progress-line .badge {
+  margin-inline-start: 0;
+}
+
+.merchant-milestone-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-next-milestone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px dashed var(--warning-border);
+  border-radius: 12px;
+  background: var(--warning-bg);
+  color: var(--text);
+  min-inline-size: 0;
+}
+
+.merchant-next-milestone .form-note {
+  margin: 0;
+}
+
+.merchant-milestones-panel {
+  border-block-start: 1px dashed var(--border);
+  padding-block-start: 0.5rem;
+  margin-block-start: 0.5rem;
+  min-inline-size: 0;
+}
+
+.merchant-milestones-panel > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.merchant-milestones-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.merchant-milestones-panel > summary::after {
+  content: "";
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  margin-inline-start: 0.5rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.merchant-milestones-panel[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.merchant-milestones-panel > .merchant-milestones {
+  margin-block-start: 0.5rem;
+}
+
+/* Collapsible journey detail panels */
+.merchant-journey-details {
+  min-inline-size: 0;
+}
+
+.merchant-journey-details > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.merchant-journey-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.merchant-journey-details > summary::after {
+  content: "";
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  margin-inline-start: 0.5rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.merchant-journey-details[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.merchant-journey-details > .merchant-journey-details-body {
+  margin-block-start: 0.75rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* Bidi-safe numeric runs and compact meta */
+.merchant-overdue {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.merchant-snapshot-numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.merchant-badges .badge:not(.founder-badge) {
+  display: inline-block;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .merchant-quick-chips a,
+  .merchant-filter-chip,
+  .merchant-filter-reset {
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+}

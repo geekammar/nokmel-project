@@ -3,7 +3,7 @@ import { merchantDiscoveryCopy } from "../../src/i18n/merchant-discovery";
 import {
   cairoToday, directoryQueryRecord, formatExactDecimal, formatMinorUnits, hasDirectoryFilters, instantFromUtcInput,
   isPastDate, minorUnitsFromAmount, minorUnitsToInput, parseBackQuery, parseDiscoveryTab, profileHref,
-  readDirectoryFilters, utcInputValue,
+  readDirectoryFilters, summarizeJourneyMilestones, utcInputValue,
 } from "../../src/ui/merchant-discovery-view";
 
 function shape(value: unknown): unknown {
@@ -88,9 +88,17 @@ test("directory filter parsing ignores empty GET form defaults without dropping 
   expect(invalid).toBe(false);
   expect(params.toString()).toBe("archive=archived&segment=S1");
 
-  const withQuery = readDirectoryFilters({ q: "Pagination", pilotState: "" });
+  const withQuery = readDirectoryFilters({ q: "  Pagination  ", pilotState: "" });
   expect(withQuery.invalid).toBe(false);
   expect(withQuery.params.toString()).toBe("q=Pagination");
+
+  const overlongQuery = readDirectoryFilters({ q: ` ${"a".repeat(100)} ` });
+  expect(overlongQuery.invalid).toBe(false);
+  expect(overlongQuery.params.get("q")?.length).toBe(102);
+
+  const duplicate = readDirectoryFilters({ q: ["a", "b"], segment: "S1" });
+  expect(duplicate.invalid).toBe(true);
+  expect(duplicate.params.toString()).toBe("segment=S1");
 
   const unknown = readDirectoryFilters({ bogus: "1", segment: "S2" });
   expect(unknown.invalid).toBe(true);
@@ -185,4 +193,57 @@ test("follow-up presentation uses the Cairo calendar without inventing dates", (
   expect(isPastDate("2026-12-10", "2026-12-11")).toBe(true);
   expect(isPastDate("2026-12-11", "2026-12-11")).toBe(false);
   expect(isPastDate(null, "2026-12-11")).toBe(false);
+});
+
+test("progressive directory filter copy distinguishes states and reset affordances", () => {
+  for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
+    expect(copy.directory.removeFilter).toContain("{label}");
+    expect(copy.directory.showAllAttention).toContain("{count}");
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.emptyTitle);
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.noResultsTitle);
+    expect(copy.directory.archivedEmptyTitle).not.toBe(copy.directory.emptyCursorTitle);
+    expect(copy.directory.quickDue).toMatch(/due|مستحقة/i);
+    expect(copy.directory.quickPilot).toMatch(/pilot|تجار/i);
+    expect(copy.directory.quickArchived).toMatch(/archiv|مؤرشفة/i);
+    expect(copy.directory.quickAll).toMatch(/active|نشط/i);
+    expect(copy.directory.resetAll).toMatch(/reset|تعيين/i);
+  }
+});
+
+test("journey and profile snapshot copy keep disclosures bounded and read-only", () => {
+  for (const copy of [merchantDiscoveryCopy.en, merchantDiscoveryCopy.ar]) {
+    expect(copy.journey.showAllMilestones).toContain("{count}");
+    expect(copy.profile.snapshotTitle).not.toBe(copy.profile.editTitle);
+    expect(copy.profile.editDisclosure).toMatch(/edit|تعديل/i);
+    expect(copy.profile.recordSection).toMatch(/record|تسجيل/i);
+  }
+});
+
+test("summarizeJourneyMilestones never suggests unknown milestones as actionable next steps", () => {
+  const unknownOnly = summarizeJourneyMilestones([
+    { key: "prospect_created", state: "observed" },
+    { key: "first_real_order", state: "unknown" },
+    { key: "pilot_participating", state: "not_applicable" },
+  ]);
+  expect(unknownOnly).toEqual({
+    observedCount: 1,
+    notYetCount: 0,
+    unknownCount: 1,
+    notApplicableCount: 1,
+    nextMilestone: null,
+  });
+
+  const withNotYet = summarizeJourneyMilestones([
+    { key: "prospect_created", state: "observed" },
+    { key: "store_activated", state: "unknown" },
+    { key: "store_ready", state: "not_yet" },
+  ]);
+  expect(withNotYet.nextMilestone).toEqual({ key: "store_ready", state: "not_yet" });
+});
+
+test("directory back context retains a maximum-length encoded non-Latin search with filters", () => {
+  const query = new URLSearchParams({ q: "漢".repeat(100), archive: "all", primaryChannel: "telegram", pilotState: "participating", followUp: "due", followUpFrom: "2026-12-01", followUpThrough: "2026-12-31" }).toString();
+  expect(query.length).toBeGreaterThan(1000);
+  expect(parseBackQuery(query)).toBe(query);
+  expect(parseBackQuery("q=" + "a".repeat(1536))).toBeNull();
 });

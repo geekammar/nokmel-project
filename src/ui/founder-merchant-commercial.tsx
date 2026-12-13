@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { getJson, postJson } from "./api";
@@ -116,6 +116,8 @@ export function MerchantCommercial({
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [actionFormError, setActionFormError] = useState<string | null>(null);
+  const recordAlert = useRef<HTMLParagraphElement>(null);
+  const actionAlert = useRef<HTMLParagraphElement>(null);
   const lastAction = useRef<"correct" | "retract">("correct");
   const offerTrigger = useRef<HTMLButtonElement>(null);
   const responseTrigger = useRef<HTMLButtonElement>(null);
@@ -177,6 +179,14 @@ export function MerchantCommercial({
     success: () => lastAction.current === "retract" ? copy.profile.retractSuccess : copy.profile.correctSuccess,
   });
 
+  const activeRecordError = offerSubmit.error ?? responseSubmit.error ?? paymentSubmit.error ?? renewalSubmit.error ?? formError;
+  useEffect(() => {
+    if (activeRecordError) recordAlert.current?.focus();
+  }, [activeRecordError, offerSubmit.focusToken, responseSubmit.focusToken, paymentSubmit.focusToken, renewalSubmit.focusToken]);
+  useEffect(() => {
+    if (actionFormError || (action.focusToken && action.error)) actionAlert.current?.focus();
+  }, [actionFormError, action.focusToken, action.error]);
+
   function amount(form: FormData, name: string): number | null {
     const value = optionalText(form, name);
     if (!value) return null;
@@ -193,10 +203,18 @@ export function MerchantCommercial({
     };
   }
 
+  function clearRecordErrors() {
+    setFormError(null);
+    offerSubmit.resetStatus();
+    responseSubmit.resetStatus();
+    paymentSubmit.resetStatus();
+    renewalSubmit.resetStatus();
+  }
+
   async function submitOffer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canOffer) return;
-    setFormError(null);
+    clearRecordErrors();
     const form = new FormData(event.currentTarget);
     const amountMinor = amount(form, "amount");
     const currency = optionalText(form, "currency");
@@ -221,7 +239,7 @@ export function MerchantCommercial({
   async function submitResponse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canRecordAgainstOffer) return;
-    setFormError(null);
+    clearRecordErrors();
     const form = new FormData(event.currentTarget);
     const offerId = optionalText(form, "offerId");
     const responseState = optionalText(form, "responseState");
@@ -244,13 +262,13 @@ export function MerchantCommercial({
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canRecordAgainstOffer) return;
-    setFormError(null);
+    clearRecordErrors();
     const form = new FormData(event.currentTarget);
     const offerId = optionalText(form, "offerId");
     const amountMinor = amount(form, "amount");
     const currency = optionalText(form, "currency");
     const common = commonFields(form);
-    if (!offerId || amountMinor === null || !currency || !common.source || !common.observedAt) {
+    if (!offerId || amountMinor === null || !currency || !common.source || !common.observedAt || !form.has("confirm")) {
       setFormError(errors.invalid_input);
       return;
     }
@@ -268,14 +286,14 @@ export function MerchantCommercial({
   async function submitRenewal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canRecordAgainstOffer) return;
-    setFormError(null);
+    clearRecordErrors();
     const form = new FormData(event.currentTarget);
     const offerId = optionalText(form, "offerId");
     const billingInterval = optionalText(form, "billingInterval");
     const amountMinor = amount(form, "amount");
     const currency = optionalText(form, "currency");
     const common = commonFields(form);
-    if (!offerId || !billingInterval || !common.source || !common.observedAt
+    if (!offerId || !billingInterval || !common.source || !common.observedAt || !form.has("confirm")
       || (amountMinor === null) !== (currency === undefined) || (amountMinor === null && optionalText(form, "amount"))) {
       setFormError(errors.invalid_input);
       return;
@@ -301,7 +319,7 @@ export function MerchantCommercial({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const common = commonFields(form, record.observedAt);
-    if (!common.source || !common.observedAt) {
+    if (!common.source || !common.observedAt || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -365,7 +383,7 @@ export function MerchantCommercial({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
-    if (!reason) {
+    if (!reason || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -456,142 +474,6 @@ export function MerchantCommercial({
         </details>
       </section>
 
-      <section className="panel" aria-labelledby="merchant-commercial-record">
-        <h2 id="merchant-commercial-record">{copy.profile.recordOffer}</h2>
-        <p className="muted">{copy.profile.correctionNote}</p>
-        {archived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
-        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-        <p className="form-note">{copy.common.evidenceScope}: <bdi>{current.storeName ?? copy.common.profileOnly}</bdi></p>
-        {needsReview ? (
-          <div className="form-notice">
-            <p role="alert">{copy.profile.commercialConflict}</p>
-            <button type="button" className="button button-secondary" disabled={anyBlocked || busy} onClick={() => {
-              setReviewed(current);
-              setReviewRequired(false);
-              setOfferEpoch((value) => value + 1);
-              resetOfferConfirmation();
-            }}>{copy.common.acceptScope}</button>
-          </div>
-        ) : null}
-        {[offerSubmit, responseSubmit, paymentSubmit, renewalSubmit, action].filter((submit) => submit.blocked).map((submit) => (
-          <button key={submit.error} type="button" className="button button-secondary" disabled={busy} onClick={submit.retryRefresh}>{copy.common.retry}</button>
-        ))}
-        {(offers.nextCursor || picker.page.nextCursor || offerEpoch > 0) && !needsReview
-          ? <DiscoveryPickerNavigation copy={copy} picker={picker} /> : null}
-
-        <details className="merchant-field-group">
-          <summary>{copy.profile.recordOffer}</summary>
-          <form className="merchant-form" onSubmit={submitOffer}>
-            <p className="form-note">{copy.profile.recordOfferBody}</p>
-            <fieldset disabled={!canOffer}>
-              <div className="merchant-field-grid">
-                <TextField name="amount" label={copy.fields.amount} required dir="ltr" />
-                <SelectField name="currency" label={copy.fields.currency} required options={currencies.map((value) => ({ value, label: value }))} />
-                <SelectField name="billingInterval" label={copy.fields.billingInterval} required options={options(copy.status.interval, intervals)} />
-                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
-                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
-                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
-              </div>
-              <TextAreaField name="offerTerms" label={copy.fields.offerTerms} required maxLength={1000} rows={2} dir="auto" />
-              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
-            </fieldset>
-            {offerSubmit.error ? <p className="form-error" role="alert">{offerSubmit.error}</p> : null}
-            {offerSubmit.notice ? <p className="form-success" role="status">{offerSubmit.notice}</p> : null}
-            <button ref={offerTrigger} className="button" type="submit" disabled={!canOffer || offerSubmit.pending}>
-              {offerSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
-            </button>
-          </form>
-            {offerSubmit.stepUp.required ? (
-              <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={offerSubmit.stepUp.verified} onCancel={offerSubmit.stepUp.cancelled} />
-            ) : null}
-            {offerSubmit.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={offerSubmit.stepUp.notice} /> : null}
-        </details>
-
-        <details className="merchant-field-group">
-          <summary>{copy.profile.recordResponse}</summary>
-          <form className="merchant-form" onSubmit={submitResponse}>
-            <p className="form-note">{copy.profile.recordResponseBody}</p>
-            <fieldset disabled={!canRecordAgainstOffer}>
-              <div className="merchant-field-grid">
-                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.responseFor} placeholder={copy.profile.responseFor} options={offerOptions} />
-                <SelectField name="responseState" label={copy.fields.responseState} required options={options(copy.status.response, responseStates)} />
-                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
-                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
-                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
-              </div>
-              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
-            </fieldset>
-            {responseSubmit.error ? <p className="form-error" role="alert">{responseSubmit.error}</p> : null}
-            {responseSubmit.notice ? <p className="form-success" role="status">{responseSubmit.notice}</p> : null}
-            <button ref={responseTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || responseSubmit.pending}>
-              {responseSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
-            </button>
-            {offerOptions.length === 0 ? <p className="form-note">{copy.profile.noOffers}</p> : null}
-          </form>
-            {responseSubmit.stepUp.required ? (
-              <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={responseSubmit.stepUp.verified} onCancel={responseSubmit.stepUp.cancelled} />
-            ) : null}
-            {responseSubmit.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={responseSubmit.stepUp.notice} /> : null}
-        </details>
-
-        <details className="merchant-field-group">
-          <summary>{copy.profile.recordPayment}</summary>
-          <form className="merchant-form" onSubmit={submitPayment}>
-            <p className="form-note">{copy.profile.recordPaymentBody}</p>
-            <fieldset disabled={!canRecordAgainstOffer}>
-              <div className="merchant-field-grid">
-                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.paymentFor} placeholder={copy.profile.paymentFor} options={offerOptions} onSelect={resetOfferConfirmation} />
-                <TextField name="amount" label={copy.fields.amount} required dir="ltr" />
-                <SelectField name="currency" label={copy.fields.currency} required options={currencies.map((value) => ({ value, label: value }))} />
-                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
-                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
-                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
-              </div>
-              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
-              <CheckField key={offerConfirmation} name="confirm" label={copy.profile.paymentConfirm} required />
-            </fieldset>
-            {paymentSubmit.error ? <p className="form-error" role="alert">{paymentSubmit.error}</p> : null}
-            {paymentSubmit.notice ? <p className="form-success" role="status">{paymentSubmit.notice}</p> : null}
-            <button ref={paymentTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || paymentSubmit.pending}>
-              {paymentSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
-            </button>
-          </form>
-            {paymentSubmit.stepUp.required ? (
-              <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={paymentSubmit.stepUp.verified} onCancel={paymentSubmit.stepUp.cancelled} />
-            ) : null}
-            {paymentSubmit.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={paymentSubmit.stepUp.notice} /> : null}
-        </details>
-
-        <details className="merchant-field-group">
-          <summary>{copy.profile.recordRenewal}</summary>
-          <form className="merchant-form" onSubmit={submitRenewal}>
-            <p className="form-note">{copy.profile.recordRenewalBody}</p>
-            <fieldset disabled={!canRecordAgainstOffer}>
-              <div className="merchant-field-grid">
-                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.renewalFor} placeholder={copy.profile.renewalFor} options={offerOptions} onSelect={resetOfferConfirmation} />
-                <SelectField name="billingInterval" label={copy.fields.billingInterval} required options={options(copy.status.interval, renewalIntervals)} />
-                <TextField name="amount" label={copy.profile.amountOptional} dir="ltr" />
-                <SelectField name="currency" label={copy.profile.currencyOptional} includeEmpty={copy.profile.currencyOptional} options={currencies.map((value) => ({ value, label: value }))} />
-                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
-                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
-                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
-              </div>
-              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
-              <CheckField key={offerConfirmation} name="confirm" label={copy.profile.renewalConfirm} required />
-            </fieldset>
-            {renewalSubmit.error ? <p className="form-error" role="alert">{renewalSubmit.error}</p> : null}
-            {renewalSubmit.notice ? <p className="form-success" role="status">{renewalSubmit.notice}</p> : null}
-            <button ref={renewalTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || renewalSubmit.pending}>
-              {renewalSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
-            </button>
-          </form>
-            {renewalSubmit.stepUp.required ? (
-              <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={renewalSubmit.stepUp.verified} onCancel={renewalSubmit.stepUp.cancelled} />
-            ) : null}
-            {renewalSubmit.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={renewalSubmit.stepUp.notice} /> : null}
-        </details>
-      </section>
-
       <section className="panel" aria-labelledby="merchant-commercial-history">
         <h2 id="merchant-commercial-history">{copy.profile.historyTitle}</h2>
         <p className="muted">{copy.profile.historyDescription}</p>
@@ -604,7 +486,9 @@ export function MerchantCommercial({
               return (
                 <li key={record.id} className="merchant-evidence-item">
                   {activeRecord.target?.id === record.id ? <>
-                    {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                    {actionFormError || action.error ? (
+                      <p ref={actionAlert} className="form-error" role="alert" tabIndex={-1}>{actionFormError ?? action.error}</p>
+                    ) : null}
                     {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
                     {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
                   </> : null}
@@ -617,7 +501,7 @@ export function MerchantCommercial({
                       <span className="badge badge-tone-neutral">{localized(copy.status.source, record.source) ?? record.source}</span>
                       {record.storeId ? (
                         <span className="badge badge-tone-neutral">
-                          {copy.notes.storeAtTime}: {storeLabels[record.storeId] ?? copy.common.unknown}
+                          {copy.notes.storeAtTime}: <bdi dir="auto">{storeLabels[record.storeId] ?? copy.common.unknown}</bdi>
                         </span>
                       ) : null}
                     </div>
@@ -642,7 +526,7 @@ export function MerchantCommercial({
                     <div className="merchant-evidence-actions">
                       <details className="merchant-evidence-detail">
                         <summary>{copy.profile.correct}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitCorrection(event, record)}>
+                        <form className="merchant-form" noValidate onSubmit={(event) => submitCorrection(event, record)}>
                           <fieldset disabled={!canOffer}>
                             {record.recordType === "offer" ? (
                               <>
@@ -688,7 +572,7 @@ export function MerchantCommercial({
                       </details>
                       <details className="merchant-evidence-detail">
                         <summary>{copy.profile.retract}</summary>
-                        <form className="merchant-form" onSubmit={(event) => submitRetraction(event, record.id)}>
+                        <form className="merchant-form" noValidate onSubmit={(event) => submitRetraction(event, record.id)}>
                           <fieldset disabled={!canOffer}>
                             <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" />
                             <CheckField name="confirm" label={copy.profile.retractConfirm} required />
@@ -715,6 +599,132 @@ export function MerchantCommercial({
         ) : null}
         <p className="form-note">{copy.profile.correctionNote}</p>
       </section>
+      <section className="panel" aria-labelledby="merchant-commercial-record">
+        <h2 id="merchant-commercial-record">{copy.profile.recordSection}</h2>
+        <p className="muted">{copy.profile.recordSectionBody}</p>
+        {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
+        {activeRecordError ? <p ref={recordAlert} className="form-error" role="alert" tabIndex={-1}>{activeRecordError}</p> : null}
+        {[offerSubmit, responseSubmit, paymentSubmit, renewalSubmit].map((submit, index) => (
+          submit.stepUp.required || submit.stepUp.notice ? (
+            <div key={index}>
+              {submit.stepUp.required ? (
+                <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={submit.stepUp.verified} onCancel={submit.stepUp.cancelled} />
+              ) : null}
+              {submit.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={submit.stepUp.notice} /> : null}
+            </div>
+          ) : null
+        ))}
+        <p className="form-note">{copy.common.evidenceScope}: <bdi>{current.storeName ?? copy.common.profileOnly}</bdi></p>
+        {needsReview ? (
+          <div className="form-notice">
+            <p role="alert">{copy.profile.commercialConflict}</p>
+            <button type="button" className="button button-secondary" disabled={anyBlocked || busy} onClick={() => {
+              setReviewed(current);
+              setReviewRequired(false);
+              setOfferEpoch((value) => value + 1);
+              resetOfferConfirmation();
+            }}>{copy.common.acceptScope}</button>
+          </div>
+        ) : null}
+        {[offerSubmit, responseSubmit, paymentSubmit, renewalSubmit, action].filter((submit) => submit.blocked).map((submit) => (
+          <button key={submit.error} type="button" className="button button-secondary" disabled={busy} onClick={submit.retryRefresh}>{copy.common.retry}</button>
+        ))}
+        {(offers.nextCursor || picker.page.nextCursor || offerEpoch > 0) && !needsReview
+          ? <DiscoveryPickerNavigation copy={copy} picker={picker} /> : null}
+
+        <details className="merchant-field-group">
+          <summary>{copy.profile.recordOffer}</summary>
+          <form className="merchant-form" noValidate onSubmit={submitOffer}>
+            <p className="form-note">{copy.profile.recordOfferBody}</p>
+            <fieldset disabled={!canOffer}>
+              <div className="merchant-field-grid">
+                <TextField name="amount" label={copy.fields.amount} required dir="ltr" />
+                <SelectField name="currency" label={copy.fields.currency} required options={currencies.map((value) => ({ value, label: value }))} />
+                <SelectField name="billingInterval" label={copy.fields.billingInterval} required options={options(copy.status.interval, intervals)} />
+                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
+                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
+                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
+              </div>
+              <TextAreaField name="offerTerms" label={copy.fields.offerTerms} required maxLength={1000} rows={2} dir="auto" />
+              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
+            </fieldset>
+            {offerSubmit.notice ? <p className="form-success" role="status">{offerSubmit.notice}</p> : null}
+            <button ref={offerTrigger} className="button" type="submit" disabled={!canOffer || offerSubmit.pending}>
+              {offerSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
+            </button>
+          </form>
+        </details>
+
+        <details className="merchant-field-group">
+          <summary>{copy.profile.recordResponse}</summary>
+          <form className="merchant-form" noValidate onSubmit={submitResponse}>
+            <p className="form-note">{copy.profile.recordResponseBody}</p>
+            <fieldset disabled={!canRecordAgainstOffer}>
+              <div className="merchant-field-grid">
+                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.responseFor} placeholder={copy.profile.responseFor} options={offerOptions} />
+                <SelectField name="responseState" label={copy.fields.responseState} required options={options(copy.status.response, responseStates)} />
+                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
+                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
+                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
+              </div>
+              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
+            </fieldset>
+            {responseSubmit.notice ? <p className="form-success" role="status">{responseSubmit.notice}</p> : null}
+            <button ref={responseTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || responseSubmit.pending}>
+              {responseSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
+            </button>
+            {offerOptions.length === 0 ? <p className="form-note">{copy.profile.noOffers}</p> : null}
+          </form>
+        </details>
+
+        <details className="merchant-field-group">
+          <summary>{copy.profile.recordPayment}</summary>
+          <form className="merchant-form" noValidate onSubmit={submitPayment}>
+            <p className="form-note">{copy.profile.recordPaymentBody}</p>
+            <fieldset disabled={!canRecordAgainstOffer}>
+              <div className="merchant-field-grid">
+                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.paymentFor} placeholder={copy.profile.paymentFor} options={offerOptions} onSelect={resetOfferConfirmation} />
+                <TextField name="amount" label={copy.fields.amount} required dir="ltr" />
+                <SelectField name="currency" label={copy.fields.currency} required options={currencies.map((value) => ({ value, label: value }))} />
+                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
+                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
+                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
+              </div>
+              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
+              <CheckField key={offerConfirmation} name="confirm" label={copy.profile.paymentConfirm} required />
+            </fieldset>
+            {paymentSubmit.notice ? <p className="form-success" role="status">{paymentSubmit.notice}</p> : null}
+            <button ref={paymentTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || paymentSubmit.pending}>
+              {paymentSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
+            </button>
+          </form>
+        </details>
+
+        <details className="merchant-field-group">
+          <summary>{copy.profile.recordRenewal}</summary>
+          <form className="merchant-form" noValidate onSubmit={submitRenewal}>
+            <p className="form-note">{copy.profile.recordRenewalBody}</p>
+            <fieldset disabled={!canRecordAgainstOffer}>
+              <div className="merchant-field-grid">
+                <DiscoveryPickerField key={offerEpoch} name="offerId" label={copy.profile.renewalFor} placeholder={copy.profile.renewalFor} options={offerOptions} onSelect={resetOfferConfirmation} />
+                <SelectField name="billingInterval" label={copy.fields.billingInterval} required options={options(copy.status.interval, renewalIntervals)} />
+                <TextField name="amount" label={copy.profile.amountOptional} dir="ltr" />
+                <SelectField name="currency" label={copy.profile.currencyOptional} includeEmpty={copy.profile.currencyOptional} options={currencies.map((value) => ({ value, label: value }))} />
+                <SelectField name="source" label={copy.fields.source} required options={sourceOptions(copy)} />
+                <TextField name="observedAt" label={copy.fields.observedAt} type="datetime-local" required hint={copy.common.utc} />
+                <TextField name="reference" label={copy.fields.reference} maxLength={240} dir="ltr" />
+              </div>
+              <TextAreaField name="notes" label={copy.fields.notes} maxLength={1000} rows={2} dir="auto" />
+              <CheckField key={offerConfirmation} name="confirm" label={copy.profile.renewalConfirm} required />
+            </fieldset>
+            {renewalSubmit.notice ? <p className="form-success" role="status">{renewalSubmit.notice}</p> : null}
+            <button ref={renewalTrigger} className="button" type="submit" disabled={!canRecordAgainstOffer || renewalSubmit.pending}>
+              {renewalSubmit.pending ? copy.profile.submitting : copy.profile.submitRecord}
+            </button>
+          </form>
+        </details>
+      </section>
+
     </div>
   );
 }

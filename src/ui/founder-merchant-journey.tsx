@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
@@ -55,6 +55,8 @@ export function MerchantJourneyEvidence({
   const [formError, setFormError] = useState<string | null>(null);
   const [actionFormError, setActionFormError] = useState<string | null>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
+  const createAlert = useRef<HTMLParagraphElement>(null);
+  const actionAlert = useRef<HTMLParagraphElement>(null);
   const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
 
@@ -79,6 +81,13 @@ export function MerchantJourneyEvidence({
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
+
+  useEffect(() => {
+    if (formError || (create.focusToken && create.error)) createAlert.current?.focus();
+  }, [formError, create.focusToken, create.error]);
+  useEffect(() => {
+    if (actionFormError || (action.focusToken && action.error)) actionAlert.current?.focus();
+  }, [actionFormError, action.focusToken, action.error]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +136,7 @@ export function MerchantJourneyEvidence({
     const body = optionalText(form, "correctBody");
     const source = optionalText(form, "correctSource");
     const occurredAt = instantFromUtcInput(form, "correctOccurredAt", item.occurredAt);
-    if (!source || !occurredAt) {
+    if (!source || !occurredAt || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -159,7 +168,7 @@ export function MerchantJourneyEvidence({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
-    if (!reason) {
+    if (!reason || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -177,10 +186,20 @@ export function MerchantJourneyEvidence({
       <h2 id="merchant-journey-evidence-title">{copy.journey.evidenceTitle}</h2>
       <p className="muted">{copy.journey.evidenceDescription}</p>
       {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
+      {formError || create.error ? (
+        <p ref={createAlert} className="form-error" role="alert" tabIndex={-1}>{formError ?? create.error}</p>
+      ) : null}
+      {create.blocked ? (
+        <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button>
+      ) : null}
+      {create.stepUp.required ? (
+        <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
+      ) : null}
+      {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
       {initialScope.storeId || scope.current.storeId || scope.changed ? (
         <details className="merchant-field-group">
           <summary>{copy.journey.recordTitle}</summary>
-          <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
+          <form ref={formRef} className="merchant-form" noValidate onSubmit={submitCreate}>
             <p className="form-note">{copy.journey.recordBody}</p>
             <EvidenceScopeNotice copy={copy} scope={scope} />
             <fieldset disabled={!create.ready || create.pending || create.blocked || !scope.eligible}>
@@ -210,9 +229,6 @@ export function MerchantJourneyEvidence({
                 <CheckField name="independentlyCompleted" label={copy.journey.independentConfirm} required />
               ) : null}
             </fieldset>
-            {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-            {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
-            {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
             {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
             <div className="actions">
               <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || create.pending || create.blocked || !scope.eligible || scope.changed} aria-busy={create.pending || undefined}>
@@ -220,10 +236,6 @@ export function MerchantJourneyEvidence({
               </button>
             </div>
           </form>
-            {create.stepUp.required ? (
-              <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
-            ) : null}
-            {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
         </details>
       ) : (
         <p className="form-note">{copy.journey.recordNoStore}</p>
@@ -237,7 +249,9 @@ export function MerchantJourneyEvidence({
           {items.map((item) => (
             <li key={item.id} className="merchant-evidence-item">
               {activeRecord.target?.id === item.id ? <>
-                {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                {actionFormError || action.error ? (
+                  <p ref={actionAlert} className="form-error" role="alert" tabIndex={-1}>{actionFormError ?? action.error}</p>
+                ) : null}
                 {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
                 {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
               </> : null}
@@ -247,7 +261,7 @@ export function MerchantJourneyEvidence({
                   <span className="badge badge-tone-success">{copy.common.observed}</span>
                   <span className="badge badge-tone-neutral">{localized(copy.status.source, item.source) ?? item.source}</span>
                   <span className="badge badge-tone-info">
-                    {copy.journey.storeAtTime}: {storeLabels[item.storeId] ?? copy.common.unknown}
+                    {copy.journey.storeAtTime}: <bdi dir="auto">{storeLabels[item.storeId] ?? copy.common.unknown}</bdi>
                   </span>
                 </div>
               </div>
@@ -262,7 +276,7 @@ export function MerchantJourneyEvidence({
               <div className="merchant-evidence-actions">
                   <details className="merchant-evidence-detail">
                     <summary>{copy.journey.correctTitle}</summary>
-                    <form className="merchant-form" onSubmit={(event) => submitCorrection(event, item)}>
+                    <form className="merchant-form" noValidate onSubmit={(event) => submitCorrection(event, item)}>
                       <fieldset disabled={action.pending || action.blocked}>
                         <TextAreaField name="correctBody" label={copy.fields.body} maxLength={2000} rows={3} dir="auto" hint={copy.journey.correctBodyHint} />
                         <div className="merchant-field-grid">
@@ -290,7 +304,7 @@ export function MerchantJourneyEvidence({
                   </details>
                   <details className="merchant-evidence-detail">
                     <summary>{copy.journey.retractTitle}</summary>
-                    <form className="merchant-form" onSubmit={(event) => submitRetraction(event, item.id)}>
+                    <form className="merchant-form" noValidate onSubmit={(event) => submitRetraction(event, item.id)}>
                       <fieldset disabled={action.pending || action.blocked}>
                         <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.journey.retractReasonHint} />
                         <CheckField name="confirm" label={copy.profile.retractConfirm} required />

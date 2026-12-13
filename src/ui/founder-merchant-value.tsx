@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
@@ -86,6 +86,8 @@ export function MerchantValueObservations({
   const [metric, setMetric] = useState<string>("order_entry_duration");
   const formRef = useRef<HTMLFormElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
+  const createAlert = useRef<HTMLParagraphElement>(null);
+  const actionAlert = useRef<HTMLParagraphElement>(null);
   const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
   const [formError, setFormError] = useState<string | null>(null);
@@ -115,6 +117,13 @@ export function MerchantValueObservations({
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
+
+  useEffect(() => {
+    if (formError || (create.focusToken && create.error)) createAlert.current?.focus();
+  }, [formError, create.focusToken, create.error]);
+  useEffect(() => {
+    if (actionFormError || (action.focusToken && action.error)) actionAlert.current?.focus();
+  }, [actionFormError, action.focusToken, action.error]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,7 +189,7 @@ export function MerchantValueObservations({
     const comparisonContext = optionalText(form, "correctContext");
     const source = optionalText(form, "correctSource");
     const observedAt = instantFromUtcInput(form, "correctObservedAt", item.observedAt);
-    if (!comparisonContext || !source || !observedAt) {
+    if (!comparisonContext || !source || !observedAt || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -234,7 +243,7 @@ export function MerchantValueObservations({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
-    if (!reason) {
+    if (!reason || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -248,11 +257,136 @@ export function MerchantValueObservations({
   }
 
   return (
+    <div className="merchant-stack">
+    <section className="panel" aria-labelledby="merchant-value-list-title">
+      <h2 id="merchant-value-list-title">{copy.value.listTitle}</h2>
+      <p className="muted">{copy.value.listDescription}</p>
+      <p className="form-note">{copy.value.zeroRecorded} {copy.value.historyNote}</p>
+      {action.notice && !observations.some(({ id }) => id === activeRecord.target?.id)
+        ? <p className="form-success" role="status">{action.notice}</p> : null}
+
+      {observations.length === 0 ? <p className="muted">{copy.value.empty}</p> : (
+        <ul className="merchant-evidence-list">
+          {observations.map((item) => {
+            const retracted = item.retractionReason !== null;
+            const unitLabel = item.unit ? copy.status.unit[item.unit as "seconds" | "count"] : "";
+            return (
+              <li key={item.id} className="merchant-evidence-item">
+                {activeRecord.target?.id === item.id ? <>
+                  {actionFormError || action.error ? (
+                    <p ref={actionAlert} className="form-error" role="alert" tabIndex={-1}>{actionFormError ?? action.error}</p>
+                  ) : null}
+                  {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
+                  {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
+                </> : null}
+                <div className="merchant-evidence-head">
+                  <h4>{localized(copy.status.metric, item.metric) ?? item.metric}</h4>
+                  <div className="merchant-badges">
+                    <span className={`badge ${item.effective ? "badge-tone-success" : "badge-tone-neutral"}`}>
+                      {retracted ? copy.common.retracted : item.effective ? copy.common.effective : copy.common.superseded}
+                    </span>
+                    <span className="badge badge-tone-info">{localized(copy.status.phase, item.phase) ?? item.phase}</span>
+                    <span className="badge badge-tone-neutral">{localized(copy.status.source, item.source) ?? item.source}</span>
+                    {item.storeId ? (
+                      <span className="badge badge-tone-neutral">
+                        {copy.value.storeAtTime}: <bdi dir="auto">{storeLabels[item.storeId] ?? copy.common.unknown}</bdi>
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <p className="merchant-evidence-value numeric" dir="ltr">
+                  {item.numericValue !== null
+                    ? `${formatExactDecimal(item.numericValue)} ${unitLabel}`
+                    : item.qualitativeText ?? copy.common.unknown}
+                </p>
+                <dl className="merchant-evidence-meta">
+                  <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, item.observedAt)} UTC</dd></div>
+                  <div><dt>{copy.value.comparisonContext}</dt><dd dir="auto">{item.comparisonContext}</dd></div>
+                  {item.periodStart && item.periodEnd ? (
+                    <div><dt>{copy.value.periodStart} — {copy.value.periodEnd}</dt><dd dir="ltr">{item.periodStart} — {item.periodEnd}</dd></div>
+                  ) : null}
+                  {item.limitations ? <div><dt>{copy.value.limitations}</dt><dd dir="auto">{item.limitations}</dd></div> : null}
+                  {retracted ? <div><dt>{copy.fields.retractionReason}</dt><dd dir="auto">{item.retractionReason}</dd></div> : null}
+                </dl>
+                {item.effective && !retracted ? (
+                  <div className="merchant-evidence-actions">
+                    <details className="merchant-evidence-detail">
+                      <summary>{copy.value.correctTitle}</summary>
+                      <form className="merchant-form" noValidate onSubmit={(event) => submitCorrection(event, item)}>
+                        <fieldset disabled={action.pending || action.blocked}>
+                          {item.unit === null ? (
+                            <TextAreaField name="correctQualitative" label={copy.value.qualitative} required maxLength={1000} rows={3} defaultValue={item.qualitativeText ?? ""} dir="auto" />
+                          ) : (
+                            <TextField name="correctNumeric" label={copy.value.numericValue} required dir="ltr" defaultValue={item.numericValue ?? ""} />
+                          )}
+                          <div className="merchant-field-grid">
+                            <SelectField name="correctSource" label={copy.fields.source} required defaultValue={item.source} options={sourceOptions(copy)} />
+                            <TextField name="correctObservedAt" label={copy.fields.observedAt} type="datetime-local" required defaultValue={utcInputValue(item.observedAt)} />
+                            <TextField name="correctPeriodStart" label={copy.value.periodStart} type="date" defaultValue={item.periodStart ?? ""} />
+                            <TextField name="correctPeriodEnd" label={copy.value.periodEnd} type="date" defaultValue={item.periodEnd ?? ""} />
+                          </div>
+                          <TextAreaField name="correctContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} defaultValue={item.comparisonContext} dir="auto" />
+                          <TextAreaField name="correctLimitations" label={copy.value.limitations} maxLength={500} rows={2} defaultValue={item.limitations ?? ""} dir="auto" />
+                        </fieldset>
+                        <CheckField name="confirm" label={copy.profile.correctConfirm} required />
+                        <button className="button button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
+                          {action.pending ? copy.common.saving : copy.value.correctSubmit}
+                        </button>
+                      </form>
+                        {action.stepUp.required && activeRecord.matches(item.id, "correct") ? (
+                          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
+                        ) : null}
+                    </details>
+                    <details className="merchant-evidence-detail">
+                      <summary>{copy.value.retractTitle}</summary>
+                      <form className="merchant-form" noValidate onSubmit={(event) => submitRetraction(event, item.id)}>
+                        <fieldset disabled={action.pending || action.blocked}>
+                          <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.value.retractReasonHint} />
+                          <CheckField name="confirm" label={copy.profile.retractConfirm} required />
+                        </fieldset>
+                        <button className="button button-secondary button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
+                          {copy.value.retractSubmit}
+                        </button>
+                      </form>
+                        {action.stepUp.required && activeRecord.matches(item.id, "retract") ? (
+                          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
+                        ) : null}
+                    </details>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {action.blocked ? (
+        <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+          {copy.common.reload}
+        </button>
+      ) : null}
+    </section>
     <section className="panel" aria-labelledby="merchant-value-add-title">
       <h2 id="merchant-value-add-title">{copy.value.addTitle}</h2>
       <p className="muted">{copy.value.addBody}</p>
       {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
-      <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
+      {formError || create.error ? (
+        <p ref={createAlert} className="form-error" role="alert" tabIndex={-1}>{formError ?? create.error}</p>
+      ) : null}
+      {create.blocked ? (
+        <div className="actions">
+          <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button>
+          <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+            {copy.common.reload}
+          </button>
+        </div>
+      ) : null}
+      {create.stepUp.required ? (
+        <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
+      ) : null}
+      {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
+        <details className="merchant-composer" data-merchant-composer="value">
+          <summary>{copy.value.addTitle}</summary>
+      <form ref={formRef} className="merchant-form" noValidate onSubmit={submitCreate}>
         <EvidenceScopeNotice copy={copy} scope={scope} />
         <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
           <div className="merchant-field-grid">
@@ -291,129 +425,16 @@ export function MerchantValueObservations({
           <TextAreaField name="comparisonContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} dir="auto" hint={copy.value.comparisonHint} />
           <TextAreaField name="limitations" label={copy.value.limitations} maxLength={500} rows={2} dir="auto" />
         </fieldset>
-        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-        {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
-        {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
         {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
         <div className="actions">
           <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
             {create.pending ? copy.value.submitting : copy.value.submit}
           </button>
-          {create.blocked ? (
-            <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-              {copy.common.reload}
-            </button>
-          ) : null}
         </div>
       </form>
-        {create.stepUp.required ? (
-          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
-        ) : null}
-        {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
+        </details>
 
-      <h3>{copy.value.listTitle}</h3>
-      <p className="muted">{copy.value.listDescription}</p>
-      <p className="form-note">{copy.value.zeroRecorded} {copy.value.historyNote}</p>
-      {action.notice && !observations.some(({ id }) => id === activeRecord.target?.id)
-        ? <p className="form-success" role="status">{action.notice}</p> : null}
-
-      {observations.length === 0 ? <p className="muted">{copy.value.empty}</p> : (
-        <ul className="merchant-evidence-list">
-          {observations.map((item) => {
-            const retracted = item.retractionReason !== null;
-            const unitLabel = item.unit ? copy.status.unit[item.unit as "seconds" | "count"] : "";
-            return (
-              <li key={item.id} className="merchant-evidence-item">
-                {activeRecord.target?.id === item.id ? <>
-                  {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
-                  {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
-                  {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
-                </> : null}
-                <div className="merchant-evidence-head">
-                  <h4>{localized(copy.status.metric, item.metric) ?? item.metric}</h4>
-                  <div className="merchant-badges">
-                    <span className={`badge ${item.effective ? "badge-tone-success" : "badge-tone-neutral"}`}>
-                      {retracted ? copy.common.retracted : item.effective ? copy.common.effective : copy.common.superseded}
-                    </span>
-                    <span className="badge badge-tone-info">{localized(copy.status.phase, item.phase) ?? item.phase}</span>
-                    <span className="badge badge-tone-neutral">{localized(copy.status.source, item.source) ?? item.source}</span>
-                    {item.storeId ? (
-                      <span className="badge badge-tone-neutral">
-                        {copy.value.storeAtTime}: {storeLabels[item.storeId] ?? copy.common.unknown}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <p className="merchant-evidence-value numeric" dir="ltr">
-                  {item.numericValue !== null
-                    ? `${formatExactDecimal(item.numericValue)} ${unitLabel}`
-                    : item.qualitativeText ?? copy.common.unknown}
-                </p>
-                <dl className="merchant-evidence-meta">
-                  <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, item.observedAt)} UTC</dd></div>
-                  <div><dt>{copy.value.comparisonContext}</dt><dd dir="auto">{item.comparisonContext}</dd></div>
-                  {item.periodStart && item.periodEnd ? (
-                    <div><dt>{copy.value.periodStart} — {copy.value.periodEnd}</dt><dd dir="ltr">{item.periodStart} — {item.periodEnd}</dd></div>
-                  ) : null}
-                  {item.limitations ? <div><dt>{copy.value.limitations}</dt><dd dir="auto">{item.limitations}</dd></div> : null}
-                  {retracted ? <div><dt>{copy.fields.retractionReason}</dt><dd dir="auto">{item.retractionReason}</dd></div> : null}
-                </dl>
-                {item.effective && !retracted ? (
-                  <div className="merchant-evidence-actions">
-                    <details className="merchant-evidence-detail">
-                      <summary>{copy.value.correctTitle}</summary>
-                      <form className="merchant-form" onSubmit={(event) => submitCorrection(event, item)}>
-                        <fieldset disabled={action.pending || action.blocked}>
-                          {item.unit === null ? (
-                            <TextAreaField name="correctQualitative" label={copy.value.qualitative} required maxLength={1000} rows={3} defaultValue={item.qualitativeText ?? ""} dir="auto" />
-                          ) : (
-                            <TextField name="correctNumeric" label={copy.value.numericValue} required dir="ltr" defaultValue={item.numericValue ?? ""} />
-                          )}
-                          <div className="merchant-field-grid">
-                            <SelectField name="correctSource" label={copy.fields.source} required defaultValue={item.source} options={sourceOptions(copy)} />
-                            <TextField name="correctObservedAt" label={copy.fields.observedAt} type="datetime-local" required defaultValue={utcInputValue(item.observedAt)} />
-                            <TextField name="correctPeriodStart" label={copy.value.periodStart} type="date" defaultValue={item.periodStart ?? ""} />
-                            <TextField name="correctPeriodEnd" label={copy.value.periodEnd} type="date" defaultValue={item.periodEnd ?? ""} />
-                          </div>
-                          <TextAreaField name="correctContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} defaultValue={item.comparisonContext} dir="auto" />
-                          <TextAreaField name="correctLimitations" label={copy.value.limitations} maxLength={500} rows={2} defaultValue={item.limitations ?? ""} dir="auto" />
-                        </fieldset>
-                        <CheckField name="confirm" label={copy.profile.correctConfirm} required />
-                        <button className="button button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
-                          {action.pending ? copy.common.saving : copy.value.correctSubmit}
-                        </button>
-                      </form>
-                        {action.stepUp.required && activeRecord.matches(item.id, "correct") ? (
-                          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
-                        ) : null}
-                    </details>
-                    <details className="merchant-evidence-detail">
-                      <summary>{copy.value.retractTitle}</summary>
-                      <form className="merchant-form" onSubmit={(event) => submitRetraction(event, item.id)}>
-                        <fieldset disabled={action.pending || action.blocked}>
-                          <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.value.retractReasonHint} />
-                          <CheckField name="confirm" label={copy.profile.retractConfirm} required />
-                        </fieldset>
-                        <button className="button button-secondary button-small" type="submit" disabled={!action.ready || action.pending || action.blocked}>
-                          {copy.value.retractSubmit}
-                        </button>
-                      </form>
-                        {action.stepUp.required && activeRecord.matches(item.id, "retract") ? (
-                          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={action.stepUp.verified} onCancel={action.stepUp.cancelled} />
-                        ) : null}
-                    </details>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {action.blocked ? (
-        <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-          {copy.common.reload}
-        </button>
-      ) : null}
     </section>
+    </div>
   );
 }

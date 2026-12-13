@@ -304,3 +304,13 @@ test("Founder locale switch rejects dates outside the directory domain and malfo
     expect(buildFounderLocaleHref(route, query, "ar")).toBe("/ar/admin/merchants");
   }
 });
+
+test("Founder language switch preserves encoded hash and long nested search as data", () => {
+  const q = "ع".repeat(99) + "#";
+  const search = new URLSearchParams({ q, archive: "all" });
+  expect(buildFounderLocaleHref("/en/admin/merchants", search, "ar")).toBe("/ar/admin/merchants?" + search);
+  const id = "7a0bc9d0-2c6e-4d5a-8f2b-111111111111";
+  const profileQuery = new URLSearchParams({ tab: "overview", back: search.toString(), storeQ: q });
+  expect(buildFounderLocaleHref("/en/admin/merchants/" + id, profileQuery, "ar")).toBe("/ar/admin/merchants/" + id + "?" + profileQuery);
+  expect(buildFounderLocaleHref("/en/admin/merchants", "q=hello#fragment", "ar")).toBe("/ar/admin/merchants");
+});
