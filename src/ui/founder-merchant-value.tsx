@@ -7,7 +7,7 @@ import { postJson } from "./api";
 import { CheckField, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
 import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 import {
   formatExactDecimal, instantFromUtcInput, utcInputValue, localized, optionalDate, optionalText,
 } from "./merchant-discovery-view";
@@ -300,7 +300,7 @@ export function MerchantValueObservations({
                     : item.qualitativeText ?? copy.common.unknown}
                 </p>
                 <dl className="merchant-evidence-meta">
-                  <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, item.observedAt)} UTC</dd></div>
+                  <div><dt>{copy.fields.observedAt}</dt><dd><FounderDateTime locale={locale} value={item.observedAt} /></dd></div>
                   <div><dt>{copy.value.comparisonContext}</dt><dd dir="auto">{item.comparisonContext}</dd></div>
                   {item.periodStart && item.periodEnd ? (
                     <div><dt>{copy.value.periodStart} — {copy.value.periodEnd}</dt><dd dir="ltr">{item.periodStart} — {item.periodEnd}</dd></div>

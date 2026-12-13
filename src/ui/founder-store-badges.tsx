@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { FounderConsoleCopy } from "@/i18n/founder-console";
 import type { Locale } from "@/i18n/locale";
 import { effectiveAcceptance, type StoreLifecycle } from "./founder-console-view";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 import { FounderListRow } from "./founder-list";
 import { FounderStatusBadge, type FounderStatusTone } from "./founder-status-badges";
 
@@ -76,7 +76,7 @@ export function FounderStoreRow({
       meta={
         <>
           {founder.list.created}{" "}
-          <bdi dir="ltr">{formatFounderDateTime(locale, store.createdAt)} UTC</bdi>
+          <FounderDateTime locale={locale} value={store.createdAt} />
         </>
       }
       actions={

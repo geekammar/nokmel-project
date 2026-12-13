@@ -9,7 +9,8 @@ import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
 import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
 import { DiscoveryPickerField, DiscoveryPickerNavigation, useDiscoveryPicker, type PickerPage } from "./founder-discovery-picker";
 import type { EvidenceScope } from "./founder-evidence-scope";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
+import { formatFounderDateTimeUtc } from "./founder-format";
 import {
   formatMinorUnits, instantFromUtcInput, utcInputValue, localized, minorUnitsFromAmount, minorUnitsToInput, optionalText,
 } from "./merchant-discovery-view";
@@ -453,7 +454,7 @@ export function MerchantCommercial({
                 </div>
                 <dl className="merchant-evidence-meta">
                   <div><dt>{copy.fields.billingInterval}</dt><dd>{offer.billingInterval ? copy.status.interval[offer.billingInterval] : copy.common.notRecorded}</dd></div>
-                  <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, offer.observedAt)} UTC</dd></div>
+                  <div><dt>{copy.fields.observedAt}</dt><dd><FounderDateTime locale={locale} value={offer.observedAt} /></dd></div>
                   <div><dt>{copy.profile.offerTermsLabel}</dt><dd dir="auto">{offer.offerTerms}</dd></div>
                   <div><dt>{copy.notes.storeAtTime}</dt><dd><bdi>{offer.storeId
                     ? storeLabels[offer.storeId] ?? copy.common.unknown : copy.common.profileOnly}</bdi></dd></div>
@@ -461,7 +462,7 @@ export function MerchantCommercial({
                     <dt>{copy.profile.latestResponse}</dt>
                     <dd>
                       {offer.latestResponse
-                        ? `${localized(copy.status.response, offer.latestResponse.responseState) ?? copy.common.unknown} · ${formatFounderDateTime(locale, offer.latestResponse.observedAt)} UTC`
+                        ? <>{localized(copy.status.response, offer.latestResponse.responseState) ?? copy.common.unknown} · <FounderDateTime locale={locale} value={offer.latestResponse.observedAt} /></>
                         : copy.profile.noResponse}
                     </dd>
                   </div>
@@ -516,8 +517,8 @@ export function MerchantCommercial({
                     {record.offerTerms ? <div><dt>{copy.fields.offerTerms}</dt><dd dir="auto">{record.offerTerms}</dd></div> : null}
                     {record.billingInterval ? <div><dt>{copy.fields.billingInterval}</dt><dd>{copy.status.interval[record.billingInterval]}</dd></div> : null}
                     {record.offerId ? <div><dt>{copy.fields.offerId}</dt><dd className="numeric" dir="ltr">{record.offerId}</dd></div> : null}
-                    <div><dt>{copy.fields.observedAt}</dt><dd>{formatFounderDateTime(locale, record.observedAt)} UTC</dd></div>
-                    <div><dt>{copy.fields.createdAt}</dt><dd>{formatFounderDateTime(locale, record.createdAt)} UTC</dd></div>
+                    <div><dt>{copy.fields.observedAt}</dt><dd><FounderDateTime locale={locale} value={record.observedAt} /></dd></div>
+                    <div><dt>{copy.fields.createdAt}</dt><dd><FounderDateTime locale={locale} value={record.createdAt} /></dd></div>
                     {record.reference ? <div><dt>{copy.fields.reference}</dt><dd dir="auto">{record.reference}</dd></div> : null}
                     {record.notes ? <div><dt>{copy.fields.notes}</dt><dd dir="auto">{record.notes}</dd></div> : null}
                     {record.retractionReason ? <div><dt>{copy.fields.retractionReason}</dt><dd dir="auto">{record.retractionReason}</dd></div> : null}
@@ -731,5 +732,5 @@ export function MerchantCommercial({
 
 function offerLabel(offer: OfferChoice, locale: "en" | "ar", copy: MerchantDiscoveryCopy): string {
   const amount = offer.amountMinor !== null ? formatMinorUnits(offer.amountMinor) : "—";
-  return `${amount} ${offer.currency ?? ""} · ${localized(copy.status.interval, offer.billingInterval) ?? ""} · ${formatFounderDateTime(locale, offer.observedAt)} UTC · ${offer.offerTerms?.slice(0, 72) ?? ""} · ${offer.id.slice(0, 8)}`;
+  return `${amount} ${offer.currency ?? ""} · ${localized(copy.status.interval, offer.billingInterval) ?? ""} · ${formatFounderDateTimeUtc(locale, offer.observedAt)} · ${offer.offerTerms?.slice(0, 72) ?? ""} · ${offer.id.slice(0, 8)}`;
 }

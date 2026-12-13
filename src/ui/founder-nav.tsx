@@ -378,6 +378,7 @@ export function FounderNav({
               locale={locale}
               errors={errors}
               csrf={csrf}
+              embedded
               onCancel={() => setVerifyOpen(false)}
             />
           ) : null}

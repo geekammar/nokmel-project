@@ -29,6 +29,13 @@ import {
   recordCommercialResponse,
   retractCommercialEvidence,
 } from "../../src/modules/merchant-discovery/commercial";
+import {
+  canonicalCommercialDigest,
+  parseCorrectionEnvelope,
+  parseOfferPayload,
+  parsePaymentPayload,
+  parseRetractionPayload,
+} from "../../src/modules/merchant-discovery/commercial-validation";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, truncateIdentityTables } from "./support";
 
@@ -706,4 +713,339 @@ test("idempotent replay, concurrent supersession, minimal replay/audit payloads 
 
   expect((await db.select().from(commercialEvidence)).length).toBe(countBefore);
   expect(await db.select().from(operationKeys).where(eq(operationKeys.key, failingOpKey))).toHaveLength(0);
+});
+
+/** Text accepted by the pre-Q3 parser: external links and contact addresses. */
+function historicalOfferPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    operationKey: randomUUID(),
+    amountMinor: 50000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Terms at https://example.com/file.pdf",
+    notes: "Contact owner@example.com directly",
+    source: "founder_observed",
+    observedAt: t0,
+    ...overrides,
+  };
+}
+
+async function commercialRowCounts() {
+  const { db } = connection;
+  return {
+    evidence: (await db.select({ id: commercialEvidence.id }).from(commercialEvidence)).length,
+    audit: (await db.select({ id: administrativeAuditEvents.id }).from(administrativeAuditEvents)).length,
+    operations: (await db.select({ key: operationKeys.key }).from(operationKeys)).length,
+  };
+}
+
+/** Seeds evidence exactly as the pre-Q3 write contract recorded it, with a genuine operation digest. */
+async function seedHistoricalOffer(payload = historicalOfferPayload()) {
+  const { db } = connection;
+  const { founder, profileId, storeA, admin } = fixture;
+  const parsed = parseOfferPayload(payload);
+  const digest = canonicalCommercialDigest("offer", profileId, parsed.expectedRevision, parsed.fields);
+  const [row] = await db.insert(commercialEvidence).values({
+    profileId,
+    storeId: storeA.id,
+    recordType: "offer",
+    offerId: null,
+    amountMinor: parsed.fields.amountMinor,
+    currency: parsed.fields.currency,
+    billingInterval: parsed.fields.billingInterval,
+    offerTerms: parsed.fields.offerTerms,
+    responseState: null,
+    source: parsed.fields.source,
+    reference: parsed.fields.reference,
+    notes: parsed.fields.notes,
+    observedAt: parsed.fields.observedAt,
+    createdBy: admin.id,
+    supersedesId: null,
+    retractionReason: null,
+  }).returning({ id: commercialEvidence.id });
+  await db.insert(operationKeys).values({
+    actorUserId: admin.id,
+    operation: "discovery.commercial",
+    key: payload.operationKey as string,
+    result: { digest, profileId, evidenceId: row.id, recordType: "offer" },
+  });
+  await db.insert(administrativeAuditEvents).values({
+    actorUserId: admin.id,
+    action: "discovery.commercial.offer",
+    targetId: profileId,
+    discoveryEvidenceId: row.id,
+    operationId: payload.operationKey as string,
+    outcome: "succeeded",
+    reason: "operator_request",
+  });
+  expect(founder.principal.userId).toBe(admin.id);
+  return { payload, evidenceId: row.id, digest };
+}
+
+test("historical pre-Q3 offer replays exactly while restricted text is rejected for new writes", async () => {
+  const { db } = connection;
+  const { founder, merchant, profileId } = fixture;
+
+  // Realistic historical fixture: link in terms, contact address in notes,
+  // recorded under the pre-Q3 parser with a genuine compatible digest.
+  const historical = await seedHistoricalOffer();
+
+  // Authorized identical historical replay returns the original evidence ID
+  // with replayed=true and creates zero duplicate evidence/audit/operation rows.
+  const before = await commercialRowCounts();
+  const replay = await recordCommercialOffer(db, founder.principal, profileId, historical.payload);
+  expect(replay).toEqual({
+    profileId,
+    evidenceId: historical.evidenceId,
+    recordType: "offer",
+    replayed: true,
+  });
+  expect(await commercialRowCounts()).toEqual(before);
+
+  // A reused key with a modified payload still conflicts (digest mismatch),
+  // whether the modification touches amounts or restricted text.
+  await expect(recordCommercialOffer(db, founder.principal, profileId, {
+    ...historical.payload, amountMinor: 60000,
+  })).rejects.toMatchObject({ code: "conflict", status: 409 });
+  await expect(recordCommercialOffer(db, founder.principal, profileId, {
+    ...historical.payload, notes: "Different contact owner@example.com",
+  })).rejects.toMatchObject({ code: "conflict", status: 409 });
+
+  // The same restricted text in a NEW operation is rejected by the current
+  // plain-text policy with no new evidence, audit or operation rows.
+  const beforeNew = await commercialRowCounts();
+  await expect(recordCommercialOffer(db, founder.principal, profileId, historicalOfferPayload()))
+    .rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  await expect(recordCommercialOffer(db, founder.principal, profileId, historicalOfferPayload({
+    offerTerms: "Clean terms", notes: "Reach support@example.com",
+  }))).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  expect(await commercialRowCounts()).toEqual(beforeNew);
+
+  // Historical replay cannot bypass authorization, session validity or MFA.
+  const merchantPrincipal = await authenticateSession(db, merchant.sessionToken);
+  await expect(recordCommercialOffer(db, merchantPrincipal, profileId, historical.payload))
+    .rejects.toMatchObject({ code: "forbidden", status: 403 });
+
+  await db.update(sessions).set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(sessions.id, founder.principal.sessionId));
+  await expect(recordCommercialOffer(db, founder.principal, profileId, historical.payload))
+    .rejects.toMatchObject({ code: "forbidden", status: 403 });
+  await db.update(sessions).set({ expiresAt: new Date(Date.now() + 3_600_000) })
+    .where(eq(sessions.id, founder.principal.sessionId));
+  await expect(recordCommercialOffer(db, founder.principal, profileId, historical.payload))
+    .resolves.toMatchObject({ replayed: true });
+});
+
+test("historical payment replay keeps MFA freshness and separates replay from new-write policy", async () => {
+  const { db } = connection;
+  const { founder, profileId, admin, storeA } = fixture;
+
+  const offer = await recordCommercialOffer(db, founder.principal, profileId, offerPayload());
+  const payload = {
+    operationKey: randomUUID(),
+    offerId: offer.evidenceId,
+    amountMinor: 50000,
+    currency: "EGP",
+    notes: "Settled with owner@example.com",
+    source: "manual_record",
+    observedAt: t1,
+  };
+  const parsed = parsePaymentPayload(payload);
+  const digest = canonicalCommercialDigest("payment", profileId, parsed.expectedRevision, parsed.fields);
+  const [row] = await db.insert(commercialEvidence).values({
+    profileId,
+    storeId: storeA.id,
+    recordType: "payment",
+    offerId: parsed.fields.offerId,
+    amountMinor: parsed.fields.amountMinor,
+    currency: parsed.fields.currency,
+    notes: parsed.fields.notes,
+    source: parsed.fields.source,
+    observedAt: parsed.fields.observedAt,
+    createdBy: admin.id,
+  }).returning({ id: commercialEvidence.id });
+  await db.insert(operationKeys).values({
+    actorUserId: admin.id,
+    operation: "discovery.commercial",
+    key: payload.operationKey as string,
+    result: { digest, profileId, evidenceId: row.id, recordType: "payment" },
+  });
+
+  // Insufficient MFA cannot use a historical replay to bypass freshness.
+  const sixMinAgo = new Date(Date.now() - 6 * 60 * 1000);
+  await db.update(sessions).set({ mfaVerifiedAt: sixMinAgo }).where(eq(sessions.id, founder.principal.sessionId));
+  const stalePrincipal = { ...founder.principal, mfaVerifiedAt: sixMinAgo };
+  await expect(recordCommercialPayment(db, stalePrincipal, profileId, payload))
+    .rejects.toMatchObject({ code: "mfa_step_up_required", status: 403 });
+
+  // Fresh MFA replays the original payment result.
+  const now = new Date();
+  await db.update(sessions).set({ mfaVerifiedAt: now }).where(eq(sessions.id, founder.principal.sessionId));
+  const freshPrincipal = { ...founder.principal, mfaVerifiedAt: now };
+  const replay = await recordCommercialPayment(db, freshPrincipal, profileId, payload);
+  expect(replay).toEqual({ profileId, evidenceId: row.id, recordType: "payment", replayed: true });
+
+  // A new payment with restricted notes is rejected with no rows written.
+  const before = await commercialRowCounts();
+  await expect(recordCommercialPayment(db, freshPrincipal, profileId, {
+    operationKey: randomUUID(),
+    offerId: offer.evidenceId,
+    amountMinor: 50000,
+    currency: "EGP",
+    notes: "Reach support@example.com",
+    source: "manual_record",
+    observedAt: t1,
+  })).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  expect(await commercialRowCounts()).toEqual(before);
+});
+
+test("historical corrections and retractions replay and never re-validate copied predecessor text", async () => {
+  const { db } = connection;
+  const { founder, profileId, admin, storeA } = fixture;
+
+  // Offer A: retracting it with a clean reason copies its historical link text verbatim.
+  const offerA = await seedHistoricalOffer(historicalOfferPayload({ notes: null }));
+  const retraction = await retractCommercialEvidence(db, founder.principal, profileId, {
+    operationKey: randomUUID(),
+    supersedesId: offerA.evidenceId,
+    retractionReason: "Recorded for the wrong prospect",
+  });
+  expect(retraction.replayed).toBe(false);
+  const [retractRow] = await db.select().from(commercialEvidence).where(eq(commercialEvidence.id, retraction.evidenceId));
+  expect(retractRow.offerTerms).toBe("Terms at https://example.com/file.pdf");
+  expect(retractRow.retractionReason).toBe("Recorded for the wrong prospect");
+
+  // Offer B: a historical retraction whose reason carried a link replays exactly.
+  const offerB = await seedHistoricalOffer();
+  const retractPayload = {
+    operationKey: randomUUID(),
+    supersedesId: offerB.evidenceId,
+    retractionReason: "See https://example.com/audit for details",
+  };
+  const { supersedesId, retractionReason } = parseRetractionPayload(retractPayload);
+  const retractDigest = canonicalCommercialDigest("retract", profileId, undefined, { supersedesId, retractionReason });
+  const [historicalRetract] = await db.insert(commercialEvidence).values({
+    profileId,
+    storeId: storeA.id,
+    recordType: "offer",
+    amountMinor: offerB.payload.amountMinor,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Terms at https://example.com/file.pdf",
+    source: "founder_observed",
+    observedAt: t0,
+    createdBy: admin.id,
+    supersedesId: offerB.evidenceId,
+    retractionReason,
+  }).returning({ id: commercialEvidence.id });
+  await db.insert(operationKeys).values({
+    actorUserId: admin.id,
+    operation: "discovery.commercial",
+    key: retractPayload.operationKey,
+    result: { digest: retractDigest, profileId, evidenceId: historicalRetract.id, recordType: "offer" },
+  });
+  await expect(retractCommercialEvidence(db, founder.principal, profileId, retractPayload))
+    .resolves.toEqual({ profileId, evidenceId: historicalRetract.id, recordType: "offer", replayed: true });
+
+  // Offer C: a historical correction carrying link text replays from its stored key.
+  const offerC = await seedHistoricalOffer();
+  const correctionPayload = {
+    operationKey: randomUUID(),
+    supersedesId: offerC.evidenceId,
+    amountMinor: 55000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Amended at www.example.com/terms",
+    source: "founder_observed",
+    observedAt: t1,
+  };
+  const envelope = parseCorrectionEnvelope(correctionPayload);
+  const correctionBody: Record<string, unknown> = { supersedesId: envelope.supersedesId, ...envelope.common };
+  for (const key of ["amountMinor", "currency", "billingInterval", "offerTerms", "responseState"] as const) {
+    if (envelope.input[key] !== undefined) correctionBody[key] = envelope.input[key];
+  }
+  const correctionDigest = canonicalCommercialDigest("correct", profileId, envelope.expectedRevision, correctionBody);
+  const [historicalCorrection] = await db.insert(commercialEvidence).values({
+    profileId,
+    storeId: storeA.id,
+    recordType: "offer",
+    amountMinor: 55000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Amended at www.example.com/terms",
+    source: "founder_observed",
+    observedAt: t1,
+    createdBy: admin.id,
+    supersedesId: offerC.evidenceId,
+  }).returning({ id: commercialEvidence.id });
+  await db.insert(operationKeys).values({
+    actorUserId: admin.id,
+    operation: "discovery.commercial",
+    key: correctionPayload.operationKey,
+    result: { digest: correctionDigest, profileId, evidenceId: historicalCorrection.id, recordType: "offer" },
+  });
+  await expect(correctCommercialEvidence(db, founder.principal, profileId, correctionPayload))
+    .resolves.toEqual({ profileId, evidenceId: historicalCorrection.id, recordType: "offer", replayed: true });
+
+  // New corrections and retractions carrying restricted text are rejected with no rows.
+  const before = await commercialRowCounts();
+  await expect(correctCommercialEvidence(db, founder.principal, profileId, {
+    operationKey: randomUUID(),
+    supersedesId: offerA.evidenceId,
+    amountMinor: 60000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Amended at www.example.com/terms",
+    source: "founder_observed",
+    observedAt: t1,
+  })).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  await expect(retractCommercialEvidence(db, founder.principal, profileId, {
+    operationKey: randomUUID(),
+    supersedesId: offerA.evidenceId,
+    retractionReason: "See https://example.com/audit",
+  })).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  expect(await commercialRowCounts()).toEqual(before);
+});
+
+test("valid AR/EN free text, exact amounts and nullable notes still write under the strict policy", async () => {
+  const { db } = connection;
+  const { founder, profileId } = fixture;
+
+  const ar = await recordCommercialOffer(db, founder.principal, profileId, offerPayload({
+    amountMinor: 15000,
+    offerTerms: "خطة تجريبية شهرية — 150 ج.م (Store #42)",
+    notes: "تمت مناقشة الشروط شفهياً في القاهرة",
+  }));
+  expect(ar).toMatchObject({ replayed: false });
+
+  const en = await recordCommercialOffer(db, founder.principal, profileId, offerPayload({
+    amountMinor: 2_147_483_647,
+    offerTerms: "Pilot terms, 2% commission",
+    notes: null,
+  }));
+  expect(en).toMatchObject({ replayed: false });
+  const [enRow] = await db.select().from(commercialEvidence).where(eq(commercialEvidence.id, en.evidenceId));
+  expect(enRow.amountMinor).toBe(2_147_483_647);
+  expect(enRow.notes).toBeNull();
+
+  // Strict new-write validation stays mandatory for every mutation entry point.
+  const rejections: Array<() => Promise<unknown>> = [
+    () => recordCommercialOffer(db, founder.principal, profileId, offerPayload({ offerTerms: "www.example.com/terms" })),
+    () => recordCommercialOffer(db, founder.principal, profileId, offerPayload({ notes: "mailto:owner@example.com" })),
+    () => recordCommercialResponse(db, founder.principal, profileId, {
+      operationKey: randomUUID(), offerId: ar.evidenceId, responseState: "interested",
+      notes: "https://example.com", source: "merchant_reported", observedAt: t1,
+    }),
+    () => recordCommercialPayment(db, founder.principal, profileId, {
+      operationKey: randomUUID(), offerId: ar.evidenceId, amountMinor: 100, currency: "EGP",
+      notes: "owner@example.com", source: "manual_record", observedAt: t1,
+    }),
+    () => recordCommercialRenewal(db, founder.principal, profileId, {
+      operationKey: randomUUID(), offerId: ar.evidenceId, billingInterval: "monthly",
+      notes: "ftp://files.example.com/a", source: "founder_observed", observedAt: t1,
+    }),
+  ];
+  for (const run of rejections) {
+    await expect(run()).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+  }
 });

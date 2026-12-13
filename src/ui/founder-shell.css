@@ -455,7 +455,7 @@
 }
 
 [dir="rtl"] .founder-back-link::before {
-  transform: rotate(225deg);
+  transform: rotate(-45deg);
 }
 
 /* Section surface primitive */

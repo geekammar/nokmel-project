@@ -7,7 +7,7 @@ import { postJson } from "./api";
 import { CheckField, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
 import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 import { instantFromUtcInput, utcInputValue, localized, optionalText } from "./merchant-discovery-view";
 import { EvidenceScopeNotice, useEvidenceScope, type EvidenceScope } from "./founder-evidence-scope";
 
@@ -266,8 +266,8 @@ export function MerchantJourneyEvidence({
                 </div>
               </div>
               <dl className="merchant-evidence-meta">
-                <div><dt>{copy.fields.occurredAt}</dt><dd>{formatFounderDateTime(locale, item.occurredAt)} UTC</dd></div>
-                <div><dt>{copy.fields.createdAt}</dt><dd>{formatFounderDateTime(locale, item.createdAt)} UTC</dd></div>
+                <div><dt>{copy.fields.occurredAt}</dt><dd><FounderDateTime locale={locale} value={item.occurredAt} /></dd></div>
+                <div><dt>{copy.fields.createdAt}</dt><dd><FounderDateTime locale={locale} value={item.createdAt} /></dd></div>
                 {item.merchantActivity ? <div><dt>{copy.journey.merchantActivity}</dt><dd>{localized(copy.status.activity, item.merchantActivity) ?? item.merchantActivity}</dd></div> : null}
                 {item.journeyKey === "independent_merchant_use" ? (
                   <div><dt>{copy.journey.independentlyCompleted}</dt><dd>{copy.common.yes}</dd></div>

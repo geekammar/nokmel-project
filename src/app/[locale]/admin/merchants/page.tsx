@@ -182,8 +182,8 @@ export default async function AdminMerchantsPage({
             </div>
           </div>
           {item.nextAction ? (
-            <p className="merchant-next-action">
-              <span dir="auto">{item.nextAction}</span>
+            <p className="merchant-next-action" dir="auto">
+              {item.nextAction}
             </p>
           ) : null}
         </div>
@@ -487,7 +487,7 @@ export default async function AdminMerchantsPage({
                     </div>
                     <p className="merchant-directory-next">
                       {text.directory.nextAction}:{" "}
-                      {profile.nextAction ? <span dir="auto">{profile.nextAction}</span> : text.directory.noNextAction}
+                      {profile.nextAction ? <bdi dir="auto">{profile.nextAction}</bdi> : text.directory.noNextAction}
                       {profile.followUpDate ? (
                         <>
                           {" · "}

@@ -74,6 +74,15 @@ export type ParsedCorrectionValues =
   | Omit<ParsedPaymentInput, "recordType" | "offerId"> & { recordType: "payment" }
   | Omit<ParsedRenewalInput, "recordType" | "offerId"> & { recordType: "renewal" };
 
+/**
+ * These parsers are intentionally replay-compatible: they perform the same
+ * structural validation and canonical normalization as the pre-Q3 parsers so
+ * an identical historical request always produces the same operation digest.
+ * The stricter plain-text content policy (no external links, opaque schemes
+ * or contact addresses) is applied separately to new writes only, inside
+ * executeCommercialWrite after the stored operation digest is verified.
+ */
+
 export function parseExpectedRevision(value: unknown): number | undefined {
   return value === undefined ? undefined : discoveryInt(value, "expectedRevision", 0, MAX_AMOUNT_MINOR);
 }

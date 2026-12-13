@@ -1089,9 +1089,17 @@ async function main() {
     await page.locator(".founder-nav a[lang=ar]").click();
     await expect(page).toHaveURL(new RegExp(`/ar/admin/audit\\?scope=store&storeId=${ready.id}&action=store\\.activate`));
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    expect(await page.locator(".audit-list li").count()).toBeGreaterThan(0);
+    expect(await page.locator(".audit-list li time.audit-item-time").count())
+      .toBe(await page.locator(".audit-list li").count());
+    await page.screenshot({ caret: "initial", path: `${screenshotDir}/ar-audit-store-1280-light.png`, fullPage: true });
 
     await open(page, `${origin}/en/admin/audit?scope=store&storeId=${ready.id}&action=store.create`);
     await expect(page.locator(".audit-list li")).toHaveCount(25);
+    // R04: exactly one semantic time element per timestamp, no nested <time>.
+    expect(await page.locator(".audit-list li time.audit-item-time").count())
+      .toBe(await page.locator(".audit-list li").count());
+    expect(await page.locator(".audit-list li time time").count()).toBe(0);
     const nextLink = page.getByRole("link", { name: "Next page", exact: true });
     await expect(nextLink).toBeVisible();
     const nextHref = await nextLink.getAttribute("href");
@@ -1164,7 +1172,9 @@ async function main() {
     await page.keyboard.press("Enter");
     const keyboardDialog = page.getByRole("dialog");
     await expect(keyboardDialog.getByRole("heading", { name: "Pause new orders?" })).toBeVisible();
-    await expect(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true })).toBeFocused();
+    // Align with FounderConfirmAction: Cancel appears first and receives safe initial focus.
+    await expect(keyboardDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await expect(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true })).not.toBeFocused();
     await assertTouchTarget(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true }));
     await assertTouchTarget(keyboardDialog.getByRole("button", { name: "Cancel", exact: true }));
     await assertNoOverflow(page);

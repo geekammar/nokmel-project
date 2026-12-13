@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import type { FormEvent } from "react";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { formatExactDecimal, localized, merchantQuery } from "./merchant-discovery-view";
-import { formatFounderDateTime } from "./founder-format";
+import { formatFounderDateTimeUtc } from "./founder-format";
 import { DiscoveryPickerField, DiscoveryPickerNavigation, useDiscoveryPicker, type PickerPage } from "./founder-discovery-picker";
 import type { ObservationItem } from "./founder-merchant-value";
 
@@ -49,7 +49,7 @@ export function MerchantValueComparison({
   const options = choices.map((row) => ({
     value: row.id,
     phase: row.phase,
-    label: `${localized(copy.status.metric, row.metric)} · ${localized(copy.status.phase, row.phase)} · ${formatExactDecimal(row.numericValue ?? "")} ${localized(copy.status.unit, row.unit) ?? ""} · ${formatFounderDateTime(locale, row.observedAt)} UTC · ${row.storeId
+    label: `${localized(copy.status.metric, row.metric)} · ${localized(copy.status.phase, row.phase)} · ${formatExactDecimal(row.numericValue ?? "")} ${localized(copy.status.unit, row.unit) ?? ""} · ${formatFounderDateTimeUtc(locale, row.observedAt)} · ${row.storeId
       ? `${copy.notes.storeAtTime}: ${row.storeName ?? copy.common.unknown}`
       : copy.common.profileOnly}`,
   }));

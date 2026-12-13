@@ -58,7 +58,7 @@
 }
 
 [dir="rtl"] .founder-quick-link::after {
-  transform: rotate(225deg);
+  transform: rotate(-45deg);
 }
 
 .founder-attention-meta {
@@ -69,6 +69,7 @@
 }
 
 .founder-attention-action {
+  display: block;
   color: var(--text);
   font-size: 0.875rem;
   overflow-wrap: anywhere;
