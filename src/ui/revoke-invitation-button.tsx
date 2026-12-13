@@ -38,6 +38,7 @@ export function RevokeInvitationButton({
       targetEmail={targetEmail}
       targetRoleLabel={targetRoleLabel}
       errors={errors}
+      restoreFallbackId="invitations-title"
       danger
     />
   );

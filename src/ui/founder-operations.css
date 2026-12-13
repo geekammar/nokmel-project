@@ -74,6 +74,23 @@
   overflow-wrap: anywhere;
 }
 
+.founder-attention-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-block-start: 0.75rem;
+}
+
+.founder-attention-toggle .form-note {
+  margin: 0;
+}
+
+.founder-attention-toggle .button {
+  min-block-size: 44px;
+}
+
 .founder-stores-grid {
   display: grid;
   gap: 1.25rem;

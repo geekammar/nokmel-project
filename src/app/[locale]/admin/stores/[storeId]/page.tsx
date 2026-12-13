@@ -21,7 +21,7 @@ import { effectiveAcceptance, missingReadiness } from "@/ui/founder-console-view
 import { FounderSupportLite } from "@/ui/founder-support-lite";
 import { InvitationForm } from "@/ui/invitation-form";
 import { RevokeInvitationButton } from "@/ui/revoke-invitation-button";
-import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
+import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +56,9 @@ export default async function AdminStorePage({
   try {
     control = await getStoreControl(db, sessionToken, store.id);
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
   }
 
@@ -66,12 +69,18 @@ export default async function AdminStorePage({
   try {
     support = await getSupportLite(db, sessionToken, store.id);
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
     supportUnavailable = true;
   }
   try {
     recentAudit = await listAdministrativeAudit(db, sessionToken, { storeId: store.id, limit: 5 });
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
     auditUnavailable = true;
   }
@@ -269,7 +278,7 @@ export default async function AdminStorePage({
 
         <div id="team" className="admin-stack">
           <section className="panel" aria-labelledby="invitations-title">
-            <h2 id="invitations-title">{copy.admin.invitations}</h2>
+            <h2 id="invitations-title" tabIndex={-1}>{copy.admin.invitations}</h2>
             {invitations.length === 0 ? (
               <p className="muted">{copy.admin.noInvitations}</p>
             ) : (
@@ -302,7 +311,7 @@ export default async function AdminStorePage({
           </section>
 
           <section className="panel" aria-labelledby="members-title">
-            <h2 id="members-title">{copy.admin.members}</h2>
+            <h2 id="members-title" tabIndex={-1}>{copy.admin.members}</h2>
             {members.length === 0 ? (
               <p className="muted">{copy.admin.noMembers}</p>
             ) : (

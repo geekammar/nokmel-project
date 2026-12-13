@@ -139,14 +139,22 @@ export function FounderNav({
   const verifyTriggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const locationKey = `${locale}:${pathname}`;
+  const locationKeyRef = useRef(locationKey);
+  useEffect(() => {
+    locationKeyRef.current = locationKey;
+  }, [locationKey]);
   const [openForLocation, setOpenForLocation] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const moreOpen = openForLocation === locationKey;
   const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    // Resolve the sheet key from the latest location at call time so a stale
+    // event-handler closure can never open or close the sheet for the wrong
+    // route after a navigation.
+    const key = locationKeyRef.current;
     setOpenForLocation((prev) => {
-      const current = prev === locationKey;
+      const current = prev === key;
       const target = typeof next === "function" ? next(current) : next;
-      return target ? locationKey : null;
+      return target ? key : null;
     });
   };
   const moreMenuId = useId();
@@ -160,6 +168,16 @@ export function FounderNav({
   });
   const activityHref = `/${locale}/admin/audit?scope=platform`;
   const activityActive = pathname === `/${locale}/admin/audit` || pathname.startsWith(`/${locale}/admin/audit/`);
+
+  // Close transient surfaces when the route or locale changes so a stale
+  // dialog or sheet never survives navigation. Reset during render follows
+  // React's supported pattern for adjusting state when props change.
+  const [lastLocationKey, setLastLocationKey] = useState(locationKey);
+  if (lastLocationKey !== locationKey) {
+    setLastLocationKey(locationKey);
+    setVerifyOpen(false);
+    setOpenForLocation(null);
+  }
 
   // Manage bottom clearance (--founder-nav-height) and keyboard focus scroll reveal.
   useEffect(() => {
@@ -232,7 +250,7 @@ export function FounderNav({
       aria-label={copy.navLabel}
       style={{ "--nav-count": items.length + 1 } as CSSProperties}
     >
-      <div className="founder-nav-primary">
+      <div key="founder-nav-primary" className="founder-nav-primary">
         {items.map((item) => {
           const current = item.isActive(pathname, locale);
           return (
@@ -263,6 +281,7 @@ export function FounderNav({
 
       {moreOpen ? (
         <div
+          key="founder-more-backdrop"
           className="founder-more-backdrop"
           aria-hidden="true"
           onClick={() => setMoreOpen(false)}
@@ -270,6 +289,7 @@ export function FounderNav({
       ) : null}
 
       <div
+        key="founder-more-sheet"
         ref={sheetRef}
         id={moreMenuId}
         className={`founder-more-sheet${moreOpen ? " is-open" : ""}`}
@@ -342,6 +362,14 @@ export function FounderNav({
           titleId={verifyDialogTitleId}
           title={copy.verifyAuthenticator}
           triggerRef={verifyTriggerRef}
+          onRestoreFocus={() => {
+            // The sheet trigger is hidden while More is closed on mobile; fall
+            // back to the always-visible More toggle in that case.
+            const toggle = toggleRef.current;
+            const trigger = verifyTriggerRef.current;
+            if (toggle && toggle.offsetParent !== null) toggle.focus();
+            else if (trigger && trigger.isConnected) trigger.focus();
+          }}
           closeLabel={copy.closeDialog}
         >
           <p className="muted">{copy.verifyAuthenticatorHint}</p>

@@ -14,7 +14,7 @@ import { FounderSection } from "@/ui/founder-section";
 import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStoreRow } from "@/ui/founder-store-badges";
-import { pageCsrfToken, requireAdminPage } from "../../_lib/page-session";
+import { pageCsrfToken, redirectFounderLogin, requireAdminPage } from "../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -39,12 +39,18 @@ export default async function AdminStoresPage({
   try {
     page = await listStoresForAdmin(db, principal, { limit: 20, cursor: rawCursor });
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores`);
+    }
     if (error instanceof AppError && error.code === "invalid_input" && rawCursor) {
       invalidCursor = true;
       activeCursor = undefined;
       try {
         page = await listStoresForAdmin(db, principal, { limit: 20 });
-      } catch {
+      } catch (retryError) {
+        if (retryError instanceof AppError && retryError.code === "forbidden") {
+          await redirectFounderLogin(locale, `/${locale}/admin/stores`);
+        }
         storesUnavailable = true;
       }
     } else {

@@ -12,6 +12,7 @@ import {
   channelConnections,
   channelUpdates,
   inventory,
+  invitations,
   memberships,
   products,
   productSkus,
@@ -61,7 +62,15 @@ async function open(page: Page, url: string) {
   }
 }
 
-function authenticatorCode(seed: string) {
+async function authenticatorCode(seed: string, nextStep = false) {
+  // Avoid TOTP replay rejection and the 5s dual-window acceptance ambiguity:
+  // wait for a fresh 30-second step before generating the code.
+  const elapsed = Date.now() % 30_000;
+  if (nextStep || elapsed > 25_000) {
+    await delay(35_100 - elapsed);
+  } else if (elapsed < 5000) {
+    await delay(5100 - elapsed);
+  }
   return generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) });
 }
 
@@ -265,6 +274,18 @@ async function main() {
     let overrideControlGetBody: string | null = null;
     let overrideStoreRsc: { status: number; headers: Record<string, string>; body: Buffer } | null = null;
     let captureControlGetBody: ((body: string) => void) | null = null;
+    let holdRevoke = false;
+    let releaseRevoke: (() => void) | null = null;
+    let revokePosts = 0;
+    await page.route("**/api/admin/invitations/*/revoke", async (route) => {
+      if (route.request().method() === "POST") {
+        revokePosts += 1;
+        if (holdRevoke) {
+          await new Promise<void>((resolve) => { releaseRevoke = resolve; });
+        }
+      }
+      return route.continue();
+    });
     await page.route("**/admin/stores/*", async (route) => {
       if (route.request().method() === "GET" && route.request().headers()["rsc"]) {
         if (overrideStoreRsc) {
@@ -351,6 +372,69 @@ async function main() {
     await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
     await expect(moreToggle).toBeFocused();
 
+    stage = "proactive authenticator dialog from More keeps safe focus and closes on navigation";
+    async function clickVerifyAuthenticator() {
+      const verify = founderNav.getByRole("button", { name: "Verify authenticator", exact: true });
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        if ((await moreToggle.getAttribute("aria-expanded")) !== "true") {
+          await moreToggle.click();
+        }
+        await expect(moreToggle).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+        try {
+          await verify.click({ timeout: 10_000 });
+          return;
+        } catch {
+          // The sheet stays open; retry the action on the next attempt.
+        }
+      }
+      throw new Error("Verify authenticator could not be opened from More.");
+    }
+    await clickVerifyAuthenticator();
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    const verifyDialog = page.getByRole("dialog");
+    await expect(verifyDialog.getByRole("heading", { name: "Verify authenticator", exact: true })).toBeVisible();
+    // Initial focus lands on the non-destructive code input, never on a mutation action.
+    await expect(verifyDialog.getByRole("textbox", { name: "Six-digit authenticator code" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(verifyDialog).toHaveCount(0);
+    // Mobile: focus restores to the visible More toggle, not the hidden sheet trigger.
+    await expect(moreToggle).toBeFocused();
+
+    // Establish a deterministic history (Today -> Stores -> Today) so the
+    // back navigation lands on Stores.
+    await founderNav.getByRole("link", { name: "Stores", exact: true }).click();
+    await expect(page).toHaveURL(/\/en\/admin\/stores$/);
+    await founderNav.getByRole("link", { name: "Today", exact: true }).click();
+    await expect(page).toHaveURL(/\/en\/admin$/);
+    await clickVerifyAuthenticator();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    // History navigation while the dialog is open must close the stale dialog.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/en\/admin\/stores$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await founderNav.getByRole("link", { name: "Today", exact: true }).click();
+    await expect(page).toHaveURL(/\/en\/admin$/);
+    await clickVerifyAuthenticator();
+    const verifyFormDialog = page.getByRole("dialog");
+    await verifyFormDialog.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await authenticatorCode(founder.seed));
+    await verifyFormDialog.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(verifyFormDialog.getByText("Verified for five minutes. You can retry your action.", { exact: true })).toBeVisible();
+    await verifyFormDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(verifyFormDialog).toHaveCount(0);
+    await expect(moreToggle).toBeFocused();
+
+    stage = "partially unavailable Today isolates the attention failure without hiding quick access";
+    await db.execute(sql`alter table discovery_profiles rename to discovery_profiles_hidden`);
+    await open(page, `${origin}/en/admin`);
+    await expect(page.getByText("Attention items could not be read right now. No cached items are shown.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Due follow-ups", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Console ready store", exact: true })).toBeVisible();
+    await assertNoOverflow(page);
+    await db.execute(sql`alter table discovery_profiles_hidden rename to discovery_profiles`);
+    await open(page, `${origin}/en/admin`);
+    await expect(page.getByText("Nothing needs attention right now", { exact: true })).toBeVisible();
+
     stage = "Today populated and capped attention states plus invalid legacy cursor";
     await createDiscoveryProfile(db, founder.principal, {
       operationKey: randomUUID(),
@@ -379,6 +463,25 @@ async function main() {
     await open(page, `${origin}/en/admin`);
     await expect(attentionSection.getByText("Items: 20", { exact: true })).toBeVisible();
     await expect(attentionSection.getByText("Showing 20 items; more may exist.", { exact: true })).toBeVisible();
+    // Exception-first compact preview: 5 rows with an explicit disclosure,
+    // and the complete bounded projection stays discoverable.
+    expect(await attentionSection.locator(".founder-list-row").count()).toBe(5);
+    await expect(attentionSection.getByText("Showing 5 of 20 items.", { exact: true })).toBeVisible();
+    const showAllAttention = attentionSection.getByRole("button", { name: "Show all 20 items", exact: true });
+    await assertTouchTarget(showAllAttention);
+    await showAllAttention.click();
+    expect(await attentionSection.locator(".founder-list-row").count()).toBe(20);
+    await attentionSection.getByRole("button", { name: "Show fewer", exact: true }).click();
+    expect(await attentionSection.locator(".founder-list-row").count()).toBe(5);
+    await assertNoOverflow(page);
+
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open(page, `${origin}/en/admin`);
+    await expect(attentionSection.getByText("Items: 20", { exact: true })).toBeVisible();
+    expect(await attentionSection.locator(".founder-list-row").count()).toBe(5);
+    await assertNoOverflow(page);
+    await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-today-populated-390-light.png`, fullPage: true });
+    await page.setViewportSize({ width: 320, height: 640 });
 
     await open(page, `${origin}/en/admin?cursor=invalid-legacy-cursor`);
     await expect(page).toHaveURL(/\/en\/admin\?cursor=invalid-legacy-cursor$/);
@@ -435,6 +538,14 @@ async function main() {
 
     await open(page, `${origin}/en/admin/stores?cursor=bad-cursor`);
     await expect(page.getByText("That page link is no longer valid. Showing the newest stores.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
+
+    stage = "stores directory tolerates duplicate and unknown query parameters";
+    await open(page, `${origin}/en/admin/stores?cursor=a&cursor=b`);
+    await expect(page.getByText("That page link is no longer valid. Showing the newest stores.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
+    await open(page, `${origin}/en/admin/stores?unknown=1`);
+    await expect(page.getByRole("heading", { name: "Stores", level: 1 })).toBeVisible();
     await expect(page.getByRole("link", { name: "Console ready store" })).toBeVisible();
 
     stage = "responsive, theme, direction, focus and touch matrix";
@@ -564,7 +675,7 @@ async function main() {
     await expect(stepUp).toBeVisible();
     expect(controlPosts.at(-1)!.operationKey).toBe(firstPauseAttempt.operationKey);
     const secondPauseAttempt = controlPosts.at(-1)!;
-    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(authenticatorCode(founder.seed));
+    await stepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await authenticatorCode(founder.seed, true));
     await stepUp.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(stepUp).toHaveCount(0);
     await expect(page.getByText("Verified for five minutes. You can retry your action.", { exact: true })).toBeVisible();
@@ -1065,12 +1176,82 @@ async function main() {
     const revokeConfirmDialog = page.getByRole("dialog");
     await expect(revokeConfirmDialog.getByRole("heading", { name: "Revoke this invitation?" })).toBeVisible();
     await expect(revokeConfirmDialog.getByText("console-invite@example.test", { exact: true })).toBeVisible();
-    await revokeConfirmDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    // Safe initial focus lands on Cancel, and Enter must never execute the action.
+    await expect(revokeConfirmDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await expect(revokeConfirmDialog.getByRole("button", { name: "Revoke invitation", exact: true })).not.toBeFocused();
+    const auditBeforeRevokeCancel = await db.select().from(administrativeAuditEvents);
+    await page.keyboard.press("Enter");
     await expect(revokeConfirmDialog).toHaveCount(0);
     await expect(revokeBtn).toBeFocused();
+    expect(await db.select().from(administrativeAuditEvents)).toHaveLength(auditBeforeRevokeCancel.length);
+    const [pendingAfterEnter] = await db.select({ revokedAt: invitations.revokedAt, acceptedAt: invitations.acceptedAt })
+      .from(invitations).where(eq(invitations.email, "console-invite@example.test"));
+    expect(pendingAfterEnter?.revokedAt).toBeNull();
+    expect(pendingAfterEnter?.acceptedAt).toBeNull();
+
+    stage = "revocation locks duplicate submits and restores focus to a visible fallback";
     await revokeBtn.click();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    holdRevoke = true;
+    const postsBeforeRevoke = revokePosts;
     await page.getByRole("dialog").getByRole("button", { name: "Revoke invitation", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Revoking…", exact: true })).toBeDisabled();
+    await page.evaluate(() => {
+      const dialog = document.querySelector("dialog");
+      const buttons = dialog?.querySelectorAll("button") ?? [];
+      const confirm = [...buttons].find((button) => button.textContent?.includes("Revoking"));
+      confirm?.click();
+    });
+    await delay(150);
+    expect(revokePosts).toBe(postsBeforeRevoke + 1);
+    holdRevoke = false;
+    releaseRevoke!();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(async () => {
+      const [stored] = await db.select({ revokedAt: invitations.revokedAt })
+        .from(invitations).where(eq(invitations.email, "console-invite@example.test"));
+      return stored?.revokedAt !== null;
+    }).toBe(true);
+    // The revoked row disappeared; focus falls back to the invitations heading.
+    await expect.poll(async () => {
+      return page.evaluate(() => ({
+        id: document.activeElement?.id ?? "",
+        tag: document.activeElement?.tagName ?? "",
+      }));
+    }, { timeout: 15_000 }).toEqual({ id: "invitations-title", tag: "H2" });
+
+    stage = "revocation step-up requires an explicit re-confirm and never auto-retries";
+    // Create the second invitation while MFA evidence is still fresh.
+    await page.locator("#invite-email").fill("console-invite2@example.test");
+    await page.getByRole("button", { name: "Create invitation", exact: true }).click();
+    await expect(page.locator("#invite-link")).toBeVisible();
+    await db.execute(sql`update sessions set mfa_verified_at = clock_timestamp() - interval '301 seconds'
+      where id = ${founder.principal.sessionId}`);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const secondRevoke = page.getByRole("button", { name: "Revoke", exact: true }).first();
+    await secondRevoke.click();
+    const stepUpRevokeDialog = page.getByRole("dialog");
+    await expect(stepUpRevokeDialog.getByRole("heading", { name: "Revoke this invitation?" })).toBeVisible();
+    await expect(stepUpRevokeDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    const revokeStepUp = page.locator(".founder-step-up");
+    await stepUpRevokeDialog.getByRole("button", { name: "Revoke invitation", exact: true }).click();
+    await expect(revokeStepUp).toBeVisible();
+    await expect(revokeStepUp.getByRole("heading", { name: "Refresh verification" })).toBeFocused();
+    await revokeStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await authenticatorCode(founder.seed, true));
+    await revokeStepUp.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(revokeStepUp).toHaveCount(0);
+    await expect(stepUpRevokeDialog.getByRole("button", { name: "Revoke invitation", exact: true })).toBeFocused();
+    // Verification alone must never execute the mutation.
+    const [stillPendingAfterVerify] = await db.select({ revokedAt: invitations.revokedAt })
+      .from(invitations).where(eq(invitations.email, "console-invite2@example.test"));
+    expect(stillPendingAfterVerify?.revokedAt).toBeNull();
+    await stepUpRevokeDialog.getByRole("button", { name: "Revoke invitation", exact: true }).click();
+    await expect(stepUpRevokeDialog).toHaveCount(0);
+    await expect.poll(async () => {
+      const [stored] = await db.select({ revokedAt: invitations.revokedAt })
+        .from(invitations).where(eq(invitations.email, "console-invite2@example.test"));
+      return stored?.revokedAt !== null;
+    }).toBe(true);
 
     const [memberTarget] = await db.insert(users).values({
       email: "console-disable@example.test", passwordHash,
@@ -1091,6 +1272,14 @@ async function main() {
     await page.getByRole("dialog").getByRole("button", { name: "Disable account", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
+    // The disable trigger is replaced by the status badge; focus falls back to
+    // the members heading instead of being lost to the document body.
+    await expect.poll(async () => {
+      return page.evaluate(() => ({
+        id: document.activeElement?.id ?? "",
+        tag: document.activeElement?.tagName ?? "",
+      }));
+    }, { timeout: 15_000 }).toEqual({ id: "members-title", tag: "H2" });
 
     stage = "desktop screenshots";
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -1102,6 +1291,17 @@ async function main() {
     await open(page, `${origin}/en/admin/stores`);
     await expect(page.getByRole("button", { name: "Create draft", exact: true })).toBeEnabled({ timeout: 20_000 });
     await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-store-list-1280-light.png`, fullPage: true });
+
+    stage = "desktop proactive verification keeps focus on the visible sidebar trigger";
+    await open(page, `${origin}/en/admin`);
+    const desktopVerify = founderNav.getByRole("button", { name: "Verify authenticator", exact: true });
+    await expect(desktopVerify).toBeVisible();
+    await desktopVerify.click();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(page.getByRole("dialog").getByRole("textbox", { name: "Six-digit authenticator code" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(desktopVerify).toBeFocused();
 
     stage = "warm Founder navigation then logout and merchant reuse";
     // Use the same tab and browser context, including client navigation history.

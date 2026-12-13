@@ -8,6 +8,7 @@ import { isLocale } from "@/i18n/locale";
 import { AppError } from "@/modules/identity";
 import { DISCOVERY_ATTENTION_LIMIT, listDiscoveryAttention, type DiscoveryAttention } from "@/modules/merchant-discovery";
 import { listStoresForAdmin } from "@/modules/stores";
+import { FounderAttentionList } from "@/ui/founder-attention-list";
 import { currentCairoDate, isPastCairoDate } from "@/ui/founder-console-view";
 import { FounderList, FounderListRow } from "@/ui/founder-list";
 import { FounderPageHeading } from "@/ui/founder-page-heading";
@@ -53,13 +54,64 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
   let storesUnavailable = false;
   try {
     storesPage = await listStoresForAdmin(db, principal, { limit: 5 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin`);
+    }
     storesUnavailable = true;
   }
 
   const founder = founderConsoleCopy[locale];
   const todayCairo = currentCairoDate();
   const attentionCapped = !attentionUnavailable && attention.length === DISCOVERY_ATTENTION_LIMIT;
+  const attentionRows = attention.map((item) => {
+    const overdue = isPastCairoDate(item.dueDate, todayCairo);
+    const targetTab = item.reason === "missing_baseline" ? "value" : "overview";
+    const href = `/${locale}/admin/merchants/${item.profileId}?tab=${targetTab}`;
+    return (
+      <FounderListRow
+        key={`${item.profileId}-${item.reason}`}
+        title={
+          <Link className="founder-row-title entity-title" href={href} dir="auto">
+            {item.displayName}
+          </Link>
+        }
+        badges={
+          <>
+            <FounderStatusBadge
+              tone={item.reason === "missing_baseline" ? "warning" : "info"}
+              label={founder.today.reasons[item.reason]}
+            />
+            {item.dueDate ? (
+              <FounderStatusBadge
+                tone={overdue ? "error" : "warning"}
+                label={
+                  <>
+                    {overdue ? founder.today.overdue : founder.today.due}:{" "}
+                    <bdi dir="ltr">{item.dueDate}</bdi>
+                  </>
+                }
+              />
+            ) : null}
+          </>
+        }
+        meta={
+          item.nextAction ? (
+            <span className="founder-attention-action" dir="auto">
+              {item.nextAction}
+            </span>
+          ) : (
+            founder.today.noNextAction
+          )
+        }
+        actions={
+          <Link className="button button-small button-secondary" href={href}>
+            {founder.today.openProfile}
+          </Link>
+        }
+      />
+    );
+  });
 
   return (
     <FounderShell locale={locale} csrf={csrf}>
@@ -70,11 +122,6 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
           <>
             {founder.today.cairoDate}: <bdi dir="ltr">{todayCairo}</bdi>
           </>
-        }
-        actions={
-          <Link className="button button-small" href={`/${locale}/admin/stores`}>
-            {founder.today.openStores}
-          </Link>
         }
       />
 
@@ -129,56 +176,12 @@ export default async function AdminPage({ params, searchParams }: PageProps<"/[l
             }
           />
         ) : (
-          <FounderList className="today-attention-list">
-            {attention.map((item) => {
-              const overdue = isPastCairoDate(item.dueDate, todayCairo);
-              const targetTab = item.reason === "missing_baseline" ? "value" : "overview";
-              const href = `/${locale}/admin/merchants/${item.profileId}?tab=${targetTab}`;
-              return (
-                <FounderListRow
-                  key={`${item.profileId}-${item.reason}`}
-                  title={
-                    <Link className="founder-row-title entity-title" href={href} dir="auto">
-                      {item.displayName}
-                    </Link>
-                  }
-                  badges={
-                    <>
-                      <FounderStatusBadge
-                        tone={item.reason === "missing_baseline" ? "warning" : "info"}
-                        label={founder.today.reasons[item.reason]}
-                      />
-                      {item.dueDate ? (
-                        <FounderStatusBadge
-                          tone={overdue ? "error" : "warning"}
-                          label={
-                            <>
-                              {overdue ? founder.today.overdue : founder.today.due}:{" "}
-                              <bdi dir="ltr">{item.dueDate}</bdi>
-                            </>
-                          }
-                        />
-                      ) : null}
-                    </>
-                  }
-                  meta={
-                    item.nextAction ? (
-                      <span className="founder-attention-action" dir="auto">
-                        {item.nextAction}
-                      </span>
-                    ) : (
-                      founder.today.noNextAction
-                    )
-                  }
-                  actions={
-                    <Link className="button button-small button-secondary" href={href}>
-                      {founder.today.openProfile}
-                    </Link>
-                  }
-                />
-              );
-            })}
-          </FounderList>
+          <FounderAttentionList
+            rows={attentionRows}
+            showAllLabel={founder.today.showAllAttention.replace("{count}", String(attention.length))}
+            showFewerLabel={founder.today.showFewerAttention}
+            previewNote={founder.today.attentionPreviewNote.replace("{count}", String(attention.length))}
+          />
         )}
       </FounderSection>
 

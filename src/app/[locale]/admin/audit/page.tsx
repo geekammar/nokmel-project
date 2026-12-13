@@ -20,7 +20,7 @@ import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { storeStatusTone } from "@/ui/founder-store-badges";
-import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../_lib/page-session";
+import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -69,7 +69,10 @@ export default async function AdminAuditPage({
     } else {
       try {
         stores = (await listStoresForAdmin(db, principal, { limit: 50 })).items;
-      } catch {
+      } catch (error) {
+        if (error instanceof AppError && error.code === "forbidden") {
+          await redirectFounderLogin(locale, `/${locale}/admin/audit?scope=store`);
+        }
         auditUnavailable = true;
       }
     }
@@ -87,11 +90,17 @@ export default async function AdminAuditPage({
     try {
       audit = await read(normalized.cursor);
     } catch (error) {
+      if (error instanceof AppError && error.code === "forbidden") {
+        await redirectFounderLogin(locale, `/${locale}/admin/audit?scope=${normalized.scope}`);
+      }
       if (error instanceof AppError && error.code === "invalid_input" && normalized.cursor) {
         try {
           audit = await read();
           invalidCursor = true;
-        } catch {
+        } catch (retryError) {
+          if (retryError instanceof AppError && retryError.code === "forbidden") {
+            await redirectFounderLogin(locale, `/${locale}/admin/audit?scope=${normalized.scope}`);
+          }
           auditUnavailable = true;
         }
       } else {

@@ -38,6 +38,7 @@ export function DisableUserButton({
       targetEmail={targetEmail}
       targetRoleLabel={targetRoleLabel}
       errors={errors}
+      restoreFallbackId="members-title"
       danger
     />
   );

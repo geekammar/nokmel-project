@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type FormEvent } from "react";
+import { useEffect, useId, useRef, type FormEvent, type RefObject } from "react";
 
 type CodeFormProps = {
   label: string;
@@ -14,13 +14,13 @@ type CodeFormProps = {
   fieldId: string;
 };
 
-export function MfaCodeForm({ label, submitLabel, code, secret, disabled, error, onCodeChange, onSubmit, fieldId }: CodeFormProps) {
+export function MfaCodeForm({ label, submitLabel, code, secret, disabled, error, onCodeChange, onSubmit, fieldId, inputRef }: CodeFormProps & { inputRef?: RefObject<HTMLInputElement | null> }) {
   const errorId = useId();
   return (
     <form className="mfa-code-form" method="post" onSubmit={onSubmit} noValidate>
       <div className="field">
         <label htmlFor={fieldId}>{label}</label>
-        <input id={fieldId} dir="ltr" type={secret ? "password" : "text"}
+        <input id={fieldId} ref={inputRef} dir="ltr" type={secret ? "password" : "text"}
           inputMode={secret ? "text" : "numeric"} autoComplete={secret ? "off" : "one-time-code"}
           autoCapitalize="none" spellCheck={false} maxLength={secret ? 43 : 6} required
           aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
