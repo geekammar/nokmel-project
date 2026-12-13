@@ -23,6 +23,7 @@ import {
   parseRetractionPayload,
 } from "./commercial-validation";
 import type { CommercialEvidence, CommercialResponseStatus, DiscoveryPage } from "./contracts";
+import { assertEvidencePlainText } from "./evidence-support";
 import { allowFields, discoveryEnum, discoveryInstant, discoveryInt, discoveryObject, invalid } from "./validation";
 
 const COMMERCIAL_OPERATION = "discovery.commercial";
@@ -131,6 +132,10 @@ export async function recordCommercialOffer(
     digest,
     fresh: false,
     auditAction: "discovery.commercial.offer",
+    enforceNewWritePolicy: () => {
+      assertEvidencePlainText(fields.offerTerms, "offerTerms");
+      if (fields.notes !== null) assertEvidencePlainText(fields.notes, "notes");
+    },
     execute: async (tx, locked, now) => {
       return insertCommercialRow(tx, {
         profileId,
@@ -172,6 +177,9 @@ export async function recordCommercialResponse(
     digest,
     fresh: false,
     auditAction: "discovery.commercial.response",
+    enforceNewWritePolicy: () => {
+      if (fields.notes !== null) assertEvidencePlainText(fields.notes, "notes");
+    },
     execute: async (tx, locked, now) => {
       await assertEligibleOffer(tx, profileId, locked.storeId, fields.offerId);
       return insertCommercialRow(tx, {
@@ -214,6 +222,9 @@ export async function recordCommercialPayment(
     digest,
     fresh: true,
     auditAction: "discovery.commercial.payment",
+    enforceNewWritePolicy: () => {
+      if (fields.notes !== null) assertEvidencePlainText(fields.notes, "notes");
+    },
     execute: async (tx, locked, now) => {
       await assertEligibleOffer(tx, profileId, locked.storeId, fields.offerId);
       return insertCommercialRow(tx, {
@@ -256,6 +267,9 @@ export async function recordCommercialRenewal(
     digest,
     fresh: true,
     auditAction: "discovery.commercial.renewal",
+    enforceNewWritePolicy: () => {
+      if (fields.notes !== null) assertEvidencePlainText(fields.notes, "notes");
+    },
     execute: async (tx, locked, now) => {
       await assertEligibleOffer(tx, profileId, locked.storeId, fields.offerId);
       return insertCommercialRow(tx, {
@@ -302,6 +316,10 @@ export async function correctCommercialEvidence(
     digest,
     fresh: true,
     auditAction: "discovery.commercial.correct",
+    enforceNewWritePolicy: () => {
+      if (common.notes !== null) assertEvidencePlainText(common.notes, "notes");
+      if (Object.hasOwn(input, "offerTerms")) assertEvidencePlainText(input.offerTerms as string, "offerTerms");
+    },
     execute: async (tx, _locked, now) => {
       const predecessor = await validatePredecessor(tx, profileId, supersedesId);
       const parsed = parseCorrectionForType(predecessor.recordType, input, common);
@@ -348,6 +366,9 @@ export async function retractCommercialEvidence(
     digest,
     fresh: true,
     auditAction: "discovery.commercial.correct",
+    enforceNewWritePolicy: () => {
+      assertEvidencePlainText(retractionReason, "retractionReason");
+    },
     execute: async (tx, _locked, now) => {
       const predecessor = await validatePredecessor(tx, profileId, supersedesId);
       if (predecessor.recordType === "offer") {
@@ -393,10 +414,17 @@ async function executeCommercialWrite(
       | "discovery.commercial.payment"
       | "discovery.commercial.renewal"
       | "discovery.commercial.correct";
+    /**
+     * Current plain-text content policy, applied only after a stored operation
+     * is confirmed not to be an exact historical replay. Historical requests
+     * recorded under the previous text policy must still be replayed from
+     * their original operation key and digest.
+     */
+    enforceNewWritePolicy?: () => void;
     execute: (tx: Transaction, locked: LockedProfile, now: Date) => Promise<{ id: string; recordType: CommercialRecordType }>;
   },
 ): Promise<CommercialMutationResult> {
-  const { profileId, operationKey, expectedRevision, digest, fresh, auditAction, execute } = params;
+  const { profileId, operationKey, expectedRevision, digest, fresh, auditAction, enforceNewWritePolicy, execute } = params;
   return db.transaction(async (tx) => {
     await lockDiscoveryWrite(tx, admin, COMMERCIAL_OPERATION, operationKey, fresh);
     const replay = await findOperation(tx, admin.userId, COMMERCIAL_OPERATION, operationKey);
@@ -418,6 +446,9 @@ async function executeCommercialWrite(
       };
     }
 
+    // New write: enforce the stricter current plain-text policy before any
+    // evidence, audit or operation record is created.
+    enforceNewWritePolicy?.();
     const locked = await lockDiscoveryProfile(tx, profileId);
     const { now } = await lockAdminSession(tx, admin, fresh);
     if (!locked) throw new AppError("not_found", 404);

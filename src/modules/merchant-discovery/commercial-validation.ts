@@ -9,7 +9,6 @@ import {
   discoveryEvidenceSource,
 } from "@/db/schema";
 import { assertUuid } from "@/modules/identity";
-import { evidencePlainText, evidenceRetractionReason } from "./evidence-support";
 import {
   allowFields,
   discoveryEnum,
@@ -17,6 +16,7 @@ import {
   discoveryInt,
   discoveryObject,
   discoveryReference,
+  discoveryText,
   invalid,
 } from "./validation";
 
@@ -74,6 +74,15 @@ export type ParsedCorrectionValues =
   | Omit<ParsedPaymentInput, "recordType" | "offerId"> & { recordType: "payment" }
   | Omit<ParsedRenewalInput, "recordType" | "offerId"> & { recordType: "renewal" };
 
+/**
+ * These parsers are intentionally replay-compatible: they perform the same
+ * structural validation and canonical normalization as the pre-Q3 parsers so
+ * an identical historical request always produces the same operation digest.
+ * The stricter plain-text content policy (no external links, opaque schemes
+ * or contact addresses) is applied separately to new writes only, inside
+ * executeCommercialWrite after the stored operation digest is verified.
+ */
+
 export function parseExpectedRevision(value: unknown): number | undefined {
   return value === undefined ? undefined : discoveryInt(value, "expectedRevision", 0, MAX_AMOUNT_MINOR);
 }
@@ -111,7 +120,7 @@ function parseCommonEvidence(input: Record<string, unknown>): ParsedCommonEviden
     : discoveryReference(input.reference, "reference");
   const notes = input.notes === undefined || input.notes === null
     ? null
-    : evidencePlainText(input.notes, "notes", 1000);
+    : discoveryText(input.notes, "notes", 1000);
   return { source, observedAt, reference, notes };
 }
 
@@ -127,7 +136,7 @@ export function parseOfferPayload(payload: unknown) {
   const amountMinor = parseAmountMinor(input.amountMinor);
   const currency = parseCommercialCurrency(input.currency);
   const billingInterval = discoveryEnum(input.billingInterval, "billingInterval", commercialInterval.enumValues);
-  const offerTerms = evidencePlainText(input.offerTerms, "offerTerms", 1000);
+  const offerTerms = discoveryText(input.offerTerms, "offerTerms", 1000);
   const fields: ParsedOfferInput = {
     recordType: "offer",
     amountMinor,
@@ -217,7 +226,7 @@ export function parseCorrectionEnvelope(payload: unknown) {
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
   const expectedRevision = parseExpectedRevision(input.expectedRevision);
   const common = parseCommonEvidence(input);
-  if (Object.hasOwn(input, "offerTerms")) input.offerTerms = evidencePlainText(input.offerTerms, "offerTerms", 1000);
+  if (Object.hasOwn(input, "offerTerms")) input.offerTerms = discoveryText(input.offerTerms, "offerTerms", 1000);
   return { operationKey, supersedesId, expectedRevision, input, common };
 }
 
@@ -235,7 +244,7 @@ export function parseCorrectionForType(
         amountMinor: parseAmountMinor(input.amountMinor),
         currency: parseCommercialCurrency(input.currency),
         billingInterval: discoveryEnum(input.billingInterval, "billingInterval", commercialInterval.enumValues),
-        offerTerms: evidencePlainText(input.offerTerms, "offerTerms", 1000),
+        offerTerms: discoveryText(input.offerTerms, "offerTerms", 1000),
         ...common,
       };
     }
@@ -277,7 +286,7 @@ export function parseRetractionPayload(payload: unknown) {
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
   const expectedRevision = parseExpectedRevision(input.expectedRevision);
-  const retractionReason = evidenceRetractionReason(input.retractionReason);
+  const retractionReason = discoveryText(input.retractionReason, "retractionReason", 500);
   return { operationKey, supersedesId, expectedRevision, retractionReason };
 }
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
+import { assertEvidencePlainText } from "../../src/modules/merchant-discovery/evidence-support";
 import {
   canonicalCommercialDigest,
   parseAmountMinor,
@@ -128,9 +129,45 @@ test("canonical commercial digest binds action, profile, revision and normalized
   expect(d1).not.toBe(d4);
 });
 
-test("commercial notes, offerTerms, corrections and retractionReason enforce plain research text policy", () => {
+test("commercial parsers stay replay-compatible: legacy link text parses structurally and is normalized", () => {
   const opKey = randomUUID();
   const offerId = randomUUID();
+
+  // Text accepted under the pre-Q3 parser (external links, contact addresses)
+  // must still parse so a stored operation digest can be reproduced exactly.
+  const legacyOffer = parseOfferPayload({
+    operationKey: opKey,
+    amountMinor: 15000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "  Terms at https://example.com/file.pdf  ",
+    notes: "Contact owner@example.com directly",
+    source: "founder_observed",
+    observedAt,
+  });
+  expect(legacyOffer.fields.offerTerms).toBe("Terms at https://example.com/file.pdf");
+  expect(legacyOffer.fields.notes).toBe("Contact owner@example.com directly");
+
+  const legacyEnvelope = parseCorrectionEnvelope({
+    operationKey: opKey,
+    supersedesId: offerId,
+    source: "founder_observed",
+    observedAt,
+    offerTerms: "Amended at www.example.com/terms",
+    notes: "Reach support@example.com",
+  });
+  expect(legacyEnvelope.input.offerTerms).toBe("Amended at www.example.com/terms");
+  expect(legacyEnvelope.common.notes).toBe("Reach support@example.com");
+
+  const legacyRetraction = parseRetractionPayload({
+    operationKey: opKey,
+    supersedesId: offerId,
+    retractionReason: "  See https://example.com/audit for details  ",
+  });
+  expect(legacyRetraction.retractionReason).toBe("See https://example.com/audit for details");
+});
+
+test("assertEvidencePlainText rejects external links, opaque schemes and contact addresses in new-write text", () => {
   const disallowed = [
     "https://example.com/file.pdf",
     "http://example.com",
@@ -142,8 +179,23 @@ test("commercial notes, offerTerms, corrections and retractionReason enforce pla
     "tel:+201000000000",
     "Contact owner@example.com directly",
   ];
+  for (const bad of disallowed) {
+    expect(() => assertEvidencePlainText(bad, "notes")).toThrow();
+    expect(() => assertEvidencePlainText(bad, "offerTerms")).toThrow();
+    expect(() => assertEvidencePlainText(bad, "retractionReason")).toThrow();
+  }
 
-  // Valid Arabic and English free text and null notes continue to pass.
+  // Valid Arabic and English free text keeps passing.
+  expect(assertEvidencePlainText("خطة تجريبية شهرية — 150 ج.م (Store #42)", "offerTerms")).toBeUndefined();
+  expect(assertEvidencePlainText("تمت مناقشة الشروط شفهياً في القاهرة", "notes")).toBeUndefined();
+  expect(assertEvidencePlainText("Pilot terms agreed on site, 2% commission", "offerTerms")).toBeUndefined();
+  expect(assertEvidencePlainText("Entered for the wrong merchant", "retractionReason")).toBeUndefined();
+});
+
+test("commercial parsers validate structure, normalize text and keep null notes optional", () => {
+  const opKey = randomUUID();
+  const offerId = randomUUID();
+
   const validOffer = parseOfferPayload({
     operationKey: opKey,
     amountMinor: 15000,
@@ -168,7 +220,7 @@ test("commercial notes, offerTerms, corrections and retractionReason enforce pla
   });
   expect(validNullNotes.fields.notes).toBeNull();
 
-  for (const bad of disallowed) {
+  for (const bad of ["   ", "\u0000", "x".repeat(1001)]) {
     expect(() => parseOfferPayload({
       operationKey: opKey,
       amountMinor: 15000,
@@ -178,30 +230,6 @@ test("commercial notes, offerTerms, corrections and retractionReason enforce pla
       notes: bad,
       source: "founder_observed",
       observedAt,
-    })).toThrow();
-
-    expect(() => parseOfferPayload({
-      operationKey: opKey,
-      amountMinor: 15000,
-      currency: "EGP",
-      billingInterval: "monthly",
-      offerTerms: bad,
-      source: "founder_observed",
-      observedAt,
-    })).toThrow();
-
-    expect(() => parseCorrectionEnvelope({
-      operationKey: opKey,
-      supersedesId: offerId,
-      source: "founder_observed",
-      observedAt,
-      offerTerms: bad,
-    })).toThrow();
-
-    expect(() => parseRetractionPayload({
-      operationKey: opKey,
-      supersedesId: offerId,
-      retractionReason: bad,
     })).toThrow();
   }
 

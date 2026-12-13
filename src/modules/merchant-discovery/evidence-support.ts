@@ -98,10 +98,19 @@ const externalUrl = /(?:\bhttps?:\/\/|\bftp:\/\/|\bwww\.)/i;
 const opaqueScheme = /\b(?:javascript|data|file|mailto|tel):/i;
 const emailAddress = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
 
+/**
+ * Content policy for new plain-text evidence: rejects external links, opaque
+ * schemes and contact addresses. Operates on already-normalized text so
+ * callers can separate structural parsing from the new-write content policy.
+ */
+export function assertEvidencePlainText(text: string, field: string): void {
+  if (externalUrl.test(text) || opaqueScheme.test(text) || emailAddress.test(text)) invalid(field);
+}
+
 /** Plain research text: no control characters, external links or contact addresses. */
 export function evidencePlainText(value: unknown, field: string, max: number): string {
   const text = discoveryText(value, field, max);
-  if (externalUrl.test(text) || opaqueScheme.test(text) || emailAddress.test(text)) invalid(field);
+  assertEvidencePlainText(text, field);
   return text;
 }
 
