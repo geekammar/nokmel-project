@@ -39,8 +39,8 @@ import { loadMerchantNotificationRecipient } from "./merchant-notification-recip
 import {
   admitClaimMutation,
   completeClaimMutation,
-  assertIncomingBotClaimAvailable,
   handleClaimOnRowRewriteOrDisconnect,
+  prepareTargetRowClaim,
   isDefinitePreEffectRejection,
   quarantineStaleClaimCompletion,
   recordClaimMutationFailure,
@@ -271,6 +271,7 @@ export async function startNotificationBotLink(
     rotate?: boolean;
     now?: Date;
     managedProvisioningId?: string;
+    recoverExactConfig?: boolean;
   },
 ): Promise<StartedNotificationBot> {
   const storeId = assertUuid(input.storeId, "storeId");
@@ -345,36 +346,38 @@ export async function startNotificationBotLink(
       throw new AppError("notification_bot_already_active", 409);
     }
 
-    await assertIncomingBotClaimAvailable(tx, {
+    const botId = existingBot?.id ?? randomUUID();
+    const expectedWebhookUrl = `${appOrigin}/api/channels/notification/telegram/${botId}/webhook`;
+    const { reuseExistingWebhookConfig } = await prepareTargetRowClaim(tx, {
       role: "merchant",
       storeId: access.storeId,
-      targetRowId: existingBot?.id ?? null,
+      existingRow: existingBot,
+      expectedWebhookUrl,
       incomingBotId: botToken.split(":")[0] ?? null,
+      allowWidgetQueries: false,
+      allowExactConfigRecovery: Boolean(input.managedProvisioningId || input.recoverExactConfig),
+      rotate,
+      reason: rotate ? "rotated" : "superseded_linking",
       now,
     });
-
-    if (existingBot?.providerBotId) {
-      await handleClaimOnRowRewriteOrDisconnect(tx, {
-        role: "merchant",
-        storeId: access.storeId,
-        rowId: existingBot.id,
-        existingProviderBotId: existingBot.providerBotId,
-        incomingBotId: botToken.split(":")[0] ?? null,
-        reason: rotate ? "rotated" : "superseded_linking",
-        now,
-      });
-    }
 
     const generation = existingBot
       ? existingBot.status === "linking" && !rotate
         ? existingBot.generation
         : existingBot.generation + 1
       : 1;
-    const botId = existingBot?.id ?? randomUUID();
-    const webhookUrl = `${appOrigin}/api/channels/notification/telegram/${botId}/webhook`;
-    const webhookSecret = generateChannelSecret();
-    const webhookSecretHash = hashChannelSecret(webhookSecret);
-    const webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
+    let webhookUrl = expectedWebhookUrl;
+    let webhookSecretHash: string;
+    let webhookSecretCiphertext: string;
+    if (reuseExistingWebhookConfig && existingBot) {
+      webhookUrl = existingBot.webhookUrl;
+      webhookSecretHash = existingBot.webhookSecretHash;
+      webhookSecretCiphertext = existingBot.webhookSecretCiphertext;
+    } else {
+      const webhookSecret = generateChannelSecret();
+      webhookSecretHash = hashChannelSecret(webhookSecret);
+      webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
+    }
     const botTokenCiphertext = encryptChannelSecret(botToken);
 
     let bot: NotificationBot;
@@ -384,8 +387,8 @@ export async function startNotificationBotLink(
         .set({
           status: "linking",
           generation,
-          providerBotId: null,
-          botUsername: null,
+          providerBotId: reuseExistingWebhookConfig ? existingBot.providerBotId : null,
+          botUsername: reuseExistingWebhookConfig ? existingBot.botUsername : null,
           botTokenCiphertext,
           webhookSecretHash,
           webhookSecretCiphertext,

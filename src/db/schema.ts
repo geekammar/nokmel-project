@@ -1013,8 +1013,8 @@ export const providerBotClaims = pgTable(
     claimNonce: uuid("claim_nonce").notNull(),
     webhookUrl: text("webhook_url").notNull(),
     webhookSecretHash: text("webhook_secret_hash").notNull(),
-    allowWidgetQueries: boolean("allow_widget_queries").notNull().default(false),
-    configFingerprint: text("config_fingerprint").notNull(),
+    allowWidgetQueries: boolean("allow_widget_queries"),
+    configFingerprint: text("config_fingerprint"),
     generation: integer("generation").notNull().default(1),
     phase: text("phase")
       .$type<"reserved" | "mutating" | "completed" | "uncertain">()
@@ -1034,6 +1034,10 @@ export const providerBotClaims = pgTable(
     check(
       "provider_bot_claims_phase",
       sql`${table.phase} in ('reserved', 'mutating', 'completed', 'uncertain')`,
+    ),
+    check(
+      "provider_bot_claims_config_consistency",
+      sql`((${table.allowWidgetQueries} is null) = (${table.configFingerprint} is null)) and (${table.phase} = 'uncertain' or ${table.configFingerprint} is not null)`,
     ),
     check("provider_bot_claims_generation_positive", sql`${table.generation} > 0`),
     check("provider_bot_claims_bot_id_numeric", sql`${table.providerBotId} ~ '^[0-9]{1,20}$'`),

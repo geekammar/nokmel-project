@@ -20,8 +20,7 @@ import { isUniqueViolation } from "@/shared/postgres-errors";
 import {
   admitClaimMutation,
   completeClaimMutation,
-  assertIncomingBotClaimAvailable,
-  handleClaimOnRowRewriteOrDisconnect,
+  prepareTargetRowClaim,
   isDefinitePreEffectRejection,
   quarantineStaleClaimCompletion,
   recordClaimMutationFailure,
@@ -77,6 +76,7 @@ export async function startTelegramBotLink(
     provider: TelegramProvider;
     now?: Date;
     managedProvisioningId?: string;
+    recoverExactConfig?: boolean;
   },
 ): Promise<StartedTelegramLink> {
   const storeId = assertUuid(input.storeId, "storeId");
@@ -149,31 +149,32 @@ export async function startTelegramBotLink(
       throw new AppError("channel_already_connected", 409);
     }
 
-    await assertIncomingBotClaimAvailable(tx, {
+    const connectionId = existingConnection?.id ?? randomUUID();
+    const expectedWebhookUrl = `${appOrigin}/api/channels/telegram/${connectionId}/webhook`;
+    const { reuseExistingWebhookConfig } = await prepareTargetRowClaim(tx, {
       role: "storefront",
       storeId: access.storeId,
-      targetRowId: existingConnection?.id ?? null,
+      existingRow: existingConnection,
+      expectedWebhookUrl,
       incomingBotId: botToken.split(":")[0] ?? null,
+      allowWidgetQueries,
+      allowExactConfigRecovery: Boolean(input.managedProvisioningId || input.recoverExactConfig),
+      reason: "superseded_linking",
       now,
     });
 
-    if (existingConnection?.providerBotId) {
-      await handleClaimOnRowRewriteOrDisconnect(tx, {
-        role: "storefront",
-        storeId: access.storeId,
-        rowId: existingConnection.id,
-        existingProviderBotId: existingConnection.providerBotId,
-        incomingBotId: botToken.split(":")[0] ?? null,
-        reason: "superseded_linking",
-        now,
-      });
+    let webhookUrl = expectedWebhookUrl;
+    let webhookSecretHash: string;
+    let webhookSecretCiphertext: string;
+    if (reuseExistingWebhookConfig && existingConnection) {
+      webhookUrl = existingConnection.webhookUrl;
+      webhookSecretHash = existingConnection.webhookSecretHash;
+      webhookSecretCiphertext = existingConnection.webhookSecretCiphertext;
+    } else {
+      const webhookSecret = generateChannelSecret();
+      webhookSecretHash = hashChannelSecret(webhookSecret);
+      webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
     }
-
-    const connectionId = existingConnection?.id ?? randomUUID();
-    const webhookUrl = `${appOrigin}/api/channels/telegram/${connectionId}/webhook`;
-    const webhookSecret = generateChannelSecret();
-    const webhookSecretHash = hashChannelSecret(webhookSecret);
-    const webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
     const botTokenCiphertext = encryptChannelSecret(botToken);
 
     let connection: ChannelConnection;
@@ -182,9 +183,9 @@ export async function startTelegramBotLink(
         .update(channelConnections)
         .set({
           status: "linking",
-          providerBotId: null,
+          providerBotId: reuseExistingWebhookConfig ? existingConnection.providerBotId : null,
           classicCommandsReady: false,
-          botUsername: null,
+          botUsername: reuseExistingWebhookConfig ? existingConnection.botUsername : null,
           botTokenCiphertext,
           webhookSecretHash,
           webhookSecretCiphertext,

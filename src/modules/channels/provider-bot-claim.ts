@@ -3,6 +3,7 @@ import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { channelConnections, notificationBots, providerBotClaims } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { AppError } from "../identity";
+import { decryptChannelSecret, hashChannelSecret } from "./secret-box";
 import { TelegramProviderError } from "./telegram-provider";
 
 export type ProviderBotClaimRole = "storefront" | "merchant";
@@ -94,78 +95,158 @@ function targetTable(role: ProviderBotClaimRole) {
 }
 
 /**
- * Validates before rewriting a store's linking row that an incoming bot
- * token's numeric ID is not already held by a manager identity, another store/
- * role, an active in-flight lease, or a sticky unresolved configuration.
+ * Validates incoming bot claim availability before rewriting the target row,
+ * supports exact-config same-bot recovery without minting a new secret when
+ * an evidenced claim matches the linking row, and handles any existing
+ * `provider_bot_id` on the target row while preserving sticky uncertainty.
+ *
+ * Caller MUST hold a `FOR UPDATE` lock on `existingRow` when non-null.
  */
-export async function assertIncomingBotClaimAvailable(
+export async function prepareTargetRowClaim(
   tx: Transaction,
   input: {
     role: ProviderBotClaimRole;
     storeId: string;
-    targetRowId: string | null;
+    existingRow: {
+      id: string;
+      status: string;
+      providerBotId: string | null;
+      webhookUrl: string;
+      webhookSecretHash: string;
+      webhookSecretCiphertext: string;
+    } | null;
+    expectedWebhookUrl: string;
     incomingBotId: string | null;
+    allowWidgetQueries: boolean;
+    allowExactConfigRecovery: boolean;
+    rotate?: boolean;
+    reason: string;
     now: Date;
   },
-): Promise<void> {
-  if (!input.incomingBotId || !/^[0-9]{1,20}$/.test(input.incomingBotId)) return;
+): Promise<{ reuseExistingWebhookConfig: boolean }> {
   const taken = takenCode(input.role);
-  if (configuredManagerBotIds().has(input.incomingBotId)) {
-    throw new AppError(taken, 409);
-  }
-
   const own = targetTable(input.role);
   const other = targetTable(input.role === "storefront" ? "merchant" : "storefront");
+  let canReuseExactConfig = false;
 
-  const [claim] = await tx
-    .select()
-    .from(providerBotClaims)
-    .where(
-      and(
-        eq(providerBotClaims.provider, "telegram"),
-        eq(providerBotClaims.providerBotId, input.incomingBotId),
-      ),
-    )
-    .for("update")
-    .limit(1);
+  if (input.incomingBotId && /^[0-9]{1,20}$/.test(input.incomingBotId)) {
+    if (configuredManagerBotIds().has(input.incomingBotId)) {
+      throw new AppError(taken, 409);
+    }
 
-  if (claim) {
+    const [claim] = await tx
+      .select()
+      .from(providerBotClaims)
+      .where(
+        and(
+          eq(providerBotClaims.provider, "telegram"),
+          eq(providerBotClaims.providerBotId, input.incomingBotId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+
     if (
-      claim.storeId !== input.storeId ||
-      claim.role !== input.role ||
-      (input.targetRowId !== null && claim.targetRowId !== input.targetRowId)
+      input.allowExactConfigRecovery &&
+      !input.rotate &&
+      input.existingRow &&
+      input.existingRow.status === "linking" &&
+      input.existingRow.webhookUrl === input.expectedWebhookUrl &&
+      claim &&
+      claim.storeId === input.storeId &&
+      claim.role === input.role &&
+      claim.targetRowId === input.existingRow.id &&
+      claim.configFingerprint !== null &&
+      claim.allowWidgetQueries !== null &&
+      (input.existingRow.providerBotId === null ||
+        input.existingRow.providerBotId === input.incomingBotId) &&
+      !(claim.phase === "mutating" && claim.leaseUntil.getTime() > input.now.getTime())
     ) {
-      throw new AppError(taken, 409);
+      try {
+        const decrypted = decryptChannelSecret(input.existingRow.webhookSecretCiphertext);
+        if (hashChannelSecret(decrypted) === input.existingRow.webhookSecretHash) {
+          const expectedFingerprint = webhookConfigFingerprint({
+            role: input.role,
+            storeId: input.storeId,
+            targetRowId: input.existingRow.id,
+            webhookUrl: input.existingRow.webhookUrl,
+            webhookSecretHash: input.existingRow.webhookSecretHash,
+            allowWidgetQueries: input.allowWidgetQueries,
+          });
+          if (
+            expectedFingerprint === claim.configFingerprint &&
+            input.allowWidgetQueries === claim.allowWidgetQueries
+          ) {
+            canReuseExactConfig = true;
+          }
+        }
+      } catch {
+        canReuseExactConfig = false;
+      }
     }
-    if (claim.phase === "mutating" && claim.leaseUntil.getTime() > input.now.getTime()) {
-      throw new AppError("conflict", 409);
+
+    if (claim) {
+      if (
+        claim.storeId !== input.storeId ||
+        claim.role !== input.role ||
+        (input.existingRow && claim.targetRowId !== input.existingRow.id)
+      ) {
+        throw new AppError(taken, 409);
+      }
+      if (claim.phase === "mutating" && claim.leaseUntil.getTime() > input.now.getTime()) {
+        throw new AppError("conflict", 409);
+      }
+      if (
+        (claim.phase === "mutating" ||
+          claim.phase === "uncertain" ||
+          claim.unresolvedExternalEffect) &&
+        !canReuseExactConfig
+      ) {
+        // Relinks that mint a fresh secret change config_fingerprint and are
+        // forbidden while unresolved external effects remain possible.
+        throw new AppError(taken, 409);
+      }
     }
-    if (claim.phase === "mutating" || claim.phase === "uncertain" || claim.unresolvedExternalEffect) {
-      // Non-replayed start/notification link always mints a new webhook secret,
-      // changing config_fingerprint, which is forbidden while unresolved.
-      throw new AppError(taken, 409);
-    }
+
+    const [sameRole] = await tx
+      .select({ id: own.id })
+      .from(own)
+      .where(
+        and(
+          eq(own.provider, "telegram"),
+          eq(own.providerBotId, input.incomingBotId),
+          ...(input.existingRow ? [ne(own.id, input.existingRow.id)] : []),
+        ),
+      )
+      .limit(1);
+    if (sameRole) throw new AppError(taken, 409);
+
+    const [otherRole] = await tx
+      .select({ id: other.id })
+      .from(other)
+      .where(and(eq(other.provider, "telegram"), eq(other.providerBotId, input.incomingBotId)))
+      .limit(1);
+    if (otherRole) throw new AppError(taken, 409);
   }
 
-  const [sameRole] = await tx
-    .select({ id: own.id })
-    .from(own)
-    .where(
-      and(
-        eq(own.provider, "telegram"),
-        eq(own.providerBotId, input.incomingBotId),
-        ...(input.targetRowId ? [ne(own.id, input.targetRowId)] : []),
-      ),
-    )
-    .limit(1);
-  if (sameRole) throw new AppError(taken, 409);
+  if (input.existingRow?.providerBotId) {
+    if (canReuseExactConfig && input.existingRow.providerBotId === input.incomingBotId) {
+      // Exact-config recovery preserves the existing claim row and any sticky
+      // unresolved_external_effect marker rather than releasing or resetting it.
+      return { reuseExistingWebhookConfig: true };
+    }
+    await handleClaimOnRowRewriteOrDisconnect(tx, {
+      role: input.role,
+      storeId: input.storeId,
+      rowId: input.existingRow.id,
+      existingProviderBotId: input.existingRow.providerBotId,
+      incomingBotId: input.incomingBotId,
+      reason: input.reason,
+      now: input.now,
+    });
+  }
 
-  const [otherRole] = await tx
-    .select({ id: other.id })
-    .from(other)
-    .where(and(eq(other.provider, "telegram"), eq(other.providerBotId, input.incomingBotId)))
-    .limit(1);
-  if (otherRole) throw new AppError(taken, 409);
+  return { reuseExistingWebhookConfig: canReuseExactConfig };
 }
 
 /**
@@ -480,6 +561,9 @@ export async function reserveProviderBotClaim(
 /**
  * Releases or restores a `'reserved'` claim when a read-only check (`getWebhookUrl`)
  * fails *before* `setWebhook` is ever invoked.
+ *
+ * Always locks the target connection/bot row before `provider_bot_claims` to match
+ * disconnect and rewrite paths and prevent lock-order deadlocks.
  */
 export async function releaseReservedClaimBeforeMutation(
   tx: Transaction,
@@ -495,6 +579,18 @@ export async function releaseReservedClaimBeforeMutation(
     now: Date;
   },
 ): Promise<void> {
+  const own = targetTable(input.role);
+  const [ownRow] = await tx
+    .select({
+      id: own.id,
+      webhookSecretHash: own.webhookSecretHash,
+      providerBotId: own.providerBotId,
+    })
+    .from(own)
+    .where(and(eq(own.id, input.rowId), eq(own.storeId, input.storeId)))
+    .for("update")
+    .limit(1);
+
   const [claim] = await tx
     .select()
     .from(providerBotClaims)
@@ -508,7 +604,15 @@ export async function releaseReservedClaimBeforeMutation(
     )
     .for("update")
     .limit(1);
-  if (!claim) return;
+  if (
+    !claim ||
+    claim.storeId !== input.storeId ||
+    claim.role !== input.role ||
+    claim.targetRowId !== input.rowId ||
+    claim.configFingerprint !== input.reservation.configFingerprint
+  ) {
+    return;
+  }
 
   if (
     !claim.unresolvedExternalEffect &&
@@ -523,8 +627,12 @@ export async function releaseReservedClaimBeforeMutation(
           eq(providerBotClaims.claimNonce, input.reservation.claimNonce),
         ),
       );
-    if (input.clearOwnBotId) {
-      const own = targetTable(input.role);
+    if (
+      input.clearOwnBotId &&
+      ownRow &&
+      ownRow.webhookSecretHash === input.webhookSecretHash &&
+      ownRow.providerBotId === input.providerBotId
+    ) {
       await tx
         .update(own)
         .set({

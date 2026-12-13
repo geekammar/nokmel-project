@@ -1552,3 +1552,189 @@ test("R02 N: three overlapping tests with equal timestamps complete out of order
     replayed: true,
   });
 });
+
+test("R3-1: cleanup lock order (target row before claim) avoids deadlocks under concurrent disconnect or rewrite", async () => {
+  const f = await fixture();
+  const botId = "67101";
+  const token = tokenFor(Number(botId));
+
+  // Case A: Cleanup (`getWebhookUrl` failure -> `releaseReservedClaimBeforeMutation`) acquires
+  // `channel_connections` -> `provider_bot_claims` concurrently with a disconnect transaction
+  // holding `channel_connections` -> `provider_bot_claims` via controlled transaction barriers.
+  const preflightEntered = deferred();
+  const holdCleanup = deferred();
+  f.p.impl.getWebhookUrl = vi.fn<TelegramProvider["getWebhookUrl"]>(async () => {
+    preflightEntered.release();
+    await holdCleanup.promise;
+    throw new TelegramProviderError("provider_unavailable");
+  });
+
+  const linkPromise = startTelegramBotLink(db, f.owner, {
+    storeId: f.store.id,
+    botToken: token,
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: f.p.impl,
+  });
+  await preflightEntered.promise;
+
+  // Verify reservation exists before preflight fails.
+  const [reservedBefore] = await db
+    .select()
+    .from(providerBotClaims)
+    .where(eq(providerBotClaims.providerBotId, botId));
+  expect(reservedBefore).toMatchObject({
+    storeId: f.store.id,
+    role: "storefront",
+    phase: "reserved",
+    unresolvedExternalEffect: false,
+  });
+
+  // Start concurrent disconnect holding channel_connections FOR UPDATE before touching provider_bot_claims.
+  const targetLocked = deferred();
+  const allowDisconnectProceed = deferred();
+  const disconnectPromise = db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(channelConnections)
+      .where(eq(channelConnections.storeId, f.store.id))
+      .for("update")
+      .limit(1);
+    targetLocked.release();
+    await allowDisconnectProceed.promise;
+    const [claim] = await tx
+      .select()
+      .from(providerBotClaims)
+      .where(eq(providerBotClaims.providerBotId, botId))
+      .for("update")
+      .limit(1);
+    if (claim) {
+      await tx.delete(providerBotClaims).where(eq(providerBotClaims.providerBotId, botId));
+    }
+    await tx
+      .update(channelConnections)
+      .set({
+        status: "suspended",
+        providerBotId: null,
+        botUsername: null,
+        webhookSecretHash: "revoked_barrier_hash",
+      })
+      .where(eq(channelConnections.id, row!.id));
+  });
+
+  await targetLocked.promise;
+  // Trigger cleanup while disconnect already holds the target connection row lock.
+  // With target-row-before-claim order, cleanup blocks cleanly behind disconnect on `channel_connections`
+  // instead of locking `provider_bot_claims` first and deadlocking.
+  holdCleanup.release();
+  // Give the event loop a tick so cleanup waits on the row lock before disconnect proceeds to `provider_bot_claims`.
+  await new Promise((res) => setTimeout(res, 25));
+  allowDisconnectProceed.release();
+
+  await expect(disconnectPromise).resolves.toBeUndefined();
+  await expect(linkPromise).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+  expect(f.p.setWebhookCalls).toHaveLength(0);
+
+  const [finalConn] = await db.select().from(channelConnections).where(eq(channelConnections.storeId, f.store.id));
+  expect(finalConn).toMatchObject({
+    status: "suspended",
+    providerBotId: null,
+    webhookSecretHash: "revoked_barrier_hash",
+  });
+  expect(await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, botId))).toHaveLength(0);
+
+  // Case B: Merchant role concurrent `releaseReservedClaimBeforeMutation` vs actual `disconnectNotificationBot`
+  // with zero deadlocks and zero setWebhook calls.
+  const f2 = await fixture();
+  const botId2 = "67102";
+  const token2 = tokenFor(Number(botId2));
+  const preflight2 = deferred();
+  const hold2 = deferred();
+  f2.p.impl.getWebhookUrl = vi.fn<TelegramProvider["getWebhookUrl"]>(async () => {
+    preflight2.release();
+    await hold2.promise;
+    throw new TelegramProviderError("provider_rejected");
+  });
+  const merchantLinkPromise = startNotificationBotLink(db, f2.owner, {
+    storeId: f2.store.id,
+    botToken: token2,
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: f2.p.impl,
+  });
+  await preflight2.promise;
+
+  hold2.release();
+  const merchantDisconnectPromise = disconnectNotificationBot(db, f2.owner, {
+    storeId: f2.store.id,
+    operationKey: randomUUID(),
+  });
+  const [linkResult, discResult] = await Promise.allSettled([merchantLinkPromise, merchantDisconnectPromise]);
+  expect(linkResult.status).toBe("rejected");
+  expect(discResult.status).toBe("fulfilled");
+  expect(f2.p.setWebhookCalls).toHaveLength(0);
+  const [mBotFinal] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f2.store.id));
+  expect(mBotFinal).toMatchObject({ status: "revoked", providerBotId: null });
+  expect(await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, botId2))).toHaveLength(0);
+});
+
+test("R3-2: exact-config same-bot recovery reuses existing webhook secret when evidenced while rejecting fresh-secret relinks", async () => {
+  const f = await fixture();
+  const botId = 67103;
+  const t0 = new Date();
+
+  const { attemptId, username } = await provisionMerchantChild(f, botId, t0);
+  const gateAmbig = deferred();
+  f.p.hangNextSetWebhook(gateAmbig);
+  f.p.failNextSetWebhook(new TelegramProviderError("ambiguous"));
+  const initial = provisionManagedBot(db, {
+    ...f.request("merchant"),
+    attemptId,
+    provider: f.p.impl,
+    managerProvider: f.managerProvider,
+    now: t0,
+  });
+  await vi.waitFor(() => expect(f.p.setWebhookCalls).toHaveLength(1));
+  gateAmbig.release();
+  await expect(initial).rejects.toMatchObject({ code: "notification_provider_error", status: 502 });
+
+  const [linkingBefore] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f.store.id));
+  const [claimBefore] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, String(botId)));
+  expect(claimBefore).toMatchObject({ phase: "uncertain", unresolvedExternalEffect: true });
+
+  // Generic relink generating a fresh secret MUST fail closed while unresolvedExternalEffect = true.
+  await expect(startNotificationBotLink(db, f.owner, {
+    storeId: f.store.id,
+    botToken: tokenFor(botId),
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: f.p.impl,
+    now: new Date(t0.getTime() + 1_000),
+  })).rejects.toMatchObject({ code: "notification_bot_taken", status: 409 });
+
+  // Renewed proof via provisionManagedBot (after attempt expiry) performs exact-config same-bot recovery:
+  // reuses existing webhookUrl + webhookSecretHash + webhookSecretCiphertext and succeeds!
+  const recoveredAt = new Date(t0.getTime() + 20 * 60_000);
+  const recovered = await provisionManagedBot(db, {
+    ...f.request("merchant"),
+    attemptId,
+    provider: f.p.impl,
+    managerProvider: f.managerProvider,
+    now: recoveredAt,
+  });
+  expect(recovered?.deepLink).toContain(`https://t.me/${username}?`);
+
+  const [linkingAfter] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f.store.id));
+  expect(linkingAfter?.webhookSecretHash).toBe(linkingBefore?.webhookSecretHash);
+  expect(linkingAfter?.webhookUrl).toBe(linkingBefore?.webhookUrl);
+  expect(f.p.webhookConfigsByBotId.get(String(botId))).toEqual({
+    url: linkingBefore!.webhookUrl,
+    secretToken: notificationBotWebhookSecret(linkingBefore!),
+    allowWidgetQueries: false,
+    dropPendingUpdates: false,
+  });
+
+  // Sticky uncertainty stays true across exact-config recovery!
+  const [claimAfter] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, String(botId)));
+  expect(claimAfter).toMatchObject({ phase: "completed", unresolvedExternalEffect: true });
+});

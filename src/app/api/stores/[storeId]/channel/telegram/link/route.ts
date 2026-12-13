@@ -29,6 +29,7 @@ export async function POST(
       operationKey: body.operationKey,
       appOrigin: telegramWebhookOrigin(),
       provider: createTelegramProvider(),
+      recoverExactConfig: body.recoverExactConfig === true,
     });
     const status = await getTelegramChannelStatus(db, principal, storeId);
     return apiJson({ started, status });

@@ -31,6 +31,7 @@ export async function POST(
       operationKey: body.operationKey,
       appOrigin: telegramWebhookOrigin(),
       provider,
+      recoverExactConfig: body.recoverExactConfig === true,
     };
     const started =
       body.rotate === true

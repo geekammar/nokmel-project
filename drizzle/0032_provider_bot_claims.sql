@@ -7,8 +7,8 @@ CREATE TABLE "provider_bot_claims" (
 	"claim_nonce" uuid NOT NULL,
 	"webhook_url" text NOT NULL,
 	"webhook_secret_hash" text NOT NULL,
-	"allow_widget_queries" boolean DEFAULT false NOT NULL,
-	"config_fingerprint" text NOT NULL,
+	"allow_widget_queries" boolean,
+	"config_fingerprint" text,
 	"generation" integer DEFAULT 1 NOT NULL,
 	"phase" text DEFAULT 'reserved' NOT NULL,
 	"unresolved_external_effect" boolean DEFAULT false NOT NULL,
@@ -19,12 +19,14 @@ CREATE TABLE "provider_bot_claims" (
 	CONSTRAINT "provider_bot_claims_provider_provider_bot_id_pk" PRIMARY KEY("provider","provider_bot_id"),
 	CONSTRAINT "provider_bot_claims_role" CHECK ("provider_bot_claims"."role" in ('storefront', 'merchant')),
 	CONSTRAINT "provider_bot_claims_phase" CHECK ("provider_bot_claims"."phase" in ('reserved', 'mutating', 'completed', 'uncertain')),
+	CONSTRAINT "provider_bot_claims_config_consistency" CHECK ((("provider_bot_claims"."allow_widget_queries" is null) = ("provider_bot_claims"."config_fingerprint" is null)) and ("provider_bot_claims"."phase" = 'uncertain' or "provider_bot_claims"."config_fingerprint" is not null)),
 	CONSTRAINT "provider_bot_claims_generation_positive" CHECK ("provider_bot_claims"."generation" > 0),
 	CONSTRAINT "provider_bot_claims_bot_id_numeric" CHECK ("provider_bot_claims"."provider_bot_id" ~ '^[0-9]{1,20}$')
 );
 --> statement-breakpoint
 CREATE INDEX "provider_bot_claims_store_role_idx" ON "provider_bot_claims" USING btree ("store_id","role");--> statement-breakpoint
-CREATE INDEX "provider_bot_claims_target_row_idx" ON "provider_bot_claims" USING btree ("target_row_id");--> statement-breakpoint
+CREATE INDEX "provider_bot_claims_target_row_idx" ON "provider_bot_claims" USING btree ("target_row_id");
+--> statement-breakpoint
 DO $$
 BEGIN
   IF EXISTS (
@@ -90,21 +92,13 @@ SELECT
   gen_random_uuid(),
   c."webhook_url",
   c."webhook_secret_hash",
-  false,
-  encode(
-    sha256(
-      convert_to(
-        c."provider"::text || E'\nstorefront\n' || c."store_id"::text || E'\n' || c."id"::text || E'\n' || c."webhook_url" || E'\n' || c."webhook_secret_hash" || E'\nmessage,callback_query\ndrop_pending=false',
-        'UTF8'
-      )
-    ),
-    'hex'
-  ),
+  NULL,
+  NULL,
   1,
-  CASE WHEN c."provider_verified_at" IS NOT NULL THEN 'completed' ELSE 'uncertain' END,
+  'uncertain',
   true,
   COALESCE(c."updated_at", now()),
-  CASE WHEN c."provider_verified_at" IS NULL THEN 'legacy_unverified' ELSE NULL END,
+  'legacy_storefront_widget_unknown',
   c."created_at",
   c."updated_at"
 FROM "channel_connections" c

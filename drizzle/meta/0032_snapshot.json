@@ -1,5 +1,5 @@
 {
-  "id": "1a41eda0-8680-4ffc-85c8-78882abdd0a0",
+  "id": "48a4ab88-f638-4eb6-bd5d-84c1f8c1df5a",
   "prevId": "ac58fefd-fd92-4a26-bd35-1db0f9d96b0d",
   "version": "7",
   "dialect": "postgresql",
@@ -9864,14 +9864,13 @@
           "name": "allow_widget_queries",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
         "config_fingerprint": {
           "name": "config_fingerprint",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "generation": {
           "name": "generation",
@@ -9979,6 +9978,10 @@
         "provider_bot_claims_phase": {
           "name": "provider_bot_claims_phase",
           "value": "\"provider_bot_claims\".\"phase\" in ('reserved', 'mutating', 'completed', 'uncertain')"
+        },
+        "provider_bot_claims_config_consistency": {
+          "name": "provider_bot_claims_config_consistency",
+          "value": "((\"provider_bot_claims\".\"allow_widget_queries\" is null) = (\"provider_bot_claims\".\"config_fingerprint\" is null)) and (\"provider_bot_claims\".\"phase\" = 'uncertain' or \"provider_bot_claims\".\"config_fingerprint\" is not null)"
         },
         "provider_bot_claims_generation_positive": {
           "name": "provider_bot_claims_generation_positive",
