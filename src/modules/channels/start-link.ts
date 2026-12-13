@@ -1,6 +1,6 @@
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import {
   channelConnections,
@@ -17,6 +17,7 @@ import {
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { isUniqueViolation } from "@/shared/postgres-errors";
+import { reserveProviderBotClaim } from "./provider-bot-claim";
 import {
   decryptChannelSecret,
   encryptChannelSecret,
@@ -256,18 +257,36 @@ export async function startTelegramBotLink(
       if (input.managedProvisioningId && bot.id !== botToken.split(":")[0]) {
         throw new AppError("channel_provider_error", 502);
       }
-      const [other] = await db
-        .select({ id: channelConnections.id })
-        .from(channelConnections)
-        .where(
-          and(
-            eq(channelConnections.provider, "telegram"),
-            eq(channelConnections.providerBotId, bot.id),
-            ne(channelConnections.id, currentConnection.id),
-          ),
-        )
-        .limit(1);
-      if (other) throw new AppError("channel_bot_taken", 409);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("channel_provider_error", 502);
+      }
+      throw error;
+    }
+
+    // Reserve the verified provider identity before any external webhook
+    // configuration. The shared claim serializes competing reservations across
+    // storefront and merchant roles; the row is fenced by its webhook secret.
+    try {
+      await db.transaction(async (tx) => {
+        if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+        await reserveProviderBotClaim(tx, {
+          role: "storefront",
+          rowId: currentConnection.id,
+          storeId: currentConnection.storeId,
+          providerBotId: bot.id,
+          botUsername: bot.username,
+          webhookSecretHash: currentConnection.webhookSecretHash,
+          now,
+        });
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AppError("channel_bot_taken", 409);
+      throw error;
+    }
+
+    try {
       const previousUrl = await input.provider.getWebhookUrl({ token });
       if (previousUrl && previousUrl !== currentConnection.webhookUrl) {
         throw new AppError("channel_webhook_conflict", 409);
@@ -315,23 +334,17 @@ export async function startTelegramBotLink(
           expired = true;
           return;
         }
-        const [other] = await tx
-          .select({ id: channelConnections.id })
-          .from(channelConnections)
-          .where(
-            and(
-              eq(channelConnections.provider, "telegram"),
-              eq(channelConnections.providerBotId, bot.id),
-              ne(channelConnections.id, connection.id),
-            ),
-          )
-          .limit(1);
-        if (other) throw new AppError("channel_bot_taken", 409);
+        // Completion is fenced by the current attempt, identity and webhook
+        // secret: a rewritten row must never verify an abandoned reservation.
+        if (
+          connection.providerBotId !== bot.id ||
+          connection.webhookSecretHash !== currentConnection.webhookSecretHash
+        ) {
+          throw new AppError("conflict", 409);
+        }
         await tx
           .update(channelConnections)
           .set({
-            providerBotId: bot.id,
-            botUsername: bot.username,
             providerVerifiedAt: now,
             ...(managedInput ? { botTokenCiphertext: encryptChannelSecret(token) } : {}),
             updatedAt: now,

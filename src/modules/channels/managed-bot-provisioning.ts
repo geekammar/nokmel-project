@@ -91,18 +91,18 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       assertOwner(current, input.owner.userId);
       return { kind: "live", attempt: current } as const;
     }
-    if (input.purpose === "storefront") {
-      const [created] = await tx.select().from(managedBotAttempts).where(and(
-        eq(managedBotAttempts.storeId, input.storeId),
-        eq(managedBotAttempts.ownerId, input.owner.userId),
-        eq(managedBotAttempts.purpose, input.purpose),
-        eq(managedBotAttempts.managerBotId, manager.botId),
-        isNotNull(managedBotAttempts.childBotId),
-        isNotNull(managedBotAttempts.telegramUserId),
-        isNull(managedBotAttempts.revokedAt),
-      )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
-      if (created) return { kind: "recover", attempt: created } as const;
-    }
+    // A proven child bound to this store, purpose and owner resumes the same
+    // bot for either role instead of creating a duplicate on retry.
+    const [created] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, input.storeId),
+      eq(managedBotAttempts.ownerId, input.owner.userId),
+      eq(managedBotAttempts.purpose, input.purpose),
+      eq(managedBotAttempts.managerBotId, manager.botId),
+      isNotNull(managedBotAttempts.childBotId),
+      isNotNull(managedBotAttempts.telegramUserId),
+      isNull(managedBotAttempts.revokedAt),
+    )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
+    if (created) return { kind: "recover", attempt: created } as const;
     if (!input.start) {
       const [latest] = await tx.select().from(managedBotAttempts).where(and(
         eq(managedBotAttempts.storeId, input.storeId),
@@ -163,12 +163,15 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   const attempt = await db.transaction(async (tx) => {
     const [live] = await findAttempt(tx, input, manager.botId, now, attemptId);
     if (live && !live.provisionedAt) return live;
-    if (input.purpose !== "storefront") return live;
+    // A known child resumes the same bot for either role across expiry,
+    // interrupted installation and reopened dashboards. The renewal revalidates
+    // the owner, manager authority, store and purpose binding and the linking
+    // row state before any provider operation.
     const [existing] = await tx.select().from(managedBotAttempts).where(and(
       eq(managedBotAttempts.id, attemptId),
       eq(managedBotAttempts.storeId, input.storeId),
       eq(managedBotAttempts.ownerId, input.owner.userId),
-      eq(managedBotAttempts.purpose, "storefront"),
+      eq(managedBotAttempts.purpose, input.purpose),
       eq(managedBotAttempts.managerBotId, manager.botId),
       isNull(managedBotAttempts.revokedAt),
     )).for("update").limit(1);
@@ -176,13 +179,15 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     if (!(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
     }
-    const [connection] = await tx.select({ status: channelConnections.status })
-      .from(channelConnections).where(eq(channelConnections.storeId, input.storeId)).limit(1);
-    if (connection?.status === "active") throw new AppError("conflict", 409);
-    const [pending] = await tx.select({ id: channelLinkAttempts.id }).from(channelLinkAttempts).where(and(
-      eq(channelLinkAttempts.storeId, input.storeId),
-      gt(channelLinkAttempts.expiresAt, now),
-      inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+    const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
+    const [linked] = await tx.select({ status: bots.status }).from(bots)
+      .where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).limit(1);
+    if (linked?.status === "active") throw new AppError("conflict", 409);
+    const links = input.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
+    const [pending] = await tx.select({ id: links.id }).from(links).where(and(
+      eq(links.storeId, input.storeId),
+      gt(links.expiresAt, now),
+      inArray(links.state, ["awaiting_telegram", "candidate_recorded"]),
     )).limit(1);
     if (pending && live?.provisionedAt) return live;
     if (pending) throw new AppError("conflict", 409);

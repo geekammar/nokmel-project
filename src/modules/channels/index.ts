@@ -26,6 +26,15 @@ export {
 export { handleNotificationBotWebhook, type NotificationWebhookOutcome } from "./notification-webhook";
 export { createNotificationTransport } from "./notification-transport";
 export {
+  configuredManagerBotIds,
+  reserveProviderBotClaim,
+  type ProviderBotClaimRole,
+} from "./provider-bot-claim";
+export {
+  loadMerchantNotificationRecipient,
+  type MerchantNotificationRecipient,
+} from "./merchant-notification-recipient";
+export {
   TelegramProviderError,
   type TelegramProvider,
   type TelegramBotIdentity,

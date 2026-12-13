@@ -35,6 +35,8 @@ import {
   generateChannelSecret,
   hashChannelSecret,
 } from "./secret-box";
+import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
+import { reserveProviderBotClaim } from "./provider-bot-claim";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 import {
   assertAppOrigin,
@@ -480,10 +482,36 @@ export async function startNotificationBotLink(
       if (input.managedProvisioningId && providerBot.id !== botToken.split(":")[0]) {
         throw new AppError("channel_provider_error", 502);
       }
-      await assertProviderBotUnused(db, {
-        botId: currentBot.id,
-        providerBotId: providerBot.id,
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("notification_provider_error", 502);
+      }
+      throw error;
+    }
+
+    // Reserve the verified provider identity before any external webhook
+    // configuration, under the same shared claim contract as storefront
+    // start-link. The reservation is fenced by the row's webhook secret.
+    try {
+      await db.transaction(async (tx) => {
+        if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+        await reserveProviderBotClaim(tx, {
+          role: "merchant",
+          rowId: currentBot.id,
+          storeId: currentBot.storeId,
+          providerBotId: providerBot.id,
+          botUsername: providerBot.username,
+          webhookSecretHash: currentBot.webhookSecretHash,
+          now,
+        });
       });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AppError("notification_bot_taken", 409);
+      throw error;
+    }
+
+    try {
       const previousUrl = await input.provider.getWebhookUrl({ token });
       if (previousUrl && previousUrl !== currentBot.webhookUrl) {
         throw new AppError("notification_webhook_conflict", 409);
@@ -528,6 +556,16 @@ export async function startNotificationBotLink(
             .where(eq(notificationBotAttempts.id, attempt.id));
           throw new AppError("notification_bot_link_expired", 409);
         }
+        // Completion is fenced by the current attempt, generation, identity and
+        // webhook secret: a rotated or rewritten row never verifies a stale
+        // reservation and no other role or store may hold the identity.
+        if (
+          bot.generation !== currentBot.generation ||
+          bot.providerBotId !== providerBot.id ||
+          bot.webhookSecretHash !== currentBot.webhookSecretHash
+        ) {
+          throw new AppError("conflict", 409);
+        }
         await assertProviderBotUnused(tx, {
           botId: bot.id,
           providerBotId: providerBot.id,
@@ -535,8 +573,6 @@ export async function startNotificationBotLink(
         await tx
           .update(notificationBots)
           .set({
-            providerBotId: providerBot.id,
-            botUsername: providerBot.username,
             providerVerifiedAt: now,
             ...(managedInput ? { botTokenCiphertext: encryptChannelSecret(token) } : {}),
             updatedAt: now,
@@ -859,6 +895,24 @@ export async function testNotificationBot(
   if (replay) {
     return { ...replay, testedAt: now, replayed: true };
   }
+
+  // Verify the current authorized recipient before the external send, and
+  // capture the generation and activation identity so a delayed completion
+  // can never mark a replacement or newer generation as tested.
+  const recipient = await db.transaction(async (tx) => {
+    const verified = await loadMerchantNotificationRecipient(tx, {
+      storeId,
+      botId: bot.id,
+      generation: bot.generation,
+      purpose: "test",
+      ownerUserId: actor!.userId,
+    });
+    if (!verified) throw new AppError("notification_bot_inactive", 409);
+    return verified;
+  });
+  const generation = recipient.generation;
+  const activatedAt = recipient.activatedAt;
+
   const [store] = await db
     .select({ locale: stores.defaultLocale })
     .from(stores)
@@ -874,7 +928,7 @@ export async function testNotificationBot(
   try {
     await input.provider.sendMessage({
       token: notificationBotToken(bot),
-      chatId: bot.linkedTelegramChatId,
+      chatId: recipient.telegramChatId,
       text,
     });
     status = "sent";
@@ -897,6 +951,10 @@ export async function testNotificationBot(
   }
 
   await db.transaction(async (tx) => {
+    // The completion is fenced by the generation and activation captured
+    // before the send: a replacement, disconnect or newer generation is never
+    // marked tested by a delayed result. The recorded operation still reports
+    // the truthful outcome of this attempt.
     await tx
       .update(notificationBots)
       .set({
@@ -905,7 +963,12 @@ export async function testNotificationBot(
         lastTestErrorCode: errorCode,
         updatedAt: now,
       })
-      .where(eq(notificationBots.id, bot.id));
+      .where(and(
+        eq(notificationBots.id, bot.id),
+        eq(notificationBots.status, "active"),
+        eq(notificationBots.generation, generation),
+        eq(notificationBots.activatedAt, activatedAt),
+      ));
     await updateOperation(
       tx,
       actor!.userId,
