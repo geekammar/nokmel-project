@@ -38,9 +38,7 @@ export function FounderAuditList({
               </span>
             ) : null}
           </div>
-          <time className="audit-item-time" dateTime={item.occurredAt} dir="ltr">
-            <FounderDateTime locale={locale} value={item.occurredAt} />
-          </time>
+          <FounderDateTime locale={locale} value={item.occurredAt} className="audit-item-time" dir="ltr" />
         </li>
       ))}
     </ol>
