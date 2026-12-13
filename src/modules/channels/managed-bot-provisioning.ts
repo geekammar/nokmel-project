@@ -232,6 +232,6 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     managedProvisioningId: attemptId,
     appOrigin: manager.origin,
     provider: input.provider,
-    now: input.now,
+    now,
   });
 }

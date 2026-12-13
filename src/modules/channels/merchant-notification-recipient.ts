@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   managedBotAttempts,
   notificationBotAttempts,
@@ -97,6 +97,7 @@ export async function loadMerchantNotificationRecipient(
       eq(notificationBotAttempts.candidateTelegramUserId, userId),
       eq(notificationBotAttempts.candidateChatId, chatId),
     ))
+    .orderBy(desc(notificationBotAttempts.createdAt), desc(notificationBotAttempts.id))
     .limit(1);
   if (!attempt?.confirmedByUserId || (attempt.expectedUserId && attempt.expectedUserId !== userId)) {
     return null;

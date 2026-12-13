@@ -229,7 +229,12 @@ export async function startTelegramBotLink(
     await db
       .update(channelLinkAttempts)
       .set({ state: "expired", secretCiphertext: null, updatedAt: now })
-      .where(eq(channelLinkAttempts.id, prepared.attempt.id));
+      .where(
+        and(
+          eq(channelLinkAttempts.id, prepared.attempt.id),
+          inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+        ),
+      );
     throw new AppError("channel_link_expired", 409);
   }
   if (prepared.replayed && prepared.attempt.state !== "awaiting_telegram") {

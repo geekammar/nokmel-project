@@ -51,24 +51,25 @@ export async function handleManagedBotWebhook(db: Database, input: {
       .where(and(scope, match)).limit(1);
     if (!known) return;
     const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
-    await db.transaction(async (tx) => {
+    const snapshot = await db.transaction(async (tx) => {
       const [attempt] = await tx.select().from(managedBotAttempts)
         .where(and(scope, match, eq(managedBotAttempts.id, known.id))).for("update").limit(1);
-      if (!attempt?.telegramUserId) return;
+      if (!attempt?.telegramUserId) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
         await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })
           .where(eq(managedBotAttempts.id, attempt.id));
       }
-      if (!attempt.childBotId) return;
+      if (!attempt.childBotId) return null;
       const where = and(eq(bots.storeId, attempt.storeId), eq(bots.providerBotId, event.botId));
       const [bot] = await tx.select({
+        id: bots.id,
         status: bots.status,
         token: bots.botTokenCiphertext,
         webhookUrl: bots.webhookUrl,
         webhookSecret: bots.webhookSecretCiphertext,
       }).from(bots).where(where).for("update").limit(1);
-      if (!bot || bot.status === "revoked" || bot.status === "suspended") return;
+      if (!bot || bot.status === "revoked" || bot.status === "suspended") return null;
       if (revoke) {
         const secret = generateChannelSecret();
         const values = {
@@ -86,30 +87,59 @@ export async function handleManagedBotWebhook(db: Database, input: {
           await tx.update(notificationBots).set({ ...values, status: "revoked" }).where(where);
           await deactivateMerchantTargetTx(tx, { storeId: attempt.storeId, now });
         }
-        return;
+        return null;
       }
 
-      // Serialize refresh with ownership changes. Provider calls have bounded timeouts.
-      let token: string;
-      try {
-        token = await input.managerProvider.getManagedBotToken({ token: manager.token, botId: event.botId });
-        if (token === decryptChannelSecret(bot.token)) return;
-        if (token.split(":")[0] !== event.botId ||
-            (await input.provider.getMe({ token })).id !== event.botId) {
-          throw new AppError("channel_provider_error", 502);
-        }
-        const previous = await input.provider.getWebhookUrl({ token });
-        if (previous && previous !== bot.webhookUrl) throw new AppError("channel_webhook_conflict", 409);
-        await input.provider.setWebhook({
-          token,
-          url: bot.webhookUrl,
-          secretToken: decryptChannelSecret(bot.webhookSecret),
-          allowWidgetQueries: input.purpose === "storefront" && process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true",
-        });
-      } catch (error) {
-        if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
-        throw error;
+      return {
+        attemptId: attempt.id,
+        storeId: attempt.storeId,
+        botRowId: bot.id,
+        currentTokenCiphertext: bot.token,
+        webhookUrl: bot.webhookUrl,
+        webhookSecretCiphertext: bot.webhookSecret,
+      };
+    });
+    if (!snapshot) return;
+
+    // External provider calls run outside any database transaction or row lock.
+    let token: string;
+    try {
+      token = await input.managerProvider.getManagedBotToken({ token: manager.token, botId: event.botId });
+      if (token === decryptChannelSecret(snapshot.currentTokenCiphertext)) return;
+      if (token.split(":")[0] !== event.botId ||
+          (await input.provider.getMe({ token })).id !== event.botId) {
+        throw new AppError("channel_provider_error", 502);
       }
+      const previous = await input.provider.getWebhookUrl({ token });
+      if (previous && previous !== snapshot.webhookUrl) throw new AppError("channel_webhook_conflict", 409);
+      await input.provider.setWebhook({
+        token,
+        url: snapshot.webhookUrl,
+        secretToken: decryptChannelSecret(snapshot.webhookSecretCiphertext),
+        allowWidgetQueries: input.purpose === "storefront" && process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true",
+      });
+    } catch (error) {
+      if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+      throw error;
+    }
+
+    await db.transaction(async (tx) => {
+      const [attempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+        scope,
+        eq(managedBotAttempts.id, snapshot.attemptId),
+        eq(managedBotAttempts.childBotId, event.botId),
+        eq(managedBotAttempts.telegramUserId, event.userId),
+      )).for("update").limit(1);
+      if (!attempt) return;
+      const where = and(
+        eq(bots.id, snapshot.botRowId),
+        eq(bots.storeId, snapshot.storeId),
+        eq(bots.providerBotId, event.botId),
+        eq(bots.webhookUrl, snapshot.webhookUrl),
+        eq(bots.webhookSecretCiphertext, snapshot.webhookSecretCiphertext),
+      );
+      const [bot] = await tx.select({ status: bots.status }).from(bots).where(where).for("update").limit(1);
+      if (!bot || bot.status === "revoked" || bot.status === "suspended") return;
       await tx.update(bots).set({ botTokenCiphertext: encryptChannelSecret(token), updatedAt: now })
         .where(where);
     });
@@ -182,42 +212,40 @@ export async function handleManagedBotWebhook(db: Database, input: {
     if (!attempt || attempt.attempt.managerStartUpdateId === event.updateId ||
         (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId) ||
         !(await activeManagedOwner(tx, attempt.attempt.storeId, attempt.attempt.ownerId))) return null;
-    if (!attempt.attempt.telegramUserId) {
-      await tx.update(managedBotAttempts).set({
+    await tx.update(managedBotAttempts).set({
+      ...(attempt.attempt.telegramUserId ? {} : {
         telegramUserId: event.userId,
         telegramUsername: event.username,
-      }).where(eq(managedBotAttempts.id, attempt.attempt.id));
-    }
+      }),
+      managerStartUpdateId: event.updateId,
+    }).where(eq(managedBotAttempts.id, attempt.attempt.id));
     return attempt;
   });
   if (!request) return;
 
-  await db.transaction(async (tx) => {
-    const [attempt] = await tx.select().from(managedBotAttempts).where(and(
-      scope,
+  const ar = request.locale === "ar";
+  try {
+    await input.managerProvider.requestManagedBot({
+      token: manager.token,
+      chatId: event.userId,
+      text: ar
+        ? "أنشئ البوت بالاسم المقترح، وسيظهر في لوحة نكمل لإكمال الربط."
+        : "Create the bot with the suggested username, then return to Nokmel to finish linking.",
+      label: ar ? "إنشاء البوت" : "Create bot",
+      requestId: Buffer.from(request.attempt.id.slice(0, 8), "hex").readInt32BE(),
+      suggestedName: Array.from(request.name).slice(0, 48).join(""),
+      suggestedUsername: request.attempt.suggestedUsername,
+    });
+  } catch (error) {
+    // Restore the update marker if the provider call failed so Telegram's retry
+    // of the same update_id can re-send the creation button.
+    await db.update(managedBotAttempts).set({
+      managerStartUpdateId: request.attempt.managerStartUpdateId,
+    }).where(and(
       eq(managedBotAttempts.id, request.attempt.id),
-      isNull(managedBotAttempts.childBotId),
-    )).for("update").limit(1);
-    if (!attempt || attempt.managerStartUpdateId === event.updateId) return;
-    const ar = request.locale === "ar";
-    try {
-      await input.managerProvider.requestManagedBot({
-        token: manager.token,
-        chatId: event.userId,
-        text: ar
-          ? "أنشئ البوت بالاسم المقترح، وسيظهر في لوحة نكمل لإكمال الربط."
-          : "Create the bot with the suggested username, then return to Nokmel to finish linking.",
-        label: ar ? "إنشاء البوت" : "Create bot",
-        requestId: Buffer.from(attempt.id.slice(0, 8), "hex").readInt32BE(),
-        suggestedName: Array.from(request.name).slice(0, 48).join(""),
-        suggestedUsername: attempt.suggestedUsername,
-      });
-    } catch (error) {
-      if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
-      throw error;
-    }
-    await tx.update(managedBotAttempts).set({
-      managerStartUpdateId: event.updateId,
-    }).where(eq(managedBotAttempts.id, attempt.id));
-  });
+      eq(managedBotAttempts.managerStartUpdateId, event.updateId),
+    ));
+    if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+    throw error;
+  }
 }

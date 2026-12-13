@@ -1,6 +1,6 @@
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
   channelConnections,
@@ -307,7 +307,17 @@ export async function startNotificationBotLink(
       const botId = typeof existingOperation.botId === "string" ? existingOperation.botId : "";
       const attemptId =
         typeof existingOperation.attemptId === "string" ? existingOperation.attemptId : "";
-      const [bot] = await tx
+      // Lock store before bot row to match the global store -> channel lock order.
+    const [store] = await tx
+      .select({ id: stores.id, status: stores.status })
+      .from(stores)
+      .where(eq(stores.id, access.storeId))
+      .for("share")
+      .limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+
+    const [bot] = await tx
         .select()
         .from(notificationBots)
         .where(
@@ -458,7 +468,12 @@ export async function startNotificationBotLink(
       await db
         .update(notificationBotAttempts)
         .set({ state: "expired", secretCiphertext: null, updatedAt: now })
-        .where(eq(notificationBotAttempts.id, prepared.attempt.id));
+        .where(
+          and(
+            eq(notificationBotAttempts.id, prepared.attempt.id),
+            inArray(notificationBotAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+          ),
+        );
       throw new AppError("notification_bot_link_expired", 409);
     }
     if (prepared.attempt.state === "confirmed") {
@@ -532,7 +547,17 @@ export async function startNotificationBotLink(
     try {
       await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
-        const [bot] = await tx
+        // Lock store before bot row to match the global store -> channel lock order.
+    const [store] = await tx
+      .select({ id: stores.id, status: stores.status })
+      .from(stores)
+      .where(eq(stores.id, access.storeId))
+      .for("share")
+      .limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+
+    const [bot] = await tx
           .select()
           .from(notificationBots)
           .where(eq(notificationBots.id, currentBot.id))
@@ -657,6 +682,16 @@ export async function confirmNotificationBotLink(
       }
       return { replayed: true as const, expired: false as const };
     }
+
+    // Lock store before bot row to match the global store -> channel lock order.
+    const [store] = await tx
+      .select({ id: stores.id, status: stores.status })
+      .from(stores)
+      .where(eq(stores.id, access.storeId))
+      .for("share")
+      .limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
 
     const [bot] = await tx
       .select()
@@ -785,6 +820,16 @@ export async function disconnectNotificationBot(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) return { replayed: true as const };
+    // Lock store before bot row to match the global store -> channel lock order.
+    const [store] = await tx
+      .select({ id: stores.id, status: stores.status })
+      .from(stores)
+      .where(eq(stores.id, access.storeId))
+      .for("share")
+      .limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+
     const [bot] = await tx
       .select()
       .from(notificationBots)
@@ -813,6 +858,7 @@ export async function disconnectNotificationBot(
         linkedTelegramUsername: null,
         providerVerifiedAt: null,
         activatedAt: null,
+        lastTestAt: null,
         lastTestStatus: null,
         lastTestErrorCode: null,
         updatedAt: now,
@@ -857,78 +903,166 @@ export async function testNotificationBot(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  const now = input.now ?? new Date();
+  const requestNow = input.now ?? new Date();
   const operation = `notifications.bot.test:${access.storeId}`;
 
-  const bot = await loadNotificationBot(db, storeId);
-  if (
-    !bot ||
-    bot.status !== "active" ||
-    !bot.linkedTelegramChatId ||
-    !bot.botUsername
-  ) {
-    throw new AppError("notification_bot_inactive", 409);
-  }
+  type PreparedTest =
+    | { kind: "replay"; result: NotificationBotTestResult }
+    | {
+        kind: "send";
+        botId: string;
+        providerBotId: string;
+        generation: number;
+        activatedAt: Date;
+        token: string;
+        chatId: string;
+        locale: string;
+        testedAt: Date;
+      };
 
-  const replay = await db.transaction(async (tx) => {
+  const prepared = await db.transaction(async (tx): Promise<PreparedTest> => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
-    const claimed = await claimOperation(
-      tx,
-      actor!.userId,
-      operation,
-      operationKey,
-      { status: "sending" },
-      now,
-    );
-    if (claimed) return null;
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
-    if (!existing) return null;
-    const replayStatus: NotificationBotTestResult["status"] =
-      existing.status === "sent" || existing.status === "unknown"
-        ? existing.status
-        : "failed";
-    return {
-      status: replayStatus,
-      errorCode: typeof existing.errorCode === "string" ? existing.errorCode : null,
-    };
-  });
-  if (replay) {
-    return { ...replay, testedAt: now, replayed: true };
-  }
+    if (existing) {
+      const testedAt =
+        typeof existing.testedAt === "string" ? new Date(existing.testedAt) : requestNow;
+      if (existing.status === "sending") {
+        // An in-flight operation has not failed; report an indeterminate
+        // status with the original timestamp without issuing a duplicate send.
+        return {
+          kind: "replay",
+          result: {
+            status: "unknown",
+            errorCode: "in_progress",
+            testedAt,
+            replayed: true,
+          },
+        };
+      }
+      const replayStatus: NotificationBotTestResult["status"] =
+        existing.status === "sent" || existing.status === "unknown"
+          ? existing.status
+          : "failed";
+      return {
+        kind: "replay",
+        result: {
+          status: replayStatus,
+          errorCode: typeof existing.errorCode === "string" ? existing.errorCode : null,
+          testedAt,
+          replayed: true,
+        },
+      };
+    }
 
-  // Verify the current authorized recipient before the external send, and
-  // capture the generation and activation identity so a delayed completion
-  // can never mark a replacement or newer generation as tested.
-  const recipient = await db.transaction(async (tx) => {
-    const verified = await loadMerchantNotificationRecipient(tx, {
+    // Lock store before bot row to match the global store -> channel lock order.
+    const [store] = await tx
+      .select({ status: stores.status, locale: stores.defaultLocale })
+      .from(stores)
+      .where(eq(stores.id, storeId))
+      .for("share")
+      .limit(1);
+    if (!store) throw new AppError("not_found", 404);
+    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+
+    const [bot] = await tx
+      .select()
+      .from(notificationBots)
+      .where(
+        and(
+          eq(notificationBots.storeId, storeId),
+          eq(notificationBots.provider, "telegram"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (
+      !bot ||
+      bot.status !== "active" ||
+      !bot.linkedTelegramChatId ||
+      !bot.botUsername
+    ) {
+      throw new AppError("notification_bot_inactive", 409);
+    }
+
+    // Verify current recipient authorization before claiming the operation so
+    // denied callers never leave an unresolved "sending" operation record.
+    const recipient = await loadMerchantNotificationRecipient(tx, {
       storeId,
       botId: bot.id,
       generation: bot.generation,
       purpose: "test",
       ownerUserId: actor!.userId,
     });
-    if (!verified) throw new AppError("notification_bot_inactive", 409);
-    return verified;
-  });
-  const generation = recipient.generation;
-  const activatedAt = recipient.activatedAt;
+    if (!recipient) throw new AppError("notification_bot_inactive", 409);
 
-  const [store] = await db
-    .select({ locale: stores.defaultLocale })
-    .from(stores)
-    .where(eq(stores.id, storeId))
-    .limit(1);
-  const locale = store?.locale ?? "ar";
+    // Assign a monotonic test timestamp when `now` is not explicitly pinned so
+    // concurrent tests in the same millisecond remain strictly ordered.
+    const testedAt =
+      input.now ??
+      new Date(
+        Math.max(
+          Date.now(),
+          (bot.lastTestAt?.getTime() ?? 0) + 1,
+          bot.updatedAt.getTime() + 1,
+          recipient.activatedAt.getTime(),
+        ),
+      );
+    if (testedAt.getTime() > bot.updatedAt.getTime()) {
+      await tx
+        .update(notificationBots)
+        .set({ updatedAt: testedAt })
+        .where(eq(notificationBots.id, bot.id));
+    }
+
+    // Snapshot the decrypted bot credential from the same locked row and
+    // transaction that authorized the recipient.
+    const token = notificationBotToken(bot);
+    const claimed = await claimOperation(
+      tx,
+      actor!.userId,
+      operation,
+      operationKey,
+      {
+        botId: bot.id,
+        storeId,
+        generation: recipient.generation,
+        status: "sending",
+        testedAt: testedAt.toISOString(),
+      },
+      testedAt,
+    );
+    if (!claimed) throw new AppError("conflict", 409);
+
+    return {
+      kind: "send",
+      botId: bot.id,
+      providerBotId: recipient.providerBotId,
+      generation: recipient.generation,
+      activatedAt: recipient.activatedAt,
+      token,
+      chatId: recipient.telegramChatId,
+      locale: store.locale ?? "ar",
+      testedAt,
+    };
+  });
+
+  if (prepared.kind === "replay") {
+    return prepared.result;
+  }
+
   const text =
-    locale === "ar"
+    prepared.locale === "ar"
       ? "رسالة اختبار من نكمل. تم التحقق من قناة إشعارات المتجر."
       : "Nokmel test message. The merchant notification channel is verified.";
   let status: NotificationBotTestResult["status"];
   let errorCode: string | null = null;
   try {
+    // Once sendMessage starts outside the transaction, a subsequent revocation
+    // cannot unsend the provider request; completion fencing ensures the DB
+    // still reflects the revoked/replacement state.
     await input.provider.sendMessage({
-      token: notificationBotToken(bot),
-      chatId: recipient.telegramChatId,
+      token: prepared.token,
+      chatId: prepared.chatId,
       text,
     });
     status = "sent";
@@ -943,7 +1077,14 @@ export async function testNotificationBot(
           actor!.userId,
           operation,
           operationKey,
-          { botId: bot.id, storeId, status: "failed", errorCode: "internal" },
+          {
+            botId: prepared.botId,
+            storeId,
+            generation: prepared.generation,
+            status: "failed",
+            errorCode: "internal",
+            testedAt: prepared.testedAt.toISOString(),
+          },
         );
       });
       throw error;
@@ -951,31 +1092,46 @@ export async function testNotificationBot(
   }
 
   await db.transaction(async (tx) => {
-    // The completion is fenced by the generation and activation captured
-    // before the send: a replacement, disconnect or newer generation is never
-    // marked tested by a delayed result. The recorded operation still reports
-    // the truthful outcome of this attempt.
+    // The completion is fenced by bot identity, active status, generation,
+    // activation timestamp, and monotonic test timestamp so a delayed older
+    // test can never overwrite newer evidence or a replacement generation.
     await tx
       .update(notificationBots)
       .set({
-        lastTestAt: now,
+        lastTestAt: prepared.testedAt,
         lastTestStatus: status,
         lastTestErrorCode: errorCode,
-        updatedAt: now,
+        updatedAt: prepared.testedAt,
       })
-      .where(and(
-        eq(notificationBots.id, bot.id),
-        eq(notificationBots.status, "active"),
-        eq(notificationBots.generation, generation),
-        eq(notificationBots.activatedAt, activatedAt),
-      ));
+      .where(
+        and(
+          eq(notificationBots.id, prepared.botId),
+          eq(notificationBots.storeId, storeId),
+          eq(notificationBots.status, "active"),
+          eq(notificationBots.generation, prepared.generation),
+          eq(notificationBots.activatedAt, prepared.activatedAt),
+          eq(notificationBots.providerBotId, prepared.providerBotId),
+          or(
+            isNull(notificationBots.lastTestAt),
+            lt(notificationBots.lastTestAt, prepared.activatedAt),
+            lt(notificationBots.lastTestAt, prepared.testedAt),
+          ),
+        ),
+      );
     await updateOperation(
       tx,
       actor!.userId,
       operation,
       operationKey,
-      { botId: bot.id, storeId, status, errorCode },
+      {
+        botId: prepared.botId,
+        storeId,
+        generation: prepared.generation,
+        status,
+        errorCode,
+        testedAt: prepared.testedAt.toISOString(),
+      },
     );
   });
-  return { status, errorCode, testedAt: now, replayed: false };
+  return { status, errorCode, testedAt: prepared.testedAt, replayed: false };
 }

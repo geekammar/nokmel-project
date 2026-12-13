@@ -2,17 +2,19 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
-  channelConnections, managedBotAttempts, memberships, notificationBots,
-  notificationTargets, stores, users,
+  channelConnections, managedBotAttempts, memberships, notificationBotAttempts,
+  notificationBots, notificationTargets, operationKeys, stores, users,
 } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
   confirmNotificationBotLink, createTelegramProvider, disconnectNotificationBot, getNotificationBotStatus,
-  handleManagedBotWebhook, handleNotificationBotWebhook, loadMerchantNotificationRecipient,
+  handleManagedBotWebhook, handleNotificationBotWebhook,
   loadNotificationBot, managedBotAttempt, notificationBotWebhookSecret, provisionManagedBot,
   rotateNotificationBot, startNotificationBotLink, startTelegramBotLink, testNotificationBot,
   TelegramProviderError, type TelegramProvider,
 } from "@/modules/channels";
+import { loadMerchantNotificationRecipient } from "@/modules/channels/merchant-notification-recipient";
+import { webhookSecretFor } from "@/modules/channels/connections";
 import type { Principal } from "@/modules/identity";
 import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
 import type { TelegramManagerProvider } from "@/modules/channels/telegram-provider";
@@ -64,7 +66,7 @@ type Gate = { promise: Promise<void>; release: () => void };
 
 function provider() {
   const botNames = new Map<string, string>();
-  const webhookUrls = new Map<string, string>();
+  const webhooksByBotId = new Map<string, { url: string; secretToken: string }>();
   const externalWebhooks = new Map<string, string>();
   const setWebhookCalls: { token: string; url: string; secretToken: string }[] = [];
   const sendCalls: { token: string; chatId: string; text: string }[] = [];
@@ -79,10 +81,11 @@ function provider() {
     return gate.promise;
   };
 
+  const botIdOf = (token: string) => token.split(":")[0] ?? "";
   const base = createTelegramProvider();
   return {
     botNames,
-    webhookUrls,
+    webhooksByBotId,
     externalWebhooks,
     setWebhookCalls,
     sendCalls,
@@ -92,15 +95,18 @@ function provider() {
     impl: {
       ...base,
       getMe: vi.fn<TelegramProvider["getMe"]>(async ({ token }) => ({
-        id: token.split(":")[0], username: botNames.get(token.split(":")[0]) ?? "fixture_bot",
+        id: botIdOf(token), username: botNames.get(botIdOf(token)) ?? "fixture_bot",
       })),
       getWebhookUrl: vi.fn<TelegramProvider["getWebhookUrl"]>(async ({ token }) =>
-        externalWebhooks.get(token) ?? webhookUrls.get(token) ?? ""),
+        externalWebhooks.get(token) ??
+        externalWebhooks.get(botIdOf(token)) ??
+        webhooksByBotId.get(botIdOf(token))?.url ??
+        ""),
       setWebhook: vi.fn<TelegramProvider["setWebhook"]>(async (input) => {
         setWebhookCalls.push(input);
         const wait = hold("setWebhook");
         if (wait) await wait;
-        webhookUrls.set(input.token, input.url);
+        webhooksByBotId.set(botIdOf(input.token), { url: input.url, secretToken: input.secretToken });
       }),
       sendMessage: vi.fn<TelegramProvider["sendMessage"]>(async (input) => {
         sendCalls.push({ token: input.token, chatId: input.chatId, text: input.text });
@@ -178,7 +184,7 @@ async function linkManualMerchantBot(f: Fixture, token = tokenFor(61001), userId
   await confirmNotificationBotLink(db, f.owner, {
     storeId: f.store.id, botId: bot.id, attemptId: started.attemptId, operationKey: randomUUID(),
   });
-  return { started, bot };
+  return { started, bot: (await loadNotificationBot(db, f.store.id))! };
 }
 
 async function provisionMerchantChild(
@@ -198,16 +204,17 @@ async function provisionMerchantChild(
 test("concurrent cross-role claims cannot reserve the same provider bot", async () => {
   const storefrontStore = await fixture();
   const merchantStore = await fixture();
+  const sharedProvider = provider();
   const shared = tokenFor(62001);
 
   const [storefront, merchant] = await Promise.allSettled([
     startTelegramBotLink(db, storefrontStore.owner, {
       storeId: storefrontStore.store.id, botToken: shared, operationKey: randomUUID(),
-      appOrigin: ingress, provider: storefrontStore.p.impl,
+      appOrigin: ingress, provider: sharedProvider.impl,
     }),
     startNotificationBotLink(db, merchantStore.owner, {
       storeId: merchantStore.store.id, botToken: shared, operationKey: randomUUID(),
-      appOrigin: ingress, provider: merchantStore.p.impl,
+      appOrigin: ingress, provider: sharedProvider.impl,
     }),
   ]);
   const winner = storefront.status === "fulfilled" ? "storefront" : "merchant";
@@ -215,39 +222,45 @@ test("concurrent cross-role claims cannot reserve the same provider bot", async 
   expect(loser.status).toBe("rejected");
   expect((loser as PromiseRejectedResult).reason).toMatchObject({ code: winner === "storefront" ? "notification_bot_taken" : "channel_bot_taken" });
 
-  // Exactly one claimant configured the external webhook.
-  const calls = [
-    ...storefrontStore.p.setWebhookCalls,
-    ...merchantStore.p.setWebhookCalls,
-  ];
-  expect(calls).toHaveLength(1);
+  // Exactly one claimant configured the external webhook on the shared stateful provider.
+  expect(sharedProvider.setWebhookCalls).toHaveLength(1);
 
   const [storefrontRow] = await db.select().from(channelConnections)
     .where(eq(channelConnections.storeId, storefrontStore.store.id));
   const [merchantRow] = await db.select().from(notificationBots)
     .where(eq(notificationBots.storeId, merchantStore.store.id));
+  const providerState = sharedProvider.webhooksByBotId.get("62001");
   if (winner === "storefront") {
     expect(storefrontRow?.providerBotId).toBe("62001");
     expect(merchantRow?.providerBotId ?? null).toBeNull();
+    expect(providerState).toEqual({
+      url: storefrontRow!.webhookUrl,
+      secretToken: webhookSecretFor(storefrontRow!),
+    });
   } else {
     expect(merchantRow?.providerBotId).toBe("62001");
     expect(storefrontRow?.providerBotId ?? null).toBeNull();
+    expect(providerState).toEqual({
+      url: merchantRow!.webhookUrl,
+      secretToken: notificationBotWebhookSecret(merchantRow!),
+    });
   }
 });
 
 test("concurrent same-role claims and the manager identity are rejected fail-closed", async () => {
   const first = await fixture();
   const second = await fixture();
+  const sharedProvider = provider();
   const shared = tokenFor(62002);
 
   const [a, b] = await Promise.allSettled([
     startTelegramBotLink(db, first.owner, {
       storeId: first.store.id, botToken: shared, operationKey: randomUUID(),
-      appOrigin: ingress, provider: first.p.impl,
+      appOrigin: ingress, provider: sharedProvider.impl,
     }),
     startTelegramBotLink(db, second.owner, {
       storeId: second.store.id, botToken: shared, operationKey: randomUUID(),
-      appOrigin: ingress, provider: second.p.impl,
+      appOrigin: ingress, provider: sharedProvider.impl,
     }),
   ]);
   const fulfilled = [a, b].filter((result) => result.status === "fulfilled");
@@ -255,16 +268,23 @@ test("concurrent same-role claims and the manager identity are rejected fail-clo
   expect(fulfilled).toHaveLength(1);
   expect(rejected).toHaveLength(1);
   expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: "channel_bot_taken" });
-  expect([...first.p.setWebhookCalls, ...second.p.setWebhookCalls]).toHaveLength(1);
+  expect(sharedProvider.setWebhookCalls).toHaveLength(1);
+  const winnerStoreId = a.status === "fulfilled" ? first.store.id : second.store.id;
+  const [winnerRow] = await db.select().from(channelConnections)
+    .where(eq(channelConnections.storeId, winnerStoreId));
+  expect(sharedProvider.webhooksByBotId.get("62002")).toEqual({
+    url: winnerRow!.webhookUrl,
+    secretToken: webhookSecretFor(winnerRow!),
+  });
 
   // A manager identity can never be claimed as a child bot.
   const managerToken = managers.storefront;
-  const callsBeforeManagerCheck = first.p.setWebhookCalls.length;
+  const callsBeforeManagerCheck = sharedProvider.setWebhookCalls.length;
   await expect(startNotificationBotLink(db, first.owner, {
     storeId: first.store.id, botToken: managerToken, operationKey: randomUUID(),
-    appOrigin: ingress, provider: first.p.impl,
+    appOrigin: ingress, provider: sharedProvider.impl,
   })).rejects.toMatchObject({ code: "notification_bot_taken" });
-  expect(first.p.setWebhookCalls).toHaveLength(callsBeforeManagerCheck);
+  expect(sharedProvider.setWebhookCalls).toHaveLength(callsBeforeManagerCheck);
 });
 
 test("retrying the same authorized claim is idempotent after a provider failure", async () => {
@@ -707,4 +727,352 @@ test("suspended stores cannot test or deliver and cannot start a managed attempt
   }))).toBeNull();
   await expect(managedBotAttempt(db, { ...f.request("merchant"), start: true }))
     .rejects.toMatchObject({ status: 403 });
+});
+
+test("R02: denied test authorization leaves no sending operation record", async () => {
+  const f = await fixture();
+  await linkManualMerchantBot(f);
+  const memberKey = randomUUID();
+
+  // Non-owner member is rejected before claiming an operation key.
+  await expect(testNotificationBot(db, f.member, {
+    storeId: f.store.id, operationKey: memberKey, provider: f.p.impl,
+  })).rejects.toMatchObject({ code: "notification_bot_inactive" });
+  expect(f.p.sendCalls).toHaveLength(0);
+  const memberOps = await db.select().from(operationKeys)
+    .where(eq(operationKeys.key, memberKey));
+  expect(memberOps).toHaveLength(0);
+
+  // Legitimate owner test still succeeds cleanly.
+  await expect(testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl,
+  })).resolves.toMatchObject({ status: "sent", replayed: false });
+});
+
+test("R02: in-flight test replay does not claim failed and post-completion replay preserves original testedAt", async () => {
+  const f = await fixture();
+  await linkManualMerchantBot(f);
+  const gate = deferred();
+  f.p.hangNextSend(gate);
+  const opKey = randomUUID();
+  const initialTime = new Date("2026-12-13T10:00:00Z");
+  const laterTime = new Date("2026-12-13T10:05:00Z");
+
+  const firstPromise = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: opKey, provider: f.p.impl, now: initialTime,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(1));
+
+  // Replay while the first request is still in-flight: must NOT say failed
+  // and must NOT send a second message.
+  const inFlightReplay = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: opKey, provider: f.p.impl, now: laterTime,
+  });
+  expect(inFlightReplay).toEqual({
+    status: "unknown",
+    errorCode: "in_progress",
+    testedAt: initialTime,
+    replayed: true,
+  });
+  expect(f.p.sendCalls).toHaveLength(1);
+
+  gate.release();
+  await expect(firstPromise).resolves.toEqual({
+    status: "sent",
+    errorCode: null,
+    testedAt: initialTime,
+    replayed: false,
+  });
+
+  // Replay after completion preserves the original evidence timestamp.
+  const completedReplay = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: opKey, provider: f.p.impl, now: laterTime,
+  });
+  expect(completedReplay).toEqual({
+    status: "sent",
+    errorCode: null,
+    testedAt: initialTime,
+    replayed: true,
+  });
+  expect(f.p.sendCalls).toHaveLength(1);
+});
+
+test("R02: testNotificationBot uses refreshed credentials loaded inside the authorization transaction", async () => {
+  const f = await fixture();
+  const botId = 66004;
+  const { attemptId } = await provisionMerchantChild(f, botId);
+  await provisionManagedBot(db, {
+    ...f.request("merchant"), attemptId, provider: f.p.impl, managerProvider: f.managerProvider,
+  });
+  const bot = (await loadNotificationBot(db, f.store.id))!;
+  await handleNotificationBotWebhook(db, {
+    botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
+    rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
+  });
+  await confirmNotificationBotLink(db, f.owner, {
+    storeId: f.store.id, botId: bot.id, attemptId: (await currentAttempt(f)).id, operationKey: randomUUID(),
+  });
+
+  const refreshedToken = tokenFor(botId, "R");
+  f.managerProvider.getManagedBotToken.mockResolvedValue(refreshedToken);
+  await f.event("merchant", {
+    managed_bot: { user: { id: 42, is_bot: false }, bot: { id: botId, is_bot: true } },
+  });
+
+  await expect(testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl,
+  })).resolves.toMatchObject({ status: "sent" });
+  expect(f.p.sendCalls.at(-1)?.token).toBe(refreshedToken);
+});
+
+test("R02: out-of-order delayed older success cannot overwrite newer failure, and delayed older failure cannot overwrite newer success", async () => {
+  const f = await fixture();
+  const { bot } = await linkManualMerchantBot(f);
+  const t1 = new Date(bot.activatedAt!.getTime() + 1_000);
+  const t2 = new Date(bot.activatedAt!.getTime() + 2_000);
+  const t3 = new Date(bot.activatedAt!.getTime() + 3_000);
+  const t4 = new Date(bot.activatedAt!.getTime() + 4_000);
+
+  // 1) Older test hangs and will resolve "sent", while newer test fails -> must stay "failed".
+  const oldGate = deferred();
+  f.p.hangNextSend(oldGate);
+  const olderSentPromise = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl, now: t1,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(1));
+
+  f.p.impl.sendMessage.mockImplementationOnce(async (input) => {
+    f.p.sendCalls.push({ token: input.token, chatId: input.chatId, text: input.text });
+    throw new TelegramProviderError("provider_rejected");
+  });
+  const newerFail = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl, now: t2,
+  });
+  expect(newerFail).toMatchObject({ status: "failed", errorCode: "provider_rejected", testedAt: t2 });
+
+  oldGate.release();
+  await expect(olderSentPromise).resolves.toMatchObject({ status: "sent", testedAt: t1 });
+  const [afterOldSent] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  expect(afterOldSent?.lastTestStatus).toBe("failed");
+  expect(afterOldSent?.lastTestAt?.getTime()).toBe(t2.getTime());
+  expect(await db.transaction((tx) => loadMerchantNotificationRecipient(tx, {
+    storeId: f.store.id, botId: bot.id, generation: bot.generation, purpose: "deliver",
+  }))).toBeNull();
+
+  // 2) Older test hangs and will reject "ambiguous", while newer test succeeds -> must stay "sent".
+  const oldFailGate = deferred();
+  f.p.impl.sendMessage.mockImplementationOnce(async (input) => {
+    f.p.sendCalls.push({ token: input.token, chatId: input.chatId, text: input.text });
+    await oldFailGate.promise;
+    throw new TelegramProviderError("ambiguous");
+  });
+  const olderUnknownPromise = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl, now: t3,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(3));
+
+  const newerSent = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl, now: t4,
+  });
+  expect(newerSent).toMatchObject({ status: "sent", testedAt: t4 });
+
+  oldFailGate.release();
+  await expect(olderUnknownPromise).resolves.toMatchObject({ status: "unknown", testedAt: t3 });
+  const [afterOldUnknown] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  expect(afterOldUnknown?.lastTestStatus).toBe("sent");
+  expect(afterOldUnknown?.lastTestAt?.getTime()).toBe(t4.getTime());
+  expect(await db.transaction((tx) => loadMerchantNotificationRecipient(tx, {
+    storeId: f.store.id, botId: bot.id, generation: bot.generation, purpose: "deliver",
+  }))).not.toBeNull();
+});
+
+test("R02: concurrent tests without explicit now still preserve monotonic ordering", async () => {
+  const f = await fixture();
+  const { bot } = await linkManualMerchantBot(f);
+  const oldGate = deferred();
+  f.p.impl.sendMessage.mockImplementationOnce(async (input) => {
+    f.p.sendCalls.push({ token: input.token, chatId: input.chatId, text: input.text });
+    await oldGate.promise;
+    throw new TelegramProviderError("provider_rejected");
+  });
+  const olderFailPromise = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(1));
+
+  const newerSent = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl,
+  });
+  expect(newerSent.status).toBe("sent");
+
+  oldGate.release();
+  const olderFail = await olderFailPromise;
+  expect(olderFail.status).toBe("failed");
+  expect(newerSent.testedAt.getTime()).toBeGreaterThan(olderFail.testedAt.getTime());
+
+  const [row] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  expect(row?.lastTestStatus).toBe("sent");
+  expect(row?.lastTestAt?.getTime()).toBe(newerSent.testedAt.getTime());
+});
+
+test("R02: post-send revocation boundary fences DB test status while already-started send cannot be unsent", async () => {
+  const f = await fixture();
+  const { bot } = await linkManualMerchantBot(f);
+  const sendGate = deferred();
+  f.p.hangNextSend(sendGate);
+
+  const testPromise = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(), provider: f.p.impl,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(1));
+
+  // Revoke owner membership while sendMessage is already in-flight at Telegram.
+  const [membership] = await db.select().from(memberships).where(and(
+    eq(memberships.storeId, f.store.id), eq(memberships.userId, f.owner.userId),
+  ));
+  await db.update(memberships).set({ status: "revoked" }).where(eq(memberships.id, membership.id));
+
+  // The already-started provider call still resolves (cannot be unsent).
+  sendGate.release();
+  await expect(testPromise).resolves.toMatchObject({ status: "sent" });
+  expect(await db.transaction((tx) => loadMerchantNotificationRecipient(tx, {
+    storeId: f.store.id, botId: bot.id, generation: bot.generation, purpose: "deliver",
+  }))).toBeNull();
+});
+
+test("R03: merchant role recovers reservation-stage and completion-stage database failures", async () => {
+  const f = await fixture();
+
+  // 1) Reservation-stage failure (provider_bot_id null -> non-null): zero setWebhook calls before retry.
+  await db.execute(sql`create table ma_res_fail_once (id int primary key, remaining int not null)`);
+  await db.execute(sql`insert into ma_res_fail_once values (1, 1)`);
+  await db.execute(sql`
+    create function ma_fail_bot_reserve() returns trigger language plpgsql as $$
+    begin
+      if new.provider_bot_id is not null and old.provider_bot_id is null then
+        if (select remaining from ma_res_fail_once where id = 1) > 0 then
+          update ma_res_fail_once set remaining = remaining - 1 where id = 1;
+          raise exception 'forced merchant reservation failure';
+        end if;
+      end if;
+      return new;
+    end $$;
+  `);
+  await db.execute(sql`
+    create trigger ma_fail_bot_reserve_trg before update on notification_bots
+    for each row execute function ma_fail_bot_reserve();
+  `);
+  const resKey = randomUUID();
+  try {
+    await expect(startNotificationBotLink(db, f.owner, {
+      storeId: f.store.id, botToken: tokenFor(66001), operationKey: resKey,
+      appOrigin: ingress, provider: f.p.impl,
+    })).rejects.toBeTruthy();
+  } finally {
+    await db.execute(sql`drop trigger ma_fail_bot_reserve_trg on notification_bots`);
+    await db.execute(sql`drop function ma_fail_bot_reserve()`);
+    await db.execute(sql`drop table ma_res_fail_once`);
+  }
+  expect(f.p.setWebhookCalls).toHaveLength(0);
+  const [afterResFail] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f.store.id));
+  expect(afterResFail?.providerBotId).toBeNull();
+  expect(afterResFail?.providerVerifiedAt).toBeNull();
+
+  const resRecovered = await startNotificationBotLink(db, f.owner, {
+    storeId: f.store.id, botToken: tokenFor(66001), operationKey: resKey,
+    appOrigin: ingress, provider: f.p.impl,
+  });
+  expect(resRecovered.replayed).toBe(true);
+  expect(f.p.setWebhookCalls).toHaveLength(1);
+  const [resVerified] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f.store.id));
+  expect(resVerified?.providerBotId).toBe("66001");
+  expect(resVerified?.providerVerifiedAt).not.toBeNull();
+  expect(f.p.webhooksByBotId.get("66001")).toEqual({
+    url: resVerified!.webhookUrl,
+    secretToken: notificationBotWebhookSecret(resVerified!),
+  });
+
+  // 2) Completion-stage failure (provider_verified_at null -> non-null) on a second store.
+  const f2 = await fixture();
+  await db.execute(sql`create table ma_ver_fail_once (id int primary key, remaining int not null)`);
+  await db.execute(sql`insert into ma_ver_fail_once values (1, 1)`);
+  await db.execute(sql`
+    create function ma_fail_bot_verify() returns trigger language plpgsql as $$
+    begin
+      if new.provider_verified_at is not null and old.provider_verified_at is null then
+        if (select remaining from ma_ver_fail_once where id = 1) > 0 then
+          update ma_ver_fail_once set remaining = remaining - 1 where id = 1;
+          raise exception 'forced merchant completion failure';
+        end if;
+      end if;
+      return new;
+    end $$;
+  `);
+  await db.execute(sql`
+    create trigger ma_fail_bot_verify_trg before update on notification_bots
+    for each row execute function ma_fail_bot_verify();
+  `);
+  const verKey = randomUUID();
+  try {
+    await expect(startNotificationBotLink(db, f2.owner, {
+      storeId: f2.store.id, botToken: tokenFor(66002), operationKey: verKey,
+      appOrigin: ingress, provider: f2.p.impl,
+    })).rejects.toBeTruthy();
+  } finally {
+    await db.execute(sql`drop trigger ma_fail_bot_verify_trg on notification_bots`);
+    await db.execute(sql`drop function ma_fail_bot_verify()`);
+    await db.execute(sql`drop table ma_ver_fail_once`);
+  }
+  expect(f2.p.setWebhookCalls).toHaveLength(1);
+  const [afterVerFail] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f2.store.id));
+  expect(afterVerFail?.providerBotId).toBe("66002");
+  expect(afterVerFail?.providerVerifiedAt).toBeNull();
+
+  const verRecovered = await startNotificationBotLink(db, f2.owner, {
+    storeId: f2.store.id, botToken: tokenFor(66002), operationKey: verKey,
+    appOrigin: ingress, provider: f2.p.impl,
+  });
+  expect(verRecovered.replayed).toBe(true);
+  expect(f2.p.setWebhookCalls).toHaveLength(2);
+  const [verVerified] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f2.store.id));
+  expect(verVerified?.providerVerifiedAt).not.toBeNull();
+  const verAttempts = await db.select().from(notificationBotAttempts)
+    .where(eq(notificationBotAttempts.botId, verVerified!.id));
+  expect(verAttempts).toHaveLength(1);
+});
+
+test("R04: managed token refresh does not hold DB locks across setWebhook and fences concurrent disconnect", async () => {
+  const f = await fixture();
+  const botId = 66003;
+  const { attemptId } = await provisionMerchantChild(f, botId);
+  await provisionManagedBot(db, {
+    ...f.request("merchant"), attemptId, provider: f.p.impl, managerProvider: f.managerProvider,
+  });
+  const bot = (await loadNotificationBot(db, f.store.id))!;
+  await handleNotificationBotWebhook(db, {
+    botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
+    rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
+  });
+  await confirmNotificationBotLink(db, f.owner, {
+    storeId: f.store.id, botId: bot.id, attemptId: (await currentAttempt(f)).id, operationKey: randomUUID(),
+  });
+
+  const refreshGate = deferred();
+  f.managerProvider.getManagedBotToken.mockResolvedValue(tokenFor(botId, "D"));
+  f.p.hangNextSetWebhook(refreshGate);
+  const refreshPromise = f.event("merchant", {
+    managed_bot: { user: { id: 42, is_bot: false }, bot: { id: botId, is_bot: true } },
+  });
+  await vi.waitFor(() => expect(f.p.setWebhookCalls.length).toBeGreaterThanOrEqual(2));
+
+  // Disconnect completes immediately without waiting on the pending setWebhook.
+  await expect(disconnectNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: randomUUID(),
+  })).resolves.toMatchObject({ disconnected: true });
+
+  refreshGate.release();
+  await expect(refreshPromise).resolves.toBeUndefined();
+  const [after] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  expect(after?.status).toBe("revoked");
+  expect(after?.providerBotId).toBeNull();
 });
