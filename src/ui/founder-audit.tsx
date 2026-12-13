@@ -1,6 +1,6 @@
 import type { FounderAuditAction, FounderAuditReason, FounderConsoleCopy } from "@/i18n/founder-console";
 import type { Locale } from "@/i18n/locale";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 
 export type FounderAuditItemView = {
   id: string;
@@ -39,7 +39,7 @@ export function FounderAuditList({
             ) : null}
           </div>
           <time className="audit-item-time" dateTime={item.occurredAt} dir="ltr">
-            {formatFounderDateTime(locale, item.occurredAt)} UTC
+            <FounderDateTime locale={locale} value={item.occurredAt} />
           </time>
         </li>
       ))}

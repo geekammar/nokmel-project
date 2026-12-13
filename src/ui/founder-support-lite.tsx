@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { FounderConsoleCopy } from "@/i18n/founder-console";
 import type { Locale } from "@/i18n/locale";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 import type { ReadinessFacts } from "./founder-console-view";
 import { FounderStatePanel } from "./founder-state-panel";
 import { ToneIcon } from "./order-status";
@@ -118,7 +118,7 @@ function BotCard({
             </div>
             <div>
               <dt>{copy.support.observedAt}</dt>
-              <dd><time dateTime={observation.observedAt} dir="ltr">{formatFounderDateTime(locale, observation.observedAt)} UTC</time></dd>
+              <dd><FounderDateTime locale={locale} value={observation.observedAt} /></dd>
             </div>
             {observation.failure ? (
               <div>

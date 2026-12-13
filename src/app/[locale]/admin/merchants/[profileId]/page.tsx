@@ -18,7 +18,7 @@ import { MerchantProfileEditor } from "@/ui/founder-merchant-profile";
 import { MerchantValueComparison, type ComparisonResult, type ObservationChoice } from "@/ui/merchant-value-comparison";
 import type { PickerPage } from "@/ui/founder-discovery-picker";
 import { MerchantValueObservations } from "@/ui/founder-merchant-value";
-import { formatFounderDateTime } from "@/ui/founder-format";
+import { FounderDateTime } from "@/ui/founder-date-time";
 import { FounderPageHeading } from "@/ui/founder-page-heading";
 import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
@@ -76,7 +76,9 @@ export default async function AdminMerchantProfilePage({
   const csrf = await pageCsrfToken(locale, true);
   const sessionToken = await pageSessionToken(locale, true);
   const raw = await searchParams as Query;
-  const tab = parseDiscoveryTab(one(raw.tab));
+  const rawTab = one(raw.tab);
+  const tab = parseDiscoveryTab(rawTab);
+  const invalidTab = rawTab !== undefined && rawTab !== tab;
   const back = parseBackQuery(one(raw.back));
   const db = database();
   const copy = identityCopy[locale];
@@ -102,6 +104,7 @@ export default async function AdminMerchantProfilePage({
   const backHref = `/${locale}/admin/merchants${back ? `?${back}` : ""}`;
   const unavailable: Record<string, boolean> = {};
   const invalid: Record<string, boolean> = {};
+  const invalidFilter: Record<string, boolean> = {};
   let storeLabels: Record<string, string> = {};
   let storePickers: Awaited<ReturnType<typeof listUnlinkedDiscoveryStores>> = { items: [], nextCursor: null };
   let storePickerUnavailable = false;
@@ -123,8 +126,13 @@ export default async function AdminMerchantProfilePage({
   if (tab === "overview") {
     try {
       commercial = await getCommercialEvidenceSummary(db, sessionToken, profile.id);
-      const recordType = membership(one(raw.commercialType), recordTypes);
-      const effectiveOnly = one(raw.commercialEffective) === "1";
+      const rawCommercialType = one(raw.commercialType);
+      const recordType = membership(rawCommercialType, recordTypes);
+      const rawCommercialEffective = one(raw.commercialEffective);
+      const effectiveOnly = rawCommercialEffective === "1";
+      if ((rawCommercialType && !recordType) || (rawCommercialEffective && rawCommercialEffective !== "1")) {
+        invalidFilter.commercial = true;
+      }
       const readCommercial = (value?: string) => listCommercialEvidence(db, sessionToken, profile.id, {
         limit: 20, cursor: value, recordType, effectiveOnly,
       });
@@ -177,8 +185,13 @@ export default async function AdminMerchantProfilePage({
   let notes: Awaited<ReturnType<typeof listDiscoveryNotes>> | null = null;
   let support: Awaited<ReturnType<typeof getSupportSummary>> | null = null;
   if (tab === "notes") {
-    const kind = membership(one(raw.noteKind), noteKinds);
-    const effectiveOnly = one(raw.noteEffective) === "1";
+    const rawNoteKind = one(raw.noteKind);
+    const kind = membership(rawNoteKind, noteKinds);
+    const rawNoteEffective = one(raw.noteEffective);
+    const effectiveOnly = rawNoteEffective === "1";
+    if ((rawNoteKind && !kind) || (rawNoteEffective && rawNoteEffective !== "1")) {
+      invalidFilter.notes = true;
+    }
     try {
       const readNotes = (value?: string) => listDiscoveryNotes(db, sessionToken, profile.id, {
         limit: 20, cursor: value, kind, effectiveOnly,
@@ -205,8 +218,13 @@ export default async function AdminMerchantProfilePage({
   let comparison: ComparisonResult | null = null;
   let comparisonNotice: string | null = null;
   if (tab === "value") {
-    const metric = membership(one(raw.valueMetric), metrics);
-    const effectiveOnly = one(raw.valueEffective) === "1";
+    const rawValueMetric = one(raw.valueMetric);
+    const metric = membership(rawValueMetric, metrics);
+    const rawValueEffective = one(raw.valueEffective);
+    const effectiveOnly = rawValueEffective === "1";
+    if ((rawValueMetric && !metric) || (rawValueEffective && rawValueEffective !== "1")) {
+      invalidFilter.value = true;
+    }
     try {
       const readValues = (value?: string) => listValueObservations(db, sessionToken, profile.id, {
         limit: 20, cursor: value, metric, effectiveOnly,
@@ -305,8 +323,10 @@ export default async function AdminMerchantProfilePage({
           </>
         }
         subtitle={text.profile.description}
-        meta={<><span dir="ltr">{formatFounderDateTime(locale, profile.createdAt)} UTC</span> · {text.common.utc}</>}
+        meta={<FounderDateTime locale={locale} value={profile.createdAt} />}
       />
+
+        {invalidTab ? <p className="form-notice" role="status">{text.profile.invalidTab}</p> : null}
 
         <nav className="merchant-tabs" aria-label={text.profile.tabLabel}>
           {tabLinks.map((item) => (
@@ -416,7 +436,7 @@ export default async function AdminMerchantProfilePage({
               <p className="form-notice" role="status">{text.profile.historyUnavailable}</p>
             ) : null}
             {storePickerUnavailable ? (
-              <p className="form-notice" role="status">{text.directory.unavailable}</p>
+              <p className="form-notice" role="status">{text.profile.linkPickerUnavailable}</p>
             ) : null}
             <MerchantProfileEditor
               locale={locale}
@@ -454,7 +474,8 @@ export default async function AdminMerchantProfilePage({
                     <Link className="text-link" href={profileHref(locale, profile.id, { tab: "overview", back })}>{text.common.reset}</Link>
                   </div>
                 </form>
-                {invalid.commercial ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p> : null}
+                {invalidFilter.commercial ? <p className="form-notice" role="status">{text.profile.invalidFilter}</p> : null}
+                {invalid.commercial ? <p className="form-notice" role="status">{text.profile.invalidCursor}</p> : null}
                 <MerchantCommercial
                   locale={locale}
                   csrf={csrf}
@@ -497,7 +518,7 @@ export default async function AdminMerchantProfilePage({
           ) : (
             <>
               <MerchantJourneyDetails locale={locale} copy={text} journey={journey} storeLabels={storeLabels} />
-              {invalid.journey ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p> : null}
+              {invalid.journey ? <p className="form-notice" role="status">{text.profile.invalidCursor}</p> : null}
               <MerchantJourneyEvidence
                 locale={locale}
                 csrf={csrf}
@@ -565,7 +586,8 @@ export default async function AdminMerchantProfilePage({
                   <Link className="text-link" href={profileHref(locale, profile.id, { tab: "value", back })}>{text.common.reset}</Link>
                 </div>
               </form>
-              {invalid.value ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p> : null}
+              {invalidFilter.value ? <p className="form-notice" role="status">{text.profile.invalidFilter}</p> : null}
+              {invalid.value ? <p className="form-notice" role="status">{text.profile.invalidCursor}</p> : null}
               <MerchantValueObservations
                 locale={locale}
                 csrf={csrf}
@@ -632,7 +654,8 @@ export default async function AdminMerchantProfilePage({
                   <Link className="text-link" href={profileHref(locale, profile.id, { tab: "notes", back })}>{text.common.reset}</Link>
                 </div>
               </form>
-              {invalid.notes ? <p className="form-notice" role="status">{text.directory.invalidQuery}</p> : null}
+              {invalidFilter.notes ? <p className="form-notice" role="status">{text.profile.invalidFilter}</p> : null}
+              {invalid.notes ? <p className="form-notice" role="status">{text.profile.invalidCursor}</p> : null}
               <MerchantNotes
                 locale={locale}
                 csrf={csrf}

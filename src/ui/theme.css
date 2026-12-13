@@ -892,7 +892,6 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 }
 
 /* F01-E — Founder Console */
-.founder-shell { max-inline-size: 72rem; }
 .founder-shell .section-heading h1 { overflow-wrap: anywhere; }
 .console-eyebrow {
   margin: 0;

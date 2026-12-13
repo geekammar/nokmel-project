@@ -11,6 +11,7 @@ import { AppError } from "@/modules/identity";
 import { getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
 import { DisableUserButton } from "@/ui/disable-user-button";
 import { FounderAuditList, type FounderAuditItemView } from "@/ui/founder-audit";
+import { FounderDateTime } from "@/ui/founder-date-time";
 import { FounderPageHeading } from "@/ui/founder-page-heading";
 import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatePanel } from "@/ui/founder-state-panel";
@@ -87,11 +88,6 @@ export default async function AdminStorePage({
 
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
-  const dateTime = new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  });
   const auditItems: FounderAuditItemView[] = recentAudit?.items.map((item) => ({
     id: item.id,
     occurredAt: item.occurredAt,
@@ -158,7 +154,7 @@ export default async function AdminStorePage({
         }
         meta={
           <>
-            {founder.store.created} <bdi dir="ltr">{dateTime.format(store.createdAt)} UTC</bdi>
+            {founder.store.created} <FounderDateTime locale={locale} value={store.createdAt} />
           </>
         }
         actions={
@@ -289,7 +285,7 @@ export default async function AdminStorePage({
                       <span className="entity-title" dir="ltr">{invitation.email}</span>
                       <span className="muted">
                         {copy.labels.role[invitation.role]} · {copy.labels.invitationStatus[invitation.status]} ·{" "}
-                        <bdi dir="ltr">{dateTime.format(invitation.expiresAt)} UTC</bdi>
+                        <FounderDateTime locale={locale} value={invitation.expiresAt} />
                       </span>
                     </div>
                     {invitation.status === "pending" ? (

@@ -441,6 +441,14 @@ export function FounderStoreControl({
 
             <div className="actions">
               <button
+                className="button button-secondary"
+                type="button"
+                disabled={pending}
+                onClick={cancelDialog}
+              >
+                {copy.control.cancel}
+              </button>
+              <button
                 ref={trigger}
                 className="button"
                 type="button"
@@ -449,14 +457,6 @@ export function FounderStoreControl({
                 onClick={confirm}
               >
                 {pending ? copy.control[commandPending[confirmation]] : copy.control[commandConfirm[confirmation]]}
-              </button>
-              <button
-                className="button button-secondary"
-                type="button"
-                disabled={pending}
-                onClick={cancelDialog}
-              >
-                {copy.control.cancel}
               </button>
             </div>
           </div>

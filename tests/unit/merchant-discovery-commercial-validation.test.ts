@@ -4,6 +4,8 @@ import {
   canonicalCommercialDigest,
   parseAmountMinor,
   parseCommercialCurrency,
+  parseCorrectionEnvelope,
+  parseCorrectionForType,
   parseOfferPayload,
   parseOptionalAmountPair,
   parsePaymentPayload,
@@ -124,4 +126,100 @@ test("canonical commercial digest binds action, profile, revision and normalized
   expect(d1).toBe(d2);
   expect(d1).not.toBe(d3);
   expect(d1).not.toBe(d4);
+});
+
+test("commercial notes, offerTerms, corrections and retractionReason enforce plain research text policy", () => {
+  const opKey = randomUUID();
+  const offerId = randomUUID();
+  const disallowed = [
+    "https://example.com/file.pdf",
+    "http://example.com",
+    "www.example.com",
+    "ftp://files.example.com/a",
+    "javascript:alert(1)",
+    "data:text/plain;base64,YQ==",
+    "mailto:owner@example.com",
+    "tel:+201000000000",
+    "Contact owner@example.com directly",
+  ];
+
+  // Valid Arabic and English free text and null notes continue to pass.
+  const validOffer = parseOfferPayload({
+    operationKey: opKey,
+    amountMinor: 15000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "خطة تجريبية شهرية — 150 ج.م (Store #42)",
+    notes: "تمت مناقشة الشروط شفهياً في القاهرة",
+    source: "founder_observed",
+    observedAt,
+  });
+  expect(validOffer.fields.notes).toBe("تمت مناقشة الشروط شفهياً في القاهرة");
+
+  const validNullNotes = parseOfferPayload({
+    operationKey: opKey,
+    amountMinor: 15000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Pilot terms",
+    notes: null,
+    source: "founder_observed",
+    observedAt,
+  });
+  expect(validNullNotes.fields.notes).toBeNull();
+
+  for (const bad of disallowed) {
+    expect(() => parseOfferPayload({
+      operationKey: opKey,
+      amountMinor: 15000,
+      currency: "EGP",
+      billingInterval: "monthly",
+      offerTerms: "Valid terms",
+      notes: bad,
+      source: "founder_observed",
+      observedAt,
+    })).toThrow();
+
+    expect(() => parseOfferPayload({
+      operationKey: opKey,
+      amountMinor: 15000,
+      currency: "EGP",
+      billingInterval: "monthly",
+      offerTerms: bad,
+      source: "founder_observed",
+      observedAt,
+    })).toThrow();
+
+    expect(() => parseCorrectionEnvelope({
+      operationKey: opKey,
+      supersedesId: offerId,
+      source: "founder_observed",
+      observedAt,
+      offerTerms: bad,
+    })).toThrow();
+
+    expect(() => parseRetractionPayload({
+      operationKey: opKey,
+      supersedesId: offerId,
+      retractionReason: bad,
+    })).toThrow();
+  }
+
+  const envelope = parseCorrectionEnvelope({
+    operationKey: opKey,
+    supersedesId: offerId,
+    source: "founder_observed",
+    observedAt,
+    amountMinor: 20000,
+    currency: "EGP",
+    billingInterval: "monthly",
+    offerTerms: "Corrected pilot terms — شروط محدثة",
+    notes: "Correction note without links",
+  });
+  const corrected = parseCorrectionForType("offer", envelope.input, envelope.common);
+  expect(corrected.recordType).toBe("offer");
+  if (corrected.recordType === "offer") {
+    expect(corrected.offerTerms).toBe("Corrected pilot terms — شروط محدثة");
+    expect(corrected.notes).toBe("Correction note without links");
+  }
 });

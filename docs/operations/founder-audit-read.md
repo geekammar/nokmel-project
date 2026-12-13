@@ -35,7 +35,7 @@ F01-E wires these projections into server-rendered Founder pages only. `/admin/a
 
 The restricted-role PostgreSQL regression in `tests/db/founder-read-projections.test.ts` demonstrates INSERT-only denial, SELECT+INSERT success, UPDATE/DELETE denial, and merchant denial. Verify database TRUNCATE denial in the environment as above. A missing grant is a release blocker for the audit viewer, not a reason to bypass Founder authorization.
 
-Support Lite now distinguishes stored `orderIntakeEnabled` from effective `acceptingNewOrders` (active lifecycle and intake enabled). These are checkout policy facts; they do not imply catalog readiness, a connected bot, or recent successful bot operation. Bot evidence and its Unknown state are unchanged.
+The Store Detail page renders lifecycle status, stored `orderIntakeEnabled` (configured intake), and effective `acceptingNewOrders` (active lifecycle and intake enabled) in the Store Control operational panel. These are checkout policy facts; they do not imply catalog readiness, a connected bot, or recent successful bot operation. Support Lite focuses on bot connection status and observation evidence (keeping its projection fields intact server-side); its Unknown state and caution copy are unchanged.
 
 If rolling back the reader, leave the table and its data intact. Revoking SELECT may be considered only with separate approval after confirming no deployed reader needs it; retain INSERT.
 

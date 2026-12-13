@@ -9,6 +9,7 @@ import {
   discoveryEvidenceSource,
 } from "@/db/schema";
 import { assertUuid } from "@/modules/identity";
+import { evidencePlainText, evidenceRetractionReason } from "./evidence-support";
 import {
   allowFields,
   discoveryEnum,
@@ -16,7 +17,6 @@ import {
   discoveryInt,
   discoveryObject,
   discoveryReference,
-  discoveryText,
   invalid,
 } from "./validation";
 
@@ -111,7 +111,7 @@ function parseCommonEvidence(input: Record<string, unknown>): ParsedCommonEviden
     : discoveryReference(input.reference, "reference");
   const notes = input.notes === undefined || input.notes === null
     ? null
-    : discoveryText(input.notes, "notes", 1000);
+    : evidencePlainText(input.notes, "notes", 1000);
   return { source, observedAt, reference, notes };
 }
 
@@ -127,7 +127,7 @@ export function parseOfferPayload(payload: unknown) {
   const amountMinor = parseAmountMinor(input.amountMinor);
   const currency = parseCommercialCurrency(input.currency);
   const billingInterval = discoveryEnum(input.billingInterval, "billingInterval", commercialInterval.enumValues);
-  const offerTerms = discoveryText(input.offerTerms, "offerTerms", 1000);
+  const offerTerms = evidencePlainText(input.offerTerms, "offerTerms", 1000);
   const fields: ParsedOfferInput = {
     recordType: "offer",
     amountMinor,
@@ -217,7 +217,7 @@ export function parseCorrectionEnvelope(payload: unknown) {
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
   const expectedRevision = parseExpectedRevision(input.expectedRevision);
   const common = parseCommonEvidence(input);
-  if (Object.hasOwn(input, "offerTerms")) input.offerTerms = discoveryText(input.offerTerms, "offerTerms", 1000);
+  if (Object.hasOwn(input, "offerTerms")) input.offerTerms = evidencePlainText(input.offerTerms, "offerTerms", 1000);
   return { operationKey, supersedesId, expectedRevision, input, common };
 }
 
@@ -235,7 +235,7 @@ export function parseCorrectionForType(
         amountMinor: parseAmountMinor(input.amountMinor),
         currency: parseCommercialCurrency(input.currency),
         billingInterval: discoveryEnum(input.billingInterval, "billingInterval", commercialInterval.enumValues),
-        offerTerms: discoveryText(input.offerTerms, "offerTerms", 1000),
+        offerTerms: evidencePlainText(input.offerTerms, "offerTerms", 1000),
         ...common,
       };
     }
@@ -277,7 +277,7 @@ export function parseRetractionPayload(payload: unknown) {
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const supersedesId = assertUuid(input.supersedesId, "supersedesId");
   const expectedRevision = parseExpectedRevision(input.expectedRevision);
-  const retractionReason = discoveryText(input.retractionReason, "retractionReason", 500);
+  const retractionReason = evidenceRetractionReason(input.retractionReason);
   return { operationKey, supersedesId, expectedRevision, retractionReason };
 }
 

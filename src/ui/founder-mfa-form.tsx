@@ -18,11 +18,12 @@ function normalizeAuthenticatorDigits(value: string): string {
   return value.replace(/[٠-٩۰-۹]/g, (digit) => String(localizedDigits.indexOf(digit) % 10));
 }
 
-export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerified, onCancel }: {
+export function FounderMfaForm({ locale, errors, csrf, mode = "verify", embedded = false, onVerified, onCancel }: {
   locale: keyof typeof founderMfaCopy;
   errors: IdentityCopy["errors"];
   csrf?: string;
   mode?: "activation" | "verify" | "restart";
+  embedded?: boolean;
   onVerified?: () => void;
   onCancel?: () => void;
 }) {
@@ -170,8 +171,8 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
     return <MfaEnrollmentForm {...exit} step={{ kind: "activation", form }} title={copy.activationStep} hint={copy.activationHint} />;
   }
   return (
-    <section className="panel">
-      {csrf ? <><h2 ref={heading} tabIndex={-1}>{copy.stepUp}</h2><p>{copy.stepUpHint}</p></> : null}
+    <section className={embedded ? undefined : "panel"}>
+      {csrf && !embedded ? <><h2 ref={heading} tabIndex={-1}>{copy.stepUp}</h2><p>{copy.stepUpHint}</p></> : null}
       {seed ? <p>{copy.setup} <code dir="ltr" style={{ overflowWrap: "anywhere" }}>{seed}</code></p> : null}
       {mode === "restart" || interrupted ? <p role="status">{copy.interrupted}</p> : recoveryCodes ? <MfaRecoveryCodes hint={copy.save} codes={recoveryCodes} />
         : <MfaCodeForm {...form} disabled={form.disabled || !code} inputRef={codeInput} />}
@@ -189,7 +190,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
             {copy.startOver}
           </button>
         </div>
-      ) : onCancel ? (
+      ) : onCancel && !embedded ? (
         <div className="actions">
           <button className="button button-secondary" type="button" disabled={pending} onClick={dismissStepUp}>
             {copy.cancel}

@@ -1164,7 +1164,9 @@ async function main() {
     await page.keyboard.press("Enter");
     const keyboardDialog = page.getByRole("dialog");
     await expect(keyboardDialog.getByRole("heading", { name: "Pause new orders?" })).toBeVisible();
-    await expect(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true })).toBeFocused();
+    // Align with FounderConfirmAction: Cancel appears first and receives safe initial focus.
+    await expect(keyboardDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await expect(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true })).not.toBeFocused();
     await assertTouchTarget(keyboardDialog.getByRole("button", { name: "Pause new orders", exact: true }));
     await assertTouchTarget(keyboardDialog.getByRole("button", { name: "Cancel", exact: true }));
     await assertNoOverflow(page);

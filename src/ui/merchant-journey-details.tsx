@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
-import { formatFounderDateTime } from "./founder-format";
+import { formatFounderDateTimeUtc } from "./founder-format";
 import { localized, summarizeJourneyMilestones } from "./merchant-discovery-view";
 
 type Milestone = {
@@ -134,7 +134,7 @@ function stateLabel(copy: MerchantDiscoveryCopy, state: Milestone["state"]): str
 }
 
 function fact(locale: "ar" | "en", value: string | null): string {
-  return value ? `${formatFounderDateTime(locale, value)} UTC` : "—";
+  return value ? formatFounderDateTimeUtc(locale, value) : "—";
 }
 
 export function MerchantJourneyDetails({

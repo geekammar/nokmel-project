@@ -251,7 +251,7 @@ async function main() {
 
     await page.goto(`${origin}/ar/admin/merchants`);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    await expect(attentionPanel.getByText("لا شيء يحتاج انتباهك الآن.", { exact: true })).toBeVisible();
+    await expect(attentionPanel.getByText("لا شيء يحتاج متابعة الآن.", { exact: true })).toBeVisible();
     await expect(attentionPanel.locator(".badge")).toHaveCount(0);
     await expect(directoryPanel.getByText("لا توجد ملفات تجار نشطة", { exact: true })).toBeVisible();
     await expect(directoryPanel.getByText("لم تُضف أي تاجر بعد", { exact: true })).toHaveCount(0);

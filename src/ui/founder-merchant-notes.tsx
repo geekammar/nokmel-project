@@ -7,7 +7,7 @@ import { postJson } from "./api";
 import { CheckField, SelectField, TextAreaField, TextField } from "./form-fields";
 import { FounderStepUp, FounderStepUpNotice } from "./founder-step-up";
 import { useDiscoveryRecordTarget, useDiscoverySubmit, useOperationKey } from "./founder-discovery-submit";
-import { formatFounderDateTime } from "./founder-format";
+import { FounderDateTime } from "./founder-date-time";
 import { instantFromUtcInput, utcInputValue, localized, optionalInteger, optionalText } from "./merchant-discovery-view";
 import { EvidenceScopeNotice, useEvidenceScope, type EvidenceScope } from "./founder-evidence-scope";
 
@@ -231,8 +231,8 @@ export function MerchantNotes({
                   </div>
                   <p className="merchant-research-text" dir="auto">{note.body}</p>
                   <dl className="merchant-evidence-meta">
-                    <div><dt>{copy.fields.occurredAt}</dt><dd>{formatFounderDateTime(locale, note.occurredAt)} UTC</dd></div>
-                    <div><dt>{copy.fields.createdAt}</dt><dd>{formatFounderDateTime(locale, note.createdAt)} UTC</dd></div>
+                    <div><dt>{copy.fields.occurredAt}</dt><dd><FounderDateTime locale={locale} value={note.occurredAt} /></dd></div>
+                    <div><dt>{copy.fields.createdAt}</dt><dd><FounderDateTime locale={locale} value={note.createdAt} /></dd></div>
                     {note.durationMinutes !== null ? (
                       <div><dt>{copy.fields.durationMinutes}</dt><dd>{note.durationMinutes} {copy.common.minutes}</dd></div>
                     ) : (note.kind === "interview" || note.kind === "support") ? (
