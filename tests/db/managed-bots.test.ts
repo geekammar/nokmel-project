@@ -78,9 +78,13 @@ async function fixture() {
     requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
     getManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId))),
   };
-  const event = (purpose: ManagedBotPurpose, payload: object, options?: { secret?: string; now?: Date }) => handleManagedBotWebhook(db, {
+  const event = (
+    purpose: ManagedBotPurpose,
+    payload: object,
+    options?: { secret?: string; now?: Date; updateId?: number },
+  ) => handleManagedBotWebhook(db, {
     purpose, managerProvider, provider, secretHeader: options?.secret ?? secrets[purpose],
-    rawBody: Buffer.from(JSON.stringify({ update_id: ++updateId, ...payload })), now: options?.now,
+    rawBody: Buffer.from(JSON.stringify({ update_id: options?.updateId ?? ++updateId, ...payload })), now: options?.now,
   });
   const request = (purpose: ManagedBotPurpose) => ({ storeId: store.id, owner, purpose });
   return { owner, member, store, botNames, provider, managerProvider, event, request };
@@ -277,4 +281,75 @@ test("an expired storefront proof resumes the same managed bot", async () => {
   expect(resumed?.deepLink).toContain(`https://t.me/${username}?`);
   expect(resumed?.deepLink).not.toBe(first?.deepLink);
   expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
+});
+
+test("R04 P: manager-start pre-send claim survives worker crash, distinguishes ambiguity, and preserves request identity without duplicate binding", async () => {
+  const f = await fixture();
+  const req = f.request("merchant");
+  const t0 = new Date("2026-12-01T13:00:00Z");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true, now: t0 }))!;
+  const startText = `/start ${challenge(attempt.managerLink)}`;
+
+  // 1) Simulate crash right after claiming `pending:<updateId>:<lease>` before requestManagedBot finished.
+  const crashedUpdateId = 9001;
+  await db.update(managedBotAttempts).set({
+    telegramUserId: "42",
+    telegramUsername: "owner_tg",
+    managerStartUpdateId: `pending:${crashedUpdateId}:${t0.getTime() + 15_000}`,
+  }).where(eq(managedBotAttempts.id, attempt.id));
+
+  // Duplicate delivery while lease is still active does not issue duplicate requestManagedBot.
+  await f.event("merchant", { message: message(42, { text: startText }) }, {
+    updateId: crashedUpdateId,
+    now: new Date(t0.getTime() + 5_000),
+  });
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+
+  // After lease expiration, retry of the same update_id recovers and sends with the stable request identity.
+  // Make this call fail definitively with provider_rejected (4xx pre-effect) -> restores prior marker.
+  f.managerProvider.requestManagedBot.mockRejectedValueOnce(new TelegramProviderError("provider_rejected"));
+  await expect(f.event("merchant", { message: message(42, { text: startText }) }, {
+    updateId: crashedUpdateId,
+    now: new Date(t0.getTime() + 20_000),
+  })).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
+  const firstRequest = f.managerProvider.requestManagedBot.mock.calls[0]![0];
+
+  // Now fail with ambiguous -> leaves `ambiguous:<updateId>` (NOT restored).
+  f.managerProvider.requestManagedBot.mockRejectedValueOnce(new TelegramProviderError("ambiguous"));
+  await expect(f.event("merchant", { message: message(42, { text: startText }) }, {
+    updateId: 9002,
+    now: new Date(t0.getTime() + 21_000),
+  })).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+  const [ambiguousRow] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(ambiguousRow?.managerStartUpdateId).toBe("ambiguous:9002");
+
+  // Silent retry of the same ambiguous update_id 9002 is suppressed.
+  await f.event("merchant", { message: message(42, { text: startText }) }, {
+    updateId: 9002,
+    now: new Date(t0.getTime() + 22_000),
+  });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(2);
+
+  // Explicit new user `/start` (new update_id 9003) resumes with exact same requestId and suggestedUsername.
+  await f.event("merchant", { message: message(42, { text: startText }) }, {
+    updateId: 9003,
+    now: new Date(t0.getTime() + 23_000),
+  });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(3);
+  const retryRequest = f.managerProvider.requestManagedBot.mock.calls[2]![0];
+  expect(retryRequest.requestId).toBe(firstRequest.requestId);
+  expect(retryRequest.suggestedUsername).toBe(firstRequest.suggestedUsername);
+  const [sentRow] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(sentRow?.managerStartUpdateId).toBe("sent:9003");
+
+  // Creation binds once and ignores any duplicate binding.
+  await f.event("merchant", { message: message(42, { managed_bot_created: { bot: { id: 44001, is_bot: true, username: firstRequest.suggestedUsername } } }) }, {
+    now: new Date(t0.getTime() + 24_000),
+  });
+  await f.event("merchant", { message: message(42, { managed_bot_created: { bot: { id: 44002, is_bot: true, username: firstRequest.suggestedUsername } } }) }, {
+    now: new Date(t0.getTime() + 25_000),
+  });
+  const [boundRow] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(boundRow?.childBotId).toBe("44001");
 });

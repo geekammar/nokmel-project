@@ -3,16 +3,18 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   channelConnections, managedBotAttempts, memberships, notificationBotAttempts,
-  notificationBots, notificationTargets, operationKeys, stores, users,
+  notificationBots, notificationTargets, operationKeys, providerBotClaims, stores, users,
 } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
-  confirmNotificationBotLink, createTelegramProvider, disconnectNotificationBot, getNotificationBotStatus,
-  handleManagedBotWebhook, handleNotificationBotWebhook,
-  loadNotificationBot, managedBotAttempt, notificationBotWebhookSecret, provisionManagedBot,
-  rotateNotificationBot, startNotificationBotLink, startTelegramBotLink, testNotificationBot,
+  confirmNotificationBotLink, createTelegramProvider, disconnectNotificationBot,
+  disconnectStorefrontBot, getNotificationBotStatus, handleManagedBotWebhook,
+  handleNotificationBotWebhook, loadNotificationBot, managedBotAttempt,
+  notificationBotWebhookSecret, provisionManagedBot, rotateNotificationBot,
+  startNotificationBotLink, startTelegramBotLink, testNotificationBot,
   TelegramProviderError, type TelegramProvider,
 } from "@/modules/channels";
+import { CLAIM_IN_FLIGHT_LEASE_MS } from "@/modules/channels/provider-bot-claim";
 import { loadMerchantNotificationRecipient } from "@/modules/channels/merchant-notification-recipient";
 import { webhookSecretFor } from "@/modules/channels/connections";
 import type { Principal } from "@/modules/identity";
@@ -67,11 +69,21 @@ type Gate = { promise: Promise<void>; release: () => void };
 function provider() {
   const botNames = new Map<string, string>();
   const webhooksByBotId = new Map<string, { url: string; secretToken: string }>();
+  const webhookConfigsByBotId = new Map<
+    string,
+    { url: string; secretToken: string; allowWidgetQueries: boolean; dropPendingUpdates: boolean }
+  >();
   const externalWebhooks = new Map<string, string>();
-  const setWebhookCalls: { token: string; url: string; secretToken: string }[] = [];
+  const setWebhookCalls: {
+    token: string;
+    url: string;
+    secretToken: string;
+    allowWidgetQueries?: boolean;
+  }[] = [];
   const sendCalls: { token: string; chatId: string; text: string }[] = [];
   const gates: { kind: "setWebhook" | "send"; gate: Gate }[] = [];
   const hangNext: { setWebhook?: Gate; send?: Gate } = {};
+  const nextErrors: { setWebhook?: Error; send?: Error } = {};
 
   const hold = (kind: "setWebhook" | "send"): Promise<void> | null => {
     const gate = hangNext[kind];
@@ -86,11 +98,14 @@ function provider() {
   return {
     botNames,
     webhooksByBotId,
+    webhookConfigsByBotId,
     externalWebhooks,
     setWebhookCalls,
     sendCalls,
     hangNextSetWebhook: (gate: Gate) => { hangNext.setWebhook = gate; },
     hangNextSend: (gate: Gate) => { hangNext.send = gate; },
+    failNextSetWebhook: (error: Error) => { nextErrors.setWebhook = error; },
+    failNextSend: (error: Error) => { nextErrors.send = error; },
     releaseAll: () => { for (const { gate } of gates.splice(0)) gate.release(); },
     impl: {
       ...base,
@@ -104,14 +119,27 @@ function provider() {
         ""),
       setWebhook: vi.fn<TelegramProvider["setWebhook"]>(async (input) => {
         setWebhookCalls.push(input);
+        const failErr = nextErrors.setWebhook;
+        if (failErr) delete nextErrors.setWebhook;
         const wait = hold("setWebhook");
         if (wait) await wait;
-        webhooksByBotId.set(botIdOf(input.token), { url: input.url, secretToken: input.secretToken });
+        if (failErr) throw failErr;
+        const id = botIdOf(input.token);
+        webhooksByBotId.set(id, { url: input.url, secretToken: input.secretToken });
+        webhookConfigsByBotId.set(id, {
+          url: input.url,
+          secretToken: input.secretToken,
+          allowWidgetQueries: Boolean(input.allowWidgetQueries),
+          dropPendingUpdates: false,
+        });
       }),
       sendMessage: vi.fn<TelegramProvider["sendMessage"]>(async (input) => {
         sendCalls.push({ token: input.token, chatId: input.chatId, text: input.text });
+        const failErr = nextErrors.send;
+        if (failErr) delete nextErrors.send;
         const wait = hold("send");
         if (wait) await wait;
+        if (failErr) throw failErr;
         return { messageId: 101 };
       }),
     } satisfies TelegramProvider,
@@ -125,7 +153,7 @@ async function user(): Promise<Principal> {
     csrfTokenHash: "fixture", sessionExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-async function fixture() {
+async function fixture(sharedProvider?: ReturnType<typeof provider>) {
   const owner = await user();
   const member = await user();
   const [store] = await db.insert(stores).values({ name: "Lifecycle QA", createdBy: owner.userId }).returning();
@@ -134,7 +162,7 @@ async function fixture() {
     { storeId: store.id, userId: member.userId, role: "member" },
   ]);
 
-  const p = provider();
+  const p = sharedProvider ?? provider();
   const managerProvider = {
     setManagerWebhook: vi.fn(async () => undefined),
     requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
@@ -908,11 +936,13 @@ test("R02: concurrent tests without explicit now still preserve monotonic orderi
   oldGate.release();
   const olderFail = await olderFailPromise;
   expect(olderFail.status).toBe("failed");
-  expect(newerSent.testedAt.getTime()).toBeGreaterThan(olderFail.testedAt.getTime());
+  expect(newerSent.testedAt).not.toBeNull();
+  expect(olderFail.testedAt).not.toBeNull();
+  expect(newerSent.testedAt!.getTime()).toBeGreaterThan(olderFail.testedAt!.getTime());
 
   const [row] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
   expect(row?.lastTestStatus).toBe("sent");
-  expect(row?.lastTestAt?.getTime()).toBe(newerSent.testedAt.getTime());
+  expect(row?.lastTestAt?.getTime()).toBe(newerSent.testedAt!.getTime());
 });
 
 test("R02: post-send revocation boundary fences DB test status while already-started send cannot be unsent", async () => {
@@ -1075,4 +1105,450 @@ test("R04: managed token refresh does not hold DB locks across setWebhook and fe
   const [after] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
   expect(after?.status).toBe("revoked");
   expect(after?.providerBotId).toBeNull();
+  const [claim] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, String(botId)));
+  expect(claim).toMatchObject({ phase: "uncertain", unresolvedExternalEffect: true });
+});
+
+test("R01 A+B: shared stateful provider preserves webhook state across cross-role, cross-store, and same-store different-secret contention", async () => {
+  const shared = provider();
+  const storeA = await fixture(shared);
+  const storeB = await fixture(shared);
+  const botId = "67001";
+  const token = tokenFor(Number(botId));
+
+  // Scenario A: Store A pauses inside storefront setWebhook (`mutating`).
+  const sfGate = deferred();
+  shared.hangNextSetWebhook(sfGate);
+  const linkPromise = startTelegramBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: token,
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  });
+  await vi.waitFor(() => expect(shared.setWebhookCalls).toHaveLength(1));
+
+  // Cross-role (merchant) and cross-store claims are rejected before calling setWebhook.
+  await expect(startNotificationBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: token,
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "notification_bot_taken", status: 409 });
+
+  await expect(startTelegramBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: token,
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+  // Scenario B: Same store with a competing operation key (different webhook secret) is fenced while mutating.
+  await expect(startTelegramBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: token,
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "conflict", status: 409 });
+
+  expect(shared.setWebhookCalls).toHaveLength(1);
+  expect(shared.webhookConfigsByBotId.get(botId)).toBeUndefined();
+
+  sfGate.release();
+  const linked = await linkPromise;
+  expect(linked.deepLink).toBeTruthy();
+  const [conn] = await db.select().from(channelConnections).where(eq(channelConnections.storeId, storeA.store.id));
+  expect(shared.webhookConfigsByBotId.get(botId)).toEqual({
+    url: conn!.webhookUrl,
+    secretToken: webhookSecretFor(conn!),
+    allowWidgetQueries: false,
+    dropPendingUpdates: false,
+  });
+  const [claim] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, botId));
+  expect(claim).toMatchObject({
+    storeId: storeA.store.id,
+    role: "storefront",
+    phase: "completed",
+    unresolvedExternalEffect: false,
+  });
+});
+
+test("R01 C+D: different-bot rewrite or disconnect while pending quarantines the old identity and blocks delayed hijack", async () => {
+  const shared = provider();
+  const storeA = await fixture(shared);
+  const storeB = await fixture(shared);
+
+  // Scenario C: Link 67002 on storefront, pause in setWebhook, then switch storeA to 67003.
+  const gateC = deferred();
+  shared.hangNextSetWebhook(gateC);
+  const oldOp = startTelegramBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67002),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  });
+  await vi.waitFor(() => expect(shared.setWebhookCalls).toHaveLength(1));
+
+  // Switch same store to different bot 67003 while 67002 is still pending.
+  await expect(startTelegramBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67003),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).resolves.toMatchObject({ deepLink: expect.any(String) });
+
+  // Old identity 67002 is retained as a sticky uncertain tombstone blocking Store B or incompatible reclaim by Store A.
+  await expect(startTelegramBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: tokenFor(67002),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+  await expect(startTelegramBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67002),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+  gateC.release();
+  await expect(oldOp).rejects.toMatchObject({ code: "conflict", status: 409 });
+  const [connA] = await db.select().from(channelConnections).where(eq(channelConnections.storeId, storeA.store.id));
+  expect(connA?.providerBotId).toBe("67003");
+  const [claimOld] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67002"));
+  expect(claimOld).toMatchObject({ phase: "uncertain", unresolvedExternalEffect: true });
+
+  // Scenario D: Merchant link 67004 pauses in setWebhook, storeA disconnects, Store B attempts cross-role reclaim -> blocked.
+  const gateD = deferred();
+  shared.hangNextSetWebhook(gateD);
+  const pendingMerchant = startNotificationBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67004),
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: shared.impl,
+  });
+  await vi.waitFor(() => expect(shared.setWebhookCalls.some((c) => c.token.startsWith("67004:"))).toBe(true));
+
+  await disconnectNotificationBot(db, storeA.owner, {
+    storeId: storeA.store.id,
+    operationKey: randomUUID(),
+  });
+
+  await expect(startTelegramBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: tokenFor(67004),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+  gateD.release();
+  await expect(pendingMerchant).rejects.toMatchObject({ code: "conflict", status: 409 });
+  const [mBotAfter] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, storeA.store.id));
+  expect(mBotAfter?.providerBotId).toBeNull();
+  const [claim67004] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67004"));
+  expect(claim67004).toMatchObject({ phase: "uncertain", unresolvedExternalEffect: true });
+});
+
+test("R01 E+F+G: expired leases, ambiguous outcomes, identical retries, and sticky incompatibility protection", async () => {
+  const shared = provider();
+  const storeA = await fixture(shared);
+  const storeB = await fixture(shared);
+  const t0 = new Date("2026-12-01T10:00:00Z");
+
+  // Scenario E: Reserve/admit at t0, pause inside setWebhook, advance clock past lease expiry.
+  const gateE = deferred();
+  shared.hangNextSetWebhook(gateE);
+  const opE = randomUUID();
+  const pE = startNotificationBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67005),
+    operationKey: opE,
+    appOrigin: ingress,
+    provider: shared.impl,
+    now: t0,
+  });
+  await vi.waitFor(() => expect(shared.setWebhookCalls).toHaveLength(1));
+
+  const pastLease = new Date(t0.getTime() + CLAIM_IN_FLIGHT_LEASE_MS + 5_000);
+  // Even after lease expiry, incompatible store or new incompatible secret/operation is blocked.
+  await expect(startNotificationBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: tokenFor(67005),
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: shared.impl,
+    now: pastLease,
+  })).rejects.toMatchObject({ code: "notification_bot_taken", status: 409 });
+
+  await expect(startNotificationBotLink(db, storeA.owner, {
+    storeId: storeA.store.id,
+    botToken: tokenFor(67005),
+    operationKey: randomUUID(),
+    appOrigin: ingress,
+    provider: shared.impl,
+    now: pastLease,
+  })).rejects.toMatchObject({ code: "notification_bot_taken", status: 409 });
+
+  gateE.release();
+  await expect(pE).resolves.toMatchObject({ botUsername: "fixture_bot" });
+
+  // Scenarios F + G: Ambiguous setWebhook outcome, identical retry succeeds while older request settles,
+  // and unresolved_external_effect stays sticky so new incompatible secret/store remains blocked.
+  const storeC = await fixture(shared);
+  const opFG = randomUUID();
+  const gateFG = deferred();
+  shared.hangNextSetWebhook(gateFG);
+  shared.failNextSetWebhook(new TelegramProviderError("ambiguous"));
+  const timedOutAttempt = startTelegramBotLink(db, storeC.owner, {
+    storeId: storeC.store.id,
+    botToken: tokenFor(67006),
+    appOrigin: ingress,
+    operationKey: opFG,
+    provider: shared.impl,
+    now: t0,
+  });
+  await vi.waitFor(() => expect(shared.setWebhookCalls).toHaveLength(2));
+  gateFG.release();
+  await expect(timedOutAttempt).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+
+  const [uncertainClaim] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67006"));
+  expect(uncertainClaim).toMatchObject({ phase: "uncertain", unresolvedExternalEffect: true });
+
+  // Identical same-operation retry succeeds with exact same webhookUrl and secretToken.
+  const identicalRetry = await startTelegramBotLink(db, storeC.owner, {
+    storeId: storeC.store.id,
+    botToken: tokenFor(67006),
+    appOrigin: ingress,
+    operationKey: opFG,
+    provider: shared.impl,
+    now: pastLease,
+  });
+  expect(identicalRetry.deepLink).toBeTruthy();
+  const [connC] = await db.select().from(channelConnections).where(eq(channelConnections.storeId, storeC.store.id));
+  expect(shared.webhookConfigsByBotId.get("67006")).toEqual({
+    url: connC!.webhookUrl,
+    secretToken: webhookSecretFor(connC!),
+    allowWidgetQueries: false,
+    dropPendingUpdates: false,
+  });
+
+  // Scenario G: Successful identical retry MUST NOT clear unresolvedExternalEffect!
+  const [afterRetryClaim] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67006"));
+  expect(afterRetryClaim).toMatchObject({ phase: "completed", unresolvedExternalEffect: true });
+
+  // A new incompatible operation changing the secret on the same store is rejected fail-closed!
+  await expect(startTelegramBotLink(db, storeC.owner, {
+    storeId: storeC.store.id,
+    botToken: tokenFor(67006),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+    now: new Date(pastLease.getTime() + 1_000),
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+  // Even after storeC disconnects, another store cannot hijack 67006 because sticky uncertainty stays durable.
+  await disconnectStorefrontBot(
+    db,
+    storeC.owner,
+    storeC.store.id,
+    new Date(pastLease.getTime() + 1_500),
+  );
+  await expect(startTelegramBotLink(db, storeB.owner, {
+    storeId: storeB.store.id,
+    botToken: tokenFor(67006),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: shared.impl,
+    now: new Date(pastLease.getTime() + 2_000),
+  })).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+});
+
+test("R04 I+R01 L+O: concurrent managed refresh stale credential fence, crash recovery, and definitive same-bot recovery", async () => {
+  // Scenario I: Concurrent refreshes and stale credential completion fence.
+  const f = await fixture();
+  const botId = 67007;
+  const { attemptId } = await provisionMerchantChild(f, botId);
+  await provisionManagedBot(db, {
+    ...f.request("merchant"), attemptId, provider: f.p.impl, managerProvider: f.managerProvider,
+  });
+  const bot = (await loadNotificationBot(db, f.store.id))!;
+  await handleNotificationBotWebhook(db, {
+    botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
+    rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
+  });
+  await confirmNotificationBotLink(db, f.owner, {
+    storeId: f.store.id, botId: bot.id, attemptId: (await currentAttempt(f)).id, operationKey: randomUUID(),
+  });
+
+  const refresh1Gate = deferred();
+  const t1 = new Date("2026-12-01T11:00:00Z");
+  f.managerProvider.getManagedBotToken.mockResolvedValueOnce(tokenFor(botId, "R"));
+  f.p.hangNextSetWebhook(refresh1Gate);
+  const refresh1 = f.event("merchant", {
+    managed_bot: { user: { id: 42, is_bot: false }, bot: { id: botId, is_bot: true } },
+  }, { now: t1 });
+  await vi.waitFor(() => expect(f.p.setWebhookCalls).toHaveLength(2));
+
+  // Refresh 2 within active lease is blocked before issuing a competing setWebhook.
+  f.managerProvider.getManagedBotToken.mockResolvedValueOnce(tokenFor(botId, "S"));
+  await expect(f.event("merchant", {
+    managed_bot: { user: { id: 42, is_bot: false }, bot: { id: botId, is_bot: true } },
+  }, { now: t1 })).rejects.toMatchObject({ code: "conflict", status: 409 });
+  expect(f.p.setWebhookCalls).toHaveLength(2);
+
+  // Even after Refresh 1 lease expires and Refresh 2 supersedes with token T2 ("S"),
+  // Refresh 1 resolving late MUST NOT overwrite "S" back to "R"!
+  const t2 = new Date(t1.getTime() + CLAIM_IN_FLIGHT_LEASE_MS + 1_000);
+  f.managerProvider.getManagedBotToken.mockResolvedValueOnce(tokenFor(botId, "S"));
+  await expect(f.event("merchant", {
+    managed_bot: { user: { id: 42, is_bot: false }, bot: { id: botId, is_bot: true } },
+  }, { now: t2 })).resolves.toBeUndefined();
+  const [afterRefresh2] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  const cipherAfterR2 = afterRefresh2?.botTokenCiphertext;
+
+  refresh1Gate.release();
+  await expect(refresh1).resolves.toBeUndefined();
+  const [afterStaleR1] = await db.select().from(notificationBots).where(eq(notificationBots.id, bot.id));
+  expect(afterStaleR1?.botTokenCiphertext).toBe(cipherAfterR2);
+
+  // Scenario L: Interrupted pre-mutation reservation and expired mutating crash recover deterministically.
+  const fL = await fixture();
+  const opL = randomUUID();
+  fL.p.impl.getWebhookUrl = vi.fn<TelegramProvider["getWebhookUrl"]>(async () => {
+    throw new TelegramProviderError("provider_unavailable");
+  });
+  await expect(startTelegramBotLink(db, fL.owner, {
+    storeId: fL.store.id,
+    botToken: tokenFor(67008),
+    appOrigin: ingress,
+    operationKey: opL,
+    provider: fL.p.impl,
+  })).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+  expect(fL.p.setWebhookCalls).toHaveLength(0);
+  // Pre-mutation failure released the clean reservation.
+  expect(await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67008"))).toHaveLength(0);
+
+  // Scenario O: Definite pre-effect HTTP 4xx rejection followed by authorized same-bot recovery with fresh secret.
+  const fO = await fixture();
+  fO.p.failNextSetWebhook(new TelegramProviderError("provider_rejected"));
+  await expect(startTelegramBotLink(db, fO.owner, {
+    storeId: fO.store.id,
+    botToken: tokenFor(67009),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: fO.p.impl,
+  })).rejects.toMatchObject({ code: "channel_provider_error", status: 502 });
+  const [afterReject] = await db.select().from(providerBotClaims).where(eq(providerBotClaims.providerBotId, "67009"));
+  expect(afterReject).toMatchObject({ phase: "reserved", unresolvedExternalEffect: false });
+
+  // Clean recovery with a fresh operation key and new webhook secret succeeds because no external effect occurred.
+  const recoveredO = await startTelegramBotLink(db, fO.owner, {
+    storeId: fO.store.id,
+    botToken: tokenFor(67009),
+    appOrigin: ingress,
+    operationKey: randomUUID(),
+    provider: fO.p.impl,
+  });
+  expect(recoveredO.deepLink).toBeTruthy();
+  const [connO] = await db.select().from(channelConnections).where(eq(channelConnections.storeId, fO.store.id));
+  expect(fO.p.webhookConfigsByBotId.get("67009")).toEqual({
+    url: connO!.webhookUrl,
+    secretToken: webhookSecretFor(connO!),
+    allowWidgetQueries: false,
+    dropPendingUpdates: false,
+  });
+});
+
+test("R02 N: three overlapping tests with equal timestamps complete out of order without regressing status, and legacy replay returns testedAt null", async () => {
+  const f = await fixture();
+  await linkManualMerchantBot(f, tokenFor(67010));
+  const equalNow = new Date(Date.now() + 1_000);
+
+  const gate1 = deferred();
+  const gate2 = deferred();
+  const gate3 = deferred();
+
+  const op1 = randomUUID();
+  const op2 = randomUUID();
+  const op3 = randomUUID();
+
+  // Schedule 3 overlapping sendMessage calls all sharing the exact same wall-clock `equalNow`:
+  // op1 & op2 will fail late; op3 finishes first and succeeds.
+  f.p.failNextSend(new TelegramProviderError("provider_rejected"));
+  f.p.hangNextSend(gate1);
+  const p1 = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: op1, provider: f.p.impl, now: equalNow,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(1));
+
+  f.p.failNextSend(new TelegramProviderError("ambiguous"));
+  f.p.hangNextSend(gate2);
+  const p2 = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: op2, provider: f.p.impl, now: equalNow,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(2));
+
+  f.p.hangNextSend(gate3);
+  const p3 = testNotificationBot(db, f.owner, {
+    storeId: f.store.id, operationKey: op3, provider: f.p.impl, now: equalNow,
+  });
+  await vi.waitFor(() => expect(f.p.sendCalls).toHaveLength(3));
+
+  // Complete newest op3 first -> sent.
+  gate3.release();
+  await expect(p3).resolves.toMatchObject({ status: "sent", testedAt: equalNow });
+
+  // Now complete delayed older op1 (rejected) and op2 (ambiguous) out of order.
+  gate1.release();
+  await expect(p1).resolves.toMatchObject({ status: "failed" });
+  gate2.release();
+  await expect(p2).resolves.toMatchObject({ status: "unknown" });
+
+  // Latest test evidence (op3 sent) MUST remain intact on both row and recipient gate!
+  const [botRow] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, f.store.id));
+  expect(botRow?.lastTestStatus).toBe("sent");
+  expect(botRow?.lastTestAt?.toISOString()).toBe(equalNow.toISOString());
+  const recipient = await db.transaction((tx) =>
+    loadMerchantNotificationRecipient(tx, {
+      storeId: f.store.id,
+      botId: botRow!.id,
+      generation: botRow!.generation,
+      purpose: "deliver",
+    }),
+  );
+  expect(recipient).toMatchObject({ botId: botRow!.id, generation: botRow!.generation });
+
+  // Legacy operation replay without persisted testedAt must return testedAt: null rather than fabricating a timestamp.
+  const legacyKey = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: f.owner.userId,
+    operation: `notifications.bot.test:${f.store.id}`,
+    key: legacyKey,
+    result: {
+      status: "sent",
+      errorCode: null,
+    },
+  });
+  const legacyReplay = await testNotificationBot(db, f.owner, {
+    storeId: f.store.id,
+    operationKey: legacyKey,
+    provider: f.p.impl,
+    now: new Date(equalNow.getTime() + 5_000),
+  });
+  expect(legacyReplay).toEqual({
+    status: "sent",
+    errorCode: null,
+    testedAt: null,
+    replayed: true,
+  });
 });

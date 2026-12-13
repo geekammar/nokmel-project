@@ -1,12 +1,12 @@
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
-import type { Database, Executor } from "@/db/types";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Database, Executor, Transaction } from "@/db/types";
 import {
-  channelConnections,
   managedBotAttempts,
   notificationBotAttempts,
   notificationBots,
+  operationKeys,
   stores,
   type NotificationBot,
   type NotificationBotAttempt,
@@ -36,7 +36,19 @@ import {
   hashChannelSecret,
 } from "./secret-box";
 import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
-import { reserveProviderBotClaim } from "./provider-bot-claim";
+import {
+  admitClaimMutation,
+  completeClaimMutation,
+  assertIncomingBotClaimAvailable,
+  handleClaimOnRowRewriteOrDisconnect,
+  isDefinitePreEffectRejection,
+  quarantineStaleClaimCompletion,
+  recordClaimMutationFailure,
+  recoverClaimAfterCompletionDbFailure,
+  releaseReservedClaimBeforeMutation,
+  reserveProviderBotClaim,
+  type ClaimReservation,
+} from "./provider-bot-claim";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 import {
   assertAppOrigin,
@@ -93,7 +105,7 @@ export type StartedNotificationBot = {
 export type NotificationBotTestResult = {
   status: "sent" | "failed" | "unknown";
   errorCode: string | null;
-  testedAt: Date;
+  testedAt: Date | null;
   replayed: boolean;
 };
 
@@ -235,33 +247,16 @@ export async function getNotificationBotStatus(
   return botView(db, storeId, now);
 }
 
-async function assertProviderBotUnused(
-  executor: Executor,
-  input: { botId: string | null; providerBotId: string },
-): Promise<void> {
-  const [otherNotification] = await executor
-    .select({ id: notificationBots.id })
-    .from(notificationBots)
-    .where(
-      and(
-        eq(notificationBots.provider, "telegram"),
-        eq(notificationBots.providerBotId, input.providerBotId),
-        input.botId ? ne(notificationBots.id, input.botId) : undefined,
-      ),
-    )
+async function lockActiveStore(tx: Transaction, storeId: string) {
+  const [store] = await tx
+    .select({ id: stores.id, status: stores.status, locale: stores.defaultLocale })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .for("share")
     .limit(1);
-  if (otherNotification) throw new AppError("notification_bot_taken", 409);
-  const [otherStore] = await executor
-    .select({ id: channelConnections.id })
-    .from(channelConnections)
-    .where(
-      and(
-        eq(channelConnections.provider, "telegram"),
-        eq(channelConnections.providerBotId, input.providerBotId),
-      ),
-    )
-    .limit(1);
-  if (otherStore) throw new AppError("notification_bot_taken", 409);
+  if (!store) throw new AppError("not_found", 404);
+  if (store.status === "suspended") throw new AppError("store_suspended", 403);
+  return store;
 }
 
 export async function startNotificationBotLink(
@@ -297,27 +292,13 @@ export async function startNotificationBotLink(
     id: input.managedProvisioningId, storeId, ownerId: actor!.userId, purpose: "merchant" as const, now,
   };
   const prepared = await db.transaction(async (tx): Promise<Prepared> => {
-    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
-    if (managed && managed.botId !== botToken.split(":")[0]) {
-      throw new AppError("channel_provider_error", 502);
-    }
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existingOperation = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existingOperation) {
       const botId = typeof existingOperation.botId === "string" ? existingOperation.botId : "";
       const attemptId =
         typeof existingOperation.attemptId === "string" ? existingOperation.attemptId : "";
-      // Lock store before bot row to match the global store -> channel lock order.
-    const [store] = await tx
-      .select({ id: stores.id, status: stores.status })
-      .from(stores)
-      .where(eq(stores.id, access.storeId))
-      .for("share")
-      .limit(1);
-    if (!store) throw new AppError("not_found", 404);
-    if (store.status === "suspended") throw new AppError("store_suspended", 403);
-
-    const [bot] = await tx
+      const [bot] = await tx
         .select()
         .from(notificationBots)
         .where(
@@ -342,6 +323,12 @@ export async function startNotificationBotLink(
       return { bot, attempt, replayed: true };
     }
 
+    await lockActiveStore(tx, access.storeId);
+    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
+    if (managed && managed.botId !== botToken.split(":")[0]) {
+      throw new AppError("channel_provider_error", 502);
+    }
+
     const [existingBot] = await tx
       .select()
       .from(notificationBots)
@@ -356,6 +343,26 @@ export async function startNotificationBotLink(
 
     if (existingBot?.status === "active" && !rotate) {
       throw new AppError("notification_bot_already_active", 409);
+    }
+
+    await assertIncomingBotClaimAvailable(tx, {
+      role: "merchant",
+      storeId: access.storeId,
+      targetRowId: existingBot?.id ?? null,
+      incomingBotId: botToken.split(":")[0] ?? null,
+      now,
+    });
+
+    if (existingBot?.providerBotId) {
+      await handleClaimOnRowRewriteOrDisconnect(tx, {
+        role: "merchant",
+        storeId: access.storeId,
+        rowId: existingBot.id,
+        existingProviderBotId: existingBot.providerBotId,
+        incomingBotId: botToken.split(":")[0] ?? null,
+        reason: rotate ? "rotated" : "superseded_linking",
+        now,
+      });
     }
 
     const generation = existingBot
@@ -505,19 +512,22 @@ export async function startNotificationBotLink(
       throw error;
     }
 
-    // Reserve the verified provider identity before any external webhook
-    // configuration, under the same shared claim contract as storefront
-    // start-link. The reservation is fenced by the row's webhook secret.
+    // Reserve the verified provider identity globally before any external webhook
+    // check or configuration.
+    let reservation: ClaimReservation;
     try {
-      await db.transaction(async (tx) => {
+      reservation = await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
-        await reserveProviderBotClaim(tx, {
+        return reserveProviderBotClaim(tx, {
           role: "merchant",
           rowId: currentBot.id,
           storeId: currentBot.storeId,
           providerBotId: providerBot.id,
           botUsername: providerBot.username,
+          webhookUrl: currentBot.webhookUrl,
           webhookSecretHash: currentBot.webhookSecretHash,
+          allowWidgetQueries: false,
+          generation: currentBot.generation,
           now,
         });
       });
@@ -531,12 +541,66 @@ export async function startNotificationBotLink(
       if (previousUrl && previousUrl !== currentBot.webhookUrl) {
         throw new AppError("notification_webhook_conflict", 409);
       }
+    } catch (error) {
+      const errorCode =
+        error instanceof AppError
+          ? error.code
+          : error instanceof TelegramProviderError
+            ? error.code
+            : "provider_error";
+      await db.transaction(async (tx) => {
+        await releaseReservedClaimBeforeMutation(tx, {
+          role: "merchant",
+          rowId: currentBot.id,
+          storeId: currentBot.storeId,
+          providerBotId: providerBot.id,
+          webhookSecretHash: currentBot.webhookSecretHash,
+          reservation,
+          errorCode,
+          clearOwnBotId: true,
+          now,
+        });
+      });
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("notification_provider_error", 502);
+      }
+      throw error;
+    }
+
+    await db.transaction(async (tx) => {
+      if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+      await admitClaimMutation(tx, {
+        role: "merchant",
+        rowId: currentBot.id,
+        storeId: currentBot.storeId,
+        providerBotId: providerBot.id,
+        webhookUrl: currentBot.webhookUrl,
+        webhookSecretHash: currentBot.webhookSecretHash,
+        generation: currentBot.generation,
+        reservation,
+        now,
+      });
+    });
+
+    try {
       await input.provider.setWebhook({
         token,
         url: currentBot.webhookUrl,
         secretToken: webhookSecret,
       });
     } catch (error) {
+      const definitePreEffectRejection = isDefinitePreEffectRejection(error);
+      const errorCode = error instanceof TelegramProviderError ? error.code : "internal";
+      await db.transaction(async (tx) => {
+        await recordClaimMutationFailure(tx, {
+          providerBotId: providerBot.id,
+          reservation,
+          definitePreEffectRejection,
+          errorCode,
+          now,
+        });
+      });
       if (error instanceof AppError) throw error;
       if (error instanceof TelegramProviderError) {
         throw new AppError("notification_provider_error", 502);
@@ -545,19 +609,9 @@ export async function startNotificationBotLink(
     }
 
     try {
-      await db.transaction(async (tx) => {
+      const completionOutcome = await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
-        // Lock store before bot row to match the global store -> channel lock order.
-    const [store] = await tx
-      .select({ id: stores.id, status: stores.status })
-      .from(stores)
-      .where(eq(stores.id, access.storeId))
-      .for("share")
-      .limit(1);
-    if (!store) throw new AppError("not_found", 404);
-    if (store.status === "suspended") throw new AppError("store_suspended", 403);
-
-    const [bot] = await tx
+        const [bot] = await tx
           .select()
           .from(notificationBots)
           .where(eq(notificationBots.id, currentBot.id))
@@ -569,32 +623,37 @@ export async function startNotificationBotLink(
           .where(eq(notificationBotAttempts.id, currentAttempt.id))
           .for("update")
           .limit(1);
-        if (!attempt || !bot) throw new AppError("conflict", 409);
-        if (bot.webhookSecretHash !== currentBot.webhookSecretHash) {
-          throw new AppError("conflict", 409);
+        const claimCompleted = await completeClaimMutation(tx, {
+          providerBotId: providerBot.id,
+          reservation,
+          now,
+        });
+        if (
+          !claimCompleted ||
+          !attempt ||
+          !bot ||
+          bot.webhookSecretHash !== currentBot.webhookSecretHash ||
+          bot.generation !== currentBot.generation ||
+          bot.providerBotId !== providerBot.id
+        ) {
+          await quarantineStaleClaimCompletion(tx, {
+            providerBotId: providerBot.id,
+            reservation,
+            errorCode: "stale_completion",
+            now,
+          });
+          return "conflict" as const;
         }
-        if (bot.providerVerifiedAt || attempt.state !== "awaiting_telegram") return;
+        if (bot.providerVerifiedAt || attempt.state !== "awaiting_telegram") {
+          return "done" as const;
+        }
         if (attempt.expiresAt.getTime() <= now.getTime()) {
           await tx
             .update(notificationBotAttempts)
             .set({ state: "expired", secretCiphertext: null, updatedAt: now })
             .where(eq(notificationBotAttempts.id, attempt.id));
-          throw new AppError("notification_bot_link_expired", 409);
+          return "expired" as const;
         }
-        // Completion is fenced by the current attempt, generation, identity and
-        // webhook secret: a rotated or rewritten row never verifies a stale
-        // reservation and no other role or store may hold the identity.
-        if (
-          bot.generation !== currentBot.generation ||
-          bot.providerBotId !== providerBot.id ||
-          bot.webhookSecretHash !== currentBot.webhookSecretHash
-        ) {
-          throw new AppError("conflict", 409);
-        }
-        await assertProviderBotUnused(tx, {
-          botId: bot.id,
-          providerBotId: providerBot.id,
-        });
         await tx
           .update(notificationBots)
           .set({
@@ -607,8 +666,20 @@ export async function startNotificationBotLink(
           await tx.update(managedBotAttempts).set({ provisionedAt: now })
             .where(eq(managedBotAttempts.id, managedInput.id));
         }
+        return "done" as const;
       });
+      if (completionOutcome === "conflict") throw new AppError("conflict", 409);
+      if (completionOutcome === "expired") throw new AppError("notification_bot_link_expired", 409);
     } catch (error) {
+      if (!(error instanceof AppError)) {
+        await db.transaction(async (tx) => {
+          await recoverClaimAfterCompletionDbFailure(tx, {
+            providerBotId: providerBot.id,
+            reservation,
+            now,
+          });
+        }).catch(() => {});
+      }
       if (isUniqueViolation(error)) throw new AppError("notification_bot_taken", 409);
       throw error;
     }
@@ -683,15 +754,7 @@ export async function confirmNotificationBotLink(
       return { replayed: true as const, expired: false as const };
     }
 
-    // Lock store before bot row to match the global store -> channel lock order.
-    const [store] = await tx
-      .select({ id: stores.id, status: stores.status })
-      .from(stores)
-      .where(eq(stores.id, access.storeId))
-      .for("share")
-      .limit(1);
-    if (!store) throw new AppError("not_found", 404);
-    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+    await lockActiveStore(tx, access.storeId);
 
     const [bot] = await tx
       .select()
@@ -820,15 +883,7 @@ export async function disconnectNotificationBot(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) return { replayed: true as const };
-    // Lock store before bot row to match the global store -> channel lock order.
-    const [store] = await tx
-      .select({ id: stores.id, status: stores.status })
-      .from(stores)
-      .where(eq(stores.id, access.storeId))
-      .for("share")
-      .limit(1);
-    if (!store) throw new AppError("not_found", 404);
-    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+    await lockActiveStore(tx, access.storeId);
 
     const [bot] = await tx
       .select()
@@ -842,6 +897,16 @@ export async function disconnectNotificationBot(
       .for("update")
       .limit(1);
     if (!bot) throw new AppError("not_found", 404);
+
+    await handleClaimOnRowRewriteOrDisconnect(tx, {
+      role: "merchant",
+      storeId: access.storeId,
+      rowId: bot.id,
+      existingProviderBotId: bot.providerBotId,
+      incomingBotId: null,
+      reason: "disconnected",
+      now,
+    });
 
     const revokedWebhookSecret = generateChannelSecret();
     await tx
@@ -903,7 +968,6 @@ export async function testNotificationBot(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  const requestNow = input.now ?? new Date();
   const operation = `notifications.bot.test:${access.storeId}`;
 
   type PreparedTest =
@@ -914,6 +978,7 @@ export async function testNotificationBot(
         providerBotId: string;
         generation: number;
         activatedAt: Date;
+        testSeq: number;
         token: string;
         chatId: string;
         locale: string;
@@ -924,11 +989,12 @@ export async function testNotificationBot(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      const testedAt =
-        typeof existing.testedAt === "string" ? new Date(existing.testedAt) : requestNow;
+      // Preserve persisted original timestamp on replay; never invent one for
+      // legacy operation records that did not store `testedAt`.
+      const parsedMs =
+        typeof existing.testedAt === "string" ? Date.parse(existing.testedAt) : Number.NaN;
+      const testedAt = Number.isNaN(parsedMs) ? null : new Date(parsedMs);
       if (existing.status === "sending") {
-        // An in-flight operation has not failed; report an indeterminate
-        // status with the original timestamp without issuing a duplicate send.
         return {
           kind: "replay",
           result: {
@@ -954,15 +1020,7 @@ export async function testNotificationBot(
       };
     }
 
-    // Lock store before bot row to match the global store -> channel lock order.
-    const [store] = await tx
-      .select({ status: stores.status, locale: stores.defaultLocale })
-      .from(stores)
-      .where(eq(stores.id, storeId))
-      .for("share")
-      .limit(1);
-    if (!store) throw new AppError("not_found", 404);
-    if (store.status === "suspended") throw new AppError("store_suspended", 403);
+    const store = await lockActiveStore(tx, storeId);
 
     const [bot] = await tx
       .select()
@@ -995,24 +1053,39 @@ export async function testNotificationBot(
     });
     if (!recipient) throw new AppError("notification_bot_inactive", 409);
 
-    // Assign a monotonic test timestamp when `now` is not explicitly pinned so
-    // concurrent tests in the same millisecond remain strictly ordered.
+    // Derive monotonic admission sequence and timestamp from prior test
+    // operations (never `notificationBots.updatedAt`), so delayed completions
+    // or unrelated writes can never regress ordering.
+    const admittedTests = await tx
+      .select({ result: operationKeys.result })
+      .from(operationKeys)
+      .where(
+        and(
+          eq(operationKeys.operation, operation),
+          sql`${operationKeys.result}->>'botId' = ${bot.id}`,
+          sql`(${operationKeys.result}->>'generation')::int = ${recipient.generation}`,
+        ),
+      );
+    let maxSeq = 0;
+    let maxAdmittedTestedAtMs = 0;
+    for (const row of admittedTests) {
+      const seq = Number(row.result.testSeq);
+      if (Number.isSafeInteger(seq) && seq > maxSeq) maxSeq = seq;
+      const ms =
+        typeof row.result.testedAt === "string" ? Date.parse(row.result.testedAt) : Number.NaN;
+      if (!Number.isNaN(ms) && ms > maxAdmittedTestedAtMs) maxAdmittedTestedAtMs = ms;
+    }
+    const testSeq = maxSeq + 1;
     const testedAt =
       input.now ??
       new Date(
         Math.max(
           Date.now(),
           (bot.lastTestAt?.getTime() ?? 0) + 1,
-          bot.updatedAt.getTime() + 1,
+          maxAdmittedTestedAtMs + 1,
           recipient.activatedAt.getTime(),
         ),
       );
-    if (testedAt.getTime() > bot.updatedAt.getTime()) {
-      await tx
-        .update(notificationBots)
-        .set({ updatedAt: testedAt })
-        .where(eq(notificationBots.id, bot.id));
-    }
 
     // Snapshot the decrypted bot credential from the same locked row and
     // transaction that authorized the recipient.
@@ -1026,6 +1099,8 @@ export async function testNotificationBot(
         botId: bot.id,
         storeId,
         generation: recipient.generation,
+        activatedAt: recipient.activatedAt.toISOString(),
+        testSeq,
         status: "sending",
         testedAt: testedAt.toISOString(),
       },
@@ -1039,6 +1114,7 @@ export async function testNotificationBot(
       providerBotId: recipient.providerBotId,
       generation: recipient.generation,
       activatedAt: recipient.activatedAt,
+      testSeq,
       token,
       chatId: recipient.telegramChatId,
       locale: store.locale ?? "ar",
@@ -1081,6 +1157,8 @@ export async function testNotificationBot(
             botId: prepared.botId,
             storeId,
             generation: prepared.generation,
+            activatedAt: prepared.activatedAt.toISOString(),
+            testSeq: prepared.testSeq,
             status: "failed",
             errorCode: "internal",
             testedAt: prepared.testedAt.toISOString(),
@@ -1092,32 +1170,68 @@ export async function testNotificationBot(
   }
 
   await db.transaction(async (tx) => {
-    // The completion is fenced by bot identity, active status, generation,
-    // activation timestamp, and monotonic test timestamp so a delayed older
-    // test can never overwrite newer evidence or a replacement generation.
-    await tx
-      .update(notificationBots)
-      .set({
-        lastTestAt: prepared.testedAt,
-        lastTestStatus: status,
-        lastTestErrorCode: errorCode,
-        updatedAt: prepared.testedAt,
-      })
-      .where(
-        and(
-          eq(notificationBots.id, prepared.botId),
-          eq(notificationBots.storeId, storeId),
-          eq(notificationBots.status, "active"),
-          eq(notificationBots.generation, prepared.generation),
-          eq(notificationBots.activatedAt, prepared.activatedAt),
-          eq(notificationBots.providerBotId, prepared.providerBotId),
-          or(
-            isNull(notificationBots.lastTestAt),
-            lt(notificationBots.lastTestAt, prepared.activatedAt),
-            lt(notificationBots.lastTestAt, prepared.testedAt),
+    const [bot] = await tx
+      .select()
+      .from(notificationBots)
+      .where(eq(notificationBots.id, prepared.botId))
+      .for("update")
+      .limit(1);
+
+    if (
+      bot &&
+      bot.storeId === storeId &&
+      bot.status === "active" &&
+      bot.generation === prepared.generation &&
+      bot.activatedAt?.getTime() === prepared.activatedAt.getTime() &&
+      bot.providerBotId === prepared.providerBotId
+    ) {
+      const completedTests = await tx
+        .select({ result: operationKeys.result })
+        .from(operationKeys)
+        .where(
+          and(
+            eq(operationKeys.operation, operation),
+            sql`${operationKeys.result}->>'botId' = ${prepared.botId}`,
+            sql`(${operationKeys.result}->>'generation')::int = ${prepared.generation}`,
+            sql`${operationKeys.result}->>'activatedAt' = ${prepared.activatedAt.toISOString()}`,
+            sql`${operationKeys.result}->>'status' in ('sent', 'failed', 'unknown')`,
           ),
-        ),
-      );
+        );
+
+      const myTimeMs = prepared.testedAt.getTime();
+      const supersededByNewerCompletion =
+        (bot.lastTestAt !== null &&
+          bot.lastTestAt.getTime() >= prepared.activatedAt.getTime() &&
+          bot.lastTestAt.getTime() > myTimeMs) ||
+        completedTests.some((row) => {
+          const otherMs =
+            typeof row.result.testedAt === "string" ? Date.parse(row.result.testedAt) : Number.NaN;
+          const otherSeq = Number(row.result.testSeq);
+          if (Number.isNaN(otherMs)) return false;
+          if (otherMs > myTimeMs) return true;
+          return (
+            otherMs === myTimeMs &&
+            Number.isSafeInteger(otherSeq) &&
+            otherSeq > prepared.testSeq
+          );
+        });
+
+      if (!supersededByNewerCompletion) {
+        const nextUpdatedAt = new Date(
+          Math.max(bot.updatedAt.getTime(), myTimeMs, Date.now()),
+        );
+        await tx
+          .update(notificationBots)
+          .set({
+            lastTestAt: prepared.testedAt,
+            lastTestStatus: status,
+            lastTestErrorCode: errorCode,
+            updatedAt: nextUpdatedAt,
+          })
+          .where(eq(notificationBots.id, bot.id));
+      }
+    }
+
     await updateOperation(
       tx,
       actor!.userId,
@@ -1127,6 +1241,8 @@ export async function testNotificationBot(
         botId: prepared.botId,
         storeId,
         generation: prepared.generation,
+        activatedAt: prepared.activatedAt.toISOString(),
+        testSeq: prepared.testSeq,
         status,
         errorCode,
         testedAt: prepared.testedAt.toISOString(),

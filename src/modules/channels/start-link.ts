@@ -17,7 +17,19 @@ import {
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { isUniqueViolation } from "@/shared/postgres-errors";
-import { reserveProviderBotClaim } from "./provider-bot-claim";
+import {
+  admitClaimMutation,
+  completeClaimMutation,
+  assertIncomingBotClaimAvailable,
+  handleClaimOnRowRewriteOrDisconnect,
+  isDefinitePreEffectRejection,
+  quarantineStaleClaimCompletion,
+  recordClaimMutationFailure,
+  recoverClaimAfterCompletionDbFailure,
+  releaseReservedClaimBeforeMutation,
+  reserveProviderBotClaim,
+  type ClaimReservation,
+} from "./provider-bot-claim";
 import {
   decryptChannelSecret,
   encryptChannelSecret,
@@ -74,6 +86,7 @@ export async function startTelegramBotLink(
   const appOrigin = assertAppOrigin(input.appOrigin);
   const now = input.now ?? new Date();
   const operation = `channel.telegram.link:${access.storeId}`;
+  const allowWidgetQueries = process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
 
   type Prepared = {
     connection: ChannelConnection;
@@ -85,10 +98,6 @@ export async function startTelegramBotLink(
     id: input.managedProvisioningId, storeId, ownerId: actor!.userId, purpose: "storefront" as const, now,
   };
   const prepared = await db.transaction(async (tx): Promise<Prepared> => {
-    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
-    if (managed && managed.botId !== botToken.split(":")[0]) {
-      throw new AppError("channel_provider_error", 502);
-    }
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
@@ -119,6 +128,11 @@ export async function startTelegramBotLink(
       return { connection, attempt, replayed: true };
     }
 
+    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
+    if (managed && managed.botId !== botToken.split(":")[0]) {
+      throw new AppError("channel_provider_error", 502);
+    }
+
     const current = await tx
       .select()
       .from(channelConnections)
@@ -133,6 +147,26 @@ export async function startTelegramBotLink(
     const existingConnection = current[0] ?? null;
     if (existingConnection?.status === "active") {
       throw new AppError("channel_already_connected", 409);
+    }
+
+    await assertIncomingBotClaimAvailable(tx, {
+      role: "storefront",
+      storeId: access.storeId,
+      targetRowId: existingConnection?.id ?? null,
+      incomingBotId: botToken.split(":")[0] ?? null,
+      now,
+    });
+
+    if (existingConnection?.providerBotId) {
+      await handleClaimOnRowRewriteOrDisconnect(tx, {
+        role: "storefront",
+        storeId: access.storeId,
+        rowId: existingConnection.id,
+        existingProviderBotId: existingConnection.providerBotId,
+        incomingBotId: botToken.split(":")[0] ?? null,
+        reason: "superseded_linking",
+        now,
+      });
     }
 
     const connectionId = existingConnection?.id ?? randomUUID();
@@ -270,19 +304,22 @@ export async function startTelegramBotLink(
       throw error;
     }
 
-    // Reserve the verified provider identity before any external webhook
-    // configuration. The shared claim serializes competing reservations across
-    // storefront and merchant roles; the row is fenced by its webhook secret.
+    // Reserve the verified provider identity globally before any external webhook
+    // check or configuration.
+    let reservation: ClaimReservation;
     try {
-      await db.transaction(async (tx) => {
+      reservation = await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
-        await reserveProviderBotClaim(tx, {
+        return reserveProviderBotClaim(tx, {
           role: "storefront",
           rowId: currentConnection.id,
           storeId: currentConnection.storeId,
           providerBotId: bot.id,
           botUsername: bot.username,
+          webhookUrl: currentConnection.webhookUrl,
           webhookSecretHash: currentConnection.webhookSecretHash,
+          allowWidgetQueries,
+          generation: 1,
           now,
         });
       });
@@ -296,13 +333,67 @@ export async function startTelegramBotLink(
       if (previousUrl && previousUrl !== currentConnection.webhookUrl) {
         throw new AppError("channel_webhook_conflict", 409);
       }
+    } catch (error) {
+      const errorCode =
+        error instanceof AppError
+          ? error.code
+          : error instanceof TelegramProviderError
+            ? error.code
+            : "provider_error";
+      await db.transaction(async (tx) => {
+        await releaseReservedClaimBeforeMutation(tx, {
+          role: "storefront",
+          rowId: currentConnection.id,
+          storeId: currentConnection.storeId,
+          providerBotId: bot.id,
+          webhookSecretHash: currentConnection.webhookSecretHash,
+          reservation,
+          errorCode,
+          clearOwnBotId: true,
+          now,
+        });
+      });
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("channel_provider_error", 502);
+      }
+      throw error;
+    }
+
+    await db.transaction(async (tx) => {
+      if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+      await admitClaimMutation(tx, {
+        role: "storefront",
+        rowId: currentConnection.id,
+        storeId: currentConnection.storeId,
+        providerBotId: bot.id,
+        webhookUrl: currentConnection.webhookUrl,
+        webhookSecretHash: currentConnection.webhookSecretHash,
+        generation: 1,
+        reservation,
+        now,
+      });
+    });
+
+    try {
       await input.provider.setWebhook({
         token,
         url: currentConnection.webhookUrl,
         secretToken: webhookSecret,
-        allowWidgetQueries: process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true",
+        allowWidgetQueries,
       });
     } catch (error) {
+      const definitePreEffectRejection = isDefinitePreEffectRejection(error);
+      const errorCode = error instanceof TelegramProviderError ? error.code : "internal";
+      await db.transaction(async (tx) => {
+        await recordClaimMutationFailure(tx, {
+          providerBotId: bot.id,
+          reservation,
+          definitePreEffectRejection,
+          errorCode,
+          now,
+        });
+      });
       if (error instanceof AppError) throw error;
       if (error instanceof TelegramProviderError) {
         throw new AppError("channel_provider_error", 502);
@@ -311,8 +402,7 @@ export async function startTelegramBotLink(
     }
 
     try {
-      let expired = false;
-      await db.transaction(async (tx) => {
+      const completionOutcome = await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
         const [connection] = await tx
           .select()
@@ -326,26 +416,35 @@ export async function startTelegramBotLink(
           .where(eq(channelLinkAttempts.id, currentAttempt.id))
           .for("update")
           .limit(1);
-        if (!attempt || !connection) throw new AppError("conflict", 409);
-        if (connection.webhookSecretHash !== currentConnection.webhookSecretHash) {
-          throw new AppError("conflict", 409);
+        const claimCompleted = await completeClaimMutation(tx, {
+          providerBotId: bot.id,
+          reservation,
+          now,
+        });
+        if (
+          !claimCompleted ||
+          !attempt ||
+          !connection ||
+          connection.webhookSecretHash !== currentConnection.webhookSecretHash ||
+          connection.providerBotId !== bot.id
+        ) {
+          await quarantineStaleClaimCompletion(tx, {
+            providerBotId: bot.id,
+            reservation,
+            errorCode: "stale_completion",
+            now,
+          });
+          return "conflict" as const;
         }
-        if (connection.providerVerifiedAt || attempt.state !== "awaiting_telegram") return;
+        if (connection.providerVerifiedAt || attempt.state !== "awaiting_telegram") {
+          return "done" as const;
+        }
         if (attempt.expiresAt.getTime() <= now.getTime()) {
           await tx
             .update(channelLinkAttempts)
             .set({ state: "expired", secretCiphertext: null, updatedAt: now })
             .where(eq(channelLinkAttempts.id, attempt.id));
-          expired = true;
-          return;
-        }
-        // Completion is fenced by the current attempt, identity and webhook
-        // secret: a rewritten row must never verify an abandoned reservation.
-        if (
-          connection.providerBotId !== bot.id ||
-          connection.webhookSecretHash !== currentConnection.webhookSecretHash
-        ) {
-          throw new AppError("conflict", 409);
+          return "expired" as const;
         }
         await tx
           .update(channelConnections)
@@ -359,9 +458,20 @@ export async function startTelegramBotLink(
           await tx.update(managedBotAttempts).set({ provisionedAt: now })
             .where(eq(managedBotAttempts.id, managedInput.id));
         }
+        return "done" as const;
       });
-      if (expired) throw new AppError("channel_link_expired", 409);
+      if (completionOutcome === "conflict") throw new AppError("conflict", 409);
+      if (completionOutcome === "expired") throw new AppError("channel_link_expired", 409);
     } catch (error) {
+      if (!(error instanceof AppError)) {
+        await db.transaction(async (tx) => {
+          await recoverClaimAfterCompletionDbFailure(tx, {
+            providerBotId: bot.id,
+            reservation,
+            now,
+          });
+        }).catch(() => {});
+      }
       if (isUniqueViolation(error)) throw new AppError("channel_bot_taken", 409);
       throw error;
     }

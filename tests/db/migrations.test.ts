@@ -1,12 +1,23 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import postgres from "postgres";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { migrateDatabase } from "../../src/db/migrate";
-import { notificationIntents, orders } from "../../src/db/schema";
+import * as schema from "../../src/db/schema";
+import { notificationIntents, orders, providerBotClaims, memberships, stores } from "../../src/db/schema";
+import {
+  createTelegramProvider,
+  disconnectStorefrontBot,
+  startTelegramBotLink,
+  type TelegramProvider,
+} from "../../src/modules/channels";
+import { webhookConfigFingerprint } from "../../src/modules/channels/provider-bot-claim";
+import { hashChannelSecret } from "../../src/modules/channels/secret-box";
 import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken } from "../../src/modules/identity";
 import { confirmCheckout } from "../../src/modules/checkout";
 import { acceptInvitation, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
@@ -56,6 +67,7 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
         { table_name: "commercial_evidence" }, { table_name: "discovery_notes" }, { table_name: "value_observations" },
       ]);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -119,6 +131,7 @@ test("0030 keeps an active 0029 store and its unconfirmed quote compatible witho
       await expect(confirmCheckout(db, { storeId, buyerId }, { checkoutKey, expectedVersion: 1 }))
         .resolves.toMatchObject({ replayed: false, order: { totalMinor: 5000 } });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -199,6 +212,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "orders",
       "product_skus",
       "products",
+      "provider_bot_claims",
       "scheduler_leases",
       "sessions",
       "store_shipping_zones",
@@ -210,7 +224,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(32);
+    expect(Number(before[0].count)).toBe(33);
   } finally {
     await firstConnection.close();
   }
@@ -222,7 +236,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(32);
+    expect(Number(after[0].count)).toBe(33);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -282,6 +296,7 @@ test("P06 upgrades populated 0016 data while keeping the buyer and unfinished ch
         update_bot: "900001", update_status: "processed", cart_revision: 4,
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -309,6 +324,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
+            and table_name <> 'provider_bot_claims'
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
@@ -344,6 +360,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
+            and c.relname <> 'provider_bot_claims'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and con.conname <> 'sessions_mfa_evidence_pair'
@@ -386,6 +403,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       ]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -430,6 +448,7 @@ test("0022 upgrades populated 0021 stores with empty label overrides and keeps e
         storefront_label_overrides: {},
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -543,6 +562,7 @@ test("0023 upgrades populated 0022 checkout and orders with delivery defaults re
       `);
       expect(await db.select().from(orders)).toHaveLength(2);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -631,6 +651,7 @@ test("0024 upgrades populated 0023 stores, quotes and orders with tracking enabl
       `);
       expect(await db.select().from(orders)).toHaveLength(2);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -714,6 +735,7 @@ test("0025 upgrades populated 0024 stores with delivery name required and keeps 
         delivery_customer_name_requirement: "required",
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -742,6 +764,7 @@ test("0021 preserves a legacy prompt and leaves it native-reply only", async () 
       `);
       expect(row).toEqual({ context: { kind: "store" }, telegram_message_id: "100", input_revision: null });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -769,7 +792,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 32 });
+      expect(ledger).toEqual({ count: 33 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -777,6 +800,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       expect(updated).toEqual({ name: "Legacy writer", delivery_customer_name_requirement: "required" });
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -814,6 +838,7 @@ test("0027 upgrades populated 0026, preserving merchant sessions without grantin
       expect(await db.execute(sql`select user_id from founder_mfa_factors`)).toHaveLength(0);
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -845,6 +870,7 @@ test("0028 upgrades populated 0027 and preserves login and recovery challenges",
       const upgraded = await db.execute(sql`select * from founder_mfa_challenges order by purpose`);
       expect(Array.from(upgraded)).toEqual(Array.from(original, (row) => ({ ...row, encrypted_seed: null })));
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -896,10 +922,294 @@ test("0029 lets a founder add proof without changing a historical invitation or 
       expect(await acceptInvitation(db, { token, verificationCode: prepared.verificationCode, password }))
         .toMatchObject({ user: { email }, newAccount: true });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
   } finally {
     await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 upgrades populated 0031 conservatively, preserves uncertainty, and replays cleanly", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-claims-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 31);
+    const database = await createDisposableDatabase("claims_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const [pendingStore] = await db.execute<{ id: string }>(sql`
+        insert into stores (name, created_by)
+        values ('Pending Legacy Store', ${fixture.first.user.id})
+        returning id
+      `);
+      const nowIso = new Date().toISOString();
+      await db.execute(sql`
+        update notification_bots
+        set provider_verified_at = ${nowIso}::timestamptz
+        where id = ${fixture.first.merchantBot.id}
+      `);
+      const pendingUrl = "https://nokmel.test/api/channels/telegram/pending/webhook";
+      const pendingHash = hashChannelSecret("pending-legacy-secret");
+      const [pendingConn] = await db.execute<{ id: string }>(sql`
+        insert into channel_connections (
+          store_id, provider, status, webhook_url, webhook_secret_hash, webhook_secret_ciphertext,
+          bot_token_ciphertext, provider_bot_id, bot_username, provider_verified_at,
+          linked_by_user_id, created_at, updated_at
+        )
+        values (
+          ${pendingStore.id}, 'telegram', 'linking', ${pendingUrl}, ${pendingHash},
+          'legacy-cipher-sec', 'legacy-cipher-tok', '81199', 'legacy_pending_bot', null,
+          ${fixture.first.user.id}, ${nowIso}::timestamptz, ${nowIso}::timestamptz
+        )
+        returning id
+      `);
+
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+
+      const claims = await db.select().from(providerBotClaims);
+      const sfClaim = claims.find((c) => c.providerBotId === fixture.first.storeBot.providerBotId);
+      const merchantClaim = claims.find((c) => c.providerBotId === fixture.first.merchantBot.providerBotId);
+      const pendingClaim = claims.find((c) => c.providerBotId === "81199");
+
+      expect(sfClaim).toMatchObject({
+        role: "storefront",
+        phase: "uncertain",
+        unresolvedExternalEffect: true,
+        storeId: fixture.first.storeId,
+      });
+      expect(sfClaim?.configFingerprint).toBe(
+        webhookConfigFingerprint({
+          role: "storefront",
+          storeId: fixture.first.storeId,
+          targetRowId: sfClaim!.targetRowId,
+          webhookUrl: sfClaim!.webhookUrl,
+          webhookSecretHash: sfClaim!.webhookSecretHash,
+          allowWidgetQueries: false,
+        }),
+      );
+
+      expect(merchantClaim).toMatchObject({
+        role: "merchant",
+        phase: "completed",
+        unresolvedExternalEffect: true,
+        storeId: fixture.first.storeId,
+      });
+      expect(pendingClaim).toMatchObject({
+        role: "storefront",
+        phase: "uncertain",
+        unresolvedExternalEffect: true,
+        storeId: pendingStore.id,
+        targetRowId: pendingConn.id,
+      });
+
+      const ownerPrincipal = {
+        userId: fixture.first.user.id,
+        email: fixture.first.user.email,
+        sessionId: randomUUID(),
+        isPlatformAdmin: false,
+        csrfTokenHash: "fixture",
+        sessionExpiresAt: new Date(Date.now() + 3_600_000),
+      };
+      vi.stubEnv("APP_ORIGIN", "https://nokmel.test");
+      vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", "https://telegram.nokmel.test");
+      vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+
+      const fakeProvider: TelegramProvider = {
+        ...createTelegramProvider(),
+        getMe: vi.fn(async ({ token }) => ({
+          id: token.split(":")[0] ?? "",
+          username: "reclaimed_bot",
+        })),
+        getWebhookUrl: vi.fn(async () => ""),
+        setWebhook: vi.fn(async () => undefined),
+        sendMessage: vi.fn(async () => ({ messageId: 101 })),
+      };
+
+      const [otherStore] = await db.insert(stores).values({
+        name: "Owner Second Store",
+        createdBy: fixture.first.user.id,
+      }).returning();
+      await db.insert(memberships).values({
+        storeId: otherStore.id,
+        userId: fixture.first.user.id,
+        role: "owner",
+      });
+
+      // Cross-store takeover of backfilled storefront bot 81101 must fail closed.
+      await expect(
+        startTelegramBotLink(db, ownerPrincipal, {
+          storeId: otherStore.id,
+          botToken: "81101:AAcrossStoreBackfillToken",
+          appOrigin: "https://nokmel.test",
+          operationKey: randomUUID(),
+          provider: fakeProvider,
+        }),
+      ).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+      expect(fakeProvider.setWebhook).not.toHaveBeenCalled();
+
+      // Disconnecting 81101 leaves an uncertain tombstone blocking cross-store takeover.
+      await disconnectStorefrontBot(db, ownerPrincipal, fixture.first.storeId);
+      const [tombstone] = await db.execute<{ phase: string; unresolved_external_effect: boolean }>(sql`
+        select phase, unresolved_external_effect
+        from provider_bot_claims
+        where provider_bot_id = '81101'
+      `);
+      expect(tombstone).toEqual({ phase: "uncertain", unresolved_external_effect: true });
+      await expect(
+        startTelegramBotLink(db, ownerPrincipal, {
+          storeId: otherStore.id,
+          botToken: "81101:AAafterDisconnectToken",
+          appOrigin: "https://nokmel.test",
+          operationKey: randomUUID(),
+          provider: fakeProvider,
+        }),
+      ).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+    } finally {
+      vi.unstubAllEnvs();
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 preflight fails closed on duplicate provider_bot_id across roles", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-claims-conflict-"));
+  try {
+    await copyLegacyMigrations(legacy, 31);
+    const database = await createDisposableDatabase("claims_conflict", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const [dupStore] = await db.execute<{ id: string }>(sql`
+        insert into stores (name, created_by)
+        values ('Duplicate Claim Store', ${fixture.first.user.id})
+        returning id
+      `);
+      const nowIso = new Date().toISOString();
+      // 81101 already exists in channel_connections (storefront); insert duplicate as merchant bot.
+      await db.execute(sql`
+        insert into notification_bots (
+          store_id, provider, status, webhook_url, webhook_secret_hash, webhook_secret_ciphertext,
+          bot_token_ciphertext, provider_bot_id, bot_username, created_by_user_id, created_at, updated_at
+        )
+        values (
+          ${dupStore.id}, 'telegram', 'active',
+          'https://nokmel.test/api/channels/telegram/notifications/dup/webhook',
+          ${hashChannelSecret("dup-secret")}, 'dup-sec-cipher', 'dup-tok-cipher',
+          '81101', 'dup_bot', ${fixture.first.user.id}, ${nowIso}::timestamptz, ${nowIso}::timestamptz
+        )
+      `);
+      await expect(migrateDatabase(database.url, migrations)).rejects.toThrow(
+        /provider_bot_claims_preflight_cross_role_conflict/i,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 least-privilege runtime grant supports link/disconnect and blocks identity/truncate writes", async () => {
+  const adminDb = openDatabase(disposable.url);
+  const roleName = `nokmel_claims_rt_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const runtimeSql = postgres(disposable.url, { max: 1, onnotice: () => {} });
+  try {
+    const founder = await bootstrapFirstAdmin(adminDb.db, {
+      email: "claims-runtime-owner@example.test",
+      password: "runtime-role-test-password",
+    });
+    const [store] = await adminDb.db.insert(stores).values({
+      name: "Runtime Claim Store",
+      createdBy: founder.id,
+    }).returning();
+    await adminDb.db.insert(memberships).values({
+      storeId: store.id,
+      userId: founder.id,
+      role: "owner",
+    });
+    const ownerPrincipal = {
+      userId: founder.id,
+      email: "claims-runtime-owner@example.test",
+      sessionId: randomUUID(),
+      isPlatformAdmin: false,
+      csrfTokenHash: "fixture",
+      sessionExpiresAt: new Date(Date.now() + 3_600_000),
+    };
+
+    await adminDb.db.execute(sql.raw(`create role "${roleName}" noinherit login`));
+    await adminDb.db.execute(sql.raw(`grant usage on schema public to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant select, update (status) on table public.users to "${roleName}"`));
+    await adminDb.db.execute(
+      sql.raw(
+        `grant select, insert, update, delete on table
+          public.stores, public.memberships, public.operation_keys,
+          public.channel_connections, public.channel_link_attempts,
+          public.managed_bot_attempts, public.notification_bots
+        to "${roleName}"`,
+      ),
+    );
+    await adminDb.db.execute(
+      sql.raw(`grant select, insert, delete on table public.provider_bot_claims to "${roleName}"`),
+    );
+    await adminDb.db.execute(
+      sql.raw(
+        `grant update (
+          claim_nonce, webhook_url, webhook_secret_hash, allow_widget_queries, config_fingerprint,
+          generation, phase, unresolved_external_effect, lease_until, last_error_code, updated_at
+        ) on table public.provider_bot_claims to "${roleName}"`,
+      ),
+    );
+
+    vi.stubEnv("APP_ORIGIN", "https://nokmel.test");
+    vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", "https://telegram.nokmel.test");
+    vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+
+    await runtimeSql`select set_config('role', ${roleName}, false)`;
+    const runtimeDb = drizzle(runtimeSql, { schema }) as unknown as typeof adminDb.db;
+    const fakeProvider: TelegramProvider = {
+      ...createTelegramProvider(),
+      getMe: vi.fn(async () => ({ id: "93101", username: "rt_claim_bot" })),
+      getWebhookUrl: vi.fn(async () => ""),
+      setWebhook: vi.fn(async () => undefined),
+      sendMessage: vi.fn(async () => ({ messageId: 101 })),
+    };
+
+    await expect(
+      startTelegramBotLink(runtimeDb, ownerPrincipal, {
+        storeId: store.id,
+        botToken: "93101:AAleastPrivilegeRuntimeToken",
+        appOrigin: "https://nokmel.test",
+        operationKey: randomUUID(),
+        provider: fakeProvider,
+      }),
+    ).resolves.toMatchObject({ botUsername: "rt_claim_bot" });
+
+    await expect(disconnectStorefrontBot(runtimeDb, ownerPrincipal, store.id)).resolves.toBeUndefined();
+
+    await expect(
+      runtimeSql`
+        update provider_bot_claims
+        set store_id = ${randomUUID()}
+        where provider_bot_id = '93101'
+      `,
+    ).rejects.toMatchObject({ code: "42501" });
+
+    await expect(runtimeSql`truncate table provider_bot_claims`).rejects.toMatchObject({
+      code: "42501",
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await runtimeSql.end({ timeout: 5 }).catch(() => undefined);
+    await adminDb.db.execute(sql.raw(`drop owned by "${roleName}"`)).catch(() => undefined);
+    await adminDb.db.execute(sql.raw(`drop role if exists "${roleName}"`)).catch(() => undefined);
+    await adminDb.close();
   }
 });

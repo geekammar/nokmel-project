@@ -1002,6 +1002,46 @@ export const managedBotAttempts = pgTable(
 
 export type ManagedBotAttempt = typeof managedBotAttempts.$inferSelect;
 
+export const providerBotClaims = pgTable(
+  "provider_bot_claims",
+  {
+    provider: channelProvider("provider").notNull().default("telegram"),
+    providerBotId: text("provider_bot_id").notNull(),
+    storeId: uuid("store_id").notNull(),
+    role: text("role").$type<"storefront" | "merchant">().notNull(),
+    targetRowId: uuid("target_row_id").notNull(),
+    claimNonce: uuid("claim_nonce").notNull(),
+    webhookUrl: text("webhook_url").notNull(),
+    webhookSecretHash: text("webhook_secret_hash").notNull(),
+    allowWidgetQueries: boolean("allow_widget_queries").notNull().default(false),
+    configFingerprint: text("config_fingerprint").notNull(),
+    generation: integer("generation").notNull().default(1),
+    phase: text("phase")
+      .$type<"reserved" | "mutating" | "completed" | "uncertain">()
+      .notNull()
+      .default("reserved"),
+    unresolvedExternalEffect: boolean("unresolved_external_effect").notNull().default(false),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
+    lastErrorCode: text("last_error_code"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.provider, table.providerBotId] }),
+    index("provider_bot_claims_store_role_idx").on(table.storeId, table.role),
+    index("provider_bot_claims_target_row_idx").on(table.targetRowId),
+    check("provider_bot_claims_role", sql`${table.role} in ('storefront', 'merchant')`),
+    check(
+      "provider_bot_claims_phase",
+      sql`${table.phase} in ('reserved', 'mutating', 'completed', 'uncertain')`,
+    ),
+    check("provider_bot_claims_generation_positive", sql`${table.generation} > 0`),
+    check("provider_bot_claims_bot_id_numeric", sql`${table.providerBotId} ~ '^[0-9]{1,20}$'`),
+  ],
+);
+
+export type ProviderBotClaim = typeof providerBotClaims.$inferSelect;
+
 export const channelConnections = pgTable(
   "channel_connections",
   {

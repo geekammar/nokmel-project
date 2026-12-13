@@ -1,6 +1,8 @@
 import { and, eq, gt, isNull, or } from "drizzle-orm";
-import { channelConnections, managedBotAttempts, notificationBots, stores } from "@/db/schema";
-import type { Database } from "@/db/types";
+import {
+  channelConnections, managedBotAttempts, notificationBots, providerBotClaims, stores,
+} from "@/db/schema";
+import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
@@ -8,11 +10,82 @@ import { activeManagedOwner } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
+  admitClaimMutation, completeClaimMutation, isDefinitePreEffectRejection,
+  quarantineStaleClaimCompletion, recordClaimMutationFailure,
+  recoverClaimAfterCompletionDbFailure, releaseReservedClaimBeforeMutation,
+  reserveProviderBotClaim, webhookConfigFingerprint, type ClaimReservation,
+} from "./provider-bot-claim";
+import {
   decryptChannelSecret, encryptChannelSecret, generateChannelSecret, hashChannelSecret,
   verifyChannelSecret,
 } from "./secret-box";
 import { TelegramProviderError, type TelegramManagerProvider, type TelegramProvider } from "./telegram-provider";
 import { assertAppOrigin, assertWebhookSecretHeader } from "./validation";
+
+const START_IN_FLIGHT_LEASE_MS = 15_000;
+
+type ManagerStartMarker =
+  | { kind: "none" }
+  | { kind: "pending"; updateId: string; leaseUntilMs: number }
+  | { kind: "sent" | "ambiguous"; updateId: string }
+  | { kind: "legacy"; updateId: string };
+
+function parseManagerStartMarker(raw: string | null): ManagerStartMarker {
+  if (!raw) return { kind: "none" };
+  const pending = /^pending:([^:]+):(\d+)$/.exec(raw);
+  if (pending) {
+    return {
+      kind: "pending",
+      updateId: pending[1],
+      leaseUntilMs: Number(pending[2]),
+    };
+  }
+  const sent = /^sent:(.+)$/.exec(raw);
+  if (sent) return { kind: "sent", updateId: sent[1] };
+  const ambiguous = /^ambiguous:(.+)$/.exec(raw);
+  if (ambiguous) return { kind: "ambiguous", updateId: ambiguous[1] };
+  return { kind: "legacy", updateId: raw };
+}
+
+async function lockManagedTargetBot(
+  tx: Transaction,
+  purpose: ManagedBotPurpose,
+  storeId: string,
+  botId: string,
+) {
+  if (purpose === "storefront") {
+    const [row] = await tx.select({
+      id: channelConnections.id,
+      status: channelConnections.status,
+      token: channelConnections.botTokenCiphertext,
+      webhookUrl: channelConnections.webhookUrl,
+      webhookSecret: channelConnections.webhookSecretCiphertext,
+      webhookSecretHash: channelConnections.webhookSecretHash,
+      botUsername: channelConnections.botUsername,
+    }).from(channelConnections).where(and(
+      eq(channelConnections.storeId, storeId),
+      eq(channelConnections.provider, "telegram"),
+      eq(channelConnections.providerBotId, botId),
+    )).for("update").limit(1);
+    return row ? { ...row, generation: 1 } : null;
+  }
+
+  const [row] = await tx.select({
+    id: notificationBots.id,
+    status: notificationBots.status,
+    token: notificationBots.botTokenCiphertext,
+    webhookUrl: notificationBots.webhookUrl,
+    webhookSecret: notificationBots.webhookSecretCiphertext,
+    webhookSecretHash: notificationBots.webhookSecretHash,
+    botUsername: notificationBots.botUsername,
+    generation: notificationBots.generation,
+  }).from(notificationBots).where(and(
+    eq(notificationBots.storeId, storeId),
+    eq(notificationBots.provider, "telegram"),
+    eq(notificationBots.providerBotId, botId),
+  )).for("update").limit(1);
+  return row ?? null;
+}
 
 export async function handleManagedBotWebhook(db: Database, input: {
   purpose: ManagedBotPurpose;
@@ -51,9 +124,18 @@ export async function handleManagedBotWebhook(db: Database, input: {
       .where(and(scope, match)).limit(1);
     if (!known) return;
     const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
+    const role = input.purpose;
+    const allowWidgetQueries =
+      input.purpose === "storefront" && process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
+
     const snapshot = await db.transaction(async (tx) => {
+      const [candidate] = await tx.select({ id: managedBotAttempts.id, storeId: managedBotAttempts.storeId })
+        .from(managedBotAttempts).where(and(scope, match, eq(managedBotAttempts.id, known.id))).limit(1);
+      if (!candidate) return null;
+      await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, candidate.storeId)).for("share").limit(1);
+
       const [attempt] = await tx.select().from(managedBotAttempts)
-        .where(and(scope, match, eq(managedBotAttempts.id, known.id))).for("update").limit(1);
+        .where(and(scope, match, eq(managedBotAttempts.id, candidate.id))).for("update").limit(1);
       if (!attempt?.telegramUserId) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
@@ -61,16 +143,17 @@ export async function handleManagedBotWebhook(db: Database, input: {
           .where(eq(managedBotAttempts.id, attempt.id));
       }
       if (!attempt.childBotId) return null;
-      const where = and(eq(bots.storeId, attempt.storeId), eq(bots.providerBotId, event.botId));
-      const [bot] = await tx.select({
-        id: bots.id,
-        status: bots.status,
-        token: bots.botTokenCiphertext,
-        webhookUrl: bots.webhookUrl,
-        webhookSecret: bots.webhookSecretCiphertext,
-      }).from(bots).where(where).for("update").limit(1);
+
+      const bot = await lockManagedTargetBot(tx, input.purpose, attempt.storeId, event.botId);
       if (!bot || bot.status === "revoked" || bot.status === "suspended") return null;
+
+      const [claim] = await tx.select().from(providerBotClaims).where(and(
+        eq(providerBotClaims.provider, "telegram"),
+        eq(providerBotClaims.providerBotId, event.botId),
+      )).for("update").limit(1);
+
       if (revoke) {
+        const where = and(eq(bots.id, bot.id), eq(bots.storeId, attempt.storeId), eq(bots.providerBotId, event.botId));
         const secret = generateChannelSecret();
         const values = {
           botTokenCiphertext: encryptChannelSecret(generateChannelSecret()),
@@ -87,16 +170,54 @@ export async function handleManagedBotWebhook(db: Database, input: {
           await tx.update(notificationBots).set({ ...values, status: "revoked" }).where(where);
           await deactivateMerchantTargetTx(tx, { storeId: attempt.storeId, now });
         }
+        if (claim) {
+          await tx.update(providerBotClaims).set({
+            phase: "uncertain",
+            unresolvedExternalEffect: true,
+            lastErrorCode: "owner_revoked",
+            updatedAt: now,
+          }).where(and(
+            eq(providerBotClaims.provider, "telegram"),
+            eq(providerBotClaims.providerBotId, event.botId),
+            eq(providerBotClaims.claimNonce, claim.claimNonce),
+          ));
+        }
         return null;
+      }
+
+      const configFingerprint = webhookConfigFingerprint({
+        role,
+        storeId: attempt.storeId,
+        targetRowId: bot.id,
+        webhookUrl: bot.webhookUrl,
+        webhookSecretHash: bot.webhookSecretHash,
+        allowWidgetQueries,
+      });
+      if (claim) {
+        if (claim.storeId !== attempt.storeId || claim.role !== role || claim.targetRowId !== bot.id) {
+          throw new AppError("conflict", 409);
+        }
+        if (claim.phase === "mutating" && claim.leaseUntil.getTime() > now.getTime()) {
+          throw new AppError("conflict", 409);
+        }
+        if (
+          (claim.phase === "uncertain" || claim.phase === "mutating" || claim.unresolvedExternalEffect) &&
+          claim.configFingerprint !== configFingerprint
+        ) {
+          throw new AppError("conflict", 409);
+        }
       }
 
       return {
         attemptId: attempt.id,
         storeId: attempt.storeId,
         botRowId: bot.id,
+        botUsername: bot.botUsername ?? event.botId,
         currentTokenCiphertext: bot.token,
         webhookUrl: bot.webhookUrl,
         webhookSecretCiphertext: bot.webhookSecret,
+        webhookSecretHash: bot.webhookSecretHash,
+        generation: bot.generation,
       };
     });
     if (!snapshot) return;
@@ -110,56 +231,244 @@ export async function handleManagedBotWebhook(db: Database, input: {
           (await input.provider.getMe({ token })).id !== event.botId) {
         throw new AppError("channel_provider_error", 502);
       }
-      const previous = await input.provider.getWebhookUrl({ token });
-      if (previous && previous !== snapshot.webhookUrl) throw new AppError("channel_webhook_conflict", 409);
-      await input.provider.setWebhook({
-        token,
-        url: snapshot.webhookUrl,
-        secretToken: decryptChannelSecret(snapshot.webhookSecretCiphertext),
-        allowWidgetQueries: input.purpose === "storefront" && process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true",
-      });
     } catch (error) {
       if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
       throw error;
     }
 
-    await db.transaction(async (tx) => {
+    const reservation: ClaimReservation | null = await db.transaction(async (tx) => {
+      await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, snapshot.storeId)).for("share").limit(1);
       const [attempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
         scope,
         eq(managedBotAttempts.id, snapshot.attemptId),
         eq(managedBotAttempts.childBotId, event.botId),
         eq(managedBotAttempts.telegramUserId, event.userId),
+        isNull(managedBotAttempts.revokedAt),
       )).for("update").limit(1);
-      if (!attempt) return;
-      const where = and(
-        eq(bots.id, snapshot.botRowId),
-        eq(bots.storeId, snapshot.storeId),
-        eq(bots.providerBotId, event.botId),
-        eq(bots.webhookUrl, snapshot.webhookUrl),
-        eq(bots.webhookSecretCiphertext, snapshot.webhookSecretCiphertext),
-      );
-      const [bot] = await tx.select({ status: bots.status }).from(bots).where(where).for("update").limit(1);
-      if (!bot || bot.status === "revoked" || bot.status === "suspended") return;
-      await tx.update(bots).set({ botTokenCiphertext: encryptChannelSecret(token), updatedAt: now })
-        .where(where);
+      if (!attempt) return null;
+
+      const bot = await lockManagedTargetBot(tx, input.purpose, snapshot.storeId, event.botId);
+      if (
+        !bot ||
+        bot.id !== snapshot.botRowId ||
+        bot.status === "revoked" ||
+        bot.status === "suspended" ||
+        bot.token !== snapshot.currentTokenCiphertext ||
+        bot.generation !== snapshot.generation ||
+        bot.webhookUrl !== snapshot.webhookUrl ||
+        bot.webhookSecretHash !== snapshot.webhookSecretHash
+      ) {
+        return null;
+      }
+
+      return reserveProviderBotClaim(tx, {
+        role,
+        rowId: snapshot.botRowId,
+        storeId: snapshot.storeId,
+        providerBotId: event.botId,
+        botUsername: snapshot.botUsername,
+        webhookUrl: snapshot.webhookUrl,
+        webhookSecretHash: snapshot.webhookSecretHash,
+        allowWidgetQueries,
+        generation: snapshot.generation,
+        now,
+        skipOwnRowUpdate: true,
+      });
     });
+    if (!reservation) return;
+
+    try {
+      const previous = await input.provider.getWebhookUrl({ token });
+      if (previous && previous !== snapshot.webhookUrl) {
+        throw new AppError("channel_webhook_conflict", 409);
+      }
+    } catch (error) {
+      await db.transaction(async (tx) => {
+        await releaseReservedClaimBeforeMutation(tx, {
+          role,
+          rowId: snapshot.botRowId,
+          storeId: snapshot.storeId,
+          providerBotId: event.botId,
+          webhookSecretHash: snapshot.webhookSecretHash,
+          reservation,
+          errorCode: error instanceof TelegramProviderError ? error.code : "channel_webhook_conflict",
+          clearOwnBotId: false,
+          now,
+        });
+      });
+      if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+      throw error;
+    }
+
+    const admitted = await db.transaction(async (tx) => {
+      await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, snapshot.storeId)).for("share").limit(1);
+      const [attempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+        scope,
+        eq(managedBotAttempts.id, snapshot.attemptId),
+        eq(managedBotAttempts.childBotId, event.botId),
+        eq(managedBotAttempts.telegramUserId, event.userId),
+        isNull(managedBotAttempts.revokedAt),
+      )).for("update").limit(1);
+      const bot = await lockManagedTargetBot(tx, input.purpose, snapshot.storeId, event.botId);
+      if (
+        !attempt ||
+        !bot ||
+        bot.id !== snapshot.botRowId ||
+        bot.status === "revoked" ||
+        bot.status === "suspended" ||
+        bot.token !== snapshot.currentTokenCiphertext ||
+        bot.generation !== snapshot.generation ||
+        bot.webhookUrl !== snapshot.webhookUrl ||
+        bot.webhookSecretHash !== snapshot.webhookSecretHash
+      ) {
+        await releaseReservedClaimBeforeMutation(tx, {
+          role,
+          rowId: snapshot.botRowId,
+          storeId: snapshot.storeId,
+          providerBotId: event.botId,
+          webhookSecretHash: snapshot.webhookSecretHash,
+          reservation,
+          errorCode: "stale_refresh_pre_mutation",
+          clearOwnBotId: false,
+          now,
+        });
+        return false;
+      }
+
+      await admitClaimMutation(tx, {
+        role,
+        rowId: snapshot.botRowId,
+        storeId: snapshot.storeId,
+        providerBotId: event.botId,
+        webhookUrl: snapshot.webhookUrl,
+        webhookSecretHash: snapshot.webhookSecretHash,
+        generation: snapshot.generation,
+        reservation,
+        now,
+      });
+      return true;
+    });
+    if (!admitted) return;
+
+    try {
+      await input.provider.setWebhook({
+        token,
+        url: snapshot.webhookUrl,
+        secretToken: decryptChannelSecret(snapshot.webhookSecretCiphertext),
+        allowWidgetQueries,
+      });
+    } catch (error) {
+      await db.transaction(async (tx) => {
+        await recordClaimMutationFailure(tx, {
+          providerBotId: event.botId,
+          reservation,
+          definitePreEffectRejection: isDefinitePreEffectRejection(error),
+          errorCode: error instanceof TelegramProviderError ? error.code : "unexpected_provider_error",
+          now,
+        });
+      });
+      if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+      throw error;
+    }
+
+    try {
+      await db.transaction(async (tx) => {
+        await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, snapshot.storeId)).for("share").limit(1);
+        const [attempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+          scope,
+          eq(managedBotAttempts.id, snapshot.attemptId),
+          eq(managedBotAttempts.childBotId, event.botId),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          isNull(managedBotAttempts.revokedAt),
+        )).for("update").limit(1);
+        const bot = await lockManagedTargetBot(tx, input.purpose, snapshot.storeId, event.botId);
+
+        const rowMatches =
+          !!attempt &&
+          !!bot &&
+          bot.id === snapshot.botRowId &&
+          bot.status !== "revoked" &&
+          bot.status !== "suspended" &&
+          bot.token === snapshot.currentTokenCiphertext &&
+          bot.generation === snapshot.generation &&
+          bot.webhookUrl === snapshot.webhookUrl &&
+          bot.webhookSecret === snapshot.webhookSecretCiphertext;
+
+        if (!rowMatches) {
+          await quarantineStaleClaimCompletion(tx, {
+            providerBotId: event.botId,
+            reservation,
+            errorCode: "stale_refresh_completion",
+            now,
+          });
+          return;
+        }
+
+        const completed = await completeClaimMutation(tx, {
+          providerBotId: event.botId,
+          reservation,
+          now,
+        });
+        if (!completed) {
+          await quarantineStaleClaimCompletion(tx, {
+            providerBotId: event.botId,
+            reservation,
+            errorCode: "stale_refresh_claim",
+            now,
+          });
+          return;
+        }
+
+        const where = and(
+          eq(bots.id, snapshot.botRowId),
+          eq(bots.storeId, snapshot.storeId),
+          eq(bots.providerBotId, event.botId),
+          eq(bots.botTokenCiphertext, snapshot.currentTokenCiphertext),
+          eq(bots.webhookUrl, snapshot.webhookUrl),
+          eq(bots.webhookSecretCiphertext, snapshot.webhookSecretCiphertext),
+          ...(role === "merchant" ? [eq(notificationBots.generation, snapshot.generation)] : []),
+        );
+        await tx.update(bots).set({ botTokenCiphertext: encryptChannelSecret(token), updatedAt: now })
+          .where(where);
+      });
+    } catch (error) {
+      await db.transaction(async (tx) => {
+        await recoverClaimAfterCompletionDbFailure(tx, {
+          providerBotId: event.botId,
+          reservation,
+          now,
+        });
+      });
+      throw error;
+    }
     return;
   }
 
   if (event.type === "created") {
     const destination = await db.transaction(async (tx) => {
+      const [candidate] = await tx.select({ id: managedBotAttempts.id, storeId: managedBotAttempts.storeId, ownerId: managedBotAttempts.ownerId })
+        .from(managedBotAttempts).where(and(
+          scope,
+          gt(managedBotAttempts.expiresAt, now),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          eq(managedBotAttempts.suggestedUsername, event.username),
+          isNull(managedBotAttempts.childBotId),
+        )).limit(1);
+      if (!candidate || event.botId === manager.botId ||
+          !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
+
       const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
         .from(managedBotAttempts)
         .innerJoin(stores, eq(stores.id, managedBotAttempts.storeId)).where(and(
-        scope,
-        gt(managedBotAttempts.expiresAt, now),
-        eq(managedBotAttempts.telegramUserId, event.userId),
-        eq(managedBotAttempts.suggestedUsername, event.username),
-        isNull(managedBotAttempts.childBotId),
-      )).for("update", { of: managedBotAttempts }).limit(1);
+          scope,
+          eq(managedBotAttempts.id, candidate.id),
+          gt(managedBotAttempts.expiresAt, now),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          eq(managedBotAttempts.suggestedUsername, event.username),
+          isNull(managedBotAttempts.childBotId),
+        )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;
-      if (!attempt || event.botId === manager.botId ||
-          !(await activeManagedOwner(tx, attempt.storeId, attempt.ownerId))) return;
+      if (!attempt) return;
       // The generated username disambiguates concurrent requests from the same
       // Telegram user. The authenticated manager and numeric user/bot IDs bind it.
       await tx.update(managedBotAttempts).set({
@@ -196,7 +505,21 @@ export async function handleManagedBotWebhook(db: Database, input: {
     return;
   }
 
+  const pendingMarker = `pending:${event.updateId}:${now.getTime() + START_IN_FLIGHT_LEASE_MS}`;
   const request = await db.transaction(async (tx) => {
+    const challengeHash = hashChannelSecret(event.challenge);
+    const [candidate] = await tx.select({
+      id: managedBotAttempts.id,
+      storeId: managedBotAttempts.storeId,
+      ownerId: managedBotAttempts.ownerId,
+    }).from(managedBotAttempts).where(and(
+      scope,
+      gt(managedBotAttempts.expiresAt, now),
+      eq(managedBotAttempts.challengeHash, challengeHash),
+      isNull(managedBotAttempts.childBotId),
+    )).limit(1);
+    if (!candidate || !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
+
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,
       name: stores.name,
@@ -205,21 +528,30 @@ export async function handleManagedBotWebhook(db: Database, input: {
       .innerJoin(stores, eq(stores.id, managedBotAttempts.storeId))
       .where(and(
         scope,
+        eq(managedBotAttempts.id, candidate.id),
         gt(managedBotAttempts.expiresAt, now),
-        eq(managedBotAttempts.challengeHash, hashChannelSecret(event.challenge)),
+        eq(managedBotAttempts.challengeHash, challengeHash),
         isNull(managedBotAttempts.childBotId),
       )).for("update", { of: managedBotAttempts }).limit(1);
-    if (!attempt || attempt.attempt.managerStartUpdateId === event.updateId ||
-        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId) ||
-        !(await activeManagedOwner(tx, attempt.attempt.storeId, attempt.attempt.ownerId))) return null;
+    if (!attempt ||
+        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return null;
+
+    const prior = parseManagerStartMarker(attempt.attempt.managerStartUpdateId);
+    if (prior.kind === "pending" && prior.leaseUntilMs > now.getTime()) return null;
+    if ((prior.kind === "sent" || prior.kind === "ambiguous" || prior.kind === "legacy") &&
+        prior.updateId === event.updateId) {
+      return null;
+    }
+
+    const priorRawMarker = attempt.attempt.managerStartUpdateId;
     await tx.update(managedBotAttempts).set({
       ...(attempt.attempt.telegramUserId ? {} : {
         telegramUserId: event.userId,
         telegramUsername: event.username,
       }),
-      managerStartUpdateId: event.updateId,
+      managerStartUpdateId: pendingMarker,
     }).where(eq(managedBotAttempts.id, attempt.attempt.id));
-    return attempt;
+    return { ...attempt, priorRawMarker };
   });
   if (!request) return;
 
@@ -236,14 +568,23 @@ export async function handleManagedBotWebhook(db: Database, input: {
       suggestedName: Array.from(request.name).slice(0, 48).join(""),
       suggestedUsername: request.attempt.suggestedUsername,
     });
-  } catch (error) {
-    // Restore the update marker if the provider call failed so Telegram's retry
-    // of the same update_id can re-send the creation button.
     await db.update(managedBotAttempts).set({
-      managerStartUpdateId: request.attempt.managerStartUpdateId,
+      managerStartUpdateId: `sent:${event.updateId}`,
     }).where(and(
       eq(managedBotAttempts.id, request.attempt.id),
-      eq(managedBotAttempts.managerStartUpdateId, event.updateId),
+      eq(managedBotAttempts.managerStartUpdateId, pendingMarker),
+    ));
+  } catch (error) {
+    // Definite pre-effect rejections restore the prior marker so Telegram can retry
+    // safely; ambiguous/timeout failures leave an `ambiguous:` marker so a retry of
+    // the same update_id does not re-emit blindly while explicit retries remain safe.
+    await db.update(managedBotAttempts).set({
+      managerStartUpdateId: isDefinitePreEffectRejection(error)
+        ? request.priorRawMarker
+        : `ambiguous:${event.updateId}`,
+    }).where(and(
+      eq(managedBotAttempts.id, request.attempt.id),
+      eq(managedBotAttempts.managerStartUpdateId, pendingMarker),
     ));
     if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
     throw error;

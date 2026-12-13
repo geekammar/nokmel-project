@@ -26,6 +26,26 @@ Verify the active firewall rule set and the configured `/api/channels/telegram/:
 
 The F01 baseline journal reaches `0030` (store order intake), following `0029` (merchant invitation recipient proof), `0028` (founder mobile enrollment), `0027` (founder MFA) and `0026` (administrative audit). The [founder MFA runbook](founder-mfa.md) covers migration compatibility, key custody, Vercel alias isolation and founder-session revocation. Apply reviewed migrations before the corresponding application revision receives traffic. For Staging, the standing authorization above applies; Production remains separately owner-approved.
 
+### 0032 durable provider bot claims
+
+`0032` adds `provider_bot_claims` as a durable global registry keyed by `(provider, provider_bot_id)` without `ON DELETE CASCADE`, runs fail-closed preflight duplicate/legacy-validity checks across `channel_connections` and `notification_bots`, and conservatively backfills existing non-null numeric bot identities with `unresolved_external_effect = true` (since historical external `setWebhook` quiescence cannot be proven solely from `provider_verified_at`).
+
+After applying `0032` with the approved migrator (`DATABASE_MIGRATION_URL`), provision the following least-privilege runtime grants (`nokmel_runtime` must not receive `TRUNCATE`, `REFERENCES`, `TRIGGER`, ownership, or `UPDATE` on identity/ownership columns `provider`, `provider_bot_id`, `store_id`, `role`, `target_row_id`, `created_at`):
+
+```sql
+GRANT SELECT, INSERT, DELETE ON TABLE public.provider_bot_claims TO nokmel_runtime;
+GRANT UPDATE (
+  claim_nonce, webhook_url, webhook_secret_hash, allow_widget_queries, config_fingerprint,
+  generation, phase, unresolved_external_effect, lease_until, last_error_code, updated_at
+) ON TABLE public.provider_bot_claims TO nokmel_runtime;
+```
+
+Cutover and rollback constraints:
+
+1. Before applying `0032` or serving traffic that writes Telegram child-bot links, disconnects, or managed token refreshes, inventory and isolate every older non-enforcing deployment and background worker sharing the database (including direct/Preview Vercel URLs and forwarding origins) and drain in-flight child-bot link/disconnect/refresh requests. Older binaries bypass `provider_bot_claims`, so a mixed-version write window is unsafe even though schema reads/writes on unmodified columns remain structurally compatible.
+2. Preflight checks intentionally fail closed on conflicting `provider_bot_id` values across roles/stores or malformed/incomplete historical claim rows; resolve duplicates explicitly before re-running `0032` rather than arbitrarily picking a winner.
+3. Rollback is NOT unrestricted: once `0032` is applied and `provider_bot_claims` tombstones or leases exist, keep `provider_bot_claims` in place (do not drop or truncate it) and keep affected child-bot link/disconnect/managed-webhook routes isolated until an enforcing revision is restored.
+
 ### 0031 merchant discovery foundation
 
 `0031` follows the F01 baseline ledger of `0030`. Apply the reviewed migration before serving the new Founder-only routes. It adds research tables, a store-name lookup index and an additive audit extension. It does not backfill profiles or change commerce, sessions or invitation rows. The pre-F02 application remains compatible with the migrated schema before F02 writes are enabled and while discovery audit history is absent.
