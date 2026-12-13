@@ -3,6 +3,7 @@ import type { FounderConsoleCopy } from "@/i18n/founder-console";
 import type { Locale } from "@/i18n/locale";
 import { formatFounderDateTime } from "./founder-format";
 import type { ReadinessFacts } from "./founder-console-view";
+import { FounderStatePanel } from "./founder-state-panel";
 import { ToneIcon } from "./order-status";
 
 type ConnectionStatus = "active" | "linking" | "suspended" | "revoked" | "not_configured";
@@ -70,13 +71,6 @@ function evidenceHint(copy: FounderConsoleCopy, { evidenceState: state, lastObse
   return copy.support.confirmedHint;
 }
 
-function acceptanceLabel(copy: FounderConsoleCopy, lifecycle: FounderSupportLiteValue["lifecycleStatus"], accepting: boolean) {
-  if (lifecycle === "active" && accepting) return copy.control.accepting;
-  if (lifecycle === "active" && !accepting) return copy.control.paused;
-  if (lifecycle === "suspended") return copy.control.suspended;
-  return copy.control.notActive;
-}
-
 function BotCard({
   copy,
   locale,
@@ -124,7 +118,7 @@ function BotCard({
             </div>
             <div>
               <dt>{copy.support.observedAt}</dt>
-              <dd><time dateTime={observation.observedAt}>{formatFounderDateTime(locale, observation.observedAt)}</time></dd>
+              <dd><time dateTime={observation.observedAt} dir="ltr">{formatFounderDateTime(locale, observation.observedAt)} UTC</time></dd>
             </div>
             {observation.failure ? (
               <div>
@@ -158,22 +152,38 @@ export function FounderSupportLite({
     return (
       <section className="panel" aria-labelledby="support-lite-unavailable-title">
         <h2 id="support-lite-unavailable-title">{copy.support.unavailableTitle}</h2>
-        <p className="form-note">{copy.support.unavailableBody}</p>
-        <Link className="button button-secondary" href={`/${locale}/admin/stores/${storeId}`}>
-          {copy.common.retry}
-        </Link>
+        <FounderStatePanel
+          kind="unavailable"
+          title={copy.common.unavailable}
+          body={copy.support.unavailableBody}
+          action={
+            <Link className="button button-secondary" href={`/${locale}/admin/stores/${storeId}`}>
+              {copy.common.retry}
+            </Link>
+          }
+        />
       </section>
     );
   }
 
-  const readinessRows = [
-    { key: "identity" as const, value: support.readiness.storefrontIdentityConfigured },
-    { key: "catalog" as const, value: support.readiness.hasPublishedCatalogItem },
-    { key: "buyerLink" as const, value: support.readiness.hasVerifiedBuyerLink },
-  ];
+  const hasActionableIssue =
+    support.storeBot.evidenceState === "degraded" ||
+    support.notificationBot.evidenceState === "degraded" ||
+    support.storeBot.evidenceState === "stale" ||
+    support.notificationBot.evidenceState === "stale";
+  const bots =
+    support.notificationBot.evidenceState === "degraded" && support.storeBot.evidenceState !== "degraded"
+      ? [
+        { key: "notification", title: copy.support.notificationBot, bot: support.notificationBot },
+        { key: "storefront", title: copy.support.storefrontBot, bot: support.storeBot },
+      ]
+      : [
+        { key: "storefront", title: copy.support.storefrontBot, bot: support.storeBot },
+        { key: "notification", title: copy.support.notificationBot, bot: support.notificationBot },
+      ];
 
   return (
-    <section className="panel support-lite" aria-labelledby="support-lite-title">
+    <section id="support" className="panel support-lite" aria-labelledby="support-lite-title">
       <div className="section-heading-inline">
         <div>
           <h2 id="support-lite-title">{copy.support.title}</h2>
@@ -184,35 +194,17 @@ export function FounderSupportLite({
 
       <p className="support-caution">{copy.support.noProof}</p>
 
-      <dl className="support-intake">
-        <div>
-          <dt>{copy.control.configuredIntake}</dt>
-          <dd>{support.orderIntakeEnabled ? copy.control.intakeOn : copy.control.intakeOff}</dd>
+      {hasActionableIssue ? (
+        <div className="founder-support-priority" role="status">
+          <p className="founder-support-priority-title">{copy.support.priorityIssueTitle}</p>
+          <p className="founder-support-priority-body">{copy.support.priorityIssueBody}</p>
         </div>
-        <div>
-          <dt>{copy.control.effectiveAcceptance}</dt>
-          <dd>{acceptanceLabel(copy, support.lifecycleStatus, support.acceptingNewOrders)}</dd>
-        </div>
-      </dl>
-
-      <div className="support-readiness">
-        <h3>{copy.support.readinessTitle}</h3>
-        <ul className="readiness-checklist readiness-checklist-compact">
-          {readinessRows.map(({ key, value }) => (
-            <li key={key} className={value ? "is-ready" : "is-missing"}>
-              <span aria-hidden="true">{value ? "✓" : "!"}</span>
-              <span>{copy.readiness[key]}</span>
-              <span className={`badge ${value ? "badge-tone-success" : "badge-tone-warning"}`}>
-                {value ? copy.readiness.ready : copy.readiness.missing}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
+      ) : null}
 
       <div className="support-bots">
-        <BotCard copy={copy} locale={locale} title={copy.support.storefrontBot} bot={support.storeBot} />
-        <BotCard copy={copy} locale={locale} title={copy.support.notificationBot} bot={support.notificationBot} />
+        {bots.map((entry) => (
+          <BotCard key={entry.key} copy={copy} locale={locale} title={entry.title} bot={entry.bot} />
+        ))}
       </div>
       <p className="form-note">{copy.support.evidenceNote}</p>
     </section>

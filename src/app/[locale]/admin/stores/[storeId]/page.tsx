@@ -1,3 +1,4 @@
+import "../../../../../ui/founder-operations.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -14,12 +15,13 @@ import { FounderPageHeading } from "@/ui/founder-page-heading";
 import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
+import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/founder-store-badges";
 import { FounderStoreControl } from "@/ui/founder-store-control";
-import { missingReadiness } from "@/ui/founder-console-view";
+import { effectiveAcceptance, missingReadiness } from "@/ui/founder-console-view";
 import { FounderSupportLite } from "@/ui/founder-support-lite";
 import { InvitationForm } from "@/ui/invitation-form";
 import { RevokeInvitationButton } from "@/ui/revoke-invitation-button";
-import { pageCsrfToken, pageSessionToken, requireAdminPage } from "../../../_lib/page-session";
+import { pageCsrfToken, pageSessionToken, redirectFounderLogin, requireAdminPage } from "../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +56,9 @@ export default async function AdminStorePage({
   try {
     control = await getStoreControl(db, sessionToken, store.id);
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
   }
 
@@ -64,12 +69,18 @@ export default async function AdminStorePage({
   try {
     support = await getSupportLite(db, sessionToken, store.id);
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
     supportUnavailable = true;
   }
   try {
     recentAudit = await listAdministrativeAudit(db, sessionToken, { storeId: store.id, limit: 5 });
   } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
     if (isNotFound(error)) notFound();
     auditUnavailable = true;
   }
@@ -90,6 +101,11 @@ export default async function AdminStorePage({
   })) ?? [];
   const missing = support ? missingReadiness(support.readiness) : null;
   const lifecycle = control?.lifecycleStatus ?? store.status;
+  const acceptance = control
+    ? effectiveAcceptance(control.lifecycleStatus, control.orderIntakeEnabled)
+    : support
+      ? effectiveAcceptance(support.lifecycleStatus, support.orderIntakeEnabled)
+      : null;
   const readinessRows: {
     key: "identity" | "catalog" | "buyerLink";
     detail: "identityDetail" | "catalogDetail" | "buyerLinkDetail";
@@ -100,17 +116,51 @@ export default async function AdminStorePage({
     { key: "buyerLink", detail: "buyerLinkDetail", value: support.readiness.hasVerifiedBuyerLink },
   ] : [];
 
-  const lifecycleTone = lifecycle === "active" ? "success" : lifecycle === "suspended" ? "error" : "warning";
+  const readinessContent = support ? (
+    <>
+      <ul className="readiness-checklist">
+        {readinessRows.map(({ key, detail, value }) => (
+          <li key={key} className={value ? "is-ready" : "is-missing"}>
+            <span aria-hidden="true">{value ? "✓" : "!"}</span>
+            <span>
+              <span className="readiness-label">{founder.readiness[key]}</span>
+              <span className="muted readiness-detail">{founder.readiness[detail]}</span>
+            </span>
+            <span className={`badge ${value ? "badge-tone-success" : "badge-tone-warning"}`}>
+              {value ? founder.readiness.ready : founder.readiness.missing}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {missing?.length === 0 ? (
+        <p className="form-success" role="status">{founder.readiness.complete}</p>
+      ) : (
+        <p className="form-notice">{founder.readiness.incomplete}</p>
+      )}
+      {lifecycle === "active" ? <p className="form-note">{founder.readiness.activeNote}</p> : null}
+    </>
+  ) : (
+    <p className="form-note">{founder.readiness.unavailable}</p>
+  );
 
   return (
     <FounderShell locale={locale} csrf={csrf}>
       <FounderPageHeading
-        backLink={{ href: `/${locale}/admin`, label: founder.store.backToStores }}
+        backLink={{ href: `/${locale}/admin/stores`, label: founder.store.backToStores }}
         title={store.name}
         badges={
-          <FounderStatusBadge tone={lifecycleTone} label={founder.common.storeStatus[lifecycle]} />
+          <>
+            <FounderStatusBadge tone={storeStatusTone(lifecycle)} label={founder.common.storeStatus[lifecycle]} />
+            {acceptance ? (
+              <FounderStatusBadge tone={acceptanceTone(acceptance)} label={listAcceptanceLabel(founder, acceptance)} />
+            ) : null}
+          </>
         }
-        meta={`${founder.store.created} ${dateTime.format(store.createdAt)} UTC`}
+        meta={
+          <>
+            {founder.store.created} <bdi dir="ltr">{dateTime.format(store.createdAt)} UTC</bdi>
+          </>
+        }
         actions={
           <Link
             className="text-link"
@@ -149,143 +199,150 @@ export default async function AdminStorePage({
             </section>
           )}
 
-            <section className="panel" aria-labelledby="readiness-title">
+          <section className="panel" aria-labelledby="readiness-title">
+            <div className="section-heading-inline">
               <div>
                 <h2 id="readiness-title">{founder.readiness.title}</h2>
                 <p className="muted">{founder.readiness.description}</p>
               </div>
-              {support ? (
-                <>
-                  <ul className="readiness-checklist">
-                    {readinessRows.map(({ key, detail, value }) => (
-                      <li key={key} className={value ? "is-ready" : "is-missing"}>
-                        <span aria-hidden="true">{value ? "✓" : "!"}</span>
-                        <span>
-                          <span className="readiness-label">{founder.readiness[key]}</span>
-                          <span className="muted readiness-detail">{founder.readiness[detail]}</span>
-                        </span>
-                        <span className={`badge ${value ? "badge-tone-success" : "badge-tone-warning"}`}>
-                          {value ? founder.readiness.ready : founder.readiness.missing}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  {missing?.length === 0 ? (
-                    <p className="form-success" role="status">{founder.readiness.complete}</p>
-                  ) : (
-                    <p className="form-notice">{founder.readiness.incomplete}</p>
-                  )}
-                  {lifecycle === "active" ? <p className="form-note">{founder.readiness.activeNote}</p> : null}
-                </>
-              ) : (
-                <p className="form-note">{founder.readiness.unavailable}</p>
-              )}
-            </section>
+              {missing ? (
+                <FounderStatusBadge
+                  tone={missing.length === 0 ? "success" : "warning"}
+                  label={
+                    missing.length === 0
+                      ? founder.readiness.summaryReady
+                      : founder.readiness.summaryMissing.replace("{count}", String(missing.length))
+                  }
+                />
+              ) : null}
+            </div>
+            {lifecycle === "draft" || !support ? (
+              readinessContent
+            ) : (
+              <details className="founder-readiness-details">
+                <summary className="founder-readiness-summary">
+                  <span>{founder.readiness.detailsToggle}</span>
+                </summary>
+                <div className="founder-readiness-body">{readinessContent}</div>
+              </details>
+            )}
+          </section>
 
-            <FounderSupportLite
-              locale={locale}
-              copy={founder}
-              storeId={store.id}
-              support={support}
-              unavailable={supportUnavailable}
-            />
+          <FounderSupportLite
+            locale={locale}
+            copy={founder}
+            storeId={store.id}
+            support={support}
+            unavailable={supportUnavailable}
+          />
 
-            <section className="panel" aria-labelledby="recent-audit-title">
-              <div className="section-heading-inline">
-                <div>
-                  <h2 id="recent-audit-title">{founder.audit.recent}</h2>
-                  <p className="muted">{founder.audit.storeHint}</p>
-                </div>
-                <Link
-                  className="text-link"
-                  href={`/${locale}/admin/audit?scope=store&storeId=${encodeURIComponent(store.id)}`}
-                >
-                  {founder.audit.viewAll}
-                </Link>
+          <section className="panel" aria-labelledby="recent-audit-title">
+            <div className="section-heading-inline">
+              <div>
+                <h2 id="recent-audit-title">{founder.audit.recent}</h2>
+                <p className="muted">{founder.audit.storeHint}</p>
               </div>
-              {auditUnavailable ? (
-                <>
-                  <p className="form-note">{founder.audit.unavailableBody}</p>
+              <Link
+                className="text-link"
+                href={`/${locale}/admin/audit?scope=store&storeId=${encodeURIComponent(store.id)}`}
+              >
+                {founder.audit.viewAll}
+              </Link>
+            </div>
+            {auditUnavailable ? (
+              <FounderStatePanel
+                kind="unavailable"
+                title={founder.common.unavailable}
+                body={founder.audit.unavailableBody}
+                action={
                   <Link
                     className="button button-secondary"
                     href={`/${locale}/admin/audit?scope=store&storeId=${encodeURIComponent(store.id)}`}
                   >
                     {founder.common.retry}
                   </Link>
-                </>
-              ) : (
-                <FounderAuditList
-                  items={auditItems}
-                  locale={locale}
-                  copy={founder}
-                  emptyLabel={founder.audit.storeAuditEmpty}
-                  compact
-                />
-              )}
-              <p className="form-note">{founder.common.utc}</p>
-            </section>
+                }
+              />
+            ) : (
+              <FounderAuditList
+                items={auditItems}
+                locale={locale}
+                copy={founder}
+                emptyLabel={founder.audit.storeAuditEmpty}
+                compact
+              />
+            )}
+            <p className="form-note">{founder.common.utc}</p>
+          </section>
+        </div>
 
-            <section className="panel" aria-labelledby="invitations-title">
-              <h2 id="invitations-title">{copy.admin.invitations}</h2>
-              {invitations.length === 0 ? (
-                <p className="muted">{copy.admin.noInvitations}</p>
-              ) : (
-                <ul className="entity-list">
-                  {invitations.map((invitation) => (
-                    <li key={invitation.id}>
-                      <div>
-                        <span className="entity-title" dir="ltr">{invitation.email}</span>
-                        <span className="muted">
-                          {copy.labels.role[invitation.role]} · {copy.labels.invitationStatus[invitation.status]} ·{" "}
-                          {dateTime.format(invitation.expiresAt)}
-                        </span>
-                      </div>
-                      {invitation.status === "pending" ? (
-                        <RevokeInvitationButton
-                          invitationId={invitation.id}
-                          locale={locale}
-                          csrf={csrf}
-                          copy={copy.admin}
-                          errors={copy.errors}
-                        />
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+        <div id="team" className="admin-stack">
+          <section className="panel" aria-labelledby="invitations-title">
+            <h2 id="invitations-title" tabIndex={-1}>{copy.admin.invitations}</h2>
+            {invitations.length === 0 ? (
+              <p className="muted">{copy.admin.noInvitations}</p>
+            ) : (
+              <ul className="entity-list">
+                {invitations.map((invitation) => (
+                  <li key={invitation.id}>
+                    <div>
+                      <span className="entity-title" dir="ltr">{invitation.email}</span>
+                      <span className="muted">
+                        {copy.labels.role[invitation.role]} · {copy.labels.invitationStatus[invitation.status]} ·{" "}
+                        <bdi dir="ltr">{dateTime.format(invitation.expiresAt)} UTC</bdi>
+                      </span>
+                    </div>
+                    {invitation.status === "pending" ? (
+                      <RevokeInvitationButton
+                        invitationId={invitation.id}
+                        targetEmail={invitation.email}
+                        targetRoleLabel={copy.labels.role[invitation.role]}
+                        locale={locale}
+                        csrf={csrf}
+                        copy={copy.admin}
+                        teamCopy={founder.team}
+                        errors={copy.errors}
+                      />
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-            <section className="panel" aria-labelledby="members-title">
-              <h2 id="members-title">{copy.admin.members}</h2>
-              {members.length === 0 ? (
-                <p className="muted">{copy.admin.noMembers}</p>
-              ) : (
-                <ul className="entity-list">
-                  {members.map((member) => (
-                    <li key={member.membershipId}>
-                      <div>
-                        <span className="entity-title" dir="ltr">{member.email}</span>
-                        <span className="muted">
-                          {copy.labels.role[member.role]} · {copy.labels.membershipStatus[member.status]}
-                        </span>
-                      </div>
-                      {member.userStatus === "active" && member.userId !== principal.userId ? (
-                        <DisableUserButton
-                          userId={member.userId}
-                          locale={locale}
-                          csrf={csrf}
-                          copy={copy.admin}
-                          errors={copy.errors}
-                        />
-                      ) : member.userStatus === "disabled" ? (
-                        <span className="badge">{copy.admin.disabled}</span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
+          <section className="panel" aria-labelledby="members-title">
+            <h2 id="members-title" tabIndex={-1}>{copy.admin.members}</h2>
+            {members.length === 0 ? (
+              <p className="muted">{copy.admin.noMembers}</p>
+            ) : (
+              <ul className="entity-list">
+                {members.map((member) => (
+                  <li key={member.membershipId}>
+                    <div>
+                      <span className="entity-title" dir="ltr">{member.email}</span>
+                      <span className="muted">
+                        {copy.labels.role[member.role]} · {copy.labels.membershipStatus[member.status]}
+                      </span>
+                    </div>
+                    {member.userStatus === "active" && member.userId !== principal.userId ? (
+                      <DisableUserButton
+                        userId={member.userId}
+                        targetEmail={member.email}
+                        targetRoleLabel={copy.labels.role[member.role]}
+                        locale={locale}
+                        csrf={csrf}
+                        copy={copy.admin}
+                        teamCopy={founder.team}
+                        errors={copy.errors}
+                      />
+                    ) : member.userStatus === "disabled" ? (
+                      <span className="badge">{copy.admin.disabled}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
           <InvitationForm
             storeId={store.id}
@@ -298,6 +355,7 @@ export default async function AdminStorePage({
             errors={copy.errors}
           />
         </div>
+      </div>
     </FounderShell>
   );
 }

@@ -29,6 +29,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
   const copy = founderMfaCopy[locale];
   const ready = useSyncExternalStore(subscribe, () => true, () => false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
   const stepUpCodeId = useId();
   const [action, setAction] = useState<"activate" | "confirm-initial" | "verify" | "recover" | "enroll">(
     mode === "activation" ? "activate" : "verify",
@@ -44,7 +45,20 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
   const showingSecrets = Boolean(seed || recoveryCodes);
 
   useEffect(() => {
-    if (csrf) heading.current?.focus();
+    if (!csrf) return;
+    heading.current?.focus();
+    // When the form mounts together with its enclosing dialog (proactive
+    // verification from More), the heading focus above is discarded because
+    // the dialog is not open yet; the dialog's showModal() then focuses its
+    // first control. Move focus to the code input on the next frame in that
+    // case, while preserving the established heading focus for in-dialog
+    // step-up mounts.
+    const frame = requestAnimationFrame(() => {
+      if (!codeInput.current) return;
+      if (document.activeElement === heading.current) return;
+      codeInput.current.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [csrf]);
 
   useEffect(() => {
@@ -160,7 +174,7 @@ export function FounderMfaForm({ locale, errors, csrf, mode = "verify", onVerifi
       {csrf ? <><h2 ref={heading} tabIndex={-1}>{copy.stepUp}</h2><p>{copy.stepUpHint}</p></> : null}
       {seed ? <p>{copy.setup} <code dir="ltr" style={{ overflowWrap: "anywhere" }}>{seed}</code></p> : null}
       {mode === "restart" || interrupted ? <p role="status">{copy.interrupted}</p> : recoveryCodes ? <MfaRecoveryCodes hint={copy.save} codes={recoveryCodes} />
-        : <MfaCodeForm {...form} disabled={form.disabled || !code} />}
+        : <MfaCodeForm {...form} disabled={form.disabled || !code} inputRef={codeInput} />}
       {verified ? <p role="status">{copy.verified}</p> : null}
       {exitError ? <p className="form-error" role="alert">{exitError}</p> : null}
       {!csrf ? (

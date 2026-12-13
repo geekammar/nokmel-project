@@ -126,6 +126,10 @@ test("founder destinations accept the bounded admin routes with validated query 
     `/en/admin/merchants/${PROFILE_ID}?tab=value&back=${encodeURIComponent(`q=بقالة&segment=unknown&cursor=${DISCOVERY_CURSOR}`)}`, "en",
   )).toBe(`/en/admin/merchants/${PROFILE_ID}?tab=value&back=${encodeURIComponent(`q=بقالة&segment=unknown&cursor=${DISCOVERY_CURSOR}`)}`);
   expect(assertFounderDestination("/en/admin/stores", "en")).toBe("/en/admin/stores");
+  expect(assertFounderDestination(`/en/admin/stores?cursor=${STORE_CURSOR}`, "en"))
+    .toBe(`/en/admin/stores?cursor=${STORE_CURSOR}`);
+  expect(assertFounderDestination(`/ar/admin/stores?cursor=${STORE_CURSOR}`, "ar"))
+    .toBe(`/ar/admin/stores?cursor=${STORE_CURSOR}`);
   expect(assertFounderDestination(`/en/admin/stores/${STORE_ID}`, "en")).toBe(`/en/admin/stores/${STORE_ID}`);
   expect(assertFounderDestination("/en/admin/audit?scope=platform", "en")).toBe("/en/admin/audit?scope=platform");
   expect(assertFounderDestination("/en/admin/audit", "en")).toBe("/en/admin/audit");
@@ -165,6 +169,10 @@ test("founder destinations reject unknown, duplicate, unbounded and unsafe query
   expect(assertFounderDestination("/en/admin/merchants?q=a&q=b", "en")).toBeNull();
   expect(assertFounderDestination(`/en/admin/merchants?q=${"a".repeat(500)}`, "en")).toBeNull();
   expect(assertFounderDestination("/en/admin/stores?cursor=1", "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/stores?cursor=${STORE_CURSOR}&extra=1`, "en")).toBeNull();
+  expect(assertFounderDestination(`/en/admin/stores?cursor=${STORE_CURSOR}&cursor=${STORE_CURSOR}`, "en")).toBeNull();
+  expect(assertFounderDestination(`/ar/admin/stores?cursor=${STORE_CURSOR}`, "en")).toBeNull();
+  expect(assertFounderDestination(`//evil.example/en/admin/stores?cursor=${STORE_CURSOR}`, "en")).toBeNull();
   expect(assertFounderDestination(`/en/admin/stores/${STORE_ID}?tab=overview`, "en")).toBeNull();
   expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=unknown`, "en")).toBeNull();
   expect(assertFounderDestination(`/en/admin/merchants/${PROFILE_ID}?tab=journey&extra=1`, "en")).toBeNull();
@@ -242,6 +250,7 @@ test("R02: founder destinations enforce strict RFC UUIDs and valid store cursor 
   ];
   for (const cursor of badCursors) {
     expect(assertFounderDestination(`/ar/admin?cursor=${cursor}`, "ar"), `store cursor: ${cursor}`).toBeNull();
+    expect(assertFounderDestination(`/ar/admin/stores?cursor=${cursor}`, "ar"), `stores route cursor: ${cursor}`).toBeNull();
   }
 });
 
