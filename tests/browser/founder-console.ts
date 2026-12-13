@@ -395,6 +395,7 @@ async function main() {
     await expect(verifyDialog.getByRole("heading", { name: "Verify authenticator", exact: true })).toBeVisible();
     // Initial focus lands on the non-destructive code input, never on a mutation action.
     await expect(verifyDialog.getByRole("textbox", { name: "Six-digit authenticator code" })).toBeFocused();
+    await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-verify-dialog-320-light.png`, fullPage: false });
     await page.keyboard.press("Escape");
     await expect(verifyDialog).toHaveCount(0);
     // Mobile: focus restores to the visible More toggle, not the hidden sheet trigger.
@@ -566,8 +567,14 @@ async function main() {
       await page.emulateMedia({ colorScheme: item.scheme });
       await open(page, `${origin}/${item.locale}/admin`);
       await assertNoOverflow(page);
+      if (item.locale === "ar" && item.width === 320 && item.scheme === "dark") {
+        await page.screenshot({ caret: "initial", path: `${screenshotDir}/ar-today-populated-320-dark.png`, fullPage: true });
+      }
       await open(page, `${origin}/${item.locale}/admin/stores`);
       await assertNoOverflow(page);
+      if (item.locale === "ar" && item.width === 430 && item.scheme === "dark") {
+        await page.screenshot({ caret: "initial", path: `${screenshotDir}/ar-stores-430-dark.png`, fullPage: true });
+      }
       await open(page, `${origin}/${item.locale}/admin/stores/${ready.id}`);
       await expect(page.locator("html")).toHaveAttribute("dir", item.locale === "ar" ? "rtl" : "ltr");
       await expect(page.getByRole("heading", { name: "Console ready store", level: 1 })).toBeVisible();
@@ -1179,6 +1186,7 @@ async function main() {
     // Safe initial focus lands on Cancel, and Enter must never execute the action.
     await expect(revokeConfirmDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expect(revokeConfirmDialog.getByRole("button", { name: "Revoke invitation", exact: true })).not.toBeFocused();
+    await page.screenshot({ caret: "initial", path: `${screenshotDir}/en-revoke-dialog-360-light.png`, fullPage: false });
     const auditBeforeRevokeCancel = await db.select().from(administrativeAuditEvents);
     await page.keyboard.press("Enter");
     await expect(revokeConfirmDialog).toHaveCount(0);
@@ -1296,6 +1304,12 @@ async function main() {
     await open(page, `${origin}/en/admin`);
     const desktopVerify = founderNav.getByRole("button", { name: "Verify authenticator", exact: true });
     await expect(desktopVerify).toBeVisible();
+    // Wait until the client nav island is hydrated (its resize effect sets the
+    // bottom clearance) so the click can never land on the pre-hydration DOM.
+    await expect.poll(() => page.evaluate(() => {
+      const workspace = document.querySelector(".founder-nav")?.closest(".founder-workspace");
+      return workspace ? (workspace as HTMLElement).style.getPropertyValue("--founder-nav-height") : "";
+    }), { timeout: 15_000 }).not.toBe("");
     await desktopVerify.click();
     await expect(page.getByRole("dialog")).toHaveCount(1);
     await expect(page.getByRole("dialog").getByRole("textbox", { name: "Six-digit authenticator code" })).toBeFocused();
