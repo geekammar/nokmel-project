@@ -268,7 +268,7 @@ export default async function AdminMerchantProfilePage({
 
   const profilePath = `/${locale}/admin/merchants/${profile.id}`;
   const commercialQuery = {
-    commercialType: one(raw.commercialType),
+    commercialType: membership(one(raw.commercialType), recordTypes),
     commercialEffective: one(raw.commercialEffective) === "1" ? "1" : undefined,
   };
   const noteQuery = {
@@ -305,7 +305,7 @@ export default async function AdminMerchantProfilePage({
           </>
         }
         subtitle={text.profile.description}
-        meta={`${formatFounderDateTime(locale, profile.createdAt)} UTC · ${text.common.utc}`}
+        meta={<><span dir="ltr">{formatFounderDateTime(locale, profile.createdAt)} UTC</span> · {text.common.utc}</>}
       />
 
         <nav className="merchant-tabs" aria-label={text.profile.tabLabel}>

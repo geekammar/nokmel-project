@@ -808,14 +808,17 @@ async function main() {
     await expect(page.locator(".merchant-directory-list").getByText("Pagination one", { exact: true })).toBeVisible();
     await expect(page.locator(".merchant-directory-list").getByText("Attention prospect", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Pagination one", exact: true }).click();
+    await page.getByRole("navigation", { name: "Profile sections" }).getByRole("link", { name: "Notes", exact: true }).click();
+    await expect(page).toHaveURL(/tab=notes&back=q%3DPagination/);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.locator(".founder-nav a[lang=ar]").click();
-    await expect(page).toHaveURL(/\/ar\/admin\/merchants\/[0-9a-f-]+\?tab=overview&back=q%3DPagination/);
+    await expect(page).toHaveURL(/\/ar\/admin\/merchants\/[0-9a-f-]+\?tab=notes&back=q%3DPagination/);
     await page.locator(".founder-nav a[lang=en]").click();
-    await expect(page).toHaveURL(/\/en\/admin\/merchants\/[0-9a-f-]+\?tab=overview&back=q%3DPagination/);
+    await expect(page).toHaveURL(/\/en\/admin\/merchants\/[0-9a-f-]+\?tab=notes&back=q%3DPagination/);
     await page.setViewportSize({ width: 320, height: 640 });
     await page.getByRole("link", { name: "All merchants" }).click();
     await expect(page).toHaveURL(/q=Pagination/);
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("Pagination");
     await searchForm.locator("input[name=q]").fill("No matching fixture");
     await searchForm.getByRole("button", { name: "Search merchants" }).click();
     await expect(page.getByRole("heading", { level: 3, name: "No matching merchants" })).toBeVisible();
@@ -830,9 +833,11 @@ async function main() {
     await expect(page).toHaveURL(/archive=archived/);
     await expect(page.locator(".merchant-directory-list").getByText("Archived prospect", { exact: true })).toBeVisible();
     await page.goto(`${origin}/en/admin/merchants?limit=2`);
+    await searchForm.locator("input[name=q]").fill("DirtyBeforeNextPage");
     await expect(page.getByRole("link", { name: "Next page" })).toBeVisible();
     await page.getByRole("link", { name: "Next page" }).click();
     await expect(page).toHaveURL(/cursor=/);
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("");
     await page.getByRole("link", { name: "Due follow-ups" }).click();
     await expect(page).toHaveURL(/followUp=due/);
     await expect(page).not.toHaveURL(/cursor=/);
@@ -934,26 +939,83 @@ async function main() {
     await advancedForm.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/followUp=due/);
     await expect(page).toHaveURL(/segment=S2/);
-    await expect(advancedDisclosure).toHaveAttribute("open", "");
+    await expect(advancedDisclosure).not.toHaveAttribute("open", "");
     await expect(advancedDisclosure.locator(".badge")).toHaveText("2");
     await expect(page.locator(".merchant-filter-chip").filter({ hasText: "Follow-up: Due or overdue" })).toBeVisible();
     await expect(page.locator(".merchant-filter-chip").filter({ hasText: "Segment: S2" })).toBeVisible();
+    const chipRemoveBox = await page.locator(".merchant-filter-chip").filter({ hasText: "Segment: S2" }).getByRole("link").boundingBox();
+    expect(chipRemoveBox && chipRemoveBox.height >= 44 && chipRemoveBox.width >= 44).toBe(true);
+    await advancedDisclosure.locator("summary").click();
+    await expect(advancedDisclosure).toHaveAttribute("open", "");
+    await expect(advancedForm.locator("select[name=followUp]")).toHaveValue("due");
+    await expect(advancedForm.locator("select[name=segment]")).toHaveValue("S2");
     await shot(page, "directory-filters-390-en");
 
+    // Removing a chip collapses/keeps panel closed and clears the removed control state (R01/R02).
     await page.locator(".merchant-filter-chip").filter({ hasText: "Segment: S2" }).getByRole("link").click();
     await expect(page).toHaveURL(/followUp=due/);
     await expect(page).not.toHaveURL(/segment=S2/);
+    await expect(advancedDisclosure).not.toHaveAttribute("open", "");
+    await expect(advancedForm.locator("select[name=segment]")).toHaveValue("");
+    await expect(advancedForm.locator("select[name=followUp]")).toHaveValue("due");
     await expect(page.locator(".merchant-filter-chip").filter({ hasText: "Follow-up: Due or overdue" })).toBeVisible();
+
+    // Browser back/forward keeps uncontrolled form values synced with the URL (R01).
+    await page.goBack();
+    await expect(page).toHaveURL(/segment=S2/);
+    await expect(advancedForm.locator("select[name=segment]")).toHaveValue("S2");
+    await page.goForward();
+    await expect(page).not.toHaveURL(/segment=S2/);
+    await expect(advancedForm.locator("select[name=segment]")).toHaveValue("");
 
     await page.getByRole("link", { name: "Reset all" }).click();
     await expect(page).toHaveURL(/\/en\/admin\/merchants$/);
     await expect(page.locator(".merchant-filter-chips")).toHaveCount(0);
+    await expect(advancedForm.locator("select[name=followUp]")).toHaveValue("");
 
+    // Dirty unsaved search text does not linger after clicking a quick preset, and quick presets do not auto-open filters.
+    await searchForm.locator("input[name=q]").fill("UnsavedDirty");
     await page.getByRole("link", { name: "Due follow-ups" }).click();
+    await expect(page).toHaveURL(/followUp=due/);
+    await expect(advancedDisclosure).not.toHaveAttribute("open", "");
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("");
+    await expect(advancedForm.locator("select[name=followUp]")).toHaveValue("due");
+    await expect(page.locator(".merchant-quick-chips a[aria-current=true]")).toHaveText("Due follow-ups");
+    await page.getByRole("link", { name: "All active" }).click();
+    await expect(page).toHaveURL(/\/en\/admin\/merchants$/);
+    await expect(advancedForm.locator("select[name=followUp]")).toHaveValue("");
+
+    // Validation error for invalid date range inside advanced filters stays open & focused (R02).
+    await advancedDisclosure.locator("summary").click();
+    await advancedForm.locator("input[name=followUpFrom]").fill("2026-12-20");
+    await advancedForm.locator("input[name=followUpThrough]").fill("2026-12-10");
+    await advancedForm.getByRole("button", { name: "Apply" }).click();
+    await expect(advancedDisclosure).toHaveAttribute("open", "");
+    await expect(advancedForm.getByRole("alert")).toBeFocused();
+    await advancedForm.locator("input[name=followUpFrom]").fill("");
+    await advancedForm.locator("input[name=followUpThrough]").fill("");
+
+    // Applying Due via advanced filters (default archive=active) highlights Due follow-ups preset (R04).
+    await advancedForm.locator("select[name=followUp]").selectOption("due");
+    await advancedForm.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/followUp=due/);
     await expect(page.locator(".merchant-quick-chips a[aria-current=true]")).toHaveText("Due follow-ups");
     await page.getByRole("link", { name: "All active" }).click();
     await expect(page).toHaveURL(/\/en\/admin\/merchants$/);
+
+    // Whitespace-only search cleans URL and resets input; Arabic/percent search preserves consistency across locale switch.
+    await searchForm.locator("input[name=q]").fill("   ");
+    await searchForm.getByRole("button", { name: "Search merchants" }).click();
+    await expect(page).toHaveURL(/\/en\/admin\/merchants$/);
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("");
+    await searchForm.locator("input[name=q]").fill("  Pagination  ");
+    await searchForm.getByRole("button", { name: "Search merchants" }).click();
+    await expect(page).toHaveURL(/q=Pagination/);
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("Pagination");
+    await searchForm.locator("input[name=q]").fill("UnsavedOnPage");
+    await page.getByRole("link", { name: "All active" }).click();
+    await expect(page).toHaveURL(/\/en\/admin\/merchants$/);
+    await expect(searchForm.locator("input[name=q]")).toHaveValue("");
 
     // Search preserves other applied filters and stays above the fold with results.
     await page.locator("details.merchant-filters-disclosure summary").click();
@@ -971,6 +1033,23 @@ async function main() {
     await expect(page).toHaveURL(/pilotState=participating/);
     await expect(page.locator(".merchant-directory-list").getByText("Attention prospect", { exact: true })).toBeVisible();
     await assertNoOverflow(page, "directory filtered 390");
+
+    stage = "composer validation errors stay visible and keyboard-focused and journey never suggests unknown";
+    await page.goto(`${origin}/en/admin/merchants/${pickerProfile.profileId}?tab=notes`);
+    await reveal(page, 'details[data-merchant-composer="notes"]');
+    const emptyNoteSubmit = form(page, "Add note").getByRole("button", { name: "Add note" });
+    await emptyNoteSubmit.click();
+    const notesAlert = page.locator("section[aria-labelledby=merchant-notes-add-title]").getByRole("alert");
+    await expect(notesAlert).toBeFocused();
+    await page.locator('details[data-merchant-composer="notes"] summary').click();
+    await expect(notesAlert).toBeVisible();
+    await page.goto(`${origin}/en/admin/merchants/${pickerProfile.profileId}?tab=journey`);
+    await expect(page.locator(".merchant-next-milestone")).toContainText("Not yet");
+    await expect(page.locator(".merchant-next-milestone")).not.toContainText("Unknown");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(`${origin}/en/admin/merchants`);
+    await assertNoOverflow(page, "directory dark 390");
+    await page.emulateMedia({ colorScheme: "light" });
 
     stage = "desktop layout";
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -1042,10 +1121,17 @@ async function main() {
       });
     }
     await page.goto(`${origin}/en/admin/merchants`);
+    await expect(attentionPanel.locator(":scope > ul.merchant-attention-list > li")).toHaveCount(2);
     await expect(attentionPanel.locator("li")).toHaveCount(20);
     await expect(attentionPanel.getByText("Items: 20", { exact: true })).toBeVisible();
     await expect(attentionPanel.getByText("Showing 20 items; more may exist.", { exact: true })).toBeVisible();
     await expect(attentionPanel.getByText("Merchants: 20", { exact: true })).toHaveCount(0);
+    const searchInputBox = await searchForm.locator("input[name=q]").boundingBox();
+    expect(searchInputBox?.y).toBeLessThan(650);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const searchInputBox390 = await searchForm.locator("input[name=q]").boundingBox();
+    expect(searchInputBox390?.y).toBeLessThan(620);
+    await page.setViewportSize({ width: 320, height: 640 });
     await assertNoOverflow(page, "directory capped 320");
     await shot(page, "directory-attention-capped-320-en");
 

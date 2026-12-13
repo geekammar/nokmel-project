@@ -95,6 +95,7 @@ export function MerchantProfileEditor({
   const storePicker = useDiscoveryPicker(unlinkedStores, "/api/admin/merchants/unlinked-stores");
   const editTrigger = useRef<HTMLButtonElement>(null);
   const editAlert = useRef<HTMLParagraphElement>(null);
+  const editFormAlert = useRef<HTMLParagraphElement>(null);
   const associateTrigger = useRef<HTMLButtonElement>(null);
   const lifecycleTrigger = useRef<HTMLButtonElement>(null);
   const editKey = useOperationKey();
@@ -168,6 +169,9 @@ export function MerchantProfileEditor({
   useEffect(() => {
     if (edit.focusToken && edit.error) editAlert.current?.focus();
   }, [edit.focusToken, edit.error]);
+  useEffect(() => {
+    if (formError) editFormAlert.current?.focus();
+  }, [formError]);
 
   async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -232,7 +236,10 @@ export function MerchantProfileEditor({
       setFormError(errors.invalid_input);
       return;
     }
-    if (overlap.length && !form.has("acceptConflict")) return;
+    if (overlap.length && !form.has("acceptConflict")) {
+      setFormError(copy.profile.sameFieldConflict);
+      return;
+    }
     const expectedRevision = editor.base.revision;
     await edit.run(async () => {
       submittedPatch.current = cleaned;
@@ -313,6 +320,7 @@ export function MerchantProfileEditor({
         </div>
         {edit.notice ? <p className="form-success" role="status">{edit.notice}</p> : null}
         {edit.error ? <p ref={editAlert} className="form-error" role="alert" tabIndex={-1}>{edit.error}</p> : null}
+        {formError ? <p ref={editFormAlert} className="form-error" role="alert" tabIndex={-1}>{formError}</p> : null}
         {refreshButton(edit)}
         {isArchived ? <p className="form-notice">{copy.profile.editArchived}</p> : null}
         <details className="merchant-field-group merchant-edit-disclosure">
@@ -320,7 +328,7 @@ export function MerchantProfileEditor({
             <span>{copy.profile.editDisclosure}</span>
             <span className="merchant-edit-disclosure-hint">{copy.profile.editDisclosureHint}</span>
           </summary>
-          <form className="merchant-form" onSubmit={submitEdit}>
+          <form className="merchant-form" noValidate onSubmit={submitEdit}>
           <fieldset key={editor.version} disabled={disabled}>
             <FieldGroup title={copy.directory.identityFields}>
               <TextField name="displayName" label={copy.fields.displayName} required maxLength={160} defaultValue={profile.displayName} dir="auto" />
@@ -382,8 +390,7 @@ export function MerchantProfileEditor({
               <p className="form-note">{copy.profile.pilotSeparate} {copy.profile.nextActionNote}</p>
             </FieldGroup>
           </fieldset>
-          {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-                    <div className="actions">
+          <div className="actions">
             <button ref={editTrigger} className="button" type="submit" disabled={disabled || edit.pending} aria-busy={edit.pending || undefined}>
               {edit.pending ? copy.common.saving : copy.profile.editSubmit}
             </button>

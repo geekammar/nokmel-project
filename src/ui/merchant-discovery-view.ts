@@ -74,7 +74,7 @@ export function readDirectoryFilters(
     }
     // Native GET forms submit "" for unset fields and whitespace-only searches.
     if (value === "" || (key === "q" && value.trim() === "")) continue;
-    params.set(key, value);
+    params.set(key, key === "q" && value.length <= 100 ? value.trim() : value);
   }
   return { params, invalid };
 }
@@ -217,4 +217,16 @@ export function hasOnlyKeys(value: Record<string, unknown>, keys: readonly strin
 /** Safe label lookup for values that came back as unbounded database strings. */
 export function localized(map: Record<string, string>, key: string | null | undefined): string | undefined {
   return key ? map[key] : undefined;
+}
+
+export function summarizeJourneyMilestones<T extends { key: string; state: "observed" | "not_yet" | "unknown" | "not_applicable" }>(
+  milestones: readonly T[],
+) {
+  const observedCount = milestones.filter((milestone) => milestone.state === "observed").length;
+  const notYetCount = milestones.filter((milestone) => milestone.state === "not_yet").length;
+  const unknownCount = milestones.filter((milestone) => milestone.state === "unknown").length;
+  const notApplicableCount = milestones.filter((milestone) => milestone.state === "not_applicable").length;
+  // Never suggest an unknown milestone as an actionable "next" step.
+  const nextMilestone = milestones.find((milestone) => milestone.state === "not_yet") ?? null;
+  return { observedCount, notYetCount, unknownCount, notApplicableCount, nextMilestone };
 }

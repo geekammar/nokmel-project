@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { IdentityCopy } from "@/i18n/identity";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { postJson } from "./api";
@@ -86,6 +86,8 @@ export function MerchantValueObservations({
   const [metric, setMetric] = useState<string>("order_entry_duration");
   const formRef = useRef<HTMLFormElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
+  const createAlert = useRef<HTMLParagraphElement>(null);
+  const actionAlert = useRef<HTMLParagraphElement>(null);
   const activeRecord = useDiscoveryRecordTarget();
   const lastAction = useRef<"correct" | "retract">("correct");
   const [formError, setFormError] = useState<string | null>(null);
@@ -115,6 +117,13 @@ export function MerchantValueObservations({
     refreshFailedMessage: copy.states.staleBody,
     networkMessage: errors.network,
   });
+
+  useEffect(() => {
+    if (formError || (create.focusToken && create.error)) createAlert.current?.focus();
+  }, [formError, create.focusToken, create.error]);
+  useEffect(() => {
+    if (actionFormError || (action.focusToken && action.error)) actionAlert.current?.focus();
+  }, [actionFormError, action.focusToken, action.error]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,7 +189,7 @@ export function MerchantValueObservations({
     const comparisonContext = optionalText(form, "correctContext");
     const source = optionalText(form, "correctSource");
     const observedAt = instantFromUtcInput(form, "correctObservedAt", item.observedAt);
-    if (!comparisonContext || !source || !observedAt) {
+    if (!comparisonContext || !source || !observedAt || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -234,7 +243,7 @@ export function MerchantValueObservations({
     setActionFormError(null);
     const form = new FormData(event.currentTarget);
     const reason = optionalText(form, "reason");
-    if (!reason) {
+    if (!reason || !form.has("confirm")) {
       setActionFormError(errors.invalid_input);
       return;
     }
@@ -264,7 +273,9 @@ export function MerchantValueObservations({
             return (
               <li key={item.id} className="merchant-evidence-item">
                 {activeRecord.target?.id === item.id ? <>
-                  {actionFormError || action.error ? <p className="form-error" role="alert">{actionFormError ?? action.error}</p> : null}
+                  {actionFormError || action.error ? (
+                    <p ref={actionAlert} className="form-error" role="alert" tabIndex={-1}>{actionFormError ?? action.error}</p>
+                  ) : null}
                   {action.notice ? <p className="form-success" role="status">{action.notice}</p> : null}
                   {action.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={action.stepUp.notice} /> : null}
                 </> : null}
@@ -278,7 +289,7 @@ export function MerchantValueObservations({
                     <span className="badge badge-tone-neutral">{localized(copy.status.source, item.source) ?? item.source}</span>
                     {item.storeId ? (
                       <span className="badge badge-tone-neutral">
-                        {copy.value.storeAtTime}: {storeLabels[item.storeId] ?? copy.common.unknown}
+                        {copy.value.storeAtTime}: <bdi dir="auto">{storeLabels[item.storeId] ?? copy.common.unknown}</bdi>
                       </span>
                     ) : null}
                   </div>
@@ -301,7 +312,7 @@ export function MerchantValueObservations({
                   <div className="merchant-evidence-actions">
                     <details className="merchant-evidence-detail">
                       <summary>{copy.value.correctTitle}</summary>
-                      <form className="merchant-form" onSubmit={(event) => submitCorrection(event, item)}>
+                      <form className="merchant-form" noValidate onSubmit={(event) => submitCorrection(event, item)}>
                         <fieldset disabled={action.pending || action.blocked}>
                           {item.unit === null ? (
                             <TextAreaField name="correctQualitative" label={copy.value.qualitative} required maxLength={1000} rows={3} defaultValue={item.qualitativeText ?? ""} dir="auto" />
@@ -328,7 +339,7 @@ export function MerchantValueObservations({
                     </details>
                     <details className="merchant-evidence-detail">
                       <summary>{copy.value.retractTitle}</summary>
-                      <form className="merchant-form" onSubmit={(event) => submitRetraction(event, item.id)}>
+                      <form className="merchant-form" noValidate onSubmit={(event) => submitRetraction(event, item.id)}>
                         <fieldset disabled={action.pending || action.blocked}>
                           <TextAreaField name="reason" label={copy.fields.retractionReason} required maxLength={500} rows={2} dir="auto" hint={copy.value.retractReasonHint} />
                           <CheckField name="confirm" label={copy.profile.retractConfirm} required />
@@ -358,9 +369,24 @@ export function MerchantValueObservations({
       <h2 id="merchant-value-add-title">{copy.value.addTitle}</h2>
       <p className="muted">{copy.value.addBody}</p>
       {archived ? <p className="form-notice">{copy.profile.archivedNotice}</p> : null}
+      {formError || create.error ? (
+        <p ref={createAlert} className="form-error" role="alert" tabIndex={-1}>{formError ?? create.error}</p>
+      ) : null}
+      {create.blocked ? (
+        <div className="actions">
+          <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button>
+          <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
+            {copy.common.reload}
+          </button>
+        </div>
+      ) : null}
+      {create.stepUp.required ? (
+        <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
+      ) : null}
+      {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
         <details className="merchant-composer" data-merchant-composer="value">
           <summary>{copy.value.addTitle}</summary>
-      <form ref={formRef} className="merchant-form" onSubmit={submitCreate}>
+      <form ref={formRef} className="merchant-form" noValidate onSubmit={submitCreate}>
         <EvidenceScopeNotice copy={copy} scope={scope} />
         <fieldset disabled={!create.ready || create.pending || !scope.eligible || create.blocked}>
           <div className="merchant-field-grid">
@@ -399,25 +425,13 @@ export function MerchantValueObservations({
           <TextAreaField name="comparisonContext" label={copy.value.comparisonContext} required maxLength={500} rows={2} dir="auto" hint={copy.value.comparisonHint} />
           <TextAreaField name="limitations" label={copy.value.limitations} maxLength={500} rows={2} dir="auto" />
         </fieldset>
-        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-        {create.error ? <p className="form-error" role="alert">{create.error}</p> : null}
-        {create.blocked ? <button type="button" className="button button-secondary" onClick={create.retryRefresh}>{copy.common.retry}</button> : null}
         {create.notice ? <p className="form-success" role="status">{create.notice}</p> : null}
         <div className="actions">
           <button ref={createTrigger} className="button" type="submit" disabled={!create.ready || !scope.eligible || scope.changed || create.pending || create.blocked} aria-busy={create.pending || undefined}>
             {create.pending ? copy.value.submitting : copy.value.submit}
           </button>
-          {create.blocked ? (
-            <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>
-              {copy.common.reload}
-            </button>
-          ) : null}
         </div>
       </form>
-        {create.stepUp.required ? (
-          <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={create.stepUp.verified} onCancel={create.stepUp.cancelled} />
-        ) : null}
-        {create.stepUp.notice ? <FounderStepUpNotice locale={locale} notice={create.stepUp.notice} /> : null}
         </details>
 
     </section>

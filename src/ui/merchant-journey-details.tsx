@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { MerchantDiscoveryCopy } from "@/i18n/merchant-discovery";
 import { formatFounderDateTime } from "./founder-format";
-import { localized } from "./merchant-discovery-view";
+import { localized, summarizeJourneyMilestones } from "./merchant-discovery-view";
 
 type Milestone = {
   key: string;
@@ -148,10 +148,9 @@ export function MerchantJourneyDetails({
   const store = journey.store;
   const readiness = journey.readiness;
   const pilot = journey.pilot.current;
-  const observedCount = journey.milestones.filter((milestone) => milestone.state === "observed").length;
-  const notYetCount = journey.milestones.filter((milestone) => milestone.state === "not_yet").length;
-  const unknownCount = journey.milestones.filter((milestone) => milestone.state === "unknown").length;
-  const nextMilestone = journey.milestones.find((milestone) => milestone.state === "not_yet" || milestone.state === "unknown");
+  const {
+    observedCount, notYetCount, unknownCount, notApplicableCount, nextMilestone,
+  } = summarizeJourneyMilestones(journey.milestones);
   const readinessChecks = readiness
     ? [readiness.storefrontIdentityConfigured, readiness.hasPublishedCatalogItem, readiness.hasVerifiedBuyerLink]
       .filter(Boolean).length
@@ -194,7 +193,7 @@ export function MerchantJourneyDetails({
             <dd>
               {store.linked ? (
                 <span className="badge badge-tone-success">
-                  {copy.journey.storeLinked}: {store.storeName ?? copy.common.unknown}
+                  {copy.journey.storeLinked}: <bdi dir="auto">{store.storeName ?? copy.common.unknown}</bdi>
                 </span>
               ) : (
                 <span className="badge badge-tone-neutral">{copy.journey.storeUnlinked}</span>
@@ -288,6 +287,9 @@ export function MerchantJourneyDetails({
           <span className="badge badge-tone-success">{copy.common.observed}: {observedCount}</span>
           <span className="badge badge-tone-warning">{copy.common.notYet}: {notYetCount}</span>
           <span className="badge badge-tone-neutral">{copy.common.unknown}: {unknownCount}</span>
+          {notApplicableCount > 0 ? (
+            <span className="badge badge-tone-neutral">{copy.common.notApplicable}: {notApplicableCount}</span>
+          ) : null}
         </div>
         {nextMilestone ? (
           <p className="merchant-next-milestone">
@@ -295,9 +297,9 @@ export function MerchantJourneyDetails({
             <span>{localized(copy.status.milestone, nextMilestone.key) ?? nextMilestone.key}</span>
             <span className={`badge ${stateTone[nextMilestone.state]}`}>{stateLabel(copy, nextMilestone.state)}</span>
           </p>
-        ) : observedCount === journey.milestones.length ? null : (
+        ) : unknownCount > 0 ? (
           <p className="form-note">{copy.journey.nextMilestoneUnknown}</p>
-        )}
+        ) : null}
         <details className="merchant-milestones-panel">
           <summary>{copy.journey.showAllMilestones.replace("{count}", String(journey.milestones.length))}</summary>
           <ul className="merchant-milestones">

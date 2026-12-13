@@ -30,7 +30,7 @@ const directoryStates = {
 };
 
 /** Number of attention rows shown before the "show all" disclosure. */
-const ATTENTION_PREVIEW = 3;
+const ATTENTION_PREVIEW = 2;
 
 const advancedKeys = [
   "archive", "segment", "primaryChannel", "pilotState", "followUp", "followUpFrom", "followUpThrough",
@@ -79,6 +79,7 @@ export default async function AdminMerchantsPage({
 
   const current = directoryQueryRecord(effectiveFilters);
   const back = merchantQuery(current);
+  const formKey = `${locale}:${back || "default"}`;
   const today = cairoToday();
   const filtered = hasDirectoryFilters(effectiveFilters);
   const hasCursor = Boolean(current.cursor);
@@ -100,9 +101,9 @@ export default async function AdminMerchantsPage({
   const quickActive = {
     all: !filtered && !hasCursor,
     due: current.followUp === "due" && !hasCursor && archiveValue === "active"
-      && extras(current, ["q", "archive", "segment", "primaryChannel", "pilotState", "followUpFrom", "followUpThrough", "limit"]),
+      && extras(current, ["q", "segment", "primaryChannel", "pilotState", "followUpFrom", "followUpThrough", "limit"]),
     pilot: current.pilotState === "participating" && !hasCursor && archiveValue === "active"
-      && extras(current, ["q", "archive", "segment", "primaryChannel", "followUp", "followUpFrom", "followUpThrough", "limit"]),
+      && extras(current, ["q", "segment", "primaryChannel", "followUp", "followUpFrom", "followUpThrough", "limit"]),
     archived: current.archive === "archived" && !hasCursor
       && extras(current, ["q", "segment", "primaryChannel", "pilotState", "followUp", "followUpFrom", "followUpThrough", "limit"]),
   };
@@ -162,34 +163,29 @@ export default async function AdminMerchantsPage({
       <li key={`${item.profileId}-${item.reason}`}>
         <div className="merchant-attention-main">
           <div className="merchant-attention-title">
-            <Link className="entity-title" href={profileLink(item.profileId, targetTab)} dir="auto">
+            <Link className="entity-title merchant-attention-link" href={profileLink(item.profileId, targetTab)} dir="auto">
               {item.displayName}
             </Link>
-            <FounderStatusBadge tone={attentionTone(item.reason)} label={text.status.attention[item.reason]} />
+            <div className="merchant-badges">
+              <FounderStatusBadge tone={attentionTone(item.reason)} label={text.status.attention[item.reason]} />
+              {item.dueDate ? (
+                <FounderStatusBadge
+                  tone={overdue ? "error" : "warning"}
+                  label={
+                    <>
+                      {overdue ? text.directory.overdue : text.directory.due}:{" "}
+                      <span dir="ltr">{item.dueDate}</span>
+                    </>
+                  }
+                />
+              ) : null}
+            </div>
           </div>
-          <div className="merchant-badges">
-            {item.dueDate ? (
-              <FounderStatusBadge
-                tone={overdue ? "error" : "warning"}
-                label={
-                  <>
-                    {overdue ? text.directory.overdue : text.directory.due}:{" "}
-                    <span dir="ltr">{item.dueDate}</span>
-                  </>
-                }
-              />
-            ) : null}
-          </div>
-          <p className="merchant-next-action">
-            {item.nextAction ? <span dir="auto">{item.nextAction}</span> : (
-              <span>{text.directory.noNextAction}</span>
-            )}
-          </p>
-        </div>
-        <div className="merchant-attention-actions">
-          <Link className="text-link" href={profileLink(item.profileId, targetTab)}>
-            {text.directory.openProfile}
-          </Link>
+          {item.nextAction ? (
+            <p className="merchant-next-action">
+              <span dir="auto">{item.nextAction}</span>
+            </p>
+          ) : null}
         </div>
       </li>
     );
@@ -197,9 +193,9 @@ export default async function AdminMerchantsPage({
 
   return (
     <FounderShell locale={locale} csrf={csrf}>
+      <div className="merchant-directory-page">
       <FounderPageHeading
         title={text.directory.title}
-        subtitle={text.directory.description}
         actions={<MerchantAddProspect locale={locale} csrf={csrf} copy={text} errors={copy.errors} />}
       />
 
@@ -249,7 +245,7 @@ export default async function AdminMerchantsPage({
       </FounderSection>
 
       <FounderSection title={text.directory.listTitle} titleId="merchant-directory-title">
-        <MerchantDirectoryForm locale={locale} className="merchant-search" role="search">
+        <MerchantDirectoryForm key={`search:${formKey}`} locale={locale} className="merchant-search" role="search">
           {(["archive", "segment", "primaryChannel", "pilotState", "followUp", "followUpFrom", "followUpThrough", "limit"] as const).map((key) =>
             current[key] && current[key] !== "active" ? <input key={key} type="hidden" name={key} value={current[key]} /> : null)}
           <label className="merchant-search-input">
@@ -295,7 +291,7 @@ export default async function AdminMerchantsPage({
           </li>
         </ul>
 
-        <details className="founder-filter-disclosure merchant-filters-disclosure" open={hasAdvancedFilters || undefined}>
+        <details key={`disclosure:${formKey}`} className="founder-filter-disclosure merchant-filters-disclosure">
           <summary className="founder-filter-summary">
             <span className="founder-filter-summary-label">
               <span>{text.directory.filtersTitle}</span>
@@ -309,7 +305,12 @@ export default async function AdminMerchantsPage({
             </span>
           </summary>
           <div className="founder-filter-body">
-            <MerchantDirectoryForm locale={locale} className="merchant-advanced-filters">
+            <MerchantDirectoryForm
+              key={`advanced:${formKey}`}
+              locale={locale}
+              className="merchant-advanced-filters"
+              invalidMessage={copy.errors.invalid_input}
+            >
               {current.q ? <input type="hidden" name="q" value={current.q} /> : null}
               {current.limit ? <input type="hidden" name="limit" value={current.limit} /> : null}
               <div className="field">
@@ -461,7 +462,7 @@ export default async function AdminMerchantsPage({
                 <li key={profile.id}>
                   <div className="merchant-directory-main">
                     <div className="merchant-directory-title">
-                      <Link className="entity-title" href={profileLink(profile.id)} dir="auto">
+                      <Link className="entity-title merchant-directory-link" href={profileLink(profile.id)} dir="auto">
                         {profile.displayName}
                       </Link>
                       {profile.businessName ? (
@@ -479,9 +480,9 @@ export default async function AdminMerchantsPage({
                         <span className="badge badge-tone-info">{text.status.pilot[profile.pilotState]}</span>
                       ) : null}
                       <span className={`badge ${profile.storeId ? "badge-tone-success" : "badge-tone-neutral"}`}>
-                        {profile.storeId
-                          ? `${text.directory.linkedStore}: ${profile.storeName ?? text.common.unknown}`
-                          : text.directory.unlinkedStore}
+                        {profile.storeId ? (
+                          <>{text.directory.linkedStore}: <bdi dir="auto">{profile.storeName ?? text.common.unknown}</bdi></>
+                        ) : text.directory.unlinkedStore}
                       </span>
                     </div>
                     <p className="merchant-directory-next">
@@ -497,11 +498,6 @@ export default async function AdminMerchantsPage({
                         </>
                       ) : null}
                     </p>
-                  </div>
-                  <div className="merchant-directory-actions">
-                    <Link className="button button-small button-secondary" href={profileLink(profile.id)}>
-                      {text.directory.openProfile}
-                    </Link>
                   </div>
                 </li>
               );
@@ -524,6 +520,7 @@ export default async function AdminMerchantsPage({
           </div>
         ) : null}
       </FounderSection>
+      </div>
     </FounderShell>
   );
 }
