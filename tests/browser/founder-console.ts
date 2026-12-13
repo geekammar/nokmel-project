@@ -1092,6 +1092,7 @@ async function main() {
     expect(await page.locator(".audit-list li").count()).toBeGreaterThan(0);
     expect(await page.locator(".audit-list li time.audit-item-time").count())
       .toBe(await page.locator(".audit-list li").count());
+    await page.screenshot({ caret: "initial", path: `${screenshotDir}/ar-audit-store-1280-light.png`, fullPage: true });
 
     await open(page, `${origin}/en/admin/audit?scope=store&storeId=${ready.id}&action=store.create`);
     await expect(page.locator(".audit-list li")).toHaveCount(25);
