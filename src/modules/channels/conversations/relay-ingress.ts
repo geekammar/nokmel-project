@@ -247,6 +247,11 @@ export async function interceptConversationUpdate(
     if (shopping.busy || shopping.revision !== prompt.inputRevision) return null;
   }
   if (native && !marked && !mapping && !prompt && !entry && !data.startsWith("cv:")) return null;
+  // A native reply to a conversation card the assistant can no longer map is
+  // an unsupported reply context. Fall through to the assistant interaction
+  // intercept, which answers only the verified recipient with deterministic
+  // help; the Store Bot keeps its existing buyer-facing rejection copy.
+  if (route === "notification_bot" && marked && !mapping && !prompt) return null;
   if (plain && !bot) return null;
   if (!bot || !scope) return "processed";
   const callback = update.callbackQuery;

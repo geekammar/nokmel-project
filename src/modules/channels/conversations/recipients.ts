@@ -130,6 +130,24 @@ export async function resolveRecipient(reader: RecipientReader, storeId: string)
     evaluateEndpoint(state, storeId, "store_bot", "receive").destination ?? null;
 }
 
+/**
+ * The verified destination when the exact webhook bot activation is currently
+ * eligible for the given purpose, or null. Ingress callers recheck this against
+ * the update sender before any privileged response: no binding, a revoked or
+ * stale binding, an inactive owner, relay opt-out or a rotated activation all
+ * return null. Help and similar contextual responses must rely on this reader
+ * instead of bot rows, chat existence or a successful webhook check.
+ */
+export async function currentRecipient(
+  reader: RecipientReader,
+  webhook: BotActivation,
+  purpose: "receive" | "reply" = "reply",
+): Promise<VerifiedDestination | null> {
+  const state = await reader.loadRecipientState(webhook.storeId);
+  const destination = evaluateEndpoint(state, webhook.storeId, webhook.route, purpose).destination;
+  return destination && sameActivation(destination, webhook) ? destination : null;
+}
+
 export async function revalidateRecipient(
   reader: RecipientReader,
   planned: VerifiedDestination,

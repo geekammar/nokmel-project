@@ -13,6 +13,7 @@ import { interceptConversationUpdate } from "./conversations/relay-ingress";
 import type { ScheduleConversationDelivery } from "./conversations/relay-worker";
 import { interceptConversationPairing } from "./conversations/relay-pairing-observer";
 import { activeNotificationBot } from "./conversations/existing-owner-proof";
+import { interceptMerchantAssistantInteraction } from "./merchant-assistant-interaction";
 import {
   parseStartCommand,
   parseTelegramUpdate,
@@ -90,7 +91,8 @@ export async function handleNotificationBotWebhook(
     scheduleConversationDelivery: input.scheduleConversationDelivery,
   });
   if (conversation === "processed" || conversation === "duplicate") return conversation;
-  if (await interceptConversationPairing(db, activeNotificationBot(bot), update, provider)) return "processed";
+  const activation = activeNotificationBot(bot);
+  if (await interceptConversationPairing(db, activation, update, provider)) return "processed";
   if (update.callbackQuery) return "ignored";
   const message = update.message;
   if (!message || message.from.isBot || message.chat.type !== "private") {
@@ -99,6 +101,10 @@ export async function handleNotificationBotWebhook(
   if (message.chat.id !== message.from.id) return "ignored";
   const candidate = candidateOf(message.from);
   if (!candidate) return "ignored";
+  const interaction = await interceptMerchantAssistantInteraction(db, {
+    bot: activation, update, provider, now,
+  });
+  if (interaction === "processed" || interaction === "duplicate") return interaction;
   const start = message.text ? parseStartCommand(message.text) : null;
 
   return db.transaction(async (tx) => {
