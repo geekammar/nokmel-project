@@ -4,28 +4,37 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { Locale } from "@/i18n/locale";
+import type { IdentityCopy } from "@/i18n/identity";
+import { FounderDialog } from "./founder-dialog";
 import { FounderLocaleSwitch } from "./founder-locale-switch-link";
+import { FounderMfaForm } from "./founder-mfa-form";
 import { LogoutButton } from "./logout-button";
 
 export type FounderNavKey = "today" | "merchants" | "stores" | "activity";
 
 export type FounderNavItemConfig = {
-  key: "merchants" | "stores";
+  key: "today" | "merchants" | "stores";
   href: string;
   label: string;
   isActive: (pathname: string, locale: Locale) => boolean;
 };
 
 /**
- * Primary navigation items for F02-UX-A.
- * When F02-UX-D introduces Today (/admin) and the separate /admin/stores index,
- * prepend Today here and update Stores href/isActive without altering shell layout.
+ * Primary navigation items for Founder Workspace:
+ * Today (/admin), Merchants (/admin/merchants), and Stores (/admin/stores),
+ * paired with the More menu (Activity, authenticator refresh, language, sign out).
  */
 export function buildFounderPrimaryNavItems(
   locale: Locale,
-  labels: { merchants: string; stores: string },
+  labels: { today: string; merchants: string; stores: string },
 ): FounderNavItemConfig[] {
   return [
+    {
+      key: "today",
+      href: `/${locale}/admin`,
+      label: labels.today,
+      isActive: (pathname, currentLocale) => pathname === `/${currentLocale}/admin`,
+    },
     {
       key: "merchants",
       href: `/${locale}/admin/merchants`,
@@ -36,10 +45,9 @@ export function buildFounderPrimaryNavItems(
     },
     {
       key: "stores",
-      href: `/${locale}/admin`,
+      href: `/${locale}/admin/stores`,
       label: labels.stores,
       isActive: (pathname, currentLocale) =>
-        pathname === `/${currentLocale}/admin` ||
         pathname === `/${currentLocale}/admin/stores` ||
         pathname.startsWith(`/${currentLocale}/admin/stores/`),
     },
@@ -109,41 +117,67 @@ export function FounderNav({
 }: {
   locale: Locale;
   csrf?: string;
-  errors: Record<string, string>;
+  errors: IdentityCopy["errors"];
   copy: {
     navLabel: string;
+    today: string;
     merchants: string;
     stores: string;
     more: string;
     activity: string;
+    verifyAuthenticator: string;
+    verifyAuthenticatorHint: string;
     language: string;
     signOut: string;
     closeMenu: string;
+    closeDialog: string;
   };
 }) {
   const pathname = usePathname();
   const navRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const verifyTriggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const locationKey = `${locale}:${pathname}`;
+  const locationKeyRef = useRef(locationKey);
+  useEffect(() => {
+    locationKeyRef.current = locationKey;
+  }, [locationKey]);
   const [openForLocation, setOpenForLocation] = useState<string | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const moreOpen = openForLocation === locationKey;
   const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    // Resolve the sheet key from the latest location at call time so a stale
+    // event-handler closure can never open or close the sheet for the wrong
+    // route after a navigation.
+    const key = locationKeyRef.current;
     setOpenForLocation((prev) => {
-      const current = prev === locationKey;
+      const current = prev === key;
       const target = typeof next === "function" ? next(current) : next;
-      return target ? locationKey : null;
+      return target ? key : null;
     });
   };
   const moreMenuId = useId();
+  const verifyDialogTitleId = useId();
   const otherLocale: Locale = locale === "ar" ? "en" : "ar";
 
   const items = buildFounderPrimaryNavItems(locale, {
+    today: copy.today,
     merchants: copy.merchants,
     stores: copy.stores,
   });
   const activityHref = `/${locale}/admin/audit?scope=platform`;
   const activityActive = pathname === `/${locale}/admin/audit` || pathname.startsWith(`/${locale}/admin/audit/`);
+
+  // Close transient surfaces when the route or locale changes so a stale
+  // dialog or sheet never survives navigation. Reset during render follows
+  // React's supported pattern for adjusting state when props change.
+  const [lastLocationKey, setLastLocationKey] = useState(locationKey);
+  if (lastLocationKey !== locationKey) {
+    setLastLocationKey(locationKey);
+    setVerifyOpen(false);
+    setOpenForLocation(null);
+  }
 
   // Manage bottom clearance (--founder-nav-height) and keyboard focus scroll reveal.
   useEffect(() => {
@@ -216,7 +250,7 @@ export function FounderNav({
       aria-label={copy.navLabel}
       style={{ "--nav-count": items.length + 1 } as CSSProperties}
     >
-      <div className="founder-nav-primary">
+      <div key="founder-nav-primary" className="founder-nav-primary">
         {items.map((item) => {
           const current = item.isActive(pathname, locale);
           return (
@@ -247,6 +281,7 @@ export function FounderNav({
 
       {moreOpen ? (
         <div
+          key="founder-more-backdrop"
           className="founder-more-backdrop"
           aria-hidden="true"
           onClick={() => setMoreOpen(false)}
@@ -254,6 +289,7 @@ export function FounderNav({
       ) : null}
 
       <div
+        key="founder-more-sheet"
         ref={sheetRef}
         id={moreMenuId}
         className={`founder-more-sheet${moreOpen ? " is-open" : ""}`}
@@ -281,6 +317,19 @@ export function FounderNav({
             <NavIcon name="activity" />
             <span>{copy.activity}</span>
           </Link>
+          {csrf ? (
+            <button
+              ref={verifyTriggerRef}
+              type="button"
+              className="founder-locale-link"
+              onClick={() => {
+                setMoreOpen(false);
+                setVerifyOpen(true);
+              }}
+            >
+              {copy.verifyAuthenticator}
+            </button>
+          ) : null}
           <Suspense
             fallback={
               <Link className="founder-locale-link" href={`/${otherLocale}/admin`} lang={otherLocale}>
@@ -305,6 +354,35 @@ export function FounderNav({
           ) : null}
         </div>
       </div>
+
+      {csrf ? (
+        <FounderDialog
+          open={verifyOpen}
+          onClose={() => setVerifyOpen(false)}
+          titleId={verifyDialogTitleId}
+          title={copy.verifyAuthenticator}
+          triggerRef={verifyTriggerRef}
+          onRestoreFocus={() => {
+            // The sheet trigger is hidden while More is closed on mobile; fall
+            // back to the always-visible More toggle in that case.
+            const toggle = toggleRef.current;
+            const trigger = verifyTriggerRef.current;
+            if (toggle && toggle.offsetParent !== null) toggle.focus();
+            else if (trigger && trigger.isConnected) trigger.focus();
+          }}
+          closeLabel={copy.closeDialog}
+        >
+          <p className="muted">{copy.verifyAuthenticatorHint}</p>
+          {verifyOpen ? (
+            <FounderMfaForm
+              locale={locale}
+              errors={errors}
+              csrf={csrf}
+              onCancel={() => setVerifyOpen(false)}
+            />
+          ) : null}
+        </FounderDialog>
+      ) : null}
     </nav>
   );
 }

@@ -240,3 +240,10 @@ test("summarizeJourneyMilestones never suggests unknown milestones as actionable
   ]);
   expect(withNotYet.nextMilestone).toEqual({ key: "store_ready", state: "not_yet" });
 });
+
+test("directory back context retains a maximum-length encoded non-Latin search with filters", () => {
+  const query = new URLSearchParams({ q: "漢".repeat(100), archive: "all", primaryChannel: "telegram", pilotState: "participating", followUp: "due", followUpFrom: "2026-12-01", followUpThrough: "2026-12-31" }).toString();
+  expect(query.length).toBeGreaterThan(1000);
+  expect(parseBackQuery(query)).toBe(query);
+  expect(parseBackQuery("q=" + "a".repeat(1536))).toBeNull();
+});

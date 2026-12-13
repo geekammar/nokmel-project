@@ -2,6 +2,11 @@ export type DiscoveryTab = "overview" | "journey" | "value" | "notes";
 
 export const discoveryTabs: readonly DiscoveryTab[] = ["overview", "journey", "value", "notes"];
 
+// A 100-code-unit search may require 900 encoded characters, plus filters and cursor.
+export const FOUNDER_DIRECTORY_QUERY_MAX = 1536;
+// A profile can carry a double-encoded directory query plus a separate store search.
+export const FOUNDER_CONTEXT_MAX = 4096;
+
 const backKeys = [
   "q", "archive", "segment", "primaryChannel", "pilotState", "followUp",
   "followUpFrom", "followUpThrough", "limit", "cursor",
@@ -15,7 +20,7 @@ export function parseDiscoveryTab(value: unknown): DiscoveryTab {
 
 /** Accept only the bounded directory query as a return context. */
 export function parseBackQuery(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > 1_000) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > FOUNDER_DIRECTORY_QUERY_MAX) return null;
   const raw = value.startsWith("?") ? value.slice(1) : value;
   const params = new URLSearchParams(raw);
   const seen = new Set<string>();

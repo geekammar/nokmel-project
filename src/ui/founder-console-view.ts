@@ -80,3 +80,22 @@ export function reconcileControlSnapshot<
   }
   return incoming.orderIntakeRevision > retained.orderIntakeRevision ? incoming : retained;
 }
+
+const cairoDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Cairo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Current Cairo calendar date (YYYY-MM-DD) matching discovery attention dates. */
+export function currentCairoDate(now: Date = new Date()): string {
+  const parts = Object.fromEntries(
+    cairoDateFormatter.formatToParts(now).map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function isPastCairoDate(dueDate: string | null, todayCairo: string): boolean {
+  return Boolean(dueDate && dueDate < todayCairo);
+}

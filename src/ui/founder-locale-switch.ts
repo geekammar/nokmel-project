@@ -3,7 +3,7 @@ import {
   founderAuditReasons,
 } from "@/i18n/founder-console";
 import type { Locale } from "@/i18n/locale";
-import { parseDiscoveryTab } from "./merchant-discovery-view";
+import { parseDiscoveryTab, FOUNDER_CONTEXT_MAX, FOUNDER_DIRECTORY_QUERY_MAX } from "./merchant-discovery-view";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ADMIN_PREFIX_PATTERN = /^\/(?:ar|en)(\/admin(?:\/.*)?)$/;
@@ -14,6 +14,7 @@ const STORE_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f\\@#?%]/;
 const UNSAFE_VALUE_CHARS = /[\u0000-\u001f\u007f\\#]/;
+const UNSAFE_SEARCH_CHARS = /[\u0000-\u001f\u007f\\]/;
 const UNSAFE_BACK_CHARS = /[\u0000-\u001f\u007f\\@#?]/;
 
 const ARCHIVE_VALUES = new Set(["active", "archived", "all"]);
@@ -42,7 +43,7 @@ function hasUnsafePath(value: string): boolean {
 }
 
 function hasUnsafeQueryString(value: string): boolean {
-  if (value.length > 2048 || value.includes("//") || UNSAFE_VALUE_CHARS.test(value)) return true;
+  if (value.length > FOUNDER_CONTEXT_MAX || value.includes("//") || UNSAFE_VALUE_CHARS.test(value)) return true;
   try {
     decodeURIComponent(value);
   } catch {
@@ -82,7 +83,7 @@ function isValidStoreCursor(value: string): boolean {
 
 function isSafeText(value: string, maxLength: number): boolean {
   const trimmed = value.trim();
-  return trimmed.length > 0 && value.length <= maxLength && !UNSAFE_VALUE_CHARS.test(value) && !/[\p{Cc}\p{Cs}\uFFFD]/u.test(value);
+  return trimmed.length > 0 && value.length <= maxLength && !UNSAFE_SEARCH_CHARS.test(value) && !/[\p{Cc}\p{Cs}\uFFFD]/u.test(value);
 }
 
 function readUniqueParams(search: URLSearchParams | string | null | undefined): Map<string, string> | null {
@@ -96,7 +97,7 @@ function readUniqueParams(search: URLSearchParams | string | null | undefined): 
   } else {
     const raw = search.toString();
     if (!raw) return new Map();
-    if (raw.length > 2048) return null;
+    if (raw.length > FOUNDER_CONTEXT_MAX) return null;
     params = search;
   }
 
@@ -106,7 +107,7 @@ function readUniqueParams(search: URLSearchParams | string | null | undefined): 
   }
   const unique = new Map<string, string>();
   for (const [key, value] of params) {
-    if ((counts.get(key) ?? 0) === 1 && !UNSAFE_VALUE_CHARS.test(value)) {
+    if ((counts.get(key) ?? 0) === 1 && !(key === "q" || key === "storeQ" ? UNSAFE_SEARCH_CHARS : UNSAFE_VALUE_CHARS).test(value)) {
       unique.set(key, value);
     }
   }
@@ -183,13 +184,13 @@ function sanitizeDirectoryEntries(
 }
 
 function sanitizeBackContext(value: string): string | null {
-  if (value.length === 0 || value.length > 1_000 || UNSAFE_BACK_CHARS.test(value)) return null;
+  if (value.length === 0 || value.length > FOUNDER_DIRECTORY_QUERY_MAX || UNSAFE_BACK_CHARS.test(value)) return null;
   if (hasUnsafeQueryString(value)) return null;
   const rawParams = new URLSearchParams(value);
   const seen = new Set<string>();
   const entries = new Map<string, string>();
   for (const [key, entry] of rawParams) {
-    if (seen.has(key) || key === "back" || entry.length > 200 || UNSAFE_VALUE_CHARS.test(entry)) return null;
+    if (seen.has(key) || key === "back" || entry.length > 200 || (key === "q" ? UNSAFE_SEARCH_CHARS : UNSAFE_VALUE_CHARS).test(entry)) return null;
     seen.add(key);
     entries.set(key, entry);
   }

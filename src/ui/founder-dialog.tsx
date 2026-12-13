@@ -12,6 +12,7 @@ export function FounderDialog({
   titleId,
   title,
   triggerRef,
+  onRestoreFocus,
   closeLabel,
   actions,
   children,
@@ -21,6 +22,8 @@ export function FounderDialog({
   titleId: string;
   title: string;
   triggerRef?: RefObject<HTMLElement | null>;
+  /** Overrides triggerRef when the invoking control may be hidden at close time. */
+  onRestoreFocus?: () => void;
   closeLabel?: string;
   actions?: ReactNode;
   children: ReactNode;
@@ -37,10 +40,11 @@ export function FounderDialog({
       dialog.close();
     }
     if (wasOpen.current && !open) {
-      triggerRef?.current?.focus();
+      if (onRestoreFocus) onRestoreFocus();
+      else triggerRef?.current?.focus();
     }
     wasOpen.current = open;
-  }, [open, triggerRef]);
+  }, [open, triggerRef, onRestoreFocus]);
 
   return (
     <dialog

@@ -214,6 +214,23 @@ test("a Founder-entry return path to merchants survives valid MFA completion", a
   expect(verified.returnPath).toBe(next);
 });
 
+test("a Founder-entry return path with validated Store cursor survives valid MFA completion", async () => {
+  const { user, seed } = await founder();
+  const cursor = Buffer.from(
+    JSON.stringify({ createdAt: "2026-12-12T10:00:00.000Z", id: randomUUID() }),
+    "utf8",
+  ).toString("base64url");
+  const next = `/en/admin/stores?cursor=${cursor}`;
+  const started = await loginRoute(request("/api/auth/login", {
+    email: user.email, password: PASSWORD, locale: "en", entry: "founder", next,
+  }, { csrf: PREAUTH }));
+  const pending = started.cookies.get(MFA_PENDING_COOKIE)!.value;
+  const verified = await verifyFounderLogin(state.db, {
+    token: pending, preauthToken: PREAUTH, code: await currentCode(seed),
+  });
+  expect(verified.returnPath).toBe(next);
+});
+
 test("R03: disabled merchant credentials at the Founder entry return generic invalid_credentials while legacy keeps account_disabled", async () => {
   const [disabledMerchant] = await state.db.insert(users).values({
     email: "disabled-merchant@example.test",
