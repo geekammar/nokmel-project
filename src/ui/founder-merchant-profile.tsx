@@ -67,7 +67,7 @@ function sameField(left: unknown, right: unknown) {
 }
 
 export function MerchantProfileEditor({
-  locale, csrf, copy, errors, profile: initialProfile, unlinkedStores, pickerQuery, back,
+  locale, csrf, copy, errors, profile: initialProfile, unlinkedStores, pickerQuery, back, pickerUnavailable = false,
 }: {
   locale: "ar" | "en";
   csrf: string;
@@ -77,6 +77,8 @@ export function MerchantProfileEditor({
   unlinkedStores: PickerPage<StoreChoice>;
   pickerQuery: string;
   back: string | null;
+  /** True when the server could not read the initial picker page. */
+  pickerUnavailable?: boolean;
 }) {
   const [current, setCurrent] = useState(initialProfile);
   const [editor, setEditor] = useState({ base: current, draft: initialProfile, version: 0 });
@@ -92,7 +94,7 @@ export function MerchantProfileEditor({
   const [formError, setFormError] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [storeQuery, setStoreQuery] = useState(pickerQuery);
-  const storePicker = useDiscoveryPicker(unlinkedStores, "/api/admin/merchants/unlinked-stores");
+  const storePicker = useDiscoveryPicker(unlinkedStores, "/api/admin/merchants/unlinked-stores", "", undefined, pickerUnavailable);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const editAlert = useRef<HTMLParagraphElement>(null);
   const editFormAlert = useRef<HTMLParagraphElement>(null);
@@ -447,10 +449,17 @@ export function MerchantProfileEditor({
               <TextField name="storeQ" label={copy.profile.linkPickerSearch} defaultValue={pickerQuery} maxLength={100} />
               <button className="button button-secondary" type="submit" disabled={!storePicker.ready || storePicker.pending}>{copy.common.apply}</button>
             </form>
-            <DiscoveryPickerNavigation copy={copy} picker={storePicker} query={storeQuery ? { q: storeQuery } : {}} />
-            {storePicker.page.items.length === 0 ? (
+            {storePicker.unavailable ? (
+              <p className="form-notice" role="status">{copy.profile.linkPickerUnavailable}</p>
+            ) : null}
+            {storePicker.pending ? (
+              <p className="form-note" role="status">{copy.common.loading}</p>
+            ) : null}
+            {!storePicker.unavailable && !storePicker.error && !storePicker.pending && storePicker.page.items.length === 0 ? (
               <p className="form-note">{copy.profile.linkPickerEmpty}</p>
             ) : null}
+            <DiscoveryPickerNavigation copy={copy} picker={storePicker} query={storeQuery ? { q: storeQuery } : {}} />
+            {!storePicker.unavailable ? (
               <fieldset disabled={disabled || storePicker.pending}>
               <form className="merchant-inline-form" onSubmit={submitLink}>
                 <DiscoveryPickerField
@@ -467,6 +476,7 @@ export function MerchantProfileEditor({
                 </button>
               </form>
               </fieldset>
+            ) : null}
 {associate.stepUp.required ? (
                   <FounderStepUp locale={locale} errors={errors} csrf={csrf} onVerified={associate.stepUp.verified} onCancel={associate.stepUp.cancelled} />
                 ) : null}

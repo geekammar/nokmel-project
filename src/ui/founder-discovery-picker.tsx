@@ -9,13 +9,22 @@ import { useDiscoveryReady } from "./founder-discovery-submit";
 export type PickerPage<T> = { items: T[]; nextCursor: string | null };
 type Option = { value: string; label: string };
 
-export function useDiscoveryPicker<T>(initial: PickerPage<T>, endpoint: string, context = "", revision?: number) {
+export function useDiscoveryPicker<T>(
+  initial: PickerPage<T>,
+  endpoint: string,
+  context = "",
+  revision?: number,
+  initialUnavailable = false,
+) {
   const [loaded, setLoaded] = useState<{ context: string; page: PickerPage<T> } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const request = useRef(0);
   const ready = useDiscoveryReady();
   const page = loaded?.context === context ? loaded.page : initial;
+  // The initial page is only trustworthy when it came from a successful read.
+  // A failed server read must never be presented as a genuine empty result.
+  const unavailable = loaded === null && initialUnavailable;
 
   async function load(query: Record<string, string>) {
     const sequence = ++request.current;
@@ -36,7 +45,7 @@ export function useDiscoveryPicker<T>(initial: PickerPage<T>, endpoint: string, 
     }
   }
 
-  return { page, load, pending, error, ready };
+  return { page, load, pending, error, ready, loaded: loaded !== null, unavailable };
 }
 
 export function DiscoveryPickerNavigation({

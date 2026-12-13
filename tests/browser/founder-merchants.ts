@@ -1093,6 +1093,118 @@ async function main() {
     await directoryPanel.getByRole("link", { name: "Try again" }).click();
     await expect(directoryPanel.getByText("Attention prospect", { exact: true })).toBeVisible();
 
+    stage = "store picker unavailable vs empty with truthful recovery";
+    const pickerFailProfile = await createDiscoveryProfile(db, founder.principal, {
+      operationKey: randomUUID(), fields: { displayName: "Picker failure fixture" },
+    });
+    const pickerFailUrl = `${origin}/en/admin/merchants/${pickerFailProfile.profileId}`;
+    const pickerStorePanel = page.locator("section[aria-labelledby=merchant-store-title]");
+    const pickerUnavailableEn = "Unlinked stores could not be loaded right now. No cached or estimated choices are shown. Refresh to try again.";
+    // Fail only the picker read: the stand-in stores relation exposes just the
+    // columns the profile join needs, so the picker query fails while the
+    // profile itself still renders.
+    await db.execute(sql.raw("alter table stores rename to stores_picker_failure"));
+    await db.execute(sql.raw("create view stores as select id, name from stores_picker_failure"));
+    try {
+      await page.goto(pickerFailUrl);
+      await expect(pickerStorePanel.getByText(pickerUnavailableEn, { exact: true })).toBeVisible();
+      await expect(pickerStorePanel.getByText("No unlinked stores match this search.", { exact: true })).toHaveCount(0);
+      await expect(form(page, "Link store")).toHaveCount(0);
+      await shot(page, "picker-unavailable-320-en");
+    } finally {
+      await db.execute(sql.raw("drop view stores"));
+      await db.execute(sql.raw("alter table stores_picker_failure rename to stores"));
+    }
+    // A successful client retry clears the failure state and enables a valid association.
+    await pickerStorePanel.getByRole("button", { name: "Apply filters", exact: true }).click();
+    await expect(pickerStorePanel.getByText(pickerUnavailableEn, { exact: true })).toHaveCount(0);
+    const recoveredSelect = form(page, "Link store").locator("select[name=storeId]");
+    await expect(recoveredSelect).toBeEnabled();
+    await expect(recoveredSelect.locator("option")).toHaveCount(21);
+    await shot(page, "picker-recovered-320-en");
+
+    // Genuine successful empty result after a search without matches.
+    await pickerStorePanel.locator("input[name=storeQ]").fill("No matching fixture");
+    await pickerStorePanel.getByRole("button", { name: "Apply filters", exact: true }).click();
+    await expect(pickerStorePanel.getByText("No unlinked stores match this search.", { exact: true })).toBeVisible();
+
+    // A subsequent failed search reports the failure and never claims emptiness.
+    await page.route("**/api/admin/merchants/unlinked-stores*", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 503, json: { error: { code: "internal" } } })
+        : route.continue());
+    await pickerStorePanel.locator("input[name=storeQ]").fill("Second reviewed");
+    await pickerStorePanel.getByRole("button", { name: "Apply filters", exact: true }).click();
+    await expect(pickerStorePanel.getByText("Choices could not be loaded. Try again.", { exact: true })).toBeVisible();
+    await expect(pickerStorePanel.getByText("No unlinked stores match this search.", { exact: true })).toHaveCount(0);
+    await page.unroute("**/api/admin/merchants/unlinked-stores*");
+
+    // Successful retry recovers the populated result and enables the association.
+    await pickerStorePanel.getByRole("button", { name: "Apply filters", exact: true }).click();
+    await expect(pickerStorePanel.getByText("Choices could not be loaded. Try again.", { exact: true })).toHaveCount(0);
+    const recoveredLinkForm = form(page, "Link store");
+    await expect(recoveredLinkForm.locator(`option[value="${otherStore.id}"]`)).toHaveCount(1);
+    await recoveredLinkForm.locator("select[name=storeId]").selectOption(otherStore.id);
+    await recoveredLinkForm.locator("[name=confirm]").check();
+    await submitAndWait(page, recoveredLinkForm.getByRole("button", { name: "Link store", exact: true }),
+      `/api/admin/merchants/${pickerFailProfile.profileId}`);
+    await expect(pickerStorePanel.getByText("Store linked. Historical evidence keeps its original store scope.", { exact: true })).toBeVisible();
+
+    // Arabic: the same truthful unavailable state, never a false empty claim.
+    await db.execute(sql.raw("alter table stores rename to stores_picker_failure"));
+    await db.execute(sql.raw("create view stores as select id, name from stores_picker_failure"));
+    try {
+      await page.goto(`${origin}/ar/admin/merchants/${attentionProfile.profileId}`);
+      const arStorePanel = page.locator("section[aria-labelledby=merchant-store-title]");
+      await expect(arStorePanel.getByText(
+        "تعذّر تحميل المتاجر غير المرتبطة حالياً. لا تُعرض خيارات مخزّنة أو مقدّرة. أعد تحميل الصفحة للمحاولة مجدداً.",
+        { exact: true },
+      )).toBeVisible();
+      await expect(arStorePanel.getByText("لا توجد متاجر غير مرتبطة تطابق هذا البحث.", { exact: true })).toHaveCount(0);
+      await expect(page.locator("form").filter({ has: page.getByRole("button", { name: "ربط المتجر", exact: true }) })).toHaveCount(0);
+      await shot(page, "picker-unavailable-320-ar");
+    } finally {
+      await db.execute(sql.raw("drop view stores"));
+      await db.execute(sql.raw("alter table stores_picker_failure rename to stores"));
+    }
+
+    stage = "profile invalid query notices cover duplicated and bounded values";
+    // Duplicated tab parameter reports the notice and shows Overview.
+    await page.goto(`${pickerFailUrl}?tab=journey&tab=notes`);
+    await expect(page.getByText("The requested tab was unrecognized, so Overview is shown.", { exact: true })).toBeVisible();
+    await expect(page.locator("section[aria-labelledby=merchant-snapshot-title]")).toBeVisible();
+
+    // Duplicated enum/boolean filter values produce the filter notice while valid filters remain applied.
+    await page.goto(`${pickerFailUrl}?tab=overview&commercialType=offer&commercialType=payment&commercialEffective=1`);
+    await expect(page.getByText("Some unrecognized filter values were ignored. Valid filters remain applied.", { exact: true })).toBeVisible();
+    await expect(page.locator("form.merchant-filters input[name=commercialEffective]")).toBeChecked();
+
+    // A rejected over-long cursor shows the first-page notice without touching the database.
+    await page.goto(`${pickerFailUrl}?tab=overview&commercialCursor=${encodeURIComponent("x".repeat(300))}`);
+    await expect(page.getByText("The requested page cursor was invalid, so the first page is shown.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "First page" })).toBeVisible();
+
+    // Duplicated cursor values are reported the same way.
+    await page.goto(`${pickerFailUrl}?tab=overview&commercialCursor=AAAA&commercialCursor=BBBB`);
+    await expect(page.getByText("The requested page cursor was invalid, so the first page is shown.", { exact: true })).toBeVisible();
+
+    // Notes and value tabs: duplicated filter values are reported without losing the section.
+    await page.goto(`${pickerFailUrl}?tab=notes&noteKind=general&noteKind=support`);
+    await expect(page.getByText("Some unrecognized filter values were ignored. Valid filters remain applied.", { exact: true })).toBeVisible();
+    await expect(page.locator("section[aria-labelledby=merchant-notes-add-title]")).toBeVisible();
+    await page.goto(`${pickerFailUrl}?tab=value&valueMetric=manual_steps&valueMetric=tool_count`);
+    await expect(page.getByText("Some unrecognized filter values were ignored. Valid filters remain applied.", { exact: true })).toBeVisible();
+    await expect(page.locator("section[aria-labelledby=merchant-value-add-title]")).toBeVisible();
+
+    // Journey: an over-long cursor shows the notice and the first page.
+    await page.goto(`${pickerFailUrl}?tab=journey&journeyCursor=${encodeURIComponent("y".repeat(201))}`);
+    await expect(page.getByText("The requested page cursor was invalid, so the first page is shown.", { exact: true })).toBeVisible();
+
+    // Arabic duplicated tab still reports and lands on the overview.
+    await page.goto(`${origin}/ar/admin/merchants/${pickerFailProfile.profileId}?tab=value&tab=notes`);
+    await expect(page.getByText("التبويب المطلوب غير معروف، لذا تُعرض النظرة العامة.", { exact: true })).toBeVisible();
+    await expect(page.locator("section[aria-labelledby=merchant-snapshot-title]")).toBeVisible();
+
     stage = "attention projection failure";
     await page.setViewportSize({ width: 320, height: 640 });
     const attentionTable = "value_observations";

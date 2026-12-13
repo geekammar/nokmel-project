@@ -44,8 +44,26 @@ function one(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function cursor(value: string | undefined): string | undefined {
-  return value && value.length <= 200 ? value : undefined;
+/** True when the query value is present but malformed (a duplicated parameter). */
+function duplicated(value: string | string[] | undefined): boolean {
+  return value !== undefined && !(typeof value === "string");
+}
+
+type CursorParam = { value: string | undefined; present: boolean; rejected: boolean };
+
+/**
+ * Bounds cursor input before any database read. Rejected values (duplicated
+ * or unbounded) must produce the invalid-cursor notice, not a silent first page.
+ */
+function cursorParam(value: string | string[] | undefined): CursorParam {
+  if (value === undefined || value === "") return { value: undefined, present: false, rejected: false };
+  if (typeof value !== "string" || value.length > 200) return { value: undefined, present: true, rejected: true };
+  return { value, present: true, rejected: false };
+}
+
+/** True when a cursor parameter is present in any form (valid, rejected or duplicated). */
+function hasCursorParam(value: string | string[] | undefined): boolean {
+  return value !== undefined && value !== "";
 }
 
 function membership<T extends string>(value: string | undefined, allowed: readonly T[]): T | undefined {
@@ -78,7 +96,7 @@ export default async function AdminMerchantProfilePage({
   const raw = await searchParams as Query;
   const rawTab = one(raw.tab);
   const tab = parseDiscoveryTab(rawTab);
-  const invalidTab = rawTab !== undefined && rawTab !== tab;
+  const invalidTab = duplicated(raw.tab) || (rawTab !== undefined && rawTab !== tab);
   const back = parseBackQuery(one(raw.back));
   const db = database();
   const copy = identityCopy[locale];
@@ -130,20 +148,28 @@ export default async function AdminMerchantProfilePage({
       const recordType = membership(rawCommercialType, recordTypes);
       const rawCommercialEffective = one(raw.commercialEffective);
       const effectiveOnly = rawCommercialEffective === "1";
-      if ((rawCommercialType && !recordType) || (rawCommercialEffective && rawCommercialEffective !== "1")) {
+      if (duplicated(raw.commercialType) || duplicated(raw.commercialEffective)
+        || (rawCommercialType !== undefined && rawCommercialType !== "" && !recordType)
+        || (rawCommercialEffective !== undefined && rawCommercialEffective !== "" && rawCommercialEffective !== "1")) {
         invalidFilter.commercial = true;
       }
       const readCommercial = (value?: string) => listCommercialEvidence(db, sessionToken, profile.id, {
         limit: 20, cursor: value, recordType, effectiveOnly,
       });
-      try {
-        commercialHistory = await readCommercial(cursor(one(raw.commercialCursor)));
-      } catch (error) {
-        if (error instanceof AppError && error.code === "invalid_input" && one(raw.commercialCursor)) {
-          invalid.commercial = true;
-          commercialHistory = await readCommercial();
-        } else {
-          throw error;
+      const commercialCursor = cursorParam(raw.commercialCursor);
+      if (commercialCursor.rejected) {
+        invalid.commercial = true;
+        commercialHistory = await readCommercial();
+      } else {
+        try {
+          commercialHistory = await readCommercial(commercialCursor.value);
+        } catch (error) {
+          if (error instanceof AppError && error.code === "invalid_input" && commercialCursor.value) {
+            invalid.commercial = true;
+            commercialHistory = await readCommercial();
+          } else {
+            throw error;
+          }
         }
       }
       const offers = await listCommercialEvidence(db, sessionToken, profile.id, {
@@ -167,14 +193,20 @@ export default async function AdminMerchantProfilePage({
       const readJourney = (value?: string) => listDiscoveryJourneyEvidence(db, sessionToken, profile.id, {
         limit: 20, cursor: value,
       });
-      try {
-        journeyEvidence = await readJourney(cursor(one(raw.journeyCursor)));
-      } catch (error) {
-        if (error instanceof AppError && error.code === "invalid_input" && one(raw.journeyCursor)) {
-          invalid.journey = true;
-          journeyEvidence = await readJourney();
-        } else {
-          throw error;
+      const journeyCursor = cursorParam(raw.journeyCursor);
+      if (journeyCursor.rejected) {
+        invalid.journey = true;
+        journeyEvidence = await readJourney();
+      } else {
+        try {
+          journeyEvidence = await readJourney(journeyCursor.value);
+        } catch (error) {
+          if (error instanceof AppError && error.code === "invalid_input" && journeyCursor.value) {
+            invalid.journey = true;
+            journeyEvidence = await readJourney();
+          } else {
+            throw error;
+          }
         }
       }
     } catch {
@@ -189,21 +221,29 @@ export default async function AdminMerchantProfilePage({
     const kind = membership(rawNoteKind, noteKinds);
     const rawNoteEffective = one(raw.noteEffective);
     const effectiveOnly = rawNoteEffective === "1";
-    if ((rawNoteKind && !kind) || (rawNoteEffective && rawNoteEffective !== "1")) {
+    if (duplicated(raw.noteKind) || duplicated(raw.noteEffective)
+      || (rawNoteKind !== undefined && rawNoteKind !== "" && !kind)
+      || (rawNoteEffective !== undefined && rawNoteEffective !== "" && rawNoteEffective !== "1")) {
       invalidFilter.notes = true;
     }
     try {
       const readNotes = (value?: string) => listDiscoveryNotes(db, sessionToken, profile.id, {
         limit: 20, cursor: value, kind, effectiveOnly,
       });
-      try {
-        notes = await readNotes(cursor(one(raw.noteCursor)));
-      } catch (error) {
-        if (error instanceof AppError && error.code === "invalid_input" && one(raw.noteCursor)) {
-          invalid.notes = true;
-          notes = await readNotes();
-        } else {
-          throw error;
+      const noteCursor = cursorParam(raw.noteCursor);
+      if (noteCursor.rejected) {
+        invalid.notes = true;
+        notes = await readNotes();
+      } else {
+        try {
+          notes = await readNotes(noteCursor.value);
+        } catch (error) {
+          if (error instanceof AppError && error.code === "invalid_input" && noteCursor.value) {
+            invalid.notes = true;
+            notes = await readNotes();
+          } else {
+            throw error;
+          }
         }
       }
       support = await getSupportSummary(db, sessionToken, profile.id);
@@ -222,21 +262,29 @@ export default async function AdminMerchantProfilePage({
     const metric = membership(rawValueMetric, metrics);
     const rawValueEffective = one(raw.valueEffective);
     const effectiveOnly = rawValueEffective === "1";
-    if ((rawValueMetric && !metric) || (rawValueEffective && rawValueEffective !== "1")) {
+    if (duplicated(raw.valueMetric) || duplicated(raw.valueEffective)
+      || (rawValueMetric !== undefined && rawValueMetric !== "" && !metric)
+      || (rawValueEffective !== undefined && rawValueEffective !== "" && rawValueEffective !== "1")) {
       invalidFilter.value = true;
     }
     try {
       const readValues = (value?: string) => listValueObservations(db, sessionToken, profile.id, {
         limit: 20, cursor: value, metric, effectiveOnly,
       });
-      try {
-        observations = await readValues(cursor(one(raw.valueCursor)));
-      } catch (error) {
-        if (error instanceof AppError && error.code === "invalid_input" && one(raw.valueCursor)) {
-          invalid.value = true;
-          observations = await readValues();
-        } else {
-          throw error;
+      const valueCursor = cursorParam(raw.valueCursor);
+      if (valueCursor.rejected) {
+        invalid.value = true;
+        observations = await readValues();
+      } else {
+        try {
+          observations = await readValues(valueCursor.value);
+        } catch (error) {
+          if (error instanceof AppError && error.code === "invalid_input" && valueCursor.value) {
+            invalid.value = true;
+            observations = await readValues();
+          } else {
+            throw error;
+          }
         }
       }
       effectiveObservations = await listValueObservations(db, sessionToken, profile.id, {
@@ -244,8 +292,8 @@ export default async function AdminMerchantProfilePage({
       }, {});
       const baseline = one(raw.compareBaseline);
       const against = one(raw.compareAgainst);
-      if (baseline || against) {
-        if (!baseline || !against) {
+      if (baseline || against || duplicated(raw.compareBaseline) || duplicated(raw.compareAgainst)) {
+        if (!baseline || !against || duplicated(raw.compareBaseline) || duplicated(raw.compareAgainst)) {
           comparisonNotice = text.value.chooseObservations;
         } else {
           try {
@@ -435,9 +483,6 @@ export default async function AdminMerchantProfilePage({
             {unavailable.commercial ? (
               <p className="form-notice" role="status">{text.profile.historyUnavailable}</p>
             ) : null}
-            {storePickerUnavailable ? (
-              <p className="form-notice" role="status">{text.profile.linkPickerUnavailable}</p>
-            ) : null}
             <MerchantProfileEditor
               locale={locale}
               csrf={csrf}
@@ -446,6 +491,7 @@ export default async function AdminMerchantProfilePage({
               profile={profile}
               unlinkedStores={storePickers}
               pickerQuery={pickerQuery}
+              pickerUnavailable={storePickerUnavailable}
               back={back}
             />
 
@@ -489,7 +535,7 @@ export default async function AdminMerchantProfilePage({
                   storeLabels={storeLabels}
                 />
                 <div className="audit-pagination">
-                  {one(raw.commercialCursor) ? (
+                  {hasCursorParam(raw.commercialCursor) ? (
                     <Link className="text-link" href={profileHref(locale, profile.id, { tab: "overview", back, entries: commercialQuery })}>
                       {text.profile.firstPage}
                     </Link>
@@ -531,7 +577,7 @@ export default async function AdminMerchantProfilePage({
                 archived={archived}
               />
               <div className="audit-pagination">
-                {one(raw.journeyCursor) ? (
+                {hasCursorParam(raw.journeyCursor) ? (
                   <Link className="text-link" href={profileHref(locale, profile.id, { tab: "journey", back })}>{text.journey.firstPage}</Link>
                 ) : null}
                 {journeyEvidence?.nextCursor ? (
@@ -600,7 +646,7 @@ export default async function AdminMerchantProfilePage({
                 scope={scope}
               />
               <div className="audit-pagination">
-                {one(raw.valueCursor) ? (
+                {hasCursorParam(raw.valueCursor) ? (
                   <Link className="text-link" href={profileHref(locale, profile.id, { tab: "value", back, entries: valueQuery })}>{text.value.firstPage}</Link>
                 ) : null}
                 {observations.nextCursor ? (
@@ -668,7 +714,7 @@ export default async function AdminMerchantProfilePage({
                 scope={scope}
               />
               <div className="audit-pagination">
-                {one(raw.noteCursor) ? (
+                {hasCursorParam(raw.noteCursor) ? (
                   <Link className="text-link" href={profileHref(locale, profile.id, { tab: "notes", back, entries: noteQuery })}>{text.notes.firstPage}</Link>
                 ) : null}
                 {notes.nextCursor ? (
