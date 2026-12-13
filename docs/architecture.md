@@ -1,6 +1,6 @@
 # Current architecture
 
-Reviewed against main at 122da82 after PR #81. Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
+Reviewed against merged main `071c89362ce542dcbd77d6b37409554e9a9fb424` after PR #124 (2026-12-13). Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
 
 | Area | Entry and responsibility |
 |---|---|
