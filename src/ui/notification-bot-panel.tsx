@@ -295,11 +295,11 @@ export function NotificationBotPanel({
     setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
   }
 
-  // A server-confirmed mutation result is the newest authoritative state: it
-  // invalidates any read that started earlier and re-verifies the evidence.
+  // A mutation result invalidates older reads. A complete overview is still
+  // required before the panel can present current evidence or enable actions.
   function applyMutationResult(partial?: Pick<Overview, "bot" | "attempt">) {
     fenceRef.current += 1;
-    setReadState("current");
+    setReadState("checking");
     if (partial) setOverview((current) => ({ ...current, ...partial }));
   }
 
@@ -336,8 +336,10 @@ export function NotificationBotPanel({
       setRotateOpen(false);
       if (rotate) setRotateKey(newKey());
       else setSetupKey(newKey());
-      await scheduleRead();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -361,8 +363,10 @@ export function NotificationBotPanel({
       );
       applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       setConfirmKey(newKey());
-      await scheduleRead();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -391,8 +395,10 @@ export function NotificationBotPanel({
             : copy.testFailed,
       );
       setTestKey(newKey());
-      await scheduleRead();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -412,8 +418,10 @@ export function NotificationBotPanel({
       );
       applyMutationResult();
       setDisconnectKey(newKey());
-      await scheduleRead();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -434,8 +442,10 @@ export function NotificationBotPanel({
       );
       applyMutationResult();
       setRecoverKeys((current) => ({ ...current, [eventId]: newKey() }));
-      await scheduleRead();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
