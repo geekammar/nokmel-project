@@ -6,7 +6,7 @@ import type { Database } from "@/db/types";
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
-  managedBotAttempt, provisionManagedBot, TelegramProviderError, testNotificationBot, type TelegramProvider,
+  managedBotAttempt, provisionManagedBot, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
 import type { Principal } from "@/modules/identity";
 import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
@@ -352,4 +352,23 @@ test("R04 P: manager-start pre-send claim survives worker crash, distinguishes a
   });
   const [boundRow] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
   expect(boundRow?.childBotId).toBe("44001");
+});
+
+test("managed merchant continuation reuses the live challenge for the original owner only", async () => {
+  const f = await fixture();
+  const req = f.request("merchant");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+  const botId = 42991;
+  f.botNames.set(String(botId), username);
+  await f.event("merchant", { message: message(42, {
+    managed_bot_created: { bot: { id: botId, is_bot: true, username } },
+  }) });
+  const linked = (await provisionManagedBot(db, { ...req, attemptId: attempt.id, provider: f.provider, managerProvider: f.managerProvider }))!;
+  await expect(resumeManagedNotificationLink(db, f.owner, f.store.id, linked.attemptId)).resolves.toBe(linked.deepLink);
+  await expect(resumeManagedNotificationLink(db, f.member, f.store.id, linked.attemptId)).rejects.toMatchObject({ status: 403 });
+  await expect(resumeManagedNotificationLink(db, f.owner, f.store.id, randomUUID())).rejects.toMatchObject({ status: 409 });
+  await expect(resumeManagedNotificationLink(db, f.owner, f.store.id, linked.attemptId, new Date(Date.now() + 60 * 60_000))).rejects.toMatchObject({ status: 409 });
+  expect(f.provider.setWebhook).toHaveBeenCalledTimes(1);
 });

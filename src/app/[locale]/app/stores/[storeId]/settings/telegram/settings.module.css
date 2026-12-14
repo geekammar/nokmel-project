@@ -8,3 +8,31 @@
 .page :global(#notifications-title) {
   scroll-margin-block-start: 1rem;
 }
+
+.page :global(.notification-panel) {
+  gap: 0.75rem;
+}
+.page :global(.notification-panel .channel-state) {
+  gap: 0.5rem;
+}
+.page :global(.notification-panel .notification-details) {
+  margin-block-start: 0.25rem;
+}
+@media (max-width: 480px) {
+  .page :global(.notification-panel .button) {
+    inline-size: 100%;
+    min-block-size: 44px;
+  }
+}
+.page :global(.notification-panel .assistant-identity) {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.page :global(.notification-panel .notification-details summary::after) {
+  content: "⌄";
+  margin-inline-start: auto;
+}
+.page :global(.notification-panel .notification-details[open] summary::after) {
+  content: "⌃";
+}

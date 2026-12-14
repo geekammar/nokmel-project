@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { openTelegramBot } from "./telegram-bot-link";
 
 type Attempt = {
   id: string;
@@ -21,15 +22,15 @@ const STATUS_TIMEOUT_MS = 15_000;
 const labels = {
   ar: {
     storefront: "إنشاء بوت المتجر",
-    merchant: "إنشاء مساعد متجرك",
-    open: "افتح البوت المدير في Telegram",
+    merchant: "ربط مساعد متجرك",
+    open: "متابعة في Telegram",
     waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح. احتفظ باسم المستخدم المقترح دون تعديله.",
     link: "فتح البوت وتأكيد الربط",
     recover: "استكمال ربط البوت الموجود",
     recoverMerchant: "استكمال ربط المساعد الموجود",
     recoverHint: "تستأنف هذه الخطوة البوت نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
     recoverHintMerchant: "تستأنف هذه الخطوة المساعد نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
-    returnHint: "ارجع إلى هذه الصفحة بعد Telegram. إعادة التحميل أو فتح تبويب آخر يتحقق من المحاولة نفسها ولا يبدأ محاولة جديدة.",
+    returnHint: "ارجع هنا بعد الإنشاء. إذا لم يفتح التطبيق، اضغط متابعة في Telegram.",
     accountHint: "أكد الحساب المعروض أدناه. اسم المستخدم وحده ليس إثباتًا للربط.",
     confirm: "اضغط «بدء» في Telegram بنفس حسابك، ثم ارجع لتأكيد الربط.",
     created: "البوت جاهز للتأكيد",
@@ -42,18 +43,19 @@ const labels = {
     checkingReason: "يتاح الزر بعد انتهاء التحقق من حالة الربط.",
     checkFailed: "تعذّر التحقق من حالة الربط، لذلك لم نبدأ محاولة جديدة.",
     retryCheck: "أعد التحقق",
+    officialApp: "استخدم تطبيق Telegram الرسمي، وليس Telegram X.",
   },
   en: {
     storefront: "Create storefront bot",
-    merchant: "Create Merchant Assistant",
-    open: "Open the manager bot in Telegram",
+    merchant: "Connect Merchant Assistant",
+    open: "Continue in Telegram",
     waiting: "Tap Start in Telegram, then create the bot using the suggested username. Keep the suggested username unchanged.",
     link: "Open bot and verify",
     recover: "Resume linking the existing bot",
     recoverMerchant: "Resume linking the existing assistant",
     recoverHint: "This resumes the same bot already recorded for this store. It will not create a second bot.",
     recoverHintMerchant: "This resumes the same assistant already recorded for this store. It will not create a second bot.",
-    returnHint: "Return to this page after Telegram. Reloading or opening another tab checks the same attempt and never starts a new one.",
+    returnHint: "Return here after creation. If the app did not open, tap Continue in Telegram.",
     accountHint: "Confirm the account shown below. A username alone is not proof of the connection.",
     confirm: "Tap Start in Telegram using the same account, then return to confirm.",
     created: "Bot ready to verify",
@@ -66,6 +68,7 @@ const labels = {
     checkingReason: "The button becomes available once the link status check finishes.",
     checkFailed: "We couldn't check the link status, so no new attempt was started.",
     retryCheck: "Check again",
+    officialApp: "Use the official Telegram app, not Telegram X.",
   },
 };
 
@@ -87,6 +90,9 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
+  const mutationRef = useRef(0);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(false);
   const readRef = useRef<() => Promise<boolean>>(async () => false);
 
   // Latest state for the poll loop and resume events without re-running effects.
@@ -102,6 +108,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   // overlapping, never after unmount, and stops once the attempt expires.
   useEffect(() => {
     let disposed = false;
+    mountedRef.current = true;
     let inflight = false;
     let timer: number | undefined;
 
@@ -113,25 +120,27 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     };
 
     async function read(): Promise<boolean> {
-      if (disposed || inflight) return false;
+      if (disposed || inflight || busyRef.current) return false;
+      const fence = mutationRef.current;
       inflight = true;
       try {
         const result = await postJson<{ attempt: Attempt | null }>(
           endpoint, { action: "status" }, { csrf, timeoutMs: STATUS_TIMEOUT_MS },
         );
-        if (disposed) return false;
+        if (disposed || fence !== mutationRef.current) return false;
         setAttempt(result.attempt);
         setExpired(false);
         setError(null);
         setCheckFailed(false);
         return true;
       } catch (caught) {
-        if (disposed) return false;
+        if (disposed || fence !== mutationRef.current) return false;
         if (caught instanceof ApiClientError && caught.code === "forbidden") {
           // The session ended or the owner lost access: never keep stale attempt data.
           setAttempt(null);
           setExpired(false);
         }
+        setCheckFailed(true);
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
         return false;
       } finally {
@@ -182,6 +191,8 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     document.addEventListener("visibilitychange", resume);
     return () => {
       disposed = true;
+      mountedRef.current = false;
+      mutationRef.current += 1;
       runPollRef.current = () => {};
       readRef.current = async () => false;
       clearTimer();
@@ -213,6 +224,9 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   }
 
   async function submit() {
+    if (!ready || checkFailed || busyRef.current) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
     setPending(true);
     setError(null);
     try {
@@ -220,18 +234,28 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
         const { deepLink } = await postJson<{ deepLink: string | null }>(
           endpoint, { action: "provision", attemptId: attempt.id }, { csrf },
         );
-        const link = deepLink ? URL.parse(deepLink) : null;
-        if (link?.origin === "https://t.me") window.location.assign(link.href);
-        else window.location.reload();
+        if (!mountedRef.current || fence !== mutationRef.current) return;
+        if (purpose === "merchant") {
+          if (!deepLink || !openTelegramBot(deepLink)) window.location.reload();
+        } else {
+          const link = deepLink ? URL.parse(deepLink) : null;
+          if (link?.origin === "https://t.me") window.location.assign(link.href);
+          else window.location.reload();
+        }
         return;
       }
       const result = await postJson<{ attempt: Attempt }>(endpoint, { action: "start" }, { csrf });
+      if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       setAttempt(result.attempt);
+      if (purpose === "merchant" && result.attempt.managerLink && /Android/i.test(navigator.userAgent)) {
+        openTelegramBot(result.attempt.managerLink);
+      }
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
-      setPending(false);
+      busyRef.current = false;
+      if (mountedRef.current) setPending(false);
     }
   }
 
@@ -240,11 +264,16 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
 
   return (
     <div className="channel-state" aria-live="polite">
-      {attempt?.managerLink ? (
+      {attempt?.managerLink && !checkFailed && !attempt.expired ? (
         <>
           <p className="form-note">{copy.waiting}</p>
           <p className="form-note">{copy.returnHint}</p>
-          <a className="button" href={attempt.managerLink} target="_blank" rel="noreferrer">
+          {purpose === "merchant" ? <p className="form-note">{copy.officialApp}</p> : null}
+          <a className="button" href={attempt.managerLink} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer" onClick={(event) => {
+            if (purpose !== "merchant") return;
+            event.preventDefault();
+            if (attempt.managerLink) openTelegramBot(attempt.managerLink);
+          }}>
             {copy.open}
           </a>
         </>
@@ -275,7 +304,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
               {copy.checking} {copy.checkingReason}
             </p>
           ) : null}
-          {ready && checkFailed && !attempt ? (
+          {ready && checkFailed ? (
             <>
               <p className="form-note">{copy.checkFailed}</p>
               <button

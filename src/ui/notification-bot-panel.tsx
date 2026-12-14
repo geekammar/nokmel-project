@@ -1,6 +1,7 @@
 "use client";
 
 import { ManagedBotPanel } from "./managed-bot-panel";
+import { openTelegramBot } from "./telegram-bot-link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { getJson, postJson } from "./api";
 import { errorMessage } from "./error-message";
@@ -179,6 +180,8 @@ export function NotificationBotPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
   const [readState, setReadState] = useState<ReadState>("current");
+  const [resumeLink, setResumeLink] = useState<{ attemptId: string; url: string } | null>(null);
+  const [resumeRetry, setResumeRetry] = useState(0);
 
   // Unified read coordination. All overview GETs (poll, focus/visibility
   // resume, explicit refresh) run through one single-flight loop so reads
@@ -385,6 +388,24 @@ export function NotificationBotPanel({
     }
   }
 
+  // Fetch only the authorized pending challenge; no provisioning, no storage.
+  // Keeping it in memory makes the actual click a synchronous Android intent.
+  const resumableId = owner && managed && approved && !disabled && !actionsBlocked &&
+    attempt?.state === "awaiting_telegram" ? attempt.id : null;
+  useEffect(() => {
+    if (!resumableId) return;
+    let disposed = false;
+    void postJson<{ deepLink: string | null }>(
+      `/api/stores/${storeId}/managed-bots/merchant`,
+      { action: "resume", attemptId: resumableId }, { csrf },
+    ).then((result) => {
+      if (!disposed && result.deepLink) setResumeLink({ attemptId: resumableId, url: result.deepLink });
+    }).catch(() => {
+      if (!disposed) setResumeLink(null);
+    });
+    return () => { disposed = true; };
+  }, [resumableId, storeId, csrf, resumeRetry]);
+
   async function confirm() {
     if (!attempt || !bot || pending || actionsBlocked) return;
     setPending("confirm");
@@ -544,8 +565,7 @@ export function NotificationBotPanel({
 
   return (
     <section className="panel notification-panel" aria-labelledby="notifications-title">
-      <p className="form-note">{copy.assistantLabel}</p>
-      <h2 id="notifications-title">{copy.title}</h2>
+      <h2 id="notifications-title">{copy.assistantLabel}</h2>
       <p className="muted">{copy.description}</p>
       <p className="form-note">{copy.optionalNote}</p>
 
@@ -555,8 +575,7 @@ export function NotificationBotPanel({
         {readState === "current" ? (
           <StateMessage kind={stateMessage}>
             <strong>{copy.states[connectionState]}</strong>
-            {" — "}
-            {stateDetail}
+            {connectionState === "attention" || connectionState === "revoked" || connectionState === "ready" || connectionState === "connected_untested" ? <span> — {stateDetail}</span> : null}
           </StateMessage>
         ) : (
           <StateMessage kind={readState === "stale" ? "warning" : "info"}>
@@ -565,7 +584,6 @@ export function NotificationBotPanel({
             {readState === "stale" ? copy.verifyUnavailableDetail : copy.verifyCheckingDetail}
           </StateMessage>
         )}
-        <p className="form-note">{copy.dashboardNote}</p>
         {readState !== "current" ? (
           <p className="inline-action">
             <button
@@ -581,84 +599,16 @@ export function NotificationBotPanel({
         ) : null}
       </div>
 
-      {bot && bot.status !== "revoked" ? (
-        <div className="channel-state">
-          <dl className="detail-list">
-            <div>
-              <dt>{copy.connectionLabel}</dt>
-              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
-            </div>
-            <div>
-              <dt>{copy.operationalLabel}</dt>
-              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
-            </div>
-            <div>
-              <dt>{copy.botLabel}</dt>
-              <dd dir="ltr">{bot.botUsername ? `@${bot.botUsername}` : "—"}</dd>
-            </div>
-            {bot.linkedTelegramUsername ? (
-              <div>
-                <dt>{copy.sellerLabel}</dt>
-                <dd dir="ltr">@{bot.linkedTelegramUsername}</dd>
-              </div>
-            ) : null}
-            <div>
-              <dt>{copy.generation}</dt>
-              <dd dir="ltr">{bot.generation}</dd>
-            </div>
-            <div>
-              <dt>{copy.lastTest}</dt>
-              <dd dir="auto">{lastTest}</dd>
-            </div>
-            <div>
-              <dt>{copy.testResult}</dt>
-              <dd dir="auto">{testLabel}</dd>
-            </div>
-            <div>
-              <dt>{copy.healthLabel}</dt>
-              <dd dir="auto">
-                {readiness.deliveryHealth.degraded ? copy.healthDegraded : copy.healthHealthy}
-              </dd>
-            </div>
-            <div>
-              <dt>{copy.conversationsLabel}</dt>
-              <dd dir="auto">{conversationSummary}</dd>
-            </div>
-          </dl>
-          <p className="form-note">{copy.testReadinessNote}</p>
-        </div>
-      ) : (
-        <div className="channel-state">
-          <dl className="detail-list">
-            <div>
-              <dt>{copy.connectionLabel}</dt>
-              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
-            </div>
-            <div>
-              <dt>{copy.operationalLabel}</dt>
-              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
-            </div>
-            <div>
-              <dt>{copy.healthLabel}</dt>
-              <dd dir="auto">
-                {readiness.deliveryHealth.degraded ? copy.healthDegraded : copy.healthHealthy}
-              </dd>
-            </div>
-            <div>
-              <dt>{copy.conversationsLabel}</dt>
-              <dd dir="auto">{conversationSummary}</dd>
-            </div>
-          </dl>
-        </div>
-      )}
-
+      {active && bot.botUsername ? (
+        <p className="assistant-identity" dir="ltr">@{bot.botUsername}</p>
+      ) : null}
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
       ) : null}
       {!disabled && (approved || active) ? (
         <>
           {managed && !owner && !active && !polling ? <p className="form-note">{settingsCopy.linkingOwner}</p> : null}
-          {managedPanelVisible ? (
+          {managedPanelVisible && !actionsBlocked ? (
             <ManagedBotPanel storeId={storeId} purpose="merchant" csrf={csrf} locale={locale} errors={errors} />
           ) : null}
           {attempt && !managedPanelVisible ? (
@@ -685,12 +635,22 @@ export function NotificationBotPanel({
               ) : attempt.state === "awaiting_telegram" ? (
                 <>
                   <p className="form-notice">{copy.waiting}</p>
-                  {attempt.deepLink ? (
+                  {managed && owner ? (
+                    resumeLink && resumeLink.attemptId === resumableId ? (
+                      <button type="button" className="button" onClick={() => openTelegramBot(resumeLink.url)} disabled={pending !== null || actionsBlocked}>
+                        {copy.openTelegram}
+                      </button>
+                    ) : (
+                      <button type="button" className="button button-secondary" onClick={() => setResumeRetry((value) => value + 1)} disabled={pending !== null || actionsBlocked}>
+                        {copy.retry}
+                      </button>
+                    )
+                  ) : attempt.deepLink ? (
                     <a
                       className="button"
                       href={attempt.deepLink}
-                      target="_blank"
                       rel="noreferrer"
+                      onClick={(event) => { event.preventDefault(); if (attempt.deepLink) openTelegramBot(attempt.deepLink); }}
                     >
                       {copy.openTelegram}
                     </a>
@@ -832,10 +792,82 @@ export function NotificationBotPanel({
 
       {notice ? <StateMessage kind="success">{notice}</StateMessage> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
-      {!active && approved ? <p className="form-note">{copy.approvalNote}</p> : null}
 
       <details className="notification-details">
         <summary>{copy.detailsTitle}</summary>
+        <p className="form-note">{copy.dashboardNote}</p>
+      {bot && bot.status !== "revoked" ? (
+        <div className="channel-state">
+          <dl className="detail-list">
+            <div>
+              <dt>{copy.connectionLabel}</dt>
+              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
+            </div>
+            <div>
+              <dt>{copy.operationalLabel}</dt>
+              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
+            </div>
+            <div>
+              <dt>{copy.botLabel}</dt>
+              <dd dir="ltr">{bot.botUsername ? `@${bot.botUsername}` : "—"}</dd>
+            </div>
+            {bot.linkedTelegramUsername ? (
+              <div>
+                <dt>{copy.sellerLabel}</dt>
+                <dd dir="ltr">@{bot.linkedTelegramUsername}</dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>{copy.generation}</dt>
+              <dd dir="ltr">{bot.generation}</dd>
+            </div>
+            <div>
+              <dt>{copy.lastTest}</dt>
+              <dd dir="auto">{lastTest}</dd>
+            </div>
+            <div>
+              <dt>{copy.testResult}</dt>
+              <dd dir="auto">{testLabel}</dd>
+            </div>
+            <div>
+              <dt>{copy.healthLabel}</dt>
+              <dd dir="auto">
+                {readiness.deliveryHealth.degraded ? copy.healthDegraded : readiness.deliveryHealth.sent === 0 ? copy.healthNoEvidence : copy.healthHealthy}
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.conversationsLabel}</dt>
+              <dd dir="auto">{conversationSummary}</dd>
+            </div>
+          </dl>
+          <p className="form-note">{copy.testReadinessNote}</p>
+        </div>
+      ) : (
+        <div className="channel-state">
+          <dl className="detail-list">
+            <div>
+              <dt>{copy.connectionLabel}</dt>
+              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
+            </div>
+            <div>
+              <dt>{copy.operationalLabel}</dt>
+              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
+            </div>
+            <div>
+              <dt>{copy.healthLabel}</dt>
+              <dd dir="auto">
+                {readiness.deliveryHealth.degraded ? copy.healthDegraded : readiness.deliveryHealth.sent === 0 ? copy.healthNoEvidence : copy.healthHealthy}
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.conversationsLabel}</dt>
+              <dd dir="auto">{conversationSummary}</dd>
+            </div>
+          </dl>
+        </div>
+      )}
+
+
         <div className="notification-delivery">
           <h3>{copy.deliveryTitle}</h3>
           <p className="muted">{copy.deliveryDescription}</p>
