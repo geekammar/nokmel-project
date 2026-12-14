@@ -764,7 +764,7 @@ test("links exactly once after a verified Telegram start and merchant confirmati
   expect(status.attempt?.deepLink).toBeNull();
 });
 
-test("recovers a provider success followed by a database failure on retry", async () => {
+test("recovers a reservation-stage database failure before webhook setup on retry", async () => {
   const admin = await adminPrincipal();
   const tenant = await createTenant(admin, "A");
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
@@ -803,11 +803,14 @@ test("recovers a provider success followed by a database failure on retry", asyn
     await db.execute(sql`drop table p03_fail_once`);
   }
 
+  // Reservation occurs before external webhook setup, so zero setWebhook calls
+  // occurred before the failed reservation write.
+  expect(provider.calls("getMe")).toHaveLength(1);
+  expect(provider.calls("setWebhook")).toHaveLength(0);
   const [afterFailure] = await db.select().from(channelLinkAttempts);
   expect(afterFailure.state).toBe("awaiting_telegram");
-  const [connectionAfterFailure] = await db.select().from(channelLinkAttempts);
-  expect(connectionAfterFailure).toBeTruthy();
   const failedConnection = await loadConnection(db, afterFailure.connectionId);
+  expect(failedConnection?.providerBotId).toBeNull();
   expect(failedConnection?.providerVerifiedAt).toBeNull();
 
   const recovered = await startTelegramBotLink(db, tenant.merchant, {
@@ -818,6 +821,72 @@ test("recovers a provider success followed by a database failure on retry", asyn
     provider,
   });
   expect(recovered.replayed).toBe(true);
+  expect(recovered.attemptId).toBe(afterFailure.id);
+  expect(provider.calls("getMe")).toHaveLength(2);
+  expect(provider.calls("setWebhook")).toHaveLength(1);
+  const recoveredConnection = await loadConnection(db, recovered.connectionId);
+  expect(recoveredConnection?.providerBotId).toBe(BOT_A.id);
+  expect(recoveredConnection?.providerVerifiedAt).not.toBeNull();
+  const attempts = await db.select().from(channelLinkAttempts);
+  expect(attempts).toHaveLength(1);
+});
+
+test("recovers a provider success followed by a database failure on retry", async () => {
+  const admin = await adminPrincipal();
+  const tenant = await createTenant(admin, "A");
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  await db.execute(sql`create table p03_verify_fail_once (id int primary key, remaining int not null)`);
+  await db.execute(sql`insert into p03_verify_fail_once values (1, 1)`);
+  await db.execute(sql`
+    create function p03_fail_connection_verify() returns trigger language plpgsql as $$
+    begin
+      if new.provider_verified_at is not null and old.provider_verified_at is null then
+        if (select remaining from p03_verify_fail_once where id = 1) > 0 then
+          update p03_verify_fail_once set remaining = remaining - 1 where id = 1;
+          raise exception 'forced p03 completion failure';
+        end if;
+      end if;
+      return new;
+    end $$;
+  `);
+  await db.execute(sql`
+    create trigger p03_fail_connection_verify before update on channel_connections
+    for each row execute function p03_fail_connection_verify();
+  `);
+  const operationKey = randomUUID();
+  try {
+    await expect(
+      startTelegramBotLink(db, tenant.merchant, {
+        storeId: tenant.storeId,
+        botToken: TOKEN_A,
+        operationKey,
+        appOrigin: ORIGIN,
+        provider,
+      }),
+    ).rejects.toBeTruthy();
+  } finally {
+    await db.execute(sql`drop trigger p03_fail_connection_verify on channel_connections`);
+    await db.execute(sql`drop function p03_fail_connection_verify()`);
+    await db.execute(sql`drop table p03_verify_fail_once`);
+  }
+
+  expect(provider.calls("getMe")).toHaveLength(1);
+  expect(provider.calls("setWebhook")).toHaveLength(1);
+  const [afterFailure] = await db.select().from(channelLinkAttempts);
+  expect(afterFailure.state).toBe("awaiting_telegram");
+  const failedConnection = await loadConnection(db, afterFailure.connectionId);
+  expect(failedConnection?.providerBotId).toBe(BOT_A.id);
+  expect(failedConnection?.providerVerifiedAt).toBeNull();
+
+  const recovered = await startTelegramBotLink(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    botToken: TOKEN_A,
+    operationKey,
+    appOrigin: ORIGIN,
+    provider,
+  });
+  expect(recovered.replayed).toBe(true);
+  expect(recovered.attemptId).toBe(afterFailure.id);
   expect(provider.calls("getMe")).toHaveLength(2);
   expect(provider.calls("setWebhook")).toHaveLength(2);
   const recoveredConnection = await loadConnection(db, recovered.connectionId);

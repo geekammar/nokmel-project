@@ -1,12 +1,12 @@
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import type { Database, Executor } from "@/db/types";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Database, Executor, Transaction } from "@/db/types";
 import {
-  channelConnections,
   managedBotAttempts,
   notificationBotAttempts,
   notificationBots,
+  operationKeys,
   stores,
   type NotificationBot,
   type NotificationBotAttempt,
@@ -35,6 +35,20 @@ import {
   generateChannelSecret,
   hashChannelSecret,
 } from "./secret-box";
+import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
+import {
+  admitClaimMutation,
+  completeClaimMutation,
+  handleClaimOnRowRewriteOrDisconnect,
+  prepareTargetRowClaim,
+  isDefinitePreEffectRejection,
+  quarantineStaleClaimCompletion,
+  recordClaimMutationFailure,
+  recoverClaimAfterCompletionDbFailure,
+  releaseReservedClaimBeforeMutation,
+  reserveProviderBotClaim,
+  type ClaimReservation,
+} from "./provider-bot-claim";
 import { TelegramProviderError, type TelegramProvider } from "./telegram-provider";
 import {
   assertAppOrigin,
@@ -91,7 +105,7 @@ export type StartedNotificationBot = {
 export type NotificationBotTestResult = {
   status: "sent" | "failed" | "unknown";
   errorCode: string | null;
-  testedAt: Date;
+  testedAt: Date | null;
   replayed: boolean;
 };
 
@@ -233,33 +247,16 @@ export async function getNotificationBotStatus(
   return botView(db, storeId, now);
 }
 
-async function assertProviderBotUnused(
-  executor: Executor,
-  input: { botId: string | null; providerBotId: string },
-): Promise<void> {
-  const [otherNotification] = await executor
-    .select({ id: notificationBots.id })
-    .from(notificationBots)
-    .where(
-      and(
-        eq(notificationBots.provider, "telegram"),
-        eq(notificationBots.providerBotId, input.providerBotId),
-        input.botId ? ne(notificationBots.id, input.botId) : undefined,
-      ),
-    )
+async function lockActiveStore(tx: Transaction, storeId: string) {
+  const [store] = await tx
+    .select({ id: stores.id, status: stores.status, locale: stores.defaultLocale })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .for("share")
     .limit(1);
-  if (otherNotification) throw new AppError("notification_bot_taken", 409);
-  const [otherStore] = await executor
-    .select({ id: channelConnections.id })
-    .from(channelConnections)
-    .where(
-      and(
-        eq(channelConnections.provider, "telegram"),
-        eq(channelConnections.providerBotId, input.providerBotId),
-      ),
-    )
-    .limit(1);
-  if (otherStore) throw new AppError("notification_bot_taken", 409);
+  if (!store) throw new AppError("not_found", 404);
+  if (store.status === "suspended") throw new AppError("store_suspended", 403);
+  return store;
 }
 
 export async function startNotificationBotLink(
@@ -274,6 +271,7 @@ export async function startNotificationBotLink(
     rotate?: boolean;
     now?: Date;
     managedProvisioningId?: string;
+    recoverExactConfig?: boolean;
   },
 ): Promise<StartedNotificationBot> {
   const storeId = assertUuid(input.storeId, "storeId");
@@ -295,10 +293,6 @@ export async function startNotificationBotLink(
     id: input.managedProvisioningId, storeId, ownerId: actor!.userId, purpose: "merchant" as const, now,
   };
   const prepared = await db.transaction(async (tx): Promise<Prepared> => {
-    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
-    if (managed && managed.botId !== botToken.split(":")[0]) {
-      throw new AppError("channel_provider_error", 502);
-    }
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existingOperation = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existingOperation) {
@@ -330,6 +324,12 @@ export async function startNotificationBotLink(
       return { bot, attempt, replayed: true };
     }
 
+    await lockActiveStore(tx, access.storeId);
+    const managed = managedInput ? await lockManagedBinding(tx, managedInput) : null;
+    if (managed && managed.botId !== botToken.split(":")[0]) {
+      throw new AppError("channel_provider_error", 502);
+    }
+
     const [existingBot] = await tx
       .select()
       .from(notificationBots)
@@ -346,16 +346,38 @@ export async function startNotificationBotLink(
       throw new AppError("notification_bot_already_active", 409);
     }
 
+    const botId = existingBot?.id ?? randomUUID();
+    const expectedWebhookUrl = `${appOrigin}/api/channels/notification/telegram/${botId}/webhook`;
+    const { reuseExistingWebhookConfig } = await prepareTargetRowClaim(tx, {
+      role: "merchant",
+      storeId: access.storeId,
+      existingRow: existingBot,
+      expectedWebhookUrl,
+      incomingBotId: botToken.split(":")[0] ?? null,
+      allowWidgetQueries: false,
+      allowExactConfigRecovery: Boolean(input.managedProvisioningId || input.recoverExactConfig),
+      rotate,
+      reason: rotate ? "rotated" : "superseded_linking",
+      now,
+    });
+
     const generation = existingBot
       ? existingBot.status === "linking" && !rotate
         ? existingBot.generation
         : existingBot.generation + 1
       : 1;
-    const botId = existingBot?.id ?? randomUUID();
-    const webhookUrl = `${appOrigin}/api/channels/notification/telegram/${botId}/webhook`;
-    const webhookSecret = generateChannelSecret();
-    const webhookSecretHash = hashChannelSecret(webhookSecret);
-    const webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
+    let webhookUrl = expectedWebhookUrl;
+    let webhookSecretHash: string;
+    let webhookSecretCiphertext: string;
+    if (reuseExistingWebhookConfig && existingBot) {
+      webhookUrl = existingBot.webhookUrl;
+      webhookSecretHash = existingBot.webhookSecretHash;
+      webhookSecretCiphertext = existingBot.webhookSecretCiphertext;
+    } else {
+      const webhookSecret = generateChannelSecret();
+      webhookSecretHash = hashChannelSecret(webhookSecret);
+      webhookSecretCiphertext = encryptChannelSecret(webhookSecret);
+    }
     const botTokenCiphertext = encryptChannelSecret(botToken);
 
     let bot: NotificationBot;
@@ -365,8 +387,8 @@ export async function startNotificationBotLink(
         .set({
           status: "linking",
           generation,
-          providerBotId: null,
-          botUsername: null,
+          providerBotId: reuseExistingWebhookConfig ? existingBot.providerBotId : null,
+          botUsername: reuseExistingWebhookConfig ? existingBot.botUsername : null,
           botTokenCiphertext,
           webhookSecretHash,
           webhookSecretCiphertext,
@@ -456,7 +478,12 @@ export async function startNotificationBotLink(
       await db
         .update(notificationBotAttempts)
         .set({ state: "expired", secretCiphertext: null, updatedAt: now })
-        .where(eq(notificationBotAttempts.id, prepared.attempt.id));
+        .where(
+          and(
+            eq(notificationBotAttempts.id, prepared.attempt.id),
+            inArray(notificationBotAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+          ),
+        );
       throw new AppError("notification_bot_link_expired", 409);
     }
     if (prepared.attempt.state === "confirmed") {
@@ -480,19 +507,6 @@ export async function startNotificationBotLink(
       if (input.managedProvisioningId && providerBot.id !== botToken.split(":")[0]) {
         throw new AppError("channel_provider_error", 502);
       }
-      await assertProviderBotUnused(db, {
-        botId: currentBot.id,
-        providerBotId: providerBot.id,
-      });
-      const previousUrl = await input.provider.getWebhookUrl({ token });
-      if (previousUrl && previousUrl !== currentBot.webhookUrl) {
-        throw new AppError("notification_webhook_conflict", 409);
-      }
-      await input.provider.setWebhook({
-        token,
-        url: currentBot.webhookUrl,
-        secretToken: webhookSecret,
-      });
     } catch (error) {
       if (error instanceof AppError) throw error;
       if (error instanceof TelegramProviderError) {
@@ -501,8 +515,104 @@ export async function startNotificationBotLink(
       throw error;
     }
 
+    // Reserve the verified provider identity globally before any external webhook
+    // check or configuration.
+    let reservation: ClaimReservation;
     try {
+      reservation = await db.transaction(async (tx) => {
+        if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+        return reserveProviderBotClaim(tx, {
+          role: "merchant",
+          rowId: currentBot.id,
+          storeId: currentBot.storeId,
+          providerBotId: providerBot.id,
+          botUsername: providerBot.username,
+          webhookUrl: currentBot.webhookUrl,
+          webhookSecretHash: currentBot.webhookSecretHash,
+          allowWidgetQueries: false,
+          generation: currentBot.generation,
+          now,
+        });
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AppError("notification_bot_taken", 409);
+      throw error;
+    }
+
+    try {
+      const previousUrl = await input.provider.getWebhookUrl({ token });
+      if (previousUrl && previousUrl !== currentBot.webhookUrl) {
+        throw new AppError("notification_webhook_conflict", 409);
+      }
+    } catch (error) {
+      const errorCode =
+        error instanceof AppError
+          ? error.code
+          : error instanceof TelegramProviderError
+            ? error.code
+            : "provider_error";
       await db.transaction(async (tx) => {
+        await releaseReservedClaimBeforeMutation(tx, {
+          role: "merchant",
+          rowId: currentBot.id,
+          storeId: currentBot.storeId,
+          providerBotId: providerBot.id,
+          webhookSecretHash: currentBot.webhookSecretHash,
+          reservation,
+          errorCode,
+          clearOwnBotId: true,
+          now,
+        });
+      });
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("notification_provider_error", 502);
+      }
+      throw error;
+    }
+
+    await db.transaction(async (tx) => {
+      if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
+      await admitClaimMutation(tx, {
+        role: "merchant",
+        rowId: currentBot.id,
+        storeId: currentBot.storeId,
+        providerBotId: providerBot.id,
+        webhookUrl: currentBot.webhookUrl,
+        webhookSecretHash: currentBot.webhookSecretHash,
+        generation: currentBot.generation,
+        reservation,
+        now,
+      });
+    });
+
+    try {
+      await input.provider.setWebhook({
+        token,
+        url: currentBot.webhookUrl,
+        secretToken: webhookSecret,
+      });
+    } catch (error) {
+      const definitePreEffectRejection = isDefinitePreEffectRejection(error);
+      const errorCode = error instanceof TelegramProviderError ? error.code : "internal";
+      await db.transaction(async (tx) => {
+        await recordClaimMutationFailure(tx, {
+          providerBotId: providerBot.id,
+          reservation,
+          definitePreEffectRejection,
+          errorCode,
+          now,
+        });
+      });
+      if (error instanceof AppError) throw error;
+      if (error instanceof TelegramProviderError) {
+        throw new AppError("notification_provider_error", 502);
+      }
+      throw error;
+    }
+
+    try {
+      const completionOutcome = await db.transaction(async (tx) => {
         if (managedInput) await lockManagedBinding(tx, { ...managedInput, now: input.now ?? new Date() });
         const [bot] = await tx
           .select()
@@ -516,27 +626,40 @@ export async function startNotificationBotLink(
           .where(eq(notificationBotAttempts.id, currentAttempt.id))
           .for("update")
           .limit(1);
-        if (!attempt || !bot) throw new AppError("conflict", 409);
-        if (bot.webhookSecretHash !== currentBot.webhookSecretHash) {
-          throw new AppError("conflict", 409);
+        const claimCompleted = await completeClaimMutation(tx, {
+          providerBotId: providerBot.id,
+          reservation,
+          now,
+        });
+        if (
+          !claimCompleted ||
+          !attempt ||
+          !bot ||
+          bot.webhookSecretHash !== currentBot.webhookSecretHash ||
+          bot.generation !== currentBot.generation ||
+          bot.providerBotId !== providerBot.id
+        ) {
+          await quarantineStaleClaimCompletion(tx, {
+            providerBotId: providerBot.id,
+            reservation,
+            errorCode: "stale_completion",
+            now,
+          });
+          return "conflict" as const;
         }
-        if (bot.providerVerifiedAt || attempt.state !== "awaiting_telegram") return;
+        if (bot.providerVerifiedAt || attempt.state !== "awaiting_telegram") {
+          return "done" as const;
+        }
         if (attempt.expiresAt.getTime() <= now.getTime()) {
           await tx
             .update(notificationBotAttempts)
             .set({ state: "expired", secretCiphertext: null, updatedAt: now })
             .where(eq(notificationBotAttempts.id, attempt.id));
-          throw new AppError("notification_bot_link_expired", 409);
+          return "expired" as const;
         }
-        await assertProviderBotUnused(tx, {
-          botId: bot.id,
-          providerBotId: providerBot.id,
-        });
         await tx
           .update(notificationBots)
           .set({
-            providerBotId: providerBot.id,
-            botUsername: providerBot.username,
             providerVerifiedAt: now,
             ...(managedInput ? { botTokenCiphertext: encryptChannelSecret(token) } : {}),
             updatedAt: now,
@@ -546,8 +669,20 @@ export async function startNotificationBotLink(
           await tx.update(managedBotAttempts).set({ provisionedAt: now })
             .where(eq(managedBotAttempts.id, managedInput.id));
         }
+        return "done" as const;
       });
+      if (completionOutcome === "conflict") throw new AppError("conflict", 409);
+      if (completionOutcome === "expired") throw new AppError("notification_bot_link_expired", 409);
     } catch (error) {
+      if (!(error instanceof AppError)) {
+        await db.transaction(async (tx) => {
+          await recoverClaimAfterCompletionDbFailure(tx, {
+            providerBotId: providerBot.id,
+            reservation,
+            now,
+          });
+        }).catch(() => {});
+      }
       if (isUniqueViolation(error)) throw new AppError("notification_bot_taken", 409);
       throw error;
     }
@@ -621,6 +756,8 @@ export async function confirmNotificationBotLink(
       }
       return { replayed: true as const, expired: false as const };
     }
+
+    await lockActiveStore(tx, access.storeId);
 
     const [bot] = await tx
       .select()
@@ -749,6 +886,8 @@ export async function disconnectNotificationBot(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) return { replayed: true as const };
+    await lockActiveStore(tx, access.storeId);
+
     const [bot] = await tx
       .select()
       .from(notificationBots)
@@ -761,6 +900,16 @@ export async function disconnectNotificationBot(
       .for("update")
       .limit(1);
     if (!bot) throw new AppError("not_found", 404);
+
+    await handleClaimOnRowRewriteOrDisconnect(tx, {
+      role: "merchant",
+      storeId: access.storeId,
+      rowId: bot.id,
+      existingProviderBotId: bot.providerBotId,
+      incomingBotId: null,
+      reason: "disconnected",
+      now,
+    });
 
     const revokedWebhookSecret = generateChannelSecret();
     await tx
@@ -777,6 +926,7 @@ export async function disconnectNotificationBot(
         linkedTelegramUsername: null,
         providerVerifiedAt: null,
         activatedAt: null,
+        lastTestAt: null,
         lastTestStatus: null,
         lastTestErrorCode: null,
         updatedAt: now,
@@ -821,60 +971,177 @@ export async function testNotificationBot(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  const now = input.now ?? new Date();
   const operation = `notifications.bot.test:${access.storeId}`;
 
-  const bot = await loadNotificationBot(db, storeId);
-  if (
-    !bot ||
-    bot.status !== "active" ||
-    !bot.linkedTelegramChatId ||
-    !bot.botUsername
-  ) {
-    throw new AppError("notification_bot_inactive", 409);
-  }
+  type PreparedTest =
+    | { kind: "replay"; result: NotificationBotTestResult }
+    | {
+        kind: "send";
+        botId: string;
+        providerBotId: string;
+        generation: number;
+        activatedAt: Date;
+        testSeq: number;
+        token: string;
+        chatId: string;
+        locale: string;
+        testedAt: Date;
+      };
 
-  const replay = await db.transaction(async (tx) => {
+  const prepared = await db.transaction(async (tx): Promise<PreparedTest> => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
+    const existing = await findOperation(tx, actor!.userId, operation, operationKey);
+    if (existing) {
+      // Preserve persisted original timestamp on replay; never invent one for
+      // legacy operation records that did not store `testedAt`.
+      const parsedMs =
+        typeof existing.testedAt === "string" ? Date.parse(existing.testedAt) : Number.NaN;
+      const testedAt = Number.isNaN(parsedMs) ? null : new Date(parsedMs);
+      if (existing.status === "sending") {
+        return {
+          kind: "replay",
+          result: {
+            status: "unknown",
+            errorCode: "in_progress",
+            testedAt,
+            replayed: true,
+          },
+        };
+      }
+      const replayStatus: NotificationBotTestResult["status"] =
+        existing.status === "sent" || existing.status === "unknown"
+          ? existing.status
+          : "failed";
+      return {
+        kind: "replay",
+        result: {
+          status: replayStatus,
+          errorCode: typeof existing.errorCode === "string" ? existing.errorCode : null,
+          testedAt,
+          replayed: true,
+        },
+      };
+    }
+
+    const store = await lockActiveStore(tx, storeId);
+
+    const [bot] = await tx
+      .select()
+      .from(notificationBots)
+      .where(
+        and(
+          eq(notificationBots.storeId, storeId),
+          eq(notificationBots.provider, "telegram"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (
+      !bot ||
+      bot.status !== "active" ||
+      !bot.linkedTelegramChatId ||
+      !bot.botUsername
+    ) {
+      throw new AppError("notification_bot_inactive", 409);
+    }
+
+    // Verify current recipient authorization before claiming the operation so
+    // denied callers never leave an unresolved "sending" operation record.
+    const recipient = await loadMerchantNotificationRecipient(tx, {
+      storeId,
+      botId: bot.id,
+      generation: bot.generation,
+      purpose: "test",
+      ownerUserId: actor!.userId,
+    });
+    if (!recipient) throw new AppError("notification_bot_inactive", 409);
+
+    // Derive monotonic admission sequence and timestamp from prior test
+    // operations (never `notificationBots.updatedAt`), so delayed completions
+    // or unrelated writes can never regress ordering.
+    const admittedTests = await tx
+      .select({ result: operationKeys.result })
+      .from(operationKeys)
+      .where(
+        and(
+          eq(operationKeys.operation, operation),
+          sql`${operationKeys.result}->>'botId' = ${bot.id}`,
+          sql`(${operationKeys.result}->>'generation')::int = ${recipient.generation}`,
+        ),
+      );
+    let maxSeq = 0;
+    let maxAdmittedTestedAtMs = 0;
+    for (const row of admittedTests) {
+      const seq = Number(row.result.testSeq);
+      if (Number.isSafeInteger(seq) && seq > maxSeq) maxSeq = seq;
+      const ms =
+        typeof row.result.testedAt === "string" ? Date.parse(row.result.testedAt) : Number.NaN;
+      if (!Number.isNaN(ms) && ms > maxAdmittedTestedAtMs) maxAdmittedTestedAtMs = ms;
+    }
+    const testSeq = maxSeq + 1;
+    const testedAt =
+      input.now ??
+      new Date(
+        Math.max(
+          Date.now(),
+          (bot.lastTestAt?.getTime() ?? 0) + 1,
+          maxAdmittedTestedAtMs + 1,
+          recipient.activatedAt.getTime(),
+        ),
+      );
+
+    // Snapshot the decrypted bot credential from the same locked row and
+    // transaction that authorized the recipient.
+    const token = notificationBotToken(bot);
     const claimed = await claimOperation(
       tx,
       actor!.userId,
       operation,
       operationKey,
-      { status: "sending" },
-      now,
+      {
+        botId: bot.id,
+        storeId,
+        generation: recipient.generation,
+        activatedAt: recipient.activatedAt.toISOString(),
+        testSeq,
+        status: "sending",
+        testedAt: testedAt.toISOString(),
+      },
+      testedAt,
     );
-    if (claimed) return null;
-    const existing = await findOperation(tx, actor!.userId, operation, operationKey);
-    if (!existing) return null;
-    const replayStatus: NotificationBotTestResult["status"] =
-      existing.status === "sent" || existing.status === "unknown"
-        ? existing.status
-        : "failed";
+    if (!claimed) throw new AppError("conflict", 409);
+
     return {
-      status: replayStatus,
-      errorCode: typeof existing.errorCode === "string" ? existing.errorCode : null,
+      kind: "send",
+      botId: bot.id,
+      providerBotId: recipient.providerBotId,
+      generation: recipient.generation,
+      activatedAt: recipient.activatedAt,
+      testSeq,
+      token,
+      chatId: recipient.telegramChatId,
+      locale: store.locale ?? "ar",
+      testedAt,
     };
   });
-  if (replay) {
-    return { ...replay, testedAt: now, replayed: true };
+
+  if (prepared.kind === "replay") {
+    return prepared.result;
   }
-  const [store] = await db
-    .select({ locale: stores.defaultLocale })
-    .from(stores)
-    .where(eq(stores.id, storeId))
-    .limit(1);
-  const locale = store?.locale ?? "ar";
+
   const text =
-    locale === "ar"
+    prepared.locale === "ar"
       ? "رسالة اختبار من نكمل. تم التحقق من قناة إشعارات المتجر."
       : "Nokmel test message. The merchant notification channel is verified.";
   let status: NotificationBotTestResult["status"];
   let errorCode: string | null = null;
   try {
+    // Once sendMessage starts outside the transaction, a subsequent revocation
+    // cannot unsend the provider request; completion fencing ensures the DB
+    // still reflects the revoked/replacement state.
     await input.provider.sendMessage({
-      token: notificationBotToken(bot),
-      chatId: bot.linkedTelegramChatId,
+      token: prepared.token,
+      chatId: prepared.chatId,
       text,
     });
     status = "sent";
@@ -889,7 +1156,16 @@ export async function testNotificationBot(
           actor!.userId,
           operation,
           operationKey,
-          { botId: bot.id, storeId, status: "failed", errorCode: "internal" },
+          {
+            botId: prepared.botId,
+            storeId,
+            generation: prepared.generation,
+            activatedAt: prepared.activatedAt.toISOString(),
+            testSeq: prepared.testSeq,
+            status: "failed",
+            errorCode: "internal",
+            testedAt: prepared.testedAt.toISOString(),
+          },
         );
       });
       throw error;
@@ -897,22 +1173,84 @@ export async function testNotificationBot(
   }
 
   await db.transaction(async (tx) => {
-    await tx
-      .update(notificationBots)
-      .set({
-        lastTestAt: now,
-        lastTestStatus: status,
-        lastTestErrorCode: errorCode,
-        updatedAt: now,
-      })
-      .where(eq(notificationBots.id, bot.id));
+    const [bot] = await tx
+      .select()
+      .from(notificationBots)
+      .where(eq(notificationBots.id, prepared.botId))
+      .for("update")
+      .limit(1);
+
+    if (
+      bot &&
+      bot.storeId === storeId &&
+      bot.status === "active" &&
+      bot.generation === prepared.generation &&
+      bot.activatedAt?.getTime() === prepared.activatedAt.getTime() &&
+      bot.providerBotId === prepared.providerBotId
+    ) {
+      const completedTests = await tx
+        .select({ result: operationKeys.result })
+        .from(operationKeys)
+        .where(
+          and(
+            eq(operationKeys.operation, operation),
+            sql`${operationKeys.result}->>'botId' = ${prepared.botId}`,
+            sql`(${operationKeys.result}->>'generation')::int = ${prepared.generation}`,
+            sql`${operationKeys.result}->>'activatedAt' = ${prepared.activatedAt.toISOString()}`,
+            sql`${operationKeys.result}->>'status' in ('sent', 'failed', 'unknown')`,
+          ),
+        );
+
+      const myTimeMs = prepared.testedAt.getTime();
+      const supersededByNewerCompletion =
+        (bot.lastTestAt !== null &&
+          bot.lastTestAt.getTime() >= prepared.activatedAt.getTime() &&
+          bot.lastTestAt.getTime() > myTimeMs) ||
+        completedTests.some((row) => {
+          const otherMs =
+            typeof row.result.testedAt === "string" ? Date.parse(row.result.testedAt) : Number.NaN;
+          const otherSeq = Number(row.result.testSeq);
+          if (Number.isNaN(otherMs)) return false;
+          if (otherMs > myTimeMs) return true;
+          return (
+            otherMs === myTimeMs &&
+            Number.isSafeInteger(otherSeq) &&
+            otherSeq > prepared.testSeq
+          );
+        });
+
+      if (!supersededByNewerCompletion) {
+        const nextUpdatedAt = new Date(
+          Math.max(bot.updatedAt.getTime(), myTimeMs, Date.now()),
+        );
+        await tx
+          .update(notificationBots)
+          .set({
+            lastTestAt: prepared.testedAt,
+            lastTestStatus: status,
+            lastTestErrorCode: errorCode,
+            updatedAt: nextUpdatedAt,
+          })
+          .where(eq(notificationBots.id, bot.id));
+      }
+    }
+
     await updateOperation(
       tx,
       actor!.userId,
       operation,
       operationKey,
-      { botId: bot.id, storeId, status, errorCode },
+      {
+        botId: prepared.botId,
+        storeId,
+        generation: prepared.generation,
+        activatedAt: prepared.activatedAt.toISOString(),
+        testSeq: prepared.testSeq,
+        status,
+        errorCode,
+        testedAt: prepared.testedAt.toISOString(),
+      },
     );
   });
-  return { status, errorCode, testedAt: now, replayed: false };
+  return { status, errorCode, testedAt: prepared.testedAt, replayed: false };
 }

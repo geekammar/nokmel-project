@@ -265,7 +265,7 @@ export function createTelegramProvider(): TelegramProvider {
         allowed_updates: input.allowWidgetQueries ? ["message", "callback_query", "widget_query"] : ["message", "callback_query"],
         drop_pending_updates: false,
       });
-      if (result !== true) throw new TelegramProviderError("provider_rejected");
+      if (result !== true) throw new TelegramProviderError("ambiguous");
     },
     async setPrivateCommands(input) {
       const result = await call(input.token, "setMyCommands", {
@@ -418,7 +418,7 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
         max_connections: 1,
         drop_pending_updates: false,
       });
-      if (result !== true) throw new TelegramProviderError("provider_rejected");
+      if (result !== true) throw new TelegramProviderError("ambiguous");
     },
     async requestManagedBot({ token, chatId, text, label, requestId, suggestedName, suggestedUsername }) {
       const result = await call(token, "sendMessage", {
