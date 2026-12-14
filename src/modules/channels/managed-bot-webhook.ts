@@ -100,8 +100,9 @@ export async function handleManagedBotWebhook(db: Database, input: {
   if (!verifyChannelSecret(provided, hashChannelSecret(manager.secret))) {
     throw new AppError("webhook_unauthorized", 401);
   }
-  const event = parseManagedBotUpdate(input.rawBody);
-  if (!event) return;
+  const originalEvent = parseManagedBotUpdate(input.rawBody);
+  if (!originalEvent) return;
+  let resolvedEvent = originalEvent;
   const now = input.now ?? new Date();
   const scope = and(
     eq(managedBotAttempts.managerBotId, manager.botId),
@@ -109,6 +110,23 @@ export async function handleManagedBotWebhook(db: Database, input: {
     isNull(managedBotAttempts.revokedAt),
   );
 
+  let recoveryUpdate = false;
+  // The explicit dashboard recovery stores the exact username on the original
+  // challenge-proven attempt. A fresh authenticated manager update can then
+  // recover the existing numeric child without creating another bot.
+  if (originalEvent.type === "updated" && input.purpose === "merchant" && originalEvent.username) {
+    const [recovering] = await db.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+      scope, gt(managedBotAttempts.expiresAt, now),
+      eq(managedBotAttempts.telegramUserId, originalEvent.userId), eq(managedBotAttempts.suggestedUsername, originalEvent.username),
+      isNull(managedBotAttempts.childBotId), isNull(managedBotAttempts.challengeCiphertext),
+      isNotNull(managedBotAttempts.managerStartUpdateId),
+    )).limit(1);
+    if (recovering) {
+      recoveryUpdate = true;
+      resolvedEvent = { type: "created", userId: originalEvent.userId, botId: originalEvent.botId, username: originalEvent.username, createdAt: null };
+    }
+  }
+  const event = resolvedEvent;
   if (event.type === "updated") {
     // These updates are also emitted on creation. Only the separate private
     // managed_bot_created service message may establish a new binding.
@@ -455,6 +473,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNull(managedBotAttempts.childBotId));
       const [exact] = await tx.select().from(managedBotAttempts).where(and(
         eligible, eq(managedBotAttempts.suggestedUsername, event.username),
+        recoveryUpdate ? isNull(managedBotAttempts.challengeCiphertext) : undefined,
       )).limit(1);
       let candidate = exact;
       if (!candidate && input.purpose === "merchant" && event.createdAt) {
@@ -477,6 +496,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           gt(managedBotAttempts.expiresAt, now),
           eq(managedBotAttempts.telegramUserId, event.userId),
           eq(managedBotAttempts.suggestedUsername, candidate.suggestedUsername),
+          recoveryUpdate ? isNull(managedBotAttempts.challengeCiphertext) : undefined,
           isNull(managedBotAttempts.childBotId),
         )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;

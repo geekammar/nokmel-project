@@ -43,6 +43,9 @@ function ownerView(attempt: ManagedBotAttempt, username: string) {
     telegramUserId: attempt.telegramUserId,
     telegramUsername: attempt.telegramUsername,
     botUsername: attempt.childBotId ? attempt.suggestedUsername : null,
+    canRecover: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
+    recoveryPending: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
+    recoveryUsername: attempt.suggestedUsername,
     managerLink: attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
       : null,
@@ -59,6 +62,7 @@ function expiredView(attempt: ManagedBotAttempt) {
     botUsername: null,
     managerLink: null,
     expired: true,
+    canRecover: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
   };
 }
 
@@ -152,6 +156,40 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
   return result.kind === "expired"
     ? expiredView(result.attempt)
     : ownerView(result.attempt, manager.username);
+}
+
+// Re-arm an already proven merchant request for an exact existing bot username.
+ // This is never a creation request; a new manager-authenticated update must prove the child ID and original Telegram owner.
+export async function prepareManagedMerchantRecovery(db: Database, input: ManagedRequest & { attemptId: unknown; username: unknown }) {
+  if (input.purpose !== "merchant") throw new AppError("invalid_input", 400);
+  const manager = managedBotConfig(input.purpose);
+  const now = input.now ?? new Date();
+  const attemptId = assertUuid(input.attemptId, "attemptId");
+  const username = typeof input.username === "string" ? input.username.trim().replace(/^@/, "").toLowerCase() : "";
+  if (!/^[a-z][a-z0-9_]{1,28}bot$/.test(username)) throw new AppError("invalid_input", 400);
+  const attempt = await db.transaction(async (tx) => {
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, input.storeId)).for("update").limit(1);
+    if (!store || store.status === "suspended" || !(await activeManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
+    const [bot] = await tx.select({ status: notificationBots.status }).from(notificationBots)
+      .where(eq(notificationBots.storeId, input.storeId)).limit(1);
+    if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
+    const [latest] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, "merchant"),
+      eq(managedBotAttempts.managerBotId, manager.botId), isNull(managedBotAttempts.revokedAt),
+    )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
+    if (!latest || latest.id !== attemptId || latest.ownerId !== input.owner.userId ||
+        latest.childBotId || latest.provisionedAt || !latest.telegramUserId || !latest.managerStartUpdateId) {
+      throw new AppError("conflict", 409);
+    }
+    const [next] = await tx.update(managedBotAttempts).set({
+      suggestedUsername: username, challengeCiphertext: null,
+      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+    }).where(eq(managedBotAttempts.id, latest.id)).returning();
+    if (!next) throw new AppError("conflict", 409);
+    return next;
+  });
+  return ownerView(attempt, manager.username);
 }
 
 export async function provisionManagedBot(db: Database, input: ManagedRequest & {

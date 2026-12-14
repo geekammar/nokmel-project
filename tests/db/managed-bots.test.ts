@@ -6,7 +6,7 @@ import type { Database } from "@/db/types";
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
-  managedBotAttempt, provisionManagedBot, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
+  managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
 import type { Principal } from "@/modules/identity";
 import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
@@ -415,4 +415,23 @@ test("merchant edited username is not accepted with two live proven attempts", a
   } }) });
   expect((await managedBotAttempt(db, { ...f.request("merchant"), start: false }))?.botUsername).toBeNull();
   expect((await managedBotAttempt(db, { ...other.request("merchant"), start: false }))?.botUsername).toBeNull();
+});
+
+
+test("explicit existing assistant recovery accepts a fresh matching manager update without a create request", async () => {
+  const f = await fixture();
+  const req = f.request("merchant");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = "recovered_assistant_bot";
+  const botId = 42994;
+  f.botNames.set(String(botId), username);
+  await expect(prepareManagedMerchantRecovery(db, { ...req, owner: f.member, attemptId: attempt.id, username })).rejects.toMatchObject({status:403});
+  await expect(prepareManagedMerchantRecovery(db, { ...req, attemptId: attempt.id, username })).resolves.toMatchObject({recoveryPending:true, managerLink:null});
+  const update = (id: number) => ({ managed_bot: { user: {id, is_bot:false}, bot: {id:botId, is_bot:true, username} } });
+  await f.event("merchant", update(99));
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event("merchant", update(42));
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
 });

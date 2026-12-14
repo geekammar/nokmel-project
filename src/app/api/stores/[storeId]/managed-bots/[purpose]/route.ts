@@ -5,7 +5,7 @@ import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
   createTelegramManagerProvider, createTelegramProvider, managedBotAttempt,
-  managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink,
+  managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink, prepareManagedMerchantRecovery,
 } from "@/modules/channels";
 
 export async function POST(
@@ -25,6 +25,10 @@ export async function POST(
     const input = { storeId, owner: principal, purpose };
     if (body.action === "status" || body.action === "start") {
       const attempt = await managedBotAttempt(db, { ...input, start: body.action === "start" });
+      return apiJson({ attempt });
+    }
+    if (body.action === "recover-existing" && purpose === "merchant") {
+      const attempt = await prepareManagedMerchantRecovery(db, { ...input, attemptId: body.attemptId, username: body.username });
       return apiJson({ attempt });
     }
     if (body.action === "resume" && purpose === "merchant") {
