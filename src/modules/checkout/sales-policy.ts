@@ -6,7 +6,7 @@ import {
 } from "../payments";
 import { CART_QUANTITY_MAX, type CheckoutStepValue } from "./validation";
 
-export const SALES_FLOW_POLICY_VERSION = 4 as const;
+export const SALES_FLOW_POLICY_VERSION = 5 as const;
 
 export type CheckoutRequirement = "required" | "optional" | "hidden";
 export type CheckoutFulfillmentMethod = "delivery" | "pickup";
@@ -31,6 +31,12 @@ export type SalesFlowPolicy = {
     defaultZoneId: string | null;
     address: CheckoutRequirement;
     zone: CheckoutRequirement;
+    /**
+     * Other-area coverage is a separate explicit merchant setting. A null fee
+     * means no configured coverage: selecting "Other" can never produce a
+     * payable quote; the buyer is offered a shipping inquiry instead.
+     */
+    otherArea: { feeMinor: number | null };
   };
   customer: {
     name: CheckoutRequirement;
@@ -51,7 +57,7 @@ export type SalesFlowPolicy = {
 type CartCheckoutFields = Pick<
   CheckoutCart,
   "customerName" | "customerPhone" | "addressText" | "zoneId" | "paymentMethod"
-> & Partial<Pick<CheckoutCart, "customerNameSkipped" | "customerPhoneSkipped">>;
+> & Partial<Pick<CheckoutCart, "customerNameSkipped" | "customerPhoneSkipped" | "otherAreaSelected">>;
 
 type QuoteCheckoutFields = Pick<
   CheckoutQuote,
@@ -67,7 +73,7 @@ type QuoteCheckoutFields = Pick<
   | "quantityLimit"
   | "inventoryTracking"
   | "paymentMethod"
->;
+> & Partial<Pick<CheckoutQuote, "otherAreaSelected" | "shippingFeeMinor">>;
 
 export type EffectiveCheckoutFields = {
   customerName: string | null;
@@ -105,6 +111,7 @@ export function resolveSalesFlowPolicy(input: {
   pickupCustomerNameRequirement?: CheckoutRequirement;
   pickupCustomerPhoneRequirement?: CheckoutRequirement;
   deliveryCustomerNameRequirement?: CheckoutRequirement;
+  otherAreaShippingFeeMinor?: number | null;
   quantitySelectionEnabled?: boolean;
   inventoryTrackingEnabled?: boolean;
   walletReady?: boolean;
@@ -137,6 +144,7 @@ export function resolveSalesFlowPolicy(input: {
           defaultZoneId: null,
           address: "hidden",
           zone: "hidden",
+          otherArea: { feeMinor: null },
         }
       : {
           mode: "shipping",
@@ -144,6 +152,7 @@ export function resolveSalesFlowPolicy(input: {
           defaultZoneId: input.defaultZoneId,
           address: "required",
           zone: "required",
+          otherArea: { feeMinor: input.otherAreaShippingFeeMinor ?? null },
         },
     customer: {
       name: fulfillmentMethod === "pickup"
@@ -208,6 +217,20 @@ function promptFor(
   return null;
 }
 
+/**
+ * An Other-area selection satisfies the delivery-zone requirement only while
+ * it is actually payable: the store must still be in buyer-selection shipping
+ * mode with an authoritative configured fee. A removed fee, a pickup switch
+ * or store-default pricing invalidates the selection instead of hiding the
+ * missing zone behind it.
+ */
+function otherAreaSatisfiesZone(cart: CartCheckoutFields, policy: SalesFlowPolicy): boolean {
+  return cart.otherAreaSelected === true &&
+    policy.delivery.mode === "shipping" &&
+    policy.delivery.zoneSelection === "buyer_selection" &&
+    policy.delivery.otherArea.feeMinor !== null;
+}
+
 function checkoutFieldPrompt(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
@@ -219,7 +242,8 @@ function checkoutFieldPrompt(
     options.shippingZoneFirst &&
     policy.delivery.mode === "shipping" &&
     zoneRequired &&
-    !fields.zoneId
+    !fields.zoneId &&
+    !otherAreaSatisfiesZone(cart, policy)
   ) {
     return { field: "zoneId", step: "zone", requirement: "required" };
   }
@@ -265,7 +289,7 @@ function checkoutFieldPrompt(
       requirement: policy.delivery.address,
     };
   }
-  if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId) {
+  if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId && !otherAreaSatisfiesZone(cart, policy)) {
     return { field: "zoneId", step: "zone", requirement: "required" };
   }
   return null;
@@ -379,6 +403,9 @@ export function assertCheckoutFieldsAllowed(
   if (policy.delivery.zone === "hidden" && cart.zoneId) {
     throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
   }
+  if (policy.delivery.zone === "hidden" && cart.otherAreaSelected) {
+    throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+  }
 }
 
 /**
@@ -402,12 +429,26 @@ export function assertCheckoutCanQuote(
   if (
     policy.delivery.mode === "shipping" &&
     policy.delivery.zoneSelection === "store_default" &&
+    !cart.otherAreaSelected &&
     fields.zoneId !== policy.delivery.defaultZoneId
   ) {
     throw new AppError("zone_unavailable", 409);
   }
-  if (policy.delivery.zone === "required" && !fields.zoneId) {
+  if (policy.delivery.zone === "required" && !fields.zoneId && !cart.otherAreaSelected) {
     throw incompleteCheckout("zoneId");
+  }
+  if (cart.otherAreaSelected) {
+    // Other-area selection is only a payable destination when the merchant
+    // configured an authoritative fee. An unknown fee can never produce a quote.
+    if (policy.delivery.mode !== "shipping" || policy.delivery.zoneSelection !== "buyer_selection") {
+      throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+    }
+    if (policy.delivery.otherArea.feeMinor === null) {
+      throw new AppError("other_area_fee_missing", 409);
+    }
+    if (fields.zoneId) {
+      throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+    }
   }
   if (policy.payments.availableMethods.length === 0) {
     throw paymentUnavailable(policy);
@@ -457,7 +498,16 @@ export function isQuoteCurrent(
         quote.zoneId !== policy.delivery.defaultZoneId) {
       return false;
     }
-    if (policy.delivery.zone === "required" && !quote.zoneId) return false;
+    if (policy.delivery.zone === "required" && !quote.zoneId && !quote.otherAreaSelected) return false;
+    if (quote.otherAreaSelected) {
+      // The authoritative fee is re-read at confirmation: a changed or removed
+      // coverage invalidates the quote.
+      if (policy.delivery.otherArea.feeMinor === null ||
+          quote.zoneId !== null ||
+          quote.shippingFeeMinor !== policy.delivery.otherArea.feeMinor) {
+        return false;
+      }
+    }
   }
   if (isMissingField(quote.customerName, policy.customer.name)) return false;
   if (isMissingField(quote.customerPhone, policy.customer.phone)) return false;
@@ -483,6 +533,9 @@ export function assertCheckoutCanConfirm(input: {
     throw paymentUnavailable(policy);
   }
   if (!isQuoteCurrent(quote, policy)) {
+    throw new AppError("checkout_stale", 409);
+  }
+  if (cart.otherAreaSelected !== quote.otherAreaSelected) {
     throw new AppError("checkout_stale", 409);
   }
   if (

@@ -62,6 +62,7 @@ export default async function MerchantShippingSettingsPage({
         labels={copy.labels}
         errors={identity.errors}
         disabled={readOnly || pickup}
+        otherAreaFeeMinor={store.otherAreaShippingFeeMinor}
       />
     </div>
   );

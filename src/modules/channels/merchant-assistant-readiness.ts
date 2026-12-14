@@ -72,6 +72,9 @@ export type MerchantAssistantReadiness = {
     primary: "notification_bot" | "store_bot" | "dashboard" | null;
     notificationBotStatus: ConversationEndpointStatus | null;
     storeBotStatus: ConversationEndpointStatus | null;
+    /** Current owner evidence exists for a one-action consent reuse. */
+    notificationBotReuseAvailable: boolean;
+    storeBotReuseAvailable: boolean;
     storeBotFallbackEnabled: boolean;
     merchantRelayDisabled: boolean;
   };
@@ -128,7 +131,7 @@ export async function getMerchantAssistantOverview(
     options.conversationReadiness !== undefined
       ? Promise.resolve(options.conversationReadiness)
       : conversationsApplicable
-        ? loadConversationRouteReadiness(db, storeId)
+        ? loadConversationRouteReadiness(db, storeId, undefined, actor?.userId)
         : Promise.resolve(null),
   ]);
 
@@ -263,6 +266,8 @@ export async function getMerchantAssistantOverview(
             primary: conversationReadiness.primary,
             notificationBotStatus: conversationReadiness.notificationBot.status,
             storeBotStatus: conversationReadiness.storeBot.status,
+            notificationBotReuseAvailable: conversationReadiness.notificationBot.reuseAvailable,
+            storeBotReuseAvailable: conversationReadiness.storeBot.reuseAvailable,
             storeBotFallbackEnabled: conversationReadiness.storeBotFallbackEnabled,
             merchantRelayDisabled: conversationReadiness.merchantRelayDisabled,
           }
@@ -272,6 +277,8 @@ export async function getMerchantAssistantOverview(
             primary: null,
             notificationBotStatus: null,
             storeBotStatus: null,
+            notificationBotReuseAvailable: false,
+            storeBotReuseAvailable: false,
             storeBotFallbackEnabled: false,
             merchantRelayDisabled: false,
           },

@@ -120,6 +120,8 @@ export type ChannelCheckoutView = {
   zoneSearch?: boolean;
   zoneSearchTruncated?: boolean;
   zones: { id: string; name: string; feeMinor: number }[];
+  otherAreaAvailable: boolean;
+  otherAreaFeeMinor: number | null;
   quote: ChannelQuoteView | null;
 };
 

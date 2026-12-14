@@ -66,6 +66,7 @@ export async function insertOrderTx(
     zoneId: string | null;
     zoneNameAr: string | null;
     zoneNameEn: string | null;
+    otherAreaSelected: boolean;
     paymentMethod: "cod" | "manual_wallet";
     paymentStatus: Order["paymentStatus"];
     paymentRecipientName: string | null;
@@ -102,6 +103,7 @@ export async function insertOrderTx(
       zoneId: input.zoneId,
       zoneNameAr: input.zoneNameAr,
       zoneNameEn: input.zoneNameEn,
+      otherAreaSelected: input.otherAreaSelected,
       paymentRecipientName: input.paymentRecipientName,
       paymentRecipientPhone: input.paymentRecipientPhone,
       paymentInstructionsAr: input.paymentInstructionsAr,

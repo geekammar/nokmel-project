@@ -291,7 +291,9 @@ async function renderAndDeliverView(
             ? `${copy.checkoutOutOfStock}\n\n`
             : notice === "checkout_unavailable"
               ? `${copy.checkoutUnavailable}\n\n`
-              : notice === "checkout_payment_unavailable"
+              : notice === "checkout_other_area_unavailable"
+                ? `${copy.checkoutOtherAreaUnavailable}\n\n`
+                : notice === "checkout_payment_unavailable"
                 ? `${copy.checkoutPaymentUnavailable}\n\n`
                 : notice === "checkout_pickup_payment_unavailable"
                   ? `${copy.checkoutPickupPaymentUnavailable}\n\n`

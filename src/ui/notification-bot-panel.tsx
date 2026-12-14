@@ -75,6 +75,8 @@ type AssistantReadiness = {
     primary: "notification_bot" | "store_bot" | "dashboard" | null;
     notificationBotStatus: ConversationEndpointStatus | null;
     storeBotStatus: ConversationEndpointStatus | null;
+    notificationBotReuseAvailable: boolean;
+    storeBotReuseAvailable: boolean;
     storeBotFallbackEnabled: boolean;
     merchantRelayDisabled: boolean;
   };
@@ -127,6 +129,8 @@ type PendingAction =
   | "confirm"
   | "test"
   | "disconnect"
+  | "conversation_enable"
+  | "conversation_test"
   | `recover:${string}`;
 
 // Whether the rendered overview is the currently verified server state.
@@ -179,6 +183,7 @@ export function NotificationBotPanel({
   const [tokenMissing, setTokenMissing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
+  const [conversationConsent, setConversationConsent] = useState(false);
   const [readState, setReadState] = useState<ReadState>("current");
   const [resumeLink, setResumeLink] = useState<{ attemptId: string; url: string } | null>(null);
   const [resumeRetry, setResumeRetry] = useState(0);
@@ -512,6 +517,38 @@ export function NotificationBotPanel({
     }
   }
 
+  // Customer conversation consent reuses the authenticated owner proof and the
+  // current activation test evidence server-side; the explicit action never
+  // starts a new Telegram linking journey on its own.
+  async function submitConversationPairing(action: "reuse" | "test") {
+    if (disabled || pending || actionsBlocked) return;
+    setPending(action === "reuse" ? "conversation_enable" : "conversation_test");
+    setError(null);
+    setNotice(null);
+    try {
+      await postJson(
+        `/api/stores/${storeId}/conversations/telegram-pairing`,
+        {
+          action,
+          route: "notification_bot",
+          consent: action === "reuse" ? true : undefined,
+          enableStoreBotFallback: false,
+        },
+        { csrf },
+      );
+      setConversationConsent(false);
+      setNotice(action === "reuse" ? copy.conversationsEnabledNote : copy.testSent);
+      applyMutationResult();
+      scheduleRead();
+    } catch {
+      fenceRef.current += 1;
+      setReadState("stale");
+      setError(copy.conversationsFailed);
+    } finally {
+      setPending(null);
+    }
+  }
+
   const expires = attempt
     ? new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
         dateStyle: "short",
@@ -533,23 +570,19 @@ export function NotificationBotPanel({
         : testOutcome === "failed"
           ? copy.testResultFailed
           : copy.testResultNone;
-  const conversationSummary = !readiness.conversations.applicable
-    ? copy.conversationsNotEnabled
-    : [
-        copy.conversationsPrimary[readiness.conversations.primary ?? "dashboard"],
-        readiness.conversations.notificationBotStatus
-          ? `${copy.conversationsAssistantLabel}: ${copy.conversationsEndpoint[readiness.conversations.notificationBotStatus]}`
-          : null,
-        readiness.conversations.storeBotStatus
-          ? `${copy.conversationsStoreBotLabel}: ${
-              readiness.conversations.storeBotFallbackEnabled
-                ? copy.conversationsEndpoint[readiness.conversations.storeBotStatus]
-                : copy.conversationsFallbackOff
-            }`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+  const conversationsApplicable = readiness.conversations.applicable;
+  const assistantConversationStatus = readiness.conversations.notificationBotStatus;
+  const conversationPrimary = readiness.conversations.primary ?? "dashboard";
+  const conversationEnableable = conversationsApplicable && !disabled && !actionsBlocked &&
+    assistantConversationStatus !== null &&
+    readiness.conversations.notificationBotReuseAvailable &&
+    (assistantConversationStatus === "unpaired" || assistantConversationStatus === "stale" ||
+      assistantConversationStatus === "revoked");
+  const conversationUntested = conversationsApplicable && assistantConversationStatus === "untested";
+  const conversationHint = assistantConversationStatus &&
+    assistantConversationStatus in copy.conversationsHints
+    ? copy.conversationsHints[assistantConversationStatus as keyof typeof copy.conversationsHints]
+    : "";
   const recoverable = new Set(["unknown", "failed", "superseded", "abandoned"]);
   const eventStatusLabels: Record<string, string> = {
     pending: copy.counts.pending,
@@ -601,6 +634,59 @@ export function NotificationBotPanel({
 
       {active && bot.botUsername ? (
         <p className="assistant-identity" dir="ltr">@{bot.botUsername}</p>
+      ) : null}
+
+      {conversationsApplicable ? (
+        <div className="assistant-conversations workspace-stack">
+          <p className="form-note" role="status">
+            <strong>{copy.conversationsDestination}:</strong> {copy.conversationsPrimary[conversationPrimary]}
+            {assistantConversationStatus ? ` — ${copy.conversationsAssistantLabel}: ${copy.conversationsEndpoint[assistantConversationStatus]}` : ""}
+          </p>
+          {assistantConversationStatus === "ready" ? (
+            <p className="form-notice" role="status">{copy.conversationsEnabledNote}</p>
+          ) : (
+            <>
+              <p className="form-note">
+                {bot?.status === "active" && assistantConversationStatus !== "not_configured" &&
+                assistantConversationStatus !== "inactive" && assistantConversationStatus !== "disabled"
+                  ? `${copy.conversationsNotifyOnly} `
+                  : ""}
+                {conversationHint}
+              </p>
+              {conversationEnableable ? (
+                <div className="workspace-stack">
+                  <p className="form-note">{copy.conversationsReuseHint}</p>
+                  <label>
+                    <input type="checkbox" checked={conversationConsent} disabled={pending !== null || actionsBlocked}
+                      onChange={(event) => setConversationConsent(event.target.checked)} /> {copy.conversationsConsent}
+                  </label>
+                  <div className="inline-action">
+                    <button type="button" className="button"
+                      disabled={!conversationConsent || pending !== null || actionsBlocked}
+                      onClick={() => void submitConversationPairing("reuse")}>
+                      {pending === "conversation_enable" ? copy.conversationsEnabling : copy.conversationsEnable}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {conversationUntested ? (
+                <div className="workspace-stack">
+                  <p className="form-note">{copy.conversationsUntestedNote}</p>
+                  <div className="inline-action">
+                    <button type="button" className="button button-secondary"
+                      disabled={pending !== null || actionsBlocked}
+                      onClick={() => void submitConversationPairing("test")}>
+                      {pending === "conversation_test" ? copy.conversationsTesting : copy.conversationsTest}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {assistantConversationStatus === "unpaired" && !conversationEnableable ? (
+                <p className="form-note">{copy.conversationsPairHint}</p>
+              ) : null}
+            </>
+          )}
+        </div>
       ) : null}
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
@@ -835,10 +921,6 @@ export function NotificationBotPanel({
                 {readiness.deliveryHealth.degraded ? copy.healthDegraded : readiness.deliveryHealth.sent === 0 ? copy.healthNoEvidence : copy.healthHealthy}
               </dd>
             </div>
-            <div>
-              <dt>{copy.conversationsLabel}</dt>
-              <dd dir="auto">{conversationSummary}</dd>
-            </div>
           </dl>
           <p className="form-note">{copy.testReadinessNote}</p>
         </div>
@@ -858,10 +940,6 @@ export function NotificationBotPanel({
               <dd dir="auto">
                 {readiness.deliveryHealth.degraded ? copy.healthDegraded : readiness.deliveryHealth.sent === 0 ? copy.healthNoEvidence : copy.healthHealthy}
               </dd>
-            </div>
-            <div>
-              <dt>{copy.conversationsLabel}</dt>
-              <dd dir="auto">{conversationSummary}</dd>
             </div>
           </dl>
         </div>

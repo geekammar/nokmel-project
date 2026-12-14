@@ -43,6 +43,7 @@ export function contextRef(value: ContextRef): ContextRef {
   switch (value?.kind) {
     case "cart":
     case "store":
+    case "shipping":
       return { kind: value.kind };
     case "product":
     case "order":

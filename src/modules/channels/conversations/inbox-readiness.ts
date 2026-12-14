@@ -10,7 +10,7 @@ import {
 import type { Database } from "@/db/types";
 import { conversationsEnabled } from "@/modules/conversations";
 import { activeManagedOwner } from "../managed-bot-binding";
-import { activeNotificationBot, activeStoreBot } from "./existing-owner-proof";
+import { activeNotificationBot, activeStoreBot, loadConfirmedOwnerEvidence } from "./existing-owner-proof";
 import { getRecipientEligibility, type BotActivation, type RecipientRoute } from "./recipients";
 import { buyerTelegramDestination, recipientReader } from "./relay-storage";
 
@@ -42,12 +42,16 @@ export type ConversationRouteReadiness = {
     active: boolean;
     consented: boolean;
     tested: boolean;
+    /** Current owner evidence exists for a one-action consent reuse. */
+    reuseAvailable: boolean;
   };
   storeBot: {
     status: ConversationEndpointStatus;
     configured: boolean;
     active: boolean;
     consented: boolean;
+    /** Current owner evidence exists for a one-action consent reuse. */
+    reuseAvailable: boolean;
   };
   buyerReply: {
     status: "ready" | "unavailable";
@@ -105,7 +109,8 @@ async function endpointStatus(
     return { status: "fallback_off", configured, active, consented, tested: Boolean(binding.testedAt) };
   }
   if (!bindingMatches(binding, bot)) {
-    return { status: "stale", configured, active, consented: false, tested: Boolean(binding.testedAt) };
+    // The recorded test belongs to an older activation, never the current one.
+    return { status: "stale", configured, active, consented: false, tested: false };
   }
   if (!(await activeManagedOwner(db, storeId, binding.userId))) {
     return { status: "unavailable", configured, active, consented, tested: Boolean(binding.testedAt) };
@@ -120,6 +125,7 @@ export async function loadConversationRouteReadiness(
   db: Database,
   storeId: string,
   buyerId?: string,
+  ownerUserId?: string,
 ): Promise<ConversationRouteReadiness> {
   const featureEnabled = conversationsEnabled(storeId);
   const [store] = await db.select({ status: stores.status }).from(stores)
@@ -150,16 +156,45 @@ export async function loadConversationRouteReadiness(
   const storeBotFallbackEnabled = policy?.storeBotFallbackEnabled === true;
   const disabled = !featureEnabled || merchantRelayDisabled || store?.status !== "active";
 
+  // One-action consent reuse requires the current owner's confirmed private-chat
+  // evidence for the active bot generation. The pairing write still rechecks it.
+  const reuseAvailable = (route: RecipientRoute, bot: BotActivation | null) =>
+    ownerUserId && bot
+      ? loadConfirmedOwnerEvidence(db, bot, ownerUserId, route === "notification_bot"
+        ? {
+          linkedTelegramUserId: notificationBot?.linkedTelegramUserId ?? null,
+          linkedTelegramChatId: notificationBot?.linkedTelegramChatId ?? null,
+          lastTestAt: notificationBot?.lastTestAt,
+          lastTestStatus: notificationBot?.lastTestStatus,
+        }
+        : {
+          linkedTelegramUserId: connection?.linkedTelegramUserId ?? null,
+          linkedTelegramChatId: connection?.linkedTelegramChatId ?? null,
+        }).then((evidence) => Boolean(evidence))
+      : Promise.resolve(false);
+
   const notification = disabled
-    ? { status: "disabled" as const, configured: Boolean(notificationBot), active: Boolean(merchantBot), consented: false, tested: false }
-    : await endpointStatus(db, storeId, "notification_bot", merchantBot,
-      latestBinding("notification_bot", merchantBot?.botId ?? null),
-      Boolean(notificationBot), true);
+    ? {
+        status: "disabled" as const, configured: Boolean(notificationBot), active: Boolean(merchantBot),
+        consented: false, tested: false, reuseAvailable: false,
+      }
+    : {
+        ...(await endpointStatus(db, storeId, "notification_bot", merchantBot,
+          latestBinding("notification_bot", merchantBot?.botId ?? null),
+          Boolean(notificationBot), true)),
+        reuseAvailable: await reuseAvailable("notification_bot", merchantBot),
+      };
   const storeResult = disabled
-    ? { status: "disabled" as const, configured: Boolean(connection), active: Boolean(storeBot), consented: false, tested: false }
-    : await endpointStatus(db, storeId, "store_bot", storeBot,
-      latestBinding("store_bot", storeBot?.botId ?? null),
-      Boolean(connection), storeBotFallbackEnabled);
+    ? {
+        status: "disabled" as const, configured: Boolean(connection), active: Boolean(storeBot),
+        consented: false, tested: false, reuseAvailable: false,
+      }
+    : {
+        ...(await endpointStatus(db, storeId, "store_bot", storeBot,
+          latestBinding("store_bot", storeBot?.botId ?? null),
+          Boolean(connection), storeBotFallbackEnabled)),
+        reuseAvailable: await reuseAvailable("store_bot", storeBot),
+      };
 
   const { eligibility, buyer } = await db.transaction(async (tx) => ({
     eligibility: await getRecipientEligibility(recipientReader(tx), storeId),

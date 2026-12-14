@@ -89,6 +89,7 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
         <PairingRoute key={route} route={route} copy={copy} pending={pending} submit={submit}
           active={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).active}
           consented={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).consented}
+          reuseAvailable={(route === "notification_bot" ? readiness.notificationBot : readiness.storeBot).reuseAvailable}
           disabled={readiness.merchantRelayDisabled} />
       ))}
       {notice ? <p role={notice.ok ? "status" : "alert"}>{notice.text}</p> : null}
@@ -96,12 +97,13 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
   );
 }
 
-function PairingRoute({ active, consented, copy, disabled, pending, route, submit }: {
+function PairingRoute({ active, consented, copy, disabled, pending, reuseAvailable, route, submit }: {
   active: boolean;
   consented: boolean;
   copy: (typeof labels)[keyof typeof labels];
   disabled: boolean;
   pending: boolean;
+  reuseAvailable: boolean;
   route: Route;
   submit: (body: Record<string, unknown>) => Promise<Result | null>;
 }) {
@@ -118,10 +120,12 @@ function PairingRoute({ active, consented, copy, disabled, pending, route, submi
           <label><input type="checkbox" checked={consent}
             onChange={(event) => setConsent(event.target.checked)} /> {enableStoreBotFallback ? copy.storeBotConsent : copy.consent}</label>
           <div className="inline-action">
-            <button type="button" className="button button-secondary" disabled={!consent} onClick={async () => {
-              const result = await submit({ action: "reuse", route, consent, enableStoreBotFallback });
-              if (result && "updated" in result) setConsent(false);
-            }}>{copy.reuse}</button>
+            {reuseAvailable ? (
+              <button type="button" className="button button-secondary" disabled={!consent} onClick={async () => {
+                const result = await submit({ action: "reuse", route, consent, enableStoreBotFallback });
+                if (result && "updated" in result) setConsent(false);
+              }}>{copy.reuse}</button>
+            ) : null}
             <button type="button" className="button button-secondary" onClick={async () => {
               const result = await submit({ action: "start", route });
               if (result && "challenge" in result) {

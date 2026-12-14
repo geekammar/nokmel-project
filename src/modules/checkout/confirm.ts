@@ -231,15 +231,29 @@ export async function confirmCheckoutTx(
   }
 
   let zone: {
-    id: string;
-    nameAr: string;
-    nameEn: string;
+    id: string | null;
+    nameAr: string | null;
+    nameEn: string | null;
     feeMinor: number;
   } | null = null;
   if (policy.fulfillment.method === "pickup") {
     if (quote.zoneId !== null || quote.shippingFeeMinor !== 0) {
       throw new AppError("checkout_stale", 409);
     }
+  } else if (quote.otherAreaSelected) {
+    // The authoritative fee is re-read at confirmation: changed or removed
+    // coverage invalidates the quote instead of repricing the order.
+    if (policy.delivery.otherArea.feeMinor === null ||
+        quote.zoneId !== null ||
+        quote.shippingFeeMinor !== policy.delivery.otherArea.feeMinor) {
+      throw new AppError("checkout_stale", 409);
+    }
+    zone = {
+      id: null,
+      nameAr: quote.zoneNameAr,
+      nameEn: quote.zoneNameEn,
+      feeMinor: policy.delivery.otherArea.feeMinor,
+    };
   } else {
     const [selected] = await tx
       .select({
@@ -348,6 +362,7 @@ export async function confirmCheckoutTx(
     zoneId: zone?.id ?? null,
     zoneNameAr: zone?.nameAr ?? null,
     zoneNameEn: zone?.nameEn ?? null,
+    otherAreaSelected: quote.otherAreaSelected,
     paymentMethod: quote.paymentMethod,
     paymentStatus,
     paymentRecipientName,

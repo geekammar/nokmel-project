@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { channelLinkAttempts, managedBotAttempts, notificationBotAttempts, type ChannelConnection, type NotificationBot } from "@/db/schema";
-import type { Transaction } from "@/db/types";
+import type { Executor } from "@/db/types";
 import { activeManagedOwner } from "../managed-bot-binding";
 import type { ExistingOwnerEvidence } from "./pairing";
 import type { BotActivation, RecipientRoute } from "./recipients";
@@ -32,7 +32,7 @@ function activation(
 }
 
 export async function loadConfirmedOwnerEvidence(
-  tx: Transaction,
+  tx: Executor,
   bot: BotActivation,
   ownerUserId: string,
   // Read these fields from the same locked, active row used for bot activation.

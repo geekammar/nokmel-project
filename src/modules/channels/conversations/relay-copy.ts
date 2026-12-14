@@ -19,6 +19,7 @@ export const relayCopy = {
     continue: "متابعة التسوق", viewProduct: "عرض المنتج", retry: "إعادة المحاولة", ask: "اسأل البائع",
     productQuestion: "ما الذي تريد معرفته عن هذا المنتج؟", orderQuestion: "كيف يمكن للبائع مساعدتك بخصوص طلبك؟",
     generalQuestion: "كيف يمكننا مساعدتك؟", hint: "اكتب سؤالك وسنرسله إلى البائع.",
+    shippingQuestion: "أدخل عنوانك الكامل (المحافظة، المدينة أو المركز، الشارع، ورقم المبنى). سيرسل استفسارك إلى البائع للتحقق من مدى توفر التوصيل وسعره. لن يتم إنشاء طلب.",
     firstSent: "✅ تم إرسال رسالتك بنجاح.\n\nسيصلك رد البائع هنا في أقرب وقت ممكن.\n\nيمكنك متابعة التسوق أثناء انتظار الرد.",
     saved: "✅ تم تسجيل رسالتك لدى المتجر. سيصلك الرد هنا بمجرد أن يرد البائع.",
     followUpSent: "✓ تم إرسال رسالتك.", prompt: "💬 اكتب ردك على البائع.",
@@ -33,8 +34,8 @@ export const relayCopy = {
     merchantPending: "تم حفظ ردك. لم يتأكد إرساله إلى العميل بعد.",
     invalid: "تعذّر استخدام هذا الرد. استخدم زر الرد في المحادثة مجددًا.",
     explicitInput: "استخدم «رد» على هذه الرسالة حتى يبقى إدخال التسوق الحالي كما هو.",
-    cancelReturn: { product: "↩ إلغاء والعودة للمنتج", cart: "↩ إلغاء والعودة للسلة", order: "↩ إلغاء والعودة للطلب", store: "↩ إلغاء والعودة للتسوق" },
-    store: "استفسار عام", cart: "استفسار عن السلة", order: "الطلب",
+    cancelReturn: { product: "↩ إلغاء والعودة للمنتج", cart: "↩ إلغاء والعودة للسلة", order: "↩ إلغاء والعودة للطلب", store: "↩ إلغاء والعودة للتسوق", shipping: "↩ إلغاء والعودة لإتمام الطلب" },
+    store: "استفسار عام", cart: "استفسار عن السلة", order: "الطلب", shipping: "استفسار توصيل",
   },
   en: {
     customer: "Customer", seller: "Seller", inquiry: "New customer inquiry", followUp: "New message from the customer",
@@ -43,6 +44,7 @@ export const relayCopy = {
     continue: "Continue shopping", viewProduct: "View product", retry: "Retry", ask: "Ask the seller",
     productQuestion: "What would you like to know about this product?", orderQuestion: "How can the seller help with your order?",
     generalQuestion: "How can we help?", hint: "Write your question and we'll send it to the seller.",
+    shippingQuestion: "Enter your full address (governorate, city or district, street and building number). We will ask the merchant whether delivery is available to your area and at what price. No order will be placed.",
     firstSent: "✅ Message sent.\n\nThe seller will reply here as soon as possible.\n\nFeel free to keep shopping while you wait.",
     saved: "✅ Your message has been saved for the store. You'll receive the seller's reply here.",
     followUpSent: "✓ Message sent.", prompt: "💬 Write your reply to the seller.",
@@ -56,14 +58,14 @@ export const relayCopy = {
     merchantPending: "Your reply was saved. Delivery to the customer hasn't been confirmed yet.",
     invalid: "This reply could not be used. Try the conversation’s Reply button again.",
     explicitInput: "Use Telegram Reply on this message to keep your current shopping input.",
-    cancelReturn: { product: "↩ Cancel and return to product", cart: "↩ Cancel and return to cart", order: "↩ Cancel and return to order", store: "↩ Cancel and return to shopping" },
-    store: "General inquiry", cart: "Cart inquiry", order: "Order",
+    cancelReturn: { product: "↩ Cancel and return to product", cart: "↩ Cancel and return to cart", order: "↩ Cancel and return to order", store: "↩ Cancel and return to shopping", shipping: "↩ Cancel and return to checkout" },
+    store: "General inquiry", cart: "Cart inquiry", order: "Order", shipping: "Shipping inquiry",
   },
 } as const;
 
 export type RelayLocale = keyof typeof relayCopy;
 
-export function conversationEntry(scope: "store" | "cart" | "order", revision: number) {
+export function conversationEntry(scope: "store" | "cart" | "order" | "shipping", revision: number) {
   return `cv:e:${scope}:${revision}`;
 }
 
@@ -72,6 +74,7 @@ export function contextLabel(context: ContextSnapshot, locale: RelayLocale) {
   switch (context.kind) {
     case "store": return copy.store;
     case "cart": return `${copy.cart} (${context.itemCount})`;
+    case "shipping": return `${copy.shipping} · ${copy.cart} (${context.itemCount})`;
     case "product": return locale === "ar" ? context.nameAr : context.nameEn;
     case "order": return `${copy.order} ${context.number}`;
   }
@@ -110,9 +113,10 @@ export function conversationPrompt(
     keyboard,
   };
   const title = screenTitle("💬", askSellerLabel);
-  const question = kind === "product" ? copy.productQuestion : kind === "order" ? copy.orderQuestion : copy.generalQuestion;
+  const question = kind === "product" ? copy.productQuestion : kind === "order" ? copy.orderQuestion
+    : kind === "shipping" ? copy.shippingQuestion : copy.generalQuestion;
   return {
-    text: [title, label, semanticSeparator, `${question}\n${copy.hint}`].filter(Boolean).join("\n\n"),
+    text: [title, label, semanticSeparator, `${question}${kind === "shipping" ? "" : `\n${copy.hint}`}`].filter(Boolean).join("\n\n"),
     keyboard,
     entities: boldTitle(title),
   };

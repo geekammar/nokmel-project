@@ -32,6 +32,7 @@ export type StoreSettings = {
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
   deliveryCustomerNameRequirement: "required" | "optional" | "hidden";
+  otherAreaShippingFeeMinor: number | null;
   quantitySelectionEnabled: boolean;
   defaultLocale: "ar" | "en";
   currency: "EGP";
@@ -72,6 +73,7 @@ export async function getStoreSettings(
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
+      otherAreaShippingFeeMinor: stores.otherAreaShippingFeeMinor,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       defaultLocale: stores.defaultLocale,
       currency: stores.currency,

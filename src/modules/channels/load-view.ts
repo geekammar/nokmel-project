@@ -205,7 +205,7 @@ export async function loadChannelView(
       loadedQuote.cartRevision === cart.cart?.revision &&
       isQuoteCurrent(loadedQuote, policy) &&
       pickupWalletMatchesQuote(loadedQuote, wallet) &&
-      (pickup || isDeliveryZoneAllowed(policy, quotedZone ?? null))
+      (pickup || loadedQuote.otherAreaSelected === true || isDeliveryZoneAllowed(policy, quotedZone ?? null))
         ? loadedQuote
         : null;
     const selectedZone = zones.find(
@@ -266,6 +266,8 @@ export async function loadChannelView(
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
           feeMinor: zone.feeMinor,
         })),
+        otherAreaAvailable: !pickup && storefront.telegramDefaultZoneId === null,
+        otherAreaFeeMinor: policy.delivery.otherArea.feeMinor,
         quote: quote
           ? {
               id: quote.id,

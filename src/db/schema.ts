@@ -272,6 +272,7 @@ export const stores = pgTable(
     deliveryCustomerNameRequirement: checkoutRequirement("delivery_customer_name_requirement")
       .notNull()
       .default("required"),
+    otherAreaShippingFeeMinor: integer("other_area_shipping_fee_minor"),
     quantitySelectionEnabled: boolean("quantity_selection_enabled").notNull().default(true),
     inventoryTrackingEnabled: boolean("inventory_tracking_enabled").notNull().default(true),
     inventoryTrackingReviewedAt: timestamp("inventory_tracking_reviewed_at", { withTimezone: true }),
@@ -294,6 +295,9 @@ export const stores = pgTable(
     index("stores_discovery_name_prefix_idx").on(sql`lower(${table.name}) text_pattern_ops`),
     check("stores_settings_revision_nonnegative", sql`${table.settingsRevision} >= 0`),
     check("stores_order_intake_revision_nonnegative", sql`${table.orderIntakeRevision} >= 0`),
+    check("stores_other_area_fee_nonnegative", sql`
+      ${table.otherAreaShippingFeeMinor} is null or ${table.otherAreaShippingFeeMinor} >= 0
+    `),
     check("stores_storefront_label_overrides_shape", sql`
       jsonb_typeof(${table.storefrontLabelOverrides}) = 'object'
       and coalesce(jsonb_typeof(${table.storefrontLabelOverrides}->'ar'), 'object') = 'object'
@@ -1297,6 +1301,7 @@ export const checkoutCarts = pgTable(
     zoneId: uuid("zone_id"),
     customerNameSkipped: boolean("customer_name_skipped").notNull().default(false),
     customerPhoneSkipped: boolean("customer_phone_skipped").notNull().default(false),
+    otherAreaSelected: boolean("other_area_selected").notNull().default(false),
     paymentMethod: checkoutPaymentMethod("payment_method"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1309,6 +1314,7 @@ export const checkoutCarts = pgTable(
       .where(sql`${table.status} = 'open'`),
     index("checkout_carts_store_buyer_idx").on(table.storeId, table.buyerId, table.updatedAt),
     check("checkout_carts_revision_nonnegative", sql`${table.revision} >= 0`),
+    check("checkout_carts_other_area_zone", sql`not (${table.otherAreaSelected} and ${table.zoneId} is not null)`),
     foreignKey({
       name: "checkout_carts_zone_store_fk",
       columns: [table.zoneId, table.storeId],
@@ -1367,6 +1373,7 @@ export const checkoutQuotes = pgTable(
     zoneId: uuid("zone_id"),
     zoneNameAr: text("zone_name_ar"),
     zoneNameEn: text("zone_name_en"),
+    otherAreaSelected: boolean("other_area_selected").notNull().default(false),
     paymentMethod: checkoutPaymentMethod("payment_method").notNull().default("cod"),
     paymentRecipientName: text("payment_recipient_name"),
     paymentRecipientPhone: text("payment_recipient_phone"),
@@ -1393,6 +1400,7 @@ export const checkoutQuotes = pgTable(
     check("checkout_quotes_version_positive", sql`${table.version} > 0`),
     check("checkout_quotes_cart_revision_nonnegative", sql`${table.cartRevision} >= 0`),
     check("checkout_quotes_order_intake_revision_nonnegative", sql`${table.orderIntakeRevision} >= 0`),
+    check("checkout_quotes_other_area_zone", sql`not (${table.otherAreaSelected} and ${table.zoneId} is not null)`),
     check("checkout_quotes_shipping_nonnegative", sql`${table.shippingFeeMinor} >= 0`),
     check("checkout_quotes_subtotal_nonnegative", sql`${table.subtotalMinor} >= 0`),
     check("checkout_quotes_total_nonnegative", sql`${table.totalMinor} >= 0`),
@@ -1440,6 +1448,7 @@ export const orders = pgTable(
     zoneId: uuid("zone_id"),
     zoneNameAr: text("zone_name_ar"),
     zoneNameEn: text("zone_name_en"),
+    otherAreaSelected: boolean("other_area_selected").notNull().default(false),
     shippingFeeMinor: integer("shipping_fee_minor").notNull(),
     subtotalMinor: integer("subtotal_minor").notNull(),
     totalMinor: integer("total_minor").notNull(),
@@ -1491,6 +1500,7 @@ export const orders = pgTable(
     check("orders_total_nonnegative", sql`${table.totalMinor} >= 0`),
     check("orders_quote_version_positive", sql`${table.quoteVersion} > 0`),
     check("orders_revision_nonnegative", sql`${table.revision} >= 0`),
+    check("orders_other_area_zone", sql`not (${table.otherAreaSelected} and ${table.zoneId} is not null)`),
     foreignKey({
       name: "orders_store_id_stores_id_fk",
       columns: [table.storeId],
@@ -2090,7 +2100,7 @@ export const conversations = pgTable("conversations", {
     t.lastActivityAt.desc(), t.id.desc(),
   ),
   check("conversations_context_valid", sql`
-    ((${t.contextKind} in ('store', 'cart') and ${t.contextId} is null) or
+    ((${t.contextKind} in ('store', 'cart', 'shipping') and ${t.contextId} is null) or
       (${t.contextKind} in ('product', 'order') and ${t.contextId} is not null))
     and (${t.context}->>'kind' = ${t.contextKind}) is true
   `),

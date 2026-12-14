@@ -20,6 +20,13 @@ import { assertCheckoutKeyToken, assertQuoteId } from "./validation";
 
 export type PreparedQuote = CheckoutQuote & { replayed: boolean };
 
+/**
+ * Immutable snapshot labels for the "Other / my area is not listed" selection.
+ * Stored on the quote and the placed order so history never depends on a zone row.
+ */
+export const OTHER_AREA_ZONE_NAME_AR = "أخرى — منطقتي غير مدرجة";
+export const OTHER_AREA_ZONE_NAME_EN = "Other — my area is not listed";
+
 function newCheckoutKey(): string {
   return randomBytes(18).toString("base64url");
 }
@@ -75,32 +82,39 @@ export async function prepareCheckoutQuoteTx(
   }
 
   let zone: {
-    id: string;
+    id: string | null;
     nameAr: string;
     nameEn: string;
     feeMinor: number;
   } | null = null;
   if (!pickup) {
-    const [selected] = await tx
-      .select({
-        id: storeShippingZones.id,
-        nameAr: storeShippingZones.nameAr,
-        nameEn: storeShippingZones.nameEn,
-        feeMinor: storeShippingZones.feeMinor,
-        enabled: storeShippingZones.enabled,
-      })
-      .from(storeShippingZones)
-      .where(
-        and(
-          eq(storeShippingZones.id, zoneId ?? ""),
-          eq(storeShippingZones.storeId, actor.storeId),
-        ),
-      )
-      .limit(1);
-    if (!isDeliveryZoneAllowed(policy, selected ?? null)) {
-      throw new AppError("zone_unavailable", 409);
+    if (cart.otherAreaSelected) {
+      // assertCheckoutCanQuote already required an authoritative configured fee.
+      const feeMinor = policy.delivery.otherArea.feeMinor;
+      if (feeMinor === null) throw new AppError("other_area_fee_missing", 409);
+      zone = { id: null, nameAr: OTHER_AREA_ZONE_NAME_AR, nameEn: OTHER_AREA_ZONE_NAME_EN, feeMinor };
+    } else {
+      const [selected] = await tx
+        .select({
+          id: storeShippingZones.id,
+          nameAr: storeShippingZones.nameAr,
+          nameEn: storeShippingZones.nameEn,
+          feeMinor: storeShippingZones.feeMinor,
+          enabled: storeShippingZones.enabled,
+        })
+        .from(storeShippingZones)
+        .where(
+          and(
+            eq(storeShippingZones.id, zoneId ?? ""),
+            eq(storeShippingZones.storeId, actor.storeId),
+          ),
+        )
+        .limit(1);
+      if (!isDeliveryZoneAllowed(policy, selected ?? null)) {
+        throw new AppError("zone_unavailable", 409);
+      }
+      zone = selected;
     }
-    zone = selected;
   }
 
   const lines: CheckoutQuoteLineSnapshot[] = items.map((item) => ({
@@ -149,6 +163,7 @@ export async function prepareCheckoutQuoteTx(
     zoneId: zone?.id ?? null,
     zoneNameAr: zone?.nameAr ?? null,
     zoneNameEn: zone?.nameEn ?? null,
+    otherAreaSelected: cart.otherAreaSelected,
     paymentMethod,
     paymentRecipientName,
     paymentRecipientPhone,

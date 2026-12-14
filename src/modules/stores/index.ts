@@ -55,3 +55,4 @@ export {
   updateShippingZone,
   type ShippingZone,
 } from "./shipping-zones";
+export { setOtherAreaShippingFee } from "./other-area-shipping";

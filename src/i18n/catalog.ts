@@ -88,6 +88,13 @@ export type CatalogCopy = {
     saveZone: string;
     saved: string;
     disabledNote: string;
+    otherAreaTitle: string;
+    otherAreaDescription: string;
+    otherAreaFee: string;
+    otherAreaFeeHint: string;
+    otherAreaSave: string;
+    otherAreaSaved: string;
+    otherAreaCleared: string;
   };
   categories: {
     title: string;
@@ -305,6 +312,13 @@ const ar: CatalogCopy = {
     saveZone: "حفظ المنطقة",
     saved: "تم حفظ منطقة الشحن.",
     disabledNote: "المناطق المعطلة لا تظهر في المعاينة.",
+    otherAreaTitle: "توصيل المناطق غير المدرجة",
+    otherAreaDescription: "تغطية اختيارية لاختيار «منطقتي غير مدرجة». اترك الرسوم فارغة لإيقاف التغطية، فيرسل العميل استفسار توصيل بدل إنشاء طلب.",
+    otherAreaFee: "رسوم توصيل المناطق الأخرى (بالجنيه)",
+    otherAreaFeeHint: "ضع ٠ للشحن المجاني الصريح. الرسوم الفارغة تعني أن المتجر لا يغطي المناطق الأخرى بعد.",
+    otherAreaSave: "حفظ رسوم المناطق الأخرى",
+    otherAreaSaved: "تم حفظ رسوم المناطق الأخرى.",
+    otherAreaCleared: "تم إيقاف تغطية المناطق الأخرى.",
   },
   categories: {
     title: "الأقسام",
@@ -522,6 +536,13 @@ const en: CatalogCopy = {
     saveZone: "Save zone",
     saved: "Shipping zone saved.",
     disabledNote: "Disabled zones are hidden from the preview.",
+    otherAreaTitle: "Other-area delivery",
+    otherAreaDescription: "Optional coverage for the buyer's \"Other / my area is not listed\" choice. Leave the fee empty to disable coverage; buyers then send a shipping inquiry instead of an order.",
+    otherAreaFee: "Other-area delivery fee (EGP)",
+    otherAreaFeeHint: "Set 0 for explicit free shipping. An empty fee means the store does not cover other areas yet.",
+    otherAreaSave: "Save other-area fee",
+    otherAreaSaved: "Other-area fee saved.",
+    otherAreaCleared: "Other-area coverage removed.",
   },
   categories: {
     title: "Categories",

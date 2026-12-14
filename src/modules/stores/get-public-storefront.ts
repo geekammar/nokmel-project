@@ -25,6 +25,7 @@ export type PublicStorefront = {
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
   deliveryCustomerNameRequirement: "required" | "optional" | "hidden";
+  otherAreaShippingFeeMinor: number | null;
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
   defaultLocale: "ar" | "en";
@@ -60,6 +61,7 @@ export async function getPublicStorefront(
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
+      otherAreaShippingFeeMinor: stores.otherAreaShippingFeeMinor,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
       defaultLocale: stores.defaultLocale,

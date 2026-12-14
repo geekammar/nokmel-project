@@ -63,6 +63,28 @@ export type NotificationsCopy = {
   conversationsFallbackOff: string;
   conversationsAssistantLabel: string;
   conversationsStoreBotLabel: string;
+  conversationsDestination: string;
+  conversationsNotifyOnly: string;
+  conversationsConsent: string;
+  conversationsEnable: string;
+  conversationsEnabling: string;
+  conversationsEnabledNote: string;
+  conversationsTest: string;
+  conversationsTesting: string;
+  conversationsUntestedNote: string;
+  conversationsReuseHint: string;
+  conversationsPairHint: string;
+  conversationsFailed: string;
+  conversationsHints: Record<
+    | "not_configured"
+    | "inactive"
+    | "unpaired"
+    | "revoked"
+    | "stale"
+    | "unavailable"
+    | "disabled",
+    string
+  >;
   recoverUnknownWarning: string;
   testResult: string;
   testResultNone: string;
@@ -219,6 +241,27 @@ const ar: NotificationsCopy = {
   conversationsFallbackOff: "الاحتياطي متوقف",
   conversationsAssistantLabel: "المساعد",
   conversationsStoreBotLabel: "بوت المتجر",
+  conversationsDestination: "محادثات العملاء تصل الآن إلى",
+  conversationsNotifyOnly: "المساعد متصل للتنبيهات التشغيلية، لكن محادثات العملاء لا تصل إليه بعد.",
+  conversationsConsent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بالمساعد.",
+  conversationsEnable: "تفعيل محادثات العملاء على مساعدي",
+  conversationsEnabling: "جارٍ التفعيل…",
+  conversationsEnabledNote: "المساعد جاهز لاستقبال محادثات العملاء. ستفضّل الرسائل الجديدة المساعد ويبقى السجل محفوظًا.",
+  conversationsTest: "اختبار محادثات المساعد",
+  conversationsTesting: "جارٍ الإرسال…",
+  conversationsUntestedNote: "يلزم اختبار محادثات ناجح على النسخة الحالية قبل استقبال المحادثات.",
+  conversationsReuseHint: "الربط الحالي الموثّق والاختبار الأخير الناجح يكفيان لتفعيل المحادثات بخطوة واحدة.",
+  conversationsPairHint: "أكمل الاقتران الآمن للمساعد من إعدادات «استقبال محادثات العملاء» بالأسفل.",
+  conversationsFailed: "تعذّر الحفظ. تحقق من الربط الحالي أو استخدم الاقتران الآمن بالأسفل.",
+  conversationsHints: {
+    not_configured: "اربط مساعد التاجر أولًا ثم عدّ إلى هنا.",
+    inactive: "المساعد غير نشط حاليًا. فعّله أولًا.",
+    unpaired: "لا توجد موافقة محادثات مسجّلة على المساعد بعد.",
+    revoked: "أُلغيت الموافقة السابقة. يمكنك التفعيل مجددًا من هنا.",
+    stale: "الربط القديم يخص نسخة سابقة من المساعد. فعّل مرة أخرى لتسجيل موافقة جديدة.",
+    unavailable: "المسار غير متاح. تحقق من حساب المالك وحساب تيليجرام المرتبط.",
+    disabled: "محادثات العملاء غير مفعّلة لهذا المتجر أو تم إيقاف استقبالها.",
+  },
   recoverUnknownWarning: "النتيجة غير معروفة — قد يكون تيليجرام قد أوصلها؛ إعادة المحاولة قد تكرر الإرسال.",
   testResult: "نتيجة الاختبار",
   testResultNone: "لم يُسجّل اختبار",
@@ -381,6 +424,27 @@ const en: NotificationsCopy = {
   conversationsFallbackOff: "Fallback off",
   conversationsAssistantLabel: "Assistant",
   conversationsStoreBotLabel: "Store Bot",
+  conversationsDestination: "Customer conversations currently go to",
+  conversationsNotifyOnly: "The assistant is connected for operational alerts, but customer conversations do not reach it yet.",
+  conversationsConsent: "I agree to receive customer messages on the Telegram account linked to my assistant.",
+  conversationsEnable: "Enable customer conversations on my assistant",
+  conversationsEnabling: "Enabling…",
+  conversationsEnabledNote: "Your assistant is ready to receive customer conversations. New messages prefer the assistant and history stays saved.",
+  conversationsTest: "Test assistant conversations",
+  conversationsTesting: "Sending…",
+  conversationsUntestedNote: "A successful conversation test on the current generation is required before conversations are delivered.",
+  conversationsReuseHint: "Your current verified link and the latest successful test are enough to enable conversations in one step.",
+  conversationsPairHint: "Finish secure assistant pairing from the customer conversation settings below.",
+  conversationsFailed: "Could not save the change. Check the current link or use secure pairing below.",
+  conversationsHints: {
+    not_configured: "Connect the merchant assistant first, then return here.",
+    inactive: "The assistant is not active right now. Activate it first.",
+    unpaired: "No conversation consent is recorded for this assistant yet.",
+    revoked: "Previous consent was revoked. You can enable it again here.",
+    stale: "The existing link belongs to an older assistant generation. Enable again to record fresh consent.",
+    unavailable: "This route is unavailable. Check the owner account and the linked Telegram account.",
+    disabled: "Customer conversations are disabled for this store or receiving was turned off.",
+  },
   recoverUnknownWarning: "Outcome unknown — Telegram may have delivered it; retrying may send a duplicate.",
   testResult: "Test result",
   testResultNone: "No test recorded",

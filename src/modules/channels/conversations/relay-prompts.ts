@@ -100,7 +100,12 @@ export async function consumeRelayPrompt(
 ) {
   if (prompt.inputRevision !== null) {
     const state = await shoppingInput(tx, bot, prompt.chatId, true);
-    if (state.revision !== prompt.inputRevision || (!explicit && state.busy)) throw new AppError("conflict", 409);
+    // A shipping-inquiry prompt owns the checkout's zone step input; a pending
+    // checkout state does not block the explicit address it asks for.
+    const shippingPrompt = prompt.context?.kind === "shipping";
+    if (state.revision !== prompt.inputRevision || (!explicit && state.busy && !shippingPrompt)) {
+      throw new AppError("conflict", 409);
+    }
   }
   const [consumed] = await tx.update(prompts).set({ consumedAt: now }).where(and(
     eq(prompts.storeId, prompt.storeId), eq(prompts.id, prompt.id), open, gt(prompts.expiresAt, now),

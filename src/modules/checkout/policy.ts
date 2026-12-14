@@ -20,6 +20,7 @@ type SalesFlowSettings = {
   pickupCustomerNameRequirement: (typeof stores.$inferSelect)["pickupCustomerNameRequirement"];
   pickupCustomerPhoneRequirement: (typeof stores.$inferSelect)["pickupCustomerPhoneRequirement"];
   deliveryCustomerNameRequirement: (typeof stores.$inferSelect)["deliveryCustomerNameRequirement"];
+  otherAreaShippingFeeMinor: number | null;
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
 };
@@ -46,6 +47,7 @@ export async function loadSalesSettings(
       pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
       pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
+      otherAreaShippingFeeMinor: stores.otherAreaShippingFeeMinor,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
     })
@@ -82,6 +84,7 @@ export function policyFromSalesSettings(
     pickupCustomerNameRequirement: store.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: store.pickupCustomerPhoneRequirement,
     deliveryCustomerNameRequirement: store.deliveryCustomerNameRequirement,
+    otherAreaShippingFeeMinor: store.otherAreaShippingFeeMinor,
     quantitySelectionEnabled: store.quantitySelectionEnabled,
     inventoryTrackingEnabled: store.inventoryTrackingEnabled,
     walletReady: walletIsReady(wallet),

@@ -13,6 +13,7 @@ export type DeliveryFailure =
 export type ConversationContext =
   | { kind: "store" }
   | { kind: "cart"; itemCount: number }
+  | { kind: "shipping"; itemCount: number }
   | { kind: "product"; nameAr: string; nameEn: string }
   | { kind: "order"; number: string };
 
@@ -20,7 +21,7 @@ export type ConversationDto = {
   id: string;
   buyerId: string;
   buyerDisplayName: string | null;
-  contextRef: { kind: "store" | "cart" } | { kind: "product" | "order"; id: string };
+  contextRef: { kind: "store" | "cart" | "shipping" } | { kind: "product" | "order"; id: string };
   context: ConversationContext;
   status: ConversationStatus;
   version: number;
@@ -63,12 +64,14 @@ export type RouteReadinessDto = {
     active: boolean;
     consented: boolean;
     tested: boolean;
+    reuseAvailable: boolean;
   };
   storeBot: {
     status: EndpointStatus;
     configured: boolean;
     active: boolean;
     consented: boolean;
+    reuseAvailable: boolean;
   };
   buyerReply: { status: "ready" | "unavailable" };
   deliveryHealth: { pending: number; sent: number; failed: number; unknown: number };
