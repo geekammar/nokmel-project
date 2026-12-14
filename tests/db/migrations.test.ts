@@ -1141,6 +1141,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       const fakeManagerProvider: TelegramManagerProvider = {
         setManagerWebhook: vi.fn(async () => undefined),
         requestManagedBot: vi.fn(async () => ({ messageId: 1 })),
+        restrictManagedBotToOwner: vi.fn(async () => undefined),
         getManagedBotToken: vi.fn(async ({ botId }) => `${botId}:${"D".repeat(35)}`),
       };
 

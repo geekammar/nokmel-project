@@ -388,11 +388,11 @@ test("merchant creation accepts edited username for a single proven request, ret
   }) });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
   expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: "42" }));
-  const linked = (await provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider }))!;
+  await provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider });
   const botStatus = await getNotificationBotStatus(db, f.owner, f.store.id);
   const installed = f.provider.setWebhook.mock.lastCall![0];
   const startChild = (sender: number) => handleNotificationBotWebhook(db, {
-    botId: linked.botId, secretHeader: installed.secretToken, provider: f.provider,
+    botId: botStatus.bot!.id, secretHeader: installed.secretToken, provider: f.provider,
     rawBody: Buffer.from(JSON.stringify({ update_id: ++updateId, message: message(sender, { text: "/start" }) })),
   });
   await expect(startChild(99)).resolves.toBe("ignored");
