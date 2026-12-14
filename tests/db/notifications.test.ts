@@ -72,6 +72,7 @@ import {
   type TelegramProvider,
 } from "../../src/modules/channels";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { formatChannelPrice } from "../../src/modules/channels/copy";
 import { recipientReader } from "../../src/modules/channels/conversations/relay-storage";
 import { resolveRecipient } from "../../src/modules/channels/conversations/recipients";
@@ -1324,6 +1325,36 @@ test("the real transport keeps 429 retries definite and ambiguous outcomes unkno
   expect((await eventFor(setup.storeId, "classify:ambiguous"))?.status).toBe("unknown");
   expect((await eventFor(setup.storeId, "classify:ambiguous"))?.attempts).toBe(1);
   expect((await eventFor(setup.storeId, "classify:limited"))?.status).toBe("sent");
+});
+
+test("merchant HTTP delivery retries only a consistent Telegram 429 rejection", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "http-classify");
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, new FixtureProvider());
+  const first = await enqueueTestEvent(setup.storeId, { dedupeKey: "http:inconsistent" });
+  const second = await enqueueTestEvent(setup.storeId, {
+    dedupeKey: "http:limited",
+    now: new Date(first!.createdAt.getTime() + 1_000),
+  });
+  expect(second).not.toBeNull();
+  const fetchMock = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error_code: 400 }), { status: 429 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 10 } }), { status: 429 }));
+  try {
+    const transport = createNotificationTransport(db, { provider: createTelegramProvider(), appOrigin: ORIGIN });
+    const result = await dispatchNotificationEvents(db, {
+      transport,
+      now: new Date(second!.createdAt.getTime() + 1_000),
+    });
+    expect(result.eventsUnknown).toBe(1);
+    expect(result.eventsRetried).toBe(1);
+    expect((await eventFor(setup.storeId, "http:inconsistent"))?.status).toBe("unknown");
+    expect((await eventFor(setup.storeId, "http:inconsistent"))?.nextAttemptAt).toBeNull();
+    expect((await eventFor(setup.storeId, "http:limited"))?.nextAttemptAt).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });
 
 test("Arabic stores receive Arabic alerts with an authenticated localized deep link", async () => {
