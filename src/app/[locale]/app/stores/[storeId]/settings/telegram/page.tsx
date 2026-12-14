@@ -98,6 +98,7 @@ export default async function MerchantTelegramSettingsPage({
         canShareStore={storeStatus === "active"}
       />
       <NotificationBotPanel
+        key={storeId}
         storeId={storeId}
         locale={locale}
         initialOverview={notifications}
