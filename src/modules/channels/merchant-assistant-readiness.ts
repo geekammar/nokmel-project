@@ -157,6 +157,20 @@ export async function getMerchantAssistantOverview(
             ? "failed"
             : "none";
 
+  // Independent reads can straddle a relink or a newer test. Only present
+  // eligibility when the proof belongs to the exact visible activation.
+  const operationalEligible = eligibility.eligible &&
+    bot?.status === "active" &&
+    bot.id === eligibility.recipient.botId &&
+    bot.generation === eligibility.recipient.generation &&
+    bot.activatedAt?.getTime() === eligibility.recipient.activatedAt.getTime() &&
+    currentTestedAt?.getTime() === eligibility.testedAt.getTime() &&
+    overview.target?.active === true &&
+    overview.target.generation === bot.generation;
+  const operationalReason = eligibility.eligible
+    ? operationalEligible ? null : "recipient_unverified" as const
+    : eligibility.reason;
+
   const connectionState: MerchantAssistantReadiness["connection"]["state"] = !bot
     ? hasLiveManagedAttempt
       ? "creating"
@@ -189,9 +203,9 @@ export async function getMerchantAssistantOverview(
         : "unconfigured"
       : bot.status === "linking"
         ? "linking"
-        : eligibility.eligible
+        : operationalEligible
           ? "ready"
-          : eligibility.reason === "test_required"
+          : operationalReason === "test_required"
             ? "untested"
             : "blocked";
 
@@ -202,9 +216,9 @@ export async function getMerchantAssistantOverview(
   else if (connectionState === "awaiting_start") state = "awaiting_start";
   else if (connectionState === "awaiting_confirm") state = "awaiting_confirm";
   else if (connectionState === "attention") state = "attention";
-  else if (!eligibility.eligible) {
+  else if (!operationalEligible) {
     state =
-      eligibility.reason === "test_required" && testOutcome === "none"
+      operationalReason === "test_required" && testOutcome === "none"
         ? "connected_untested"
         : "attention";
   } else if (degraded) {
@@ -228,9 +242,9 @@ export async function getMerchantAssistantOverview(
         errorCode: bot && bot.status !== "revoked" ? bot.lastTestErrorCode : null,
       },
       operational: {
-        eligible: eligibility.eligible,
+        eligible: operationalEligible,
         status: operationalStatus,
-        reason: eligibility.eligible ? null : eligibility.reason,
+        reason: operationalReason,
       },
       deliveryHealth: {
         pending,
