@@ -11,11 +11,15 @@ import type {
   NotificationTransport,
 } from "../notifications";
 import { botTokenFor } from "./connections";
+import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
 import {
   loadNotificationBotForTarget,
   notificationBotToken,
 } from "./notification-bot";
-import { merchantNotificationMessage } from "./notification-copy";
+import {
+  merchantNotificationMessage,
+  parseMerchantNotificationPayload,
+} from "./notification-copy";
 import { renderReceipt, renderWalletInstructions } from "./render-telegram";
 import {
   TelegramProviderError,
@@ -28,15 +32,23 @@ function errorResult(error: unknown): NotificationDeliveryResult {
     if (error.code === "ambiguous") {
       return { outcome: "unknown", errorCode: "ambiguous" };
     }
-    if (error.code === "provider_unavailable") {
+    // A definite transient rejection: Telegram asked for a retry (429) or the
+    // provider was temporarily unavailable. Retry with bounded backoff.
+    if (error.code === "rate_limited" || error.code === "provider_unavailable") {
       return {
         outcome: "retry",
-        errorCode: error.retryAfterSeconds ? "rate_limited" : "provider_unavailable",
+        errorCode: error.retryAfterSeconds
+          ? "rate_limited"
+          : error.code === "rate_limited"
+            ? "rate_limited"
+            : "provider_unavailable",
         retryAfterAt: error.retryAfterSeconds
           ? new Date(Date.now() + error.retryAfterSeconds * 1_000)
           : undefined,
       };
     }
+    // Definite rejection (invalid token, blocked chat, bad payload target):
+    // terminal, never retried automatically.
     return { outcome: "terminal", errorCode: error.code };
   }
   return { outcome: "unknown", errorCode: "transport_error" };
@@ -50,47 +62,69 @@ export function createNotificationTransport(
 
   return {
     async deliverMerchant({ event, target }) {
-      const bot = await loadNotificationBotForTarget(db, {
+      // Refuse unsupported event types and payloads whose monetary data is
+      // missing or invalid before any authorization or provider work. No
+      // invented amount or currency is ever rendered.
+      const parsed = parseMerchantNotificationPayload({
+        eventType: event.eventType,
+        aggregateId: event.aggregateId,
+        payload: event.payload,
+      });
+      if (!parsed.ok) {
+        return { outcome: "terminal", errorCode: parsed.error };
+      }
+
+      // C1 recipient gate: the exact store, bot and generation claimed by the
+      // dispatcher must still have an active owner, a verified private
+      // recipient, a successful current-generation test and an active target.
+      // Fail closed when the proof is unavailable.
+      const recipient = await loadMerchantNotificationRecipient(db, {
         storeId: event.storeId,
         botId: target.botId,
         generation: target.generation,
+        purpose: "deliver",
       });
-      if (!bot || !bot.linkedTelegramChatId) {
-        return { outcome: "terminal", errorCode: "notification_target_inactive" };
+      if (!recipient) {
+        return { outcome: "terminal", errorCode: "notification_recipient_unverified" };
       }
+
+      // Bind the credentials used for the send to the same authorized
+      // activation: the bot row must still carry the exact activation the
+      // recipient gate authorized (same generation, provider identity and
+      // activatedAt). A concurrent relink or revocation invalidates the
+      // binding and the send fails closed.
+      const bot = await loadNotificationBotForTarget(db, {
+        storeId: recipient.storeId,
+        botId: recipient.botId,
+        generation: recipient.generation,
+      });
+      if (
+        !bot ||
+        !bot.activatedAt ||
+        bot.activatedAt.getTime() !== recipient.activatedAt.getTime() ||
+        bot.providerBotId !== recipient.providerBotId
+      ) {
+        return { outcome: "terminal", errorCode: "notification_recipient_unverified" };
+      }
+
       const [store] = await db
         .select({ locale: stores.defaultLocale })
         .from(stores)
         .where(eq(stores.id, event.storeId))
         .limit(1);
-      const orderNumber =
-        typeof event.payload.orderNumber === "string"
-          ? event.payload.orderNumber
-          : event.aggregateId;
-      const totalMinor =
-        typeof event.payload.totalMinor === "number" ? event.payload.totalMinor : 0;
-      const currency =
-        typeof event.payload.currency === "string" ? event.payload.currency : "EGP";
-      const fulfillmentMethod =
-        event.payload.fulfillmentMethod === "pickup"
-          ? "pickup"
-          : event.payload.fulfillmentMethod === "delivery"
-            ? "delivery"
-            : null;
       const locale = store?.locale === "en" ? "en" : "ar";
       const message = merchantNotificationMessage({
         locale,
-        eventType: event.eventType,
-        orderNumber,
-        totalMinor,
-        currency,
-        fulfillmentMethod,
+        eventType: parsed.parsed.eventType,
+        orderNumber: parsed.parsed.orderNumber,
+        totalMinor: parsed.parsed.totalMinor,
+        fulfillmentMethod: parsed.parsed.fulfillmentMethod,
       });
       const deepLink = `${appOrigin}/${locale}/app/stores/${event.storeId}/orders/${event.aggregateId}`;
       try {
         const sent = await input.provider.sendMessage({
           token: notificationBotToken(bot),
-          chatId: bot.linkedTelegramChatId,
+          chatId: recipient.telegramChatId,
           text: message.text,
           keyboard: [[{ text: message.openLabel, url: deepLink }]],
         });

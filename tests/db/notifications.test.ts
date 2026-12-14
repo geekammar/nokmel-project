@@ -8,7 +8,9 @@ import {
   conversationTelegramBindings,
   conversationTelegramPolicies,
   inventoryReservations,
+  memberships,
   notificationBotAttempts,
+  notificationBots,
   notificationDeliveryAttempts,
   notificationEvents,
   notificationIntents,
@@ -70,6 +72,7 @@ import {
   type TelegramProvider,
 } from "../../src/modules/channels";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { formatChannelPrice } from "../../src/modules/channels/copy";
 import { recipientReader } from "../../src/modules/channels/conversations/relay-storage";
 import { resolveRecipient } from "../../src/modules/channels/conversations/recipients";
 import {
@@ -460,6 +463,15 @@ async function linkNotificationBot(
     operationKey: randomUUID(),
     now: options.now,
   });
+  // Operational delivery requires a successful test for the current
+  // generation. The helper links a delivery-ready bot end to end.
+  const tested = await testNotificationBot(db, merchant, {
+    storeId,
+    operationKey: randomUUID(),
+    provider,
+    now: options.now,
+  });
+  expect(tested.status).toBe("sent");
   return { started, confirmed, bot };
 }
 
@@ -988,14 +1000,22 @@ test("merchant alerts stay store-scoped and the selected transport renders an au
   await placeOrder(second);
   const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
   const now = new Date(Date.now() + 1_000);
+  const beforeDispatch = provider.calls.length;
   await dispatchNotificationEvents(db, { transport, now });
-  expect(provider.sentTo("880001")).toHaveLength(1);
-  expect(provider.sentTo("880002")).toHaveLength(1);
-  const firstCall = provider.sentTo("880001")[0]!;
+  const alerts = provider.calls.slice(beforeDispatch).filter(
+    (call) => call.method === "sendMessage",
+  );
+  const firstAlerts = alerts.filter((call) => call.chatId === "880001");
+  const secondAlerts = alerts.filter((call) => call.chatId === "880002");
+  expect(firstAlerts).toHaveLength(1);
+  expect(secondAlerts).toHaveLength(1);
+  const firstCall = firstAlerts[0]!;
+  expect(firstCall.token).toBe(TOKEN_A);
   expect(firstCall.text).toContain(firstOrder.order.orderNumber);
   expect(firstCall.keyboard?.[0]?.[0]?.url).toBe(
     `${ORIGIN}/en/app/stores/${first.storeId}/orders/${firstOrder.order.id}`,
   );
+  expect(secondAlerts[0]?.token).toBe(TOKEN_B);
 
   const firstEvent = await eventFor(first.storeId, `order.placed:${firstOrder.order.id}`);
   await expect(
@@ -1012,6 +1032,322 @@ test("merchant alerts stay store-scoped and the selected transport renders an au
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("merchant delivery fails closed without a current-generation test and resumes only after explicit recovery", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "untested");
+  const provider = new FixtureProvider();
+  const started = await startNotificationBotLink(db, setup.merchant, {
+    storeId: setup.storeId,
+    botToken: TOKEN_A,
+    operationKey: randomUUID(),
+    appOrigin: ORIGIN,
+    provider,
+  });
+  const bot = await loadNotificationBot(db, setup.storeId);
+  await webhookProof({
+    botId: bot!.id,
+    secret: notificationBotWebhookSecret(bot!),
+    deepLink: started.deepLink!,
+  });
+  await confirmNotificationBotLink(db, setup.merchant, {
+    storeId: setup.storeId,
+    botId: bot!.id,
+    attemptId: started.attemptId,
+    operationKey: randomUUID(),
+  });
+
+  const event = await enqueueTestEvent(setup.storeId, { dedupeKey: "untested:1" });
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const now = new Date(event!.createdAt.getTime() + 1_000);
+  const result = await dispatchNotificationEvents(db, { transport, now });
+  expect(result.eventsTerminal).toBe(1);
+  expect(provider.sentTo("880001")).toHaveLength(0);
+  const refused = await eventFor(setup.storeId, "untested:1");
+  expect(refused?.status).toBe("failed");
+  expect(refused?.lastErrorCode).toBe("notification_recipient_unverified");
+  expect(refused?.terminalAt).not.toBeNull();
+
+  // A terminal refusal is never replayed automatically.
+  const again = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(now.getTime() + 60_000),
+  });
+  expect(again.eventsExamined).toBe(0);
+  expect(provider.sentTo("880001")).toHaveLength(0);
+
+  // An explicit owner-reviewed recovery after a successful test delivers once.
+  const tested = await testNotificationBot(db, setup.merchant, {
+    storeId: setup.storeId,
+    operationKey: randomUUID(),
+    provider,
+  });
+  expect(tested.status).toBe("sent");
+  const recovered = await recoverNotificationEvent(db, setup.merchant, {
+    storeId: setup.storeId,
+    eventId: event!.id,
+    operationKey: randomUUID(),
+  });
+  expect(recovered.event.status).toBe("pending");
+  const sent = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(now.getTime() + 90_000),
+  });
+  expect(sent.eventsSent).toBe(1);
+  const sentAlerts = provider
+    .sentTo("880001")
+    .filter((call) => call.text?.includes("NK-001001"));
+  expect(sentAlerts).toHaveLength(1);
+  expect(sentAlerts[0]?.token).toBe(TOKEN_A);
+  expect((await eventFor(setup.storeId, "untested:1"))?.status).toBe("sent");
+});
+
+test("a revoked owner or revoked bot closes delivery even while the target row stays active", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "revoked");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+
+  const ownerEvent = await enqueueTestEvent(setup.storeId, { dedupeKey: "revoked:owner" });
+  await db
+    .update(memberships)
+    .set({ status: "revoked" })
+    .where(
+      and(
+        eq(memberships.storeId, setup.storeId),
+        eq(memberships.userId, setup.merchant.userId),
+      ),
+    );
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const now = new Date(ownerEvent!.createdAt.getTime() + 1_000);
+  const beforeOwner = provider.calls.length;
+  const ownerResult = await dispatchNotificationEvents(db, { transport, now });
+  expect(ownerResult.eventsTerminal).toBe(1);
+  expect((await eventFor(setup.storeId, "revoked:owner"))?.lastErrorCode).toBe(
+    "notification_recipient_unverified",
+  );
+  expect(provider.calls.length - beforeOwner).toBe(0);
+
+  await db
+    .update(memberships)
+    .set({ status: "active" })
+    .where(
+      and(
+        eq(memberships.storeId, setup.storeId),
+        eq(memberships.userId, setup.merchant.userId),
+      ),
+    );
+  const botEvent = await enqueueTestEvent(setup.storeId, { dedupeKey: "revoked:bot" });
+  await db
+    .update(notificationBots)
+    .set({ status: "revoked" })
+    .where(eq(notificationBots.storeId, setup.storeId));
+  const beforeBot = provider.calls.length;
+  const botResult = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(botEvent!.createdAt.getTime() + 1_000),
+  });
+  expect(botResult.eventsTerminal).toBe(1);
+  expect((await eventFor(setup.storeId, "revoked:bot"))?.lastErrorCode).toBe(
+    "notification_recipient_unverified",
+  );
+  expect(provider.calls.length - beforeBot).toBe(0);
+});
+
+test("a cross-store target pairing is refused by the recipient gate and never delivers another store's alert", async () => {
+  const admin = await adminPrincipal();
+  const first = await createStoreSetup(admin, "xstore-a");
+  const second = await createStoreSetup(admin, "xstore-b");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(first.merchant, first.storeId, TOKEN_A, provider, {
+    userId: "880001",
+  });
+  await linkNotificationBot(second.merchant, second.storeId, TOKEN_B, provider, {
+    userId: "880002",
+  });
+
+  const event = await enqueueTestEvent(first.storeId, { dedupeKey: "xstore:1" });
+  const [secondTarget] = await db
+    .select()
+    .from(notificationTargets)
+    .where(eq(notificationTargets.storeId, second.storeId));
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls.length;
+  // Store-scoped FKs keep a cross-store (event, target) pairing from existing
+  // at rest; the channel gate must still refuse such a pairing fail-closed.
+  const result = await transport.deliverMerchant({
+    event: event!,
+    target: secondTarget!,
+  });
+  expect(result).toEqual({
+    outcome: "terminal",
+    errorCode: "notification_recipient_unverified",
+  });
+  expect(provider.calls.length - before).toBe(0);
+  expect(
+    provider.sentTo("880002").filter((call) => call.text?.includes("NK-001001")),
+  ).toHaveLength(0);
+});
+
+test("an activation change near the send fails closed and never reuses stale credentials", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "activation");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+
+  const event = await enqueueTestEvent(setup.storeId, { dedupeKey: "activation:1" });
+  // Simulate a relink that advanced the activation after the event was
+  // enqueued: the confirmed linking attempt no longer matches the bot row.
+  const bot = await loadNotificationBot(db, setup.storeId);
+  await db
+    .update(notificationBots)
+    .set({ activatedAt: new Date(bot!.activatedAt!.getTime() + 1_000) })
+    .where(eq(notificationBots.id, bot!.id));
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls.length;
+  const result = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(event!.createdAt.getTime() + 1_000),
+  });
+  expect(result.eventsTerminal).toBe(1);
+  const row = await eventFor(setup.storeId, "activation:1");
+  expect(row?.status).toBe("failed");
+  expect(row?.lastErrorCode).toBe("notification_recipient_unverified");
+  expect(row?.terminalAt).not.toBeNull();
+  expect(provider.calls.length - before).toBe(0);
+});
+
+test("invalid monetary payloads and unsupported events are terminal without invented amounts", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "payloads");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+
+  const cases = [
+    {
+      dedupeKey: "payload:missing-total",
+      eventType: "order.placed",
+      payload: { orderNumber: "NK-1", currency: "EGP" },
+      error: "notification_payload_invalid",
+    },
+    {
+      dedupeKey: "payload:string-total",
+      eventType: "order.placed",
+      payload: { orderNumber: "NK-2", totalMinor: "12000", currency: "EGP" },
+      error: "notification_payload_invalid",
+    },
+    {
+      dedupeKey: "payload:negative-total",
+      eventType: "order.placed",
+      payload: { orderNumber: "NK-3", totalMinor: -5, currency: "EGP" },
+      error: "notification_payload_invalid",
+    },
+    {
+      dedupeKey: "payload:missing-currency",
+      eventType: "payment.transfer_review",
+      payload: { orderNumber: "NK-4", totalMinor: 12_000 },
+      error: "notification_payload_invalid",
+    },
+    {
+      dedupeKey: "payload:unsupported-currency",
+      eventType: "payment.verified",
+      payload: { orderNumber: "NK-5", totalMinor: 12_000, currency: "SAR" },
+      error: "notification_currency_unsupported",
+    },
+    {
+      dedupeKey: "payload:unknown-event",
+      eventType: "order.cancelled",
+      payload: { orderNumber: "NK-6", totalMinor: 12_000, currency: "EGP" },
+      error: "notification_event_unsupported",
+    },
+  ];
+  for (const item of cases) {
+    const event = await enqueueTestEvent(setup.storeId, {
+      dedupeKey: item.dedupeKey,
+      eventType: item.eventType,
+      payload: item.payload,
+    });
+    expect(event).not.toBeNull();
+  }
+
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls.length;
+  const result = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(Date.now() + 1_000),
+  });
+  expect(result.eventsTerminal).toBe(cases.length);
+  expect(provider.calls.length - before).toBe(0);
+  for (const item of cases) {
+    const row = await eventFor(setup.storeId, item.dedupeKey);
+    expect(row?.status).toBe("failed");
+    expect(row?.lastErrorCode).toBe(item.error);
+    expect(row?.terminalAt).not.toBeNull();
+    expect(row?.nextAttemptAt).toBeNull();
+  }
+});
+
+test("the real transport keeps 429 retries definite and ambiguous outcomes unknown", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "classify");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+
+  const ambiguousEvent = await enqueueTestEvent(setup.storeId, { dedupeKey: "classify:ambiguous" });
+  const limitedEvent = await enqueueTestEvent(setup.storeId, {
+    dedupeKey: "classify:limited",
+    now: new Date(ambiguousEvent!.createdAt.getTime() + 1_000),
+  });
+  expect(limitedEvent).not.toBeNull();
+  provider.queueFailure("sendMessage", "ambiguous");
+  provider.queueFailure("sendMessage", "rate_limited");
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const first = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(ambiguousEvent!.createdAt.getTime() + 1_000),
+  });
+  expect(first.eventsUnknown).toBe(1);
+  expect(first.eventsRetried).toBe(1);
+  const ambiguousRow = await eventFor(setup.storeId, "classify:ambiguous");
+  expect(ambiguousRow?.status).toBe("unknown");
+  const limitedRow = await eventFor(setup.storeId, "classify:limited");
+  expect(limitedRow?.status).toBe("failed");
+  expect(limitedRow?.nextAttemptAt).not.toBeNull();
+
+  // The ambiguous event is never replayed; the rate-limited event retries.
+  const second = await dispatchNotificationEvents(db, {
+    transport,
+    now: new Date(limitedRow!.nextAttemptAt!.getTime() + 1_000),
+  });
+  expect(second.eventsSent).toBe(1);
+  expect((await eventFor(setup.storeId, "classify:ambiguous"))?.status).toBe("unknown");
+  expect((await eventFor(setup.storeId, "classify:ambiguous"))?.attempts).toBe(1);
+  expect((await eventFor(setup.storeId, "classify:limited"))?.status).toBe("sent");
+});
+
+test("Arabic stores receive Arabic alerts with an authenticated localized deep link", async () => {
+  const admin = await adminPrincipal();
+  const setup = await createStoreSetup(admin, "arabic");
+  await db.execute(sql`update stores set default_locale = 'ar' where id = ${setup.storeId}`);
+  const provider = new FixtureProvider();
+  await linkNotificationBot(setup.merchant, setup.storeId, TOKEN_A, provider);
+  const placed = await placeOrder(setup);
+  const transport = createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls.length;
+  await dispatchNotificationEvents(db, { transport, now: new Date(Date.now() + 1_000) });
+  const alert = provider.calls
+    .slice(before)
+    .find((call) => call.method === "sendMessage" && call.text?.includes(placed.order.orderNumber))!;
+  expect(alert).toBeDefined();
+  expect(alert.text).toContain("طلب جديد");
+  expect(alert.text).toContain("الإجمالي");
+  expect(alert.text).toContain(formatChannelPrice(placed.order.totalMinor, "ar"));
+  expect(alert.token).toBe(TOKEN_A);
+  expect(alert.chatId).toBe("880001");
+  expect(alert.keyboard?.[0]?.[0]?.url).toBe(
+    `${ORIGIN}/ar/app/stores/${setup.storeId}/orders/${placed.order.id}`,
+  );
 });
 
 test("buyer receipts have a single claim-based delivery path and unknown receipts are not replayed", async () => {
