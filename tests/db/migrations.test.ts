@@ -1,12 +1,38 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import postgres from "postgres";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { migrateDatabase } from "../../src/db/migrate";
-import { notificationIntents, orders } from "../../src/db/schema";
+import * as schema from "../../src/db/schema";
+import {
+  channelConnections,
+  managedBotAttempts,
+  memberships,
+  notificationBots,
+  notificationIntents,
+  orders,
+  providerBotClaims,
+  stores,
+} from "../../src/db/schema";
+import {
+  createTelegramProvider,
+  disconnectStorefrontBot,
+  handleManagedBotWebhook,
+  handleTelegramWebhook,
+  notificationBotWebhookSecret,
+  provisionManagedBot,
+  rotateNotificationBot,
+  startTelegramBotLink,
+  type TelegramProvider,
+} from "../../src/modules/channels";
+import { webhookConfigFingerprint } from "../../src/modules/channels/provider-bot-claim";
+import { encryptChannelSecret, hashChannelSecret } from "../../src/modules/channels/secret-box";
+import type { TelegramManagerProvider } from "../../src/modules/channels/telegram-provider";
 import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken } from "../../src/modules/identity";
 import { confirmCheckout } from "../../src/modules/checkout";
 import { acceptInvitation, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
@@ -56,6 +82,7 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
         { table_name: "commercial_evidence" }, { table_name: "discovery_notes" }, { table_name: "value_observations" },
       ]);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -119,6 +146,7 @@ test("0030 keeps an active 0029 store and its unconfirmed quote compatible witho
       await expect(confirmCheckout(db, { storeId, buyerId }, { checkoutKey, expectedVersion: 1 }))
         .resolves.toMatchObject({ replayed: false, order: { totalMinor: 5000 } });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -199,6 +227,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "orders",
       "product_skus",
       "products",
+      "provider_bot_claims",
       "scheduler_leases",
       "sessions",
       "store_shipping_zones",
@@ -210,7 +239,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(32);
+    expect(Number(before[0].count)).toBe(33);
   } finally {
     await firstConnection.close();
   }
@@ -222,7 +251,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(32);
+    expect(Number(after[0].count)).toBe(33);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -282,6 +311,7 @@ test("P06 upgrades populated 0016 data while keeping the buyer and unfinished ch
         update_bot: "900001", update_status: "processed", cart_revision: 4,
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -309,6 +339,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
+            and table_name <> 'provider_bot_claims'
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
@@ -344,6 +375,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
           where n.nspname = 'public' and c.relname not like 'conversation%'
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
+            and c.relname <> 'provider_bot_claims'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and con.conname <> 'sessions_mfa_evidence_pair'
@@ -386,6 +418,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       ]);
       expect(await db.select().from(notificationIntents)).toEqual([intent]);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -430,6 +463,7 @@ test("0022 upgrades populated 0021 stores with empty label overrides and keeps e
         storefront_label_overrides: {},
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -543,6 +577,7 @@ test("0023 upgrades populated 0022 checkout and orders with delivery defaults re
       `);
       expect(await db.select().from(orders)).toHaveLength(2);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -631,6 +666,7 @@ test("0024 upgrades populated 0023 stores, quotes and orders with tracking enabl
       `);
       expect(await db.select().from(orders)).toHaveLength(2);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -714,6 +750,7 @@ test("0025 upgrades populated 0024 stores with delivery name required and keeps 
         delivery_customer_name_requirement: "required",
       });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -742,6 +779,7 @@ test("0021 preserves a legacy prompt and leaves it native-reply only", async () 
       `);
       expect(row).toEqual({ context: { kind: "store" }, telegram_message_id: "100", input_revision: null });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -769,7 +807,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 32 });
+      expect(ledger).toEqual({ count: 33 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -777,6 +815,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       expect(updated).toEqual({ name: "Legacy writer", delivery_customer_name_requirement: "required" });
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -814,6 +853,7 @@ test("0027 upgrades populated 0026, preserving merchant sessions without grantin
       expect(await db.execute(sql`select user_id from founder_mfa_factors`)).toHaveLength(0);
       expect(await db.execute(sql`select id from administrative_audit_events`)).toHaveLength(0);
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -845,6 +885,7 @@ test("0028 upgrades populated 0027 and preserves login and recovery challenges",
       const upgraded = await db.execute(sql`select * from founder_mfa_challenges order by purpose`);
       expect(Array.from(upgraded)).toEqual(Array.from(original, (row) => ({ ...row, encrypted_seed: null })));
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
@@ -896,10 +937,599 @@ test("0029 lets a founder add proof without changing a historical invitation or 
       expect(await acceptInvitation(db, { token, verificationCode: prepared.verificationCode, password }))
         .toMatchObject({ user: { email }, newAccount: true });
     } finally {
+      vi.unstubAllEnvs();
       await close();
       await database.drop();
     }
   } finally {
     await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 upgrades populated 0031 safely across widget/non-widget storefronts and merchant bots with exact recovery vs quarantine", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-claims-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 31);
+    const database = await createDisposableDatabase("claims_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      vi.stubEnv("APP_ORIGIN", "https://nokmel.test");
+      vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", "https://telegram.nokmel.test");
+      vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+      vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
+      vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", `10001:${"A".repeat(35)}`);
+      vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", `10002:${"B".repeat(35)}`);
+      vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", "S".repeat(43));
+      vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", "M".repeat(43));
+
+      const fixture = await seedConversationFixture(db);
+      const ownerPrincipal = {
+        userId: fixture.first.user.id,
+        email: fixture.first.user.email,
+        sessionId: randomUUID(),
+        isPlatformAdmin: false,
+        csrfTokenHash: "fixture",
+        sessionExpiresAt: new Date(Date.now() + 3_600_000),
+      };
+
+      // Seed realistic legacy managed storefront (active, encrypted secret) and merchant (active + linking).
+      const sfBotId = "81101";
+      const sfSecret = "legacy-storefront-webhook-secret-token";
+      const sfSecretHash = hashChannelSecret(sfSecret);
+      const sfWebhookUrl = `https://telegram.nokmel.test/api/channels/telegram/${fixture.first.storeBot.id}/webhook`;
+      await db.execute(sql`
+        update channel_connections
+        set bot_token_ciphertext = ${encryptChannelSecret(`${sfBotId}:${"C".repeat(35)}`)},
+            bot_username = 'legacy_sf_bot',
+            webhook_url = ${sfWebhookUrl},
+            webhook_secret_hash = ${sfSecretHash},
+            webhook_secret_ciphertext = ${encryptChannelSecret(sfSecret)},
+            provider_verified_at = now()
+        where id = ${fixture.first.storeBot.id}
+      `);
+      await db.insert(managedBotAttempts).values({
+        storeId: fixture.first.storeId,
+        ownerId: fixture.first.user.id,
+        purpose: "storefront",
+        managerBotId: "10001",
+        suggestedUsername: "nks_legacy01_bot",
+        challengeHash: hashChannelSecret("legacy-sf-challenge"),
+        telegramUserId: "42",
+        childBotId: sfBotId,
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+        provisionedAt: new Date(),
+      });
+
+      const mBotId = fixture.first.merchantBot.providerBotId!;
+      const mSecret = "legacy-merchant-webhook-secret-token";
+      const mSecretHash = hashChannelSecret(mSecret);
+      const mWebhookUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${fixture.first.merchantBot.id}/webhook`;
+      await db.execute(sql`
+        update notification_bots
+        set bot_token_ciphertext = ${encryptChannelSecret(`${mBotId}:${"C".repeat(35)}`)},
+            bot_username = 'legacy_m_bot',
+            webhook_url = ${mWebhookUrl},
+            webhook_secret_hash = ${mSecretHash},
+            webhook_secret_ciphertext = ${encryptChannelSecret(mSecret)},
+            provider_verified_at = now()
+        where id = ${fixture.first.merchantBot.id}
+      `);
+      await db.insert(managedBotAttempts).values({
+        storeId: fixture.first.storeId,
+        ownerId: fixture.first.user.id,
+        purpose: "merchant",
+        managerBotId: "10002",
+        suggestedUsername: "nkm_legacy01_bot",
+        challengeHash: hashChannelSecret("legacy-m-challenge"),
+        telegramUserId: "42",
+        childBotId: mBotId,
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+        provisionedAt: new Date(),
+      });
+
+      // Seed a legacy interrupted linking managed merchant bot whose attempt expired before confirmation.
+      const [linkingMerchantStore] = await db.insert(stores).values({
+        name: "Legacy Linking Merchant Store",
+        createdBy: fixture.first.user.id,
+      }).returning();
+      await db.insert(memberships).values({
+        storeId: linkingMerchantStore.id,
+        userId: fixture.first.user.id,
+        role: "owner",
+      });
+      const lmBotId = "81198";
+      const lmSecret = "legacy-linking-merchant-secret";
+      const lmRowId = randomUUID();
+      const lmUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${lmRowId}/webhook`;
+      const [lmAttempt] = await db.insert(managedBotAttempts).values({
+        storeId: linkingMerchantStore.id,
+        ownerId: fixture.first.user.id,
+        purpose: "merchant",
+        managerBotId: "10002",
+        suggestedUsername: "nkm_recover98_bot",
+        challengeHash: hashChannelSecret("legacy-lm-challenge"),
+        telegramUserId: "42",
+        childBotId: lmBotId,
+        createdAt: new Date(Date.now() - 30 * 60_000),
+        expiresAt: new Date(Date.now() - 10 * 60_000),
+        provisionedAt: null,
+      }).returning();
+      await db.insert(notificationBots).values({
+        id: lmRowId,
+        storeId: linkingMerchantStore.id,
+        provider: "telegram",
+        status: "linking",
+        generation: 1,
+        providerBotId: lmBotId,
+        botUsername: "nkm_recover98_bot",
+        botTokenCiphertext: encryptChannelSecret(`${lmBotId}:${"C".repeat(35)}`),
+        webhookUrl: lmUrl,
+        webhookSecretHash: hashChannelSecret(lmSecret),
+        webhookSecretCiphertext: encryptChannelSecret(lmSecret),
+        createdByUserId: fixture.first.user.id,
+        providerVerifiedAt: null,
+      });
+
+      await migrateDatabase(database.url, migrations);
+      await migrateDatabase(database.url, migrations);
+
+      const claims = await db.select().from(providerBotClaims);
+      const sfClaim = claims.find((c) => c.providerBotId === sfBotId);
+      const merchantClaim = claims.find((c) => c.providerBotId === mBotId);
+      const linkingMerchantClaim = claims.find((c) => c.providerBotId === lmBotId);
+
+      // Legacy storefront MUST NOT guess allow_widget_queries=false: stay quarantined as unknown config.
+      expect(sfClaim).toMatchObject({
+        role: "storefront",
+        phase: "uncertain",
+        allowWidgetQueries: null,
+        configFingerprint: null,
+        unresolvedExternalEffect: true,
+        lastErrorCode: "legacy_storefront_widget_unknown",
+        storeId: fixture.first.storeId,
+      });
+
+      // Legacy merchant bots have evidenced allow_widget_queries=false and exact config_fingerprint.
+      expect(merchantClaim).toMatchObject({
+        role: "merchant",
+        phase: "completed",
+        allowWidgetQueries: false,
+        unresolvedExternalEffect: true,
+        storeId: fixture.first.storeId,
+      });
+      expect(merchantClaim?.configFingerprint).toBe(
+        webhookConfigFingerprint({
+          role: "merchant",
+          storeId: fixture.first.storeId,
+          targetRowId: fixture.first.merchantBot.id,
+          webhookUrl: mWebhookUrl,
+          webhookSecretHash: mSecretHash,
+          allowWidgetQueries: false,
+        }),
+      );
+      expect(linkingMerchantClaim).toMatchObject({
+        role: "merchant",
+        phase: "uncertain",
+        allowWidgetQueries: false,
+        unresolvedExternalEffect: true,
+        storeId: linkingMerchantStore.id,
+        targetRowId: lmRowId,
+      });
+
+      const statefulWebhooks = new Map<
+        string,
+        { url: string; secretToken: string; allowWidgetQueries: boolean }
+      >();
+      const fakeProvider: TelegramProvider = {
+        ...createTelegramProvider(),
+        getMe: vi.fn(async ({ token }) => ({
+          id: token.split(":")[0] ?? "",
+          username: "reclaimed_bot",
+        })),
+        getWebhookUrl: vi.fn(async () => ""),
+        setWebhook: vi.fn(async (input) => {
+          statefulWebhooks.set(input.token.split(":")[0]!, {
+            url: input.url,
+            secretToken: input.secretToken,
+            allowWidgetQueries: Boolean(input.allowWidgetQueries),
+          });
+        }),
+        sendMessage: vi.fn(async () => ({ messageId: 101 })),
+      };
+      const fakeManagerProvider: TelegramManagerProvider = {
+        setManagerWebhook: vi.fn(async () => undefined),
+        requestManagedBot: vi.fn(async () => ({ messageId: 1 })),
+        getManagedBotToken: vi.fn(async ({ botId }) => `${botId}:${"D".repeat(35)}`),
+      };
+
+      // 1) Existing legacy storefront ingress STILL works even though claim is quarantined!
+      const ingressOutcome = await handleTelegramWebhook(db, {
+        connectionId: fixture.first.storeBot.id,
+        secretHeader: sfSecret,
+        rawBody: Buffer.from(JSON.stringify({ update_id: 7001 })),
+        provider: fakeProvider,
+        appOrigin: "https://nokmel.test",
+      });
+      expect(ingressOutcome).toBe("ignored");
+
+      // 2) Unknown-config legacy storefront rejects managed refresh under BOTH widget=false and widget=true!
+      for (const widgetFlag of ["false", "true"] as const) {
+        vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", widgetFlag);
+        await expect(
+          handleManagedBotWebhook(db, {
+            purpose: "storefront",
+            secretHeader: "S".repeat(43),
+            rawBody: Buffer.from(
+              JSON.stringify({
+                update_id: widgetFlag === "false" ? 7002 : 7003,
+                managed_bot: { user: { id: 42, is_bot: false }, bot: { id: Number(sfBotId), is_bot: true } },
+              }),
+            ),
+            provider: fakeProvider,
+            managerProvider: fakeManagerProvider,
+          }),
+        ).rejects.toMatchObject({ status: 409 });
+      }
+      expect(fakeProvider.setWebhook).not.toHaveBeenCalled();
+
+      // 3) Proven legacy merchant bot managed refresh SUCCEEDS preserving exact secret and sticky uncertainty!
+      await expect(
+        handleManagedBotWebhook(db, {
+          purpose: "merchant",
+          secretHeader: "M".repeat(43),
+          rawBody: Buffer.from(
+            JSON.stringify({
+              update_id: 7004,
+              managed_bot: { user: { id: 42, is_bot: false }, bot: { id: Number(mBotId), is_bot: true } },
+            }),
+          ),
+          provider: fakeProvider,
+          managerProvider: fakeManagerProvider,
+        }),
+      ).resolves.toBeUndefined();
+      expect(statefulWebhooks.get(mBotId)).toEqual({
+        url: mWebhookUrl,
+        secretToken: mSecret,
+        allowWidgetQueries: false,
+      });
+      const [refreshedMerchantClaim] = await db
+        .select()
+        .from(providerBotClaims)
+        .where(eq(providerBotClaims.providerBotId, mBotId));
+      expect(refreshedMerchantClaim).toMatchObject({
+        phase: "completed",
+        unresolvedExternalEffect: true,
+      });
+
+      // 4) Incompatible config: rotateNotificationBot (fresh secret) on sticky legacy merchant bot fails closed!
+      await expect(
+        rotateNotificationBot(db, ownerPrincipal, {
+          storeId: fixture.first.storeId,
+          botToken: `${mBotId}:${"D".repeat(35)}`,
+          operationKey: randomUUID(),
+          appOrigin: "https://telegram.nokmel.test",
+          provider: fakeProvider,
+        }),
+      ).rejects.toMatchObject({ code: "notification_bot_taken", status: 409 });
+
+      // 5) Exact-config same-bot recovery via provisionManagedBot on linking legacy merchant bot SUCCEEDS
+      // without rotating secret, preserving sticky unresolved_external_effect = true.
+      const recovered = await provisionManagedBot(db, {
+        storeId: linkingMerchantStore.id,
+        owner: ownerPrincipal,
+        purpose: "merchant",
+        attemptId: lmAttempt.id,
+        provider: fakeProvider,
+        managerProvider: fakeManagerProvider,
+      });
+      expect(recovered?.deepLink).toContain("https://t.me/reclaimed_bot?start=");
+      expect(statefulWebhooks.get(lmBotId)).toEqual({
+        url: lmUrl,
+        secretToken: lmSecret,
+        allowWidgetQueries: false,
+      });
+      const [recoveredLmBot] = await db
+        .select()
+        .from(notificationBots)
+        .where(eq(notificationBots.id, lmRowId));
+      expect(notificationBotWebhookSecret(recoveredLmBot!)).toBe(lmSecret);
+
+      // 6) Proven exact-config storefronts with widget disabled (false) AND enabled (true) refresh and recover cleanly,
+      // while flipped widget env (incompatible config) fails closed!
+      for (const widgetFlag of [false, true] as const) {
+        vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", widgetFlag ? "true" : "false");
+        const [wStore] = await db.insert(stores).values({
+          name: `Widget-${String(widgetFlag)} Store`,
+          createdBy: fixture.first.user.id,
+        }).returning();
+        await db.insert(memberships).values({
+          storeId: wStore.id,
+          userId: fixture.first.user.id,
+          role: "owner",
+        });
+        const wBotId = widgetFlag ? "91201" : "91202";
+        const [wAttempt] = await db.insert(managedBotAttempts).values({
+          storeId: wStore.id,
+          ownerId: fixture.first.user.id,
+          purpose: "storefront",
+          managerBotId: "10001",
+          suggestedUsername: `nks_w${wBotId}_bot`,
+          challengeHash: hashChannelSecret(`w-ch-${wBotId}`),
+          telegramUserId: "42",
+          childBotId: wBotId,
+          createdAt: new Date(Date.now() - 30 * 60_000),
+          expiresAt: new Date(Date.now() + 60_000),
+          provisionedAt: null,
+        }).returning();
+
+        await provisionManagedBot(db, {
+          storeId: wStore.id,
+          owner: ownerPrincipal,
+          purpose: "storefront",
+          attemptId: wAttempt.id,
+          provider: fakeProvider,
+          managerProvider: fakeManagerProvider,
+        });
+        const [wConn] = await db
+          .select()
+          .from(channelConnections)
+          .where(eq(channelConnections.storeId, wStore.id));
+        const wSecret = wConn!.webhookSecretCiphertext;
+        expect(statefulWebhooks.get(wBotId)).toEqual({
+          url: wConn!.webhookUrl,
+          secretToken: expect.any(String),
+          allowWidgetQueries: widgetFlag,
+        });
+
+        // Mark unresolved_external_effect = true (conservative reconciled / ambiguous state)
+        await db
+          .update(providerBotClaims)
+          .set({ unresolvedExternalEffect: true })
+          .where(eq(providerBotClaims.providerBotId, wBotId));
+
+        // Exact-config recovery after proof expiry preserves secret and exact allowWidgetQueries!
+        const recoveryNow = new Date(Date.now() + 20 * 60_000);
+        await provisionManagedBot(db, {
+          storeId: wStore.id,
+          owner: ownerPrincipal,
+          purpose: "storefront",
+          attemptId: wAttempt.id,
+          provider: fakeProvider,
+          managerProvider: fakeManagerProvider,
+          now: recoveryNow,
+        });
+        const [wConnAfter] = await db
+          .select()
+          .from(channelConnections)
+          .where(eq(channelConnections.id, wConn!.id));
+        expect(wConnAfter!.webhookSecretCiphertext).toBe(wSecret);
+
+        // Activate and run managed refresh under matching flag -> SUCCEEDS; under flipped flag -> 409!
+        await db
+          .update(channelConnections)
+          .set({ status: "active", botTokenCiphertext: encryptChannelSecret(`${wBotId}:${"C".repeat(35)}`) })
+          .where(eq(channelConnections.id, wConn!.id));
+        await expect(
+          handleManagedBotWebhook(db, {
+            purpose: "storefront",
+            secretHeader: "S".repeat(43),
+            rawBody: Buffer.from(
+              JSON.stringify({
+                update_id: widgetFlag ? 7101 : 7102,
+                managed_bot: { user: { id: 42, is_bot: false }, bot: { id: Number(wBotId), is_bot: true } },
+              }),
+            ),
+            provider: fakeProvider,
+            managerProvider: fakeManagerProvider,
+          }),
+        ).resolves.toBeUndefined();
+        expect(statefulWebhooks.get(wBotId)?.allowWidgetQueries).toBe(widgetFlag);
+
+        // Incompatible flipped widget env fails closed!
+        vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", widgetFlag ? "false" : "true");
+        await db
+          .update(channelConnections)
+          .set({ botTokenCiphertext: encryptChannelSecret(`${wBotId}:${"E".repeat(35)}`) })
+          .where(eq(channelConnections.id, wConn!.id));
+        await expect(
+          handleManagedBotWebhook(db, {
+            purpose: "storefront",
+            secretHeader: "S".repeat(43),
+            rawBody: Buffer.from(
+              JSON.stringify({
+                update_id: widgetFlag ? 7103 : 7104,
+                managed_bot: { user: { id: 42, is_bot: false }, bot: { id: Number(wBotId), is_bot: true } },
+              }),
+            ),
+            provider: fakeProvider,
+            managerProvider: fakeManagerProvider,
+          }),
+        ).rejects.toMatchObject({ status: 409 });
+      }
+
+      const [otherStore] = await db.insert(stores).values({
+        name: "Owner Second Store",
+        createdBy: fixture.first.user.id,
+      }).returning();
+      await db.insert(memberships).values({
+        storeId: otherStore.id,
+        userId: fixture.first.user.id,
+        role: "owner",
+      });
+
+      // Cross-store takeover of backfilled storefront bot 81101 must fail closed.
+      await expect(
+        startTelegramBotLink(db, ownerPrincipal, {
+          storeId: otherStore.id,
+          botToken: "81101:AAcrossStoreBackfillToken",
+          appOrigin: "https://nokmel.test",
+          operationKey: randomUUID(),
+          provider: fakeProvider,
+        }),
+      ).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+
+      // Disconnecting 81101 keeps the uncertain tombstone blocking cross-store takeover.
+      await disconnectStorefrontBot(db, ownerPrincipal, fixture.first.storeId);
+      const [tombstone] = await db.execute<{ phase: string; unresolved_external_effect: boolean }>(sql`
+        select phase, unresolved_external_effect
+        from provider_bot_claims
+        where provider_bot_id = '81101'
+      `);
+      expect(tombstone).toEqual({ phase: "uncertain", unresolved_external_effect: true });
+      await expect(
+        startTelegramBotLink(db, ownerPrincipal, {
+          storeId: otherStore.id,
+          botToken: "81101:AAafterDisconnectToken",
+          appOrigin: "https://nokmel.test",
+          operationKey: randomUUID(),
+          provider: fakeProvider,
+        }),
+      ).rejects.toMatchObject({ code: "channel_bot_taken", status: 409 });
+    } finally {
+      vi.unstubAllEnvs();
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 preflight fails closed on duplicate provider_bot_id across roles", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-claims-conflict-"));
+  try {
+    await copyLegacyMigrations(legacy, 31);
+    const database = await createDisposableDatabase("claims_conflict", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const [dupStore] = await db.execute<{ id: string }>(sql`
+        insert into stores (name, created_by)
+        values ('Duplicate Claim Store', ${fixture.first.user.id})
+        returning id
+      `);
+      const nowIso = new Date().toISOString();
+      // 81101 already exists in channel_connections (storefront); insert duplicate as merchant bot.
+      await db.execute(sql`
+        insert into notification_bots (
+          store_id, provider, status, webhook_url, webhook_secret_hash, webhook_secret_ciphertext,
+          bot_token_ciphertext, provider_bot_id, bot_username, created_by_user_id, created_at, updated_at
+        )
+        values (
+          ${dupStore.id}, 'telegram', 'active',
+          'https://nokmel.test/api/channels/telegram/notifications/dup/webhook',
+          ${hashChannelSecret("dup-secret")}, 'dup-sec-cipher', 'dup-tok-cipher',
+          '81101', 'dup_bot', ${fixture.first.user.id}, ${nowIso}::timestamptz, ${nowIso}::timestamptz
+        )
+      `);
+      await expect(migrateDatabase(database.url, migrations)).rejects.toThrow(
+        /provider_bot_claims_preflight_cross_role_conflict/i,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
+
+test("0032 least-privilege runtime grant supports link/disconnect and blocks identity/truncate writes", async () => {
+  const adminDb = openDatabase(disposable.url);
+  const roleName = `nokmel_claims_rt_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const runtimeSql = postgres(disposable.url, { max: 1, onnotice: () => {} });
+  try {
+    const founder = await bootstrapFirstAdmin(adminDb.db, {
+      email: "claims-runtime-owner@example.test",
+      password: "runtime-role-test-password",
+    });
+    const [store] = await adminDb.db.insert(stores).values({
+      name: "Runtime Claim Store",
+      createdBy: founder.id,
+    }).returning();
+    await adminDb.db.insert(memberships).values({
+      storeId: store.id,
+      userId: founder.id,
+      role: "owner",
+    });
+    const ownerPrincipal = {
+      userId: founder.id,
+      email: "claims-runtime-owner@example.test",
+      sessionId: randomUUID(),
+      isPlatformAdmin: false,
+      csrfTokenHash: "fixture",
+      sessionExpiresAt: new Date(Date.now() + 3_600_000),
+    };
+
+    await adminDb.db.execute(sql.raw(`create role "${roleName}" noinherit login`));
+    await adminDb.db.execute(sql.raw(`grant usage on schema public to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant select, update (status) on table public.users to "${roleName}"`));
+    await adminDb.db.execute(
+      sql.raw(
+        `grant select, insert, update, delete on table
+          public.stores, public.memberships, public.operation_keys,
+          public.channel_connections, public.channel_link_attempts,
+          public.managed_bot_attempts, public.notification_bots
+        to "${roleName}"`,
+      ),
+    );
+    await adminDb.db.execute(
+      sql.raw(`grant select, insert, delete on table public.provider_bot_claims to "${roleName}"`),
+    );
+    await adminDb.db.execute(
+      sql.raw(
+        `grant update (
+          claim_nonce, webhook_url, webhook_secret_hash, allow_widget_queries, config_fingerprint,
+          generation, phase, unresolved_external_effect, lease_until, last_error_code, updated_at
+        ) on table public.provider_bot_claims to "${roleName}"`,
+      ),
+    );
+
+    vi.stubEnv("APP_ORIGIN", "https://nokmel.test");
+    vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", "https://telegram.nokmel.test");
+    vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
+
+    await runtimeSql`select set_config('role', ${roleName}, false)`;
+    const runtimeDb = drizzle(runtimeSql, { schema }) as unknown as typeof adminDb.db;
+    const fakeProvider: TelegramProvider = {
+      ...createTelegramProvider(),
+      getMe: vi.fn(async () => ({ id: "93101", username: "rt_claim_bot" })),
+      getWebhookUrl: vi.fn(async () => ""),
+      setWebhook: vi.fn(async () => undefined),
+      sendMessage: vi.fn(async () => ({ messageId: 101 })),
+    };
+
+    await expect(
+      startTelegramBotLink(runtimeDb, ownerPrincipal, {
+        storeId: store.id,
+        botToken: "93101:AAleastPrivilegeRuntimeToken",
+        appOrigin: "https://nokmel.test",
+        operationKey: randomUUID(),
+        provider: fakeProvider,
+      }),
+    ).resolves.toMatchObject({ botUsername: "rt_claim_bot" });
+
+    await expect(disconnectStorefrontBot(runtimeDb, ownerPrincipal, store.id)).resolves.toBeUndefined();
+
+    await expect(
+      runtimeSql`
+        update provider_bot_claims
+        set store_id = ${randomUUID()}
+        where provider_bot_id = '93101'
+      `,
+    ).rejects.toMatchObject({ code: "42501" });
+
+    await expect(runtimeSql`truncate table provider_bot_claims`).rejects.toMatchObject({
+      code: "42501",
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await runtimeSql.end({ timeout: 5 }).catch(() => undefined);
+    await adminDb.db.execute(sql.raw(`drop owned by "${roleName}"`)).catch(() => undefined);
+    await adminDb.db.execute(sql.raw(`drop role if exists "${roleName}"`)).catch(() => undefined);
+    await adminDb.close();
   }
 });

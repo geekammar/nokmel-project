@@ -27,6 +27,10 @@ export async function lockManagedBinding(
   tx: Transaction,
   input: { id: string; storeId: string; ownerId: string; purpose: ManagedBotPurpose; now: Date },
 ) {
+  // Check active store/owner first so lock order stays stores -> managed_bot_attempts.
+  if (!(await activeManagedOwner(tx, input.storeId, input.ownerId))) {
+    throw new AppError("forbidden", 403);
+  }
   const [attempt] = await tx.select().from(managedBotAttempts).where(and(
     eq(managedBotAttempts.id, input.id),
     eq(managedBotAttempts.storeId, input.storeId),
@@ -36,9 +40,6 @@ export async function lockManagedBinding(
     isNull(managedBotAttempts.revokedAt),
   )).for("update").limit(1);
   if (!attempt?.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
-  if (!(await activeManagedOwner(tx, input.storeId, input.ownerId))) {
-    throw new AppError("forbidden", 403);
-  }
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
 }
 

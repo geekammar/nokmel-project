@@ -1,15 +1,79 @@
 import { randomBytes } from "node:crypto";
 import { createTelegramManagerProvider, createTelegramProvider } from "../src/modules/channels/telegram-api";
-import { managedBotConfig } from "../src/modules/channels/managed-bot-config";
+import { managedBotConfig, type ManagedBotPurpose } from "../src/modules/channels/managed-bot-config";
+import type { TelegramProvider } from "../src/modules/channels/telegram-provider";
+
+export type ManagerDiagnosticLine = {
+  purpose: ManagedBotPurpose;
+  identity: "ok" | "mismatch";
+  capability: "ok" | "missing";
+  webhook: "expected" | "external" | "unset" | "unknown";
+};
+
+/**
+ * Read-only manager preflight for the Lead.
+ *
+ * Verifies the configured manager identity and capability (getMe) and the
+ * current webhook ownership (getWebhookInfo) without writing any setting,
+ * probing ingress or printing credentials. Actual live verification remains a
+ * separate Lead-owned field acceptance gate.
+ */
+export async function diagnoseManagers(
+  provider: Pick<TelegramProvider, "getMe" | "getWebhookUrl">,
+  purposes: readonly ManagedBotPurpose[] = ["storefront", "merchant"],
+): Promise<ManagerDiagnosticLine[]> {
+  const lines: ManagerDiagnosticLine[] = [];
+  for (const purpose of purposes) {
+    const manager = managedBotConfig(purpose);
+    const expectedUrl = `${manager.origin}/api/channels/managed/telegram/${purpose}/webhook`;
+    let identity: ManagerDiagnosticLine["identity"] = "mismatch";
+    let capability: ManagerDiagnosticLine["capability"] = "missing";
+    let webhook: ManagerDiagnosticLine["webhook"] = "unknown";
+    try {
+      const bot = await provider.getMe({ token: manager.token });
+      if (bot.id === manager.botId && bot.username === manager.username.toLowerCase()) {
+        identity = "ok";
+      }
+      capability = bot.canManageBots ? "ok" : "missing";
+    } catch {
+      identity = "mismatch";
+      capability = "missing";
+    }
+    try {
+      const previous = await provider.getWebhookUrl({ token: manager.token });
+      webhook = previous === "" ? "unset" : previous === expectedUrl ? "expected" : "external";
+    } catch {
+      webhook = "unknown";
+    }
+    lines.push({ purpose, identity, capability, webhook });
+  }
+  return lines;
+}
+
+function printDiagnostic(lines: ManagerDiagnosticLine[]): void {
+  // No credentials, tokens, secrets or URLs are printed.
+  for (const line of lines) {
+    process.stdout.write(
+      `${line.purpose}: identity=${line.identity} capability=${line.capability} webhook=${line.webhook}\n`,
+    );
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && args[0] !== "--apply")) {
+  if (args.length > 1 || (args.length === 1 && !["--apply", "--diagnose"].includes(args[0]))) {
     throw new Error("invalid_arguments");
   }
   const apply = args[0] === "--apply";
+  const diagnose = args[0] === "--diagnose";
   const managerProvider = createTelegramManagerProvider();
   const provider = createTelegramProvider();
+
+  if (diagnose) {
+    printDiagnostic(await diagnoseManagers(provider));
+    return;
+  }
+
   const ready = [];
   for (const purpose of ["storefront", "merchant"] as const) {
     const manager = managedBotConfig(purpose);
@@ -42,8 +106,10 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  const known = error instanceof Error && /^(invalid_arguments|manager_[a-z_]+)$/.test(error.message);
-  process.stderr.write(`Telegram manager setup failed: ${known ? error.message : "configuration or provider error"}\n`);
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main().catch((error: unknown) => {
+    const known = error instanceof Error && /^(invalid_arguments|manager_[a-z_]+)$/.test(error.message);
+    process.stderr.write(`Telegram manager setup failed: ${known ? error.message : "configuration or provider error"}\n`);
+    process.exitCode = 1;
+  });
+}

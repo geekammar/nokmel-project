@@ -3,6 +3,7 @@ import { channelConnections, channelLinkAttempts, managedBotAttempts } from "@/d
 import type { Database } from "@/db/types";
 import { AppError, type Principal } from "../identity";
 import { activeManagedOwner } from "./managed-bot-binding";
+import { handleClaimOnRowRewriteOrDisconnect } from "./provider-bot-claim";
 import { encryptChannelSecret, generateChannelSecret, hashChannelSecret } from "./secret-box";
 
 export async function disconnectStorefrontBot(
@@ -16,7 +17,8 @@ export async function disconnectStorefrontBot(
       throw new AppError("forbidden", 403);
     }
 
-    // Fence managed provisioning before locking the connection.
+    // Lock order: stores (activeManagedOwner) -> managed_bot_attempts ->
+    // channel_connections -> provider_bot_claims.
     await tx.update(managedBotAttempts)
       .set({ revokedAt: now, challengeCiphertext: null })
       .where(and(
@@ -25,8 +27,29 @@ export async function disconnectStorefrontBot(
         isNull(managedBotAttempts.revokedAt),
       ));
 
+    const [existing] = await tx
+      .select({ id: channelConnections.id, providerBotId: channelConnections.providerBotId })
+      .from(channelConnections)
+      .where(and(
+        eq(channelConnections.storeId, storeId),
+        eq(channelConnections.provider, "telegram"),
+      ))
+      .for("update")
+      .limit(1);
+    if (!existing) return;
+
+    await handleClaimOnRowRewriteOrDisconnect(tx, {
+      role: "storefront",
+      storeId,
+      rowId: existing.id,
+      existingProviderBotId: existing.providerBotId,
+      incomingBotId: null,
+      reason: "disconnected",
+      now,
+    });
+
     const secret = generateChannelSecret();
-    const [connection] = await tx.update(channelConnections).set({
+    await tx.update(channelConnections).set({
       status: "suspended",
       botUsername: null,
       providerBotId: null,
@@ -40,18 +63,13 @@ export async function disconnectStorefrontBot(
       providerVerifiedAt: null,
       activatedAt: null,
       updatedAt: now,
-    }).where(and(
-      eq(channelConnections.storeId, storeId),
-      eq(channelConnections.provider, "telegram"),
-    )).returning({ id: channelConnections.id });
+    }).where(eq(channelConnections.id, existing.id));
 
-    if (connection) {
-      await tx.update(channelLinkAttempts)
-        .set({ state: "superseded", secretCiphertext: null, updatedAt: now })
-        .where(and(
-          eq(channelLinkAttempts.connectionId, connection.id),
-          inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
-        ));
-    }
+    await tx.update(channelLinkAttempts)
+      .set({ state: "superseded", secretCiphertext: null, updatedAt: now })
+      .where(and(
+        eq(channelLinkAttempts.connectionId, existing.id),
+        inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+      ));
   });
 }
