@@ -89,7 +89,9 @@ export async function interceptMerchantAssistantInteraction(
         if (
           currentBotRow &&
           currentBotRow.providerBotId === operational.providerBotId &&
-          currentBotRow.activatedAt?.getTime() === operational.activatedAt.getTime()
+          currentBotRow.activatedAt?.getTime() === operational.activatedAt.getTime() &&
+          operational.providerBotId === bot.providerBotId &&
+          operational.activatedAt.getTime() === bot.activatedAt.getTime()
         ) {
           const [store] = await tx
             .select({ locale: stores.defaultLocale })
