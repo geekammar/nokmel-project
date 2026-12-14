@@ -107,6 +107,7 @@ function makeProvider() {
   const managerProvider: TelegramManagerProvider = {
     ...createTelegramManagerProvider(),
     requestManagedBot: vi.fn(async () => ({ messageId: ++seq })),
+    restrictManagedBotToOwner: vi.fn(async () => undefined),
     getManagedBotToken: vi.fn(async ({ botId }) => `${botId}:${"Z".repeat(35)}`),
     setManagerWebhook: vi.fn(async () => {}),
   };

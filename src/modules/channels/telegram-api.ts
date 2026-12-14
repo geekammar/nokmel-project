@@ -439,6 +439,20 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
       });
       return { messageId: messageIdOf(result) };
     },
+    async restrictManagedBotToOwner({ token, botId }) {
+      const id = Number(assertTelegramProviderUserId(botId, "botId"));
+      if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
+      const changed = await call(token, "setManagedBotAccessSettings", {
+        user_id: id, is_access_restricted: true, added_user_ids: [],
+      });
+      if (changed !== true) throw new TelegramProviderError("ambiguous");
+      const result = await call(token, "getManagedBotAccessSettings", { user_id: id });
+      const settings = result as { is_access_restricted?: unknown; added_users?: unknown } | null;
+      if (!settings || settings.is_access_restricted !== true ||
+        (settings.added_users !== undefined && (!Array.isArray(settings.added_users) || settings.added_users.length !== 0))) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+    },
     async getManagedBotToken({ token, botId }) {
       const id = Number(assertTelegramProviderUserId(botId, "botId"));
       if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");

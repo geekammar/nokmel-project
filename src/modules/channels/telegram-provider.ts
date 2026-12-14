@@ -185,5 +185,6 @@ export type TelegramManagerProvider = {
     suggestedName: string;
     suggestedUsername: string;
   }): Promise<{ messageId: number }>;
+  restrictManagedBotToOwner(input: { token: string; botId: string }): Promise<void>;
   getManagedBotToken(input: { token: string; botId: string }): Promise<string>;
 };

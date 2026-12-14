@@ -56,7 +56,7 @@ export function parseManagedBotUpdate(body: Buffer) {
     const botId = telegramId(bot.id);
     const username = usernameOf(bot.username);
     return botId && bot.is_bot === true && username
-      ? { type: "created" as const, userId, botId, username }
+      ? { type: "created" as const, userId, botId, username, createdAt: typeof message.date === "number" && Number.isSafeInteger(message.date) && message.date > 0 && message.date < 8_640_000_000_000 ? new Date(message.date * 1000) : null }
       : null;
   }
   const challenge = typeof message.text === "string" && parseStartCommand(message.text)?.token;

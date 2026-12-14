@@ -14,6 +14,9 @@ type Attempt = {
   botUsername: string | null;
   expired?: boolean;
   recover?: boolean;
+  canRecover?: boolean;
+  recoveryPending?: boolean;
+  recoveryUsername?: string;
 };
 
 const POLL_MS = 4_000;
@@ -90,6 +93,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [recoveryUsername, setRecoveryUsername] = useState("");
   const mutationRef = useRef(0);
   const busyRef = useRef(false);
   const mountedRef = useRef(false);
@@ -153,13 +157,13 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       if (disposed) return;
       clearTimer();
       const live = stateRef.current.attempt;
-      if (!live || live.expired || !live.managerLink || Date.parse(live.expiresAt) <= Date.now()) {
+      if (!live || live.expired || (!live.managerLink && !live.recoveryPending) || Date.parse(live.expiresAt) <= Date.now()) {
         return;
       }
       timer = window.setTimeout(async () => {
         if (disposed) return;
         const latest = stateRef.current.attempt;
-        if (!latest || latest.expired || !latest.managerLink ||
+        if (!latest || latest.expired || (!latest.managerLink && !latest.recoveryPending) ||
             Date.parse(latest.expiresAt) <= Date.now()) return;
         if (document.visibilityState === "visible") await read();
         run();
@@ -173,7 +177,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       // Only live attempts are worth restoring; with no attempt there is no
       // state to refresh and reads would be noise.
       const live = stateRef.current.attempt;
-      if (!live || live.expired) return;
+      if (!live || live.expired) { void read(); return; }
       void read();
       run();
     };
@@ -207,7 +211,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     const remaining = Date.parse(attempt.expiresAt) - Date.now();
     const timer = window.setTimeout(() => {
       if (stateRef.current.attempt?.id === attempt.id) {
-        setAttempt(null);
+        void readRef.current();
         setExpired(true);
       }
     }, Math.max(0, remaining));
@@ -259,16 +263,49 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     }
   }
 
+  async function recoverExisting() {
+    if (!attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await postJson<{ attempt: Attempt }>(endpoint, {
+        action: "recover-existing", attemptId: attempt.id, username: recoveryUsername,
+      }, { csrf });
+      if (!mountedRef.current || fence !== mutationRef.current) return;
+      setExpired(false);
+      setAttempt(result.attempt);
+      setRecoveryUsername("");
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPending(false);
+    }
+  }
+
   const serverExpired = attempt?.expired === true;
   const showExpired = serverExpired || (expired && !attempt);
 
   return (
     <div className="channel-state" aria-live="polite">
-      {attempt?.managerLink && !checkFailed && !attempt.expired ? (
+      {attempt?.recoveryPending && !attempt.expired && !checkFailed ? (
         <>
-          <p className="form-note">{copy.waiting}</p>
+          <p className="form-note" dir="ltr">@{attempt.recoveryUsername}</p>
+          <p className="form-note">{locale === "ar" ? "لا تنشئ بوتًا جديدًا. افتح BotFather من الحساب الذي أنشأ المساعد غير المرتبط، وجدّد التوكن لهذا البوت فقط لإرسال تحديث الملكية. لا ترسل التوكن إلى أحد. ثم ارجع هنا." : "Do not create another bot. From the original account, open BotFather and regenerate the token only for this unlinked bot to trigger a manager update. Do not share the token. Then return here."}</p>
+          <button className="button button-secondary" type="button" disabled={pending} onClick={retryCheck}>{copy.retryCheck}</button>
+        </>
+      ) : attempt?.managerLink && !checkFailed && !attempt.expired ? (
+        <>
+          <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "اضغط بدء في Telegram ثم إنشاء البوت." : "Tap Start in Telegram, then Create Bot.") : copy.waiting}</p>
           <p className="form-note">{copy.returnHint}</p>
-          {purpose === "merchant" ? <p className="form-note">{copy.officialApp}</p> : null}
+          {purpose === "merchant" ? <>
+            {attempt.telegramUsername ? <p className="form-note" dir="ltr">@{attempt.telegramUsername}</p> : null}
+            <p className="form-note">{locale === "ar" ? "يمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء عد إلى نكمل لتأكيد الحساب والبوت." : "You may edit the name and username. Return to Nokmel to confirm the account and bot."}</p>
+            <p className="form-note">{copy.officialApp}</p>
+            <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button>
+          </> : null}
           <a className="button" href={attempt.managerLink} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer" onClick={(event) => {
             if (purpose !== "merchant") return;
             event.preventDefault();
@@ -296,7 +333,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           {showExpired ? (
             <>
               <p className="form-error">{copy.expired}</p>
-              <p className="form-note">{copy.steps}</p>
+              <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "إذا كنت أنشأت مساعدًا بالفعل، استعده من الخيار أدناه. أو ابدأ محاولة جديدة إن لم تنشئ بوتًا." : "If you already created an assistant, recover it below. Otherwise start a new attempt.") : copy.steps}</p>
             </>
           ) : null}
           {!ready ? (
@@ -331,6 +368,14 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           )}
         </>
       )}
+      {purpose === "merchant" && attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
+        <details>
+          <summary>{locale === "ar" ? "أنشأت مساعدًا بالفعل ولم يظهر؟" : "Already created an assistant that is missing?"}</summary>
+          <label className="form-note" htmlFor="merchant-recovery-username">{locale === "ar" ? "اسم المستخدم الحالي للبوت" : "Current bot username"}</label>
+          <input id="merchant-recovery-username" dir="ltr" value={recoveryUsername} onChange={(event) => setRecoveryUsername(event.target.value)} placeholder="@my_assistant_bot" />
+          <button className="button button-secondary" type="button" disabled={pending || !recoveryUsername.trim()} onClick={recoverExisting}>{locale === "ar" ? "استعادة المساعد الموجود" : "Recover existing assistant"}</button>
+        </details>
+      ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
     </div>
   );

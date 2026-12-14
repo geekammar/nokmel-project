@@ -449,7 +449,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(page.getByRole("heading", { level: 2, name: "مساعد متجرك" })).toBeVisible();
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("المساعد جاهز للتأكيد")).toBeVisible();
-  await expect(page.getByText(/@nkm_[0-9a-f]+_bot/)).toBeVisible();
+  await expect(page.getByText(/@[a-z][a-z0-9_]{0,11}_[0-9a-f]{8}_agent_bot/)).toBeVisible();
   const account = page.locator(".channel-state p[dir='ltr']", { hasText: "@owner_tg · 42000042" });
   await expect(account).toBeVisible();
   await expect(page.getByText(/أكد الحساب المعروض أدناه/)).toBeVisible();
