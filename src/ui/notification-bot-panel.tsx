@@ -1,11 +1,11 @@
 "use client";
 
 import { ManagedBotPanel } from "./managed-bot-panel";
-import { useEffect, useState, type FormEvent } from "react";
-import { postJson } from "./api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { getJson, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
-import type { NotificationsCopy } from "@/i18n/notifications";
+import type { AssistantConnectionState, NotificationsCopy } from "@/i18n/notifications";
 import { myStoreCopy } from "@/i18n/my-store";
 
 type AttemptState =
@@ -64,6 +64,16 @@ type PendingAction =
   | "disconnect"
   | `recover:${string}`;
 
+// Whether the rendered overview is the currently verified server state.
+// "current"  — the displayed evidence came from the last successful read or a
+//              server-confirmed mutation result.
+// "checking" — a retry read is in flight after verification was lost.
+// "stale"    — the last read failed; displayed evidence is historical only.
+type ReadState = "current" | "checking" | "stale";
+
+const OVERVIEW_POLL_MS = 4_000;
+const OVERVIEW_TIMEOUT_MS = 15_000;
+
 function newKey(): string {
   return crypto.randomUUID();
 }
@@ -104,6 +114,88 @@ export function NotificationBotPanel({
   const [tokenMissing, setTokenMissing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
+  const [readState, setReadState] = useState<ReadState>("current");
+
+  // Unified read coordination. All overview GETs (poll, focus/visibility
+  // resume, explicit refresh) run through one single-flight loop so reads
+  // never overlap. A monotonically increasing sequence makes the latest read
+  // win, and a fence invalidates reads that started before a mutation result
+  // or a store change. Every application is also guarded against unmount.
+  const mountedRef = useRef(true);
+  const storeIdRef = useRef(storeId);
+  const fenceRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const inflightRef = useRef(false);
+  const pendingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (storeIdRef.current === storeId) return;
+    // A different store: reads issued for the previous one must never apply.
+    storeIdRef.current = storeId;
+    fenceRef.current += 1;
+    readSeqRef.current += 1;
+  }, [storeId]);
+
+  const applyReadResult = useCallback(
+    (seq: number, fence: number, store: string, next: Overview | null) => {
+      if (!mountedRef.current) return;
+      if (store !== storeIdRef.current) return;
+      if (seq !== readSeqRef.current) return; // a newer read has started
+      if (fence !== fenceRef.current) return; // a mutation or store change landed
+      if (next) {
+        setOverview(next);
+        setReadState("current");
+      } else {
+        setReadState("stale");
+      }
+    },
+    [],
+  );
+
+  const readOnce = useCallback(async () => {
+    const store = storeIdRef.current;
+    const seq = ++readSeqRef.current;
+    const fence = fenceRef.current;
+    let next: Overview | null = null;
+    try {
+      const payload = await getJson<{ overview: Overview }>(
+        `/api/stores/${store}/notifications`,
+        { timeoutMs: OVERVIEW_TIMEOUT_MS },
+      );
+      next = payload.overview;
+    } catch {
+      // A failed read marks the displayed evidence as unverified below.
+    }
+    applyReadResult(seq, fence, store, next);
+  }, [applyReadResult]);
+
+  const scheduleRead = useCallback(() => {
+    if (!mountedRef.current) return;
+    if (inflightRef.current) {
+      // Coalesce: one more read runs after the in-flight one completes.
+      pendingRef.current = true;
+      return;
+    }
+    inflightRef.current = true;
+    void (async () => {
+      try {
+        while (mountedRef.current) {
+          pendingRef.current = false;
+          await readOnce();
+          if (!pendingRef.current) break;
+        }
+      } finally {
+        inflightRef.current = false;
+      }
+    })();
+  }, [readOnce]);
 
   const bot = overview.bot;
   const settingsCopy = myStoreCopy[locale];
@@ -112,46 +204,114 @@ export function NotificationBotPanel({
   const hasTarget = active && overview.target?.active && overview.target.generation === bot.generation;
   const polling =
     attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
+  const currentTestAt = bot?.lastTestAt && bot.activatedAt &&
+    new Date(bot.lastTestAt).getTime() >= new Date(bot.activatedAt).getTime()
+    ? new Date(bot.lastTestAt)
+    : null;
+  const testOutcome = bot?.lastTestStatus === "sent"
+    ? currentTestAt ? "current" as const : "stale" as const
+    : bot?.lastTestStatus === "unknown"
+      ? "unknown" as const
+      : bot?.lastTestStatus === "failed"
+        ? "failed" as const
+        : "none" as const;
+  const eventCounts = overview.eventCounts;
+  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
+  const attemptProblem = attempt?.state === "expired"
+    ? copy.expired
+    : attempt?.state === "ambiguous"
+      ? copy.ambiguous
+      : attempt?.state === "superseded"
+        ? copy.superseded
+        : null;
+  const connectionState: AssistantConnectionState = !bot
+    ? "unconfigured"
+    : bot.status === "revoked"
+      ? "revoked"
+      : bot.status === "linking"
+        ? attempt?.state === "candidate_recorded"
+          ? "awaiting_confirm"
+          : attempt?.state === "awaiting_telegram"
+            ? "awaiting_start"
+            : attemptProblem
+              ? "attention"
+              : "creating"
+        : !hasTarget || failedDeliveries > 0
+          ? "attention"
+          : testOutcome === "current"
+            ? "evidence_current"
+            : testOutcome === "none"
+              ? "connected_untested"
+              : "attention";
+  // Recorded evidence is informational, never a delivery guarantee: no state
+  // renders as a success confirmation.
+  const stateMessage = connectionState === "attention" || connectionState === "revoked"
+    ? "warning" as const
+    : "info" as const;
+  const stateDetail = connectionState === "attention"
+    ? attemptProblem ?? (!hasTarget
+      ? copy.statusNoTarget
+      : failedDeliveries > 0
+        ? copy.statusAttention
+        : testOutcome === "stale"
+          ? copy.testResultStale
+          : testOutcome === "unknown"
+            ? copy.testResultUnknown
+            : testOutcome === "failed"
+              ? copy.testResultFailed
+              : copy.stateHelp.attention)
+    : copy.stateHelp[connectionState];
 
+  // State-dependent actions never run from unverified evidence.
+  const actionsBlocked = readState !== "current";
+
+  // Poll while an attempt awaits Telegram. Never overlaps; a burst of events
+  // collapses into one extra read.
   useEffect(() => {
     if (!polling || disabled || !approved) return;
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      try {
-        const response = await fetch(`/api/stores/${storeId}/notifications`, {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { overview: Overview };
-        if (!cancelled) setOverview(payload.overview);
-      } catch {
-        // Keep the last verified state when polling fails.
-      }
-    }, 4_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      scheduleRead();
+    }, OVERVIEW_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [polling, disabled, approved, scheduleRead]);
+
+  // Returning from Telegram, another tab or a reload reads the same server
+  // status. This never starts, renews or replaces an attempt.
+  useEffect(() => {
+    if (disabled || !approved) return;
+    const resume = () => {
+      if (document.visibilityState !== "visible") return;
+      scheduleRead();
     };
-  }, [polling, storeId, disabled, approved]);
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [disabled, approved, scheduleRead]);
 
   function fail(caught: unknown) {
     setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
   }
 
-  async function refresh() {
-    const response = await fetch(`/api/stores/${storeId}/notifications`, {
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-    if (!response.ok) return;
-    const payload = (await response.json()) as { overview: Overview };
-    setOverview(payload.overview);
+  // A mutation result invalidates older reads. A complete overview is still
+  // required before the panel can present current evidence or enable actions.
+  function applyMutationResult(partial?: Pick<Overview, "bot" | "attempt">) {
+    fenceRef.current += 1;
+    setReadState("checking");
+    if (partial) setOverview((current) => ({ ...current, ...partial }));
+  }
+
+  function retryRead() {
+    if (readState === "checking") return;
+    setReadState("checking");
+    scheduleRead();
   }
 
   async function startSetup(event: FormEvent<HTMLFormElement>, rotate: boolean) {
     event.preventDefault();
-    if (disabled || pending) return;
+    if (disabled || pending || actionsBlocked) return;
     if (!token.trim()) {
       setTokenMissing(true);
       setNotice(null);
@@ -171,12 +331,15 @@ export function NotificationBotPanel({
         },
         { csrf },
       );
-      setOverview({ ...overview, bot: result.status.bot, attempt: result.status.attempt });
+      applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       setToken("");
       setRotateOpen(false);
       if (rotate) setRotateKey(newKey());
       else setSetupKey(newKey());
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -184,7 +347,7 @@ export function NotificationBotPanel({
   }
 
   async function confirm() {
-    if (!attempt || !bot || pending) return;
+    if (!attempt || !bot || pending || actionsBlocked) return;
     setPending("confirm");
     setError(null);
     setNotice(null);
@@ -198,10 +361,12 @@ export function NotificationBotPanel({
         },
         { csrf },
       );
-      setOverview({ ...overview, bot: result.status.bot, attempt: result.status.attempt });
+      applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       setConfirmKey(newKey());
-      await refresh();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -209,7 +374,7 @@ export function NotificationBotPanel({
   }
 
   async function sendTest() {
-    if (disabled || pending || !active || !bot.botUsername) return;
+    if (disabled || pending || actionsBlocked || !active || !bot.botUsername) return;
     setPending("test");
     setError(null);
     setNotice(null);
@@ -221,6 +386,7 @@ export function NotificationBotPanel({
         { operationKey: testKey },
         { csrf },
       );
+      applyMutationResult();
       setNotice(
         result.result.status === "sent"
           ? copy.testSent
@@ -229,8 +395,10 @@ export function NotificationBotPanel({
             : copy.testFailed,
       );
       setTestKey(newKey());
-      await refresh();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -238,7 +406,7 @@ export function NotificationBotPanel({
   }
 
   async function disconnect() {
-    if (pending || !bot) return;
+    if (pending || actionsBlocked || !bot) return;
     setPending("disconnect");
     setError(null);
     setNotice(null);
@@ -248,9 +416,12 @@ export function NotificationBotPanel({
         { operationKey: disconnectKey },
         { csrf },
       );
+      applyMutationResult();
       setDisconnectKey(newKey());
-      await refresh();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -258,7 +429,7 @@ export function NotificationBotPanel({
   }
 
   async function recover(eventId: string) {
-    if (pending) return;
+    if (pending || actionsBlocked) return;
     setPending(`recover:${eventId}`);
     setError(null);
     setNotice(null);
@@ -269,9 +440,12 @@ export function NotificationBotPanel({
         { operationKey },
         { csrf },
       );
+      applyMutationResult();
       setRecoverKeys((current) => ({ ...current, [eventId]: newKey() }));
-      await refresh();
+      scheduleRead();
     } catch (caught) {
+      fenceRef.current += 1;
+      setReadState("stale");
       fail(caught);
     } finally {
       setPending(null);
@@ -290,16 +464,15 @@ export function NotificationBotPanel({
         timeStyle: "short",
       }).format(new Date(bot.lastTestAt))
     : copy.neverTested;
-  const testLabel =
-    bot?.lastTestStatus === "sent"
-      ? copy.testSent
-      : bot?.lastTestStatus === "unknown"
-        ? copy.testUnknown
-        : bot?.lastTestStatus === "failed"
-          ? copy.testFailed
-          : lastTest;
-  const eventCounts = overview.eventCounts;
-  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
+  const testLabel = testOutcome === "current"
+    ? copy.testResultCurrent
+    : testOutcome === "stale"
+      ? copy.testResultStale
+      : testOutcome === "unknown"
+        ? copy.testResultUnknown
+        : testOutcome === "failed"
+          ? copy.testResultFailed
+          : copy.testResultNone;
   const recoverable = new Set(["unknown", "failed", "superseded", "abandoned"]);
   const eventStatusLabels: Record<string, string> = {
     pending: copy.counts.pending,
@@ -311,26 +484,49 @@ export function NotificationBotPanel({
     abandoned: copy.counts.abandoned,
   };
 
+  const managedPanelVisible = !disabled && managed && approved && owner && !active && !polling;
+
   return (
     <section className="panel notification-panel" aria-labelledby="notifications-title">
+      <p className="form-note">{copy.assistantLabel}</p>
       <h2 id="notifications-title">{copy.title}</h2>
       <p className="muted">{copy.description}</p>
+      <p className="form-note">{copy.optionalNote}</p>
 
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
 
+      <div className="channel-state">
+        {readState === "current" ? (
+          <StateMessage kind={stateMessage}>
+            <strong>{copy.states[connectionState]}</strong>
+            {" — "}
+            {stateDetail}
+          </StateMessage>
+        ) : (
+          <StateMessage kind={readState === "stale" ? "warning" : "info"}>
+            <strong>{readState === "stale" ? copy.verifyUnavailable : copy.verifyChecking}</strong>
+            {" — "}
+            {readState === "stale" ? copy.verifyUnavailableDetail : copy.verifyCheckingDetail}
+          </StateMessage>
+        )}
+        <p className="form-note">{copy.dashboardNote}</p>
+        {readState !== "current" ? (
+          <p className="inline-action">
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={retryRead}
+              disabled={readState === "checking"}
+              aria-busy={readState === "checking" ? true : undefined}
+            >
+              {readState === "checking" ? copy.retrying : copy.retry}
+            </button>
+          </p>
+        ) : null}
+      </div>
+
       {bot && bot.status !== "revoked" ? (
         <div className="channel-state">
-          {active ? (
-            !hasTarget ? (
-              <StateMessage kind="warning">{settingsCopy.notificationNoTarget}</StateMessage>
-            ) : failedDeliveries > 0 ? (
-              <StateMessage kind="warning">{copy.statusAttention}</StateMessage>
-            ) : (
-              <StateMessage kind="info">{settingsCopy.notificationLinked}</StateMessage>
-            )
-          ) : (
-            <StateMessage kind="info">{copy.linking}</StateMessage>
-          )}
           <dl className="detail-list">
             <div>
               <dt>{copy.botLabel}</dt>
@@ -348,15 +544,16 @@ export function NotificationBotPanel({
             </div>
             <div>
               <dt>{copy.lastTest}</dt>
+              <dd dir="auto">{lastTest}</dd>
+            </div>
+            <div>
+              <dt>{copy.testResult}</dt>
               <dd dir="auto">{testLabel}</dd>
             </div>
           </dl>
+          <p className="form-note">{copy.testReadinessNote}</p>
         </div>
       ) : null}
-      {!bot ? (
-        <StateMessage kind="info">{copy.statusNoBot}</StateMessage>
-      ) : null}
-      {bot?.status === "revoked" ? <StateMessage kind="warning">{copy.revoked}</StateMessage> : null}
 
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
@@ -364,10 +561,10 @@ export function NotificationBotPanel({
       {!disabled && (approved || active) ? (
         <>
           {managed && !owner && !active && !polling ? <p className="form-note">{settingsCopy.linkingOwner}</p> : null}
-          {managed && approved && owner && !active && !polling ? (
+          {managedPanelVisible ? (
             <ManagedBotPanel storeId={storeId} purpose="merchant" csrf={csrf} locale={locale} errors={errors} />
           ) : null}
-          {attempt ? (
+          {attempt && !managedPanelVisible ? (
             <div className="channel-state">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
                 <>
@@ -383,7 +580,7 @@ export function NotificationBotPanel({
                     className="button"
                     type="button"
                     onClick={confirm}
-                    disabled={pending !== null}
+                    disabled={pending !== null || actionsBlocked}
                   >
                     {pending === "confirm" ? copy.confirming : copy.confirm}
                   </button>
@@ -423,7 +620,7 @@ export function NotificationBotPanel({
                 className="button"
                 type="button"
                 onClick={sendTest}
-                disabled={pending !== null}
+                disabled={pending !== null || actionsBlocked}
               >
                 {pending === "test" ? copy.testing : copy.test}
               </button> : null}
@@ -431,7 +628,7 @@ export function NotificationBotPanel({
                 className="button button-secondary"
                 type="button"
                 onClick={() => setRotateOpen((value) => !value)}
-                disabled={pending !== null}
+                disabled={pending !== null || actionsBlocked}
               >
                 {copy.rotateTitle}
               </button> : null}
@@ -439,7 +636,7 @@ export function NotificationBotPanel({
                 className="button button-secondary"
                 type="button"
                 onClick={disconnect}
-                disabled={pending !== null}
+                disabled={pending !== null || actionsBlocked}
               >
                 {pending === "disconnect" ? copy.disconnecting : copy.disconnect}
               </button> : null}
@@ -469,7 +666,7 @@ export function NotificationBotPanel({
                   }}
                 />
               </div>
-              <button className="button" type="submit" disabled={pending !== null}>
+              <button className="button" type="submit" disabled={pending !== null || actionsBlocked}>
                 {pending === "rotate" ? copy.rotating : copy.rotate}
               </button>
             </form>
@@ -498,7 +695,7 @@ export function NotificationBotPanel({
                 />
                 <p className="form-note">{copy.tokenHint}</p>
               </div>
-              <button className="button" type="submit" disabled={pending !== null}>
+              <button className="button" type="submit" disabled={pending !== null || actionsBlocked}>
                 {pending === "setup" ? copy.creating : copy.create}
               </button>
             </form>
@@ -528,7 +725,7 @@ export function NotificationBotPanel({
                   }}
                 />
               </div>
-              <button className="button" type="submit" disabled={pending !== null}>
+              <button className="button" type="submit" disabled={pending !== null || actionsBlocked}>
                 {pending === "setup" ? copy.creating : copy.create}
               </button>
             </form>
@@ -604,7 +801,7 @@ export function NotificationBotPanel({
                       className="button button-secondary"
                       type="button"
                       onClick={() => recover(event.id)}
-                      disabled={pending !== null}
+                      disabled={pending !== null || actionsBlocked}
                     >
                       {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
                     </button>

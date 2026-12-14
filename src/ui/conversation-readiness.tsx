@@ -46,6 +46,9 @@ export function RouteReadinessPanel({
   showBuyer: boolean;
 }) {
   const noRecipient = readiness.primary === "dashboard";
+  const scopeNote = locale === "ar"
+    ? "هذه الجاهزية لمسار محادثات العملاء فقط، ولا تؤكد جاهزية إشعارات الطلبات والتحويلات. راجع مساعد متجرك في إعدادات تيليجرام."
+    : "This readiness covers customer conversations only and does not confirm order or transfer notification delivery. Review the Merchant Assistant in Telegram settings.";
   return (
     <section className="panel readiness-panel" aria-labelledby="readiness-title">
       <div className="section-heading-inline">
@@ -57,6 +60,7 @@ export function RouteReadinessPanel({
           {copy.readiness.openSettings}
         </Link>
       </div>
+      <p className="form-note">{scopeNote}</p>
 
       {noRecipient || readiness.merchantRelayDisabled ? (
         <p className="form-notice" role="status">

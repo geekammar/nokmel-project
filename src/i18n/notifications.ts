@@ -1,8 +1,36 @@
 import type { Locale } from "./locale";
 
+export type AssistantConnectionState =
+  | "unconfigured"
+  | "creating"
+  | "awaiting_start"
+  | "awaiting_confirm"
+  | "connected_untested"
+  | "evidence_current"
+  | "attention"
+  | "revoked";
+
 export type NotificationsCopy = {
   title: string;
   description: string;
+  assistantLabel: string;
+  optionalNote: string;
+  dashboardNote: string;
+  states: Record<AssistantConnectionState, string>;
+  stateHelp: Record<AssistantConnectionState, string>;
+  testResult: string;
+  testResultNone: string;
+  testResultCurrent: string;
+  testResultStale: string;
+  testResultFailed: string;
+  testResultUnknown: string;
+  testReadinessNote: string;
+  verifyUnavailable: string;
+  verifyUnavailableDetail: string;
+  verifyChecking: string;
+  verifyCheckingDetail: string;
+  retry: string;
+  retrying: string;
   disabledNotice: string;
   readOnly: string;
   setupTitle: string;
@@ -19,6 +47,7 @@ export type NotificationsCopy = {
   statusOk: string;
   statusAttention: string;
   statusNoBot: string;
+  statusNoTarget: string;
   revoked: string;
   linking: string;
   generation: string;
@@ -75,6 +104,42 @@ export type NotificationsCopy = {
 const ar: NotificationsCopy = {
   title: "إشعارات المتجر",
   description: "بوت تيليجرام مستقل لإشعارات التاجر فقط. لا يستقبل طلبات ولا يعدّل المتجر.",
+  assistantLabel: "مساعد متجرك",
+  optionalNote: "إشعارات تيليجرام اختيارية. تبقى لوحة التحكم متاحة دائمًا للطلبات والتحويلات ومحادثات العملاء.",
+  dashboardNote: "ربط البوت أو اختبار سابق لا يؤكد وحده جاهزية تسليم الإشعارات. يعرض هذا القسم ما يثبته رد الخادم فقط.",
+  states: {
+    unconfigured: "غير مُعدّ (اختياري)",
+    creating: "جارٍ تجهيز المساعد",
+    awaiting_start: "بانتظار تيليجرام",
+    awaiting_confirm: "جاهز للتأكيد",
+    connected_untested: "متصل — يلزم اختبار",
+    evidence_current: "متصل — أدلة حديثة",
+    attention: "يحتاج إلى مراجعة",
+    revoked: "مفصول",
+  },
+  stateHelp: {
+    unconfigured: "أنشئ مساعد متجرك فقط إذا أردت تنبيهات تيليجرام. تبقى لوحة التحكم هي المسار المتاح دائمًا.",
+    creating: "جارٍ تجهيز المساعد عبر بوت المدير. إعادة التحميل أو فتح تبويب آخر تستأنف نفس المحاولة.",
+    awaiting_start: "افتح بوت المدير، واحتفظ باسم المستخدم المقترح، ثم ارجع إلى هنا. لا تبدأ هذه الصفحة محاولة ثانية عند إعادة التحميل.",
+    awaiting_confirm: "شغّل المساعد من حساب تيليجرام نفسه، ثم أكد الحساب المعروض. اسم المستخدم وحده ليس إثباتًا.",
+    connected_untested: "المساعد متصل، لكن لا يوجد اختبار ناجح مسجّل لهذا الربط. أرسل اختبارًا واحدًا قبل الاعتماد على تسليم تيليجرام.",
+    evidence_current: "سجّل الخادم مستلم إشعارات نشطًا مطابقًا لهذا الربط واختبارًا قُبل له بعد التفعيل. هذه أدلة مسجلة فقط، ولا تثبت أهلية المستلم الحالية. يعيد الخادم التحقق من سلسلة التصريح الكاملة قبل كل إرسال، ولا تستطيع هذه الصفحة التحقق من تلك السلسلة بنفسها.",
+    attention: "المساعد متصل، لكن جاهزية التسليم غير مؤكدة. راجع نتيجة آخر اختبار والمحاولات الأخيرة أدناه.",
+    revoked: "تم فصل المساعد. تبقى لوحة التحكم متاحة للطلبات والمحادثات؛ أعد الربط لاستئناف تنبيهات تيليجرام.",
+  },
+  testResult: "نتيجة الاختبار",
+  testResultNone: "لم يُسجّل اختبار",
+  testResultCurrent: "قبل تيليجرام الاختبار لهذا الربط",
+  testResultStale: "آخر اختبار ناجح أقدم من هذا الربط",
+  testResultFailed: "فشل آخر اختبار",
+  testResultUnknown: "نتيجة آخر اختبار غير معروفة",
+  testReadinessNote: "نتيجة الاختبار دليل وليست ضمانًا. النتيجة غير المعروفة أو القديمة لا تجعل التسليم جاهزًا.",
+  verifyUnavailable: "تعذّر التحقق من الحالة الحالية.",
+  verifyUnavailableDetail: "لم يصل آخر فحص إلى الخادم. الأرقام أدناه هي آخر حالة تحقّقنا منها وقد تكون قديمة؛ وتتوقف الإجراءات المعتمدة عليها حتى ينجح فحص جديد.",
+  verifyChecking: "جارٍ التحقق من الحالة الحالية…",
+  verifyCheckingDetail: "تعيد هذه الصفحة قراءة أدلة الخادم. تبقى الإجراءات متوقفة حتى ينجح الفحص.",
+  retry: "أعد التحقق",
+  retrying: "جارٍ التحقق…",
   disabledNotice: "إعداد بوت الإشعارات غير مفعّل في هذه البيئة. يلزم اعتماد بيئة الاختبار أولًا.",
   readOnly: "المتجر موقوف. لا يمكن تغيير بوت الإشعارات الآن.",
   setupTitle: "ربط بوت إشعارات جديد",
@@ -88,9 +153,10 @@ const ar: NotificationsCopy = {
   rotate: "بدء التدوير",
   rotating: "جارٍ بدء التدوير…",
   active: "بوت الإشعارات مفعّل",
-  statusOk: "الإشعارات تعمل. تُسلَّم إشعارات الطلبات والتحويلات إلى بوت الإشعارات.",
-  statusAttention: "بعض عمليات التسليم لم تنجح. افتح تفاصيل المحاولات وأعد الإرسال عند الحاجة.",
-  statusNoBot: "بوت الإشعارات غير مربوط. الإشعارات اختيارية ولا تعطّل الطلبات.",
+  statusOk: "مساعد متجرك متصل. هذا وحده لا يؤكد جاهزية تسليم الإشعارات.",
+  statusAttention: "بعض عمليات التسليم لم تنجح. راجع تفاصيل المحاولات وأعد المحاولة عند الحاجة.",
+  statusNoBot: "مساعد متجرك غير مُعدّ. الإشعارات اختيارية ولا تعطّل الطلبات.",
+  statusNoTarget: "المساعد متصل، لكن لا يوجد مستلم إشعارات نشط لهذا الربط. جاهزية التسليم غير مؤكدة.",
   revoked: "بوت الإشعارات مفصول",
   linking: "قيد الربط",
   generation: "نسخة البوت",
@@ -114,8 +180,8 @@ const ar: NotificationsCopy = {
   test: "إرسال رسالة اختبار",
   testing: "جارٍ الإرسال…",
   testSent: "تم إرسال رسالة الاختبار.",
-  testFailed: "فشل إرسال رسالة الاختبار. تحقق من البوت ثم أعد المحاولة.",
-  testUnknown: "نتيجة الإرسال غير معروفة. لا تُعاد المحاولة تلقائيًا.",
+  testFailed: "فشل إرسال رسالة الاختبار. جاهزية التسليم غير مؤكدة. تحقق من البوت ثم أرسل اختبارًا جديدًا.",
+  testUnknown: "نتيجة الاختبار غير معروفة. جاهزية التسليم غير مؤكدة، ولن تُعاد المحاولة تلقائيًا.",
   lastTest: "آخر اختبار",
   neverTested: "لم يُختبر بعد",
   deliveryTitle: "حالة تسليم الإشعارات",
@@ -153,6 +219,42 @@ const ar: NotificationsCopy = {
 const en: NotificationsCopy = {
   title: "Store notifications",
   description: "A separate Telegram bot for merchant notifications only. It does not accept orders or change the store.",
+  assistantLabel: "Merchant Assistant",
+  optionalNote: "Telegram notifications are optional. The Dashboard always remains available for orders, transfers and customer conversations.",
+  dashboardNote: "A connected bot or a past test does not by itself confirm notification delivery. This panel reports only the evidence returned by the server.",
+  states: {
+    unconfigured: "Not set up (optional)",
+    creating: "Preparing assistant",
+    awaiting_start: "Waiting for Telegram",
+    awaiting_confirm: "Ready to confirm",
+    connected_untested: "Connected — test required",
+    evidence_current: "Connected — current evidence",
+    attention: "Needs attention",
+    revoked: "Disconnected",
+  },
+  stateHelp: {
+    unconfigured: "Create the Merchant Assistant only if you want Telegram alerts. The Dashboard remains the fallback.",
+    creating: "The merchant manager is preparing the assistant. Reloading or opening another tab resumes this same attempt.",
+    awaiting_start: "Open the manager bot, keep the suggested username, then return here. This page never starts a second attempt on reload.",
+    awaiting_confirm: "Start the assistant from the same Telegram account, then confirm the displayed account. A username alone is not proof.",
+    connected_untested: "The assistant is connected, but no successful test is recorded for this connection. Send one test before relying on Telegram delivery.",
+    evidence_current: "The server recorded an active notification recipient matching this connection and a test accepted for it. This is recorded evidence only — it does not prove the recipient is currently eligible. The server re-checks the full authorization chain before every send; this page cannot verify that chain on its own.",
+    attention: "The assistant is connected, but delivery readiness is not confirmed. Review the last test outcome and recent attempts below.",
+    revoked: "The assistant is disconnected. The Dashboard still handles orders and conversations; reconnect to resume Telegram alerts.",
+  },
+  testResult: "Test result",
+  testResultNone: "No test recorded",
+  testResultCurrent: "Telegram accepted the test for this connection",
+  testResultStale: "The last successful test is older than this connection",
+  testResultFailed: "The last test failed",
+  testResultUnknown: "The last test outcome is unknown",
+  testReadinessNote: "A test result is evidence, not a guarantee. Unknown or stale results never mark delivery as ready.",
+  verifyUnavailable: "Current verification is unavailable.",
+  verifyUnavailableDetail: "The latest check did not reach the server. The figures below are the last verified state and may be outdated; actions based on them stay paused until a check succeeds.",
+  verifyChecking: "Checking the current state…",
+  verifyCheckingDetail: "The panel is re-reading the server evidence. Actions stay paused until the check succeeds.",
+  retry: "Check again",
+  retrying: "Checking…",
   disabledNotice: "Notification bot setup is disabled in this environment. Staging approval is required first.",
   readOnly: "The store is suspended. The notification bot cannot change now.",
   setupTitle: "Connect a notification bot",
@@ -166,9 +268,10 @@ const en: NotificationsCopy = {
   rotate: "Start rotation",
   rotating: "Starting rotation…",
   active: "Notification bot active",
-  statusOk: "Notifications are working. Order and transfer alerts are delivered to the notification bot.",
-  statusAttention: "Some deliveries did not succeed. Open the attempt details and retry when needed.",
-  statusNoBot: "The notification bot is not linked. Notifications are optional and do not block orders.",
+  statusOk: "Merchant Assistant connected. This does not by itself confirm notification delivery readiness.",
+  statusAttention: "Some deliveries did not succeed. Review the attempt details and retry when needed.",
+  statusNoBot: "The Merchant Assistant is not set up. Notifications are optional and do not block orders.",
+  statusNoTarget: "The assistant is connected, but no active notification recipient matches this connection. Delivery readiness is not confirmed.",
   revoked: "Notification bot disconnected",
   linking: "Linking",
   generation: "Bot generation",
@@ -192,8 +295,8 @@ const en: NotificationsCopy = {
   test: "Send test message",
   testing: "Sending…",
   testSent: "The test message was sent.",
-  testFailed: "The test message failed. Check the bot and retry.",
-  testUnknown: "The send result is unknown. It will not retry automatically.",
+  testFailed: "The test message failed. Delivery readiness is not confirmed. Check the bot, then send a new test.",
+  testUnknown: "The test outcome is unknown. Delivery readiness is not confirmed; it will not retry automatically.",
   lastTest: "Last test",
   neverTested: "Not tested yet",
   deliveryTitle: "Notification delivery",

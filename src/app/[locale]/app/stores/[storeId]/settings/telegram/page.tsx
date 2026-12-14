@@ -21,6 +21,7 @@ import { StateMessage } from "@/ui/state-message";
 import { TelegramChannelPanel } from "@/ui/telegram-channel-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import { SettingsHeading } from "../settings-heading";
+import styles from "./settings.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -79,7 +80,7 @@ export default async function MerchantTelegramSettingsPage({
     : null;
 
   return (
-    <div className="workspace-stack">
+    <div className={`${styles.page} workspace-stack`}>
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
       {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
@@ -97,6 +98,7 @@ export default async function MerchantTelegramSettingsPage({
         canShareStore={storeStatus === "active"}
       />
       <NotificationBotPanel
+        key={storeId}
         storeId={storeId}
         locale={locale}
         initialOverview={notifications}
