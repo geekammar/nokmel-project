@@ -11,6 +11,8 @@ import {
   activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook,
   runTelegramConversationWorker, updateConversationPairing, type TelegramProvider,
 } from "../../src/modules/channels";
+import { interceptMerchantAssistantInteraction } from "../../src/modules/channels/merchant-assistant-interaction";
+import { parseTelegramUpdate } from "../../src/modules/channels/telegram-update";
 import { relayCopy } from "../../src/modules/channels/conversations/relay-copy";
 import { encryptChannelSecret, hashChannelSecret } from "../../src/modules/channels/secret-box";
 import type { TelegramSendMessage } from "../../src/modules/channels/telegram-provider";
@@ -444,4 +446,22 @@ test("C1+C3: untested, stale-tested, target-inactive and suspended notifications
   expect(await message(second, merchantId, "Suspended store", { merchantBot: true })).toBe("ignored");
 
   expect(helpSends()).toHaveLength(0);
+});
+
+
+test("C1+C3: a stale webhook activation cannot authorize operational help", async () => {
+  const { first } = fixture;
+  await grantOperationalProof(first);
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  const [row] = await db.select().from(notificationBots).where(eq(notificationBots.id, first.merchantBot.id));
+  const current = activeNotificationBot(row)!;
+  const stale = { ...current, providerBotId: "999999999" };
+  const update = parseTelegramUpdate(JSON.stringify({
+    update_id: 89_001,
+    message: { message_id: 89_001, text: "/help", chat: { id: Number(merchantId), type: "private" }, from: { id: Number(merchantId), first_name: "Fixture", is_bot: false } },
+  }));
+  expect(await interceptMerchantAssistantInteraction(db, { bot: stale, update, provider })).toBe("ignored");
+  expect(helpSends()).toHaveLength(0);
+  expect(await interceptMerchantAssistantInteraction(db, { bot: current, update, provider })).toBe("processed");
+  expect(helpSends()).toHaveLength(1);
 });
