@@ -73,6 +73,7 @@ export type ChannelBotCopy = {
   checkoutOutOfStock: string;
   cartAvailableQuantity: (quantity: number) => string;
   checkoutUnavailable: string;
+  checkoutOtherAreaUnavailable: string;
   checkoutIncomplete: string;
   orderConfirmed: string;
   myOrders: string;
@@ -199,6 +200,7 @@ const ar: ChannelBotCopy = {
   checkoutOutOfStock: "المخزون لا يكفي. قلّل الكمية أو أزل الصنف من السلة.",
   cartAvailableQuantity: (quantity) => `المتاح: ${quantity}`,
   checkoutUnavailable: "أحد عناصر الطلب لم يعد متاحًا. راجع السلة.",
+  checkoutOtherAreaUnavailable: "تغيّرت تغطية «منطقتي غير مدرجة» ولا يمكن تأكيد التوصيل إليها الآن. اختر نطاق شحن متاحًا أو تابع التسوق.",
   checkoutIncomplete: "أكمل بيانات الطلب أولًا.",
   orderConfirmed: "تم تأكيد طلبك.",
   myOrders: "طلباتي",
@@ -327,6 +329,7 @@ const en: ChannelBotCopy = {
   checkoutOutOfStock: "There is not enough stock. Reduce the quantity or remove the item from the cart.",
   cartAvailableQuantity: (quantity) => `Available: ${quantity}`,
   checkoutUnavailable: "An item in this order is no longer available. Review your cart.",
+  checkoutOtherAreaUnavailable: "Other-area coverage changed and delivery to your area cannot be confirmed right now. Choose an available delivery zone or keep shopping.",
   checkoutIncomplete: "Complete the order details first.",
   orderConfirmed: "Your order is confirmed.",
   myOrders: "My orders",

@@ -99,6 +99,27 @@ test("B-policy: Other-area selection satisfies the zone requirement for shipping
   });
 });
 
+test("R01-policy: a removed fee makes the stale Other-area selection require the zone chooser again", () => {
+  const withFee = policy(4_000);
+  const noFee = policy(null);
+  const empty = { customerName: null, customerPhone: null, addressText: null };
+  const selected = cart({ zoneId: null, otherAreaSelected: true, ...empty });
+  // With the fee the selection satisfies the zone requirement.
+  expect(firstMissingCheckoutField(selected, withFee, { shippingZoneFirst: true })).toMatchObject({
+    field: "customerName",
+  });
+  // Without the fee the zone requirement is exposed again instead of hiding
+  // behind an unpayable selection.
+  expect(firstMissingCheckoutField(selected, noFee, { shippingZoneFirst: true })).toMatchObject({
+    field: "zoneId",
+  });
+  // The hard quote gate keeps rejecting the missing fee independently.
+  expectAppError(
+    () => assertCheckoutCanQuote(cart({ zoneId: null, otherAreaSelected: true }), noFee),
+    { code: "other_area_fee_missing" },
+  );
+});
+
 test("B-policy: an authoritative configured fee quotes, and zero is explicit free shipping", () => {
   const current = policy(4_000);
   const fields = assertCheckoutCanQuote(cart({ zoneId: null, otherAreaSelected: true }), current);

@@ -217,6 +217,20 @@ function promptFor(
   return null;
 }
 
+/**
+ * An Other-area selection satisfies the delivery-zone requirement only while
+ * it is actually payable: the store must still be in buyer-selection shipping
+ * mode with an authoritative configured fee. A removed fee, a pickup switch
+ * or store-default pricing invalidates the selection instead of hiding the
+ * missing zone behind it.
+ */
+function otherAreaSatisfiesZone(cart: CartCheckoutFields, policy: SalesFlowPolicy): boolean {
+  return cart.otherAreaSelected === true &&
+    policy.delivery.mode === "shipping" &&
+    policy.delivery.zoneSelection === "buyer_selection" &&
+    policy.delivery.otherArea.feeMinor !== null;
+}
+
 function checkoutFieldPrompt(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
@@ -229,7 +243,7 @@ function checkoutFieldPrompt(
     policy.delivery.mode === "shipping" &&
     zoneRequired &&
     !fields.zoneId &&
-    !cart.otherAreaSelected
+    !otherAreaSatisfiesZone(cart, policy)
   ) {
     return { field: "zoneId", step: "zone", requirement: "required" };
   }
@@ -275,7 +289,7 @@ function checkoutFieldPrompt(
       requirement: policy.delivery.address,
     };
   }
-  if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId && !cart.otherAreaSelected) {
+  if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId && !otherAreaSatisfiesZone(cart, policy)) {
     return { field: "zoneId", step: "zone", requirement: "required" };
   }
   return null;

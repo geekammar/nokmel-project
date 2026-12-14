@@ -29,6 +29,7 @@ import {
   updateStoreSettings,
 } from "../../src/modules/stores";
 import { updateManualWalletSettings } from "../../src/modules/payments";
+import { getBuyerCart } from "../../src/modules/checkout";
 import {
   confirmTelegramBotLink,
   handleTelegramWebhook,
@@ -554,7 +555,7 @@ test("B flow: pickup and store-default pricing never offer Other", async () => {
   expect(pickupView.keyboard?.flat().some((button) => button.text.includes("My area is not listed"))).toBe(false);
 });
 
-test("B2 flow: conversations disabled hides the inquiry entry instead of leaving a dead button", async () => {
+test("R02: Other stays visible without conversations and explains instead of failing silently", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
   const t = await tenant(admin, provider, { otherAreaFeeMinor: null });
@@ -563,5 +564,231 @@ test("B2 flow: conversations disabled hides the inquiry entry instead of leaving
 
   const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
   const zoneView = provider.message(zoneMessage)!;
-  expect(zoneView.keyboard?.flat().some((button) => button.text.includes("My area is not listed"))).toBe(false);
+  const other = zoneView.keyboard?.flat().find((button) => button.text.includes("My area is not listed"));
+  expect(other?.callbackData).toMatch(/^zou:/);
+
+  // Tapping Other shows the localized explanation and keeps the zone chooser.
+  expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+  const { session } = await sessionOf(t.connectionId, from);
+  expect(session).toMatchObject({ view: "checkout", checkoutStep: "zone" });
+  const explained = provider.message(session.activeMessageId!)!;
+  expect(explained.text).toContain("cannot be confirmed right now");
+  expect(explained.text).toContain("Choose an available delivery zone or keep shopping");
+  // The chooser stays usable: available zones remain and no address was asked.
+  const cairo = explained.keyboard?.flat().find((button) => button.text.includes("Cairo"));
+  expect(cairo?.callbackData).toMatch(/^z:/);
+  expect(explained.keyboard?.flat().some((button) => button.text.includes("Enter your full address"))).toBe(false);
+
+  // Nothing payable or conversational was created by the explanation.
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+  expect(await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.storeId, t.storeId))).toHaveLength(0);
+  expect(await db.select().from(conversations).where(eq(conversations.storeId, t.storeId))).toHaveLength(0);
+
+  // The buyer can still pick a real zone and complete a normal checkout.
+  expect(await clickButton(t, provider, from, session.activeMessageId!, (text) => text.includes("Cairo"))).toBe("processed");
+  expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
+  expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
+  const after = await sessionOf(t.connectionId, from);
+  expect(provider.message(after.session.activeMessageId!)!.text).toContain("Review your order before confirming");
+});
+
+test("R01: removed Other-area coverage returns the buyer to the zone chooser and a named zone completes the order", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  const from = "500001";
+
+  // Select Other and reach the review with a payable quote.
+  const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+  expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+  expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
+  expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
+  let session = (await sessionOf(t.connectionId, from)).session;
+  const review = provider.message(session.activeMessageId!)!;
+  expect(review.text).toContain("Review your order before confirming");
+  expect(review.text).toContain("Other — my area is not listed");
+
+  // The merchant removes Other-area coverage while the buyer reviews.
+  await setOtherAreaShippingFee(db, t.merchant, {
+    storeId: t.storeId, feeMinor: null, operationKey: randomUUID(),
+  });
+
+  // Confirming the now-invalid quote never places an order; the buyer lands
+  // on the delivery-zone chooser with an explanation.
+  const confirm = review.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(confirm?.callbackData).toBeDefined();
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: confirm!.callbackData!,
+  }), provider)).toBe("processed");
+  session = (await sessionOf(t.connectionId, from)).session;
+  expect(session).toMatchObject({ view: "checkout", checkoutStep: "zone" });
+  const chooser = provider.message(session.activeMessageId!)!;
+  expect(chooser.text).toContain("cannot be confirmed right now");
+  expect(chooser.keyboard?.flat().some((button) => button.text.includes("Cairo"))).toBe(true);
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+
+  // The cart keeps items and still-valid customer details; only the obsolete
+  // flag is normalized.
+  const { buyer } = await sessionOf(t.connectionId, from);
+  const cart = (await getBuyerCart(db, { storeId: t.storeId, buyerId: buyer.id })).cart;
+  expect(cart).toMatchObject({
+    otherAreaSelected: false,
+    customerName: "Buyer One",
+    customerPhone: "+201000000001",
+    addressText: "12 Nile Street, Cairo",
+  });
+  expect(cart!.zoneId).toBeNull();
+
+  // Selecting a valid named zone completes the normal checkout flow.
+  expect(await clickButton(t, provider, from, session.activeMessageId!, (text) => text.includes("Cairo"))).toBe("processed");
+  expect(await sendText(t, provider, from, "15 Tahrir Square, Cairo")).toBe("processed");
+  session = (await sessionOf(t.connectionId, from)).session;
+  const freshReview = provider.message(session.activeMessageId!)!;
+  expect(freshReview.text).toContain("Review your order before confirming");
+  const freshConfirm = freshReview.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: freshConfirm!.callbackData!,
+  }), provider)).toBe("processed");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(order).toMatchObject({ otherAreaSelected: false, zoneId: t.zone.id, shippingFeeMinor: 2_500 });
+});
+
+test("R01: switching to pickup clears an obsolete Other-area selection", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  const from = "500001";
+
+  const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+  expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+
+  // The merchant switches fulfillment to pickup behind the buyer's back.
+  await updateManualWalletSettings(db, t.merchant, {
+    storeId: t.storeId,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  const current = await getStoreSettings(db, t.merchant, t.storeId);
+  await updateSalesProcessSettings(db, t.merchant, {
+    storeId: t.storeId,
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من الفرع.",
+    pickupInstructionsEn: "Pick up from the branch.",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    quantitySelectionEnabled: true,
+    inventoryTrackingEnabled: true,
+    expectedRevision: current.settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+
+  // The pickup flow proceeds without the stale flag and without an address.
+  expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
+  expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
+  const session = (await sessionOf(t.connectionId, from)).session;
+  const review = provider.message(session.activeMessageId!)!;
+  expect(review.text).toContain("Review your order before confirming");
+  expect(review.text).toContain("Pick up");
+  expect(review.keyboard?.flat().some((button) => button.text.includes("Change zone"))).toBe(false);
+
+  const { buyer } = await sessionOf(t.connectionId, from);
+  expect((await getBuyerCart(db, { storeId: t.storeId, buyerId: buyer.id })).cart)
+    .toMatchObject({ otherAreaSelected: false, zoneId: null });
+
+  const confirm = review.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: confirm!.callbackData!,
+  }), provider)).toBe("processed");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(order).toMatchObject({ fulfillmentMethod: "pickup", otherAreaSelected: false, zoneId: null });
+});
+
+test("R01: switching to store-default pricing clears the obsolete Other-area selection", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  const from = "500001";
+
+  const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+  expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+
+  // The merchant switches to a store-default zone behind the buyer's back.
+  const current = await getStoreSettings(db, t.merchant, t.storeId);
+  await updateStoreSettings(db, t.merchant, {
+    ...current.settings,
+    storeId: t.storeId,
+    storefrontOrder: undefined,
+    telegramDefaultZoneId: t.zone.id,
+    expectedRevision: current.settings.settingsRevision,
+    operationKey: randomUUID(),
+  });
+
+  expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
+  expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
+  expect(await sendText(t, provider, from, "15 Tahrir Square, Cairo")).toBe("processed");
+  const session = (await sessionOf(t.connectionId, from)).session;
+  const review = provider.message(session.activeMessageId!)!;
+  expect(review.text).toContain("Review your order before confirming");
+  expect(review.keyboard?.flat().some((button) => button.text.includes("Change zone"))).toBe(false);
+
+  const { buyer } = await sessionOf(t.connectionId, from);
+  expect((await getBuyerCart(db, { storeId: t.storeId, buyerId: buyer.id })).cart)
+    .toMatchObject({ otherAreaSelected: false, zoneId: t.zone.id });
+
+  const confirm = review.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: confirm!.callbackData!,
+  }), provider)).toBe("processed");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(order).toMatchObject({ otherAreaSelected: false, zoneId: t.zone.id, shippingFeeMinor: 2_500 });
+});
+
+test("R01: a changed Other-area fee invalidates the review and a fresh confirmation places the order", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  const from = "500001";
+
+  const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+  expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+  expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
+  expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
+  let session = (await sessionOf(t.connectionId, from)).session;
+  const review = provider.message(session.activeMessageId!)!;
+  expect(review.text).toContain("40 EGP");
+  expect(review.text).toContain("165 EGP");
+
+  await setOtherAreaShippingFee(db, t.merchant, {
+    storeId: t.storeId, feeMinor: 4_500, operationKey: randomUUID(),
+  });
+
+  // The stale confirmation fails closed and the buyer gets a fresh review
+  // with the new authoritative fee.
+  const confirm = review.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: confirm!.callbackData!,
+  }), provider)).toBe("processed");
+  session = (await sessionOf(t.connectionId, from)).session;
+  const fresh = provider.message(session.activeMessageId!)!;
+  expect(fresh.text).toContain("45 EGP");
+  expect(fresh.text).toContain("170 EGP");
+  expect(fresh.text).toContain("Review your order before confirming");
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+
+  const freshConfirm = fresh.keyboard?.flat().find((button) => button.text.includes("Confirm order"));
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!, data: freshConfirm!.callbackData!,
+  }), provider)).toBe("processed");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(order).toMatchObject({ otherAreaSelected: true, zoneId: null, shippingFeeMinor: 4_500, totalMinor: 17_000 });
 });

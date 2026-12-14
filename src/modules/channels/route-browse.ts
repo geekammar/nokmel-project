@@ -30,6 +30,7 @@ import {
   setCartOtherAreaTx,
   setCartPaymentMethodTx,
   setCartZoneTx,
+  clearCartOtherAreaTx,
   skipCartFieldTx,
   updateCartFieldTx,
   type BuyerActor,
@@ -443,6 +444,27 @@ async function advanceCheckout(
       patch: checkoutPatch(session, "payment", null),
       notice: "checkout_payment_unavailable",
     };
+  }
+  // R01: an Other-area selection is only valid while the merchant still
+  // offers buyer-selection shipping with a configured fee. Transitions to
+  // pickup, store-default pricing or removed coverage must never strand the
+  // buyer with an invalid selection; normalize it and re-derive the step.
+  if (
+    cart.cart.otherAreaSelected &&
+    (policy.delivery.mode !== "shipping" ||
+      policy.delivery.zoneSelection !== "buyer_selection" ||
+      policy.delivery.otherArea.feeMinor === null)
+  ) {
+    await clearCartOtherAreaTx(executor, actor, { now });
+    if (policy.delivery.mode === "shipping" && policy.delivery.zoneSelection === "buyer_selection") {
+      // Removed coverage: back to the delivery-zone chooser; cart items and
+      // the still-valid customer details stay in the cart.
+      return {
+        patch: checkoutPatch(session, "zone", null),
+        notice: "checkout_other_area_unavailable",
+      };
+    }
+    // Pickup or store-default pricing continues with the flag cleared below.
   }
   const zoneId = policy.delivery.mode === "shipping" ? policy.delivery.defaultZoneId : null;
   if (zoneId && cart.cart.zoneId !== zoneId) {
@@ -956,6 +978,18 @@ export async function routeCallback(
         throw error;
       }
       return advanceCheckout(executor, session, actor, now);
+    }
+    case "zone_other_unavailable": {
+      // R02 case 3: no configured fee and conversations are disabled. The
+      // buyer sees a localized explanation and keeps the zone chooser; no
+      // address is requested and nothing payable is created.
+      if (session.view !== "checkout" || session.checkoutStep !== "zone") {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      return {
+        patch: checkoutPatch(session, "zone", null),
+        notice: "checkout_other_area_unavailable",
+      };
     }
     case "orders":
       return { patch: ordersPatch(session, session.view === "orders" ? ordersCursorStackOf(session) : []), notice: "none" };

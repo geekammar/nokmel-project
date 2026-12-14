@@ -66,6 +66,7 @@ export {
   setCartPaymentMethodTx,
   setCartOtherArea,
   setCartOtherAreaTx,
+  clearCartOtherAreaTx,
   setCartZone,
   setCartZoneTx,
   skipCartField,

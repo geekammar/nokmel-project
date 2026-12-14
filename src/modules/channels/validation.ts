@@ -168,6 +168,7 @@ export type ChannelCallback =
   | { action: "locale"; revision: number; locale: "ar" | "en" }
   | { action: "category" | "product" | "add_to_cart" | "remove_item" | "cart_select" | "zone"; revision: number; id: string }
   | { action: "zone_other"; revision: number }
+  | { action: "zone_other_unavailable"; revision: number }
   | { action: "gallery"; revision: number; index: number }
   | { action: "qty"; revision: number; id: string; quantity: number }
   | { action: "checkout_edit"; revision: number; field: CheckoutEditField }
@@ -235,6 +236,9 @@ export function encodeChannelCallback(callback: ChannelCallback): string {
   if (callback.action === "zone_other") {
     return `zo:${callback.revision}`;
   }
+  if (callback.action === "zone_other_unavailable") {
+    return `zou:${callback.revision}`;
+  }
   if (callback.action === "gallery") return `pg:${callback.revision}:${callback.index}`;
   if (callback.action === "qty") {
     return `q:${callback.revision}:${callback.id}:${callback.quantity}`;
@@ -292,6 +296,9 @@ export function decodeChannelCallback(value: unknown): ChannelCallback | null {
   }
   if (prefix === "zo" && argument === undefined && extra === undefined) {
     return { action: "zone_other", revision };
+  }
+  if (prefix === "zou" && argument === undefined && extra === undefined) {
+    return { action: "zone_other_unavailable", revision };
   }
   if (prefix === "gs" && isUuid(argument) && extra === undefined) {
     return { action: "cart_select", revision, id: argument.toLowerCase() };

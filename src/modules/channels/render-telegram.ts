@@ -107,6 +107,7 @@ const buttonAppearance: Record<ChannelCallback["action"], { role: ChannelActionR
   payment_method: { role: "secondary" },
   zone: { role: "secondary", icon: storefrontIcon.address },
   zone_other: { role: "secondary", icon: storefrontIcon.address },
+  zone_other_unavailable: { role: "secondary", icon: storefrontIcon.address },
   home: { role: "navigation", icon: storefrontIcon.home },
   categories: { role: "navigation", icon: storefrontIcon.categories },
   category: { role: "navigation", icon: "📁" },
@@ -676,14 +677,23 @@ function renderClassicView(
       ]);
       // "Other / my area is not listed" is always offered for delivery-zone
       // selection. A configured fee flows through the authoritative quote;
-      // without one the selection becomes an explicit cart shipping inquiry.
-      if (view.otherAreaAvailable && (view.otherAreaFeeMinor !== null || input.conversationsEnabled)) {
-        keyboard.push([view.otherAreaFeeMinor !== null
-          ? button(`${copy.otherArea} — ${formatChannelPrice(view.otherAreaFeeMinor, input.locale)}`, {
+      // without one and with conversations enabled the selection becomes an
+      // explicit cart shipping inquiry; without conversations the buyer gets
+      // a localized, actionable explanation and keeps the zone chooser.
+      if (view.otherAreaAvailable) {
+        if (view.otherAreaFeeMinor !== null) {
+          keyboard.push([button(`${copy.otherArea} — ${formatChannelPrice(view.otherAreaFeeMinor, input.locale)}`, {
             action: "zone_other",
             revision: input.revision,
-          })
-          : { text: `📍 ${copy.otherArea}`, callbackData: conversationEntry("shipping", input.revision) }]);
+          })]);
+        } else if (input.conversationsEnabled) {
+          keyboard.push([{ text: `📍 ${copy.otherArea}`, callbackData: conversationEntry("shipping", input.revision) }]);
+        } else {
+          keyboard.push([button(`📍 ${copy.otherArea}`, {
+            action: "zone_other_unavailable",
+            revision: input.revision,
+          })]);
+        }
       }
       keyboard.push([
         button(copy.back, { action: "back", revision: input.revision }),

@@ -571,6 +571,27 @@ export async function setCartOtherArea(
   await db.transaction(async (tx) => setCartOtherAreaTx(tx, actor, input));
 }
 
+/**
+ * R01 recovery: normalizes an Other-area selection that is no longer payable
+ * (removed coverage, pickup switch or store-default pricing). Cart items and
+ * the customer's still-valid details are preserved; only the obsolete flag
+ * is cleared, with a revision bump so pending quotes cannot be confirmed.
+ */
+export async function clearCartOtherAreaTx(
+  tx: Executor,
+  actorInput: unknown,
+  input: { now?: Date },
+): Promise<void> {
+  const actor = assertBuyerActor(actorInput);
+  const now = input.now ?? new Date();
+  const cart = await ensureOpenCartTx(tx, actor, now);
+  if (!cart.otherAreaSelected) return;
+  await tx
+    .update(checkoutCarts)
+    .set({ otherAreaSelected: false, revision: cart.revision + 1, updatedAt: now })
+    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
+}
+
 export async function setCartPaymentMethodTx(
   tx: Executor,
   actorInput: unknown,
