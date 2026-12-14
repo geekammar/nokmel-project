@@ -1,0 +1,10 @@
+.page {
+  min-inline-size: 0;
+}
+
+/* Return links scroll to these section headings; keep the heading clear of the
+   viewport edge after smooth scrolling. */
+.page :global(#channel-title),
+.page :global(#notifications-title) {
+  scroll-margin-block-start: 1rem;
+}
