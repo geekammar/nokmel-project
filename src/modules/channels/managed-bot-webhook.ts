@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, or } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   channelConnections, managedBotAttempts, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
@@ -446,14 +446,26 @@ export async function handleManagedBotWebhook(db: Database, input: {
 
   if (event.type === "created") {
     const destination = await db.transaction(async (tx) => {
-      const [candidate] = await tx.select({ id: managedBotAttempts.id, storeId: managedBotAttempts.storeId, ownerId: managedBotAttempts.ownerId })
-        .from(managedBotAttempts).where(and(
-          scope,
-          gt(managedBotAttempts.expiresAt, now),
-          eq(managedBotAttempts.telegramUserId, event.userId),
-          eq(managedBotAttempts.suggestedUsername, event.username),
-          isNull(managedBotAttempts.childBotId),
-        )).limit(1);
+      // The service message has no request_id. A changed username is only a
+      // candidate for the sole live request already proven by the same user.
+      // Serialize with authenticated starts for this manager/account.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${manager.botId + ":" + event.userId}, 0))`);
+      const eligible = and(scope, gt(managedBotAttempts.expiresAt, now),
+        eq(managedBotAttempts.telegramUserId, event.userId),
+        isNull(managedBotAttempts.childBotId));
+      const [exact] = await tx.select().from(managedBotAttempts).where(and(
+        eligible, eq(managedBotAttempts.suggestedUsername, event.username),
+      )).limit(1);
+      let candidate = exact;
+      if (!candidate && input.purpose === "merchant" && event.createdAt) {
+        const possible = await tx.select().from(managedBotAttempts).where(and(
+          eligible, isNotNull(managedBotAttempts.managerStartUpdateId),
+        )).limit(2);
+        const only = possible[0];
+        if (possible.length === 1 && only &&
+          event.createdAt.getTime() >= Math.floor(only.createdAt.getTime() / 1000) * 1000 &&
+          event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
+      }
       if (!candidate || event.botId === manager.botId ||
           !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
 
@@ -464,7 +476,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           eq(managedBotAttempts.id, candidate.id),
           gt(managedBotAttempts.expiresAt, now),
           eq(managedBotAttempts.telegramUserId, event.userId),
-          eq(managedBotAttempts.suggestedUsername, event.username),
+          eq(managedBotAttempts.suggestedUsername, candidate.suggestedUsername),
           isNull(managedBotAttempts.childBotId),
         )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;
@@ -472,7 +484,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       // The generated username disambiguates concurrent requests from the same
       // Telegram user. The authenticated manager and numeric user/bot IDs bind it.
       await tx.update(managedBotAttempts).set({
-        childBotId: event.botId, challengeCiphertext: null,
+        childBotId: event.botId, suggestedUsername: event.username, challengeCiphertext: null,
       }).where(eq(managedBotAttempts.id, attempt.id));
       return { storeId: attempt.storeId, locale: result.locale };
     }).catch((error: unknown) => {
@@ -507,6 +519,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
 
   const pendingMarker = `pending:${event.updateId}:${now.getTime() + START_IN_FLIGHT_LEASE_MS}`;
   const request = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${manager.botId + ":" + event.userId}, 0))`);
     const challengeHash = hashChannelSecret(event.challenge);
     const [candidate] = await tx.select({
       id: managedBotAttempts.id,
@@ -561,11 +574,11 @@ export async function handleManagedBotWebhook(db: Database, input: {
       token: manager.token,
       chatId: event.userId,
       text: ar
-        ? "أنشئ البوت بالاسم المقترح، وسيظهر في لوحة نكمل لإكمال الربط."
-        : "Create the bot with the suggested username, then return to Nokmel to finish linking.",
+        ? (input.purpose === "merchant" ? "أنشئ مساعدك، ويمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء اضغط العودة إلى نكمل لتأكيد الربط." : "أنشئ البوت بالاسم المقترح، وسيظهر في لوحة نكمل لإكمال الربط.")
+        : (input.purpose === "merchant" ? "Create your assistant. You can edit its name and username, then return to Nokmel to confirm." : "Create the bot with the suggested username, then return to Nokmel to finish linking."),
       label: ar ? "إنشاء البوت" : "Create bot",
       requestId: Buffer.from(request.attempt.id.slice(0, 8), "hex").readInt32BE(),
-      suggestedName: Array.from(request.name).slice(0, 48).join(""),
+      suggestedName: input.purpose === "merchant" ? (ar ? "مساعد متجري" : "My Store Assistant") : Array.from(request.name).slice(0, 48).join(""),
       suggestedUsername: request.attempt.suggestedUsername,
     });
     await db.update(managedBotAttempts).set({

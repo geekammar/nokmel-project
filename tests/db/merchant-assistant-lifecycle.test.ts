@@ -166,6 +166,7 @@ async function fixture(sharedProvider?: ReturnType<typeof provider>) {
   const managerProvider = {
     setManagerWebhook: vi.fn(async () => undefined),
     requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
+    restrictManagedBotToOwner: vi.fn(async () => undefined),
     getManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId))),
   };
   const event = (purpose: ManagedBotPurpose, payload: object, options?: { secret?: string; now?: Date }) =>
@@ -206,6 +207,7 @@ async function linkManualMerchantBot(f: Fixture, token = tokenFor(61001), userId
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(Number(userId), challenge(started.deepLink)),
   });
@@ -449,6 +451,7 @@ test("duplicate and stale managed updates neither re-refresh nor reactivate a re
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });
@@ -491,6 +494,7 @@ test("token refresh is fenced to the current generation and relink recovers the 
   await provisionManagedBot(db, input);
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });
@@ -506,6 +510,7 @@ test("token refresh is fenced to the current generation and relink recovers the 
   });
   const rotatedBot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: rotatedBot.id, secretHeader: notificationBotWebhookSecret(rotatedBot),
     rawBody: childStartUpdate(42, challenge(rotated.deepLink)),
   });
@@ -623,6 +628,7 @@ test("a delayed test completion cannot mark a newer generation as tested", async
   });
   const rotatedBot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: rotatedBot.id, secretHeader: notificationBotWebhookSecret(rotatedBot),
     rawBody: childStartUpdate(42, challenge(rotated.deepLink)),
   });
@@ -656,6 +662,7 @@ test("the managed merchant connection carries the recipient proof", async () => 
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });
@@ -834,6 +841,7 @@ test("R02: testNotificationBot uses refreshed credentials loaded inside the auth
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });
@@ -1080,6 +1088,7 @@ test("R04: managed token refresh does not hold DB locks across setWebhook and fe
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });
@@ -1383,6 +1392,7 @@ test("R04 I+R01 L+O: concurrent managed refresh stale credential fence, crash re
   });
   const bot = (await loadNotificationBot(db, f.store.id))!;
   await handleNotificationBotWebhook(db, {
+    provider: f.p.impl,
     botId: bot.id, secretHeader: notificationBotWebhookSecret(bot),
     rawBody: childStartUpdate(42, challenge((await currentAttempt(f)).deepLink)),
   });

@@ -86,3 +86,14 @@ it("diagnosis reports identity and capability mismatches and provider failures",
     { purpose: "merchant", identity: "mismatch", capability: "missing", webhook: "expected" },
   ]);
 });
+
+it("restricts managed assistant to owner and verifies the access settings", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ok: true, result: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true, result: { is_access_restricted: true, added_users: [] } }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = createTelegramManagerProvider();
+  await expect(provider.restrictManagedBotToOwner({ token: "111111:abcdefghijklmnopqrstuvwxyz", botId: "123456" })).resolves.toBeUndefined();
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ user_id: 123456, is_access_restricted: true, added_user_ids: [] });
+  expect(fetch.mock.calls[1][0]).toContain("/getManagedBotAccessSettings");
+});

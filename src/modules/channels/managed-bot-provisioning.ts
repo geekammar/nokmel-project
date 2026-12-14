@@ -71,7 +71,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
   const now = input.now ?? new Date();
   const result = await db.transaction(async (tx) => {
     // Serialize creation for both purposes and check membership after locking the store.
-    const [store] = await tx.select({ status: stores.status }).from(stores)
+    const [store] = await tx.select({ status: stores.status, name: stores.name, nameEn: stores.nameEn }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
     if (!store || !(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
@@ -130,12 +130,14 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     const challenge = generateChannelSecret();
     const suffix = randomBytes(10).toString("hex");
     const prefix = input.purpose === "storefront" ? "nks" : "nkm";
+    const stem = (store.nameEn || store.name).normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 12).replace(/_+$/, "");
+    const merchantUsername = `${/^[a-z]/.test(stem) ? stem : "nokmel"}_${suffix.slice(0, 8)}_agent_bot`;
     const [next] = await tx.insert(managedBotAttempts).values({
       storeId: input.storeId,
       ownerId: input.owner.userId,
       purpose: input.purpose,
       managerBotId: manager.botId,
-      suggestedUsername: `${prefix}_${suffix}_bot`,
+      suggestedUsername: input.purpose === "merchant" ? merchantUsername : `${prefix}_${suffix}_bot`,
       challengeHash: hashChannelSecret(challenge),
       challengeCiphertext: encryptChannelSecret(challenge),
       createdAt: now,
@@ -213,6 +215,9 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     });
     if (token.split(":")[0] !== attempt.childBotId) {
       throw new AppError("channel_provider_error", 502);
+    }
+    if (input.purpose === "merchant") {
+      await input.managerProvider.restrictManagedBotToOwner({ token: manager.token, botId: attempt.childBotId });
     }
   } catch (error) {
     if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);

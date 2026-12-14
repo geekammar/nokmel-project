@@ -266,9 +266,14 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     <div className="channel-state" aria-live="polite">
       {attempt?.managerLink && !checkFailed && !attempt.expired ? (
         <>
-          <p className="form-note">{copy.waiting}</p>
+          <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "اضغط بدء في Telegram ثم إنشاء البوت." : "Tap Start in Telegram, then Create Bot.") : copy.waiting}</p>
           <p className="form-note">{copy.returnHint}</p>
-          {purpose === "merchant" ? <p className="form-note">{copy.officialApp}</p> : null}
+          {purpose === "merchant" ? <>
+            {attempt.telegramUsername ? <p className="form-note" dir="ltr">@{attempt.telegramUsername}</p> : null}
+            <p className="form-note">{locale === "ar" ? "يمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء عد إلى نكمل لتأكيد الحساب والبوت." : "You may edit the name and username. Return to Nokmel to confirm the account and bot."}</p>
+            <p className="form-note">{copy.officialApp}</p>
+            <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button>
+          </> : null}
           <a className="button" href={attempt.managerLink} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer" onClick={(event) => {
             if (purpose !== "merchant") return;
             event.preventDefault();

@@ -1,12 +1,15 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import {
+  managedBotAttempts,
+  stores,
   notificationBotAttempts,
   notificationBotUpdates,
   notificationBots,
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
-import { verifyChannelSecret, hashChannelSecret } from "./secret-box";
+import { verifyChannelSecret, hashChannelSecret, decryptChannelSecret } from "./secret-box";
+import { activeManagedOwner } from "./managed-bot-binding";
 import { createTelegramProvider } from "./telegram-api";
 import type { TelegramProvider } from "./telegram-provider";
 import { interceptConversationUpdate } from "./conversations/relay-ingress";
@@ -20,6 +23,7 @@ import {
   type TelegramSender,
 } from "./telegram-update";
 import {
+  assertAppOrigin,
   assertTelegramDisplayName,
   assertTelegramProviderUserId,
   assertTelegramUsername,
@@ -86,6 +90,19 @@ export async function handleNotificationBotWebhook(
 
   const update = parseTelegramUpdate(input.rawBody);
   const provider = input.provider ?? createTelegramProvider();
+  // Managed assistants are private even if Telegram access settings are later changed.
+  // Legacy manually connected notification bots keep their existing pairing policy.
+  const managed = bot.providerBotId ? (await db.select().from(managedBotAttempts).where(and(
+    eq(managedBotAttempts.storeId, bot.storeId),
+    eq(managedBotAttempts.purpose, "merchant"),
+    eq(managedBotAttempts.childBotId, bot.providerBotId),
+  )).limit(1))[0] : null;
+  if (managed) {
+    const sender = update.message ?? update.callbackQuery;
+    if (!sender || sender.from.isBot || sender.chat.type !== "private" ||
+      sender.from.id !== managed.telegramUserId || sender.chat.id !== managed.telegramUserId ||
+      managed.revokedAt || !(await activeManagedOwner(db, managed.storeId, managed.ownerId))) return "ignored";
+  }
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "notification_bot", row: bot }, update, provider,
     scheduleConversationDelivery: input.scheduleConversationDelivery,
@@ -107,7 +124,7 @@ export async function handleNotificationBotWebhook(
   if (interaction === "processed" || interaction === "duplicate") return interaction;
   const start = message.text ? parseStartCommand(message.text) : null;
 
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx): Promise<NotificationWebhookOutcome> => {
     const [claimed] = await tx
       .insert(notificationBotUpdates)
       .values({
@@ -127,7 +144,8 @@ export async function handleNotificationBotWebhook(
       .for("update")
       .limit(1);
     if (!lockedBot || lockedBot.status !== "linking") return "ignored";
-    if (!start || !start.token) return "ignored";
+    const managedBareStart = Boolean(managed && message.text && /^\/start(?:@[A-Za-z0-9_]+)?\s*$/.test(message.text.trim()));
+    if (!start || (!start.token && !managedBareStart)) return "ignored";
 
     const [attempt] = await tx
       .select()
@@ -135,9 +153,13 @@ export async function handleNotificationBotWebhook(
       .where(
         and(
           eq(notificationBotAttempts.botId, lockedBot.id),
-          eq(notificationBotAttempts.secretHash, hashChannelSecret(start.token)),
+          start.token ? eq(notificationBotAttempts.secretHash, hashChannelSecret(start.token)) : and(
+            eq(notificationBotAttempts.managedProvisioningId, managed!.id),
+            eq(notificationBotAttempts.expectedTelegramUserId, candidate.telegramUserId),
+          ),
         ),
       )
+      .orderBy(desc(notificationBotAttempts.createdAt), desc(notificationBotAttempts.id))
       .for("update")
       .limit(1);
     if (!attempt) return "ignored";
@@ -189,4 +211,18 @@ export async function handleNotificationBotWebhook(
       .where(eq(notificationBotAttempts.id, attempt.id));
     return "processed";
   });
+  if (outcome === "processed" && managed) {
+    try {
+      const [store] = await db.select({ locale: stores.defaultLocale }).from(stores).where(eq(stores.id, bot.storeId)).limit(1);
+      if (store) {
+        const ar = store.locale === "ar";
+        await provider.sendMessage({
+          token: decryptChannelSecret(bot.botTokenCiphertext), chatId: message.chat.id,
+          text: ar ? "تم التحقق من حسابك. عد إلى نكمل لتأكيد ربط مساعدك." : "Your account is verified. Return to Nokmel to confirm the connection.",
+          keyboard: [[{ text: ar ? "العودة إلى نكمل" : "Back to Nokmel", url: `${assertAppOrigin(process.env.APP_ORIGIN)}/${store.locale}/app/stores/${bot.storeId}/settings/telegram?return=merchant#notifications-title` }]],
+        });
+      }
+    } catch { console.warn("Merchant assistant return link could not be sent."); }
+  }
+  return outcome;
 }

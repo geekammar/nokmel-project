@@ -76,6 +76,7 @@ async function fixture() {
   const managerProvider = {
     setManagerWebhook: vi.fn(async () => undefined),
     requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
+    restrictManagedBotToOwner: vi.fn(async () => undefined),
     getManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId))),
   };
   const event = (
@@ -180,7 +181,7 @@ test("provisions two encrypted child bots, resumes failed installation and handl
     });
     const childEvent = (sender: number) => storefront
       ? handleTelegramWebhook(db, { ...childProof(sender), connectionId: id, provider: f.provider, appOrigin: dashboard })
-      : handleNotificationBotWebhook(db, { ...childProof(sender), botId: id });
+      : handleNotificationBotWebhook(db, { ...childProof(sender), botId: id, provider: f.provider });
     const confirm = (actor: Principal) => {
       const input = { storeId: req.storeId, attemptId: status.attempt!.id, operationKey: randomUUID() };
       return storefront
@@ -371,4 +372,47 @@ test("managed merchant continuation reuses the live challenge for the original o
   await expect(resumeManagedNotificationLink(db, f.owner, f.store.id, randomUUID())).rejects.toMatchObject({ status: 409 });
   await expect(resumeManagedNotificationLink(db, f.owner, f.store.id, linked.attemptId, new Date(Date.now() + 60 * 60_000))).rejects.toMatchObject({ status: 409 });
   expect(f.provider.setWebhook).toHaveBeenCalledTimes(1);
+});
+
+
+test("merchant creation accepts edited username for a single proven request, returns to dashboard and restricts before provisioning", async () => {
+  const f = await fixture();
+  const req = f.request("merchant");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = "my_shop_assistant_bot";
+  const botId = 42992;
+  f.botNames.set(String(botId), username);
+  await f.event("merchant", { message: message(42, { date: Math.floor(Date.now() / 1000),
+    managed_bot_created: { bot: { id: botId, is_bot: true, username } },
+  }) });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: "42" }));
+  const linked = (await provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider }))!;
+  const botStatus = await getNotificationBotStatus(db, f.owner, f.store.id);
+  const installed = f.provider.setWebhook.mock.lastCall![0];
+  const startChild = (sender: number) => handleNotificationBotWebhook(db, {
+    botId: linked.botId, secretHeader: installed.secretToken, provider: f.provider,
+    rawBody: Buffer.from(JSON.stringify({ update_id: ++updateId, message: message(sender, { text: "/start" }) })),
+  });
+  await expect(startChild(99)).resolves.toBe("ignored");
+  await expect(startChild(42)).resolves.toBe("processed");
+  expect((await getNotificationBotStatus(db, f.owner, f.store.id)).attempt?.state).toBe("candidate_recorded");
+  expect(botStatus.attempt?.state).toBe("awaiting_telegram");
+  expect(f.managerProvider.restrictManagedBotToOwner).toHaveBeenCalledWith({ token: managers.merchant, botId: String(botId) });
+});
+
+
+test("merchant edited username is not accepted with two live proven attempts", async () => {
+  const f = await fixture();
+  const other = await fixture();
+  const a = (await managedBotAttempt(db, { ...f.request("merchant"), start: true }))!;
+  const b = (await managedBotAttempt(db, { ...other.request("merchant"), start: true }))!;
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(a.managerLink)}` }) });
+  await other.event("merchant", { message: message(42, { text: `/start ${challenge(b.managerLink)}` }) });
+  await f.event("merchant", { message: message(42, { date: Math.floor(Date.now() / 1000), managed_bot_created: {
+    bot: { id: 42993, is_bot: true, username: "other_assistant_bot" },
+  } }) });
+  expect((await managedBotAttempt(db, { ...f.request("merchant"), start: false }))?.botUsername).toBeNull();
+  expect((await managedBotAttempt(db, { ...other.request("merchant"), start: false }))?.botUsername).toBeNull();
 });
