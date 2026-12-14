@@ -586,6 +586,9 @@ test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
   await page.locator('a[href$="#conversation-pairing"]').click();
   const settings = page.locator("#conversation-pairing");
   await expectSettled(settings.getByRole("heading", { name: "Customer conversations" })).toBeVisible();
+  await expect(settings.getByText(/customer conversations only/)).toBeVisible();
+  await expect(settings.getByText(/not used for order or transfer alerts/)).toBeVisible();
+  await expect(settings.getByText(/optional and separate from store notification readiness/)).toBeVisible();
   const storeBot = settings.getByRole("group", { name: "Store Bot", exact: true });
   await expect(storeBot.getByRole("button", { name: "Use existing link" })).toBeDisabled();
   await storeBot.getByRole("button", { name: "Pair through Telegram" }).click();

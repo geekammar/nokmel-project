@@ -21,16 +21,22 @@ const STATUS_TIMEOUT_MS = 15_000;
 const labels = {
   ar: {
     storefront: "إنشاء بوت المتجر",
-    merchant: "إنشاء بوت التاجر والإشعارات",
+    merchant: "إنشاء مساعد متجرك",
     open: "افتح البوت المدير في Telegram",
-    waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.",
+    waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح. احتفظ باسم المستخدم المقترح دون تعديله.",
     link: "فتح البوت وتأكيد الربط",
     recover: "استكمال ربط البوت الموجود",
+    recoverMerchant: "استكمال ربط المساعد الموجود",
+    recoverHint: "تستأنف هذه الخطوة البوت نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
+    recoverHintMerchant: "تستأنف هذه الخطوة المساعد نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
+    returnHint: "ارجع إلى هذه الصفحة بعد Telegram. إعادة التحميل أو فتح تبويب آخر يتحقق من المحاولة نفسها ولا يبدأ محاولة جديدة.",
+    accountHint: "أكد الحساب المعروض أدناه. اسم المستخدم وحده ليس إثباتًا للربط.",
     confirm: "اضغط «بدء» في Telegram بنفس حسابك، ثم ارجع لتأكيد الربط.",
     created: "البوت جاهز للتأكيد",
+    createdMerchant: "المساعد جاهز للتأكيد",
     expired: "انتهت صلاحية المحاولة ولم يُربط البوت.",
     steps:
-      "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
+      "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح دون تعديله، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
     newAttempt: "ابدأ محاولة جديدة",
     checking: "جارٍ التحقق من حالة الربط…",
     checkingReason: "يتاح الزر بعد انتهاء التحقق من حالة الربط.",
@@ -39,16 +45,22 @@ const labels = {
   },
   en: {
     storefront: "Create storefront bot",
-    merchant: "Create merchant notification bot",
+    merchant: "Create Merchant Assistant",
     open: "Open the manager bot in Telegram",
-    waiting: "Tap Start in Telegram, then create the bot using the suggested username.",
+    waiting: "Tap Start in Telegram, then create the bot using the suggested username. Keep the suggested username unchanged.",
     link: "Open bot and verify",
-    recover: "Resume linking existing bot",
+    recover: "Resume linking the existing bot",
+    recoverMerchant: "Resume linking the existing assistant",
+    recoverHint: "This resumes the same bot already recorded for this store. It will not create a second bot.",
+    recoverHintMerchant: "This resumes the same assistant already recorded for this store. It will not create a second bot.",
+    returnHint: "Return to this page after Telegram. Reloading or opening another tab checks the same attempt and never starts a new one.",
+    accountHint: "Confirm the account shown below. A username alone is not proof of the connection.",
     confirm: "Tap Start in Telegram using the same account, then return to confirm.",
     created: "Bot ready to verify",
+    createdMerchant: "Assistant ready to verify",
     expired: "This attempt expired and the bot was not linked.",
     steps:
-      "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username, and come back here to finish linking.",
+      "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username unchanged, and come back here to finish linking.",
     newAttempt: "Start a new attempt",
     checking: "Checking the link status…",
     checkingReason: "The button becomes available once the link status check finishes.",
@@ -65,6 +77,9 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   errors: Record<string, string>;
 }) {
   const copy = labels[locale];
+  const createdLabel = purpose === "merchant" ? copy.createdMerchant : copy.created;
+  const recoverLabel = purpose === "merchant" ? copy.recoverMerchant : copy.recover;
+  const recoverHint = purpose === "merchant" ? copy.recoverHintMerchant : copy.recoverHint;
   const endpoint = `/api/stores/${storeId}/managed-bots/${purpose}`;
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [ready, setReady] = useState(false);
@@ -228,6 +243,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       {attempt?.managerLink ? (
         <>
           <p className="form-note">{copy.waiting}</p>
+          <p className="form-note">{copy.returnHint}</p>
           <a className="button" href={attempt.managerLink} target="_blank" rel="noreferrer">
             {copy.open}
           </a>
@@ -237,13 +253,15 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           {attempt?.botUsername ? (
             <>
               <p className="form-success">
-                {copy.created} <span dir="ltr">@{attempt.botUsername}</span>
+                {createdLabel} <span dir="ltr">@{attempt.botUsername}</span>
               </p>
+              {attempt.recover ? <p className="form-note">{recoverHint}</p> : null}
               <p className="form-note">{copy.confirm}</p>
               <p className="form-note" dir="ltr">
                 {attempt.telegramUsername ? `@${attempt.telegramUsername} · ` : ""}
                 {attempt.telegramUserId}
               </p>
+              <p className="form-note">{copy.accountHint}</p>
             </>
           ) : null}
           {showExpired ? (
@@ -279,7 +297,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
               aria-describedby={!ready ? `managed-${purpose}-checking` : undefined}
               onClick={submit}
             >
-              {attempt?.botUsername ? (attempt.recover ? copy.recover : copy.link) : showExpired ? copy.newAttempt : copy[purpose]}
+              {attempt?.botUsername ? (attempt.recover ? recoverLabel : copy.link) : showExpired ? copy.newAttempt : copy[purpose]}
             </button>
           )}
         </>

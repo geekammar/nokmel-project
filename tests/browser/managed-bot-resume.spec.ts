@@ -1,5 +1,8 @@
 import { mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { sql } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
@@ -117,6 +120,96 @@ async function copiedStoreLinks(page: Page): Promise<string[]> {
   return page.evaluate(() => (window as Window & { __copiedStoreLinks?: string[] }).__copiedStoreLinks ?? []);
 }
 
+type AssistantFixture = {
+  storeId: string;
+  storeName: string;
+  botId: string;
+  activatedAt: Date;
+};
+
+function fixtureDatabase() {
+  const url = process.env.UX01_E2E_DATABASE_URL;
+  if (!url) throw new Error("UX01_E2E_DATABASE_URL is required.");
+  return createDatabase(url);
+}
+
+// Disposable synthetic store/bot for test-evidence states the shared seed does
+// not cover. No provider request or real Telegram credential is involved.
+async function seedAssistantFixture(
+  status: "sent" | "unknown" | "failed",
+  stale = false,
+): Promise<AssistantFixture> {
+  const connection = fixtureDatabase();
+  try {
+    const [owner] = await connection.db.execute<{ id: string }>(
+      sql`select id from users where email = 'owner-d@example.test' limit 1`,
+    );
+    if (!owner?.id) throw new Error("owner-d fixture is missing.");
+    const storeId = randomUUID();
+    const botId = randomUUID();
+    const storeName = `Assistant ${randomUUID().slice(0, 8)}`;
+    const activatedAt = new Date(Date.now() - 60 * 60_000);
+    const lastTestAt = stale ? new Date(activatedAt.getTime() - 1_000) : new Date();
+    await connection.db.execute(sql`
+      insert into stores (id, name, name_ar, name_en, created_by)
+      values (${storeId}, ${storeName}, ${storeName}, ${storeName}, ${owner.id})
+    `);
+    await connection.db.execute(sql`update stores set status = 'active' where id = ${storeId}`);
+    await connection.db.execute(sql`
+      insert into memberships (store_id, user_id, role, status)
+      values (${storeId}, ${owner.id}, 'owner', 'active')
+    `);
+    await connection.db.execute(sql`
+      insert into notification_bots (
+        id, store_id, provider, status, generation, provider_bot_id, bot_username,
+        bot_token_ciphertext, webhook_secret_hash, webhook_secret_ciphertext, webhook_url,
+        linked_telegram_user_id, linked_telegram_chat_id, linked_telegram_username,
+        provider_verified_at, activated_at, last_test_at, last_test_status, created_by_user_id
+      ) values (
+        ${botId}, ${storeId}, 'telegram', 'active', 1,
+        ${`99${Math.floor(Math.random() * 10_000_000).toString().padStart(7, "0")}`},
+        ${`assistant_${storeId.slice(0, 8)}_bot`},
+        'fixture', 'fixture', 'fixture', 'https://example.test/webhook',
+        '91001', '91001', 'fixture_merchant',
+        ${activatedAt.toISOString()}, ${activatedAt.toISOString()}, ${lastTestAt.toISOString()}, ${status}, ${owner.id}
+      )
+    `);
+    await connection.db.execute(sql`
+      insert into notification_targets (store_id, kind, provider, bot_id, generation, active)
+      values (${storeId}, 'merchant', 'telegram', ${botId}, 1, true)
+    `);
+    return { storeId, storeName, botId, activatedAt };
+  } finally {
+    await connection.close();
+  }
+}
+
+async function updateAssistantTest(
+  fixture: AssistantFixture,
+  status: "sent" | "unknown" | "failed",
+  lastTestAt: Date,
+) {
+  const connection = fixtureDatabase();
+  try {
+    await connection.db.execute(sql`
+      update notification_bots
+      set last_test_status = ${status}, last_test_at = ${lastTestAt.toISOString()}
+      where id = ${fixture.botId}
+    `);
+  } finally {
+    await connection.close();
+  }
+}
+
+async function removeAssistantFixture(fixture: AssistantFixture) {
+  const connection = fixtureDatabase();
+  try {
+    await connection.db.execute(sql`delete from stores where id = ${fixture.storeId}`);
+  } finally {
+    await connection.close();
+  }
+}
+
 test("owner resumes the awaiting storefront attempt across reload and a new tab without creating another one", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
@@ -212,25 +305,51 @@ test("an unlinked store points to the existing creation action and offers no sha
   await openStore(page, "Store D", "ar");
   await openTelegramSettings(page, "ar");
 
+  await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
+  await expect(page.getByText("غير مُعدّ (اختياري)")).toBeVisible();
+  await expect(page.getByText(/إشعارات تيليجرام اختيارية/)).toBeVisible();
   await expect(page.getByRole("button", { name: "إنشاء بوت المتجر" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "إنشاء مساعد متجرك" })).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
   await expect(page.locator("#storefront-buyer-link")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 });
 
-test("a created merchant bot shows the next linking step, not a connection", async ({ page }) => {
+test("a created merchant bot shows the next linking step, not a connection", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
   await openStore(page, "Store A", "ar");
   await openTelegramSettings(page, "ar");
 
   await expect(page.getByRole("heading", { level: 2, name: "إشعارات المتجر" })).toBeVisible();
-  await expect(page.getByText("البوت جاهز للتأكيد")).toBeVisible();
+  await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
+  await expect(page.getByText("المساعد جاهز للتأكيد")).toBeVisible();
   await expect(page.getByText(/@nkm_[0-9a-f]+_bot/)).toBeVisible();
   const account = page.locator(".channel-state p[dir='ltr']", { hasText: "@owner_tg · 42000042" });
   await expect(account).toBeVisible();
-  await expect(page.getByRole("button", { name: "فتح البوت وتأكيد الربط" })).toBeVisible();
+  await expect(page.getByText(/أكد الحساب المعروض أدناه/)).toBeVisible();
+  const linkButton = page.getByRole("button", { name: "فتح البوت وتأكيد الربط" });
+  await expect(linkButton).toBeVisible();
+  await linkButton.focus();
+  await expect(linkButton).toBeFocused();
+  await expect(page.getByText("أدلة التسليم الحالية")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
+
+  // A reload and a second tab restore the same created assistant and never
+  // turn the created step into a duplicate attempt.
+  const username = await page.locator(".channel-state p.form-success").textContent();
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.locator(".channel-state p.form-success")).toHaveText(username!);
+  await expect(page.getByRole("button", { name: "فتح البوت وتأكيد الربط" })).toBeVisible();
+
+  const secondTab = await context.newPage();
+  await secondTab.setViewportSize({ width: 360, height: 800 });
+  await secondTab.goto(page.url());
+  await waitForHydration(secondTab);
+  await expect(secondTab.locator(".channel-state p.form-success")).toHaveText(username!);
+  await expect(secondTab.getByRole("button", { name: "فتح البوت وتأكيد الربط" })).toBeVisible();
+  await secondTab.close();
 });
 
 test("a session-less return link passes through the trusted login path and restores the store and section", async ({ browser }) => {
@@ -338,6 +457,106 @@ test("an active store with a verified bot shares a query-free buyer link with co
     expect(selection).toEqual({ start: 0, end: link.length, length: link.length, focused: true });
     await expectNoHorizontalScroll(page, 360);
     await context.close();
+  }
+});
+
+test("Merchant Assistant separates unknown, stale, failed and current test evidence from readiness", async ({ page }) => {
+  test.setTimeout(120_000);
+  const fixture = await seedAssistantFixture("unknown");
+  try {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, fixture.storeName, "en");
+    await openTelegramSettings(page, "en");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".state-message");
+    await expect(panel.getByText("Merchant Assistant", { exact: true })).toBeVisible();
+    await expect(state).toContainText("Needs attention");
+    await expect(state).toContainText("The last test outcome is unknown");
+    await expect(panel.locator(".state-message-success")).toHaveCount(0);
+    await expect(panel.getByText("Current delivery evidence")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Send test message" })).toBeVisible();
+
+    // A successful test older than this connection is stale evidence.
+    await updateAssistantTest(fixture, "sent", new Date(fixture.activatedAt.getTime() - 1_000));
+    await page.reload();
+    await waitForHydration(page);
+    await expect(state).toContainText("Needs attention");
+    await expect(state).toContainText("The last successful test is older than this connection");
+    await expect(panel.locator(".state-message-success")).toHaveCount(0);
+
+    await updateAssistantTest(fixture, "failed", new Date());
+    await page.reload();
+    await waitForHydration(page);
+    await expect(state).toContainText("Needs attention");
+    await expect(state).toContainText("The last test failed");
+    await expect(panel.locator(".state-message-success")).toHaveCount(0);
+
+    // Only a current successful test with the active target is shown as
+    // current delivery evidence. The server still rechecks authorization.
+    await updateAssistantTest(fixture, "sent", new Date());
+    await page.reload();
+    await waitForHydration(page);
+    await expect(state).toContainText("Current delivery evidence");
+    await expect(state).toContainText("The server checks authorization again on every send.");
+    await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
+    await expect(panel.locator(".state-message-success")).toBeVisible();
+    await expectNoHorizontalScroll(page, 360);
+  } finally {
+    await removeAssistantFixture(fixture);
+  }
+});
+
+test("AR/EN mobile and desktop distinguish optional setup and unknown test evidence", async ({ browser }, testInfo) => {
+  test.setTimeout(180_000);
+  const optional = {
+    ar: { state: "غير مُعدّ (اختياري)", create: "إنشاء مساعد متجرك" },
+    en: { state: "Not set up (optional)", create: "Create Merchant Assistant" },
+  } as const;
+
+  for (const locale of ["ar", "en"] as const) {
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const page = await context.newPage();
+    await login(page, "owner-d@example.test", locale);
+    await openStore(page, "Store D", locale);
+    await openTelegramSettings(page, locale);
+    const panel = page.locator(".notification-panel");
+    await expect(panel.locator(".state-message")).toContainText(optional[locale].state);
+    await expect(panel.getByRole("button", { name: optional[locale].create })).toBeVisible();
+    await expect(panel.getByText("Current delivery evidence")).toHaveCount(0);
+    await expect(panel.getByText("أدلة التسليم الحالية")).toHaveCount(0);
+    await expectNoHorizontalScroll(page, 360);
+    await context.close();
+  }
+
+  const fixture = await seedAssistantFixture("unknown");
+  try {
+    for (const locale of ["ar", "en"] as const) {
+      for (const width of [360, 1280]) {
+        const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light" });
+        const page = await context.newPage();
+        await login(page, "owner-d@example.test", locale);
+        await openStore(page, fixture.storeName, locale);
+        await openTelegramSettings(page, locale);
+        const panel = page.locator(".notification-panel");
+        await expect(panel.locator(".state-message")).toContainText(
+          locale === "ar" ? "يحتاج إلى مراجعة" : "Needs attention",
+        );
+        await expect(panel.locator(".state-message")).toContainText(
+          locale === "ar" ? "نتيجة آخر اختبار غير معروفة" : "The last test outcome is unknown",
+        );
+        await expect(panel.locator(".state-message-success")).toHaveCount(0);
+        await expectNoHorizontalScroll(page, width);
+        await page.screenshot({
+          path: testInfo.outputPath(`assistant-unknown-${locale}-${width}.png`),
+          fullPage: true,
+        });
+        await context.close();
+      }
+    }
+  } finally {
+    await removeAssistantFixture(fixture);
   }
 });
 

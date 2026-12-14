@@ -8,6 +8,8 @@ import { postJson } from "./api";
 const labels = {
   ar: {
     title: "استلام محادثات العملاء", notification_bot: "بوت الإشعارات", store_bot: "بوت المتجر",
+    scope: "هذه الإعدادات لمحادثات العملاء فقط. احتياطي بوت المتجر لا يُستخدم لتنبيهات الطلبات أو التحويلات؛ تبقى تلك التنبيهات لمساعد متجرك أو لوحة التحكم.",
+    optional: "استلام المحادثات في تيليجرام اختياري ومنفصل عن جاهزية إشعارات المتجر.",
     consent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بهذا البوت.",
     storeBotConsent: "أوافق على استقبال رسائل العملاء في محادثتي الخاصة مع بوت المتجر عند عدم توفر بوت الإشعارات.",
     test: "إرسال رسالة اختبار", tested: "قبل تيليجرام رسالة الاختبار.",
@@ -19,6 +21,8 @@ const labels = {
   },
   en: {
     title: "Customer conversations", notification_bot: "Notification Bot", store_bot: "Store Bot",
+    scope: "These settings cover customer conversations only. Store Bot fallback is not used for order or transfer alerts; those stay on the Merchant Assistant or the Dashboard.",
+    optional: "Receiving conversations in Telegram is optional and separate from store notification readiness.",
     consent: "I agree to receive customer messages on the Telegram account linked to this bot.",
     storeBotConsent: "I agree to receive customer messages in my private Store Bot chat when the Notification Bot is unavailable.",
     test: "Send test message", tested: "Telegram accepted the test message.",
@@ -69,6 +73,8 @@ export function ConversationPairing({ csrf, locale, readiness, storeId }: {
   return (
     <section className="panel workspace-stack" id="conversation-pairing" aria-labelledby="conversation-pairing-title">
       <h2 id="conversation-pairing-title">{copy.title}</h2>
+      <p className="form-note">{copy.scope}</p>
+      <p className="form-note">{copy.optional}</p>
       <form className="workspace-stack" onSubmit={(event) => {
         event.preventDefault();
         void submit({ action: "policy", enabled, storeBotFallbackEnabled: fallback });

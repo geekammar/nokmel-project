@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
-import type { NotificationsCopy } from "@/i18n/notifications";
+import type { AssistantConnectionState, NotificationsCopy } from "@/i18n/notifications";
 import { myStoreCopy } from "@/i18n/my-store";
 
 type AttemptState =
@@ -112,6 +112,63 @@ export function NotificationBotPanel({
   const hasTarget = active && overview.target?.active && overview.target.generation === bot.generation;
   const polling =
     attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
+  const currentTestAt = bot?.lastTestAt && bot.activatedAt &&
+    new Date(bot.lastTestAt).getTime() >= new Date(bot.activatedAt).getTime()
+    ? new Date(bot.lastTestAt)
+    : null;
+  const testOutcome = bot?.lastTestStatus === "sent"
+    ? currentTestAt ? "current" as const : "stale" as const
+    : bot?.lastTestStatus === "unknown"
+      ? "unknown" as const
+      : bot?.lastTestStatus === "failed"
+        ? "failed" as const
+        : "none" as const;
+  const eventCounts = overview.eventCounts;
+  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
+  const attemptProblem = attempt?.state === "expired"
+    ? copy.expired
+    : attempt?.state === "ambiguous"
+      ? copy.ambiguous
+      : attempt?.state === "superseded"
+        ? copy.superseded
+        : null;
+  const connectionState: AssistantConnectionState = !bot
+    ? "unconfigured"
+    : bot.status === "revoked"
+      ? "revoked"
+      : bot.status === "linking"
+        ? attempt?.state === "candidate_recorded"
+          ? "awaiting_confirm"
+          : attempt?.state === "awaiting_telegram"
+            ? "awaiting_start"
+            : attemptProblem
+              ? "attention"
+              : "creating"
+        : !hasTarget || failedDeliveries > 0
+          ? "attention"
+          : testOutcome === "current"
+            ? "ready"
+            : testOutcome === "none"
+              ? "connected_untested"
+              : "attention";
+  const stateMessage = connectionState === "ready"
+    ? "success" as const
+    : connectionState === "attention" || connectionState === "revoked"
+      ? "warning" as const
+      : "info" as const;
+  const stateDetail = connectionState === "attention"
+    ? attemptProblem ?? (!hasTarget
+      ? copy.statusNoTarget
+      : failedDeliveries > 0
+        ? copy.statusAttention
+        : testOutcome === "stale"
+          ? copy.testResultStale
+          : testOutcome === "unknown"
+            ? copy.testResultUnknown
+            : testOutcome === "failed"
+              ? copy.testResultFailed
+              : copy.stateHelp.attention)
+    : copy.stateHelp[connectionState];
 
   useEffect(() => {
     if (!polling || disabled || !approved) return;
@@ -134,6 +191,36 @@ export function NotificationBotPanel({
       window.clearInterval(timer);
     };
   }, [polling, storeId, disabled, approved]);
+
+  // Returning from Telegram, another tab or a reload reads the same server
+  // status. This never starts, renews or replaces an attempt.
+  useEffect(() => {
+    if (disabled || !approved) return;
+    let inflight = false;
+    const resume = async () => {
+      if (document.visibilityState !== "visible" || inflight) return;
+      inflight = true;
+      try {
+        const response = await fetch(`/api/stores/${storeId}/notifications`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const payload = (await response.json()) as { overview: Overview };
+        setOverview(payload.overview);
+      } catch {
+        // Keep the last verified state when the resume read fails.
+      } finally {
+        inflight = false;
+      }
+    };
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [storeId, disabled, approved]);
 
   function fail(caught: unknown) {
     setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
@@ -290,16 +377,15 @@ export function NotificationBotPanel({
         timeStyle: "short",
       }).format(new Date(bot.lastTestAt))
     : copy.neverTested;
-  const testLabel =
-    bot?.lastTestStatus === "sent"
-      ? copy.testSent
-      : bot?.lastTestStatus === "unknown"
-        ? copy.testUnknown
-        : bot?.lastTestStatus === "failed"
-          ? copy.testFailed
-          : lastTest;
-  const eventCounts = overview.eventCounts;
-  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
+  const testLabel = testOutcome === "current"
+    ? copy.testResultCurrent
+    : testOutcome === "stale"
+      ? copy.testResultStale
+      : testOutcome === "unknown"
+        ? copy.testResultUnknown
+        : testOutcome === "failed"
+          ? copy.testResultFailed
+          : copy.testResultNone;
   const recoverable = new Set(["unknown", "failed", "superseded", "abandoned"]);
   const eventStatusLabels: Record<string, string> = {
     pending: copy.counts.pending,
@@ -311,26 +397,28 @@ export function NotificationBotPanel({
     abandoned: copy.counts.abandoned,
   };
 
+  const managedPanelVisible = !disabled && managed && approved && owner && !active && !polling;
+
   return (
     <section className="panel notification-panel" aria-labelledby="notifications-title">
+      <p className="form-note">{copy.assistantLabel}</p>
       <h2 id="notifications-title">{copy.title}</h2>
       <p className="muted">{copy.description}</p>
+      <p className="form-note">{copy.optionalNote}</p>
 
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
 
+      <div className="channel-state">
+        <StateMessage kind={stateMessage}>
+          <strong>{copy.states[connectionState]}</strong>
+          {" — "}
+          {stateDetail}
+        </StateMessage>
+        <p className="form-note">{copy.dashboardNote}</p>
+      </div>
+
       {bot && bot.status !== "revoked" ? (
         <div className="channel-state">
-          {active ? (
-            !hasTarget ? (
-              <StateMessage kind="warning">{settingsCopy.notificationNoTarget}</StateMessage>
-            ) : failedDeliveries > 0 ? (
-              <StateMessage kind="warning">{copy.statusAttention}</StateMessage>
-            ) : (
-              <StateMessage kind="info">{settingsCopy.notificationLinked}</StateMessage>
-            )
-          ) : (
-            <StateMessage kind="info">{copy.linking}</StateMessage>
-          )}
           <dl className="detail-list">
             <div>
               <dt>{copy.botLabel}</dt>
@@ -348,15 +436,16 @@ export function NotificationBotPanel({
             </div>
             <div>
               <dt>{copy.lastTest}</dt>
+              <dd dir="auto">{lastTest}</dd>
+            </div>
+            <div>
+              <dt>{copy.testResult}</dt>
               <dd dir="auto">{testLabel}</dd>
             </div>
           </dl>
+          <p className="form-note">{copy.testReadinessNote}</p>
         </div>
       ) : null}
-      {!bot ? (
-        <StateMessage kind="info">{copy.statusNoBot}</StateMessage>
-      ) : null}
-      {bot?.status === "revoked" ? <StateMessage kind="warning">{copy.revoked}</StateMessage> : null}
 
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
@@ -364,10 +453,10 @@ export function NotificationBotPanel({
       {!disabled && (approved || active) ? (
         <>
           {managed && !owner && !active && !polling ? <p className="form-note">{settingsCopy.linkingOwner}</p> : null}
-          {managed && approved && owner && !active && !polling ? (
+          {managedPanelVisible ? (
             <ManagedBotPanel storeId={storeId} purpose="merchant" csrf={csrf} locale={locale} errors={errors} />
           ) : null}
-          {attempt ? (
+          {attempt && !managedPanelVisible ? (
             <div className="channel-state">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
                 <>
