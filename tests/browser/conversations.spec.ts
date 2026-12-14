@@ -590,9 +590,45 @@ test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
   await expect(settings.getByText(/not used for order or transfer alerts/)).toBeVisible();
   await expect(settings.getByText(/optional and separate from store notification readiness/)).toBeVisible();
   const storeBot = settings.getByRole("group", { name: "Store Bot", exact: true });
-  await expect(storeBot.getByRole("button", { name: "Use existing link" })).toBeDisabled();
+  // Without a confirmed owner link there is no one-action reuse; only the
+  // secure pairing journey is offered.
+  await expect(storeBot.getByRole("button", { name: "Use existing link" })).toHaveCount(0);
   await storeBot.getByRole("button", { name: "Pair through Telegram" }).click();
   await expectSettled(storeBot.getByRole("link", { name: "Open Telegram" }))
     .toHaveAttribute("href", /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=conv_/);
   await expect(storeBot.getByRole("button", { name: "Confirm pairing and consent" })).toBeDisabled();
+});
+
+test("the Merchant Assistant card states the server-computed conversation destination and consent state", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "inbox-b@example.test", "en");
+  await openStore(page, stores.other.en, "en");
+  await page.goto(`/en/app/stores/${storeIdOf(page)}/settings/telegram`);
+  const panel = page.locator(".notification-panel");
+  await expectSettled(panel.getByRole("heading", { name: "Merchant Assistant" })).toBeVisible();
+  // The server-computed destination is shown next to the assistant card and
+  // the assistant is marked conversation-ready from its consent binding.
+  await expect(panel.getByText(/Customer conversations currently go to/)).toBeVisible();
+  await expect(panel.getByText(/Merchant Assistant — Assistant: Ready/)).toBeVisible();
+  await expect(panel.getByText(/ready to receive customer conversations/)).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+
+  // The same page in Arabic states the same server truth.
+  await page.goto(`/ar/app/stores/${storeIdOf(page)}/settings/telegram`);
+  await expectSettled(panel.getByRole("heading", { name: "مساعد متجرك" })).toBeVisible();
+  await expect(panel.getByText(/محادثات العملاء تصل الآن إلى/)).toBeVisible();
+  await expect(panel.getByText(/المساعد جاهز لاستقبال محادثات العملاء/)).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
+});
+
+test("a store without a conversation-ready assistant shows the honest destination", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  await page.goto(`/en/app/stores/${storeIdOf(page)}/settings/telegram`);
+  const panel = page.locator(".notification-panel");
+  await expectSettled(panel.getByRole("heading", { name: "Merchant Assistant" })).toBeVisible();
+  await expect(panel.getByText(/Customer conversations currently go to/)).toBeVisible();
+  await expect(panel.getByText(/Dashboard only — Assistant: Not configured/)).toBeVisible();
+  await expectNoHorizontalScroll(page, 360);
 });

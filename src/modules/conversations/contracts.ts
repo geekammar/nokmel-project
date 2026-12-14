@@ -4,11 +4,12 @@ import type { Principal } from "@/modules/identity";
 export type SenderRole = "buyer" | "merchant";
 export type ConversationStatus = "waiting_for_merchant" | "waiting_for_buyer" | "closed";
 export type ContextRef =
-  | { kind: "store" | "cart" }
+  | { kind: "store" | "cart" | "shipping" }
   | { kind: "product" | "order"; id: string };
 export type ContextSnapshot =
   | { kind: "store" }
   | { kind: "cart"; itemCount: number }
+  | { kind: "shipping"; itemCount: number }
   | { kind: "product"; nameAr: string; nameEn: string; priceMinor?: number }
   | { kind: "order"; number: string };
 

@@ -166,7 +166,7 @@ async function entryTarget(
   const [session] = await tx.select().from(channelBuyerSessions).where(and(
     eq(channelBuyerSessions.storeId, storeId), eq(channelBuyerSessions.buyerId, buyerId),
   )).for("share");
-  const entry = /^cv:e:(store|cart|order):(\d+)$/.exec(data);
+  const entry = /^cv:e:(store|cart|order|shipping):(\d+)$/.exec(data);
   const legacy = decodeChannelCallback(data);
   const revision = entry ? Number(entry[2]) : legacy?.action === "ask_seller" ? legacy.revision : null;
   if (!session || session.navigationRevision !== revision || session.activeMessageId !== messageId) throw badReply();
@@ -177,6 +177,11 @@ async function entryTarget(
     case "cart":
       if (session.view !== "cart") throw badReply();
       return { target: { context: { kind: "cart" } } };
+    case "shipping":
+      // The "Other / my area is not listed" delivery-zone selection. The cart
+      // stays untouched; this opens an explicit shipping inquiry, never an order.
+      if (session.view !== "checkout" || session.checkoutStep !== "zone") throw badReply();
+      return { target: { context: { kind: "shipping" } } };
     case "order": {
       if (session.view !== "orders" || !session.lastOrderId) throw badReply();
       const order = await getBuyerOrder(tx, { storeId, buyerId }, session.lastOrderId);
@@ -244,7 +249,10 @@ export async function interceptConversationUpdate(
     prompt = await findPlainPrompt(db, relayPromptScope(bot, chatId), message.messageId);
     if (!prompt) return null;
     const shopping = await shoppingInput(db, bot, chatId);
-    if (shopping.busy || shopping.revision !== prompt.inputRevision) return null;
+    // The shipping-inquiry prompt is the checkout screen's own explicit input:
+    // a pending zone selection does not block the address it asks for.
+    const shippingPrompt = prompt.context?.kind === "shipping";
+    if ((shopping.busy && !shippingPrompt) || shopping.revision !== prompt.inputRevision) return null;
   }
   if (native && !marked && !mapping && !prompt && !entry && !data.startsWith("cv:")) return null;
   // A native reply to a conversation card the assistant can no longer map is

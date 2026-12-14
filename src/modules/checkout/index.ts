@@ -64,6 +64,8 @@ export {
   setCartItemQuantityTx,
   setCartPaymentMethod,
   setCartPaymentMethodTx,
+  setCartOtherArea,
+  setCartOtherAreaTx,
   setCartZone,
   setCartZoneTx,
   skipCartField,

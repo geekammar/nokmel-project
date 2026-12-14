@@ -514,6 +514,7 @@ export async function setCartZoneTx(
     .update(checkoutCarts)
     .set({
       zoneId,
+      otherAreaSelected: false,
       addressText: input.clearAddress ? null : undefined,
       revision: cart.revision + 1,
       updatedAt: now,
@@ -527,6 +528,47 @@ export async function setCartZone(
   input: { zoneId: unknown; now?: Date },
 ): Promise<void> {
   await db.transaction(async (tx) => setCartZoneTx(tx, actor, input));
+}
+
+/**
+ * Selects "Other / my area is not listed" for delivery. Only an authoritative
+ * configured fee can reach a payable quote; the caller must route unknown-fee
+ * selections to the shipping inquiry instead.
+ */
+export async function setCartOtherAreaTx(
+  tx: Executor,
+  actorInput: unknown,
+  input: { now?: Date; clearAddress?: boolean },
+): Promise<void> {
+  const actor = assertBuyerActor(actorInput);
+  const now = input.now ?? new Date();
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (policy.delivery.mode !== "shipping") {
+    throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+  }
+  if (policy.delivery.otherArea.feeMinor === null) {
+    throw new AppError("other_area_fee_missing", 409);
+  }
+  const cart = await ensureOpenCartTx(tx, actor, now);
+  if (cart.otherAreaSelected) return;
+  await tx
+    .update(checkoutCarts)
+    .set({
+      otherAreaSelected: true,
+      zoneId: null,
+      addressText: input.clearAddress ? null : undefined,
+      revision: cart.revision + 1,
+      updatedAt: now,
+    })
+    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
+}
+
+export async function setCartOtherArea(
+  db: Database,
+  actor: unknown,
+  input: { now?: Date; clearAddress?: boolean },
+): Promise<void> {
+  await db.transaction(async (tx) => setCartOtherAreaTx(tx, actor, input));
 }
 
 export async function setCartPaymentMethodTx(

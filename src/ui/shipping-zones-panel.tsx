@@ -27,6 +27,7 @@ export function ShippingZonesPanel({
   labels,
   errors,
   disabled,
+  otherAreaFeeMinor,
 }: {
   storeId: string;
   zones: Zone[];
@@ -36,6 +37,7 @@ export function ShippingZonesPanel({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  otherAreaFeeMinor: number | null;
 }) {
   const [addOpen, setAddOpen] = useState(false);
   return (
@@ -79,8 +81,92 @@ export function ShippingZonesPanel({
           </button>
         </div>
       )}
+      {disabled ? null : (
+        <OtherAreaForm
+          storeId={storeId}
+          csrf={csrf}
+          copy={copy}
+          common={common}
+          errors={errors}
+          feeMinor={otherAreaFeeMinor}
+        />
+      )}
       <p className="form-note">{copy.disabledNote}</p>
     </section>
+  );
+}
+
+function OtherAreaForm({
+  storeId,
+  csrf,
+  copy,
+  common,
+  errors,
+  feeMinor,
+}: {
+  storeId: string;
+  csrf: string;
+  copy: CatalogCopy["zones"];
+  common: CatalogCopy["common"];
+  errors: Record<string, string>;
+  feeMinor: number | null;
+}) {
+  const router = useRouter();
+  const [fee, setFee] = useState(feeMinor === null ? "" : moneyInputValue(feeMinor));
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = fee.trim();
+    const nextFee = trimmed === "" ? null : parseMoneyInput(trimmed);
+    if (nextFee === null && trimmed !== "") {
+      setError(errorMessage(errors, "invalid_input"));
+      return;
+    }
+    setPending(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await postJson(
+        `/api/stores/${storeId}/shipping/other-area`,
+        { feeMinor: nextFee, operationKey: crypto.randomUUID() },
+        { csrf },
+      );
+      setStatus(nextFee === null ? copy.otherAreaCleared : copy.otherAreaSaved);
+      router.refresh();
+    } catch (caught) {
+      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="subform" onSubmit={save} noValidate>
+      <h3>{copy.otherAreaTitle}</h3>
+      <p className="muted">{copy.otherAreaDescription}</p>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="other-area-fee">{copy.otherAreaFee}</label>
+          <input
+            id="other-area-fee"
+            inputMode="decimal"
+            dir="ltr"
+            value={fee}
+            onChange={(event) => setFee(event.target.value)}
+            disabled={pending}
+          />
+          <p className="form-note">{copy.otherAreaFeeHint}</p>
+        </div>
+      </div>
+      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
+      {status ? <StateMessage kind="success">{status}</StateMessage> : null}
+      <button className="button button-small" type="submit" disabled={pending}>
+        {pending ? common.saving : copy.otherAreaSave}
+      </button>
+    </form>
   );
 }
 

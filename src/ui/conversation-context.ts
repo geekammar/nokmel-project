@@ -28,6 +28,8 @@ export function conversationContextLabel(
       return copy.context.store;
     case "cart":
       return copy.context.cartCount.replace("{{count}}", String(context.itemCount));
+    case "shipping":
+      return copy.context.shipping.replace("{{count}}", String(context.itemCount));
     case "product":
       return `${copy.context.product}: ${locale === "ar" ? context.nameAr : context.nameEn}`;
     case "order":

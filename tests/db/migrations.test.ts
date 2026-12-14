@@ -62,7 +62,7 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
         values (${user.id}, 'founder.mfa.verify', ${user.id}, 'succeeded', 'routine')
       `);
       const snapshot = () => db.execute(sql`
-        select to_jsonb(o) as "order", to_jsonb(s) as store,
+        select to_jsonb(o) - 'other_area_selected' as "order", to_jsonb(s) - 'other_area_shipping_fee_minor' as store,
                to_jsonb(a) - 'discovery_store_id' - 'discovery_evidence_id' as audit
         from orders o join stores s on s.id = o.store_id
         cross join administrative_audit_events a where o.id = ${fixture.order.id} and a.actor_user_id = ${user.id}
@@ -135,9 +135,9 @@ test("0030 keeps an active 0029 store and its unconfirmed quote compatible witho
             'quantity', 1, 'unitPriceMinor', 3000, 'lineTotalMinor', 3000))
         from cart cross join sku
       `);
-      const before = await db.execute(sql`select * from orders where id = ${fixture.order.id}`);
+      const before = await db.execute(sql`select to_jsonb(o) - 'other_area_selected' as row from orders o where o.id = ${fixture.order.id}`);
       await migrateDatabase(database.url, migrations);
-      expect(await db.execute(sql`select * from orders where id = ${fixture.order.id}`)).toEqual(before);
+      expect(await db.execute(sql`select to_jsonb(o) - 'other_area_selected' as row from orders o where o.id = ${fixture.order.id}`)).toEqual(before);
       const [state] = await db.execute(sql`
         select s.status, s.order_intake_enabled, s.order_intake_revision, q.order_intake_revision as quote_revision
         from stores s join checkout_quotes q on q.store_id = s.id where q.checkout_key = ${checkoutKey}
@@ -239,7 +239,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(33);
+    expect(Number(before[0].count)).toBe(34);
   } finally {
     await firstConnection.close();
   }
@@ -251,7 +251,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(33);
+    expect(Number(after[0].count)).toBe(34);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -348,23 +348,24 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'pickup_instructions_en', 'pickup_customer_name_requirement',
               'pickup_customer_phone_requirement', 'quantity_selection_enabled',
               'inventory_tracking_enabled', 'inventory_tracking_reviewed_at',
-              'delivery_customer_name_requirement', 'order_intake_enabled', 'order_intake_revision'
+              'delivery_customer_name_requirement', 'order_intake_enabled', 'order_intake_revision',
+              'other_area_shipping_fee_minor'
             ))
             and not (table_name = 'checkout_carts' and column_name in (
-              'customer_name_skipped', 'customer_phone_skipped'
+              'customer_name_skipped', 'customer_phone_skipped', 'other_area_selected'
             ))
             and not (table_name = 'checkout_quotes' and column_name in (
               'customer_name', 'customer_phone', 'address_text', 'zone_id',
               'zone_name_ar', 'zone_name_en', 'fulfillment_method',
               'pickup_instructions_ar', 'pickup_instructions_en',
               'customer_name_requirement', 'customer_phone_requirement', 'quantity_limit',
-              'inventory_tracking', 'order_intake_revision'
+              'inventory_tracking', 'order_intake_revision', 'other_area_selected'
             ))
             and not (table_name = 'orders' and column_name in (
               'customer_name', 'customer_phone', 'address_text', 'zone_id',
               'zone_name_ar', 'zone_name_en', 'fulfillment_method',
               'pickup_instructions_ar', 'pickup_instructions_en', 'ready_for_pickup_at',
-              'inventory_tracking'
+              'inventory_tracking', 'other_area_selected'
             ))
           order by table_name, ordinal_position
       `);
@@ -382,8 +383,11 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
             and con.conname !~ '^(stores|checkout_quotes)_order_intake_'
+            and con.conname !~ '^(checkout_carts|checkout_quotes|orders)_other_area_zone$'
+            and con.conname <> 'stores_other_area_fee_nonnegative'
             and con.conname !~ '^(orders|checkout_quotes)_(customer_name|customer_phone|address_text|zone_id|zone_name_ar|zone_name_en|fulfillment_method|pickup_instructions_ar|pickup_instructions_en|customer_name_requirement|customer_phone_requirement|quantity_limit|inventory_tracking)_not_null$'
             and con.conname !~ '^checkout_carts_customer_(name|phone)_skipped_not_null$'
+            and con.conname !~ '^(checkout_carts|checkout_quotes|orders)_other_area_selected_not_null$'
             and con.conname !~ '^stores_(fulfillment_method|pickup_instructions_ar|pickup_instructions_en|pickup_customer_name_requirement|pickup_customer_phone_requirement|quantity_selection_enabled|inventory_tracking_enabled|delivery_customer_name_requirement)_not_null$'
           order by c.relname, con.conname
       `);
@@ -797,7 +801,8 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
     try {
       const fixture = await seedConversationFixture(db);
       const legacyRows = () => db.execute(sql`
-        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' as store, to_jsonb(o) as "order"
+        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' - 'other_area_shipping_fee_minor' as store,
+               to_jsonb(o) - 'other_area_selected' as "order"
         from stores s join orders o on o.store_id = s.id
         where o.id = ${fixture.order.id}
       `);
@@ -807,7 +812,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 33 });
+      expect(ledger).toEqual({ count: 34 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -1030,10 +1035,11 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       });
 
       // Seed a legacy interrupted linking managed merchant bot whose attempt expired before confirmation.
-      const [linkingMerchantStore] = await db.insert(stores).values({
-        name: "Legacy Linking Merchant Store",
-        createdBy: fixture.first.user.id,
-      }).returning();
+      const [linkingMerchantStore] = await db.execute<{ id: string }>(sql`
+        insert into stores (name, created_by)
+        values ('Legacy Linking Merchant Store', ${fixture.first.user.id})
+        returning id
+      `);
       await db.insert(memberships).values({
         storeId: linkingMerchantStore.id,
         userId: fixture.first.user.id,
@@ -1241,10 +1247,11 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       // while flipped widget env (incompatible config) fails closed!
       for (const widgetFlag of [false, true] as const) {
         vi.stubEnv("TELEGRAM_QUANTITY_WIDGET_ENABLED", widgetFlag ? "true" : "false");
-        const [wStore] = await db.insert(stores).values({
-          name: `Widget-${String(widgetFlag)} Store`,
-          createdBy: fixture.first.user.id,
-        }).returning();
+        const [wStore] = await db.execute<{ id: string }>(sql`
+          insert into stores (name, created_by)
+          values (${`Widget-${String(widgetFlag)} Store`}, ${fixture.first.user.id})
+          returning id
+        `);
         await db.insert(memberships).values({
           storeId: wStore.id,
           userId: fixture.first.user.id,

@@ -63,7 +63,7 @@ export default async function MerchantTelegramSettingsPage({
       isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
     const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
       getTelegramChannelStatus(db, principal, storeId),
-      conversationsApplicable ? loadConversationRouteReadiness(db, storeId) : Promise.resolve(null),
+      conversationsApplicable ? loadConversationRouteReadiness(db, storeId, undefined, principal.userId) : Promise.resolve(null),
     ]);
     channelStatus = nextChannelStatus;
     conversationReadiness = nextConversationReadiness;

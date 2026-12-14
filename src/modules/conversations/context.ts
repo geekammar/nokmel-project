@@ -10,7 +10,10 @@ export async function snapshot(
   switch (context.kind) {
     case "store":
       return { kind: "store" };
-    case "cart": {
+    case "cart":
+    case "shipping": {
+      // A shipping inquiry is anchored to the preserved cart; it is never a
+      // placed order and carries no payable fee.
       const [row] = await tx.select({ count: sql<number>`coalesce(sum(${checkoutCartItems.quantity}), 0)::int` })
         .from(checkoutCarts)
         .innerJoin(checkoutCartItems, and(
@@ -19,7 +22,7 @@ export async function snapshot(
         ))
         .where(and(eq(checkoutCarts.storeId, storeId), eq(checkoutCarts.buyerId, buyerId),
           eq(checkoutCarts.status, "open")));
-      return { kind: "cart", itemCount: row.count };
+      return { kind: context.kind, itemCount: row.count };
     }
     case "product": {
       const [product] = await tx.select({

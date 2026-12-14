@@ -56,6 +56,7 @@ export function StoreSettingsForm({
   disabled,
   pickup,
   showShipping,
+  conversationsEnabled,
 }: {
   storeId: string;
   settings: Settings;
@@ -69,6 +70,7 @@ export function StoreSettingsForm({
   disabled: boolean;
   pickup: boolean;
   showShipping: boolean;
+  conversationsEnabled: boolean;
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState(settings.nameAr);
@@ -386,13 +388,21 @@ export function StoreSettingsForm({
             </p>
           </div>
           <div className="field">
-            <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات" : "Product inquiry recipient"}</label>
+            <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات (إشعار قديم أحادي الاتجاه)" : "Product inquiry recipient (legacy one-way alert)"}</label>
             <select id="inquiry-recipient" value={inquiryRecipient} disabled={disabled || pending}
               onChange={(event) => setInquiryRecipient(event.target.value === "notification" ? "notification" : "storefront")}>
               <option value="storefront">{locale === "ar" ? "الحساب المرتبط ببوت المتجر" : "Account linked to the storefront bot"}</option>
               <option value="notification">{locale === "ar" ? "الحساب المرتبط ببوت الإشعارات" : "Account linked to the notification bot"}</option>
             </select>
-            <p className="form-note">{locale === "ar" ? "اربط حساب المستلم بالبوت المحدد قبل استقبال الاستفسارات." : "Link the recipient account to the selected bot before receiving inquiries."}</p>
+            <p className="form-note" id="inquiry-recipient-hint">
+              {conversationsEnabled
+                ? locale === "ar"
+                  ? "مسار قديم لتنبيه «اسأل البائع» وجهة الاتصال فقط. لا يتحكم في محادثات العملاء ثنائية الاتجاه؛ تُدار محادثات العملاء من إعدادات تيليجرام."
+                  : "Legacy one-way Ask Seller and contact destination only. It does not control two-way customer conversations; those are managed in Telegram settings."
+                : locale === "ar"
+                  ? "اربط حساب المستلم بالبوت المحدد قبل استقبال الاستفسارات."
+                  : "Link the recipient account to the selected bot before receiving inquiries."}
+            </p>
           </div>
         </div>
       </details>

@@ -27,6 +27,7 @@ import {
   prepareCheckoutQuoteTx,
   quantityLimitExceeded,
   setCartItemQuantityTx,
+  setCartOtherAreaTx,
   setCartPaymentMethodTx,
   setCartZoneTx,
   skipCartFieldTx,
@@ -368,6 +369,7 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
     error.code === "cart_unavailable" ||
     error.code === "checkout_incomplete" ||
     error.code === "checkout_field_unavailable" ||
+    error.code === "other_area_fee_missing" ||
     error.code === "zone_unavailable"
   ) {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
@@ -932,6 +934,22 @@ export async function routeCallback(
       }
       try {
         await setCartZoneTx(executor, actor, { zoneId: callback.id, clearAddress: true, now });
+      } catch (error) {
+        const failure = checkoutFailure(error, session);
+        if (failure) return failure;
+        throw error;
+      }
+      return advanceCheckout(executor, session, actor, now);
+    }
+    case "zone_other": {
+      if (session.view !== "checkout" || session.checkoutStep !== "zone") {
+        return { patch: {}, notice: "stale_menu" };
+      }
+      if ((await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+        return advanceCheckout(executor, session, actor, now);
+      }
+      try {
+        await setCartOtherAreaTx(executor, actor, { clearAddress: true, now });
       } catch (error) {
         const failure = checkoutFailure(error, session);
         if (failure) return failure;

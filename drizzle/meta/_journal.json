@@ -232,6 +232,13 @@
       "when": 1797200274351,
       "tag": "0032_provider_bot_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797281475316,
+      "tag": "0033_other_area_shipping",
+      "breakpoints": true
     }
   ]
 }

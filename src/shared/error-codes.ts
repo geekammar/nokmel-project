@@ -69,6 +69,7 @@ export const errorCodes = [
   "quantity_limit_exceeded",
   "out_of_stock",
   "zone_unavailable",
+  "other_area_fee_missing",
   "order_state_invalid",
   "order_stock_conflict",
   "order_return_not_allowed",

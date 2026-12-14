@@ -7,6 +7,7 @@ import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { AppError } from "@/modules/identity";
+import { conversationsEnabled } from "@/modules/conversations";
 import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { ReturnSection } from "@/ui/return-section";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
@@ -68,6 +69,7 @@ export default async function MerchantStorefrontSettingsPage({
         disabled={readOnly}
         pickup={settings.fulfillmentMethod === "pickup"}
         showShipping={showShipping}
+        conversationsEnabled={conversationsEnabled(storeId)}
       />
     </div>
   );

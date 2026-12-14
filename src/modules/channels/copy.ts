@@ -54,6 +54,7 @@ export type ChannelBotCopy = {
   chooseZone: string;
   searchShippingZones: string;
   noZoneMatches: string;
+  otherArea: string;
   editName: string;
   editPhone: string;
   editAddress: string;
@@ -179,6 +180,7 @@ const ar: ChannelBotCopy = {
   chooseZone: "فين هنوصل طلبك؟ اختار نطاق الشحن أو اكتب اسم المحافظة أو المدينة.",
   searchShippingZones: "اكتب اسم المحافظة أو المدينة لتضييق النتائج.",
   noZoneMatches: "الوجهة المكتوبة لا تطابق نطاق شحن متاح. جرّب اسم محافظة أو مدينة أخرى.",
+  otherArea: "منطقتي غير مدرجة",
   editName: "تعديل الاسم",
   editPhone: "تعديل الهاتف",
   editAddress: "تعديل العنوان",
@@ -306,6 +308,7 @@ const en: ChannelBotCopy = {
   chooseZone: "Where should we deliver? Choose a zone or type the governorate or city.",
   searchShippingZones: "Type the governorate or city to narrow the list.",
   noZoneMatches: "No delivery zone matches. Try another governorate or city name.",
+  otherArea: "My area is not listed",
   editName: "Edit name",
   editPhone: "Edit phone",
   editAddress: "Edit address",

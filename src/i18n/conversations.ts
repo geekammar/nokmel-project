@@ -82,6 +82,7 @@ export type ConversationsCopy = {
     product: string;
     order: string;
     cartCount: string;
+    shipping: string;
   };
   delivery: {
     label: string;
@@ -215,6 +216,7 @@ const ar: ConversationsCopy = {
     product: "منتج",
     order: "طلب",
     cartCount: "سلة المشتري · {{count}} منتج",
+    shipping: "استفسار توصيل · سلة المشتري · {{count}} منتج",
   },
   delivery: {
     label: "حالة التسليم",
@@ -381,6 +383,7 @@ const en: ConversationsCopy = {
     product: "Product",
     order: "Order",
     cartCount: "Customer cart · {{count}} item(s)",
+    shipping: "Shipping inquiry · Customer cart · {{count}} item(s)",
   },
   delivery: {
     label: "Delivery status",
