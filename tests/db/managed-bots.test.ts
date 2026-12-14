@@ -437,3 +437,18 @@ test("explicit existing assistant recovery accepts a fresh matching manager upda
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
   expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
 });
+
+
+test("owner-only restriction rejection prevents publishing assistant webhook", async () => {
+  const f = await fixture();
+  const req = f.request("merchant");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+  const botId = 42995;
+  f.botNames.set(String(botId), username);
+  await f.event("merchant", { message: message(42, { managed_bot_created: { bot: { id: botId, is_bot: true, username } } }) });
+  f.managerProvider.restrictManagedBotToOwner.mockRejectedValueOnce(new TelegramProviderError("provider_rejected"));
+  await expect(provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider })).rejects.toMatchObject({status:502});
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+});

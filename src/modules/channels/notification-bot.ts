@@ -299,6 +299,7 @@ export async function startNotificationBotLink(
     rotate?: boolean;
     now?: Date;
     managedProvisioningId?: string;
+    ensureOwnerOnly?: () => Promise<void>;
     recoverExactConfig?: boolean;
   },
 ): Promise<StartedNotificationBot> {
@@ -615,6 +616,9 @@ export async function startNotificationBotLink(
     });
 
     try {
+      // Restriction is a provider mutation: only do it after global bot identity
+      // reservation and admission, never on a competing store/role claim.
+      if (managedInput && input.ensureOwnerOnly) await input.ensureOwnerOnly();
       await input.provider.setWebhook({
         token,
         url: currentBot.webhookUrl,

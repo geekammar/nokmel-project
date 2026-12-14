@@ -254,21 +254,17 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     if (token.split(":")[0] !== attempt.childBotId) {
       throw new AppError("channel_provider_error", 502);
     }
-    if (input.purpose === "merchant") {
-      await input.managerProvider.restrictManagedBotToOwner({ token: manager.token, botId: attempt.childBotId });
-    }
   } catch (error) {
     if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
     throw error;
   }
-  const start = input.purpose === "storefront" ? startTelegramBotLink : startNotificationBotLink;
   const originalExpiry = attempt.createdAt.getTime() + LINK_ATTEMPT_TTL_MS;
   // A renewed proof must not replay the completed or expired operation.
   const hash = createHash("sha256").update(`${attempt.id}:${attempt.expiresAt.getTime()}`).digest("hex");
   const operationKey = attempt.expiresAt.getTime() === originalExpiry
     ? attemptId
     : `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-  return start(db, input.owner, {
+  const common = {
     storeId: input.storeId,
     botToken: token,
     operationKey,
@@ -276,5 +272,8 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     appOrigin: manager.origin,
     provider: input.provider,
     now,
-  });
+  };
+  return input.purpose === "merchant"
+    ? startNotificationBotLink(db, input.owner, { ...common, ensureOwnerOnly: () => input.managerProvider.restrictManagedBotToOwner({ token: manager.token, botId: attempt.childBotId! }) })
+    : startTelegramBotLink(db, input.owner, common);
 }
