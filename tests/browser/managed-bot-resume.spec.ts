@@ -689,6 +689,7 @@ test("an older delayed overview GET cannot overwrite a newer mutation result", a
     await page.getByRole("button", { name: "Send test message" }).click();
     await expect(page.getByText("The test message was sent.")).toBeVisible();
     expect(csrfHeader).toBeTruthy();
+    await expect(page.getByRole("button", { name: "Send test message" })).toBeDisabled();
 
     // The older read resolves afterwards carrying pre-mutation evidence.
     behavior.payload = assistantOverview(fixture, "failed", new Date());
@@ -696,6 +697,7 @@ test("an older delayed overview GET cannot overwrite a newer mutation result", a
 
     // The mutation-scheduled refresh then resolves with post-mutation evidence.
     await expect.poll(() => behavior.held.length).toBe(2);
+    await expect(page.getByRole("button", { name: "Send test message" })).toBeDisabled();
     behavior.payload = assistantOverview(fixture, "sent", new Date());
     await behavior.held[1]();
 
