@@ -914,11 +914,16 @@ test("notification panel reads never provision on reload, focus or another tab",
   await expect(page.locator(".notification-panel")).toBeVisible();
   await page.reload();
   await waitForHydration(page);
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("focus"));
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(() => overviewGets).toBeGreaterThan(0);
+  await page.bringToFront();
+  // React props may attach before passive effects register their listeners.
+  // Re-issue the focus/visibility stimulus until the overview read is observed.
+  await expect.poll(async () => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    return overviewGets;
+  }, { timeout: 15_000 }).toBeGreaterThan(0);
 
   const secondTab = await context.newPage();
   watch(secondTab);
