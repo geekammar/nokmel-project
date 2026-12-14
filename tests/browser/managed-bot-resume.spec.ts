@@ -210,6 +210,73 @@ async function removeAssistantFixture(fixture: AssistantFixture) {
   }
 }
 
+// A synthetic overview payload for controlled route interception. The payload
+// mirrors the public DTO shape returned by GET /api/stores/:id/notifications.
+function assistantOverview(
+  fixture: AssistantFixture,
+  lastTestStatus: "sent" | "unknown" | "failed" | null,
+  lastTestAt: Date | null,
+): { overview: unknown } {
+  return {
+    overview: {
+      bot: {
+        id: fixture.botId,
+        status: "active",
+        generation: 1,
+        botUsername: `assistant_${fixture.storeId.slice(0, 8)}_bot`,
+        linkedTelegramUsername: "fixture_merchant",
+        activatedAt: fixture.activatedAt.toISOString(),
+        lastTestAt: lastTestAt ? lastTestAt.toISOString() : null,
+        lastTestStatus,
+        lastTestErrorCode: null,
+      },
+      attempt: null,
+      target: { id: randomUUID(), active: true, generation: 1 },
+      eventCounts: {},
+      intentCounts: {},
+      events: [],
+    },
+  };
+}
+
+type OverviewReadBehavior = {
+  mode: "hold" | "fail" | "respond";
+  payload: { overview: unknown };
+  held: Array<() => Promise<void>>;
+};
+
+async function interceptOverviewReads(page: Page, mode: OverviewReadBehavior["mode"]): Promise<OverviewReadBehavior> {
+  const behavior: OverviewReadBehavior = { mode, payload: { overview: null }, held: [] };
+  await page.route("**/api/stores/*/notifications", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    if (behavior.mode === "hold") {
+      behavior.held.push(() => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(behavior.payload),
+      }));
+      return;
+    }
+    if (behavior.mode === "fail") {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "internal" } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(behavior.payload),
+    });
+  });
+  return behavior;
+}
+
 test("owner resumes the awaiting storefront attempt across reload and a new tab without creating another one", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
@@ -332,7 +399,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(linkButton).toBeVisible();
   await linkButton.focus();
   await expect(linkButton).toBeFocused();
-  await expect(page.getByText("أدلة التسليم الحالية")).toHaveCount(0);
+  await expect(page.getByText("متصل — أدلة حديثة")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 
   // A reload and a second tab restore the same created assistant and never
@@ -475,7 +542,7 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
     await expect(state).toContainText("Needs attention");
     await expect(state).toContainText("The last test outcome is unknown");
     await expect(panel.locator(".state-message-success")).toHaveCount(0);
-    await expect(panel.getByText("Current delivery evidence")).toHaveCount(0);
+    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
     await expect(panel.getByRole("button", { name: "Send test message" })).toBeVisible();
 
     // A successful test older than this connection is stale evidence.
@@ -494,14 +561,16 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
     await expect(panel.locator(".state-message-success")).toHaveCount(0);
 
     // Only a current successful test with the active target is shown as
-    // current delivery evidence. The server still rechecks authorization.
+    // current evidence; recorded evidence never claims recipient eligibility,
+    // which the server re-checks before every send.
     await updateAssistantTest(fixture, "sent", new Date());
     await page.reload();
     await waitForHydration(page);
-    await expect(state).toContainText("Current delivery evidence");
-    await expect(state).toContainText("The server checks authorization again on every send.");
+    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("does not prove the recipient is currently eligible");
     await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
-    await expect(panel.locator(".state-message-success")).toBeVisible();
+    await expect(panel.locator(".state-message-info")).toBeVisible();
+    await expect(panel.locator(".state-message-success")).toHaveCount(0);
     await expectNoHorizontalScroll(page, 360);
   } finally {
     await removeAssistantFixture(fixture);
@@ -524,8 +593,8 @@ test("AR/EN mobile and desktop distinguish optional setup and unknown test evide
     const panel = page.locator(".notification-panel");
     await expect(panel.locator(".state-message")).toContainText(optional[locale].state);
     await expect(panel.getByRole("button", { name: optional[locale].create })).toBeVisible();
-    await expect(panel.getByText("Current delivery evidence")).toHaveCount(0);
-    await expect(panel.getByText("أدلة التسليم الحالية")).toHaveCount(0);
+    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+    await expect(panel.getByText("متصل — أدلة حديثة")).toHaveCount(0);
     await expectNoHorizontalScroll(page, 360);
     await context.close();
   }
@@ -582,4 +651,221 @@ test("captures the resume panel at RTL/LTR viewports in light and dark", async (
     }
     await context.close();
   }
+});
+
+test("an older delayed overview GET cannot overwrite a newer mutation result", async ({ page }) => {
+  test.setTimeout(90_000);
+  const fixture = await seedAssistantFixture("failed");
+  try {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, fixture.storeName, "en");
+    await openTelegramSettings(page, "en");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".channel-state").first().locator(".state-message");
+    await expect(state).toContainText("Needs attention");
+
+    const behavior = await interceptOverviewReads(page, "hold");
+    let csrfHeader: string | null = null;
+    await page.route("**/api/stores/*/notifications/bot/test", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      csrfHeader = route.request().headers()["x-nokmel-csrf"] ?? null;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ result: { status: "sent" } }),
+      });
+    });
+
+    // A focus read starts before the mutation and is held back.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => behavior.held.length).toBe(1);
+
+    // The mutation completes first and the server has newer evidence.
+    await page.getByRole("button", { name: "Send test message" }).click();
+    await expect(page.getByText("The test message was sent.")).toBeVisible();
+    expect(csrfHeader).toBeTruthy();
+
+    // The older read resolves afterwards carrying pre-mutation evidence.
+    behavior.payload = assistantOverview(fixture, "failed", new Date());
+    await behavior.held[0]();
+
+    // The mutation-scheduled refresh then resolves with post-mutation evidence.
+    await expect.poll(() => behavior.held.length).toBe(2);
+    behavior.payload = assistantOverview(fixture, "sent", new Date());
+    await behavior.held[1]();
+
+    // The newest evidence wins; the delayed older payload never regresses it.
+    await expect(state).toContainText("Connected — current evidence");
+    await expect(panel.getByText("Needs attention")).toHaveCount(0);
+    await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
+    await expect(page.getByText("The test message was sent.")).toBeVisible();
+  } finally {
+    await removeAssistantFixture(fixture);
+  }
+});
+
+test("out-of-order focus reads collapse into one follow-up read and the latest state wins", async ({ page }) => {
+  const fixture = await seedAssistantFixture("sent");
+  try {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, fixture.storeName, "en");
+    await openTelegramSettings(page, "en");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".channel-state").first().locator(".state-message");
+    await expect(state).toContainText("Connected — current evidence");
+
+    const behavior = await interceptOverviewReads(page, "hold");
+
+    // First read starts and is held back.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => behavior.held.length).toBe(1);
+
+    // A burst of resume events requests more reads; they coalesce instead of
+    // overlapping with the in-flight one.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    // The first read resolves with an older snapshot (unknown test outcome).
+    behavior.payload = assistantOverview(fixture, "unknown", new Date());
+    await behavior.held[0]();
+
+    // Exactly one coalesced follow-up read runs and sees the newest snapshot.
+    await expect.poll(() => behavior.held.length).toBe(2);
+    behavior.payload = assistantOverview(fixture, "sent", new Date());
+    await behavior.held[1]();
+
+    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText(
+      "does not prove the recipient is currently eligible",
+    );
+    await expect(panel.getByText("Needs attention")).toHaveCount(0);
+    // No overlap: the burst produced exactly two sequential reads.
+    await page.waitForTimeout(500);
+    expect(behavior.held.length).toBe(2);
+  } finally {
+    await removeAssistantFixture(fixture);
+  }
+});
+
+test("a failed resume read never claims current readiness and a later refresh restores it", async ({ page }) => {
+  const fixture = await seedAssistantFixture("sent");
+  try {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, fixture.storeName, "en");
+    await openTelegramSettings(page, "en");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".channel-state").first().locator(".state-message");
+    await expect(state).toContainText("Connected — current evidence");
+
+    const behavior = await interceptOverviewReads(page, "fail");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+    // A failed read must not keep presenting old evidence as current, and
+    // state-dependent actions must stay paused.
+    await expect(state).toContainText("Current verification is unavailable.");
+    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+    const sendTest = page.getByRole("button", { name: "Send test message" });
+    await expect(sendTest).toBeDisabled();
+    const retry = page.getByRole("button", { name: "Check again" });
+    await expect(retry).toBeVisible();
+    await expectNoHorizontalScroll(page, 320);
+
+    // A later successful refresh restores accurate evidence and re-enables
+    // the actions; the retry is reachable by keyboard.
+    behavior.mode = "respond";
+    behavior.payload = assistantOverview(fixture, "sent", new Date());
+    await retry.focus();
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(state).toContainText("Connected — current evidence");
+    await expect(panel.getByText("Current verification is unavailable.")).toHaveCount(0);
+    await expect(sendTest).toBeEnabled();
+    await expectNoHorizontalScroll(page, 320);
+  } finally {
+    await removeAssistantFixture(fixture);
+  }
+});
+
+test("AR stale verification copy renders at a narrow viewport without overflow", async ({ page }) => {
+  const fixture = await seedAssistantFixture("sent");
+  try {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await login(page, "owner-d@example.test", "ar");
+    await openStore(page, fixture.storeName, "ar");
+    await openTelegramSettings(page, "ar");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".channel-state").first().locator(".state-message");
+    await expect(state).toContainText("متصل — أدلة حديثة");
+
+    await interceptOverviewReads(page, "fail");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+    await expect(state).toContainText("تعذّر التحقق من الحالة الحالية.");
+    const retry = page.getByRole("button", { name: "أعد التحقق" });
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("button", { name: "إرسال رسالة اختبار" })).toBeDisabled();
+    await expectNoHorizontalScroll(page, 320);
+  } finally {
+    await removeAssistantFixture(fixture);
+  }
+});
+
+test("notification panel reads never provision on reload, focus or another tab", async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "owner-a@example.test", "en");
+  await openStore(page, "Store A", "en");
+  await openTelegramSettings(page, "en");
+
+  let provisioningPosts = 0;
+  let overviewGets = 0;
+  const watch = (target: Page) => target.on("request", (request) => {
+    const url = request.url();
+    if (request.method() === "POST" && /\/api\/stores\/[0-9a-f-]+\/notifications\/bot\//.test(url)) {
+      provisioningPosts += 1;
+    }
+    if (request.method() === "POST" && /\/api\/stores\/[0-9a-f-]+\/managed-bots\/merchant$/.test(url)) {
+      const body = request.postData();
+      try {
+        if (body && JSON.parse(body).action !== "status") provisioningPosts += 1;
+      } catch {
+        // Ignore malformed bodies from other sources.
+      }
+    }
+    if (request.method() === "GET" && /\/api\/stores\/[0-9a-f-]+\/notifications$/.test(url)) {
+      overviewGets += 1;
+    }
+  });
+  watch(page);
+
+  await expect(page.locator(".notification-panel")).toBeVisible();
+  await page.reload();
+  await waitForHydration(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => overviewGets).toBeGreaterThan(0);
+
+  const secondTab = await context.newPage();
+  watch(secondTab);
+  await secondTab.setViewportSize({ width: 360, height: 800 });
+  await secondTab.goto(page.url());
+  await waitForHydration(secondTab);
+  await expect(secondTab.locator(".notification-panel")).toBeVisible();
+  await secondTab.close();
+
+  expect(provisioningPosts).toBe(0);
 });

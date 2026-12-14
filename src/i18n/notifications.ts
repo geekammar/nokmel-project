@@ -6,7 +6,7 @@ export type AssistantConnectionState =
   | "awaiting_start"
   | "awaiting_confirm"
   | "connected_untested"
-  | "ready"
+  | "evidence_current"
   | "attention"
   | "revoked";
 
@@ -25,6 +25,12 @@ export type NotificationsCopy = {
   testResultFailed: string;
   testResultUnknown: string;
   testReadinessNote: string;
+  verifyUnavailable: string;
+  verifyUnavailableDetail: string;
+  verifyChecking: string;
+  verifyCheckingDetail: string;
+  retry: string;
+  retrying: string;
   disabledNotice: string;
   readOnly: string;
   setupTitle: string;
@@ -107,7 +113,7 @@ const ar: NotificationsCopy = {
     awaiting_start: "بانتظار تيليجرام",
     awaiting_confirm: "جاهز للتأكيد",
     connected_untested: "متصل — يلزم اختبار",
-    ready: "أدلة التسليم الحالية",
+    evidence_current: "متصل — أدلة حديثة",
     attention: "يحتاج إلى مراجعة",
     revoked: "مفصول",
   },
@@ -117,7 +123,7 @@ const ar: NotificationsCopy = {
     awaiting_start: "افتح بوت المدير، واحتفظ باسم المستخدم المقترح، ثم ارجع إلى هنا. لا تبدأ هذه الصفحة محاولة ثانية عند إعادة التحميل.",
     awaiting_confirm: "شغّل المساعد من حساب تيليجرام نفسه، ثم أكد الحساب المعروض. اسم المستخدم وحده ليس إثباتًا.",
     connected_untested: "المساعد متصل، لكن لا يوجد اختبار ناجح مسجّل لهذا الربط. أرسل اختبارًا واحدًا قبل الاعتماد على تسليم تيليجرام.",
-    ready: "يوجد مستلم نشط واختبار ناجح مسجّل لهذا الربط. يتحقق الخادم من الصلاحية مرة أخرى عند كل إرسال.",
+    evidence_current: "سجّل الخادم مستلم إشعارات نشطًا مطابقًا لهذا الربط واختبارًا قُبل له بعد التفعيل. هذه أدلة مسجلة فقط، ولا تثبت أهلية المستلم الحالية. يعيد الخادم التحقق من سلسلة التصريح الكاملة قبل كل إرسال، ولا تستطيع هذه الصفحة التحقق من تلك السلسلة بنفسها.",
     attention: "المساعد متصل، لكن جاهزية التسليم غير مؤكدة. راجع نتيجة آخر اختبار والمحاولات الأخيرة أدناه.",
     revoked: "تم فصل المساعد. تبقى لوحة التحكم متاحة للطلبات والمحادثات؛ أعد الربط لاستئناف تنبيهات تيليجرام.",
   },
@@ -128,6 +134,12 @@ const ar: NotificationsCopy = {
   testResultFailed: "فشل آخر اختبار",
   testResultUnknown: "نتيجة آخر اختبار غير معروفة",
   testReadinessNote: "نتيجة الاختبار دليل وليست ضمانًا. النتيجة غير المعروفة أو القديمة لا تجعل التسليم جاهزًا.",
+  verifyUnavailable: "تعذّر التحقق من الحالة الحالية.",
+  verifyUnavailableDetail: "لم يصل آخر فحص إلى الخادم. الأرقام أدناه هي آخر حالة تحقّقنا منها وقد تكون قديمة؛ وتتوقف الإجراءات المعتمدة عليها حتى ينجح فحص جديد.",
+  verifyChecking: "جارٍ التحقق من الحالة الحالية…",
+  verifyCheckingDetail: "تعيد هذه الصفحة قراءة أدلة الخادم. تبقى الإجراءات متوقفة حتى ينجح الفحص.",
+  retry: "أعد التحقق",
+  retrying: "جارٍ التحقق…",
   disabledNotice: "إعداد بوت الإشعارات غير مفعّل في هذه البيئة. يلزم اعتماد بيئة الاختبار أولًا.",
   readOnly: "المتجر موقوف. لا يمكن تغيير بوت الإشعارات الآن.",
   setupTitle: "ربط بوت إشعارات جديد",
@@ -216,7 +228,7 @@ const en: NotificationsCopy = {
     awaiting_start: "Waiting for Telegram",
     awaiting_confirm: "Ready to confirm",
     connected_untested: "Connected — test required",
-    ready: "Current delivery evidence",
+    evidence_current: "Connected — current evidence",
     attention: "Needs attention",
     revoked: "Disconnected",
   },
@@ -226,7 +238,7 @@ const en: NotificationsCopy = {
     awaiting_start: "Open the manager bot, keep the suggested username, then return here. This page never starts a second attempt on reload.",
     awaiting_confirm: "Start the assistant from the same Telegram account, then confirm the displayed account. A username alone is not proof.",
     connected_untested: "The assistant is connected, but no successful test is recorded for this connection. Send one test before relying on Telegram delivery.",
-    ready: "An active recipient and a successful test for this connection are recorded. The server checks authorization again on every send.",
+    evidence_current: "The server recorded an active notification recipient matching this connection and a test accepted for it. This is recorded evidence only — it does not prove the recipient is currently eligible. The server re-checks the full authorization chain before every send; this page cannot verify that chain on its own.",
     attention: "The assistant is connected, but delivery readiness is not confirmed. Review the last test outcome and recent attempts below.",
     revoked: "The assistant is disconnected. The Dashboard still handles orders and conversations; reconnect to resume Telegram alerts.",
   },
@@ -237,6 +249,12 @@ const en: NotificationsCopy = {
   testResultFailed: "The last test failed",
   testResultUnknown: "The last test outcome is unknown",
   testReadinessNote: "A test result is evidence, not a guarantee. Unknown or stale results never mark delivery as ready.",
+  verifyUnavailable: "Current verification is unavailable.",
+  verifyUnavailableDetail: "The latest check did not reach the server. The figures below are the last verified state and may be outdated; actions based on them stay paused until a check succeeds.",
+  verifyChecking: "Checking the current state…",
+  verifyCheckingDetail: "The panel is re-reading the server evidence. Actions stay paused until the check succeeds.",
+  retry: "Check again",
+  retrying: "Checking…",
   disabledNotice: "Notification bot setup is disabled in this environment. Staging approval is required first.",
   readOnly: "The store is suspended. The notification bot cannot change now.",
   setupTitle: "Connect a notification bot",
