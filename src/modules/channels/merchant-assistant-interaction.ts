@@ -3,9 +3,10 @@ import type { Database } from "@/db/types";
 import { decryptChannelSecret } from "./secret-box";
 import { sendTelegramDelivery, type TelegramProvider } from "./telegram-provider";
 import { parseStartCommand, type TelegramUpdate } from "./telegram-update";
+import { activeNotificationBot } from "./conversations/existing-owner-proof";
 import { relayCopy } from "./conversations/relay-copy";
 import { loadRelayBots, recipientReader } from "./conversations/relay-storage";
-import { currentRecipient, privateEndpoint, type BotActivation } from "./conversations/recipients";
+import { currentRecipient, privateEndpoint, sameActivation, type BotActivation } from "./conversations/recipients";
 
 export type MerchantAssistantInteractionOutcome = "processed" | "duplicate" | "ignored";
 
@@ -46,6 +47,11 @@ export async function interceptMerchantAssistantInteraction(
   const delivery = await db.transaction(async (tx) => {
     const destination = await currentRecipient(recipientReader(tx), bot);
     if (!destination || destination.telegramUserId !== endpoint.telegramUserId) return null;
+    const rows = await loadRelayBots(tx, bot.storeId);
+    if (!rows?.notificationBot) return null;
+    const currentBot = activeNotificationBot(rows.notificationBot);
+    if (!currentBot || !sameActivation(currentBot, destination)) return null;
+
     const [claimed] = await tx
       .insert(notificationBotUpdates)
       .values({
@@ -57,8 +63,7 @@ export async function interceptMerchantAssistantInteraction(
       .onConflictDoNothing()
       .returning({ updateId: notificationBotUpdates.updateId });
     if (!claimed) return "duplicate";
-    const rows = await loadRelayBots(tx, bot.storeId);
-    return rows?.notificationBot ? { ciphertext: rows.notificationBot.botTokenCiphertext, locale: rows.store.locale } : null;
+    return { ciphertext: rows.notificationBot.botTokenCiphertext, locale: rows.store.locale };
   });
   if (delivery === null) return "ignored";
   if (delivery === "duplicate") return "duplicate";
