@@ -5,7 +5,7 @@ import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
   createTelegramManagerProvider, createTelegramProvider, managedBotAttempt,
-  managedBotPurpose, managedBotsEnabled, provisionManagedBot,
+  managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink,
 } from "@/modules/channels";
 
 export async function POST(
@@ -26,6 +26,10 @@ export async function POST(
     if (body.action === "status" || body.action === "start") {
       const attempt = await managedBotAttempt(db, { ...input, start: body.action === "start" });
       return apiJson({ attempt });
+    }
+    if (body.action === "resume" && purpose === "merchant") {
+      const deepLink = await resumeManagedNotificationLink(db, principal, storeId, body.attemptId);
+      return apiJson({ deepLink });
     }
     if (body.action !== "provision") throw new AppError("invalid_input", 400);
     const result = await provisionManagedBot(db, {

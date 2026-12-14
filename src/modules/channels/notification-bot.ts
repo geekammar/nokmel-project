@@ -247,6 +247,34 @@ export async function getNotificationBotStatus(
   return botView(db, storeId, now);
 }
 
+// Read-only continuation for the original, still-authorized managed owner.
+// The general overview intentionally never includes pairing secrets.
+export async function resumeManagedNotificationLink(
+  db: Database, actor: Principal, storeId: string, attemptIdValue: unknown, now = new Date(),
+): Promise<string> {
+  const attemptId = assertUuid(attemptIdValue, "attemptId");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  if (access.role !== "owner") throw new AppError("forbidden", 403);
+  return db.transaction(async (tx) => {
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, storeId)).for("share").limit(1);
+    if (!store || store.status === "suspended") throw new AppError("forbidden", 403);
+    const bot = await loadNotificationBot(tx, storeId);
+    if (!bot || bot.status !== "linking" || !bot.providerVerifiedAt) throw new AppError("conflict", 409);
+    const [attempt] = await tx.select().from(notificationBotAttempts)
+      .where(eq(notificationBotAttempts.botId, bot.id))
+      .orderBy(desc(notificationBotAttempts.createdAt), desc(notificationBotAttempts.id)).limit(1);
+    if (!attempt || attempt.id !== attemptId || !attempt.managedProvisioningId ||
+        effectiveAttemptState(attempt, now) !== "awaiting_telegram") {
+      throw new AppError("conflict", 409);
+    }
+    await assertManagedConfirmation(tx, attempt.managedProvisioningId, storeId, actor.userId);
+    const link = deepLinkFor(bot, attempt);
+    if (!link) throw new AppError("conflict", 409);
+    return link;
+  });
+}
+
 async function lockActiveStore(tx: Transaction, storeId: string) {
   const [store] = await tx
     .select({ id: stores.id, status: stores.status, locale: stores.defaultLocale })

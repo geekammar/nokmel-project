@@ -432,9 +432,9 @@ test("an unlinked store points to the existing creation action and offers no sha
 
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("غير مُعدّ (اختياري)")).toBeVisible();
-  await expect(page.getByText(/إشعارات تيليجرام اختيارية/)).toBeVisible();
+  await expect(page.getByText("الربط اختياري، ومتجرك يعمل بدونه.")).toBeVisible();
   await expect(page.getByRole("button", { name: "إنشاء بوت المتجر" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "إنشاء مساعد متجرك" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "ربط مساعد متجرك" })).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
   await expect(page.locator("#storefront-buyer-link")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
@@ -446,7 +446,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await openStore(page, "Store A", "ar");
   await openTelegramSettings(page, "ar");
 
-  await expect(page.getByRole("heading", { level: 2, name: "إشعارات المتجر" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "مساعد متجرك" })).toBeVisible();
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("المساعد جاهز للتأكيد")).toBeVisible();
   await expect(page.getByText(/@nkm_[0-9a-f]+_bot/)).toBeVisible();
@@ -639,8 +639,8 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
 test("AR/EN mobile and desktop distinguish optional setup and unknown test evidence", async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   const optional = {
-    ar: { state: "غير مُعدّ (اختياري)", create: "إنشاء مساعد متجرك" },
-    en: { state: "Not set up (optional)", create: "Create Merchant Assistant" },
+    ar: { state: "غير مُعدّ (اختياري)", create: "ربط مساعد متجرك" },
+    en: { state: "Not set up (optional)", create: "Connect Merchant Assistant" },
   } as const;
 
   for (const locale of ["ar", "en"] as const) {
@@ -900,7 +900,7 @@ test("notification panel reads never provision on reload, focus or another tab",
     if (request.method() === "POST" && /\/api\/stores\/[0-9a-f-]+\/managed-bots\/merchant$/.test(url)) {
       const body = request.postData();
       try {
-        if (body && JSON.parse(body).action !== "status") provisioningPosts += 1;
+        if (body && !["status", "resume"].includes(JSON.parse(body).action)) provisioningPosts += 1;
       } catch {
         // Ignore malformed bodies from other sources.
       }

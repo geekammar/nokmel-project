@@ -16,6 +16,7 @@ export {
   notificationBotToken,
   notificationBotWebhookSecret,
   rotateNotificationBot,
+  resumeManagedNotificationLink,
   startNotificationBotLink,
   testNotificationBot,
   type NotificationAttemptState,

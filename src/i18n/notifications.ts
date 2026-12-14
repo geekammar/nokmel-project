@@ -42,6 +42,7 @@ export type NotificationsCopy = {
   operationalRecipientUnverified: string;
   healthLabel: string;
   healthHealthy: string;
+  healthNoEvidence: string;
   healthDegraded: string;
   conversationsLabel: string;
   conversationsNotEnabled: string;
@@ -148,9 +149,9 @@ export type NotificationsCopy = {
 
 const ar: NotificationsCopy = {
   title: "إشعارات المتجر",
-  description: "بوت تيليجرام مستقل لإشعارات التاجر فقط. لا يستقبل طلبات ولا يعدّل المتجر.",
+  description: "تنبيهات الطلبات والتحويلات ورسائل العملاء على تيليجرام.",
   assistantLabel: "مساعد متجرك",
-  optionalNote: "إشعارات تيليجرام اختيارية. تبقى لوحة التحكم متاحة دائمًا للطلبات والتحويلات ومحادثات العملاء.",
+  optionalNote: "الربط اختياري، ومتجرك يعمل بدونه.",
   dashboardNote: "ربط البوت أو اختبار سابق لا يؤكد وحده جاهزية تسليم الإشعارات. يعرض هذا القسم ما يثبته رد الخادم فقط.",
   states: {
     unconfigured: "غير مُعدّ (اختياري)",
@@ -194,6 +195,7 @@ const ar: NotificationsCopy = {
   operationalRecipientUnverified: "المساعد متصل، لكن تعذّر على الخادم التحقق من مستلم إشعارات مؤهل ونشط لهذا الربط.",
   healthLabel: "صحة التسليم",
   healthHealthy: "لا توجد إخفاقات أو نتائج غير معروفة",
+  healthNoEvidence: "لا توجد عمليات تسليم مسجّلة بعد",
   healthDegraded: "توجد عمليات فاشلة أو غير معروفة",
   conversationsLabel: "محادثات العملاء",
   conversationsNotEnabled: "غير مفعّلة لهذا المتجر (منفصلة عن التنبيهات)",
@@ -277,7 +279,7 @@ const ar: NotificationsCopy = {
   neverTested: "لم يُختبر بعد",
   deliveryTitle: "حالة تسليم الإشعارات",
   deliveryDescription: "مؤشرات مختصرة. لا تُعرض تفاصيل إثبات الدفع أو بيانات العميل هنا.",
-  detailsTitle: "تفاصيل محاولات التسليم",
+  detailsTitle: "حالة الاتصال وتفاصيل التسليم",
   counts: {
     pending: "بالانتظار",
     processing: "قيد الإرسال",
@@ -309,9 +311,9 @@ const ar: NotificationsCopy = {
 
 const en: NotificationsCopy = {
   title: "Store notifications",
-  description: "A separate Telegram bot for merchant notifications only. It does not accept orders or change the store.",
+  description: "Order and payment alerts, plus customer messages, in Telegram.",
   assistantLabel: "Merchant Assistant",
-  optionalNote: "Telegram notifications are optional. The Dashboard always remains available for orders, transfers and customer conversations.",
+  optionalNote: "Optional — your store works without it.",
   dashboardNote: "A connected bot or a past test does not by itself confirm notification delivery. This panel reports only the evidence returned by the server.",
   states: {
     unconfigured: "Not set up (optional)",
@@ -355,6 +357,7 @@ const en: NotificationsCopy = {
   operationalRecipientUnverified: "The assistant is connected, but the server could not verify an eligible active owner recipient for this connection.",
   healthLabel: "Delivery health",
   healthHealthy: "No failed or unknown deliveries",
+  healthNoEvidence: "No recorded deliveries yet",
   healthDegraded: "Failed or unknown deliveries recorded",
   conversationsLabel: "Customer conversations",
   conversationsNotEnabled: "Not enabled for this store (separate from alerts)",
@@ -438,7 +441,7 @@ const en: NotificationsCopy = {
   neverTested: "Not tested yet",
   deliveryTitle: "Notification delivery",
   deliveryDescription: "Bounded operational counts. Payment proof details and customer data are not shown here.",
-  detailsTitle: "Delivery attempt details",
+  detailsTitle: "Connection and delivery details",
   counts: {
     pending: "Pending",
     processing: "Sending",
