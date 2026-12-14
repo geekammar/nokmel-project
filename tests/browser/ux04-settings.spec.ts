@@ -513,11 +513,13 @@ test("notifications show one clear status and delivery details only on request",
   await waitForHydration(page);
 
   const details = page.locator(".notification-details");
-  await expect(details.locator("summary")).toHaveText("Delivery attempt details");
-  // The attempt counts and events stay hidden until the merchant asks.
+  await expect(details.locator("summary")).toHaveText("Connection and delivery details");
+  // Connection evidence, attempt counts and events stay hidden until requested.
+  await expect(details.locator(".detail-list")).not.toBeVisible();
   await expect(page.getByText("Pending", { exact: true })).not.toBeVisible();
   await expect(page.getByText("Recent notification events")).not.toBeVisible();
   await details.locator("summary").click();
+  await expect(details.locator(".detail-list")).toBeVisible();
   await expect(page.getByText("Pending", { exact: true })).toBeVisible();
   await expect(page.getByText("Recent notification events")).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
