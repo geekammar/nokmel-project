@@ -175,6 +175,16 @@ async function seedAssistantFixture(
       )
     `);
     await connection.db.execute(sql`
+      insert into notification_bot_attempts (
+        store_id, bot_id, secret_hash, state, candidate_telegram_user_id, candidate_chat_id,
+        candidate_username, candidate_recorded_at, confirmed_by_user_id, confirmed_at, expires_at
+      ) values (
+        ${storeId}, ${botId}, ${`fixture-hash-${botId}`}, 'confirmed', '91001', '91001',
+        'fixture_merchant', ${activatedAt.toISOString()}, ${owner.id}, ${activatedAt.toISOString()},
+        ${new Date(activatedAt.getTime() + 600_000).toISOString()}
+      )
+    `);
+    await connection.db.execute(sql`
       insert into notification_targets (store_id, kind, provider, bot_id, generation, active)
       values (${storeId}, 'merchant', 'telegram', ${botId}, 1, true)
     `);
@@ -217,6 +227,20 @@ function assistantOverview(
   lastTestStatus: "sent" | "unknown" | "failed" | null,
   lastTestAt: Date | null,
 ): { overview: unknown } {
+  const currentTest =
+    lastTestStatus === "sent" &&
+    lastTestAt &&
+    lastTestAt.getTime() >= fixture.activatedAt.getTime();
+  const outcome =
+    lastTestStatus === "sent"
+      ? currentTest
+        ? "current"
+        : "stale"
+      : lastTestStatus === "unknown"
+        ? "unknown"
+        : lastTestStatus === "failed"
+          ? "failed"
+          : "none";
   return {
     overview: {
       bot: {
@@ -235,6 +259,40 @@ function assistantOverview(
       eventCounts: {},
       intentCounts: {},
       events: [],
+      readiness: {
+        state: currentTest ? "ready" : outcome === "none" ? "connected_untested" : "attention",
+        connection: { state: "connected", managed: false },
+        testEvidence: {
+          outcome,
+          testedAt: lastTestAt ? lastTestAt.toISOString() : null,
+          currentTestedAt: currentTest && lastTestAt ? lastTestAt.toISOString() : null,
+          errorCode: null,
+        },
+        operational: {
+          eligible: Boolean(currentTest),
+          status: currentTest ? "ready" : outcome === "none" ? "untested" : "blocked",
+          reason: currentTest ? null : "test_required",
+        },
+        deliveryHealth: {
+          pending: 0,
+          processing: 0,
+          sent: 0,
+          unknown: 0,
+          failed: 0,
+          superseded: 0,
+          abandoned: 0,
+          degraded: false,
+        },
+        conversations: {
+          applicable: false,
+          featureEnabled: false,
+          primary: null,
+          notificationBotStatus: null,
+          storeBotStatus: null,
+          storeBotFallbackEnabled: false,
+          merchantRelayDisabled: false,
+        },
+      },
     },
   };
 }
@@ -567,7 +625,8 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
     await page.reload();
     await waitForHydration(page);
     await expect(state).toContainText("Connected — current evidence");
-    await expect(state).toContainText("does not prove the recipient is currently eligible");
+    await expect(state).toContainText("re-checks the full authorization chain before every send");
+    await expect(panel.locator(".detail-list")).toContainText("Eligible (as of check)");
     await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
     await expect(panel.locator(".state-message-info")).toBeVisible();
     await expect(panel.locator(".state-message-success")).toHaveCount(0);
@@ -748,7 +807,7 @@ test("out-of-order focus reads collapse into one follow-up read and the latest s
 
     await expect(state).toContainText("Connected — current evidence");
     await expect(state).toContainText(
-      "does not prove the recipient is currently eligible",
+      "re-checks the full authorization chain before every send",
     );
     await expect(panel.getByText("Needs attention")).toHaveCount(0);
     // No overlap: the burst produced exactly two sequential reads.
@@ -855,11 +914,16 @@ test("notification panel reads never provision on reload, focus or another tab",
   await expect(page.locator(".notification-panel")).toBeVisible();
   await page.reload();
   await waitForHydration(page);
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("focus"));
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(() => overviewGets).toBeGreaterThan(0);
+  await page.bringToFront();
+  // React props may attach before passive effects register their listeners.
+  // Re-issue the focus/visibility stimulus until the overview read is observed.
+  await expect.poll(async () => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    return overviewGets;
+  }, { timeout: 15_000 }).toBeGreaterThan(0);
 
   const secondTab = await context.newPage();
   watch(secondTab);
@@ -870,4 +934,41 @@ test("notification panel reads never provision on reload, focus or another tab",
   await secondTab.close();
 
   expect(provisioningPosts).toBe(0);
+});
+
+test("server-owned readiness surfaces unverified operational recipient and resets across store switches", async ({ page }) => {
+  test.setTimeout(120_000);
+  const fixture = await seedAssistantFixture("sent");
+  const connection = fixtureDatabase();
+  try {
+    // Remove the confirmed attempt proof so the bot is active + tested in SQL
+    // yet ineligible under C1 operational recipient verification.
+    await connection.db.execute(sql`
+      delete from notification_bot_attempts where bot_id = ${fixture.botId}
+    `);
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, fixture.storeName, "en");
+    await openTelegramSettings(page, "en");
+
+    const panel = page.locator(".notification-panel");
+    const state = panel.locator(".channel-state").first().locator(".state-message");
+    await expect(state).toContainText("Needs attention");
+    await expect(state).toContainText("could not verify an eligible active owner recipient");
+    await expect(panel.locator(".detail-list")).toContainText("Ineligible");
+    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+
+    // Switch to Store D (unconfigured optional setup): panel resets cleanly with no stale state bleed.
+    await page.getByRole("link", { name: "Stores" }).click();
+    await openStore(page, "Store D", "en");
+    await openTelegramSettings(page, "en");
+    await expect(state).toContainText("Not set up (optional)");
+    await expect(panel.locator(".detail-list")).toContainText("Not set up");
+    await expect(panel.getByText("Ineligible")).toHaveCount(0);
+    await expectNoHorizontalScroll(page, 360);
+  } finally {
+    await connection.close();
+    await removeAssistantFixture(fixture);
+  }
 });

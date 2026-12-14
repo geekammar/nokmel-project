@@ -1,15 +1,14 @@
-# حالة مشروع نكمل — 11 ديسمبر 2026
+# حالة مشروع نكمل — 14 ديسمبر 2026
 
 هذه الصفحة تلخّص الحالة الحالية. سجلات التجارب تبقى في [الأرشيف](archive/README.md)، وتحكم [سياسة الإصدار](operations/release-policy.md) النشر والترحيلات والصلاحيات.
 
 | المجال | الحالة |
 |---|---|
-| خط أساس F01 | دمج [PR #107](https://github.com/geekammar/nokmel-project/pull/107) في `main` عند `e91b4c5b07a76b284460136aee7fcf25b71dcce3`. |
-| F01 والتحقق الآلي | التطوير مكتمل، ونجحت وظائف [Foundation CI الستّ](https://github.com/geekammar/nokmel-project/actions/runs/48715898402) على SHA الدمج. |
-| Staging/QA | وثّق [تدقيق F02-00](https://drive.google.com/file/d/1e0Nj0xbGqUgHjrIWDWlJIlfAupUT_u5v/view) نشر SHA الدمج في QA. سجلّ الترحيلات في خط الأساس عند `0030`. لا يثبت ذلك وحده سجلّ قاعدة البيانات المباشر. |
-| القبول على الهاتف | أجّل المالك اختبار خطوة MFA الحديثة للمؤسس وقبول الدعوات على هاتف فعلي، وكذلك الدفعة 05 من قبول Telegram على Android. لم تُنفّذ هذه الاختبارات ضمن F02-A. |
-| F02-A/B/C/D | العقود والخدمات مدمجة في خط الأساس `6b3533dead98cc1953f2cf8f4e372e32f6101ae1` بعد [PR #110](https://github.com/geekammar/nokmel-project/pull/110). لا يثبت ذلك صلاحيات التشغيل في Staging. |
-| F02-E | وحدة استكشاف التجّار في [مسودة PR #113](https://github.com/geekammar/nokmel-project/pull/113) للمراجعة النهائية. أضيف اختبار قبول المتصفّح إلى Foundation CI. صلاحيات Staging والقبول على أجهزة فعلية منفصلان عن المراجعة البرمجية. لا بدء لـF03 أو F04. |
+| خط أساس F01/F02 | مدمج في `main` حتى [PR #124](https://github.com/geekammar/nokmel-project/pull/124) عند `071c89362ce542dcbd77d6b37409554e9a9fb424`. |
+| MA-A / MA-C / MA-B / MA-D | دُمجت حزم مساعد التاجر V1 في `main` عبر [PR #127](https://github.com/geekammar/nokmel-project/pull/127) و[PR #126](https://github.com/geekammar/nokmel-project/pull/126) و[PR #128](https://github.com/geekammar/nokmel-project/pull/128) و[PR #129](https://github.com/geekammar/nokmel-project/pull/129) عند `33847eddbd99c5b755de10e94ee8f0dcc171b6ef`. |
+| MA-I التكامل والمراجعة | مسودة التكامل النهائية على فرع `feat/ma-i-integrated-acceptance` تشمل مساعدة الإشعارات فقط عبر بوابة C1 ونموذج الجاهزية C4 المملوك للخادم والتوثيق الدائم. |
+| سجل الترحيلات وStaging | يصل سجل الترحيلات في المستودع إلى `0032_provider_bot_claims` بعد `0031_merchant_discovery_foundation`. نجاح CI والاختبارات المحلية على PostgreSQL معزولة لا يثبت سجل قاعدة بيانات Staging أو منح التشغيل المباشرة. |
+| القبول الميداني والهاتف | اختبار Telegram الفعلي على Android والتحقق المباشر من بوتات المدير (`Nokmelxyz_bot` / `Nokmelnotif_bot`) وقبول MFA/الدعوات على هاتف فعلي ما زالت **غير منفّذة** وتُدار كبوابات منفصلة. لا بدء لـF03 أو F04 أو MA-F/MA-R. |
 
 ## حدود الإصدار
 
@@ -18,4 +17,4 @@
 - تظلّ المصادقة ومسارات الإدارة والدعوات محصورة في QA، وكذلك مسارات webhook للمتجر وفق قواعد Staging الدائمة.
 - الوصول إلى Production أو تغييرها يتطلّب موافقة منفصلة. القبول الميداني يبقى منفصلًا عن نجاح CI.
 
-[خريطة الوثائق](README.md) · [عقد F02](features/merchant-discovery.md) · [تشغيل MFA للمؤسس](operations/founder-mfa.md) · [التدقيق الإداري](operations/founder-audit-read.md)
+[خريطة الوثائق](README.md) · [عقد مساعد التاجر](features/merchant-assistant.md) · [عقد F02](features/merchant-discovery.md) · [تشغيل MFA للمؤسس](operations/founder-mfa.md) · [التدقيق الإداري](operations/founder-audit-read.md)
