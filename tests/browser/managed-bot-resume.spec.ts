@@ -432,7 +432,7 @@ test("an unlinked store points to the existing creation action and offers no sha
 
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("غير مُعدّ (اختياري)")).toBeVisible();
-  await expect(page.getByText(/إشعارات تيليجرام اختيارية/)).toBeVisible();
+  await expect(page.getByText("الربط اختياري، ومتجرك يعمل بدونه.")).toBeVisible();
   await expect(page.getByRole("button", { name: "إنشاء بوت المتجر" })).toBeVisible();
   await expect(page.getByRole("button", { name: "ربط مساعد متجرك" })).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
