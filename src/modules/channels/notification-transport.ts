@@ -122,12 +122,15 @@ export function createNotificationTransport(
       });
       const deepLink = `${appOrigin}/${locale}/app/stores/${event.storeId}/orders/${event.aggregateId}`;
       try {
-        const sent = await input.provider.sendMessage({
+        const messageInput = {
           token: notificationBotToken(bot),
           chatId: recipient.telegramChatId,
           text: message.text,
           keyboard: [[{ text: message.openLabel, url: deepLink }]],
-        });
+        };
+        const sent = await (input.provider.sendClassifiedMessage
+          ? input.provider.sendClassifiedMessage(messageInput)
+          : input.provider.sendMessage(messageInput));
         return { outcome: "sent", providerMessageId: sent.messageId };
       } catch (error) {
         return errorResult(error);
