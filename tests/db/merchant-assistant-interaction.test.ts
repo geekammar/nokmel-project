@@ -1,8 +1,10 @@
 import { and, eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   channelBuyerSessions, channelConnections, conversationMessages, conversationTelegramBindings,
-  conversationTelegramPolicies, conversations, notificationBots, notificationBotUpdates, stores,
+  conversationTelegramPolicies, conversations, notificationBotAttempts, notificationBots,
+  notificationBotUpdates, notificationTargets, stores,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
@@ -341,4 +343,105 @@ test("C-AC05: assistant pairing start keeps its precedence over help", async () 
   // The newly paired recipient is now the verified recipient and gets help.
   expect(await message(first, merchantId, "Paired now", { merchantBot: true })).toBe("processed");
   expect(helpSends()).toHaveLength(1);
+});
+
+async function grantOperationalProof(store: StoreFixture, options: {
+  tested?: boolean;
+  staleTest?: boolean;
+  inactiveTarget?: boolean;
+  storeStatus?: "draft" | "active" | "suspended";
+} = {}) {
+  const now = new Date();
+  const activatedAt = store.merchantBot.activatedAt ?? now;
+  const tested = options.tested ?? true;
+  const testAt = options.staleTest
+    ? new Date(activatedAt.getTime() - 5_000)
+    : new Date(activatedAt.getTime() + 1_000);
+  if (options.storeStatus) {
+    await db.update(stores).set({ status: options.storeStatus }).where(eq(stores.id, store.storeId));
+  }
+  await db.update(notificationBots).set({
+    linkedTelegramUserId: merchantId,
+    linkedTelegramChatId: merchantId,
+    linkedTelegramUsername: "merchant_owner",
+    activatedAt,
+    providerVerifiedAt: activatedAt,
+    lastTestStatus: tested ? "sent" : null,
+    lastTestAt: tested ? testAt : null,
+  }).where(eq(notificationBots.id, store.merchantBot.id));
+  await db.insert(notificationBotAttempts).values({
+    storeId: store.storeId,
+    botId: store.merchantBot.id,
+    secretHash: hashChannelSecret(`op-proof-${randomUUID()}`),
+    state: "confirmed",
+    candidateTelegramUserId: merchantId,
+    candidateChatId: merchantId,
+    candidateUsername: "merchant_owner",
+    candidateRecordedAt: activatedAt,
+    confirmedByUserId: store.user.id,
+    confirmedAt: activatedAt,
+    expiresAt: new Date(activatedAt.getTime() + 600_000),
+  });
+  await db.insert(notificationTargets).values({
+    storeId: store.storeId,
+    kind: "merchant",
+    provider: "telegram",
+    botId: store.merchantBot.id,
+    generation: 1,
+    active: !(options.inactiveTarget ?? false),
+  });
+}
+
+test("C1+C3: notifications-only verified operational recipient gets localized help without conversation consent", async () => {
+  const { first, second } = fixture;
+  // Store 1 (English, draft) and Store 2 (Arabic, active with conversations off)
+  // have NO conversation_telegram_bindings at all.
+  await grantOperationalProof(first, { storeStatus: "draft" });
+  await grantOperationalProof(second);
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+
+  expect(await message(first, merchantId, "Order question?", { merchantBot: true })).toBe("processed");
+  expect(await message(first, merchantId, "/help", { merchantBot: true })).toBe("processed");
+  // Reply to an operational order alert / test message with no conversation mapping gets deterministic help.
+  const orderAlert = { id: 62_001, text: "New order\n\nOrder: NK-1042", token: tokenFor(first, true) };
+  expect(await message(first, merchantId, "Check this", { reply: orderAlert, merchantBot: true })).toBe("processed");
+  expect(await message(second, merchantId, "مرحبا", { merchantBot: true })).toBe("processed");
+
+  const helps = helpSends();
+  expect(helps).toHaveLength(4);
+  expect(helps.filter((item) => item.token === tokenFor(first, true) && item.text === relayCopy.en.assistantHelp)).toHaveLength(3);
+  expect(helps.filter((item) => item.token === tokenFor(second, true) && item.text === relayCopy.ar.assistantHelp)).toHaveLength(1);
+
+  // Redelivered update is deduplicated; /start still keeps its precedence; unauthorized actor is ignored.
+  expect(await message(first, merchantId, "Dedup me", { merchantBot: true, updateId: 88_001, messageId: 88_001 })).toBe("processed");
+  expect(await message(first, merchantId, "Dedup me", { merchantBot: true, updateId: 88_001, messageId: 88_001 })).toBe("duplicate");
+  expect(await message(first, merchantId, "/start", { merchantBot: true })).toBe("ignored");
+  expect(await message(first, otherUser, "Wrong user", { merchantBot: true })).toBe("ignored");
+
+  // Conversation consent and customer threads stay completely untouched.
+  expect(await db.select().from(conversationTelegramBindings)).toEqual([]);
+  expect(await db.select().from(conversations)).toEqual([]);
+  expect(await db.select().from(conversationMessages)).toEqual([]);
+  expect(sent.filter((item) => item.chatId !== merchantId)).toHaveLength(0);
+});
+
+test("C1+C3: untested, stale-tested, target-inactive and suspended notifications-only recipients get no help", async () => {
+  const { first, second } = fixture;
+  await grantOperationalProof(first, { tested: false });
+  expect(await message(first, merchantId, "Untested", { merchantBot: true })).toBe("ignored");
+
+  await db.update(notificationBots).set({
+    lastTestStatus: "sent",
+    lastTestAt: new Date(first.merchantBot.activatedAt!.getTime() - 10_000),
+  }).where(eq(notificationBots.id, first.merchantBot.id));
+  expect(await message(first, merchantId, "Stale test", { merchantBot: true })).toBe("ignored");
+
+  await grantOperationalProof(second, { inactiveTarget: true });
+  expect(await message(second, merchantId, "Inactive target", { merchantBot: true })).toBe("ignored");
+
+  await db.update(notificationTargets).set({ active: true }).where(eq(notificationTargets.storeId, second.storeId));
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, second.storeId));
+  expect(await message(second, merchantId, "Suspended store", { merchantBot: true })).toBe("ignored");
+
+  expect(helpSends()).toHaveLength(0);
 });

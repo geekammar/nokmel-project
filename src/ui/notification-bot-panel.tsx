@@ -5,7 +5,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { getJson, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
-import type { AssistantConnectionState, NotificationsCopy } from "@/i18n/notifications";
+import type {
+  AssistantConnectionStage,
+  AssistantConnectionState,
+  AssistantOperationalStatus,
+  NotificationsCopy,
+} from "@/i18n/notifications";
 import { myStoreCopy } from "@/i18n/my-store";
 
 type AttemptState =
@@ -15,6 +20,64 @@ type AttemptState =
   | "expired"
   | "ambiguous"
   | "superseded";
+
+type ConversationEndpointStatus =
+  | "ready"
+  | "disabled"
+  | "not_configured"
+  | "inactive"
+  | "revoked"
+  | "stale"
+  | "unpaired"
+  | "untested"
+  | "fallback_off"
+  | "unavailable";
+
+type AssistantReadiness = {
+  state: AssistantConnectionState;
+  connection: {
+    state: AssistantConnectionStage;
+    managed: boolean;
+  };
+  testEvidence: {
+    outcome: "none" | "current" | "stale" | "failed" | "unknown";
+    testedAt: string | Date | null;
+    currentTestedAt: string | Date | null;
+    errorCode: string | null;
+  };
+  operational: {
+    eligible: boolean;
+    status: AssistantOperationalStatus;
+    reason:
+      | "not_configured"
+      | "linking"
+      | "revoked"
+      | "store_suspended"
+      | "recipient_unverified"
+      | "test_required"
+      | "target_inactive"
+      | null;
+  };
+  deliveryHealth: {
+    pending: number;
+    processing: number;
+    sent: number;
+    unknown: number;
+    failed: number;
+    superseded: number;
+    abandoned: number;
+    degraded: boolean;
+  };
+  conversations: {
+    applicable: boolean;
+    featureEnabled: boolean;
+    primary: "notification_bot" | "store_bot" | "dashboard" | null;
+    notificationBotStatus: ConversationEndpointStatus | null;
+    storeBotStatus: ConversationEndpointStatus | null;
+    storeBotFallbackEnabled: boolean;
+    merchantRelayDisabled: boolean;
+  };
+};
 
 type Overview = {
   bot: {
@@ -54,6 +117,7 @@ type Overview = {
     createdAt: string | Date;
     sentAt: string | Date | null;
   }[];
+  readiness: AssistantReadiness;
 };
 
 type PendingAction =
@@ -149,7 +213,7 @@ export function NotificationBotPanel({
       if (store !== storeIdRef.current) return;
       if (seq !== readSeqRef.current) return; // a newer read has started
       if (fence !== fenceRef.current) return; // a mutation or store change landed
-      if (next) {
+      if (next?.readiness) {
         setOverview(next);
         setReadState("current");
       } else {
@@ -200,23 +264,12 @@ export function NotificationBotPanel({
   const bot = overview.bot;
   const settingsCopy = myStoreCopy[locale];
   const attempt = overview.attempt;
+  const readiness = overview.readiness;
   const active = bot?.status === "active";
-  const hasTarget = active && overview.target?.active && overview.target.generation === bot.generation;
   const polling =
     attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
-  const currentTestAt = bot?.lastTestAt && bot.activatedAt &&
-    new Date(bot.lastTestAt).getTime() >= new Date(bot.activatedAt).getTime()
-    ? new Date(bot.lastTestAt)
-    : null;
-  const testOutcome = bot?.lastTestStatus === "sent"
-    ? currentTestAt ? "current" as const : "stale" as const
-    : bot?.lastTestStatus === "unknown"
-      ? "unknown" as const
-      : bot?.lastTestStatus === "failed"
-        ? "failed" as const
-        : "none" as const;
+  const testOutcome = readiness.testEvidence.outcome;
   const eventCounts = overview.eventCounts;
-  const failedDeliveries = (eventCounts.failed ?? 0) + (eventCounts.unknown ?? 0);
   const attemptProblem = attempt?.state === "expired"
     ? copy.expired
     : attempt?.state === "ambiguous"
@@ -224,42 +277,28 @@ export function NotificationBotPanel({
       : attempt?.state === "superseded"
         ? copy.superseded
         : null;
-  const connectionState: AssistantConnectionState = !bot
-    ? "unconfigured"
-    : bot.status === "revoked"
-      ? "revoked"
-      : bot.status === "linking"
-        ? attempt?.state === "candidate_recorded"
-          ? "awaiting_confirm"
-          : attempt?.state === "awaiting_telegram"
-            ? "awaiting_start"
-            : attemptProblem
-              ? "attention"
-              : "creating"
-        : !hasTarget || failedDeliveries > 0
-          ? "attention"
-          : testOutcome === "current"
-            ? "evidence_current"
-            : testOutcome === "none"
-              ? "connected_untested"
-              : "attention";
+  const connectionState = readiness.state;
   // Recorded evidence is informational, never a delivery guarantee: no state
   // renders as a success confirmation.
   const stateMessage = connectionState === "attention" || connectionState === "revoked"
     ? "warning" as const
     : "info" as const;
   const stateDetail = connectionState === "attention"
-    ? attemptProblem ?? (!hasTarget
+    ? attemptProblem ?? (readiness.operational.reason === "target_inactive"
       ? copy.statusNoTarget
-      : failedDeliveries > 0
-        ? copy.statusAttention
+      : readiness.operational.reason === "store_suspended"
+        ? copy.readOnly
         : testOutcome === "stale"
           ? copy.testResultStale
           : testOutcome === "unknown"
             ? copy.testResultUnknown
             : testOutcome === "failed"
               ? copy.testResultFailed
-              : copy.stateHelp.attention)
+              : readiness.operational.reason === "recipient_unverified"
+                ? copy.operationalRecipientUnverified
+                : readiness.deliveryHealth.degraded
+                  ? copy.statusAttention
+                  : copy.stateHelp.attention)
     : copy.stateHelp[connectionState];
 
   // State-dependent actions never run from unverified evidence.
@@ -458,11 +497,11 @@ export function NotificationBotPanel({
         timeStyle: "short",
       }).format(new Date(attempt.expiresAt))
     : null;
-  const lastTest = bot?.lastTestAt
+  const lastTest = readiness.testEvidence.testedAt
     ? new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-EG", {
         dateStyle: "short",
         timeStyle: "short",
-      }).format(new Date(bot.lastTestAt))
+      }).format(new Date(readiness.testEvidence.testedAt))
     : copy.neverTested;
   const testLabel = testOutcome === "current"
     ? copy.testResultCurrent
@@ -473,6 +512,23 @@ export function NotificationBotPanel({
         : testOutcome === "failed"
           ? copy.testResultFailed
           : copy.testResultNone;
+  const conversationSummary = !readiness.conversations.applicable
+    ? copy.conversationsNotEnabled
+    : [
+        copy.conversationsPrimary[readiness.conversations.primary ?? "dashboard"],
+        readiness.conversations.notificationBotStatus
+          ? `${copy.conversationsAssistantLabel}: ${copy.conversationsEndpoint[readiness.conversations.notificationBotStatus]}`
+          : null,
+        readiness.conversations.storeBotStatus
+          ? `${copy.conversationsStoreBotLabel}: ${
+              readiness.conversations.storeBotFallbackEnabled
+                ? copy.conversationsEndpoint[readiness.conversations.storeBotStatus]
+                : copy.conversationsFallbackOff
+            }`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
   const recoverable = new Set(["unknown", "failed", "superseded", "abandoned"]);
   const eventStatusLabels: Record<string, string> = {
     pending: copy.counts.pending,
@@ -529,6 +585,14 @@ export function NotificationBotPanel({
         <div className="channel-state">
           <dl className="detail-list">
             <div>
+              <dt>{copy.connectionLabel}</dt>
+              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
+            </div>
+            <div>
+              <dt>{copy.operationalLabel}</dt>
+              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
+            </div>
+            <div>
               <dt>{copy.botLabel}</dt>
               <dd dir="ltr">{bot.botUsername ? `@${bot.botUsername}` : "—"}</dd>
             </div>
@@ -550,10 +614,43 @@ export function NotificationBotPanel({
               <dt>{copy.testResult}</dt>
               <dd dir="auto">{testLabel}</dd>
             </div>
+            <div>
+              <dt>{copy.healthLabel}</dt>
+              <dd dir="auto">
+                {readiness.deliveryHealth.degraded ? copy.healthDegraded : copy.healthHealthy}
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.conversationsLabel}</dt>
+              <dd dir="auto">{conversationSummary}</dd>
+            </div>
           </dl>
           <p className="form-note">{copy.testReadinessNote}</p>
         </div>
-      ) : null}
+      ) : (
+        <div className="channel-state">
+          <dl className="detail-list">
+            <div>
+              <dt>{copy.connectionLabel}</dt>
+              <dd dir="auto">{copy.connectionStates[readiness.connection.state]}</dd>
+            </div>
+            <div>
+              <dt>{copy.operationalLabel}</dt>
+              <dd dir="auto">{copy.operationalStatuses[readiness.operational.status]}</dd>
+            </div>
+            <div>
+              <dt>{copy.healthLabel}</dt>
+              <dd dir="auto">
+                {readiness.deliveryHealth.degraded ? copy.healthDegraded : copy.healthHealthy}
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.conversationsLabel}</dt>
+              <dd dir="auto">{conversationSummary}</dd>
+            </div>
+          </dl>
+        </div>
+      )}
 
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
@@ -797,14 +894,19 @@ export function NotificationBotPanel({
                     ) : null}
                   </div>
                   {recoverable.has(event.status) && !disabled ? (
-                    <button
-                      className="button button-secondary"
-                      type="button"
-                      onClick={() => recover(event.id)}
-                      disabled={pending !== null || actionsBlocked}
-                    >
-                      {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
-                    </button>
+                    <div>
+                      {event.status === "unknown" ? (
+                        <p className="form-note">{copy.recoverUnknownWarning}</p>
+                      ) : null}
+                      <button
+                        className="button button-secondary"
+                        type="button"
+                        onClick={() => recover(event.id)}
+                        disabled={pending !== null || actionsBlocked}
+                      >
+                        {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
+                      </button>
+                    </div>
                   ) : null}
                 </li>
               ))}

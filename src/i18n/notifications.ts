@@ -6,8 +6,25 @@ export type AssistantConnectionState =
   | "awaiting_start"
   | "awaiting_confirm"
   | "connected_untested"
-  | "evidence_current"
+  | "ready"
   | "attention"
+  | "revoked";
+
+export type AssistantConnectionStage =
+  | "unconfigured"
+  | "creating"
+  | "awaiting_start"
+  | "awaiting_confirm"
+  | "connected"
+  | "attention"
+  | "revoked";
+
+export type AssistantOperationalStatus =
+  | "unconfigured"
+  | "linking"
+  | "untested"
+  | "ready"
+  | "blocked"
   | "revoked";
 
 export type NotificationsCopy = {
@@ -18,6 +35,34 @@ export type NotificationsCopy = {
   dashboardNote: string;
   states: Record<AssistantConnectionState, string>;
   stateHelp: Record<AssistantConnectionState, string>;
+  connectionLabel: string;
+  connectionStates: Record<AssistantConnectionStage, string>;
+  operationalLabel: string;
+  operationalStatuses: Record<AssistantOperationalStatus, string>;
+  operationalRecipientUnverified: string;
+  healthLabel: string;
+  healthHealthy: string;
+  healthDegraded: string;
+  conversationsLabel: string;
+  conversationsNotEnabled: string;
+  conversationsPrimary: Record<"notification_bot" | "store_bot" | "dashboard", string>;
+  conversationsEndpoint: Record<
+    | "ready"
+    | "disabled"
+    | "not_configured"
+    | "inactive"
+    | "revoked"
+    | "stale"
+    | "unpaired"
+    | "untested"
+    | "fallback_off"
+    | "unavailable",
+    string
+  >;
+  conversationsFallbackOff: string;
+  conversationsAssistantLabel: string;
+  conversationsStoreBotLabel: string;
+  recoverUnknownWarning: string;
   testResult: string;
   testResultNone: string;
   testResultCurrent: string;
@@ -113,7 +158,7 @@ const ar: NotificationsCopy = {
     awaiting_start: "بانتظار تيليجرام",
     awaiting_confirm: "جاهز للتأكيد",
     connected_untested: "متصل — يلزم اختبار",
-    evidence_current: "متصل — أدلة حديثة",
+    ready: "متصل — أدلة حديثة",
     attention: "يحتاج إلى مراجعة",
     revoked: "مفصول",
   },
@@ -123,10 +168,56 @@ const ar: NotificationsCopy = {
     awaiting_start: "افتح بوت المدير، واحتفظ باسم المستخدم المقترح، ثم ارجع إلى هنا. لا تبدأ هذه الصفحة محاولة ثانية عند إعادة التحميل.",
     awaiting_confirm: "شغّل المساعد من حساب تيليجرام نفسه، ثم أكد الحساب المعروض. اسم المستخدم وحده ليس إثباتًا.",
     connected_untested: "المساعد متصل، لكن لا يوجد اختبار ناجح مسجّل لهذا الربط. أرسل اختبارًا واحدًا قبل الاعتماد على تسليم تيليجرام.",
-    evidence_current: "سجّل الخادم مستلم إشعارات نشطًا مطابقًا لهذا الربط واختبارًا قُبل له بعد التفعيل. هذه أدلة مسجلة فقط، ولا تثبت أهلية المستلم الحالية. يعيد الخادم التحقق من سلسلة التصريح الكاملة قبل كل إرسال، ولا تستطيع هذه الصفحة التحقق من تلك السلسلة بنفسها.",
-    attention: "المساعد متصل، لكن جاهزية التسليم غير مؤكدة. راجع نتيجة آخر اختبار والمحاولات الأخيرة أدناه.",
+    ready: "تحقق الخادم من وجود مستلم إشعارات مؤهل ونشط مطابق لهذا الربط واختبار مقبول له بعد التفعيل. هذه أدلة مسجلة فقط ولا تضمن التسليم لاحقًا — يعيد الخادم التحقق من سلسلة التصريح الكاملة قبل كل إرسال.",
+    attention: "المساعد متصل، لكن جاهزية التسليم غير مؤكدة. راجع أهلية المستلم ونتيجة آخر اختبار والمحاولات الأخيرة أدناه.",
     revoked: "تم فصل المساعد. تبقى لوحة التحكم متاحة للطلبات والمحادثات؛ أعد الربط لاستئناف تنبيهات تيليجرام.",
   },
+  connectionLabel: "حالة الاتصال",
+  connectionStates: {
+    unconfigured: "غير مُعدّ",
+    creating: "جارٍ التجهيز",
+    awaiting_start: "بانتظار تيليجرام",
+    awaiting_confirm: "بانتظار التأكيد",
+    connected: "متصل",
+    attention: "يحتاج إلى مراجعة",
+    revoked: "مفصول",
+  },
+  operationalLabel: "مستلم الإشعارات",
+  operationalStatuses: {
+    unconfigured: "غير مُعدّ",
+    linking: "قيد الربط",
+    untested: "يلزم اختبار حالي",
+    ready: "مؤهل (عند آخر فحص)",
+    blocked: "غير مؤهل",
+    revoked: "مفصول",
+  },
+  operationalRecipientUnverified: "المساعد متصل، لكن تعذّر على الخادم التحقق من مستلم إشعارات مؤهل ونشط لهذا الربط.",
+  healthLabel: "صحة التسليم",
+  healthHealthy: "لا توجد إخفاقات أو نتائج غير معروفة",
+  healthDegraded: "توجد عمليات فاشلة أو غير معروفة",
+  conversationsLabel: "محادثات العملاء",
+  conversationsNotEnabled: "غير مفعّلة لهذا المتجر (منفصلة عن التنبيهات)",
+  conversationsPrimary: {
+    notification_bot: "مساعد متجرك",
+    store_bot: "بوت المتجر (احتياطي)",
+    dashboard: "لوحة التحكم فقط",
+  },
+  conversationsEndpoint: {
+    ready: "جاهز",
+    disabled: "معطّل",
+    not_configured: "غير مُعدّ",
+    inactive: "غير نشط",
+    revoked: "أُلغيت الموافقة",
+    stale: "تفعيل قديم",
+    unpaired: "غير مقترن",
+    untested: "يلزم اختبار",
+    fallback_off: "الاحتياطي متوقف",
+    unavailable: "غير متاح",
+  },
+  conversationsFallbackOff: "الاحتياطي متوقف",
+  conversationsAssistantLabel: "المساعد",
+  conversationsStoreBotLabel: "بوت المتجر",
+  recoverUnknownWarning: "النتيجة غير معروفة — قد يكون تيليجرام قد أوصلها؛ إعادة المحاولة قد تكرر الإرسال.",
   testResult: "نتيجة الاختبار",
   testResultNone: "لم يُسجّل اختبار",
   testResultCurrent: "قبل تيليجرام الاختبار لهذا الربط",
@@ -228,7 +319,7 @@ const en: NotificationsCopy = {
     awaiting_start: "Waiting for Telegram",
     awaiting_confirm: "Ready to confirm",
     connected_untested: "Connected — test required",
-    evidence_current: "Connected — current evidence",
+    ready: "Connected — current evidence",
     attention: "Needs attention",
     revoked: "Disconnected",
   },
@@ -238,10 +329,56 @@ const en: NotificationsCopy = {
     awaiting_start: "Open the manager bot, keep the suggested username, then return here. This page never starts a second attempt on reload.",
     awaiting_confirm: "Start the assistant from the same Telegram account, then confirm the displayed account. A username alone is not proof.",
     connected_untested: "The assistant is connected, but no successful test is recorded for this connection. Send one test before relying on Telegram delivery.",
-    evidence_current: "The server recorded an active notification recipient matching this connection and a test accepted for it. This is recorded evidence only — it does not prove the recipient is currently eligible. The server re-checks the full authorization chain before every send; this page cannot verify that chain on its own.",
-    attention: "The assistant is connected, but delivery readiness is not confirmed. Review the last test outcome and recent attempts below.",
+    ready: "The server verified an eligible operational recipient and a test accepted for this connection at read time. This is recorded evidence only — it does not guarantee delivery, because the server re-checks the full authorization chain before every send.",
+    attention: "The assistant is connected, but delivery readiness is not confirmed. Review recipient eligibility, the last test outcome, and recent attempts below.",
     revoked: "The assistant is disconnected. The Dashboard still handles orders and conversations; reconnect to resume Telegram alerts.",
   },
+  connectionLabel: "Connection",
+  connectionStates: {
+    unconfigured: "Not set up",
+    creating: "Preparing",
+    awaiting_start: "Waiting for Telegram",
+    awaiting_confirm: "Ready to confirm",
+    connected: "Connected",
+    attention: "Needs attention",
+    revoked: "Disconnected",
+  },
+  operationalLabel: "Operational recipient",
+  operationalStatuses: {
+    unconfigured: "Not set up",
+    linking: "Linking",
+    untested: "Test required",
+    ready: "Eligible (as of check)",
+    blocked: "Ineligible",
+    revoked: "Disconnected",
+  },
+  operationalRecipientUnverified: "The assistant is connected, but the server could not verify an eligible active owner recipient for this connection.",
+  healthLabel: "Delivery health",
+  healthHealthy: "No failed or unknown deliveries",
+  healthDegraded: "Failed or unknown deliveries recorded",
+  conversationsLabel: "Customer conversations",
+  conversationsNotEnabled: "Not enabled for this store (separate from alerts)",
+  conversationsPrimary: {
+    notification_bot: "Merchant Assistant",
+    store_bot: "Store Bot (fallback)",
+    dashboard: "Dashboard only",
+  },
+  conversationsEndpoint: {
+    ready: "Ready",
+    disabled: "Disabled",
+    not_configured: "Not configured",
+    inactive: "Inactive",
+    revoked: "Consent revoked",
+    stale: "Old activation",
+    unpaired: "Unpaired",
+    untested: "Test required",
+    fallback_off: "Fallback off",
+    unavailable: "Unavailable",
+  },
+  conversationsFallbackOff: "Fallback off",
+  conversationsAssistantLabel: "Assistant",
+  conversationsStoreBotLabel: "Store Bot",
+  recoverUnknownWarning: "Outcome unknown — Telegram may have delivered it; retrying may send a duplicate.",
   testResult: "Test result",
   testResultNone: "No test recorded",
   testResultCurrent: "Telegram accepted the test for this connection",

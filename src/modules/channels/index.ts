@@ -64,4 +64,16 @@ export { sendConversationReply } from "./conversations/reply-delivery";
 export { buyerRelayRoute } from "./conversations/relay-storage";
 export { deliverTelegramConversationMessage, runTelegramConversationWorker } from "./conversations/relay-worker";
 export { sendTelegramDelivery, type TelegramDeliveryResult, type TelegramSendMarkup } from "./telegram-provider";
+export {
+  getMerchantAssistantOverview,
+  type MerchantAssistantOverview,
+  type MerchantAssistantReadiness,
+  type MerchantAssistantState,
+  type MerchantTestEvidenceOutcome,
+} from "./merchant-assistant-readiness";
+export {
+  inspectMerchantNotificationRecipient,
+  type MerchantRecipientEligibility,
+  type MerchantRecipientIneligibilityReason,
+} from "./merchant-notification-recipient";
 export { updateConversationPairing } from "./conversations/pairing-settings";

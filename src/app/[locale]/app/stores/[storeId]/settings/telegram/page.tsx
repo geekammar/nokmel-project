@@ -8,13 +8,17 @@ import { directCreationCopy } from "@/i18n/direct-creation";
 import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { notificationsCopy } from "@/i18n/notifications";
-import { getTelegramChannelStatus, loadConversationRouteReadiness, managedBotsEnabled } from "@/modules/channels";
+import {
+  getMerchantAssistantOverview,
+  getTelegramChannelStatus,
+  loadConversationRouteReadiness,
+  managedBotsEnabled,
+} from "@/modules/channels";
 import { conversationsEnabled } from "@/modules/conversations";
 import { ConversationPairing } from "@/ui/conversation-pairing";
 import { AppError } from "@/modules/identity";
 import { directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
-import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
 import { ReturnSection } from "@/ui/return-section";
 import { StateMessage } from "@/ui/state-message";
@@ -49,15 +53,23 @@ export default async function MerchantTelegramSettingsPage({
   let isStoreOwner: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   let channelStatus;
+  let conversationReadiness: Awaited<ReturnType<typeof loadConversationRouteReadiness>> | null = null;
   let notifications;
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     isStoreOwner = settings.access.role === "owner";
     storeStatus = settings.access.storeStatus;
-    [channelStatus, notifications] = await Promise.all([
+    const conversationsApplicable =
+      isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
+    const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
       getTelegramChannelStatus(db, principal, storeId),
-      getNotificationDeliveryOverview(db, principal, storeId),
+      conversationsApplicable ? loadConversationRouteReadiness(db, storeId) : Promise.resolve(null),
     ]);
+    channelStatus = nextChannelStatus;
+    conversationReadiness = nextConversationReadiness;
+    notifications = await getMerchantAssistantOverview(db, principal, storeId, {
+      conversationReadiness,
+    });
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
@@ -74,10 +86,6 @@ export default async function MerchantTelegramSettingsPage({
   const canUseDirectCreation = directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
   const directStorefront = canUseDirectCreation && telegramApproved && channelStatus.connection?.status !== "active";
   const directMerchant = canUseDirectCreation && notificationBotApproved && notifications.bot?.status !== "active";
-
-  const conversationReadiness = isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId)
-    ? await loadConversationRouteReadiness(db, storeId)
-    : null;
 
   return (
     <div className={`${styles.page} workspace-stack`}>
