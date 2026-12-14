@@ -31,6 +31,7 @@ import {
   type TelegramManagerProvider,
   type TelegramSendMessage,
 } from "../../src/modules/channels/telegram-provider";
+import * as recipientInspection from "../../src/modules/channels/merchant-notification-recipient";
 import { hashChannelSecret } from "../../src/modules/channels/secret-box";
 import { dispatchNotificationEvents, enqueueOrderPlacedTx } from "../../src/modules/notifications";
 import { bootstrapFirstAdmin, type Principal } from "../../src/modules/identity";
@@ -326,6 +327,24 @@ test("C4 readiness read model tracks full managed lifecycle, redacts secrets, en
     deliveryHealth: { degraded: false },
   });
   expect(ready.readiness.testEvidence.currentTestedAt).toBeInstanceOf(Date);
+
+  // A proof from a different generation may arrive alongside the visible
+  // overview when independent reads straddle a relink.
+  const proof = await recipientInspection.inspectMerchantNotificationRecipient(db, { storeId: store.id });
+  if (!proof.eligible) throw new Error("Expected eligible fixture");
+  const mismatch = vi.spyOn(recipientInspection, "inspectMerchantNotificationRecipient").mockResolvedValueOnce({
+    ...proof,
+    recipient: { ...proof.recipient, generation: proof.recipient.generation + 1 },
+  });
+  try {
+    const inconsistent = await getMerchantAssistantOverview(db, owner, store.id);
+    expect(inconsistent.readiness).toMatchObject({
+      state: "attention",
+      operational: { eligible: false, status: "blocked", reason: "recipient_unverified" },
+    });
+  } finally {
+    mismatch.mockRestore();
+  }
 
   // Redaction check: serialized overview never leaks secrets, providerBotId, telegramUserId, chatId, or deepLink.
   const serialized = JSON.stringify(ready);
