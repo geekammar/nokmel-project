@@ -428,6 +428,8 @@ test("explicit existing assistant recovery accepts a fresh matching manager upda
   f.botNames.set(String(botId), username);
   await expect(prepareManagedMerchantRecovery(db, { ...req, owner: f.member, attemptId: attempt.id, username })).rejects.toMatchObject({status:403});
   await expect(prepareManagedMerchantRecovery(db, { ...req, attemptId: attempt.id, username })).resolves.toMatchObject({recoveryPending:true, managerLink:null});
+  await f.event("merchant", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(1);
   const update = (id: number) => ({ managed_bot: { user: {id, is_bot:false}, bot: {id:botId, is_bot:true, username} } });
   await f.event("merchant", update(99));
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();

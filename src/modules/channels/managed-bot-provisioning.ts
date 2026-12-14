@@ -183,7 +183,7 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
       throw new AppError("conflict", 409);
     }
     const [next] = await tx.update(managedBotAttempts).set({
-      suggestedUsername: username, challengeCiphertext: null,
+      suggestedUsername: username, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
       expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
     }).where(eq(managedBotAttempts.id, latest.id)).returning();
     if (!next) throw new AppError("conflict", 409);

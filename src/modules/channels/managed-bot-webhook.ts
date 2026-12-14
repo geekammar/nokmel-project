@@ -154,14 +154,12 @@ export async function handleManagedBotWebhook(db: Database, input: {
 
       const [attempt] = await tx.select().from(managedBotAttempts)
         .where(and(scope, match, eq(managedBotAttempts.id, candidate.id))).for("update").limit(1);
-      if (!attempt?.telegramUserId) return null;
+      if (!attempt?.telegramUserId || !attempt.childBotId) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
         await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })
           .where(eq(managedBotAttempts.id, attempt.id));
       }
-      if (!attempt.childBotId) return null;
-
       const bot = await lockManagedTargetBot(tx, input.purpose, attempt.storeId, event.botId);
       if (!bot || bot.status === "revoked" || bot.status === "suspended") return null;
 
@@ -478,7 +476,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       let candidate = exact;
       if (!candidate && input.purpose === "merchant" && event.createdAt) {
         const possible = await tx.select().from(managedBotAttempts).where(and(
-          eligible, isNotNull(managedBotAttempts.managerStartUpdateId),
+          eligible, isNotNull(managedBotAttempts.managerStartUpdateId), isNotNull(managedBotAttempts.challengeCiphertext),
         )).limit(2);
         const only = possible[0];
         if (possible.length === 1 && only &&
@@ -549,6 +547,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       scope,
       gt(managedBotAttempts.expiresAt, now),
       eq(managedBotAttempts.challengeHash, challengeHash),
+        isNotNull(managedBotAttempts.challengeCiphertext),
       isNull(managedBotAttempts.childBotId),
     )).limit(1);
     if (!candidate || !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
@@ -564,6 +563,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         eq(managedBotAttempts.id, candidate.id),
         gt(managedBotAttempts.expiresAt, now),
         eq(managedBotAttempts.challengeHash, challengeHash),
+        isNotNull(managedBotAttempts.challengeCiphertext),
         isNull(managedBotAttempts.childBotId),
       )).for("update", { of: managedBotAttempts }).limit(1);
     if (!attempt ||
