@@ -112,6 +112,8 @@ export function findShippingZoneConflict(
 }
 
 async function loadActiveZones(tx: Executor, storeId: string): Promise<ShippingZone[]> {
+  // The authoritative conflict check must cover EVERY active group of the
+  // store, not only a display-sized first page, so no limit applies here.
   return tx
     .select({
       id: storeShippingZones.id,
@@ -125,8 +127,7 @@ async function loadActiveZones(tx: Executor, storeId: string): Promise<ShippingZ
     })
     .from(storeShippingZones)
     .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
-    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
-    .limit(50);
+    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id));
 }
 
 function assertNoConflict(
@@ -160,6 +161,8 @@ export async function listShippingZones(
 ): Promise<ShippingZone[]> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  // No artificial row limit: historical groups beyond any display-sized page
+  // must stay visible and editable (the conflict audit also needs them all).
   return db
     .select({
       id: storeShippingZones.id,
@@ -173,8 +176,7 @@ export async function listShippingZones(
     })
     .from(storeShippingZones)
     .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
-    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
-    .limit(50);
+    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id));
 }
 
 /**
@@ -203,6 +205,8 @@ export async function listEnabledShippingZones(
   storeId: string,
   options: { includeFlatRate?: boolean } = {},
 ): Promise<ShippingZone[]> {
+  // No row limit: the chooser renders a bounded button set while search must
+  // still discover any covered destination.
   return db
     .select({
       id: storeShippingZones.id,
@@ -220,8 +224,7 @@ export async function listEnabledShippingZones(
       eq(storeShippingZones.enabled, true),
       options.includeFlatRate ? undefined : eq(storeShippingZones.flatRate, false),
     ))
-    .orderBy(desc(storeShippingZones.flatRate), asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
-    .limit(options.includeFlatRate ? 51 : 50);
+    .orderBy(desc(storeShippingZones.flatRate), asc(storeShippingZones.createdAt), asc(storeShippingZones.id));
 }
 
 export async function createShippingZone(
@@ -369,7 +372,10 @@ export async function updateShippingZone(
     }
 
     const [current] = await tx
-      .select({ revision: storeShippingZones.revision })
+      .select({
+        revision: storeShippingZones.revision,
+        destinations: storeShippingZones.destinations,
+      })
       .from(storeShippingZones)
       .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
       .for("update")
@@ -377,10 +383,22 @@ export async function updateShippingZone(
     if (!current) throw new AppError("not_found", 404);
     if (current.revision !== expectedRevision) throw new AppError("stale_revision", 409);
 
+    // When destinations are omitted the stored list is preserved, and the
+    // conflict check validates the EFFECTIVE resulting destinations — never
+    // an empty placeholder. This also keeps historical rows beyond the
+    // per-group input cap editable (e.g. disabling them) non-destructively.
+    const effectiveDestinations = destinations ?? current.destinations;
+
     if (enabled) {
       await lockStoreZones(tx, access.storeId);
       const others = await loadActiveZones(tx, access.storeId);
-      assertNoConflict({ id: zoneId, nameAr, nameEn, destinations: destinations ?? [], enabled }, others);
+      assertNoConflict({
+        id: zoneId,
+        nameAr,
+        nameEn,
+        destinations: effectiveDestinations,
+        enabled,
+      }, others);
     }
 
     const [updated] = await tx
@@ -389,7 +407,7 @@ export async function updateShippingZone(
         nameAr,
         nameEn,
         feeMinor,
-        destinations,
+        destinations: effectiveDestinations,
         enabled,
         revision: current.revision + 1,
         updatedAt: now,

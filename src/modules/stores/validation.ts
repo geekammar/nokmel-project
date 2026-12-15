@@ -150,3 +150,32 @@ export function assertOptionalBoolean(value: unknown, field: string, fallback: b
   if (typeof value !== "boolean") throw new AppError("invalid_input", 400, { field });
   return value;
 }
+
+/**
+ * Shipping-related request fields removed from the legacy settings and
+ * sales-process writers. An older open merchant page may still send them;
+ * such a request must be rejected honestly instead of silently succeeding
+ * without applying the intended shipping change.
+ */
+export const LEGACY_SETTINGS_SHIPPING_FIELDS = [
+  "telegramDefaultZoneId",
+  "telegramFlatFeeMinor",
+] as const;
+
+export const LEGACY_SALES_PROCESS_SHIPPING_FIELDS = [
+  "fulfillmentMethod",
+  "pickupInstructionsAr",
+  "pickupInstructionsEn",
+  "pickupCustomerNameRequirement",
+  "pickupCustomerPhoneRequirement",
+] as const;
+
+export function assertNoLegacyShippingFields(
+  body: Record<string, unknown>,
+  fields: readonly string[],
+): void {
+  const stale = fields.find((field) => field in body);
+  if (stale) {
+    throw new AppError("stale_shipping_mutation", 409, { field: stale });
+  }
+}

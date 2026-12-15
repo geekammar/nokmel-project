@@ -20,6 +20,9 @@ export {
   assertRevision,
   assertOptionalBoolean,
   assertStorefrontLabelOverrides,
+  assertNoLegacyShippingFields,
+  LEGACY_SETTINGS_SHIPPING_FIELDS,
+  LEGACY_SALES_PROCESS_SHIPPING_FIELDS,
   type StoreLocaleValue,
   type StoreCurrencyValue,
 } from "./validation";

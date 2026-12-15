@@ -126,7 +126,7 @@ test("M01: a newly created delivery store defaults to explicit free shipping", a
     fulfillmentMethod: "delivery",
     pricingMode: "free",
     fixedFeeMinor: 0,
-    otherAreaFeeMinor: null,
+    otherAreaFeeMinor: 0,
     legacyDefaultZone: false,
   });
   const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
@@ -151,7 +151,8 @@ test("M03/M04/M05: free, fixed and area pricing save and round-trip", async () =
   const free = await save(merchant, storeId, { pricingMode: "free" });
   expect(free.settings).toMatchObject({ pricingMode: "free", fixedFeeMinor: 0 });
 
-  // Entering area pricing for the first time initializes Other-area to zero.
+  // New stores are created with an explicit zero Other-area fee, so entering
+  // area pricing keeps the explicit free coverage without any NULL inference.
   const area = await save(merchant, storeId, { pricingMode: "area" });
   expect(area.settings).toMatchObject({ pricingMode: "area", otherAreaFeeMinor: 0 });
   const merchantGroups = await listShippingZones(db, merchant, storeId);
@@ -352,6 +353,117 @@ test("a legacy regular-zone default reads as fixed and normalizes to the flat-ra
   expect(store!.telegramDefaultZoneId).not.toBe(group.id);
   const groups = await listShippingZones(db, merchant, storeId);
   expect(groups.map((candidate) => candidate.id)).toContain(group.id);
+});
+
+test("R01: explicit inquiry (NULL) survives fixed -> reload -> area and free -> reload -> area", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Set an explicit inquiry policy (NULL).
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+  });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+
+  // inquiry -> fixed -> area (policy omitted)
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 3_000 });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+  const afterFixed = await save(merchant, storeId, { pricingMode: "area" });
+  expect(afterFixed.settings.otherAreaFeeMinor).toBeNull();
+
+  // inquiry -> free -> area (policy omitted)
+  await save(merchant, storeId, { pricingMode: "free" });
+  const afterFree = await save(merchant, storeId, { pricingMode: "area" });
+  expect(afterFree.settings.otherAreaFeeMinor).toBeNull();
+});
+
+test("R01: explicit inquiry (NULL) survives pickup -> delivery and repeated policy-omitted area saves", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+  });
+
+  await updateManualWalletSettings(db, merchant, {
+    storeId,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await save(merchant, storeId, {
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من الفرع.",
+    pickupInstructionsEn: "Pick up from the branch.",
+  });
+  const delivery = await save(merchant, storeId, {
+    fulfillmentMethod: "delivery",
+    pricingMode: "area",
+  });
+  expect(delivery.settings.otherAreaFeeMinor).toBeNull();
+
+  // Repeated area saves without an explicit policy never infer free coverage.
+  for (let index = 0; index < 3; index += 1) {
+    const again = await save(merchant, storeId, { pricingMode: "area" });
+    expect(again.settings.otherAreaFeeMinor).toBeNull();
+  }
+});
+
+test("R01: a legacy NULL policy stays NULL and is never backfilled to zero", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Simulate a pre-SHIP-V1 store row whose Other-area fee is NULL.
+  await db
+    .update(stores)
+    .set({ otherAreaShippingFeeMinor: null })
+    .where(eq(stores.id, storeId));
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_000 });
+  await save(merchant, storeId, { pricingMode: "free" });
+  const area = await save(merchant, storeId, { pricingMode: "area" });
+  expect(area.settings.otherAreaFeeMinor).toBeNull();
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(store!.otherAreaShippingFeeMinor).toBeNull();
+});
+
+test("R01: saved zero and positive Other-area fees remain unchanged across mode transitions", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 7_000 },
+  });
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_000 });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(7_000);
+  await save(merchant, storeId, { pricingMode: "area" });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(7_000);
+
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "free" },
+  });
+  await save(merchant, storeId, { pricingMode: "free" });
+  await save(merchant, storeId, { pricingMode: "area" });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(0);
+});
+
+test("R01: newly created stores carry the approved explicit free defaults", async () => {
+  const { merchant, storeId } = await setupStore();
+  const view = await getShippingFulfillmentSettings(db, merchant, storeId);
+  expect(view).toMatchObject({
+    fulfillmentMethod: "delivery",
+    pricingMode: "free",
+    fixedFeeMinor: 0,
+    otherAreaFeeMinor: 0,
+    legacyDefaultZone: false,
+  });
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(store!.otherAreaShippingFeeMinor).toBe(0);
+  // Entering area pricing keeps the explicit zero (no inference involved).
+  const area = await save(merchant, storeId, { pricingMode: "area" });
+  expect(area.settings.otherAreaFeeMinor).toBe(0);
 });
 
 test("the flat-rate zone stays the store default while hidden from buyer groups", async () => {

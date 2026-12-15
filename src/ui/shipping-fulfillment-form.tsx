@@ -109,8 +109,7 @@ export function ShippingFulfillmentForm({
   // explicit free; a previously saved inquiry policy (null) stays visible
   // when the store is already in area mode.
   const [otherAreaChoice, setOtherAreaChoice] = useState<OtherAreaChoice>(
-    settings.otherAreaFeeMinor === null
-      ? settings.pricingMode === "area" ? "inquiry" : "free"
+    settings.otherAreaFeeMinor === null ? "inquiry"
       : settings.otherAreaFeeMinor === 0 ? "free" : "fixed",
   );
   const [otherAreaFee, setOtherAreaFee] = useState(

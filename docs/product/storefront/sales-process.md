@@ -43,9 +43,12 @@ buyer-facing group listing). A legacy store default pointing at a regular
 group still reads as a fixed fee and is normalized to the flat-rate mechanism
 on the first save without changing the buyer-visible price.
 
-Switching modes never deletes groups or the saved Other-area policy. A first
-entry into area pricing initializes Other-area shipping to explicit zero
-unless a previously saved policy exists.
+Switching modes never deletes groups or the saved Other-area policy. A NULL
+fee always keeps its conservative meaning (no confirmed coverage / shipping
+inquiry) and is never inferred as free shipping. Newly created stores receive
+an explicit zero Other-area fee inside the store-creation transaction, which
+is what distinguishes them from historical stores where NULL means inquiry;
+no existing NULL value is ever backfilled.
 
 ## Shipping groups and destination conflicts
 
@@ -61,10 +64,22 @@ destination for the same store:
 - Duplicates within one group collapse to the first spelling.
 - Server-side checks run for create, edit and reactivation, serialized by a
   per-store advisory lock so concurrent writes cannot bypass the invariant.
+  Edits that omit `destinations` preserve the stored list, and the check
+  always validates the EFFECTIVE resulting destinations — never an empty
+  placeholder — covering every active group of the store regardless of row
+  count, so no historical group is ever inaccessible.
 - A conflict rejects with `shipping_destination_conflict` naming the
   destination and the conflicting group. Pre-existing (legacy) overlaps are
   surfaced non-destructively on the page and are resolved by editing or
   disabling one of the involved groups — nothing is deleted or reassigned.
+
+The Telegram area chooser renders inside an explicit text budget (3,700
+characters) below the 3,800-character delivery cap, so the final delivered
+message never suffers a mid-line cut: every displayed group keeps its
+name+fee line aligned with its button, destination details are shortened
+gracefully from the end of the list with a "+N more" marker and the search
+hint, and search still discovers any covered destination beyond the
+abbreviated list.
 
 ## Other-area policy
 

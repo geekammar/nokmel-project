@@ -366,3 +366,150 @@ test("tenant isolation: the same destination is fine across different stores", a
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "forbidden" });
 });
+
+test("R02: omitted destinations preserve the stored list and validate the effective result", async () => {
+  const { merchant, storeId } = await setupStore();
+  await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "سوهاج",
+    nameEn: "Sohag",
+    feeMinor: 5_000,
+    destinations: ["سوهاج"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  const dormant = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "الصعيد",
+    nameEn: "Upper Egypt",
+    feeMinor: 6_000,
+    destinations: ["سوهاج"],
+    enabled: false,
+    operationKey: randomUUID(),
+  });
+
+  // Renaming a disabled group without destinations preserves its list.
+  const renamed = await updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: dormant.id,
+    nameAr: "جنوب مصر",
+    nameEn: "South Egypt",
+    feeMinor: 6_000,
+    enabled: false,
+    expectedRevision: dormant.revision,
+    operationKey: randomUUID(),
+  });
+  expect(renamed.destinations).toEqual(["سوهاج"]);
+
+  // Reactivating without destinations must validate the STORED list: the
+  // overlap with the active Sohag group is rejected, not silently allowed.
+  await expect(updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: dormant.id,
+    nameAr: "جنوب مصر",
+    nameEn: "South Egypt",
+    feeMinor: 6_000,
+    enabled: true,
+    expectedRevision: renamed.revision,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({
+    code: "shipping_destination_conflict",
+    details: expect.objectContaining({ destination: "سوهاج" }),
+  });
+  const zones = await listShippingZones(db, merchant, storeId);
+  const stillDormant = zones.find((zone) => zone.id === dormant.id);
+  expect(stillDormant).toMatchObject({ enabled: false, destinations: ["سوهاج"] });
+});
+
+test("R02: concurrent reactivations of overlapping groups have exactly one winner", async () => {
+  const { merchant, storeId } = await setupStore();
+  const first = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "أ",
+    nameEn: "A",
+    feeMinor: 1_000,
+    destinations: ["الفيوم"],
+    enabled: false,
+    operationKey: randomUUID(),
+  });
+  const second = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "ب",
+    nameEn: "B",
+    feeMinor: 2_000,
+    destinations: ["الفيوم"],
+    enabled: false,
+    operationKey: randomUUID(),
+  });
+  const results = await Promise.allSettled([
+    updateShippingZone(db, merchant, {
+      storeId,
+      zoneId: first.id,
+      nameAr: "أ",
+      nameEn: "A",
+      feeMinor: 1_000,
+      enabled: true,
+      expectedRevision: first.revision,
+      operationKey: randomUUID(),
+    }),
+    updateShippingZone(db, merchant, {
+      storeId,
+      zoneId: second.id,
+      nameAr: "ب",
+      nameEn: "B",
+      feeMinor: 2_000,
+      enabled: true,
+      expectedRevision: second.revision,
+      operationKey: randomUUID(),
+    }),
+  ]);
+  const fulfilled = results.filter((result) => result.status === "fulfilled");
+  const rejected = results.filter((result) => result.status === "rejected");
+  expect(fulfilled).toHaveLength(1);
+  expect(rejected).toHaveLength(1);
+  expect(rejected[0]).toMatchObject({ reason: { code: "shipping_destination_conflict" } });
+  const zones = await listShippingZones(db, merchant, storeId);
+  expect(zones.filter((zone) => zone.enabled)).toHaveLength(1);
+});
+
+test("R02: conflict detection covers groups beyond the first fifty rows", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Fill beyond the old display limit so the conflicting group is row 51+.
+  for (let index = 0; index < 52; index++) {
+    await createShippingZone(db, merchant, {
+      storeId,
+      nameAr: `مجموعة ${index}`,
+      nameEn: `Group ${index}`,
+      feeMinor: 1_000,
+      destinations: [`وجهة ${index}`],
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  }
+  const fiftyFirst = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "أسوان",
+    nameEn: "Aswan",
+    feeMinor: 3_000,
+    destinations: ["أسوان"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  // The overlap sits on the 54th row — beyond any display-sized page.
+  await expect(createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "النوبة",
+    nameEn: "Nubia",
+    feeMinor: 4_000,
+    destinations: ["أسوان"],
+    enabled: true,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({
+    code: "shipping_destination_conflict",
+    details: expect.objectContaining({ zoneId: fiftyFirst.id }),
+  });
+  // Every historical group stays visible (no artificial row limit).
+  const zones = await listShippingZones(db, merchant, storeId);
+  expect(zones.length).toBeGreaterThan(50);
+  expect(zones.some((zone) => zone.id === fiftyFirst.id)).toBe(true);
+});

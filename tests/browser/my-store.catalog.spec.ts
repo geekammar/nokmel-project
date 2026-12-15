@@ -222,6 +222,51 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByRole("link", { name: /Shipping & fulfillment/ })).toBeVisible();
 });
 
+test("R01: a legacy NULL Other-area policy stays an inquiry across pricing transitions and reloads", async ({ page }) => {
+  test.setTimeout(90_000);
+  const shipping = shippingFulfillmentCopy.en;
+  const { storeId } = await fixtureStore("active");
+  const path = `/en/app/stores/${storeId}/settings`;
+  await signIn(page, "en");
+  await page.goto(`${path}/shipping`);
+
+  const pricing = page.getByRole("group", { name: "Shipping pricing" });
+  const otherArea = page.getByRole("group", { name: "Other-area policy" });
+  const inquiry = otherArea.getByRole("radio", { name: /^Ask about availability/ });
+  const save = page.getByRole("button", { name: shipping.save, exact: true });
+
+  // The fixture store has no Other-area fee (legacy NULL): the inquiry choice
+  // is preselected, never free.
+  await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  await expect(inquiry).toBeChecked();
+
+  // inquiry -> fixed -> reload -> area: NULL is preserved, never converted.
+  await pricing.getByRole("radio", { name: /^Fixed shipping fee/ }).check();
+  await page.getByLabel("Fixed shipping fee (EGP)").fill("40");
+  await save.click();
+  await expect(page.getByText(shipping.saved)).toBeVisible();
+  await page.reload();
+  await expect(pricing.getByRole("radio", { name: /^Fixed shipping fee/ })).toBeChecked();
+  await pricing.getByRole("radio", { name: /^Shipping fee by area/ }).check();
+  await expect(inquiry).toBeChecked();
+
+  // Repeated area saves with the policy untouched keep the inquiry.
+  await save.click();
+  await expect(page.getByText(shipping.saved)).toBeVisible();
+  await page.reload();
+  await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  await expect(inquiry).toBeChecked();
+
+  // inquiry -> free -> reload -> area: still inquiry.
+  await pricing.getByRole("radio", { name: /^Free shipping/ }).check();
+  await save.click();
+  await expect(page.getByText(shipping.saved)).toBeVisible();
+  await page.reload();
+  await expect(pricing.getByRole("radio", { name: /^Free shipping/ })).toBeChecked();
+  await pricing.getByRole("radio", { name: /^Shipping fee by area/ }).check();
+  await expect(inquiry).toBeChecked();
+});
+
 test("unverified, draft and suspended storefronts never offer customer open or share", async ({ page }) => {
   test.setTimeout(60_000);
   const copy = myStoreCopy.en;

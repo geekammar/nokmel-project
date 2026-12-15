@@ -44,6 +44,11 @@ export async function createDraftStore(
         name,
         status: "draft",
         createdBy: admin.userId,
+        // New stores receive an explicit zero Other-area fee so that a NULL
+        // on an existing store can keep its conservative historical meaning
+        // ("no confirmed coverage" / shipping inquiry) forever. Nothing here
+        // backfills or rewrites existing stores.
+        otherAreaShippingFeeMinor: 0,
         createdAt: now,
         updatedAt: now,
       })

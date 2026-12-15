@@ -667,22 +667,64 @@ function renderClassicView(
       }
       const ar = input.locale === "ar";
       const destinationSeparator = ar ? "، " : ", ";
-      const lines = [copy.checkoutTitle, "", copy.chooseZone];
-      // Covered destinations stay in the message content so the buttons remain
-      // concise. Long destination lists are bounded; the buyer can search by
-      // destination name to discover any covered place.
+      // Explicit text budget for the zone chooser. The delivery layer caps
+      // outgoing messages at 3,800 characters and the shared screen wrapper
+      // prepends a small title, so this renderer stays below the cap itself
+      // and never relies on a mid-line global truncation. Every displayed
+      // group keeps its name+fee line aligned with its button; destination
+      // details are shortened gracefully from the END of the list (with a
+      // "+N more" marker and the search hint) and search still discovers any
+      // covered destination beyond the abbreviated list.
+      const ZONE_CHOOSER_TEXT_BUDGET = 3_700;
+      const lines: string[] = [];
+      let used = 0;
+      const push = (value: string) => {
+        lines.push(value);
+        used += value.length + 1;
+      };
+      const searchHint = copy.searchShippingZones;
+      const noZoneLine = view.zoneSearch ? copy.noZoneMatches : copy.noZones;
+      const trailerReserve = Math.max(searchHint.length, noZoneLine.length) + 2;
+      const remaining = () => ZONE_CHOOSER_TEXT_BUDGET - used - 1 - trailerReserve;
+
+      push(copy.checkoutTitle);
+      push("");
+      push(copy.chooseZone);
+
+      let abbreviated = false;
       for (const zone of view.zones) {
-        const shown = zone.destinations.slice(0, 6);
-        const extra = zone.destinations.length - shown.length;
-        const list = [
-          ...shown,
-          ...(extra > 0 ? [copy.zoneMoreDestinations(extra)] : []),
-        ].join(destinationSeparator);
-        lines.push("", `${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`);
-        if (shown.length > 0) lines.push(copy.zoneCovers(list));
+        push("");
+        push(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`);
+        const total = zone.destinations.length;
+        if (total === 0) continue;
+        let covers: string | null = null;
+        let extra = 0;
+        for (let count = total; count >= 0; count -= 1) {
+          const more = total - count;
+          const list = [
+            ...zone.destinations.slice(0, count),
+            ...(more > 0 ? [copy.zoneMoreDestinations(more)] : []),
+          ].join(destinationSeparator);
+          const candidate = copy.zoneCovers(list);
+          if (candidate.length <= remaining()) {
+            covers = candidate;
+            extra = more;
+            break;
+          }
+        }
+        if (covers !== null) push(covers);
+        // Mark the search hint when any detail was shortened or dropped so
+        // the buyer always knows how to discover the remaining places.
+        if (extra > 0 || covers === null) abbreviated = true;
       }
-      if (view.zones.length === 0) lines.push("", view.zoneSearch ? copy.noZoneMatches : copy.noZones);
-      if (view.zoneSearchTruncated) lines.push("", copy.searchShippingZones);
+      if (view.zones.length === 0) {
+        push("");
+        push(noZoneLine);
+      }
+      if (abbreviated || view.zoneSearchTruncated) {
+        push("");
+        push(searchHint);
+      }
       const keyboard: TelegramKeyboard = view.zones.map((zone) => [
         button(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`, {
           action: "zone",

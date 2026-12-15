@@ -63,6 +63,7 @@ import {
   loadConnection,
   webhookSecretFor,
 } from "../../src/modules/channels/connections";
+import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
@@ -2200,6 +2201,111 @@ test("finds a regional rate by covered destination before accepting the address"
   expect((await current()).checkoutStep).toBe("address");
   await sendText(tenant, provider, buyerId, "Cairo, test street 2");
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("25 EGP");
+});
+
+test("keeps the delivered zone chooser inside the Telegram text budget with complete lines", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  // Eight visible groups (Cairo + seven), each with maximum-length names and
+  // several maximum-length destinations: the worst case for the message budget.
+  const longName = (prefix: string) => `${prefix} ${"x".repeat(70)}`;
+  const longDestination = (index: number) => `Area ${index} ${"y".repeat(70)}`;
+  for (let group = 1; group <= 7; group++) {
+    await createShippingZone(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      nameAr: longName(`مجموعة ${group}`),
+      nameEn: longName(`Group ${group}`),
+      destinations: [1, 2, 3, 4, 5, 6].map((index) => longDestination(group * 10 + index)),
+      feeMinor: 1_000 + group,
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  }
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (label: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(label),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to your cart");
+  await click("Continue to cart (");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+
+  const active = provider.message((await current()).activeMessageId!)!;
+  const locale = (await current()).locale;
+  const searchHint = channelBotCopy[locale].searchShippingZones;
+  // The DELIVERED payload (what the webhook sends) stays under the 3,800
+  // character delivery cap and ends with a complete line — never a mid-line
+  // cut — while every displayed group stays aligned with its button.
+  expect(active.text!.length).toBeLessThanOrEqual(3_800);
+  for (let group = 1; group <= 7; group++) {
+    expect(active.text).toContain(`Group ${group} ${"x".repeat(70)}`);
+  }
+  expect(active.text).toContain("Cairo");
+  expect(active.text!.trimEnd().endsWith(searchHint)).toBe(true);
+  const buttons = active.keyboard!.flat();
+  expect(buttons.filter((button) => button.callbackData?.startsWith("z:"))).toHaveLength(8);
+  // Other-area navigation is always retained (payable, inquiry or
+  // conversations-disabled explanation).
+  expect(buttons.some((button) => button.text.includes("My area is not listed"))).toBe(true);
+  // The final navigation row (back/cart/home) is preserved.
+  expect(buttons.some((button) => button.text.includes("Back"))).toBe(true);
+  expect(buttons.some((button) => button.text.includes("Cart"))).toBe(true);
+});
+
+test("search discovers destinations beyond the abbreviated chooser list", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  const longName = (prefix: string) => `${prefix} ${"x".repeat(70)}`;
+  const longDestination = (index: number) => `Area ${index} ${"y".repeat(70)}`;
+  for (let group = 1; group <= 7; group++) {
+    await createShippingZone(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      nameAr: longName(`مجموعة ${group}`),
+      nameEn: longName(`Group ${group}`),
+      destinations: [1, 2, 3, 4, 5, 6].map((index) => longDestination(group * 10 + index)),
+      feeMinor: 1_000 + group,
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  }
+  // A ninth group hidden beyond the visible eight; its unique destination is
+  // only discoverable through search.
+  const hidden = await createShippingZone(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    nameAr: "الواحات",
+    nameEn: "Far Oasis",
+    destinations: ["UniqueFarAwayPlace"],
+    feeMinor: 9_000,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (label: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(label),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to your cart");
+  await click("Continue to cart (");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+  const chooser = provider.message((await current()).activeMessageId!)!;
+  expect(chooser.keyboard?.flat().some((button) => button.text.includes("Far Oasis"))).toBe(false);
+
+  await sendText(tenant, provider, buyerId, "UniqueFarAwayPlace");
+  const searched = provider.message((await current()).activeMessageId!)!;
+  expect(searched.text).toContain("Far Oasis");
+  expect(searched.text!.length).toBeLessThanOrEqual(3_800);
+  expect(searched.keyboard?.flat().some((button) => button.text.includes("Far Oasis"))).toBe(true);
+  expect(hidden.id).toBeTruthy();
 });
 
 test("applies a fixed or free fee without a regional option and rejects an outdated price", async () => {

@@ -289,9 +289,12 @@ export async function updateShippingFulfillmentSettings(
       }
     }
 
-    // Other-area policy applies only to area-based pricing. A first-time entry
-    // into area pricing initializes explicit free coverage; a previously saved
-    // policy (0, positive or an explicit inquiry choice) is preserved.
+    // Other-area policy applies only to area-based pricing. A NULL fee always
+    // means "no confirmed coverage" (shipping inquiry) and is NEVER inferred
+    // as free shipping: an omitted policy preserves the saved value exactly,
+    // including NULL. Newly created stores receive an explicit zero at
+    // creation (see create-draft-store), so a NULL on an existing store keeps
+    // its historical inquiry meaning across every pricing-mode transition.
     let otherAreaFeeMinor = current[0].otherAreaShippingFeeMinor;
     if (fulfillmentMethod === "delivery" && pricingMode === "area") {
       if (requestedOtherArea !== undefined) {
@@ -299,8 +302,6 @@ export async function updateShippingFulfillmentSettings(
           requestedOtherArea.kind === "free" ? 0
             : requestedOtherArea.kind === "fixed" ? requestedOtherArea.feeMinor
               : null;
-      } else if (otherAreaFeeMinor === null) {
-        otherAreaFeeMinor = 0;
       }
     }
 
