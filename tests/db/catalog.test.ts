@@ -39,6 +39,7 @@ import {
   updateShippingZone,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -548,6 +549,7 @@ test("shipping zones retain AR/EN names, fees and revisions and hide when disabl
     feeMinor: 3500,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchantA, storeA, "area");
   const updated = await updateShippingZone(db, merchantA, {
     storeId: storeA,
     zoneId: zone.id,

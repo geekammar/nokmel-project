@@ -8,8 +8,7 @@ import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { AppError } from "@/modules/identity";
 import { conversationsEnabled } from "@/modules/conversations";
-import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
-import { ReturnSection } from "@/ui/return-section";
+import { getStoreSettings } from "@/modules/stores";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
 import { StateMessage } from "@/ui/state-message";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -19,12 +18,10 @@ export const dynamic = "force-dynamic";
 
 export default async function MerchantStorefrontSettingsPage({
   params,
-  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/storefront">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const showShipping = (await searchParams).return === "storefront";
-  const destination = `/${locale}/app/stores/${storeId}/settings/storefront${showShipping ? "?return=storefront" : ""}`;
+  const destination = `/${locale}/app/stores/${storeId}/settings/storefront`;
   const principal = await requireUserPage(locale, destination);
   const csrf = await pageCsrfToken(locale);
   const db = database();
@@ -42,7 +39,6 @@ export default async function MerchantStorefrontSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const shippingZones = await listEnabledShippingZones(db, storeId);
   const readOnly = settings.status === "suspended";
 
   return (
@@ -55,20 +51,17 @@ export default async function MerchantStorefrontSettingsPage({
         </p>
       </SettingsHeading>
       {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
-      {showShipping ? <ReturnSection anchor="telegram-shipping" /> : null}
       <StoreSettingsForm
         locale={locale}
         storeId={storeId}
         settings={settings}
-        shippingZones={shippingZones.map((zone) => ({ id: zone.id, name: locale === "ar" ? zone.nameAr : zone.nameEn, feeMinor: zone.feeMinor }))}
         csrf={csrf}
         copy={copy.setup}
         common={copy.common}
         labels={copy.labels}
         errors={identity.errors}
         disabled={readOnly}
-        pickup={settings.fulfillmentMethod === "pickup"}
-        showShipping={showShipping}
+        openAdvanced={false}
         conversationsEnabled={conversationsEnabled(storeId)}
       />
     </div>

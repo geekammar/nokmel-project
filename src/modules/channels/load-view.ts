@@ -265,6 +265,7 @@ export async function loadChannelView(
           id: zone.id,
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
           feeMinor: zone.feeMinor,
+          destinations: zone.destinations,
         })),
         otherAreaAvailable: !pickup && storefront.telegramDefaultZoneId === null,
         otherAreaFeeMinor: policy.delivery.otherArea.feeMinor,

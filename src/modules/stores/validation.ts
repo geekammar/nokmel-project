@@ -129,10 +129,10 @@ export function assertShippingZoneName(value: unknown, field: "nameAr" | "nameEn
   return assertBoundedText(value, field, 1, SHIPPING_ZONE_NAME_MAX_LENGTH);
 }
 
-export function assertShippingFeeMinor(value: unknown): number {
+export function assertShippingFeeMinor(value: unknown, field = "feeMinor"): number {
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > SHIPPING_FEE_MAX_MINOR) {
-    throw new AppError("invalid_input", 400, { field: "feeMinor" });
+    throw new AppError("invalid_input", 400, { field });
   }
   return parsed;
 }

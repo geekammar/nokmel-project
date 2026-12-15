@@ -33,7 +33,9 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getShippingFulfillmentSettings,
   issueInvitation,
+  updateShippingFulfillmentSettings,
 } from "../src/modules/stores";
 import {
   addProductToCart,
@@ -309,6 +311,21 @@ async function main() {
     nameAr: "القاهرة",
     nameEn: "Cairo",
     feeMinor: 2500,
+    operationKey: randomUUID(),
+  });
+  // The seeded order fixture selects a delivery group, so the store uses
+  // area-based pricing rather than the new-store free-shipping default.
+  const current = await getShippingFulfillmentSettings(db, inbox.principal, inbox.storeId);
+  await updateShippingFulfillmentSettings(db, inbox.principal, {
+    storeId: inbox.storeId,
+    fulfillmentMethod: current.fulfillmentMethod,
+    pickupInstructionsAr: current.pickupInstructionsAr,
+    pickupInstructionsEn: current.pickupInstructionsEn,
+    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+    expectedRevision: current.settingsRevision,
     operationKey: randomUUID(),
   });
   await activateStore(inbox.storeId);

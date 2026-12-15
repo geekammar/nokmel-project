@@ -42,6 +42,7 @@ import {
   updateStoreSettings,
   type SalesProcessSettingsView,
 } from "../../src/modules/stores";
+import { switchPricingMode, switchToDelivery, switchToPickup } from "./shipping-settings";
 import {
   openManualPaymentAttemptTx,
   recordPaymentSenderPhoneTx,
@@ -62,8 +63,6 @@ import {
 } from "./support";
 
 const PASSWORD = "correct horse battery staple";
-const PICKUP_AR = "الاستلام من فرع وسط البلد يوميًا من ١٠ صباحًا حتى ٦ مساءً.";
-const PICKUP_EN = "Pick up from the downtown branch daily from 10 am to 6 pm.";
 const DETAILS = {
   customerName: "Buyer One",
   customerPhone: "+201000000001",
@@ -145,6 +144,7 @@ async function setupStore(input: {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -201,20 +201,16 @@ async function saveSalesProcess(
     quantity?: boolean;
     inventoryTracking?: boolean;
     inventoryReviewConfirmed?: boolean;
-    name?: "required" | "optional" | "hidden";
-    phone?: "required" | "optional" | "hidden";
   } = {},
 ): Promise<{ settings: SalesProcessSettingsView; replayed: boolean }> {
+  if (overrides.fulfillmentMethod === "pickup") {
+    await switchToPickup(db, merchant, storeId);
+  } else if (overrides.fulfillmentMethod === "delivery") {
+    await switchToDelivery(db, merchant, storeId);
+  }
   const current = await getSalesProcessSettings(db, merchant, storeId);
   return updateSalesProcessSettings(db, merchant, {
     storeId,
-    fulfillmentMethod: overrides.fulfillmentMethod ?? current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr || PICKUP_AR,
-    pickupInstructionsEn: current.pickupInstructionsEn || PICKUP_EN,
-    pickupCustomerNameRequirement:
-      overrides.name ?? current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement:
-      overrides.phone ?? current.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: overrides.quantity ?? current.quantitySelectionEnabled,
     inventoryTrackingEnabled:
       overrides.inventoryTracking ?? current.inventoryTrackingEnabled,
@@ -421,11 +417,6 @@ test("replays a settings save with the same operation key without another revisi
   const operationKey = randomUUID();
   const first = await updateSalesProcessSettings(db, setup.merchant, {
     storeId: setup.storeId,
-    fulfillmentMethod: current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: current.quantitySelectionEnabled,
     inventoryTrackingEnabled: false,
     expectedRevision: current.settingsRevision,
@@ -433,11 +424,6 @@ test("replays a settings save with the same operation key without another revisi
   });
   const replay = await updateSalesProcessSettings(db, setup.merchant, {
     storeId: setup.storeId,
-    fulfillmentMethod: current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: current.quantitySelectionEnabled,
     inventoryTrackingEnabled: false,
     expectedRevision: current.settingsRevision + 1,
@@ -454,11 +440,6 @@ test("accepts a legacy sales settings payload without changing stock tracking", 
   const current = disabled.settings;
   const legacyPayload = {
     storeId: setup.storeId,
-    fulfillmentMethod: current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: false,
     expectedRevision: current.settingsRevision,
     operationKey: randomUUID(),
@@ -670,11 +651,6 @@ test("serializes a concurrent confirmation with a tracking setting change withou
     }),
     updateSalesProcessSettings(db, setup.merchant, {
       storeId: setup.storeId,
-      fulfillmentMethod: current.fulfillmentMethod,
-      pickupInstructionsAr: current.pickupInstructionsAr,
-      pickupInstructionsEn: current.pickupInstructionsEn,
-      pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-      pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
       quantitySelectionEnabled: current.quantitySelectionEnabled,
       inventoryTrackingEnabled: false,
       expectedRevision: current.settingsRevision,

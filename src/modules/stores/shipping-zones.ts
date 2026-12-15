@@ -1,5 +1,5 @@
-import { and, asc, desc, eq } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import type { Database, Executor } from "@/db/types";
 import { storeShippingZones } from "@/db/schema";
 import {
   AppError,
@@ -14,12 +14,36 @@ import {
   assertShippingFeeMinor,
   assertShippingZoneName,
 } from "./validation";
+import { normalizeDestination } from "./destination-normalize";
 
-function parseDestinations(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 50) {
+const ZONE_DESTINATIONS_MAX = 50;
+
+export type ShippingZoneDestination = string;
+
+/**
+ * Normalizes and deduplicates destinations within a single group. The first
+ * occurrence keeps its original spelling; later duplicates that normalize to
+ * the same key are dropped so the group never self-conflicts.
+ */
+export function normalizeZoneDestinations(values: readonly unknown[]): ShippingZoneDestination[] {
+  const seen = new Set<string>();
+  const result: ShippingZoneDestination[] = [];
+  for (const item of values) {
+    const value = assertShippingZoneName(item, "destinations");
+    const key = normalizeDestination(value);
+    if (key.length === 0 || seen.has(key)) continue;
+    seen.add(key);
+    result.push(value);
+  }
+  return result;
+}
+
+function parseDestinations(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > ZONE_DESTINATIONS_MAX) {
     throw new AppError("invalid_input", 400, { field: "destinations" });
   }
-  return [...new Set(value.map((item) => assertShippingZoneName(item, "destinations")))];
+  return normalizeZoneDestinations(value);
 }
 
 export type ShippingZone = {
@@ -32,6 +56,102 @@ export type ShippingZone = {
   enabled: boolean;
   revision: number;
 };
+
+export type ShippingZoneConflict = {
+  zoneId: string;
+  zoneNameAr: string;
+  zoneNameEn: string;
+  destination: string;
+  otherZoneId: string;
+  otherZoneNameAr: string;
+  otherZoneNameEn: string;
+};
+
+/**
+ * Serializes all shipping-zone mutations for one store so that competing
+ * concurrent writes cannot bypass the destination-conflict invariant.
+ */
+async function lockStoreZones(tx: Executor, storeId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"store.shipping-zones:" + storeId}))`);
+}
+
+/**
+ * Finds the first destination of `candidate` that also appears in another
+ * ACTIVE group of the same store. Disabled groups never conflict, and the
+ * candidate never conflicts with itself.
+ */
+export function findShippingZoneConflict(
+  candidate: Pick<ShippingZone, "id" | "nameAr" | "nameEn" | "destinations" | "enabled">,
+  others: readonly ShippingZone[],
+): ShippingZoneConflict | null {
+  if (!candidate.enabled) return null;
+  const normalized = new Map<string, string>();
+  for (const destination of candidate.destinations) {
+    const key = normalizeDestination(destination);
+    if (key.length > 0 && !normalized.has(key)) normalized.set(key, destination);
+  }
+  for (const other of others) {
+    if (other.id === candidate.id || !other.enabled) continue;
+    for (const destination of other.destinations) {
+      const key = normalizeDestination(destination);
+      const mine = normalized.get(key);
+      if (mine !== undefined) {
+        return {
+          zoneId: candidate.id,
+          zoneNameAr: candidate.nameAr,
+          zoneNameEn: candidate.nameEn,
+          destination: mine,
+          otherZoneId: other.id,
+          otherZoneNameAr: other.nameAr,
+          otherZoneNameEn: other.nameEn,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function loadActiveZones(tx: Executor, storeId: string): Promise<ShippingZone[]> {
+  return tx
+    .select({
+      id: storeShippingZones.id,
+      storeId: storeShippingZones.storeId,
+      nameAr: storeShippingZones.nameAr,
+      nameEn: storeShippingZones.nameEn,
+      feeMinor: storeShippingZones.feeMinor,
+      destinations: storeShippingZones.destinations,
+      enabled: storeShippingZones.enabled,
+      revision: storeShippingZones.revision,
+    })
+    .from(storeShippingZones)
+    .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
+    .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
+    .limit(50);
+}
+
+function assertNoConflict(
+  candidate: {
+    id: string;
+    nameAr: string;
+    nameEn: string;
+    destinations: string[];
+    enabled: boolean;
+  },
+  zones: ShippingZone[],
+): void {
+  const conflict = findShippingZoneConflict(candidate, zones);
+  if (conflict) {
+    throw new AppError("shipping_destination_conflict", 409, {
+      field: "destinations",
+      details: {
+        destination: conflict.destination,
+        zoneId: conflict.otherZoneId,
+        zoneNameAr: conflict.otherZoneNameAr,
+        zoneNameEn: conflict.otherZoneNameEn,
+      },
+    });
+  }
+}
 
 export async function listShippingZones(
   db: Database,
@@ -55,6 +175,27 @@ export async function listShippingZones(
     .where(and(eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
     .orderBy(asc(storeShippingZones.createdAt), asc(storeShippingZones.id))
     .limit(50);
+}
+
+/**
+ * Non-destructive audit of pre-existing destination overlaps between ACTIVE
+ * groups. Legacy conflicts are surfaced for the merchant to resolve by
+ * editing or disabling one of the involved groups; nothing is deleted or
+ * reassigned here.
+ */
+export function auditShippingZoneConflicts(
+  zones: readonly ShippingZone[],
+): ShippingZoneConflict[] {
+  const conflicts: ShippingZoneConflict[] = [];
+  const active = zones.filter((zone) => zone.enabled);
+  for (let index = 0; index < active.length; index += 1) {
+    const found = findShippingZoneConflict(
+      active[index],
+      active.filter((_, otherIndex) => otherIndex > index),
+    );
+    if (found) conflicts.push(found);
+  }
+  return conflicts;
 }
 
 export async function listEnabledShippingZones(
@@ -129,6 +270,12 @@ export async function createShippingZone(
         .limit(1);
       if (!row) throw new AppError("conflict", 409);
       return { ...row, replayed: true };
+    }
+
+    await lockStoreZones(tx, access.storeId);
+    if (enabled) {
+      const others = await loadActiveZones(tx, access.storeId);
+      assertNoConflict({ id: "", nameAr, nameEn, destinations: destinations ?? [], enabled }, others);
     }
 
     const [created] = await tx
@@ -230,6 +377,12 @@ export async function updateShippingZone(
     if (!current) throw new AppError("not_found", 404);
     if (current.revision !== expectedRevision) throw new AppError("stale_revision", 409);
 
+    if (enabled) {
+      await lockStoreZones(tx, access.storeId);
+      const others = await loadActiveZones(tx, access.storeId);
+      assertNoConflict({ id: zoneId, nameAr, nameEn, destinations: destinations ?? [], enabled }, others);
+    }
+
     const [updated] = await tx
       .update(storeShippingZones)
       .set({
@@ -264,3 +417,4 @@ export async function updateShippingZone(
     return { ...updated, replayed: false };
   });
 }
+

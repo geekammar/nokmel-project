@@ -26,10 +26,13 @@ import {
   createShippingZone,
   getStoreSettings,
   getSalesProcessSettings,
+  getShippingFulfillmentSettings,
   issueInvitation,
   updateSalesProcessSettings,
+  updateShippingFulfillmentSettings,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode, switchToDelivery, switchToPickup } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -139,6 +142,7 @@ async function setupStore(input: {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -199,19 +203,23 @@ async function savePickup(
     instructionsEn?: string;
   } = {},
 ) {
-  const current = await getSalesProcessSettings(db, merchant, storeId);
-  return updateSalesProcessSettings(db, merchant, {
-    storeId,
-    fulfillmentMethod: "pickup",
+  await switchToPickup(db, merchant, storeId, {
     pickupInstructionsAr: overrides.instructionsAr ?? PICKUP_AR,
     pickupInstructionsEn: overrides.instructionsEn ?? PICKUP_EN,
-    pickupCustomerNameRequirement: overrides.name ?? "required",
-    pickupCustomerPhoneRequirement: overrides.phone ?? "required",
-    quantitySelectionEnabled: overrides.quantity ?? true,
-    inventoryTrackingEnabled: true,
-    expectedRevision: current.settingsRevision,
-    operationKey: randomUUID(),
+    pickupCustomerNameRequirement: overrides.name,
+    pickupCustomerPhoneRequirement: overrides.phone,
   });
+  if (overrides.quantity !== undefined) {
+    const current = await getSalesProcessSettings(db, merchant, storeId);
+    await updateSalesProcessSettings(db, merchant, {
+      storeId,
+      quantitySelectionEnabled: overrides.quantity,
+      inventoryTrackingEnabled: true,
+      expectedRevision: current.settingsRevision,
+      operationKey: randomUUID(),
+    });
+  }
+  return { settings: await getSalesProcessSettings(db, merchant, storeId) };
 }
 
 async function confirmPickupOrder(
@@ -303,26 +311,25 @@ async function runPickupCommand(
 
 test("rejects pickup without a ready wallet and keeps delivery as the default", async () => {
   const setup = await setupStore();
-  const before = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
+  const before = await getShippingFulfillmentSettings(db, setup.merchant, setup.storeId);
   expect(before).toMatchObject({
     fulfillmentMethod: "delivery",
-    quantitySelectionEnabled: true,
-    pickupPaymentReady: true,
+    pricingMode: "area",
   });
-  await expect(updateSalesProcessSettings(db, setup.merchant, {
+  await expect(updateShippingFulfillmentSettings(db, setup.merchant, {
     storeId: setup.storeId,
     fulfillmentMethod: "pickup",
     pickupInstructionsAr: PICKUP_AR,
     pickupInstructionsEn: PICKUP_EN,
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
-    quantitySelectionEnabled: true,
-    inventoryTrackingEnabled: true,
+    pricingMode: "area",
     expectedRevision: before.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "pickup_payment_unavailable" });
-  expect((await getSalesProcessSettings(db, setup.merchant, setup.storeId)).fulfillmentMethod)
-    .toBe("delivery");
+  expect(
+    (await getShippingFulfillmentSettings(db, setup.merchant, setup.storeId)).fulfillmentMethod,
+  ).toBe("delivery");
 });
 
 test("saves pickup with wallet, explicit field rules and quantity, and enforces permissions and revisions", async () => {
@@ -334,52 +341,49 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
     phone: "hidden",
     quantity: false,
   });
-  expect(saved.settings).toMatchObject({
+  expect(saved.settings.quantitySelectionEnabled).toBe(false);
+  const fulfillment = await getShippingFulfillmentSettings(db, setup.merchant, setup.storeId);
+  expect(fulfillment).toMatchObject({
     fulfillmentMethod: "pickup",
     pickupInstructionsAr: PICKUP_AR,
     pickupCustomerNameRequirement: "optional",
     pickupCustomerPhoneRequirement: "hidden",
-    quantitySelectionEnabled: false,
-    pickupPaymentReady: true,
+    settingsRevision: 4,
   });
-  expect(saved.settings.settingsRevision).toBe(2);
 
-  await expect(updateSalesProcessSettings(db, other.merchant, {
+  await expect(updateShippingFulfillmentSettings(db, other.merchant, {
     storeId: setup.storeId,
     fulfillmentMethod: "pickup",
     pickupInstructionsAr: PICKUP_AR,
     pickupInstructionsEn: PICKUP_EN,
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
-    quantitySelectionEnabled: true,
-    inventoryTrackingEnabled: true,
-    expectedRevision: saved.settings.settingsRevision,
+    pricingMode: "area",
+    expectedRevision: fulfillment.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "forbidden" });
 
   const concurrent = await Promise.allSettled([
-    updateSalesProcessSettings(db, setup.merchant, {
+    updateShippingFulfillmentSettings(db, setup.merchant, {
       storeId: setup.storeId,
       fulfillmentMethod: "delivery",
       pickupInstructionsAr: PICKUP_AR,
       pickupInstructionsEn: PICKUP_EN,
       pickupCustomerNameRequirement: "required",
       pickupCustomerPhoneRequirement: "required",
-      quantitySelectionEnabled: true,
-      inventoryTrackingEnabled: true,
-      expectedRevision: saved.settings.settingsRevision,
+      pricingMode: "area",
+      expectedRevision: fulfillment.settingsRevision,
       operationKey: randomUUID(),
     }),
-    updateSalesProcessSettings(db, setup.merchant, {
+    updateShippingFulfillmentSettings(db, setup.merchant, {
       storeId: setup.storeId,
       fulfillmentMethod: "delivery",
       pickupInstructionsAr: PICKUP_AR,
       pickupInstructionsEn: PICKUP_EN,
       pickupCustomerNameRequirement: "required",
       pickupCustomerPhoneRequirement: "required",
-      quantitySelectionEnabled: true,
-      inventoryTrackingEnabled: true,
-      expectedRevision: saved.settings.settingsRevision,
+      pricingMode: "area",
+      expectedRevision: fulfillment.settingsRevision,
       operationKey: randomUUID(),
     }),
   ]);
@@ -387,16 +391,15 @@ test("saves pickup with wallet, explicit field rules and quantity, and enforces 
   const rejected = concurrent.find((result) => result.status === "rejected");
   expect(rejected).toMatchObject({ reason: { code: "stale_revision" } });
 
-  await expect(updateSalesProcessSettings(db, setup.merchant, {
+  await expect(updateShippingFulfillmentSettings(db, setup.merchant, {
     storeId: setup.storeId,
     fulfillmentMethod: "pickup",
     pickupInstructionsAr: PICKUP_AR,
     pickupInstructionsEn: PICKUP_EN,
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
-    quantitySelectionEnabled: true,
-    inventoryTrackingEnabled: true,
-    expectedRevision: saved.settings.settingsRevision,
+    pricingMode: "area",
+    expectedRevision: fulfillment.settingsRevision,
     operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "stale_revision" });
 });
@@ -451,16 +454,13 @@ test("creates a pickup order without delivery fields, then verifies payment and 
   // Orders snapshot fulfillment, so processing continues after the store
   // switches back to delivery for new purchases.
   const pickupSettings = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
+  await switchToDelivery(db, setup.merchant, setup.storeId);
+  const afterSwitch = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
   await updateSalesProcessSettings(db, setup.merchant, {
     storeId: setup.storeId,
-    fulfillmentMethod: "delivery",
-    pickupInstructionsAr: pickupSettings.pickupInstructionsAr,
-    pickupInstructionsEn: pickupSettings.pickupInstructionsEn,
-    pickupCustomerNameRequirement: pickupSettings.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: pickupSettings.pickupCustomerPhoneRequirement,
     quantitySelectionEnabled: pickupSettings.quantitySelectionEnabled,
     inventoryTrackingEnabled: true,
-    expectedRevision: pickupSettings.settingsRevision,
+    expectedRevision: afterSwitch.settingsRevision,
     operationKey: randomUUID(),
   });
 
@@ -813,14 +813,13 @@ test("rejects a stale pickup quote when hidden field rules or quantity limits ch
   await updateCartField(db, actor, { field: "customerName", value: "Rule Buyer" });
   await updateCartField(db, actor, { field: "customerPhone", value: "+201000000001" });
   const quote = await prepareCheckoutQuote(db, actor);
+  await switchToPickup(db, setup.merchant, setup.storeId, {
+    pickupCustomerNameRequirement: "hidden",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
   const current = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
   await updateSalesProcessSettings(db, setup.merchant, {
     storeId: setup.storeId,
-    fulfillmentMethod: "pickup",
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: "hidden",
-    pickupCustomerPhoneRequirement: "hidden",
     quantitySelectionEnabled: false,
     inventoryTrackingEnabled: true,
     expectedRevision: current.settingsRevision,

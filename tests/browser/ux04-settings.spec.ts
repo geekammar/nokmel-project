@@ -87,20 +87,19 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
   expect(Number(weight)).toBe(600);
 });
 
-test("sales process settings explain delivery and pickup and fit a mobile viewport", async ({ page }) => {
+test("shipping & fulfillment explains delivery and pickup and fits a mobile viewport", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-c@example.test", "en");
   await openStore(page, "Store C", "en");
   const storeId = storeIdOf(page);
 
-  await page.goto(`/en/app/stores/${storeId}/settings/fulfillment`);
+  await page.goto(`/en/app/stores/${storeId}/settings/shipping`);
   await waitForHydration(page);
-  const delivery = page.getByRole("radio", { name: /Delivery/ });
-  const pickup = page.getByRole("radio", { name: /Store pickup/ });
-  const quantity = page.getByLabel("Allow more than one unit per SKU");
+  const method = page.getByRole("group", { name: "Order fulfillment method" });
+  const delivery = method.getByRole("radio", { name: /Delivery/ });
+  const pickup = method.getByRole("radio", { name: /Store pickup/ });
   await expect(delivery).toBeChecked();
-  await expect(quantity).toBeChecked();
-  await expect(page.getByRole("heading", { name: "What changes after saving?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Shipping pricing" })).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 
   await pickup.check();
@@ -113,6 +112,15 @@ test("sales process settings explain delivery and pickup and fit a mobile viewpo
 
   await delivery.check();
   await expect(page.getByLabel("Pickup instructions in Arabic")).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+
+  // The sales-process page keeps delivery name, quantity and inventory.
+  await page.goto(`/en/app/stores/${storeId}/settings/fulfillment`);
+  await waitForHydration(page);
+  await expect(page.getByRole("heading", { name: "Fulfillment and shipping" })).toBeVisible();
+  const quantity = page.getByLabel("Allow more than one unit per SKU");
+  await expect(quantity).toBeChecked();
+  await expect(page.getByRole("radio", { name: /Delivery/ })).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 });
 
@@ -193,7 +201,7 @@ test("merchant can switch cash on delivery off and restore it", async ({ page })
   await expectNoHorizontalScroll(page, 360);
 });
 
-test("shipping lists zones and fees first and opens the add form on request", async ({ page }) => {
+test("shipping lists groups and fees first and opens the add form on request", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-c@example.test", "en");
@@ -203,44 +211,55 @@ test("shipping lists zones and fees first and opens the add form on request", as
   await page.goto(`/en/app/stores/${storeId}/settings/shipping`);
   await waitForNav(page);
 
-  await expect(page.getByText("No shipping zones yet.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "New shipping zone" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toBeVisible();
+  // Area-based pricing reveals the shipping groups editor. The mode is
+  // saved so the groups section survives the refresh after each add.
+  await page.getByRole("radio", { name: /^Shipping fee by area/ }).check();
+  await page.getByRole("button", { name: "Save shipping & fulfillment" }).click();
+  await expect(page.getByText("Shipping & fulfillment saved. New orders will use these settings.")).toBeVisible();
+
+  await expect(page.getByText("No shipping groups yet.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New shipping group" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 
-  await page.getByRole("button", { name: "Add a shipping zone" }).click();
-  await expect(page.getByRole("heading", { name: "New shipping zone" })).toBeVisible();
-  await page.getByLabel("Zone name in Arabic").fill("القاهرة");
-  await page.getByLabel("Zone name in English").fill("Cairo");
-  await page.getByLabel("Shipping fee").fill("20.00");
-  await page.getByLabel("Covered governorates or cities").fill("القاهرة، Cairo");
-  await page.getByRole("button", { name: "Add zone" }).click();
+  await page.getByRole("button", { name: "Add a shipping group" }).click();
+  await expect(page.getByRole("heading", { name: "New shipping group" })).toBeVisible();
+  await page.getByLabel("Group name in Arabic").fill("القاهرة");
+  await page.getByLabel("Group name in English").fill("Cairo");
+  await page.getByLabel("Shipping fee", { exact: true }).fill("20.00");
+  const destinations = page.getByLabel("Covered destinations");
+  await destinations.fill("القاهرة");
+  await destinations.press("Enter");
+  await destinations.fill("Cairo");
+  await destinations.press("Enter");
+  await page.getByRole("button", { name: "Add group" }).click();
 
-  // The zone appears in the list with its fee (input values, in DOM order
+  // The group appears in the list with its fee (input values, in DOM order
   // before the still-open add form).
   await expect(page.locator(".entity-list li")).toHaveCount(1);
-  await expect(page.getByLabel("Zone name in English").first()).toHaveValue("Cairo");
-  await expect(page.getByLabel("Shipping fee").first()).toHaveValue("20.00");
+  await expect(page.getByLabel("Group name in English").first()).toHaveValue("Cairo");
+  await expect(page.getByLabel("Shipping fee", { exact: true }).first()).toHaveValue("20.00");
 
   // A failed add keeps the entered values; the form is still open after the
   // successful add, so the next attempt continues in the same form.
-  await page.getByLabel("Zone name in Arabic").last().fill("الجيزة");
-  await page.getByLabel("Zone name in English").last().fill("Giza");
-  await page.getByLabel("Shipping fee").last().fill("not-a-fee");
-  await page.getByRole("button", { name: "Add zone" }).click();
+  await page.getByLabel("Group name in Arabic").last().fill("الجيزة");
+  await page.getByLabel("Group name in English").last().fill("Giza");
+  await page.getByLabel("Shipping fee", { exact: true }).last().fill("not-a-fee");
+  await page.getByRole("button", { name: "Add group" }).click();
   await expect(page.locator(".form-error")).toBeVisible();
-  await expect(page.getByLabel("Zone name in English").last()).toHaveValue("Giza");
-  await expect(page.getByLabel("Shipping fee").last()).toHaveValue("not-a-fee");
+  await expect(page.getByLabel("Group name in English").last()).toHaveValue("Giza");
+  await expect(page.getByLabel("Shipping fee", { exact: true }).last()).toHaveValue("not-a-fee");
 
-  // A valid add works and both zones survive a reload.
-  await page.getByLabel("Shipping fee").last().fill("25.00");
-  await page.getByRole("button", { name: "Add zone" }).click();
+  // A valid add works and both groups survive a reload.
+  await page.getByLabel("Shipping fee", { exact: true }).last().fill("25.00");
+  await page.getByRole("button", { name: "Add group" }).click();
   await expect(page.locator(".entity-list li")).toHaveCount(2);
   await page.reload();
   await waitForHydration(page);
-  await expect(page.getByLabel("Zone name in English").nth(0)).toHaveValue("Cairo");
-  await expect(page.getByLabel("Zone name in English").nth(1)).toHaveValue("Giza");
-  await expect(page.getByLabel("Covered governorates or cities").first()).toHaveValue("القاهرة, Cairo");
+  await page.getByRole("radio", { name: /^Shipping fee by area/ }).check();
+  await expect(page.getByLabel("Group name in English").nth(0)).toHaveValue("Cairo");
+  await expect(page.getByLabel("Group name in English").nth(1)).toHaveValue("Giza");
+  await expect(page.locator(".entity-list li .destination-tag").first().locator("span")).toHaveText("القاهرة");
   await expectNoHorizontalScroll(page, 360);
 });
 
@@ -291,49 +310,39 @@ test("storefront shows identity first with language and Telegram buttons under a
   await expectNoHorizontalScroll(page, 360);
 });
 
-test("merchant saves a flat fee or free shipping from the storefront settings", async ({ page }) => {
+test("merchant switches between free, fixed and area shipping pricing", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-c@example.test", "en");
   await openStore(page, "Store C", "en");
   const storeId = storeIdOf(page);
-  await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+  await page.goto(`/en/app/stores/${storeId}/settings/shipping`);
   await waitForHydration(page);
-  for (const [selector, fallback] of [
-    ["#store-name-ar", "متجر ج"],
-    ["#store-name-en", "Store C"],
-    ["#store-greeting-ar", "أهلًا بك"],
-    ["#store-greeting-en", "Welcome"],
-    ["#store-support", "01000000000"],
-  ]) {
-    const field = page.locator(selector);
-    if (!(await field.inputValue())) await field.fill(fallback);
-  }
 
-  const advanced = page.locator(".advanced-options summary");
-  const mode = page.getByLabel("Telegram shipping pricing");
-  const save = page.getByRole("button", { name: "Save settings" });
-  await advanced.click();
-  await mode.selectOption("flat");
-  await page.getByLabel("Shipping fee in EGP").fill("55");
+  const pricing = page.getByRole("group", { name: "Shipping pricing" });
+  const free = pricing.getByRole("radio", { name: /^Free shipping/ });
+  const fixed = pricing.getByRole("radio", { name: /^Fixed shipping fee/ });
+  const area = pricing.getByRole("radio", { name: /^Shipping fee by area/ });
+  const save = page.getByRole("button", { name: "Save shipping & fulfillment" });
+  await fixed.check();
+  await page.getByLabel("Fixed shipping fee (EGP)").fill("55");
   await save.click();
-  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await expect(page.getByText("Shipping & fulfillment saved. New orders will use these settings.")).toBeVisible();
   await page.reload();
   await waitForHydration(page);
-  await advanced.click();
-  await expect(mode).toHaveValue("flat");
-  await expect(page.getByLabel("Shipping fee in EGP")).toHaveValue("55.00");
-  await mode.selectOption("free");
+  await expect(fixed).toBeChecked();
+  await expect(page.getByLabel("Fixed shipping fee (EGP)")).toHaveValue("55.00");
+  await free.check();
   await save.click();
-  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await expect(page.getByText("Shipping & fulfillment saved. New orders will use these settings.")).toBeVisible();
   await page.reload();
   await waitForHydration(page);
-  await advanced.click();
-  await expect(mode).toHaveValue("free");
-  await expect(page.getByLabel("Shipping fee in EGP")).toHaveCount(0);
+  await expect(free).toBeChecked();
+  await expect(page.getByLabel("Fixed shipping fee (EGP)")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
-  await mode.selectOption("zones");
+  await area.check();
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toBeVisible();
   await save.click();
-  await expect(page.getByText("Store settings saved.")).toBeVisible();
+  await expect(page.getByText("Shipping & fulfillment saved. New orders will use these settings.")).toBeVisible();
 });
 
 test("merchant previews, saves and resets storefront labels on a phone", async ({ page }) => {
@@ -557,7 +566,8 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
     await shippingPage.setViewportSize({ width, height: 800 });
     await expectNoHorizontalScroll(shippingPage, width);
   }
-  await shippingPage.getByRole("button", { name: "إضافة منطقة شحن" }).click();
+  await shippingPage.getByRole("radio", { name: /رسوم حسب المنطقة/ }).check();
+  await shippingPage.getByRole("button", { name: "إضافة مجموعة شحن" }).click();
   await shippingPage.screenshot({ path: "docs/evidence/ux04/shipping-ar-360.png", fullPage: true });
   await shippingPage.goto(`/ar/app/stores/${shippingStoreId}/settings/storefront`);
   await waitForHydration(shippingPage);

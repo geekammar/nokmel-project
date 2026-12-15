@@ -10,6 +10,7 @@ import {
   notificationIntents,
   orderLines,
   orders,
+  stores,
 } from "../../src/db/schema";
 import {
   authenticateSession,
@@ -32,6 +33,7 @@ import {
   updateShippingZone,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -140,6 +142,7 @@ async function setupStore(input: {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -188,16 +191,16 @@ async function enableWallet(merchant: Principal, storeId: string) {
   });
 }
 
-async function setDefaultZone(merchant: Principal, storeId: string, zoneId: string) {
-  const { settings } = await getStoreSettings(db, merchant, storeId);
-  return updateStoreSettings(db, merchant, {
-    ...settings,
-    storeId,
-    storefrontOrder: undefined,
-    telegramDefaultZoneId: zoneId,
-    expectedRevision: settings.settingsRevision,
-    operationKey: randomUUID(),
-  });
+/**
+ * Simulates a legacy store default zone (a regular group pinned as the
+ * store default) directly on the store row. The canonical writer no longer
+ * produces this state, but existing stores can still carry it.
+ */
+async function setDefaultZone(storeId: string, zoneId: string) {
+  await db
+    .update(stores)
+    .set({ telegramDefaultZoneId: zoneId })
+    .where(eq(stores.id, storeId));
 }
 
 async function addDetailsAndPrepare(
@@ -433,7 +436,7 @@ test("enforces the store default zone and invalidates a quote after the cart zon
     enabled: true,
     operationKey: randomUUID(),
   });
-  await setDefaultZone(setup.merchant, setup.storeId, setup.zone.id);
+  await setDefaultZone(setup.storeId, setup.zone.id);
   const actor = buyer(setup.storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
   await updateCartField(db, actor, { field: "customerName", value: DETAILS.customerName });

@@ -7,11 +7,9 @@ import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
-import { moneyInputValue, parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
 import { StorefrontLabelsEditor } from "./storefront-labels-editor";
 import type { CatalogCopy } from "@/i18n/catalog";
-import { myStoreCopy } from "@/i18n/my-store";
 
 type Settings = {
   id: string;
@@ -25,9 +23,7 @@ type Settings = {
   storefrontOrder: string[];
   storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
   categoryLayout: CategoryLayout;
-  telegramDefaultZoneId: string | null;
   telegramStorefrontMode: "classic" | "smart";
-  telegramFlatFeeMinor: number | null;
   defaultLocale: "ar" | "en";
   currency: "EGP";
   coverMediaId: string | null;
@@ -47,20 +43,17 @@ export function StoreSettingsForm({
   locale,
   storeId,
   settings,
-  shippingZones,
   csrf,
   copy,
   common,
   labels,
   errors,
   disabled,
-  pickup,
-  showShipping,
+  openAdvanced,
   conversationsEnabled,
 }: {
   storeId: string;
   settings: Settings;
-  shippingZones: { id: string; name: string; feeMinor: number }[];
   locale: "ar" | "en";
   csrf: string;
   copy: CatalogCopy["setup"];
@@ -68,8 +61,7 @@ export function StoreSettingsForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
-  pickup: boolean;
-  showShipping: boolean;
+  openAdvanced: boolean;
   conversationsEnabled: boolean;
 }) {
   const router = useRouter();
@@ -86,13 +78,6 @@ export function StoreSettingsForm({
   );
   const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
   const [telegramStorefrontMode, setTelegramStorefrontMode] = useState(settings.telegramStorefrontMode);
-  const [shippingMode, setShippingMode] = useState<"zones" | "flat" | "free" | "legacy">(
-    settings.telegramFlatFeeMinor === 0 ? "free" :
-      settings.telegramFlatFeeMinor !== null ? "flat" : settings.telegramDefaultZoneId ? "legacy" : "zones",
-  );
-  const [flatFee, setFlatFee] = useState(settings.telegramFlatFeeMinor
-    ? moneyInputValue(settings.telegramFlatFeeMinor) : "");
-  const legacyZone = shippingZones.find((zone) => zone.id === settings.telegramDefaultZoneId);
   const ar = locale === "ar";
   const labelIndex = ar ? 0 : 1;
 
@@ -119,13 +104,6 @@ export function StoreSettingsForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || pending) return;
-    const fee = !pickup && shippingMode === "flat" ? parseMoneyInput(flatFee) : undefined;
-    if (fee === null || fee === 0) {
-      setError(ar ? "أدخل رسوم شحن أكبر من صفر، أو اختر الشحن المجاني." : "Enter a shipping fee above zero, or select free shipping.");
-      setFieldError("telegramFlatFeeMinor");
-      setStatus(null);
-      return;
-    }
     setPending(true);
     setError(null);
     setFieldError(null);
@@ -145,8 +123,6 @@ export function StoreSettingsForm({
           storefrontLabelOverrides: labelOverrides,
           categoryLayout,
           telegramStorefrontMode,
-          telegramDefaultZoneId: !pickup && shippingMode === "zones" ? null : undefined,
-          telegramFlatFeeMinor: !pickup && shippingMode === "free" ? 0 : fee,
           defaultLocale,
           currency: "EGP",
           coverMediaId,
@@ -268,7 +244,7 @@ export function StoreSettingsForm({
         </button>
       ) : null}
 
-      <details className="advanced-options" open={showShipping || undefined}>
+      <details className="advanced-options" open={openAdvanced || undefined}>
         <summary>{copy.advancedTitle}</summary>
         <div className="advanced-options-body">
           <p className="form-note">{copy.advancedHint}</p>
@@ -328,38 +304,6 @@ export function StoreSettingsForm({
                 <option value="grouped">{ar ? "داخل زر الأقسام" : "Group under Categories"}</option>
                 <option value="expanded">{ar ? "عرض الأقسام مباشرة" : "List on home"}</option>
               </select>
-            </div>
-            <div className="field">
-              <label htmlFor="telegram-shipping">{ar ? "طريقة حساب الشحن في Telegram" : "Telegram shipping pricing"}</label>
-              <select id="telegram-shipping" value={shippingMode} aria-describedby="telegram-shipping-hint" disabled={pickup}
-                onChange={(event) => {
-                  const mode = event.target.value;
-                  if (mode === "zones" || mode === "flat" || mode === "free" || mode === "legacy") {
-                    setShippingMode(mode);
-                  }
-                }}>
-                <option value="zones">{ar ? "عرض نطاقات الشحن للمشتري" : "Show delivery zones to buyers"}</option>
-                <option value="flat">{ar ? "سعر موحّد — إخفاء اختيار المنطقة" : "Flat rate — hide zone selection"}</option>
-                <option value="free">{ar ? "شحن مجاني — إخفاء اختيار المنطقة" : "Free shipping — hide zone selection"}</option>
-                {settings.telegramDefaultZoneId && settings.telegramFlatFeeMinor === null ? (
-                  <option value="legacy">{ar ? "المنطقة الافتراضية المحفوظة" : "Saved default zone"}{legacyZone ? ` · ${legacyZone.name}` : ""}</option>
-                ) : null}
-              </select>
-              {shippingMode === "flat" ? (
-                <div className="field">
-                  <label htmlFor="telegram-shipping-fee">{ar ? "رسوم الشحن بالجنيه" : "Shipping fee in EGP"}</label>
-                  <input id="telegram-shipping-fee" inputMode="decimal" dir="ltr" value={flatFee} disabled={pickup}
-                    onChange={(event) => setFlatFee(event.target.value)}
-                    aria-invalid={fieldError === "telegramFlatFeeMinor" || fieldError === "feeMinor" || undefined} />
-                </div>
-              ) : null}
-              <p id="telegram-shipping-hint" className="form-note">
-                {pickup ? myStoreCopy[locale].pickupShipping : shippingMode === "zones"
-                  ? ar ? "اضبط التغطية والرسوم من إعدادات الشحن. يمكن للمشتري اختيار نطاق أو البحث باسم الوجهة."
-                    : "Set coverage and fees in Shipping settings. Buyers can choose a zone or search by destination."
-                  : ar ? "استخدم الإخفاء عندما تنطبق نفس الرسوم على كل العناوين التي تقبلها. يظل عنوان التوصيل مطلوبًا."
-                    : "Hide selection when the same fee applies to every address you accept. The delivery address is still required."}
-              </p>
             </div>
           </fieldset>
           <StorefrontLabelsEditor

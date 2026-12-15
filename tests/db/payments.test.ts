@@ -28,6 +28,7 @@ import {
   issueInvitation,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -152,6 +153,7 @@ async function createStoreSetup(admin: Principal, suffix: string, wallet = true)
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: `wallet-tea-${suffix}`,

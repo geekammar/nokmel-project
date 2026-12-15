@@ -1,0 +1,368 @@
+import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import type { Database } from "../../src/db/types";
+import { storeShippingZones } from "../../src/db/schema";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  type Principal,
+} from "../../src/modules/identity";
+import {
+  acceptInvitation,
+  auditShippingZoneConflicts,
+  createDraftStore,
+  createShippingZone,
+  issueInvitation,
+  listShippingZones,
+  updateShippingZone,
+  updateStoreSettings,
+} from "../../src/modules/stores";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+import { switchPricingMode } from "./shipping-settings";
+
+const PASSWORD = "correct horse battery staple";
+
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("shipping_zones");
+  const connection = openDatabase(disposable.url);
+  db = connection.db;
+  close = connection.close;
+});
+
+afterAll(async () => {
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+});
+
+async function adminPrincipal(): Promise<Principal> {
+  const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  return (await seedVerifiedFounder(db, user)).principal;
+}
+
+async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {
+  const invitation = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role: "owner",
+    ttlHours: 72,
+    operationKey: randomUUID(),
+  });
+  if (!invitation.token) throw new Error("Expected a fresh invitation.");
+  const accepted = await acceptInvitation(db, { ...invitation, password: PASSWORD });
+  const principal = await authenticateSession(db, accepted.session.sessionToken);
+  if (!principal) throw new Error("Expected an authenticated merchant.");
+  return principal;
+}
+
+async function setupStore(input: { admin?: Principal; email?: string } = {}) {
+  const admin = input.admin ?? await adminPrincipal();
+  const store = await createDraftStore(db, admin, {
+    name: "Zones Store",
+    operationKey: randomUUID(),
+  });
+  const merchant = await merchantFor(
+    admin,
+    store.store.id,
+    input.email ?? `zones-${randomUUID()}@example.com`,
+  );
+  await updateStoreSettings(db, merchant, {
+    storeId: store.store.id,
+    nameAr: "متجر النطاقات",
+    nameEn: "Zones Store",
+    greetingAr: "مرحبًا",
+    greetingEn: "Welcome",
+    supportPhone: "+201000000001",
+    defaultLocale: "en",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await switchPricingMode(db, merchant, store.store.id, "area");
+  return { admin, merchant, storeId: store.store.id };
+}
+
+test("M09/M12: creates a multi-destination group and rejects conflicting active destinations", async () => {
+  const { merchant, storeId } = await setupStore();
+  const cairo = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "القاهرة الكبرى",
+    nameEn: "Greater Cairo",
+    feeMinor: 5_000,
+    destinations: ["القاهرة", "الجيزة", "شبرا الخيمة"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  expect(cairo.destinations).toEqual(["القاهرة", "الجيزة", "شبرا الخيمة"]);
+
+  const conflict = createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "المركز",
+    nameEn: "Downtown",
+    feeMinor: 6_000,
+    destinations: ["المنيل", "القاهره"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  await expect(conflict).rejects.toMatchObject({
+    code: "shipping_destination_conflict",
+    field: "destinations",
+    details: expect.objectContaining({
+      destination: "القاهره",
+      zoneNameAr: "القاهرة الكبرى",
+      zoneNameEn: "Greater Cairo",
+    }),
+  });
+});
+
+test("normalizes Arabic variants, casing and whitespace before comparing", async () => {
+  const { merchant, storeId } = await setupStore();
+  await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "الإسكندرية",
+    nameEn: "Alexandria",
+    feeMinor: 7_000,
+    destinations: ["الاسكندرية", "  برج العرب  "],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  // "الإسكندرية" (with hamza + article) conflicts with "الاسكندرية".
+  await expect(createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "الساحل",
+    nameEn: "Coast",
+    feeMinor: 8_000,
+    destinations: ["الإسكندرية"],
+    enabled: true,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "shipping_destination_conflict" });
+  // Duplicates within one group collapse to the first spelling.
+  const group = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "الدلتا",
+    nameEn: "Delta",
+    feeMinor: 6_000,
+    destinations: ["طنطا", "طنطا", "طنطا "],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  expect(group.destinations).toEqual(["طنطا"]);
+});
+
+test("disabled groups never conflict and reactivation re-checks", async () => {
+  const { merchant, storeId } = await setupStore();
+  const cairo = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 5_000,
+    destinations: ["القاهرة"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  const dormant = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "القديمة",
+    nameEn: "Old Cairo",
+    feeMinor: 5_500,
+    destinations: ["القاهرة القديمة"],
+    enabled: false,
+    operationKey: randomUUID(),
+  });
+
+  // Disabled groups can overlap freely.
+  await updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: dormant.id,
+    nameAr: "القديمة",
+    nameEn: "Old Cairo",
+    feeMinor: 5_500,
+    destinations: ["القاهرة"],
+    enabled: false,
+    expectedRevision: dormant.revision,
+    operationKey: randomUUID(),
+  });
+
+  // Reactivating the overlap is rejected with the conflicting group named.
+  await expect(updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: dormant.id,
+    nameAr: "القديمة",
+    nameEn: "Old Cairo",
+    feeMinor: 5_500,
+    destinations: ["القاهرة"],
+    enabled: true,
+    expectedRevision: dormant.revision + 1,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({
+    code: "shipping_destination_conflict",
+    details: expect.objectContaining({ zoneId: cairo.id }),
+  });
+
+  // Disabling the first group resolves the conflict; edits then work.
+  await updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: cairo.id,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 5_000,
+    destinations: ["القاهرة"],
+    enabled: false,
+    expectedRevision: cairo.revision,
+    operationKey: randomUUID(),
+  });
+  const reactivated = await updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: dormant.id,
+    nameAr: "القديمة",
+    nameEn: "Old Cairo",
+    feeMinor: 5_500,
+    destinations: ["القاهرة"],
+    enabled: true,
+    expectedRevision: dormant.revision + 1,
+    operationKey: randomUUID(),
+  });
+  expect(reactivated.enabled).toBe(true);
+});
+
+test("M18: competing concurrent creates cannot both keep the conflicting destination", async () => {
+  const { merchant, storeId } = await setupStore();
+  const create = (nameAr: string, destinations: string[]) =>
+    createShippingZone(db, merchant, {
+      storeId,
+      nameAr,
+      nameEn: nameAr,
+      feeMinor: 4_000,
+      destinations,
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  const results = await Promise.allSettled([
+    create("المجموعة أ", ["المنصورة"]),
+    create("المجموعة ب", ["المنصورة"]),
+  ]);
+  const fulfilled = results.filter((result) => result.status === "fulfilled");
+  const rejected = results.filter((result) => result.status === "rejected");
+  expect(fulfilled).toHaveLength(1);
+  expect(rejected).toHaveLength(1);
+  expect(rejected[0]).toMatchObject({ reason: { code: "shipping_destination_conflict" } });
+  const zones = await listShippingZones(db, merchant, storeId);
+  expect(zones.filter((zone) => zone.enabled)).toHaveLength(1);
+});
+
+test("M19: legacy conflicting data is audited non-destructively and resolved by editing one group", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Simulate legacy rows that share a destination.
+  await db.insert(storeShippingZones).values([
+    {
+      storeId,
+      nameAr: "أ",
+      nameEn: "A",
+      feeMinor: 1_000,
+      destinations: ["سوهاج"],
+      enabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+    {
+      storeId,
+      nameAr: "ب",
+      nameEn: "B",
+      feeMinor: 2_000,
+      destinations: ["سوهاج", "أسيوط"],
+      enabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  ]);
+
+  const zones = await listShippingZones(db, merchant, storeId);
+  const conflicts = auditShippingZoneConflicts(zones);
+  expect(conflicts).toHaveLength(1);
+  expect(conflicts[0]).toMatchObject({
+    destination: "سوهاج",
+  });
+  const names = [conflicts[0].zoneNameAr, conflicts[0].otherZoneNameAr].sort();
+  expect(names).toEqual(["أ", "ب"]);
+
+  // Nothing was silently deleted or reassigned.
+  expect(zones).toHaveLength(2);
+  const [legacy] = zones;
+
+  // Edits that keep the overlap are rejected with the resolution path.
+  await expect(updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: legacy.id,
+    nameAr: "أ",
+    nameEn: "A",
+    feeMinor: 1_500,
+    destinations: ["سوهاج"],
+    enabled: true,
+    expectedRevision: legacy.revision,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "shipping_destination_conflict" });
+
+  // Disabling one legacy group resolves it without deleting any data.
+  const resolved = await updateShippingZone(db, merchant, {
+    storeId,
+    zoneId: legacy.id,
+    nameAr: "أ",
+    nameEn: "A",
+    feeMinor: 1_500,
+    destinations: ["سوهاج"],
+    enabled: false,
+    expectedRevision: legacy.revision,
+    operationKey: randomUUID(),
+  });
+  expect(resolved.enabled).toBe(false);
+  expect(await listShippingZones(db, merchant, storeId)).toHaveLength(2);
+});
+
+test("tenant isolation: the same destination is fine across different stores", async () => {
+  const admin = await adminPrincipal();
+  const first = await setupStore({ admin, email: "first-zones@example.com" });
+  const second = await setupStore({ admin, email: `second-${randomUUID()}@example.com` });
+  await createShippingZone(db, first.merchant, {
+    storeId: first.storeId,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 5_000,
+    destinations: ["القاهرة"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  const other = await createShippingZone(db, second.merchant, {
+    storeId: second.storeId,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 4_000,
+    destinations: ["القاهرة"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  expect(other.storeId).toBe(second.storeId);
+
+  // A merchant cannot create groups in another store's group set.
+  await expect(createShippingZone(db, second.merchant, {
+    storeId: first.storeId,
+    nameAr: "أخرى",
+    nameEn: "Other",
+    feeMinor: 1_000,
+    destinations: ["الفيوم"],
+    enabled: true,
+    operationKey: randomUUID(),
+  })).rejects.toMatchObject({ code: "forbidden" });
+});

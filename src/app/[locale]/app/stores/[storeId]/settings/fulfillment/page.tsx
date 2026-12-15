@@ -4,6 +4,7 @@ import { isLocale } from "@/i18n/locale";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { salesProcessCopy } from "@/i18n/sales-process";
+import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
 import { AppError } from "@/modules/identity";
 import { getSalesProcessSettings } from "@/modules/stores";
 import { SalesProcessForm } from "@/ui/sales-process-form";
@@ -34,7 +35,10 @@ export default async function MerchantSalesProcessSettingsPage({
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
   const sales = salesProcessCopy[locale];
+  const fulfillment = shippingFulfillmentCopy[locale];
   const readOnly = settings.storeStatus === "suspended";
+  const fulfillmentLabel =
+    settings.fulfillmentMethod === "pickup" ? fulfillment.pickup : fulfillment.delivery;
 
   return (
     <div className="workspace-stack">
@@ -47,6 +51,7 @@ export default async function MerchantSalesProcessSettingsPage({
         copy={sales}
         errors={identity.errors}
         disabled={readOnly}
+        fulfillmentLabel={fulfillmentLabel}
       />
     </div>
   );

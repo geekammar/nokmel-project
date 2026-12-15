@@ -665,7 +665,22 @@ function renderClassicView(
             [button(copy.back, { action: "back", revision: input.revision })]],
         };
       }
+      const ar = input.locale === "ar";
+      const destinationSeparator = ar ? "، " : ", ";
       const lines = [copy.checkoutTitle, "", copy.chooseZone];
+      // Covered destinations stay in the message content so the buttons remain
+      // concise. Long destination lists are bounded; the buyer can search by
+      // destination name to discover any covered place.
+      for (const zone of view.zones) {
+        const shown = zone.destinations.slice(0, 6);
+        const extra = zone.destinations.length - shown.length;
+        const list = [
+          ...shown,
+          ...(extra > 0 ? [copy.zoneMoreDestinations(extra)] : []),
+        ].join(destinationSeparator);
+        lines.push("", `${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`);
+        if (shown.length > 0) lines.push(copy.zoneCovers(list));
+      }
       if (view.zones.length === 0) lines.push("", view.zoneSearch ? copy.noZoneMatches : copy.noZones);
       if (view.zoneSearchTruncated) lines.push("", copy.searchShippingZones);
       const keyboard: TelegramKeyboard = view.zones.map((zone) => [

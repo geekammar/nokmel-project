@@ -3,6 +3,7 @@ import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtu
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
+import type { Database } from "../src/db/types";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -19,7 +20,9 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getShippingFulfillmentSettings,
   issueInvitation,
+  updateShippingFulfillmentSettings,
   updateStoreSettings,
 } from "../src/modules/stores";
 import {
@@ -43,6 +46,27 @@ const productPng = readFileSync("tests/fixtures/catalog-product.png").toString("
 const url = process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!url) throw new Error("E2E_DATABASE_URL or DATABASE_URL is required.");
 requireLocalFixtureDatabase(url);
+
+/** Seeds buyer-selection area pricing so fixture orders can pick groups. */
+async function enableAreaShipping(
+  db: Database,
+  merchant: Principal,
+  storeId: string,
+) {
+  const current = await getShippingFulfillmentSettings(db, merchant, storeId);
+  await updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: current.fulfillmentMethod,
+    pickupInstructionsAr: current.pickupInstructionsAr,
+    pickupInstructionsEn: current.pickupInstructionsEn,
+    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+    expectedRevision: current.settingsRevision,
+    operationKey: randomUUID(),
+  });
+}
 
 const connection = createDatabase(url);
 const db = connection.db;
@@ -135,6 +159,9 @@ async function main() {
     feeMinor: 3500,
     operationKey: randomUUID(),
   });
+  // The seeded buyer fixtures select delivery groups, so Store A uses
+  // area-based pricing rather than the new-store free-shipping default.
+  await enableAreaShipping(db, merchantA, storeA.store.id);
 
   const orderProduct = await createProduct(db, merchantA, {
     storeId: storeA.store.id,
@@ -270,6 +297,7 @@ async function main() {
     feeMinor: 3500,
     operationKey: randomUUID(),
   });
+  await enableAreaShipping(db, merchantD, storeD.store.id);
   const productD = await createProduct(db, merchantD, {
     storeId: storeD.store.id,
     categoryId: categoryD.id,
@@ -390,6 +418,7 @@ async function main() {
     feeMinor: 3500,
     operationKey: randomUUID(),
   });
+  await enableAreaShipping(db, merchantF, storeF.store.id);
   const productF = await createProduct(db, merchantF, {
     storeId: storeF.store.id,
     categoryId: categoryF.id,

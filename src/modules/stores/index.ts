@@ -37,7 +37,6 @@ export { updateStoreSettings, type UpdatedStoreSettings } from "./update-store-s
 export {
   getSalesProcessSettings,
   updateSalesProcessSettings,
-  PICKUP_INSTRUCTIONS_MAX_LENGTH,
   type SalesProcessSettings,
   type SalesProcessSettingsView,
 } from "./sales-process";
@@ -53,6 +52,18 @@ export {
   listEnabledShippingZones,
   createShippingZone,
   updateShippingZone,
+  auditShippingZoneConflicts,
+  findShippingZoneConflict,
+  normalizeZoneDestinations,
   type ShippingZone,
+  type ShippingZoneConflict,
 } from "./shipping-zones";
-export { setOtherAreaShippingFee } from "./other-area-shipping";
+export {
+  getShippingFulfillmentSettings,
+  updateShippingFulfillmentSettings,
+  PICKUP_INSTRUCTIONS_MAX_LENGTH,
+  type ShippingPricingMode,
+  type OtherAreaPolicy,
+  type ShippingFulfillmentSettingsView,
+} from "./update-shipping-fulfillment";
+export { normalizeDestination } from "./destination-normalize";

@@ -14,11 +14,6 @@ export async function POST(
     const body = await readJsonObject(request);
     const result = await updateSalesProcessSettings(db, principal, {
       storeId,
-      fulfillmentMethod: body.fulfillmentMethod,
-      pickupInstructionsAr: body.pickupInstructionsAr,
-      pickupInstructionsEn: body.pickupInstructionsEn,
-      pickupCustomerNameRequirement: body.pickupCustomerNameRequirement,
-      pickupCustomerPhoneRequirement: body.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: body.deliveryCustomerNameRequirement,
       quantitySelectionEnabled: body.quantitySelectionEnabled,
       inventoryTrackingEnabled: body.inventoryTrackingEnabled,

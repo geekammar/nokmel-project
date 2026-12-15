@@ -8,6 +8,7 @@ import { dashboardCopy } from "../../src/i18n/dashboard";
 import { myStoreCopy } from "../../src/i18n/my-store";
 import { paymentsCopy } from "../../src/i18n/payments";
 import { salesProcessCopy } from "../../src/i18n/sales-process";
+import { shippingFulfillmentCopy } from "../../src/i18n/shipping-fulfillment";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
 
@@ -124,6 +125,7 @@ for (const locale of ["ar", "en"] as const) {
 test("pickup eligibility, independent contact fields and inventory re-enable review", async ({ page }) => {
   test.setTimeout(90_000);
   const sales = salesProcessCopy.en;
+  const shipping = shippingFulfillmentCopy.en;
   const copy = myStoreCopy.en;
   const { storeId } = await fixtureStore("active");
   const path = `/en/app/stores/${storeId}/settings`;
@@ -132,22 +134,28 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByText(copy.noBuyerLink)).toBeVisible();
   await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
   await expect(page.getByText(copy.shareStore)).toHaveCount(0);
-  await page.getByRole("link", { name: /Shipping zones/ }).click();
+  await page.getByRole("link", { name: /Shipping & fulfillment/ }).click();
   await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
-  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toBeVisible();
-  await page.getByRole("link", { name: copy.shippingPricing }).click();
-  await expect(page.getByLabel("Telegram shipping pricing")).toBeEnabled();
-  await page.getByRole("link", { name: copy.back }).click();
-  await page.getByRole("link", { name: /Sales process & fulfillment/ }).click();
-  const pickup = page.getByRole("radio", { name: /Store pickup/ });
-  const delivery = page.getByRole("radio", { name: /^Delivery/ });
-  const save = page.getByRole("button", { name: sales.save, exact: true });
+
+  const method = page.getByRole("group", { name: shipping.methodTitle });
+  const delivery = method.getByRole("radio", { name: /^Delivery/ });
+  const pickup = method.getByRole("radio", { name: /Store pickup/ });
+  const save = page.getByRole("button", { name: shipping.save, exact: true });
   await expect(delivery).toBeChecked();
-  await pickup.check();
-  await expect(page.getByText(sales.walletDisabled)).toBeVisible();
-  await expect(save).toBeDisabled();
+
+  // Area-based pricing shows the group editor and the Other-area policy.
+  const pricing = page.getByRole("group", { name: shipping.pricingTitle });
+  await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toBeVisible();
+  await expect(pricing.getByRole("radio", { name: /^Free shipping/ })).toBeVisible();
   await checkWidth(page, 320);
-  await page.getByRole("link", { name: sales.managePayments }).click();
+
+  // Pickup requires a ready wallet and hides delivery-only controls.
+  await pickup.check();
+  await expect(page.getByText(shipping.walletDisabled)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toHaveCount(0);
+  await page.getByRole("link", { name: shipping.managePayments }).click();
 
   const wallet = paymentsCopy.en.wallet;
   await page.getByRole("button", { name: wallet.activate }).click();
@@ -156,38 +164,52 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await page.getByRole("button", { name: wallet.save }).click();
   await expect(page.getByText(wallet.saved)).toBeVisible();
 
-  await page.goto(`${path}/fulfillment`);
-  await page.locator("#delivery-name-requirement").selectOption("hidden");
+  await page.goto(`${path}/shipping`);
   await pickup.check();
-  await expect(page.getByText(sales.walletReady)).toBeVisible();
-  await page.getByLabel(sales.instructionsAr).fill("الاستلام من الباب الرئيسي");
-  await page.getByLabel(sales.instructionsEn).fill("Pick up at the front door");
+  await expect(page.getByText(shipping.walletReady)).toBeVisible();
+  await page.getByLabel(shipping.pickupInstructionsAr).fill("الاستلام من الباب الرئيسي");
+  await page.getByLabel(shipping.pickupInstructionsEn).fill("Pick up at the front door");
   await page.locator("#pickup-name-requirement").selectOption("optional");
   await page.locator("#pickup-phone-requirement").selectOption("hidden");
+  await save.click();
+  await expect(page.getByText(shipping.saved)).toBeVisible();
+
+  // Delivery name and inventory stay on the sales-process page.
+  await page.goto(`${path}/fulfillment`);
+  await page.locator("#delivery-name-requirement").selectOption("hidden");
   const inventory = page.getByLabel(sales.inventoryEnabled);
   await inventory.uncheck();
-  await save.click();
+  await page.getByRole("button", { name: sales.save, exact: true }).click();
   await expect(page.getByText(sales.saved)).toBeVisible();
   await page.reload();
+  await expect(page.locator("#delivery-name-requirement")).toHaveValue("hidden");
+  await expect(page.getByLabel(sales.inventoryEnabled)).not.toBeChecked();
+
+  // The saved pickup configuration persists on the canonical page.
+  await page.goto(`${path}/shipping`);
   await expect(pickup).toBeChecked();
   await expect(page.locator("#pickup-name-requirement")).toHaveValue("optional");
   await expect(page.locator("#pickup-phone-requirement")).toHaveValue("hidden");
+
+  // Switching back to delivery restores the saved area pricing and groups.
   await delivery.check();
-  await expect(page.locator("#delivery-name-requirement")).toHaveValue("hidden");
-  await pickup.check();
-  await expect(inventory).not.toBeChecked();
-  await inventory.check();
-  await save.click();
+  await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toBeVisible();
+
+  // Inventory re-enable requires the explicit review.
+  await page.goto(`${path}/fulfillment`);
+  await page.getByLabel(sales.inventoryEnabled).check();
+  await page.getByRole("button", { name: sales.save, exact: true }).click();
   await expect(page.locator("main").getByRole("alert")).toContainText(/review/i);
   await page.getByLabel(sales.inventoryReviewConfirm).check();
-  await save.click();
+  await page.getByRole("button", { name: sales.save, exact: true }).click();
   await expect(page.getByText(sales.saved)).toBeVisible();
 
+  // Pickup again hides the pricing and group controls.
   await page.goto(`${path}/shipping`);
-  await expect(page.getByText(copy.pickupShipping)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add a shipping zone" })).toHaveCount(0);
-  await page.goto(`${path}/storefront?return=storefront#telegram-shipping`);
-  await expect(page.getByLabel("Telegram shipping pricing")).toBeDisabled();
+  await pickup.check();
+  await expect(page.getByRole("button", { name: "Add a shipping group" })).toHaveCount(0);
+
   await page.goto(`${path}/payments`);
   await expect(page.getByText(copy.codDeliveryOnly)).toBeVisible();
   await expect(page.getByLabel(paymentsCopy.en.cod.enabled)).toBeDisabled();
@@ -197,7 +219,7 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByText(wallet.saved)).toBeVisible();
   await page.goto(path);
   await expect(page.getByRole("link", { name: /^Payments/ })).toContainText(copy.pickupBlocked);
-  await expect(page.getByRole("link", { name: /Shipping zones/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Shipping & fulfillment/ })).toBeVisible();
 });
 
 test("unverified, draft and suspended storefronts never offer customer open or share", async ({ page }) => {
@@ -233,7 +255,7 @@ test("unverified, draft and suspended storefronts never offer customer open or s
       await expect(page.locator("#delivery-name-requirement")).toBeDisabled();
       await expect(page.getByRole("button", { name: salesProcessCopy.en.save })).toBeDisabled();
       await page.goto(`${path}/shipping`);
-      await expect(page.getByRole("button", { name: "Add a shipping zone" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Add a shipping group" })).toHaveCount(0);
     }
   }
 });

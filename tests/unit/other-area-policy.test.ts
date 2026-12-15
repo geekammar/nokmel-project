@@ -91,8 +91,9 @@ test("B-policy: Other-area selection satisfies the zone requirement for shipping
   const current = policy(4_000);
   const empty = { customerName: null, customerPhone: null, addressText: null };
   const withOther = cart({ zoneId: null, otherAreaSelected: true, ...empty });
+  // Address-first: after the area choice the delivery address is next.
   expect(firstMissingCheckoutField(withOther, current, { shippingZoneFirst: true })).toMatchObject({
-    field: "customerName",
+    field: "addressText",
   });
   expect(firstMissingCheckoutField(cart({ zoneId: null, ...empty }), current, { shippingZoneFirst: true })).toMatchObject({
     field: "zoneId",
@@ -104,9 +105,10 @@ test("R01-policy: a removed fee makes the stale Other-area selection require the
   const noFee = policy(null);
   const empty = { customerName: null, customerPhone: null, addressText: null };
   const selected = cart({ zoneId: null, otherAreaSelected: true, ...empty });
-  // With the fee the selection satisfies the zone requirement.
+  // With the fee the selection satisfies the zone requirement and the
+  // address-first flow moves to the delivery address.
   expect(firstMissingCheckoutField(selected, withFee, { shippingZoneFirst: true })).toMatchObject({
-    field: "customerName",
+    field: "addressText",
   });
   // Without the fee the zone requirement is exposed again instead of hiding
   // behind an unpayable selection.

@@ -11,6 +11,7 @@ import {
   conversationMessages,
   conversations,
   orders,
+  stores,
 } from "../../src/db/schema";
 import {
   authenticateSession,
@@ -24,10 +25,9 @@ import {
   createShippingZone,
   getStoreSettings,
   issueInvitation,
-  setOtherAreaShippingFee,
-  updateSalesProcessSettings,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import { updateManualWalletSettings } from "../../src/modules/payments";
 import { getBuyerCart } from "../../src/modules/checkout";
 import {
@@ -232,19 +232,6 @@ async function tenant(
       expectedRevision: 0,
       operationKey: randomUUID(),
     });
-    const current = await getStoreSettings(db, merchant, store.store.id);
-    await updateSalesProcessSettings(db, merchant, {
-      storeId: store.store.id,
-      fulfillmentMethod: "pickup",
-      pickupInstructionsAr: "الاستلام من الفرع.",
-      pickupInstructionsEn: "Pick up from the branch.",
-      pickupCustomerNameRequirement: "required",
-      pickupCustomerPhoneRequirement: "required",
-      quantitySelectionEnabled: true,
-      inventoryTrackingEnabled: true,
-      expectedRevision: current.settings.settingsRevision,
-      operationKey: randomUUID(),
-    });
   }
   const zone = await createShippingZone(db, merchant, {
     storeId: store.store.id,
@@ -254,6 +241,19 @@ async function tenant(
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area", {
+    otherAreaPolicy:
+      input.otherAreaFeeMinor === undefined
+        ? { kind: "inquiry" }
+        : input.otherAreaFeeMinor === null
+          ? { kind: "inquiry" }
+          : input.otherAreaFeeMinor === 0
+            ? { kind: "free" }
+            : { kind: "fixed", feeMinor: input.otherAreaFeeMinor },
+  });
+  if (input.pickup) {
+    await switchToPickup(db, merchant, store.store.id);
+  }
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -281,14 +281,6 @@ async function tenant(
     operationKey: randomUUID(),
   });
   await db.execute(sql`update stores set status = 'active' where id = ${store.store.id}`);
-
-  if (input.otherAreaFeeMinor !== undefined) {
-    await setOtherAreaShippingFee(db, merchant, {
-      storeId: store.store.id,
-      feeMinor: input.otherAreaFeeMinor,
-      operationKey: randomUUID(),
-    });
-  }
 
   const started = await startTelegramBotLink(db, merchant, {
     storeId: store.store.id,
@@ -434,9 +426,9 @@ test("B1 flow: Other with a configured fee completes the authoritative checkout 
   expect(other?.callbackData).toMatch(/^zo:/);
   expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
 
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
-  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
 
   const { session } = await sessionOf(t.connectionId, from);
   const review = provider.message(session.activeMessageId!)!;
@@ -586,9 +578,9 @@ test("R02: Other stays visible without conversations and explains instead of fai
 
   // The buyer can still pick a real zone and complete a normal checkout.
   expect(await clickButton(t, provider, from, session.activeMessageId!, (text) => text.includes("Cairo"))).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
-  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   const after = await sessionOf(t.connectionId, from);
   expect(provider.message(after.session.activeMessageId!)!.text).toContain("Review your order before confirming");
 });
@@ -603,17 +595,17 @@ test("R01: removed Other-area coverage returns the buyer to the zone chooser and
   // Select Other and reach the review with a payable quote.
   const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
   expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
-  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   let session = (await sessionOf(t.connectionId, from)).session;
   const review = provider.message(session.activeMessageId!)!;
   expect(review.text).toContain("Review your order before confirming");
   expect(review.text).toContain("Other — my area is not listed");
 
   // The merchant removes Other-area coverage while the buyer reviews.
-  await setOtherAreaShippingFee(db, t.merchant, {
-    storeId: t.storeId, feeMinor: null, operationKey: randomUUID(),
+  await switchPricingMode(db, t.merchant, t.storeId, "area", {
+    otherAreaPolicy: { kind: "inquiry" },
   });
 
   // Confirming the now-invalid quote never places an order; the buyer lands
@@ -677,21 +669,12 @@ test("R01: switching to pickup clears an obsolete Other-area selection", async (
     expectedRevision: 0,
     operationKey: randomUUID(),
   });
-  const current = await getStoreSettings(db, t.merchant, t.storeId);
-  await updateSalesProcessSettings(db, t.merchant, {
-    storeId: t.storeId,
-    fulfillmentMethod: "pickup",
-    pickupInstructionsAr: "الاستلام من الفرع.",
-    pickupInstructionsEn: "Pick up from the branch.",
-    pickupCustomerNameRequirement: "required",
-    pickupCustomerPhoneRequirement: "required",
-    quantitySelectionEnabled: true,
-    inventoryTrackingEnabled: true,
-    expectedRevision: current.settings.settingsRevision,
-    operationKey: randomUUID(),
-  });
+  await switchToPickup(db, t.merchant, t.storeId);
 
   // The pickup flow proceeds without the stale flag and without an address.
+  // The buyer was at the (now hidden) address prompt; that input is consumed
+  // by the recovery and the name prompt follows.
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
   const session = (await sessionOf(t.connectionId, from)).session;
@@ -722,19 +705,15 @@ test("R01: switching to store-default pricing clears the obsolete Other-area sel
   expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
 
   // The merchant switches to a store-default zone behind the buyer's back.
-  const current = await getStoreSettings(db, t.merchant, t.storeId);
-  await updateStoreSettings(db, t.merchant, {
-    ...current.settings,
-    storeId: t.storeId,
-    storefrontOrder: undefined,
-    telegramDefaultZoneId: t.zone.id,
-    expectedRevision: current.settings.settingsRevision,
-    operationKey: randomUUID(),
-  });
+  // This simulates legacy data: a regular group pinned as the store default.
+  await db
+    .update(stores)
+    .set({ telegramDefaultZoneId: t.zone.id })
+    .where(eq(stores.id, t.storeId));
 
+  expect(await sendText(t, provider, from, "15 Tahrir Square, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
-  expect(await sendText(t, provider, from, "15 Tahrir Square, Cairo")).toBe("processed");
   const session = (await sessionOf(t.connectionId, from)).session;
   const review = provider.message(session.activeMessageId!)!;
   expect(review.text).toContain("Review your order before confirming");
@@ -760,16 +739,16 @@ test("R01: a changed Other-area fee invalidates the review and a fresh confirmat
 
   const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
   expect(await clickButton(t, provider, from, zoneMessage, (text) => text.includes("My area is not listed"))).toBe("processed");
+  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect(await sendText(t, provider, from, "Buyer One")).toBe("processed");
   expect(await sendText(t, provider, from, "+201000000001")).toBe("processed");
-  expect(await sendText(t, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   let session = (await sessionOf(t.connectionId, from)).session;
   const review = provider.message(session.activeMessageId!)!;
   expect(review.text).toContain("40 EGP");
   expect(review.text).toContain("165 EGP");
 
-  await setOtherAreaShippingFee(db, t.merchant, {
-    storeId: t.storeId, feeMinor: 4_500, operationKey: randomUUID(),
+  await switchPricingMode(db, t.merchant, t.storeId, "area", {
+    otherAreaPolicy: { kind: "fixed", feeMinor: 4_500 },
   });
 
   // The stale confirmation fails closed and the buyer gets a fresh review

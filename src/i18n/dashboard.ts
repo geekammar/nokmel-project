@@ -144,7 +144,7 @@ const ar: DashboardCopy = {
     description: "اختر الإعداد الذي تريد فتحه. كل إعداد في صفحته الخاصة.",
     salesProcess: {
       title: "طريقة البيع والتنفيذ",
-      description: "التوصيل أو الاستلام من المتجر، حقول العميل، والكمية.",
+      description: "اسم عميل التوصيل، اختيار الكمية، وتتبّع المخزون.",
     },
     storefront: {
       title: "هوية المتجر والواجهة",
@@ -159,8 +159,8 @@ const ar: DashboardCopy = {
       description: "الدفع عند الاستلام والمحفظة اليدوية.",
     },
     shipping: {
-      title: "مناطق الشحن",
-      description: "مناطق التوصيل ورسومها.",
+      title: "الشحن والتنفيذ",
+      description: "طريقة التنفيذ، حساب رسوم الشحن، مجموعات المناطق وسياسة «منطقة أخرى».",
     },
   },
   notFound: {
@@ -171,7 +171,7 @@ const ar: DashboardCopy = {
   pages: {
     salesProcess: {
       title: "طريقة البيع والتنفيذ",
-      description: "اختر كيف يستلم المشتري طلبه، وحدّد الحقول والكمية قبل الحفظ.",
+      description: "اسم عميل التوصيل، اختيار الكمية، وتتبّع المخزون. طريقة التنفيذ وأسعار الشحن في صفحة الشحن والتنفيذ.",
     },
     storefront: {
       title: "هوية المتجر والواجهة",
@@ -186,8 +186,8 @@ const ar: DashboardCopy = {
       description: "وسائل الدفع المتاحة للمشترين.",
     },
     shipping: {
-      title: "مناطق الشحن",
-      description: "مناطق التوصيل والرسوم المطبقة على الطلبات.",
+      title: "الشحن والتنفيذ",
+      description: "طريقة التنفيذ، حساب رسوم الشحن، مجموعات المناطق وسياسة «منطقة أخرى».",
     },
   },
 };
@@ -274,7 +274,7 @@ const en: DashboardCopy = {
     description: "Choose the setting you want to open. Each setting lives on its own page.",
     salesProcess: {
       title: "Sales process & fulfillment",
-      description: "Delivery or store pickup, customer fields and quantity.",
+      description: "Delivery customer name, quantity selection and inventory tracking.",
     },
     storefront: {
       title: "Store identity & storefront",
@@ -289,8 +289,8 @@ const en: DashboardCopy = {
       description: "Cash on delivery and the manual wallet.",
     },
     shipping: {
-      title: "Shipping zones",
-      description: "Delivery zones and their fees.",
+      title: "Shipping & fulfillment",
+      description: "Fulfillment method, shipping pricing, area groups and the Other-area policy.",
     },
   },
   notFound: {
@@ -301,7 +301,7 @@ const en: DashboardCopy = {
   pages: {
     salesProcess: {
       title: "Sales process & fulfillment",
-      description: "Choose how buyers receive their order, and set fields and quantity before saving.",
+      description: "Delivery customer name, quantity selection and inventory tracking. The fulfillment method and shipping pricing live in Shipping & Fulfillment.",
     },
     storefront: {
       title: "Store identity & storefront",
@@ -316,8 +316,8 @@ const en: DashboardCopy = {
       description: "Payment methods available to buyers.",
     },
     shipping: {
-      title: "Shipping zones",
-      description: "Delivery zones and fees applied to orders.",
+      title: "Shipping & fulfillment",
+      description: "Fulfillment method, shipping pricing, area groups and the Other-area policy.",
     },
   },
 };

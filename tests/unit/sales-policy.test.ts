@@ -200,7 +200,7 @@ test("resolves an independent delivery name rule while keeping the delivery phon
   );
 });
 
-test("keeps the established delivery checkout step order", () => {
+test("keeps the address-first delivery checkout step order", () => {
   const cod = policy();
   expect(decideCheckout(cart({ customerName: null }), cod)).toMatchObject({
     step: "name",
@@ -217,6 +217,15 @@ test("keeps the established delivery checkout step order", () => {
   expect(decideCheckout(cart({ zoneId: null }), cod)).toMatchObject({
     step: "zone",
     missing: { field: "zoneId", step: "zone" },
+  });
+  // The delivery address is requested before the customer name and phone.
+  expect(decideCheckout(cart({ addressText: null, customerName: null, customerPhone: null }), cod)).toMatchObject({
+    step: "address",
+    missing: { field: "addressText", step: "address" },
+  });
+  expect(decideCheckout(cart({ customerName: null, customerPhone: null }), cod)).toMatchObject({
+    step: "name",
+    missing: { field: "customerName", step: "name" },
   });
   expect(decideCheckout(cart({ zoneId: null }), cod, { shippingZoneFirst: true })).toMatchObject({
     step: "zone",
