@@ -81,3 +81,16 @@ test("auditShippingZoneConflicts lists each overlap once and skips disabled grou
     otherZoneNameAr: "ب",
   });
 });
+
+test("auditShippingZoneConflicts reports every conflicting group pair", () => {
+  const zones = [
+    zone({ id: "a", nameAr: "أ", destinations: ["سوهاج"], enabled: true }),
+    zone({ id: "b", nameAr: "ب", destinations: ["سوهاج"], enabled: true }),
+    zone({ id: "c", nameAr: "ج", destinations: ["سوهاج"], enabled: true }),
+  ];
+
+  const conflicts = auditShippingZoneConflicts(zones);
+  expect(conflicts).toHaveLength(3);
+  expect(conflicts.map(({ zoneId, otherZoneId }) => `${zoneId}:${otherZoneId}`))
+    .toEqual(["a:b", "a:c", "b:c"]);
+});

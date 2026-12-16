@@ -191,11 +191,13 @@ export function auditShippingZoneConflicts(
   const conflicts: ShippingZoneConflict[] = [];
   const active = zones.filter((zone) => zone.enabled);
   for (let index = 0; index < active.length; index += 1) {
-    const found = findShippingZoneConflict(
-      active[index],
-      active.filter((_, otherIndex) => otherIndex > index),
-    );
-    if (found) conflicts.push(found);
+    // Compare every pair exactly once. Passing all later zones in one call
+    // would report only the first matching group and hide additional legacy
+    // overlaps from the merchant resolution UI.
+    for (let otherIndex = index + 1; otherIndex < active.length; otherIndex += 1) {
+      const found = findShippingZoneConflict(active[index], [active[otherIndex]]);
+      if (found) conflicts.push(found);
+    }
   }
   return conflicts;
 }

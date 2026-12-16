@@ -105,9 +105,8 @@ export function ShippingFulfillmentForm({
   const [fixedFee, setFixedFee] = useState(
     settings.fixedFeeMinor !== null ? moneyInputValue(settings.fixedFeeMinor) : "",
   );
-  // A first-time entry into area pricing initializes Other-area shipping to
-  // explicit free; a previously saved inquiry policy (null) stays visible
-  // when the store is already in area mode.
+  // Initialize strictly from the stored policy. New stores are created with
+  // an explicit zero; a historical NULL always remains visible as inquiry.
   const [otherAreaChoice, setOtherAreaChoice] = useState<OtherAreaChoice>(
     settings.otherAreaFeeMinor === null ? "inquiry"
       : settings.otherAreaFeeMinor === 0 ? "free" : "fixed",
