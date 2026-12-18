@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { stores, storeShippingZones } from "@/db/schema";
+import { stores } from "@/db/schema";
 import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import {
   AppError,
@@ -25,7 +25,6 @@ export type StoreSettings = {
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
   telegramStorefrontMode: "classic" | "smart";
-  telegramFlatFeeMinor: number | null;
   fulfillmentMethod: "delivery" | "pickup";
   pickupInstructionsAr: string;
   pickupInstructionsEn: string;
@@ -66,7 +65,6 @@ export async function getStoreSettings(
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
       telegramStorefrontMode: stores.telegramStorefrontMode,
-      telegramFlatFeeMinor: storeShippingZones.feeMinor,
       fulfillmentMethod: stores.fulfillmentMethod,
       pickupInstructionsAr: stores.pickupInstructionsAr,
       pickupInstructionsEn: stores.pickupInstructionsEn,
@@ -84,11 +82,6 @@ export async function getStoreSettings(
       updatedAt: stores.updatedAt,
     })
     .from(stores)
-    .leftJoin(storeShippingZones, and(
-      eq(storeShippingZones.id, stores.telegramDefaultZoneId),
-      eq(storeShippingZones.storeId, stores.id),
-      eq(storeShippingZones.flatRate, true),
-    ))
     .where(eq(stores.id, storeId))
     .limit(1);
   if (!row) throw new AppError("not_found", 404);

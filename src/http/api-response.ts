@@ -23,7 +23,13 @@ export function apiJson(body: unknown, status = 200): NextResponse {
 export function apiError(error: unknown): NextResponse {
   if (error instanceof AppError) {
     const response = apiJson(
-      { error: { code: error.code, ...(error.field ? { field: error.field } : {}) } },
+      {
+        error: {
+          code: error.code,
+          ...(error.field ? { field: error.field } : {}),
+          ...(error.details ? { details: error.details } : {}),
+        },
+      },
       error.status,
     );
     if (error.retryAfterSeconds) {

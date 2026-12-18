@@ -7,7 +7,8 @@
 | خط أساس F01/F02 | مدمج في `main` حتى [PR #124](https://github.com/geekammar/nokmel-project/pull/124) عند `071c89362ce542dcbd77d6b37409554e9a9fb424`. |
 | MA-A / MA-C / MA-B / MA-D | دُمجت حزم مساعد التاجر V1 في `main` عبر [PR #127](https://github.com/geekammar/nokmel-project/pull/127) و[PR #126](https://github.com/geekammar/nokmel-project/pull/126) و[PR #128](https://github.com/geekammar/nokmel-project/pull/128) و[PR #129](https://github.com/geekammar/nokmel-project/pull/129) عند `33847eddbd99c5b755de10e94ee8f0dcc171b6ef`. |
 | MA-I التكامل والمراجعة | مسودة التكامل النهائية على فرع `feat/ma-i-integrated-acceptance` تشمل مساعدة الإشعارات فقط عبر بوابة C1 ونموذج الجاهزية C4 المملوك للخادم والتوثيق الدائم. |
-| سجل الترحيلات وStaging | يصل سجل الترحيلات في المستودع إلى `0032_provider_bot_claims` بعد `0031_merchant_discovery_foundation`. نجاح CI والاختبارات المحلية على PostgreSQL معزولة لا يثبت سجل قاعدة بيانات Staging أو منح التشغيل المباشرة. |
+| SHIP-V1 الشحن والتنفيذ | فرع `feat/shipping-fulfillment-v1` يوحّد إعدادات الشحن والتنفيذ في صفحة واحدة («الشحن والتنفيذ»)، بأنماط تسعير التوصيل الثلاثة (مجاني / ثابت / حسب المنطقة)، وسياسة «منطقة أخرى» الثلاثية، ومنع تعارض الوجهات بين المجموعات المفعّلة، مع عنوان أولًا في رحلة المشتري وبدون ترحيل جديد (يبقى السجل عند `0033`). |
+| سجل الترحيلات وStaging | يصل سجل الترحيلات في المستودع إلى `0033_other_area_shipping` بعد `0032_provider_bot_claims`. نجاح CI والاختبارات المحلية على PostgreSQL معزولة لا يثبت سجل قاعدة بيانات Staging أو منح التشغيل المباشرة. |
 | القبول الميداني والهاتف | اختبار Telegram الفعلي على Android والتحقق المباشر من بوتات المدير (`Nokmelxyz_bot` / `Nokmelnotif_bot`) وقبول MFA/الدعوات على هاتف فعلي ما زالت **غير منفّذة** وتُدار كبوابات منفصلة. لا بدء لـF03 أو F04 أو MA-F/MA-R. |
 
 ## حدود الإصدار

@@ -1,21 +1,25 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
-import { myStoreCopy } from "@/i18n/my-store";
+import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
+import { conversationsEnabled } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
-import { getStoreSettings, listShippingZones } from "@/modules/stores";
-import { ShippingZonesPanel } from "@/ui/shipping-zones-panel";
+import {
+  auditShippingZoneConflicts,
+  getShippingFulfillmentSettings,
+  listShippingZones,
+} from "@/modules/stores";
+import { ShippingFulfillmentForm } from "@/ui/shipping-fulfillment-form";
 import { StateMessage } from "@/ui/state-message";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import { SettingsHeading } from "../settings-heading";
 
 export const dynamic = "force-dynamic";
 
-export default async function MerchantShippingSettingsPage({
+export default async function MerchantShippingFulfillmentSettingsPage({
   params,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/shipping">) {
   const { locale, storeId } = await params;
@@ -24,10 +28,10 @@ export default async function MerchantShippingSettingsPage({
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
-  let store;
+  let settings;
   let zones;
   try {
-    ({ settings: store } = await getStoreSettings(db, principal, storeId));
+    settings = await getShippingFulfillmentSettings(db, principal, storeId);
     zones = await listShippingZones(db, principal, storeId);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -36,33 +40,30 @@ export default async function MerchantShippingSettingsPage({
     throw error;
   }
 
-  const copy = catalogCopy[locale];
-  const identity = identityCopy[locale];
+  const copy = shippingFulfillmentCopy[locale];
+  const catalog = catalogCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const settingsCopy = myStoreCopy[locale];
-  const readOnly = store.status === "suspended";
-  const pickup = store.fulfillmentMethod === "pickup";
+  const readOnly = settings.storeStatus === "suspended";
+  const conflicts = auditShippingZoneConflicts(zones);
 
   return (
     <div className="workspace-stack">
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.shipping} />
-      {readOnly ? <StateMessage kind="warning">{settingsCopy.suspended}</StateMessage> : null}
-      {pickup ? <StateMessage kind="info">{settingsCopy.pickupShipping}</StateMessage> : null}
-      {!pickup && !readOnly ? (
-        <Link className="text-link workspace-back" href={`/${locale}/app/stores/${storeId}/settings/storefront?return=storefront#telegram-shipping`}>
-          {settingsCopy.shippingPricing}
-        </Link>
-      ) : null}
-      <ShippingZonesPanel
+      {readOnly ? <StateMessage kind="warning">{copy.readOnly}</StateMessage> : null}
+      <ShippingFulfillmentForm
+        locale={locale}
         storeId={storeId}
+        settings={settings}
         zones={zones}
+        conflicts={conflicts}
         csrf={csrf}
-        copy={copy.zones}
-        common={copy.common}
-        labels={copy.labels}
-        errors={identity.errors}
-        disabled={readOnly || pickup}
-        otherAreaFeeMinor={store.otherAreaShippingFeeMinor}
+        copy={copy}
+        zoneCopy={catalog.zones}
+        zoneCommon={catalog.common}
+        zoneLabels={catalog.labels}
+        errors={identityCopy[locale].errors}
+        disabled={readOnly}
+        conversationsEnabled={conversationsEnabled(storeId)}
       />
     </div>
   );

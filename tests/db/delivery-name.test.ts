@@ -23,6 +23,7 @@ import {
   updateSalesProcessSettings,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -124,6 +125,7 @@ async function setupStore(input: {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -185,11 +187,6 @@ async function saveSalesProcess(
   const current = await getSalesProcessSettings(db, merchant, storeId);
   return updateSalesProcessSettings(db, merchant, {
     storeId,
-    fulfillmentMethod: current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
     ...(overrides.omitDeliveryName
       ? {}
       : {
@@ -392,11 +389,6 @@ test("preserves the delivery name setting when an older sales form omits it and 
   const current = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
   await expect(updateSalesProcessSettings(db, setup.merchant, {
     storeId: setup.storeId,
-    fulfillmentMethod: current.fulfillmentMethod,
-    pickupInstructionsAr: current.pickupInstructionsAr,
-    pickupInstructionsEn: current.pickupInstructionsEn,
-    pickupCustomerNameRequirement: current.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: current.pickupCustomerPhoneRequirement,
     deliveryCustomerNameRequirement: "sometimes",
     quantitySelectionEnabled: current.quantitySelectionEnabled,
     inventoryTrackingEnabled: current.inventoryTrackingEnabled,

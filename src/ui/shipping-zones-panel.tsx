@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { moneyInputValue, parseMoneyInput } from "./money";
@@ -27,7 +27,8 @@ export function ShippingZonesPanel({
   labels,
   errors,
   disabled,
-  otherAreaFeeMinor,
+  locale,
+  embedded,
 }: {
   storeId: string;
   zones: Zone[];
@@ -37,13 +38,13 @@ export function ShippingZonesPanel({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
-  otherAreaFeeMinor: number | null;
+  locale: "ar" | "en";
+  /** Embedded inside the unified Shipping & Fulfillment form. */
+  embedded?: boolean;
 }) {
   const [addOpen, setAddOpen] = useState(false);
-  return (
-    <section className="panel" aria-labelledby="zones-title">
-      <h2 id="zones-title">{copy.title}</h2>
-      <p className="muted">{copy.description}</p>
+  const content = (
+    <>
       {zones.length === 0 ? <p className="muted">{copy.noZones}</p> : (
         <ul className="entity-list">
           {zones.map((zone) => (
@@ -57,6 +58,7 @@ export function ShippingZonesPanel({
               labels={labels}
               errors={errors}
               disabled={disabled}
+              locale={locale}
             />
           ))}
         </ul>
@@ -69,6 +71,7 @@ export function ShippingZonesPanel({
           common={common}
           labels={labels}
           errors={errors}
+          locale={locale}
         />
       ) : (
         <div className="pagination-row">
@@ -81,93 +84,39 @@ export function ShippingZonesPanel({
           </button>
         </div>
       )}
-      {disabled ? null : (
-        <OtherAreaForm
-          storeId={storeId}
-          csrf={csrf}
-          copy={copy}
-          common={common}
-          errors={errors}
-          feeMinor={otherAreaFeeMinor}
-        />
-      )}
       <p className="form-note">{copy.disabledNote}</p>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="shipping-zones-embedded">{content}</div>;
+  }
+  return (
+    <section className="panel" aria-labelledby="zones-title">
+      <h2 id="zones-title">{copy.title}</h2>
+      <p className="muted">{copy.description}</p>
+      {content}
     </section>
   );
 }
 
-function OtherAreaForm({
-  storeId,
-  csrf,
-  copy,
-  common,
-  errors,
-  feeMinor,
-}: {
-  storeId: string;
-  csrf: string;
-  copy: CatalogCopy["zones"];
-  common: CatalogCopy["common"];
-  errors: Record<string, string>;
-  feeMinor: number | null;
-}) {
-  const router = useRouter();
-  const [fee, setFee] = useState(feeMinor === null ? "" : moneyInputValue(feeMinor));
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = fee.trim();
-    const nextFee = trimmed === "" ? null : parseMoneyInput(trimmed);
-    if (nextFee === null && trimmed !== "") {
-      setError(errorMessage(errors, "invalid_input"));
-      return;
-    }
-    setPending(true);
-    setError(null);
-    setStatus(null);
-    try {
-      await postJson(
-        `/api/stores/${storeId}/shipping/other-area`,
-        { feeMinor: nextFee, operationKey: crypto.randomUUID() },
-        { csrf },
-      );
-      setStatus(nextFee === null ? copy.otherAreaCleared : copy.otherAreaSaved);
-      router.refresh();
-    } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
-      setPending(false);
-    }
+function conflictMessage(
+  copy: CatalogCopy["zones"],
+  locale: "ar" | "en",
+  caught: unknown,
+): string | null {
+  if (!(caught instanceof ApiClientError) || caught.code !== "shipping_destination_conflict") {
+    return null;
   }
-
-  return (
-    <form className="subform" onSubmit={save} noValidate>
-      <h3>{copy.otherAreaTitle}</h3>
-      <p className="muted">{copy.otherAreaDescription}</p>
-      <div className="field-row">
-        <div className="field">
-          <label htmlFor="other-area-fee">{copy.otherAreaFee}</label>
-          <input
-            id="other-area-fee"
-            inputMode="decimal"
-            dir="ltr"
-            value={fee}
-            onChange={(event) => setFee(event.target.value)}
-            disabled={pending}
-          />
-          <p className="form-note">{copy.otherAreaFeeHint}</p>
-        </div>
-      </div>
-      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
-      {status ? <StateMessage kind="success">{status}</StateMessage> : null}
-      <button className="button button-small" type="submit" disabled={pending}>
-        {pending ? common.saving : copy.otherAreaSave}
-      </button>
-    </form>
-  );
+  const details = caught.details;
+  const destination = typeof details?.destination === "string" ? details.destination : "";
+  const zoneName =
+    locale === "ar"
+      ? typeof details?.zoneNameAr === "string" ? details.zoneNameAr : ""
+      : typeof details?.zoneNameEn === "string" ? details.zoneNameEn : "";
+  return copy.destinationConflict
+    .replace("{destination}", destination)
+    .replace("{zoneName}", zoneName);
 }
 
 function ZoneRow({
@@ -179,6 +128,7 @@ function ZoneRow({
   labels,
   errors,
   disabled,
+  locale,
 }: {
   zone: Zone;
   storeId: string;
@@ -188,12 +138,13 @@ function ZoneRow({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  locale: "ar" | "en";
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState(zone.nameAr);
   const [nameEn, setNameEn] = useState(zone.nameEn);
   const [fee, setFee] = useState(moneyInputValue(zone.feeMinor));
-  const [destinations, setDestinations] = useState(zone.destinations.join(", "));
+  const [destinations, setDestinations] = useState<string[]>(zone.destinations);
   const [enabled, setEnabled] = useState(zone.enabled);
   const [revision, setRevision] = useState(zone.revision);
   const [pending, setPending] = useState(false);
@@ -218,7 +169,7 @@ function ZoneRow({
           nameAr,
           nameEn,
           feeMinor,
-          destinations: destinations.split(/[,،]/).map((name) => name.trim()).filter(Boolean),
+          destinations,
           enabled,
           expectedRevision: revision,
           operationKey: crypto.randomUUID(),
@@ -229,7 +180,7 @@ function ZoneRow({
       setStatus(copy.saved);
       router.refresh();
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      setError(conflictMessage(copy, locale, caught) ?? errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
       setPending(false);
     }
@@ -316,6 +267,7 @@ function AddZoneForm({
   common,
   labels,
   errors,
+  locale,
 }: {
   storeId: string;
   csrf: string;
@@ -323,12 +275,13 @@ function AddZoneForm({
   common: CatalogCopy["common"];
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
+  locale: "ar" | "en";
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [fee, setFee] = useState("");
-  const [destinations, setDestinations] = useState("");
+  const [destinations, setDestinations] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(true);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
@@ -351,19 +304,19 @@ function AddZoneForm({
         `/api/stores/${storeId}/zones`,
         {
           nameAr, nameEn, feeMinor, enabled, operationKey,
-          destinations: destinations.split(/[,،]/).map((name) => name.trim()).filter(Boolean),
+          destinations,
         },
         { csrf },
       );
       setNameAr("");
       setNameEn("");
       setFee("");
-      setDestinations("");
+      setDestinations([]);
       setEnabled(true);
       setOperationKey(crypto.randomUUID());
       router.refresh();
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      setError(conflictMessage(copy, locale, caught) ?? errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
     } finally {
       setPending(false);
@@ -434,19 +387,74 @@ function AddZoneForm({
   );
 }
 
-
+/**
+ * Compact removable-tag destination editor: type a destination and press
+ * Enter (or a comma) to add it as a tag; remove with the × button on each
+ * tag. Replaces a forced comma-separated textarea with an accessible,
+ * mobile-friendly input.
+ */
 function ZoneDestinationsInput({ id, copy, value, onChange, disabled }: {
   id: string;
   copy: CatalogCopy["zones"];
-  value: string;
-  onChange: (value: string) => void;
+  value: string[];
+  onChange: (value: string[]) => void;
   disabled: boolean;
 }) {
+  const [draft, setDraft] = useState("");
+
+  function commit() {
+    const parts = draft.split(/[,،]/).map((part) => part.trim()).filter(Boolean);
+    setDraft("");
+    if (parts.length === 0) return;
+    const seen = new Set(value.map((item) => item.toLocaleLowerCase()));
+    const additions = parts.filter((part) => !seen.has(part.toLocaleLowerCase()));
+    if (additions.length > 0) onChange([...value, ...additions]);
+  }
+
+  function remove(index: number) {
+    onChange(value.filter((_, candidate) => candidate !== index));
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit();
+    } else if (event.key === "Backspace" && draft === "" && value.length > 0) {
+      remove(value.length - 1);
+    }
+  }
+
   return (
     <div className="field">
       <label htmlFor={id}>{copy.destinations}</label>
-      <textarea id={id} rows={2} dir="auto" aria-describedby={`${id}-hint`} disabled={disabled}
-        value={value} onChange={(event) => onChange(event.target.value)} />
+      <div className={`destination-tags${value.length > 0 ? " has-tags" : ""}`}>
+        {value.map((destination, index) => (
+          <span key={`${id}-tag-${index}`} className="destination-tag">
+            <span dir="auto">{destination}</span>
+            <button
+              type="button"
+              className="destination-tag-remove"
+              aria-label={`${copy.removeDestination} ${destination}`}
+              disabled={disabled}
+              onClick={() => remove(index)}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <input
+          id={id}
+          type="text"
+          dir="auto"
+          maxLength={80}
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={commit}
+          aria-describedby={`${id}-hint`}
+        />
+      </div>
       <p id={`${id}-hint`} className="form-note">{copy.destinationsHint}</p>
     </div>
   );

@@ -247,6 +247,15 @@ function checkoutFieldPrompt(
   ) {
     return { field: "zoneId", step: "zone", requirement: "required" };
   }
+  // Address-first journey: after the zone (or Other area) selection the buyer
+  // enters one complete delivery address, then name and phone per policy.
+  if (isMissingField(fields.addressText, policy.delivery.address)) {
+    return {
+      field: "addressText",
+      step: "address",
+      requirement: policy.delivery.address,
+    };
+  }
   if (options.promptOptional) {
     const name = promptFor(
       cart,
@@ -281,13 +290,6 @@ function checkoutFieldPrompt(
         requirement: policy.customer.phone,
       };
     }
-  }
-  if (isMissingField(fields.addressText, policy.delivery.address)) {
-    return {
-      field: "addressText",
-      step: "address",
-      requirement: policy.delivery.address,
-    };
   }
   if (policy.delivery.mode === "shipping" && zoneRequired && !fields.zoneId && !otherAreaSatisfiesZone(cart, policy)) {
     return { field: "zoneId", step: "zone", requirement: "required" };

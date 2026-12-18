@@ -7,11 +7,16 @@ export class AppError extends Error {
   readonly status: number;
   readonly field?: string;
   readonly retryAfterSeconds?: number;
+  readonly details?: Record<string, unknown>;
 
   constructor(
     code: ErrorCode,
     status: number,
-    options: { field?: string; retryAfterSeconds?: number } = {},
+    options: {
+      field?: string;
+      retryAfterSeconds?: number;
+      details?: Record<string, unknown>;
+    } = {},
   ) {
     super(code);
     this.name = "AppError";
@@ -19,5 +24,6 @@ export class AppError extends Error {
     this.status = status;
     this.field = options.field;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    this.details = options.details;
   }
 }

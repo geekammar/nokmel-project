@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { stores } from "@/db/schema";
+import { stores, storeShippingZones } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { AppError, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
@@ -44,10 +44,35 @@ export async function createDraftStore(
         name,
         status: "draft",
         createdBy: admin.userId,
+        // New stores receive an explicit zero Other-area fee so that a NULL
+        // on an existing store can keep its conservative historical meaning
+        // ("no confirmed coverage" / shipping inquiry) forever. Nothing here
+        // backfills or rewrites existing stores.
+        otherAreaShippingFeeMinor: 0,
         createdAt: now,
         updatedAt: now,
       })
       .returning({ id: stores.id, name: stores.name, status: stores.status });
+
+    // New delivery stores default to explicit free shipping: a valid
+    // zero-fee flat-rate configuration, never a NULL or missing one.
+    const [freeZone] = await tx
+      .insert(storeShippingZones)
+      .values({
+        storeId: store.id,
+        flatRate: true,
+        nameAr: "شحن مجاني",
+        nameEn: "Free shipping",
+        feeMinor: 0,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning({ id: storeShippingZones.id });
+    await tx
+      .update(stores)
+      .set({ telegramDefaultZoneId: freeZone.id, updatedAt: now })
+      .where(eq(stores.id, store.id));
 
     await recordOperation(
       tx,

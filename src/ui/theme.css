@@ -867,6 +867,37 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .sales-process-impact h2 { margin: 0 0 .35rem; font-size: 1rem; }
 .sales-process-impact p { margin: 0; }
 
+.shipping-fulfillment-form { max-inline-size: 46rem; }
+.shipping-fulfillment-page { display: grid; gap: 1rem; }
+.shipping-fulfillment-groups { display: grid; gap: .75rem; max-inline-size: 46rem; }
+.shipping-fulfillment-groups h2 { margin: 0; font-size: 1.05rem; }
+.shipping-fulfillment-groups > .muted { margin: 0; }
+.shipping-fulfillment-subsection { display: grid; gap: .75rem; padding-block-start: .85rem; border-block-start: 1px solid var(--border); }
+.shipping-fulfillment-subsection h2 { margin: 0; font-size: 1.05rem; }
+.shipping-fulfillment-subsection > .muted { margin: 0; }
+.shipping-zones-embedded { display: grid; gap: .75rem; }
+
+.destination-tags {
+  display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; min-block-size: 44px;
+  padding: .35rem .45rem; border: 1px solid var(--border-control); border-radius: 8px; background: var(--page);
+}
+.destination-tags:focus-within { border-color: var(--sapphire); box-shadow: 0 0 0 1px var(--sapphire) inset; }
+.destination-tag {
+  display: inline-flex; align-items: center; gap: .3rem; max-inline-size: 100%;
+  padding: .2rem .55rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle);
+  font-size: .85rem;
+}
+.destination-tag > span { overflow-wrap: anywhere; }
+.destination-tag-remove {
+  inline-size: 1.35rem; block-size: 1.35rem; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer;
+}
+.destination-tag-remove:hover { background: var(--border); color: var(--text); }
+.destination-tags input {
+  flex: 1 1 8rem; min-inline-size: 6rem; min-block-size: 32px; padding: .25rem .3rem;
+  border: 0; background: transparent; box-shadow: none;
+}
+
 @media (max-width: 35.99rem) {
   .conversation-row-side { inline-size: 100%; justify-items: start; }
   .conversation-row-side .badge { max-inline-size: 100%; }

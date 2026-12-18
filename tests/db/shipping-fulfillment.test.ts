@@ -1,0 +1,481 @@
+import { randomUUID } from "node:crypto";
+import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import type { Database } from "../../src/db/types";
+import { stores, storeShippingZones } from "../../src/db/schema";
+import {
+  authenticateSession,
+  bootstrapFirstAdmin,
+  type Principal,
+} from "../../src/modules/identity";
+import {
+  acceptInvitation,
+  createDraftStore,
+  createShippingZone,
+  getShippingFulfillmentSettings,
+  issueInvitation,
+  listEnabledShippingZones,
+  listShippingZones,
+  updateShippingFulfillmentSettings,
+  updateStoreSettings,
+} from "../../src/modules/stores";
+import { updateManualWalletSettings } from "../../src/modules/payments";
+import {
+  createDisposableDatabase,
+  openDatabase,
+  truncateIdentityTables,
+  type DisposableDatabase,
+} from "./support";
+
+const PASSWORD = "correct horse battery staple";
+
+let disposable: DisposableDatabase;
+let db: Database;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  disposable = await createDisposableDatabase("shipping_fulfillment");
+  const connection = openDatabase(disposable.url);
+  db = connection.db;
+  close = connection.close;
+});
+
+afterAll(async () => {
+  await close();
+  await disposable.drop();
+});
+
+beforeEach(async () => {
+  await truncateIdentityTables(db);
+});
+
+async function adminPrincipal(): Promise<Principal> {
+  const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
+  return (await seedVerifiedFounder(db, user)).principal;
+}
+
+async function merchantFor(admin: Principal, storeId: string, email: string): Promise<Principal> {
+  const invitation = await issueInvitation(db, admin, {
+    storeId,
+    email,
+    role: "owner",
+    ttlHours: 72,
+    operationKey: randomUUID(),
+  });
+  if (!invitation.token) throw new Error("Expected a fresh invitation.");
+  const accepted = await acceptInvitation(db, { ...invitation, password: PASSWORD });
+  const principal = await authenticateSession(db, accepted.session.sessionToken);
+  if (!principal) throw new Error("Expected an authenticated merchant.");
+  return principal;
+}
+
+async function setupStore(input: { admin?: Principal; email?: string } = {}) {
+  const admin = input.admin ?? await adminPrincipal();
+  const store = await createDraftStore(db, admin, {
+    name: "Fulfillment Store",
+    operationKey: randomUUID(),
+  });
+  const merchant = await merchantFor(
+    admin,
+    store.store.id,
+    input.email ?? `fulfillment-${randomUUID()}@example.com`,
+  );
+  await updateStoreSettings(db, merchant, {
+    storeId: store.store.id,
+    nameAr: "متجر التنفيذ",
+    nameEn: "Fulfillment Store",
+    greetingAr: "مرحبًا",
+    greetingEn: "Welcome",
+    supportPhone: "+201000000001",
+    defaultLocale: "en",
+    currency: "EGP",
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  return { admin, merchant, storeId: store.store.id };
+}
+
+async function save(
+  merchant: Principal,
+  storeId: string,
+  input: Partial<Parameters<typeof updateShippingFulfillmentSettings>[2]> = {},
+) {
+  const current = await getShippingFulfillmentSettings(db, merchant, storeId);
+  return updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: input.fulfillmentMethod ?? current.fulfillmentMethod,
+    pickupInstructionsAr: input.pickupInstructionsAr ?? current.pickupInstructionsAr,
+    pickupInstructionsEn: input.pickupInstructionsEn ?? current.pickupInstructionsEn,
+    pickupCustomerNameRequirement:
+      input.pickupCustomerNameRequirement ?? current.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement:
+      input.pickupCustomerPhoneRequirement ?? current.pickupCustomerPhoneRequirement,
+    pricingMode: input.pricingMode ?? current.pricingMode,
+    fixedFeeMinor: input.fixedFeeMinor,
+    otherAreaPolicy: input.otherAreaPolicy,
+    expectedRevision: input.expectedRevision ?? current.settingsRevision,
+    operationKey: input.operationKey ?? randomUUID(),
+  });
+}
+
+test("M01: a newly created delivery store defaults to explicit free shipping", async () => {
+  const { merchant, storeId } = await setupStore();
+  const view = await getShippingFulfillmentSettings(db, merchant, storeId);
+  expect(view).toMatchObject({
+    fulfillmentMethod: "delivery",
+    pricingMode: "free",
+    fixedFeeMinor: 0,
+    otherAreaFeeMinor: 0,
+    legacyDefaultZone: false,
+  });
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  const [zone] = await db
+    .select()
+    .from(storeShippingZones)
+    .where(eq(storeShippingZones.id, store!.telegramDefaultZoneId!));
+  expect(zone).toMatchObject({ flatRate: true, feeMinor: 0, enabled: true });
+  // The synthetic free-shipping zone is never a buyer-selectable group.
+  const selectable = await listEnabledShippingZones(db, storeId);
+  expect(selectable).toHaveLength(0);
+  const merchantGroups = await listShippingZones(db, merchant, storeId);
+  expect(merchantGroups).toHaveLength(0);
+});
+
+test("M03/M04/M05: free, fixed and area pricing save and round-trip", async () => {
+  const { merchant, storeId } = await setupStore();
+
+  const fixed = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 5_500 });
+  expect(fixed.settings).toMatchObject({ pricingMode: "fixed", fixedFeeMinor: 5_500 });
+
+  const free = await save(merchant, storeId, { pricingMode: "free" });
+  expect(free.settings).toMatchObject({ pricingMode: "free", fixedFeeMinor: 0 });
+
+  // New stores are created with an explicit zero Other-area fee, so entering
+  // area pricing keeps the explicit free coverage without any NULL inference.
+  const area = await save(merchant, storeId, { pricingMode: "area" });
+  expect(area.settings).toMatchObject({ pricingMode: "area", otherAreaFeeMinor: 0 });
+  const merchantGroups = await listShippingZones(db, merchant, storeId);
+  expect(merchantGroups).toHaveLength(0);
+  const [flatRate] = await db
+    .select()
+    .from(storeShippingZones)
+    .where(eq(storeShippingZones.flatRate, true));
+  expect(flatRate.enabled).toBe(false);
+
+  // A fixed fee above zero is required for the fixed mode.
+  await expect(save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 0 }))
+    .rejects.toMatchObject({ code: "invalid_input", field: "fixedFeeMinor" });
+  await expect(save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: -5 }))
+    .rejects.toMatchObject({ code: "invalid_input" });
+});
+
+test("M06/M07/M08: Other-area policies map to explicit free, fixed fee and inquiry", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, { pricingMode: "area" });
+
+  const inquiry = await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+  });
+  expect(inquiry.settings.otherAreaFeeMinor).toBeNull();
+
+  const free = await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "free" },
+  });
+  expect(free.settings.otherAreaFeeMinor).toBe(0);
+
+  const fixed = await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 6_000 },
+  });
+  expect(fixed.settings.otherAreaFeeMinor).toBe(6_000);
+
+  // The policy only applies to area pricing.
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 3_000 });
+  await expect(save(merchant, storeId, {
+    pricingMode: "fixed",
+    fixedFeeMinor: 3_000,
+    otherAreaPolicy: { kind: "free" },
+  })).rejects.toMatchObject({ code: "invalid_input", field: "otherAreaPolicy" });
+  // The saved other-area fee survives the fixed mode unchanged.
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor)
+    .toBe(6_000);
+});
+
+test("M14: switching modes preserves groups, their fees and the Other-area policy", async () => {
+  const { merchant, storeId } = await setupStore();
+  const group = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "الإسكندرية",
+    nameEn: "Alexandria",
+    feeMinor: 7_000,
+    destinations: ["الإسكندرية", "برج العرب"],
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 9_000 },
+  });
+
+  await save(merchant, storeId, { pricingMode: "free" });
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 4_000 });
+  await save(merchant, storeId, { pricingMode: "area" });
+
+  const groups = await listShippingZones(db, merchant, storeId);
+  expect(groups).toHaveLength(1);
+  expect(groups[0]).toMatchObject({ id: group.id, feeMinor: 7_000, enabled: true });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId))).toMatchObject({
+    pricingMode: "area",
+    otherAreaFeeMinor: 9_000,
+  });
+});
+
+test("M15: pickup saves instructions and requirements and keeps delivery pricing saved", async () => {
+  const { merchant, storeId } = await setupStore();
+  await updateManualWalletSettings(db, merchant, {
+    storeId,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 3_000 });
+
+  const pickup = await save(merchant, storeId, {
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من الفرع.",
+    pickupInstructionsEn: "Pick up from the branch.",
+    pickupCustomerNameRequirement: "optional",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
+  expect(pickup.settings).toMatchObject({
+    fulfillmentMethod: "pickup",
+    pickupCustomerNameRequirement: "optional",
+    pickupCustomerPhoneRequirement: "hidden",
+  });
+
+  // Delivery pricing is kept for later use.
+  const delivery = await save(merchant, storeId, {
+    fulfillmentMethod: "delivery",
+    pricingMode: "fixed",
+    fixedFeeMinor: 3_000,
+  });
+  expect(delivery.settings).toMatchObject({ pricingMode: "fixed", fixedFeeMinor: 3_000 });
+
+  // Pickup still requires Arabic and English instructions and a ready wallet.
+  await updateManualWalletSettings(db, merchant, {
+    storeId,
+    enabled: false,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 1,
+    operationKey: randomUUID(),
+  });
+  await expect(save(merchant, storeId, { fulfillmentMethod: "pickup" }))
+    .rejects.toMatchObject({ code: "pickup_payment_unavailable" });
+  await expect(save(merchant, storeId, {
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "",
+    pricingMode: "fixed",
+    fixedFeeMinor: 3_000,
+  })).rejects.toMatchObject({ code: "invalid_input", field: "pickupInstructionsAr" });
+});
+
+test("M13: mutations are store-scoped and permission-checked", async () => {
+  const admin = await adminPrincipal();
+  const first = await setupStore({ admin, email: "first-fulfillment@example.com" });
+  const second = await setupStore({ admin, email: `second-${randomUUID()}@example.com` });
+  await expect(save(second.merchant, first.storeId, { pricingMode: "fixed", fixedFeeMinor: 1_000 }))
+    .rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("saves are idempotent per operation key and reject stale revisions", async () => {
+  const { merchant, storeId } = await setupStore();
+  const current = await getShippingFulfillmentSettings(db, merchant, storeId);
+  const operationKey = randomUUID();
+  const first = await save(merchant, storeId, {
+    pricingMode: "fixed",
+    fixedFeeMinor: 2_000,
+    operationKey,
+  });
+  expect(first.replayed).toBe(false);
+  const replay = await save(merchant, storeId, {
+    pricingMode: "fixed",
+    fixedFeeMinor: 9_000,
+    expectedRevision: current.settingsRevision,
+    operationKey,
+  });
+  expect(replay.replayed).toBe(true);
+  expect(replay.settings.fixedFeeMinor).toBe(2_000);
+
+  await expect(save(merchant, storeId, {
+    pricingMode: "fixed",
+    fixedFeeMinor: 2_000,
+    expectedRevision: current.settingsRevision,
+  })).rejects.toMatchObject({ code: "stale_revision" });
+});
+
+test("a legacy regular-zone default reads as fixed and normalizes to the flat-rate mechanism on save", async () => {
+  const { merchant, storeId } = await setupStore();
+  const group = await createShippingZone(db, merchant, {
+    storeId,
+    nameAr: "القاهرة",
+    nameEn: "Cairo",
+    feeMinor: 2_500,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  await db
+    .update(stores)
+    .set({ telegramDefaultZoneId: group.id })
+    .where(eq(stores.id, storeId));
+
+  const view = await getShippingFulfillmentSettings(db, merchant, storeId);
+  expect(view).toMatchObject({
+    pricingMode: "fixed",
+    fixedFeeMinor: 2_500,
+    legacyDefaultZone: true,
+  });
+
+  const saved = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_500 });
+  expect(saved.settings.legacyDefaultZone).toBe(false);
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(store!.telegramDefaultZoneId).not.toBe(group.id);
+  const groups = await listShippingZones(db, merchant, storeId);
+  expect(groups.map((candidate) => candidate.id)).toContain(group.id);
+});
+
+test("R01: explicit inquiry (NULL) survives fixed -> reload -> area and free -> reload -> area", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Set an explicit inquiry policy (NULL).
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+  });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+
+  // inquiry -> fixed -> area (policy omitted)
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 3_000 });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+  const afterFixed = await save(merchant, storeId, { pricingMode: "area" });
+  expect(afterFixed.settings.otherAreaFeeMinor).toBeNull();
+
+  // inquiry -> free -> area (policy omitted)
+  await save(merchant, storeId, { pricingMode: "free" });
+  const afterFree = await save(merchant, storeId, { pricingMode: "area" });
+  expect(afterFree.settings.otherAreaFeeMinor).toBeNull();
+});
+
+test("R01: explicit inquiry (NULL) survives pickup -> delivery and repeated policy-omitted area saves", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "inquiry" },
+  });
+
+  await updateManualWalletSettings(db, merchant, {
+    storeId,
+    enabled: true,
+    recipientName: "Nokmel Wallet",
+    recipientPhone: "01000000000",
+    instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+    instructionsEn: "Send the amount, then submit proof here.",
+    expiryHours: 24,
+    expectedRevision: 0,
+    operationKey: randomUUID(),
+  });
+  await save(merchant, storeId, {
+    fulfillmentMethod: "pickup",
+    pickupInstructionsAr: "الاستلام من الفرع.",
+    pickupInstructionsEn: "Pick up from the branch.",
+  });
+  const delivery = await save(merchant, storeId, {
+    fulfillmentMethod: "delivery",
+    pricingMode: "area",
+  });
+  expect(delivery.settings.otherAreaFeeMinor).toBeNull();
+
+  // Repeated area saves without an explicit policy never infer free coverage.
+  for (let index = 0; index < 3; index += 1) {
+    const again = await save(merchant, storeId, { pricingMode: "area" });
+    expect(again.settings.otherAreaFeeMinor).toBeNull();
+  }
+});
+
+test("R01: a legacy NULL policy stays NULL and is never backfilled to zero", async () => {
+  const { merchant, storeId } = await setupStore();
+  // Simulate a pre-SHIP-V1 store row whose Other-area fee is NULL.
+  await db
+    .update(stores)
+    .set({ otherAreaShippingFeeMinor: null })
+    .where(eq(stores.id, storeId));
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBeNull();
+
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_000 });
+  await save(merchant, storeId, { pricingMode: "free" });
+  const area = await save(merchant, storeId, { pricingMode: "area" });
+  expect(area.settings.otherAreaFeeMinor).toBeNull();
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(store!.otherAreaShippingFeeMinor).toBeNull();
+});
+
+test("R01: saved zero and positive Other-area fees remain unchanged across mode transitions", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 7_000 },
+  });
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_000 });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(7_000);
+  await save(merchant, storeId, { pricingMode: "area" });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(7_000);
+
+  await save(merchant, storeId, {
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "free" },
+  });
+  await save(merchant, storeId, { pricingMode: "free" });
+  await save(merchant, storeId, { pricingMode: "area" });
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(0);
+});
+
+test("R01: newly created stores carry the approved explicit free defaults", async () => {
+  const { merchant, storeId } = await setupStore();
+  const view = await getShippingFulfillmentSettings(db, merchant, storeId);
+  expect(view).toMatchObject({
+    fulfillmentMethod: "delivery",
+    pricingMode: "free",
+    fixedFeeMinor: 0,
+    otherAreaFeeMinor: 0,
+    legacyDefaultZone: false,
+  });
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(store!.otherAreaShippingFeeMinor).toBe(0);
+  // Entering area pricing keeps the explicit zero (no inference involved).
+  const area = await save(merchant, storeId, { pricingMode: "area" });
+  expect(area.settings.otherAreaFeeMinor).toBe(0);
+});
+
+test("the flat-rate zone stays the store default while hidden from buyer groups", async () => {
+  const { merchant, storeId } = await setupStore();
+  await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 3_000 });
+  // includeFlatRate is the cart-summary projection; it never reaches the
+  // buyer's group chooser (B22).
+  const withDefault = await listEnabledShippingZones(db, storeId, { includeFlatRate: true });
+  expect(withDefault).toHaveLength(1);
+  expect(withDefault[0]).toMatchObject({ feeMinor: 3_000, enabled: true });
+  const buyerGroups = await listEnabledShippingZones(db, storeId);
+  expect(buyerGroups).toHaveLength(0);
+  const merchantGroups = await listShippingZones(db, merchant, storeId);
+  expect(merchantGroups).toHaveLength(0);
+});

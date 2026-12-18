@@ -80,6 +80,8 @@ export type CatalogCopy = {
     fee: string;
     destinations: string;
     destinationsHint: string;
+    removeDestination: string;
+    destinationConflict: string;
     enabled: string;
     addTitle: string;
     add: string;
@@ -88,13 +90,6 @@ export type CatalogCopy = {
     saveZone: string;
     saved: string;
     disabledNote: string;
-    otherAreaTitle: string;
-    otherAreaDescription: string;
-    otherAreaFee: string;
-    otherAreaFeeHint: string;
-    otherAreaSave: string;
-    otherAreaSaved: string;
-    otherAreaCleared: string;
   };
   categories: {
     title: string;
@@ -298,27 +293,22 @@ const ar: CatalogCopy = {
   },
   zones: {
     title: "مناطق الشحن والرسوم",
-    description: "أضف مناطق الشحن التجريبية والرسوم الثابتة لكل منطقة.",
-    nameAr: "اسم المنطقة بالعربية",
-    nameEn: "اسم المنطقة بالإنجليزية",
+    description: "أضف مجموعات الشحن والرسوم الثابتة لكل مجموعة.",
+    nameAr: "اسم المجموعة بالعربية",
+    nameEn: "اسم المجموعة بالإنجليزية",
     fee: "رسوم الشحن",
-    destinations: "المحافظات أو المدن المشمولة",
-    destinationsHint: "افصل الأسماء بفواصل. مثال: الإسكندرية، البحيرة. يستخدمها البوت للبحث داخل هذا النطاق.",
+    destinations: "الوجهات المشمولة",
+    destinationsHint: "اكتب وجهة ثم اضغط Enter لإضافتها، مثل: القاهرة، الجيزة، شبرا الخيمة. يستخدمها المشتري للبحث داخل هذه المجموعة.",
+    removeDestination: "إزالة الوجهة",
+    destinationConflict: "الوجهة «{destination}» مغطاة بالفعل في مجموعة «{zoneName}». عدّل إحدى المجموعتين أو عطّل واحدة منها قبل الحفظ.",
     enabled: "متاحة للعملاء",
-    addTitle: "منطقة شحن جديدة",
-    add: "إضافة منطقة",
-    addZoneAction: "إضافة منطقة شحن",
-    noZones: "لا توجد مناطق شحن بعد.",
-    saveZone: "حفظ المنطقة",
-    saved: "تم حفظ منطقة الشحن.",
-    disabledNote: "المناطق المعطلة لا تظهر في المعاينة.",
-    otherAreaTitle: "توصيل المناطق غير المدرجة",
-    otherAreaDescription: "تغطية اختيارية لاختيار «منطقتي غير مدرجة». اترك الرسوم فارغة لإيقاف التغطية، فيرسل العميل استفسار توصيل بدل إنشاء طلب.",
-    otherAreaFee: "رسوم توصيل المناطق الأخرى (بالجنيه)",
-    otherAreaFeeHint: "ضع ٠ للشحن المجاني الصريح. الرسوم الفارغة تعني أن المتجر لا يغطي المناطق الأخرى بعد.",
-    otherAreaSave: "حفظ رسوم المناطق الأخرى",
-    otherAreaSaved: "تم حفظ رسوم المناطق الأخرى.",
-    otherAreaCleared: "تم إيقاف تغطية المناطق الأخرى.",
+    addTitle: "مجموعة شحن جديدة",
+    add: "إضافة مجموعة",
+    addZoneAction: "إضافة مجموعة شحن",
+    noZones: "لا توجد مجموعات شحن بعد.",
+    saveZone: "حفظ المجموعة",
+    saved: "تم حفظ مجموعة الشحن.",
+    disabledNote: "المجموعات المعطلة لا تظهر للمشتري.",
   },
   categories: {
     title: "الأقسام",
@@ -521,28 +511,23 @@ const en: CatalogCopy = {
     advancedHint: "The store's default language, the Telegram home buttons, and the product inquiry recipient.",
   },
   zones: {
-    title: "Pilot shipping zones and fees",
-    description: "Add pilot shipping zones and a flat fee for each zone.",
-    nameAr: "Zone name in Arabic",
-    nameEn: "Zone name in English",
+    title: "Shipping groups and fees",
+    description: "Add shipping groups and one flat fee per group.",
+    nameAr: "Group name in Arabic",
+    nameEn: "Group name in English",
     fee: "Shipping fee",
-    destinations: "Covered governorates or cities",
-    destinationsHint: "Separate names with commas, for example Alexandria, Beheira. The bot uses them to match this zone.",
+    destinations: "Covered destinations",
+    destinationsHint: "Type a destination and press Enter to add it, for example Cairo, Giza, Shubra El Kheima. Buyers use them to search this group.",
+    removeDestination: "Remove destination",
+    destinationConflict: "Destination “{destination}” is already covered by “{zoneName}”. Edit or disable one of the groups before saving.",
     enabled: "Available to buyers",
-    addTitle: "New shipping zone",
-    add: "Add zone",
-    addZoneAction: "Add a shipping zone",
-    noZones: "No shipping zones yet.",
-    saveZone: "Save zone",
-    saved: "Shipping zone saved.",
-    disabledNote: "Disabled zones are hidden from the preview.",
-    otherAreaTitle: "Other-area delivery",
-    otherAreaDescription: "Optional coverage for the buyer's \"Other / my area is not listed\" choice. Leave the fee empty to disable coverage; buyers then send a shipping inquiry instead of an order.",
-    otherAreaFee: "Other-area delivery fee (EGP)",
-    otherAreaFeeHint: "Set 0 for explicit free shipping. An empty fee means the store does not cover other areas yet.",
-    otherAreaSave: "Save other-area fee",
-    otherAreaSaved: "Other-area fee saved.",
-    otherAreaCleared: "Other-area coverage removed.",
+    addTitle: "New shipping group",
+    add: "Add group",
+    addZoneAction: "Add a shipping group",
+    noZones: "No shipping groups yet.",
+    saveZone: "Save group",
+    saved: "Shipping group saved.",
+    disabledNote: "Disabled groups are hidden from buyers.",
   },
   categories: {
     title: "Categories",

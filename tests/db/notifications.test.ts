@@ -35,6 +35,7 @@ import {
   issueInvitation,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -334,6 +335,7 @@ async function createStoreSetup(
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: `notify-tea-${suffix}`,

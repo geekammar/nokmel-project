@@ -6,7 +6,7 @@ import { channelCopy } from "@/i18n/channel";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { isLocale } from "@/i18n/locale";
 import { myStoreCopy } from "@/i18n/my-store";
-import { salesProcessCopy } from "@/i18n/sales-process";
+import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
 import { getNotificationBotStatus, getTelegramChannelStatus } from "@/modules/channels";
 import { loadCheckoutPolicy } from "@/modules/checkout";
 import { AppError } from "@/modules/identity";
@@ -50,7 +50,7 @@ export default async function MerchantSettingsPage({
   const copy = myStoreCopy[locale];
   const catalog = catalogCopy[locale];
   const settings = dashboardCopy[locale].settings;
-  const sales = salesProcessCopy[locale];
+  const fulfillment = shippingFulfillmentCopy[locale];
   const name = (locale === "ar" ? store.nameAr : store.nameEn) || store.name;
   const buyerLink = store.status === "active" ? channel.connection?.buyerLink : null;
   const buyerAvailability = {
@@ -64,15 +64,19 @@ export default async function MerchantSettingsPage({
     method === "cod" ? copy.cod : copy.wallet,
   );
   const defaultZone = zones.find((zone) => zone.id === policy.delivery.defaultZoneId);
-  let shipping = copy.noShippingZones;
-  if (defaultZone) {
-    shipping = store.telegramFlatFeeMinor === 0 ? copy.shippingFree
-      : store.telegramFlatFeeMinor !== null
-        ? `${copy.shippingFlat}: ${formatMoneyMinor(defaultZone.feeMinor, locale, store.currency)}`
-        : copy.shippingDefault;
-  } else if (policy.delivery.zoneSelection === "buyer_selection" && zones.length) {
-    shipping = copy.shippingZones;
-  }
+  const fulfillmentLabel = pickup ? fulfillment.pickup : fulfillment.delivery;
+  const pricingLabel = pickup
+    ? null
+    : defaultZone
+      ? defaultZone.feeMinor === 0
+        ? copy.shippingFree
+        : `${copy.shippingFlat}: ${formatMoneyMinor(defaultZone.feeMinor, locale, store.currency)}`
+      : zones.length
+        ? copy.shippingZones
+        : copy.noShippingZones;
+  const shippingSummary = pickup
+    ? fulfillmentLabel
+    : `${fulfillmentLabel} · ${pricingLabel ?? ""}`;
 
   const storeBot = channel.connection?.status;
   const notificationBot = notifications.bot?.status;
@@ -90,14 +94,16 @@ export default async function MerchantSettingsPage({
       entries: [
         {
           path: "fulfillment", title: settings.salesProcess.title,
-          summary: `${pickup ? sales.pickup : sales.delivery} · ${policy.inventory.trackingEnabled ? copy.inventoryOn : copy.inventoryOff}`,
+          summary: `${fulfillmentLabel} · ${policy.inventory.trackingEnabled ? copy.inventoryOn : copy.inventoryOff}`,
+        },
+        {
+          path: "shipping", title: settings.shipping.title, summary: shippingSummary,
         },
         {
           path: "payments", title: settings.payments.title,
           summary: policy.payments.pickupPaymentReason ? copy.pickupBlocked
             : paymentMethods.length ? new Intl.ListFormat(locale).format(paymentMethods) : copy.noPayment,
         },
-        ...(!pickup ? [{ path: "shipping", title: settings.shipping.title, summary: shipping }] : []),
       ],
     },
     {

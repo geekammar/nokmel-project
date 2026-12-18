@@ -52,6 +52,8 @@ export type ChannelBotCopy = {
   enterAddress: string;
   enterAddressInZone: (zone: string) => string;
   chooseZone: string;
+  zoneCovers: (destinations: string) => string;
+  zoneMoreDestinations: (count: number) => string;
   searchShippingZones: string;
   noZoneMatches: string;
   otherArea: string;
@@ -176,9 +178,11 @@ const ar: ChannelBotCopy = {
   checkoutTitle: "إتمام الطلب",
   enterName: "أرسل الاسم الكامل للطلب.",
   enterPhone: "أرسل رقم الهاتف للتواصل.",
-  enterAddress: "أرسل عنوان التوصيل كاملًا، شاملًا المحافظة والمدينة أو المركز والشارع ورقم المبنى.",
-  enterAddressInZone: (zone) => `أرسل العنوان داخل ${zone}. اكتب المحافظة والمدينة أو المركز والشارع ورقم المبنى.`,
-  chooseZone: "فين هنوصل طلبك؟ اختار نطاق الشحن أو اكتب اسم المحافظة أو المدينة.",
+  enterAddress: "اكتب عنوان التوصيل بالتفصيل:\nالمحافظة، المدينة أو المركز، المنطقة، الشارع، رقم المبنى أو المنزل، وأقرب علامة مميزة إن وجدت.",
+  enterAddressInZone: (zone) => `اكتب عنوان التوصيل داخل ${zone} بالتفصيل:\nالمحافظة، المدينة أو المركز، المنطقة، الشارع، رقم المبنى أو المنزل، وأقرب علامة مميزة إن وجدت.`,
+  chooseZone: "📍 اختر منطقة التوصيل",
+  zoneCovers: (destinations) => `تشمل: ${destinations}.`,
+  zoneMoreDestinations: (count) => `+${count} أخرى`,
   searchShippingZones: "اكتب اسم المحافظة أو المدينة لتضييق النتائج.",
   noZoneMatches: "الوجهة المكتوبة لا تطابق نطاق شحن متاح. جرّب اسم محافظة أو مدينة أخرى.",
   otherArea: "منطقتي غير مدرجة",
@@ -305,9 +309,11 @@ const en: ChannelBotCopy = {
   checkoutTitle: "Checkout",
   enterName: "Send the full name for this order.",
   enterPhone: "Send the contact phone number.",
-  enterAddress: "Send the full delivery address, including governorate, city or district, street and building number.",
-  enterAddressInZone: (zone) => `Send the address in ${zone}. Include the governorate, city or district, street and building number.`,
-  chooseZone: "Where should we deliver? Choose a zone or type the governorate or city.",
+  enterAddress: "Write the complete delivery address:\nGovernorate, city or district, area, street, building or house number, and the nearest landmark if any.",
+  enterAddressInZone: (zone) => `Write the complete delivery address in ${zone}:\nGovernorate, city or district, area, street, building or house number, and the nearest landmark if any.`,
+  chooseZone: "📍 Choose a delivery area",
+  zoneCovers: (destinations) => `Includes: ${destinations}.`,
+  zoneMoreDestinations: (count) => `+${count} more`,
   searchShippingZones: "Type the governorate or city to narrow the list.",
   noZoneMatches: "No delivery zone matches. Try another governorate or city name.",
   otherArea: "My area is not listed",

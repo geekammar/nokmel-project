@@ -70,6 +70,8 @@ export const errorCodes = [
   "out_of_stock",
   "zone_unavailable",
   "other_area_fee_missing",
+  "shipping_destination_conflict",
+  "stale_shipping_mutation",
   "order_state_invalid",
   "order_stock_conflict",
   "order_return_not_allowed",

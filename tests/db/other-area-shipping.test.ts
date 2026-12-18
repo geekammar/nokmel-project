@@ -14,12 +14,13 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getShippingFulfillmentSettings,
   getStoreSettings,
   issueInvitation,
-  setOtherAreaShippingFee,
-  updateSalesProcessSettings,
+  updateShippingFulfillmentSettings,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -125,19 +126,7 @@ async function setupStore(input: {
       expectedRevision: 0,
       operationKey: randomUUID(),
     });
-    const current = await getStoreSettings(db, merchant, store.store.id);
-    await updateSalesProcessSettings(db, merchant, {
-      storeId: store.store.id,
-      fulfillmentMethod: "pickup",
-      pickupInstructionsAr: "الاستلام من الفرع.",
-      pickupInstructionsEn: "Pick up from the branch.",
-      pickupCustomerNameRequirement: "required",
-      pickupCustomerPhoneRequirement: "required",
-      quantitySelectionEnabled: true,
-      inventoryTrackingEnabled: true,
-      expectedRevision: current.settings.settingsRevision,
-      operationKey: randomUUID(),
-    });
+    await switchToPickup(db, merchant, store.store.id);
   }
   const zone = await createShippingZone(db, merchant, {
     storeId: store.store.id,
@@ -147,6 +136,7 @@ async function setupStore(input: {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, merchant, store.store.id, "area");
   const category = await createCategory(db, merchant, {
     storeId: store.store.id,
     slug: "tea",
@@ -181,14 +171,20 @@ function buyer(storeId: string): BuyerActor {
   return { buyerId: randomUUID(), storeId };
 }
 
+async function setOtherAreaFee(merchant: Principal, storeId: string, feeMinor: number | null) {
+  await switchPricingMode(db, merchant, storeId, "area", {
+    otherAreaPolicy: feeMinor === null
+      ? { kind: "inquiry" }
+      : feeMinor === 0
+        ? { kind: "free" }
+        : { kind: "fixed", feeMinor },
+  });
+}
+
 test("B1: a merchant-configured other-area fee flows through the authoritative quote and order snapshot", async () => {
   const setup = await setupStore();
   const { merchant, storeId } = setup;
-  await setOtherAreaShippingFee(db, merchant, {
-    storeId,
-    feeMinor: 4_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(merchant, storeId, 4_000);
   const actor = buyer(storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
   const [item] = (await getBuyerCart(db, actor)).items;
@@ -235,11 +231,7 @@ test("B1: a merchant-configured other-area fee flows through the authoritative q
 
 test("B1: zero is explicit free shipping for other areas", async () => {
   const setup = await setupStore();
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 0,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 0);
   const actor = buyer(setup.storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
   const [item] = (await getBuyerCart(db, actor)).items;
@@ -265,11 +257,7 @@ test("B2: a missing fee can never select Other as a payable destination", async 
 
 test("B1: changed or removed coverage invalidates the pending other-area quote", async () => {
   const setup = await setupStore();
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 4_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 4_000);
   const actor = buyer(setup.storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
   const [item] = (await getBuyerCart(db, actor)).items;
@@ -282,22 +270,14 @@ test("B1: changed or removed coverage invalidates the pending other-area quote",
   const quote = await prepareCheckoutQuote(db, actor);
 
   // Changed rate fences the confirmation.
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 4_500,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 4_500);
   await expect(confirmCheckout(db, actor, {
     checkoutKey: quote.checkoutKey,
     expectedVersion: quote.version,
   })).rejects.toMatchObject({ code: "checkout_stale" });
 
   // Removed coverage both fences the old quote and blocks a new one.
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: null,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, null);
   await expect(confirmCheckout(db, actor, {
     checkoutKey: quote.checkoutKey,
     expectedVersion: quote.version,
@@ -308,11 +288,7 @@ test("B1: changed or removed coverage invalidates the pending other-area quote",
 
 test("B: pickup fulfillment never allows an other-area selection", async () => {
   const setup = await setupStore({ pickup: true });
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 4_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 4_000);
   const actor = buyer(setup.storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
   await expect(setCartOtherArea(db, actor, {})).rejects.toMatchObject({
@@ -322,17 +298,9 @@ test("B: pickup fulfillment never allows an other-area selection", async () => {
 
 test("B: other-area selection is scoped to the buyer's own store and cart", async () => {
   const setup = await setupStore();
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 4_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 4_000);
   const other = await setupStore({ admin: setup.admin, email: `other-${randomUUID()}@example.com` });
-  await setOtherAreaShippingFee(db, other.merchant, {
-    storeId: other.storeId,
-    feeMinor: 9_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(other.merchant, other.storeId, 9_000);
   // A foreign buyer cannot touch the first store's cart.
   const foreignActor = buyer(other.storeId);
   await addProductToCart(db, foreignActor, { productId: other.product.id });
@@ -353,51 +321,93 @@ test("B: the other-area fee setting is validated, idempotent and store-scoped", 
   const setup = await setupStore();
   const { merchant, storeId } = setup;
 
-  await expect(setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: -1, operationKey: randomUUID(),
+  await expect(updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: -1 },
+    expectedRevision: (await getStoreSettings(db, merchant, storeId)).settings.settingsRevision,
+    operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "invalid_input" });
-  await expect(setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: 1.5, operationKey: randomUUID(),
+  await expect(updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 1.5 },
+    expectedRevision: (await getStoreSettings(db, merchant, storeId)).settings.settingsRevision,
+    operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "invalid_input" });
 
-  const first = await setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: 4_000, operationKey: randomUUID(),
-  });
-  expect(first).toEqual({ feeMinor: 4_000, replayed: false });
+  await setOtherAreaFee(merchant, storeId, 4_000);
+  expect((await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor).toBe(4_000);
 
   // Replaying the same operation key never double-applies.
   const replayKey = randomUUID();
-  const applied = await setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: 5_000, operationKey: replayKey,
+  const current = await getShippingFulfillmentSettings(db, merchant, storeId);
+  const applied = await updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 5_000 },
+    expectedRevision: current.settingsRevision,
+    operationKey: replayKey,
   });
-  const replayed = await setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: 9_000, operationKey: replayKey,
+  const replayed = await updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 9_000 },
+    expectedRevision: current.settingsRevision + 1,
+    operationKey: replayKey,
   });
-  expect(applied).toEqual({ feeMinor: 5_000, replayed: false });
-  expect(replayed).toEqual({ feeMinor: 5_000, replayed: true });
+  expect(applied.replayed).toBe(false);
+  expect(applied.settings.otherAreaFeeMinor).toBe(5_000);
+  expect(replayed.replayed).toBe(true);
+  expect(replayed.settings.otherAreaFeeMinor).toBe(5_000);
   const { settings } = await getStoreSettings(db, merchant, storeId);
   expect(settings.otherAreaShippingFeeMinor).toBe(5_000);
 
-  // Clearing the fee removes coverage.
-  await setOtherAreaShippingFee(db, merchant, {
-    storeId, feeMinor: null, operationKey: randomUUID(),
-  });
-  expect((await getStoreSettings(db, merchant, storeId)).settings.otherAreaShippingFeeMinor).toBeNull();
+  // Clearing the fee removes coverage (explicit inquiry choice).
+  await setOtherAreaFee(merchant, storeId, null);
+  expect(
+    (await getShippingFulfillmentSettings(db, merchant, storeId)).otherAreaFeeMinor,
+  ).toBeNull();
 
   // Another store's owner cannot write this store's setting.
   const other = await setupStore({ admin: setup.admin, email: `intruder-${randomUUID()}@example.com` });
-  await expect(setOtherAreaShippingFee(db, other.merchant, {
-    storeId, feeMinor: 1_000, operationKey: randomUUID(),
+  await expect(updateShippingFulfillmentSettings(db, other.merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 1_000 },
+    expectedRevision: (await getStoreSettings(db, merchant, storeId)).settings.settingsRevision,
+    operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "forbidden" });
 });
 
 test("B: selecting a real zone clears an earlier other-area selection and vice versa", async () => {
   const setup = await setupStore();
-  await setOtherAreaShippingFee(db, setup.merchant, {
-    storeId: setup.storeId,
-    feeMinor: 4_000,
-    operationKey: randomUUID(),
-  });
+  await setOtherAreaFee(setup.merchant, setup.storeId, 4_000);
   const actor = buyer(setup.storeId);
   await addProductToCart(db, actor, { productId: setup.product.id });
 

@@ -17,6 +17,7 @@ import {
   notificationIntents,
   orders,
   storeShippingZones,
+  stores,
   products,
   productSkus,
 } from "../../src/db/schema";
@@ -43,9 +44,11 @@ import {
   listShippingZones,
   issueInvitation,
   getStoreSettings,
+  getShippingFulfillmentSettings,
   updateStoreSettings,
   updateSalesProcessSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import {
   confirmTelegramBotLink,
   getTelegramChannelStatus,
@@ -60,6 +63,7 @@ import {
   loadConnection,
   webhookSecretFor,
 } from "../../src/modules/channels/connections";
+import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
@@ -1634,6 +1638,9 @@ async function checkoutTenant(
     enabled: true,
     operationKey: randomUUID(),
   });
+  // New stores default to free shipping; the checkout suite needs the
+  // buyer-selection area mode.
+  await switchPricingMode(db, tenant.merchant, tenant.storeId, "area");
   return { ...tenant, category, product, zone };
 }
 
@@ -1753,18 +1760,11 @@ async function enablePickup(
   tenant: { storeId: string; merchant: Principal },
   input: { name?: "required" | "optional" | "hidden"; phone?: "required" | "optional" | "hidden" } = {},
 ) {
-  const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
-  return updateSalesProcessSettings(db, tenant.merchant, {
-    storeId: tenant.storeId,
-    fulfillmentMethod: "pickup",
+  return switchToPickup(db, tenant.merchant, tenant.storeId, {
     pickupInstructionsAr: "الاستلام من فرع وسط البلد يوميًا من ١٠ إلى ٦.",
     pickupInstructionsEn: "Pick up from the downtown branch daily from 10 to 6.",
-    pickupCustomerNameRequirement: input.name ?? "required",
-    pickupCustomerPhoneRequirement: input.phone ?? "required",
-    quantitySelectionEnabled: true,
-    inventoryTrackingEnabled: true,
-    expectedRevision: settings.settingsRevision,
-    operationKey: randomUUID(),
+    pickupCustomerNameRequirement: input.name,
+    pickupCustomerPhoneRequirement: input.phone,
   });
 }
 
@@ -1864,11 +1864,6 @@ test.each(["text", "skip"] as const)("continues delivery when the name is hidden
     const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
     await updateSalesProcessSettings(db, tenant.merchant, {
       storeId: tenant.storeId,
-      fulfillmentMethod: "delivery",
-      pickupInstructionsAr: settings.pickupInstructionsAr,
-      pickupInstructionsEn: settings.pickupInstructionsEn,
-      pickupCustomerNameRequirement: settings.pickupCustomerNameRequirement,
-      pickupCustomerPhoneRequirement: settings.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: requirement,
       quantitySelectionEnabled: settings.quantitySelectionEnabled,
       expectedRevision: settings.settingsRevision,
@@ -1882,6 +1877,8 @@ test.each(["text", "skip"] as const)("continues delivery when the name is hidden
   expect(await click((text) => text.startsWith("Continue to cart ("))).toBe("processed");
   expect(await click((text) => text === "Continue to checkout")).toBe("processed");
   expect(await click((text) => text.includes("Cairo"))).toBe("processed");
+  expect((await session()).checkoutStep).toBe("address");
+  expect(await sendText(tenant, provider, from, "12 Nile Street, Cairo")).toBe("processed");
   expect((await session()).checkoutStep).toBe("name");
 
   await saveNameRequirement("hidden");
@@ -2007,11 +2004,11 @@ async function finishCheckoutFromCart(
       await clickButton(tenant, provider, buyerId, active, (text) => text.includes("Cairo")),
     ).toBe("processed");
   }
-  expect(await sendText(tenant, provider, buyerId, "Buyer One")).toBe("processed");
-  expect(await sendText(tenant, provider, buyerId, "+201000000001")).toBe("processed");
   expect(
     await sendText(tenant, provider, buyerId, "12 Nile Street, Cairo"),
   ).toBe("processed");
+  expect(await sendText(tenant, provider, buyerId, "Buyer One")).toBe("processed");
+  expect(await sendText(tenant, provider, buyerId, "+201000000001")).toBe("processed");
   buyer = await buyerSession(tenant.connectionId, buyerId);
   active = buyer.session.activeMessageId!;
   if (input.wallet || input.cod) {
@@ -2092,26 +2089,28 @@ test("places each new checkout prompt below the buyer reply and expires the prev
   active = (await buyerSession(tenant.connectionId, buyerId)).session.activeMessageId!;
   const oldBack = callbackButton(provider, active, (text) => text === "Back");
 
-  const nameMessageId = provider.state.nextMessageId++;
-  const name = privateMessage({ updateId: nextUpdateId(), messageId: nameMessageId, from: buyerId, text: "Buyer One" });
+  // Address-first: the delivery address is requested before name and phone.
+  const addressMessageId = provider.state.nextMessageId++;
+  const address = privateMessage({ updateId: nextUpdateId(), messageId: addressMessageId, from: buyerId, text: "12 Nile Street, Cairo" });
   provider.queueFailure("sendMessage", "provider_unavailable");
-  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("retry");
+  expect(await webhook(tenant.connectionId, tenant.secret, address, provider)).toBe("retry");
   expect(provider.message(active)?.deleted).toBe(false);
-  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("processed");
-  const phone = (await buyerSession(tenant.connectionId, buyerId)).session;
-  expect(phone.checkoutStep).toBe("phone");
-  expect(phone.activeMessageId).toBeGreaterThan(nameMessageId);
+  expect(await webhook(tenant.connectionId, tenant.secret, address, provider)).toBe("processed");
+  const name = (await buyerSession(tenant.connectionId, buyerId)).session;
+  expect(name.checkoutStep).toBe("name");
+  expect(name.activeMessageId).toBeGreaterThan(addressMessageId);
   expect(provider.message(active)?.deleted).toBe(true);
-  expect(await webhook(tenant.connectionId, tenant.secret, name, provider)).toBe("duplicate");
+  expect(await webhook(tenant.connectionId, tenant.secret, address, provider)).toBe("duplicate");
   expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
     updateId: nextUpdateId(), from: buyerId, messageId: active, data: oldBack,
   }), provider)).toBe("processed");
-  expect((await buyerSession(tenant.connectionId, buyerId)).session.checkoutStep).toBe("phone");
+  expect((await buyerSession(tenant.connectionId, buyerId)).session.checkoutStep).toBe("name");
 
   for (const [answer, nextStep] of [
+    ["1234567", "name"],
+    ["Buyer One", "phone"],
     ["bad phone", "phone"],
-    ["+201000000001", "address"],
-    ["12 Nile Street, Cairo", "review"],
+    ["+201000000001", "review"],
   ]) {
     const buyerMessageId = provider.state.nextMessageId;
     expect(await sendText(tenant, provider, buyerId, answer)).toBe("processed");
@@ -2190,11 +2189,12 @@ test("finds a regional rate by covered destination before accepting the address"
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("No delivery zone matches");
   await sendText(tenant, provider, buyerId, "اسكندريه");
   await click("West Delta");
+  expect((await current()).checkoutStep).toBe("address");
+  expect(provider.message((await current()).activeMessageId!)?.text).toContain("Write the complete delivery address in West Delta");
+  await sendText(tenant, provider, buyerId, "Alexandria, test street 1");
   expect((await current()).checkoutStep).toBe("name");
   await sendText(tenant, provider, buyerId, "Test Buyer");
   await sendText(tenant, provider, buyerId, "+201000000001");
-  expect(provider.message((await current()).activeMessageId!)?.text).toContain("Send the address in West Delta");
-  await sendText(tenant, provider, buyerId, "Alexandria, test street 1");
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("80 EGP");
   await click("Change zone");
   await click("Cairo");
@@ -2203,29 +2203,141 @@ test("finds a regional rate by covered destination before accepting the address"
   expect(provider.message((await current()).activeMessageId!)?.text).toContain("25 EGP");
 });
 
+test("keeps the delivered zone chooser inside the Telegram text budget with complete lines", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  // Eight visible groups (Cairo + seven), each with maximum-length names and
+  // several maximum-length destinations: the worst case for the message budget.
+  const longName = (prefix: string) => `${prefix} ${"x".repeat(70)}`;
+  const longDestination = (index: number) => `Area ${index} ${"y".repeat(70)}`;
+  for (let group = 1; group <= 7; group++) {
+    await createShippingZone(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      nameAr: longName(`مجموعة ${group}`),
+      nameEn: longName(`Group ${group}`),
+      destinations: [1, 2, 3, 4, 5, 6].map((index) => longDestination(group * 10 + index)),
+      feeMinor: 1_000 + group,
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  }
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (label: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(label),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to your cart");
+  await click("Continue to cart (");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+
+  const active = provider.message((await current()).activeMessageId!)!;
+  const locale = (await current()).locale;
+  const searchHint = channelBotCopy[locale].searchShippingZones;
+  // The DELIVERED payload (what the webhook sends) stays under the 3,800
+  // character delivery cap and ends with a complete line — never a mid-line
+  // cut — while every displayed group stays aligned with its button.
+  expect(active.text!.length).toBeLessThanOrEqual(3_800);
+  for (let group = 1; group <= 7; group++) {
+    expect(active.text).toContain(`Group ${group} ${"x".repeat(70)}`);
+  }
+  expect(active.text).toContain("Cairo");
+  expect(active.text!.trimEnd().endsWith(searchHint)).toBe(true);
+  const buttons = active.keyboard!.flat();
+  expect(buttons.filter((button) => button.callbackData?.startsWith("z:"))).toHaveLength(8);
+  // Other-area navigation is always retained (payable, inquiry or
+  // conversations-disabled explanation).
+  expect(buttons.some((button) => button.text.includes("My area is not listed"))).toBe(true);
+  // The final navigation row (back/cart/home) is preserved.
+  expect(buttons.some((button) => button.text.includes("Back"))).toBe(true);
+  expect(buttons.some((button) => button.text.includes("Cart"))).toBe(true);
+});
+
+test("search discovers destinations beyond the abbreviated chooser list", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const buyerId = "500001";
+  const longName = (prefix: string) => `${prefix} ${"x".repeat(70)}`;
+  const longDestination = (index: number) => `Area ${index} ${"y".repeat(70)}`;
+  for (let group = 1; group <= 7; group++) {
+    await createShippingZone(db, tenant.merchant, {
+      storeId: tenant.storeId,
+      nameAr: longName(`مجموعة ${group}`),
+      nameEn: longName(`Group ${group}`),
+      destinations: [1, 2, 3, 4, 5, 6].map((index) => longDestination(group * 10 + index)),
+      feeMinor: 1_000 + group,
+      enabled: true,
+      operationKey: randomUUID(),
+    });
+  }
+  // A ninth group hidden beyond the visible eight; its unique destination is
+  // only discoverable through search.
+  const hidden = await createShippingZone(db, tenant.merchant, {
+    storeId: tenant.storeId,
+    nameAr: "الواحات",
+    nameEn: "Far Oasis",
+    destinations: ["UniqueFarAwayPlace"],
+    feeMinor: 9_000,
+    enabled: true,
+    operationKey: randomUUID(),
+  });
+  const current = async () => (await buyerSession(tenant.connectionId, buyerId)).session;
+  const click = async (label: string) => clickButton(
+    tenant, provider, buyerId, (await current()).activeMessageId!, (text) => text.includes(label),
+  );
+  await sendText(tenant, provider, buyerId, "/start");
+  await click("All products");
+  await click("Classic tea");
+  await click("Add to your cart");
+  await click("Continue to cart (");
+  await click("Continue to checkout");
+  expect((await current()).checkoutStep).toBe("zone");
+  const chooser = provider.message((await current()).activeMessageId!)!;
+  expect(chooser.keyboard?.flat().some((button) => button.text.includes("Far Oasis"))).toBe(false);
+
+  await sendText(tenant, provider, buyerId, "UniqueFarAwayPlace");
+  const searched = provider.message((await current()).activeMessageId!)!;
+  expect(searched.text).toContain("Far Oasis");
+  expect(searched.text!.length).toBeLessThanOrEqual(3_800);
+  expect(searched.keyboard?.flat().some((button) => button.text.includes("Far Oasis"))).toBe(true);
+  expect(hidden.id).toBeTruthy();
+});
+
 test("applies a fixed or free fee without a regional option and rejects an outdated price", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
   const tenant = await checkoutTenant(admin, provider);
   await db.update(storeShippingZones).set({ enabled: false }).where(eq(storeShippingZones.id, tenant.zone.id));
   const configure = async (fee: number | null) => {
-    const { settings } = await getStoreSettings(db, tenant.merchant, tenant.storeId);
-    return updateStoreSettings(db, tenant.merchant, {
-      ...settings, storeId: tenant.storeId, storefrontOrder: undefined,
-      telegramDefaultZoneId: null, telegramFlatFeeMinor: fee ?? undefined,
-      expectedRevision: settings.settingsRevision, operationKey: randomUUID(),
-    });
+    if (fee === null) {
+      await switchPricingMode(db, tenant.merchant, tenant.storeId, "area");
+      return;
+    }
+    await switchPricingMode(
+      db,
+      tenant.merchant,
+      tenant.storeId,
+      fee === 0 ? "free" : "fixed",
+      fee === 0 ? undefined : { fixedFeeMinor: fee },
+    );
   };
-  const first = await configure(5_500);
+  await configure(5_500);
   const buyerId = "500001";
   const review = await checkoutToReview(tenant, provider, buyerId, { hideZoneChooser: true });
   const original = provider.message(review.reviewMessageId);
   expect(original?.text).toContain("55 EGP");
   expect(original?.text).toContain("12 Nile Street, Cairo");
   expect(original?.keyboard?.flat().some((button) => button.text === "Change zone")).toBe(false);
-  const free = await configure(0);
-  expect(free.telegramDefaultZoneId).toBe(first.telegramDefaultZoneId);
-  expect((await getStoreSettings(db, tenant.merchant, tenant.storeId)).settings.telegramFlatFeeMinor).toBe(0);
+  const fixedSettings = await getStoreSettings(db, tenant.merchant, tenant.storeId);
+  await configure(0);
+  expect((await getStoreSettings(db, tenant.merchant, tenant.storeId)).settings.telegramDefaultZoneId)
+    .toBe(fixedSettings.settings.telegramDefaultZoneId);
+  expect((await getShippingFulfillmentSettings(db, tenant.merchant, tenant.storeId)).fixedFeeMinor).toBe(0);
   const merchantZones = await listShippingZones(db, tenant.merchant, tenant.storeId);
   expect(merchantZones.map((zone) => zone.id)).toEqual([tenant.zone.id]);
   const confirm = (text: string) => text.includes("Confirm order");
@@ -2385,11 +2497,15 @@ test("uses the saved cover, merchant menu order and default shipping fee in Tele
     storeId: tenant.storeId,
     categoryLayout: "expanded",
     storefrontOrder: ["categories", "cart", "products", "offers", "contact", "search", "orders", "locale"],
-    telegramDefaultZoneId: tenant.zone.id,
     coverMediaId: cover.id,
     expectedRevision: settings.settingsRevision,
     operationKey: randomUUID(),
   });
+  // Simulates the legacy saved default zone on the store row.
+  await db
+    .update(stores)
+    .set({ telegramDefaultZoneId: tenant.zone.id })
+    .where(eq(stores.id, tenant.storeId));
 
   const buyerId = "500999";
   expect(await sendText(tenant, provider, buyerId, "/start")).toBe("processed");

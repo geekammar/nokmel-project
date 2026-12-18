@@ -11,14 +11,15 @@ import { findOperation, lockOperation, recordOperation } from "../operations";
 import { getManualWalletSettingsForCheckout } from "../payments";
 import { assertRevision } from "./validation";
 
-export const PICKUP_INSTRUCTIONS_MAX_LENGTH = 500;
-
+/**
+ * Sales-process settings that do NOT belong to the canonical Shipping &
+ * Fulfillment surface: the delivery customer-name requirement, quantity
+ * selection and inventory tracking. Fulfillment method, pickup instructions
+ * and pickup field requirements are written exclusively by
+ * `updateShippingFulfillmentSettings`.
+ */
 export type SalesProcessSettings = {
   fulfillmentMethod: "delivery" | "pickup";
-  pickupInstructionsAr: string;
-  pickupInstructionsEn: string;
-  pickupCustomerNameRequirement: "required" | "optional" | "hidden";
-  pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
   deliveryCustomerNameRequirement: "required" | "optional" | "hidden";
   quantitySelectionEnabled: boolean;
   inventoryTrackingEnabled: boolean;
@@ -28,12 +29,6 @@ export type SalesProcessSettings = {
 
 export type SalesProcessSettingsView = SalesProcessSettings & {
   storeStatus: "draft" | "active" | "suspended";
-  wallet: {
-    enabled: boolean;
-    ready: boolean;
-    recipientName: string;
-    recipientPhone: string;
-  };
   pickupPaymentReady: boolean;
   inventoryReservations: {
     active: number;
@@ -41,38 +36,17 @@ export type SalesProcessSettingsView = SalesProcessSettings & {
   };
 };
 
-function requirement(value: unknown, field: string): SalesProcessSettings["pickupCustomerNameRequirement"] {
+function requirement(value: unknown, field: string): SalesProcessSettings["deliveryCustomerNameRequirement"] {
   if (value !== "required" && value !== "optional" && value !== "hidden") {
     throw new AppError("invalid_input", 400, { field });
   }
   return value;
 }
 
-function instructions(value: unknown, field: string): string {
-  if (typeof value !== "string") {
-    throw new AppError("invalid_input", 400, { field });
-  }
-  const normalized = value.replaceAll("\r\n", "\n").trim();
-  if (!normalized) return "";
-  if (
-    normalized.length < 3 ||
-    normalized.length > PICKUP_INSTRUCTIONS_MAX_LENGTH ||
-    !/[\p{L}\p{N}]/u.test(normalized) ||
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(normalized)
-  ) {
-    throw new AppError("invalid_input", 400, { field });
-  }
-  return normalized;
-}
-
 async function loadRow(executor: Executor, storeId: string) {
   const [row] = await executor
     .select({
       fulfillmentMethod: stores.fulfillmentMethod,
-      pickupInstructionsAr: stores.pickupInstructionsAr,
-      pickupInstructionsEn: stores.pickupInstructionsEn,
-      pickupCustomerNameRequirement: stores.pickupCustomerNameRequirement,
-      pickupCustomerPhoneRequirement: stores.pickupCustomerPhoneRequirement,
       deliveryCustomerNameRequirement: stores.deliveryCustomerNameRequirement,
       quantitySelectionEnabled: stores.quantitySelectionEnabled,
       inventoryTrackingEnabled: stores.inventoryTrackingEnabled,
@@ -113,22 +87,12 @@ export async function getSalesProcessSettings(
   const walletReady = wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
   return {
     fulfillmentMethod: row.fulfillmentMethod,
-    pickupInstructionsAr: row.pickupInstructionsAr,
-    pickupInstructionsEn: row.pickupInstructionsEn,
-    pickupCustomerNameRequirement: row.pickupCustomerNameRequirement,
-    pickupCustomerPhoneRequirement: row.pickupCustomerPhoneRequirement,
     deliveryCustomerNameRequirement: row.deliveryCustomerNameRequirement,
     quantitySelectionEnabled: row.quantitySelectionEnabled,
     inventoryTrackingEnabled: row.inventoryTrackingEnabled,
     inventoryTrackingReviewedAt: row.inventoryTrackingReviewedAt,
     settingsRevision: row.settingsRevision,
     storeStatus: access.storeStatus,
-    wallet: {
-      enabled: wallet.enabled,
-      ready: walletReady,
-      recipientName: wallet.recipientName,
-      recipientPhone: wallet.recipientPhone,
-    },
     pickupPaymentReady: row.fulfillmentMethod !== "pickup" || walletReady,
     inventoryReservations: {
       active: reservationRows[0]?.active ?? 0,
@@ -142,11 +106,6 @@ export async function updateSalesProcessSettings(
   actor: Principal | null,
   input: {
     storeId: unknown;
-    fulfillmentMethod: unknown;
-    pickupInstructionsAr: unknown;
-    pickupInstructionsEn: unknown;
-    pickupCustomerNameRequirement: unknown;
-    pickupCustomerPhoneRequirement: unknown;
     deliveryCustomerNameRequirement?: unknown;
     quantitySelectionEnabled: unknown;
     inventoryTrackingEnabled?: unknown;
@@ -158,28 +117,6 @@ export async function updateSalesProcessSettings(
 ): Promise<{ settings: SalesProcessSettingsView; replayed: boolean }> {
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  if (input.fulfillmentMethod !== "delivery" && input.fulfillmentMethod !== "pickup") {
-    throw new AppError("invalid_input", 400, { field: "fulfillmentMethod" });
-  }
-  const fulfillmentMethod = input.fulfillmentMethod;
-  const pickupInstructionsAr = instructions(input.pickupInstructionsAr, "pickupInstructionsAr");
-  const pickupInstructionsEn = instructions(input.pickupInstructionsEn, "pickupInstructionsEn");
-  if (
-    fulfillmentMethod === "pickup" &&
-    (!pickupInstructionsAr || !pickupInstructionsEn)
-  ) {
-    throw new AppError("invalid_input", 400, {
-      field: pickupInstructionsAr ? "pickupInstructionsEn" : "pickupInstructionsAr",
-    });
-  }
-  const pickupCustomerNameRequirement = requirement(
-    input.pickupCustomerNameRequirement,
-    "pickupCustomerNameRequirement",
-  );
-  const pickupCustomerPhoneRequirement = requirement(
-    input.pickupCustomerPhoneRequirement,
-    "pickupCustomerPhoneRequirement",
-  );
   const requestedDeliveryCustomerNameRequirement = input.deliveryCustomerNameRequirement;
   const deliveryCustomerNameRequirement =
     requestedDeliveryCustomerNameRequirement === undefined
@@ -238,23 +175,9 @@ export async function updateSalesProcessSettings(
         field: "inventoryTrackingEnabled",
       });
     }
-    if (fulfillmentMethod === "pickup") {
-      const wallet = await getManualWalletSettingsForCheckout(tx, storeId, { lock: true });
-      const ready = wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone);
-      if (!ready) {
-        throw new AppError("pickup_payment_unavailable", 409, {
-          field: "fulfillmentMethod",
-        });
-      }
-    }
     await tx
       .update(stores)
       .set({
-        fulfillmentMethod,
-        pickupInstructionsAr,
-        pickupInstructionsEn,
-        pickupCustomerNameRequirement,
-        pickupCustomerPhoneRequirement,
         deliveryCustomerNameRequirement:
           deliveryCustomerNameRequirement ?? current[0].deliveryCustomerNameRequirement,
         quantitySelectionEnabled,
@@ -271,7 +194,6 @@ export async function updateSalesProcessSettings(
       operationKey,
       {
         storeId,
-        fulfillmentMethod,
         deliveryCustomerNameRequirement:
           deliveryCustomerNameRequirement ?? current[0].deliveryCustomerNameRequirement,
         inventoryTrackingEnabled,

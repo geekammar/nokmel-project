@@ -19,6 +19,7 @@ import {
   createShippingZone,
   issueInvitation,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import {
   addProductToCart,
   confirmCheckout,
@@ -176,6 +177,7 @@ async function createWalletTenant(admin: Principal, suffix: string) {
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(state.db, merchant.principal, store.store.id, "area");
   const category = await createCategory(state.db, merchant.principal, {
     storeId: store.store.id,
     slug: `route-tea-${suffix}`,

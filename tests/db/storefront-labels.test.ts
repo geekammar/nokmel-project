@@ -27,6 +27,7 @@ import {
   issueInvitation,
   updateStoreSettings,
 } from "../../src/modules/stores";
+import { switchPricingMode } from "./shipping-settings";
 import { resolveStorefrontLabels } from "../../src/shared/storefront-labels";
 import {
   createDisposableDatabase,
@@ -253,6 +254,7 @@ test("changing labels during checkout keeps cart items, quote totals and payment
     enabled: true,
     operationKey: randomUUID(),
   });
+  await switchPricingMode(db, first.merchant, first.storeId, "area");
 
   const actor = { buyerId: randomUUID(), storeId: first.storeId };
   await addProductToCart(db, actor, { productId: product.id });

@@ -1,12 +1,14 @@
 export class ApiClientError extends Error {
   readonly code: string;
   readonly field?: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(code: string, field?: string) {
+  constructor(code: string, field?: string, details?: Record<string, unknown>) {
     super(code);
     this.name = "ApiClientError";
     this.code = code;
     this.field = field;
+    this.details = details;
   }
 }
 
@@ -27,10 +29,13 @@ async function parseResponse<T>(response: Response): Promise<T> {
     throw new ApiClientError("internal");
   }
   if (!response.ok) {
-    const error = (payload as { error?: { code?: unknown; field?: unknown } }).error;
+    const error = (payload as { error?: { code?: unknown; field?: unknown; details?: unknown } }).error;
     throw new ApiClientError(
       typeof error?.code === "string" ? error.code : "internal",
       typeof error?.field === "string" ? error.field : undefined,
+      typeof error?.details === "object" && error.details !== null
+        ? (error.details as Record<string, unknown>)
+        : undefined,
     );
   }
   return payload as T;

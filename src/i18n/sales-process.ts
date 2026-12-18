@@ -2,18 +2,9 @@ import type { Locale } from "./locale";
 
 export type SalesProcessCopy = {
   intro: string;
-  methodTitle: string;
-  methodHint: string;
-  delivery: string;
-  deliveryDetail: string;
-  pickup: string;
-  pickupDetail: string;
-  instructionsTitle: string;
-  instructionsAr: string;
-  instructionsEn: string;
-  instructionsHint: string;
-  customerTitle: string;
-  customerHint: string;
+  fulfillmentSummaryTitle: string;
+  fulfillmentSummaryHint: string;
+  manageFulfillment: string;
   deliveryCustomerTitle: string;
   deliveryCustomerHint: string;
   phoneRequiredForDelivery: string;
@@ -35,38 +26,19 @@ export type SalesProcessCopy = {
   inventoryReviewRecorded: string;
   inventoryReservations: string;
   inventoryManage: string;
-  paymentTitle: string;
-  walletReady: string;
-  walletDisabled: string;
-  walletIncomplete: string;
-  verificationNote: string;
-  managePayments: string;
   impactTitle: string;
-  deliveryImpact: string;
-  pickupImpact: string;
   save: string;
   saving: string;
   saved: string;
   readOnly: string;
-  fixPayment: string;
-  instructionsError: string;
   fieldError: string;
 };
 
 const ar: SalesProcessCopy = {
-  intro: "طريقة واحدة لكل متجر في هذه المرحلة. يحدد الاختيار الخطوات والحقول وطريقة الدفع. راجع الأثر قبل الحفظ.",
-  methodTitle: "طريقة تنفيذ الطلب",
-  methodHint: "اختر الطريقة التي سيستلم بها العملاء الطلبات الجديدة.",
-  delivery: "التوصيل",
-  deliveryDetail: "يتطلب التوصيل هاتف تواصل وعنوانًا. تُطبّق إعدادات الشحن ووسائل الدفع المفعّلة.",
-  pickup: "الاستلام من المتجر",
-  pickupDetail: "لا عنوان ولا منطقة ولا رسوم شحن. تظهر تعليمات الاستلام للمشتري، والدفع المتاح هو المحفظة اليدوية فقط.",
-  instructionsTitle: "تعليمات الاستلام",
-  instructionsAr: "تعليمات الاستلام بالعربية",
-  instructionsEn: "تعليمات الاستلام بالإنجليزية",
-  instructionsHint: "تظهر في مراجعة الطلب وإيصاله وتعليمات الدفع. اكتب المكان والوقت وما يحتاجه المشتري.",
-  customerTitle: "بيانات العميل في الاستلام",
-  customerHint: "اضبط الاسم وهاتف التواصل كلًا على حدة. الحقول المخفية لا تُنقل إلى الطلب. يظل رقم هاتف مُرسل التحويل مطلوبًا للدفع.",
+  intro: "تحتوي هذه الصفحة على إعدادات طريقة البيع التي لا تتعلق مباشرة بالشحن: اسم عميل التوصيل، اختيار الكمية وتتبّع المخزون. طريقة التنفيذ وأسعار الشحن تُدار من صفحة «الشحن والتنفيذ».",
+  fulfillmentSummaryTitle: "طريقة التنفيذ والشحن",
+  fulfillmentSummaryHint: "يُدار اختيار التوصيل أو الاستلام، وأسعار الشحن ومناطق التوصيل من صفحة واحدة.",
+  manageFulfillment: "فتح إعدادات الشحن والتنفيذ",
   deliveryCustomerTitle: "بيانات العميل في التوصيل",
   deliveryCustomerHint: "اسم العميل للتوصيل مستقل عن إعداد الاستلام. الهاتف مطلوب دائمًا للتوصيل. الاختياري يعرض زر تخطٍّ صريح، والمخفي لا يُنسخ من سلة قديمة إلى عرض سعر أو طلب جديد.",
   phoneRequiredForDelivery: "هاتف التواصل مطلوب في التوصيل ولا يمكن إخفاؤه.",
@@ -88,38 +60,19 @@ const ar: SalesProcessCopy = {
   inventoryReviewRecorded: "آخر مراجعة مسجلة",
   inventoryReservations: "الحجوزات النشطة",
   inventoryManage: "فتح إدارة المخزون",
-  paymentTitle: "توافق الدفع مع الاستلام",
-  walletReady: "المحفظة اليدوية مفعّلة وجاهزة لاستلام الطلبات.",
-  walletDisabled: "المحفظة اليدوية معطّلة. لا يمكن حفظ الاستلام أو إتمام طلبات استلام جديدة قبل تفعيلها.",
-  walletIncomplete: "المحفظة مفعّلة لكن بيانات المستلم غير مكتملة. أكمل اسم ورقم مستلم التحويل أولًا.",
-  verificationNote: "يُطلب التحقق من تحويل المحفظة قبل تعليم الطلب جاهزًا للاستلام وقبل التسليم.",
-  managePayments: "فتح إعدادات الدفع",
   impactTitle: "ما الذي يتغير بعد الحفظ؟",
-  deliveryImpact: "تستخدم الطلبات الجديدة إعدادات الشحن والاسم ووسائل الدفع المفعّلة للتوصيل. الطلبات القائمة لا تتأثر.",
-  pickupImpact: "تُخفى خطوات العنوان والمنطقة، وتصبح رسوم الشحن صفرًا، ويُعرض الدفع بالمحفظة فقط. الطلبات القائمة تظل قابلة للمعالجة.",
   save: "حفظ طريقة البيع",
   saving: "جارٍ الحفظ…",
   saved: "حُفظت طريقة البيع. الطلبات الجديدة ستستخدم الإعداد الجديد.",
   readOnly: "المتجر موقوف. يمكنك مراجعة الإعداد فقط.",
-  fixPayment: "فعّل المحفظة اليدوية وأكمل بيانات المستلم ثم أعد المحاولة.",
-  instructionsError: "اكتب تعليمات استلام عربية وإنجليزية عند اختيار الاستلام.",
   fieldError: "راجع الحقول المحددة ثم أعد المحاولة.",
 };
 
 const en: SalesProcessCopy = {
-  intro: "One fulfillment method per store at this stage. The choice drives steps, fields and payment. Review the impact before saving.",
-  methodTitle: "Order fulfillment method",
-  methodHint: "Choose how customers will receive new orders.",
-  delivery: "Delivery",
-  deliveryDetail: "Delivery requires a contact phone and address. Your shipping settings and enabled payment methods apply.",
-  pickup: "Store pickup",
-  pickupDetail: "No address, zone or shipping fee. Buyers see pickup instructions, and the only payment method is the manual wallet.",
-  instructionsTitle: "Pickup instructions",
-  instructionsAr: "Pickup instructions in Arabic",
-  instructionsEn: "Pickup instructions in English",
-  instructionsHint: "Shown in order review, the receipt and payment instructions. Include the place, time and anything the buyer needs.",
-  customerTitle: "Customer fields for pickup",
-  customerHint: "Set the name and contact phone independently. Hidden fields aren’t carried into orders. Payment still requires the transfer sender’s phone number.",
+  intro: "This page holds the sales-process settings that are not directly about shipping: the delivery customer name, quantity selection and inventory tracking. The fulfillment method and shipping pricing live on the Shipping & Fulfillment page.",
+  fulfillmentSummaryTitle: "Fulfillment and shipping",
+  fulfillmentSummaryHint: "Delivery or pickup, shipping pricing and delivery zones are managed from one page.",
+  manageFulfillment: "Open Shipping & Fulfillment settings",
   deliveryCustomerTitle: "Customer fields for delivery",
   deliveryCustomerHint: "The delivery customer name is independent of pickup. The contact phone is always required for delivery. Optional shows an explicit skip; hidden never copies a stale cart value to a new quote or order.",
   phoneRequiredForDelivery: "The contact phone is required for delivery and cannot be hidden.",
@@ -141,21 +94,11 @@ const en: SalesProcessCopy = {
   inventoryReviewRecorded: "Last recorded review",
   inventoryReservations: "Active reservations",
   inventoryManage: "Open inventory management",
-  paymentTitle: "Pickup payment compatibility",
-  walletReady: "The manual wallet is enabled and ready to receive pickup orders.",
-  walletDisabled: "The manual wallet is disabled. Pickup cannot be saved or new pickup orders completed until it is enabled.",
-  walletIncomplete: "The wallet is enabled but recipient details are incomplete. Complete the recipient name and phone first.",
-  verificationNote: "A verified wallet transfer is required before the order can be marked ready for pickup and handed over.",
-  managePayments: "Open payment settings",
   impactTitle: "What changes after saving?",
-  deliveryImpact: "New orders use your delivery shipping settings, name requirement and enabled payment methods. Existing orders are unaffected.",
-  pickupImpact: "Address and zone steps are hidden, shipping becomes zero, and only wallet payment is shown. Existing orders remain processable.",
   save: "Save sales process",
   saving: "Saving…",
   saved: "Sales process saved. New orders will use the new setting.",
   readOnly: "The store is suspended. You can review this setting only.",
-  fixPayment: "Enable the manual wallet and complete the recipient details, then try again.",
-  instructionsError: "Add Arabic and English pickup instructions when pickup is selected.",
   fieldError: "Review the highlighted fields and try again.",
 };
 

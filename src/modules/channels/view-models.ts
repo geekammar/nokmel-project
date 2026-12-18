@@ -119,7 +119,7 @@ export type ChannelCheckoutView = {
   hideZoneChooser?: boolean;
   zoneSearch?: boolean;
   zoneSearchTruncated?: boolean;
-  zones: { id: string; name: string; feeMinor: number }[];
+  zones: { id: string; name: string; feeMinor: number; destinations: string[] }[];
   otherAreaAvailable: boolean;
   otherAreaFeeMinor: number | null;
   quote: ChannelQuoteView | null;
