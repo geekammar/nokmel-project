@@ -959,8 +959,10 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     await expect(panel.locator(".detail-list")).toContainText("Ineligible");
     await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
 
-    // Switch to Store D (unconfigured optional setup): panel resets cleanly with no stale state bleed.
-    await page.getByRole("link", { name: "Stores" }).click();
+    // Switch to Store D (unconfigured optional setup): the WP-A shell keeps
+    // the store list behind the shared switcher disclosure on workspace pages.
+    await page.locator("details.store-switcher > summary").click();
+    await page.locator(".store-switcher-list").getByRole("link", { name: "My stores", exact: true }).click();
     await openStore(page, "Store D", "en");
     await openTelegramSettings(page, "en");
     await expect(state).toContainText("Not set up (optional)");
