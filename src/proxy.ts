@@ -1,9 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertFounderDestination, FOUNDER_RETURN_CONTEXT_HEADER } from "@/http/return-path";
+import { evaluateRoutePolicy } from "@/http/route-policy";
 import { PREAUTH_COOKIE, preauthCookieOptions } from "@/shared/cookies";
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const routePolicy = evaluateRoutePolicy({
+    pathname,
+    requestOrigin: request.nextUrl.origin,
+    hostHeader: request.headers.get("host"),
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+  });
+  if (!routePolicy.allowed) {
+    return NextResponse.json(
+      { error: { code: "route_host_rejected" } },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const locale = pathname.split("/")[1];
   const target = locale === "en" || locale === "ar"
     ? assertFounderDestination(pathname + search, locale) ?? assertFounderDestination(pathname, locale)

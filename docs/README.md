@@ -14,7 +14,7 @@
 | Telegram rendering, product, cart or recovery | [Storefront](product/storefront/README.md) |
 | Shipping, fulfillment, checkout policy or merchant settings | [Sales process and store pickup](product/storefront/sales-process.md) and the relevant modules and tests |
 | Founder console, MFA, store control or administrative audit | [Founder MFA](operations/founder-mfa.md), [audit read](operations/founder-audit-read.md), [release policy](operations/release-policy.md) |
-| Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) |
+| Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) and [Render Staging](operations/render-staging.md) |
 | Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
 | Founder merchant discovery, F02 profile or evidence | [Merchant Discovery contract](features/merchant-discovery.md) |
 | Current project milestone and acceptance status | [Project status](project-status.md) |
