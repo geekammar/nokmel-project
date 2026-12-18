@@ -330,13 +330,15 @@ describe("rebuild Staging publisher", () => {
     ]);
   });
 
-  it("runs only after all CI jobs on main pushes with the Staging environment", () => {
+  it("keeps the legacy Vercel deploy outside the canonical CI workflow", () => {
     const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-    const job = workflow.slice(workflow.indexOf("  deploy-rebuild-staging:"));
-    expect(job).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(job).toContain("needs: [verify, postgres, catalog, managed-bot, conversations]");
-    expect(job).toContain("environment: rebuild-staging");
-    expect(job).toContain("node scripts/deploy-rebuild-staging.mjs");
-    expect(job).not.toMatch(/--prod|target:\s*production|PRODUCTION/i);
+    expect(workflow).toContain("  verify:");
+    expect(workflow).toContain("  postgres:");
+    expect(workflow).toContain("  catalog:");
+    expect(workflow).toContain("  managed-bot:");
+    expect(workflow).toContain("  conversations:");
+    expect(workflow).not.toContain("deploy-rebuild-staging:");
+    expect(workflow).not.toContain("VERCEL_STAGING_TOKEN");
+    expect(workflow).not.toContain("deploy-rebuild-staging.mjs");
   });
 });

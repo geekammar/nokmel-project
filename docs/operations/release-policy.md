@@ -1,118 +1,56 @@
-# Release and migrations
+# NOKMEL_RELEASE_POLICY_v3.0 — Render
 
-Based on Nokmel Release Policy v2.3 and the owner-approved Staging Development Autonomy addendum of 2026-12-10. Foundation CI runs on the reviewed PR head.
+**Status: proposed for Lead review; Render cutover is not verified.** This replaces provider-specific v2.3 instructions after the Render Staging service has been created and accepted. No provider configuration, migration, webhook change, merge, or release is authorized by this document alone.
 
-Reviewed merges to main can trigger Staging after CI. The workflow deploys the merged SHA to a Vercel Preview and verifies the protected QA alias before completing. Production uses a separate Vercel project and data with an explicitly approved SHA. The Staging workflow does not apply migrations or configure Telegram.
+## Environments and deployment endpoints
 
-## Staging development autonomy (binding, 2026-12-10)
+Nokmel has exactly two persistent application environments in one Render project:
 
-Staging is test-only during Product Discovery and Early MVP. The independent reviewer has standing authorization to perform the following on Staging only, after technical review and the required tests:
+| Environment | Proposed service | Canonical URL | Release mode |
+|---|---|---|---|
+| Staging | `nokmel-staging` | **PENDING** — set after creation and owner acceptance | Automatic after CI succeeds on `main` |
+| Production | `nokmel-production` | **PENDING** — set after creation and owner acceptance | Manual, explicit owner-approved SHA |
 
-- apply reviewed, non-destructive Staging migrations;
-- make necessary least-privilege runtime grants;
-- run database and browser acceptance and manage isolated Staging test fixtures;
-- temporarily isolate and restore Staging webhook paths and repair Staging configuration;
-- restart Staging services and verify deployments.
+Project `nokmel`, environment names `staging`/`production`, and service-name availability are unverified. Disable PR previews and persistent branch environments. Each environment has one canonical public app URL. Telegram ingress URLs are a distinct existing integration surface and require inventory and a separately reviewed cutover.
 
-Always verify the exact project, branch, database and target before writing. No routine backup or extra Neon branch is required before an ordinary non-destructive Staging migration. Stop and obtain owner approval for destructive operations or important irreversible data-loss risk. Preserve data and pending Telegram updates; do not delete them without separate approval. Verify the actual deployed SHA and Telegram ingress after a cutover, and record any isolation and the precise restoration action.
+## CI and Staging
 
-The owner still merges reviewed PRs after the required CI. Deployment does not execute migrations. Physical Android acceptance remains separate. Production, destructive operations, important data-loss risks, new paid services, material architecture or product-scope changes, merges and out-of-scope actions require explicit owner approval. No Production access, change, deploy, migration, credential or webhook work is authorized by this delegation. Preserve MFA, tenant isolation, Commerce Core and Conversation Core; never weaken tests or security. This addendum supersedes older routine Staging approval and routine recovery-point requirements. Coding agents do not receive this authorization and must not change shared environments.
+- Required PR CI jobs: `verify`, `postgres`, `catalog`, `managed-bot`, and `conversations`. Current GitHub reads show no branch protection or ruleset on `main`; configure required checks before relying on automatic Staging releases.
+- Configure the Render Git-backed Staging service on `main` with **After CI Checks Pass**, with service previews disabled. This is the sole Staging deploy trigger; GitHub Actions must not also call a deploy hook or Render deploy API.
+- Render's `checksPass` accepts GitHub conclusions `success`, `neutral`, or `skipped`, and does not deploy if no checks are detected. Required branch protection is a separate merge gate.
+- Set the workspace overlapping deploy policy to **Wait**. Render serializes deploys per service. Confirm that a newer main SHA supersedes a queued older release before accepting Staging success.
+- Record full source SHA, CI run URL, Render deploy ID and state, `/api/healthz` response, and runtime SHA. Health must return the exact 40-character SHA; null or mismatch fails acceptance. This app now reads Render's documented runtime `RENDER_GIT_COMMIT` variable.
+- Build, deploy, health, or SHA failure is a failed release and must be reported. Never deploy migrations or change Telegram/provider settings from the application release path.
 
-## Permanent QA-only firewall restriction
+## Production
 
-The Staging QA host is `https://nokmel-rebuild-qa-ammarjab.vercel.app`, the only host allowed to serve Founder authentication and invitation acceptance. The Staging Vercel firewall permanently restricts the authentication, admin and invitation routes in both locales to that QA host. It also denies storefront webhook paths matching `^/api/channels/telegram(/|$)` on every other host. The 2026-12-10 cutover hold was narrowed to this non-QA host rule rather than removed; the older permanent authentication/invitation rule remains in place.
+- Production auto-deploy is **off**. A merge or push to `main` cannot release Production.
+- An owner explicitly authorizes each full 40-character SHA. It must have passed required CI and be verified running in Staging. Never resolve “latest main” at release time.
+- Before release, record the exact SHA, Staging deploy and CI run, migration approval/ledger, provider readiness and prior healthy Production deploy as rollback target.
+- Use Render's manual deploy by commit, then verify Render deploy ID, health and exact runtime SHA. A Git-backed service rebuilds the same source SHA separately; this policy does not claim identical build artifacts.
+- Do not use mutable tags. If a future image pipeline is proposed, require an immutable digest and verify that the same artifact ran in Staging before Production promotion.
 
-Verify the active firewall rule set and the configured `/api/channels/telegram/:connectionId/webhook` ingress origin after each Staging deployment. Do not delete the permanent authentication rule. Repository changes, pull requests and coding-agent sessions must not change the Vercel firewall or any live setting; that remains an owner or separately authorized reviewer action.
+## Database, secrets and migration approval
 
-The F01 baseline journal reaches `0030` (store order intake), following `0029` (merchant invitation recipient proof), `0028` (founder mobile enrollment), `0027` (founder MFA) and `0026` (administrative audit). The [founder MFA runbook](founder-mfa.md) covers migration compatibility, key custody, Vercel alias isolation and founder-session revocation. Apply reviewed migrations before the corresponding application revision receives traffic. For Staging, the standing authorization above applies; Production remains separately owner-approved.
+- Preserve Neon unless a separately approved finding requires a database migration. Staging and Production require distinct Neon project/branch targets and credentials. Staging must never use Production credentials.
+- `DATABASE_URL` is the least-privilege pooled runtime connection; `DATABASE_MIGRATION_URL` is separately controlled. Verify effective grants and the live migration ledger directly; repository contents do not prove either.
+- Application deployment never runs migrations. Do not configure an automatic Render pre-deploy migration command. Every migration and privilege change requires explicit owner approval for its target environment, exact SQL, target identity, ledger, recovery point and compatible application SHA.
+- Fail closed if target identity, migration ledger, effective grants, approved migration set, recovery point, or compatibility window is unknown. Stop pending owner/Lead review.
+- Keep session, MFA/encryption, database, Telegram bot/webhook, payment-provider and media/storage credentials isolated by environment. Never copy Production values to Staging or expose secret values in source, logs, reports or chat.
+- Preserve same-origin/CSRF checks, secure cookies, founder MFA/step-up, merchant authentication, QA firewall restrictions and tenant boundaries. Set `APP_ORIGIN` to the environment's canonical URL. Use protected Render Production environment controls where available and enable cross-environment private-network isolation.
+- No provider traffic, webhook update, credential change or media migration is part of an app deploy. Do not create workers, cron jobs, caches or supporting services until current invocation paths and duplicate side effects are inventoried and shown to require them.
 
-### 0032 durable provider bot claims
+## Rollback and owner boundary
 
-`0032` adds `provider_bot_claims` as a durable global registry keyed by `(provider, provider_bot_id)` without `ON DELETE CASCADE`, runs fail-closed preflight duplicate/legacy-validity checks across `channel_connections` and `notification_bots`, and backfills existing non-null numeric bot identities conservatively:
+- Record the last healthy Render deploy ID and full SHA before release. Roll back application code to that verified deploy and confirm health/SHA.
+- Application rollback must respect schema and persisted order/quote semantics. Never drop migration columns or rewrite business records as a rollback shortcut. Preserve uncertain Telegram/payment outcomes; never automatically resend them.
+- Existing migration compatibility contracts remain relevant: before rollback to pre-`0024`, prove no untracked-order incompatibility; after `0025`, an older app can reject new delivery quotes for stores configured `optional` or `hidden`; `0030` intake controls require enforcing routes; `0032` bot claims require isolating older writers and preserving tombstones; and `0033` Other-area orders require roll-forward rather than dropping their columns. Confirm the live ledger and effective grants before applying any rule; source history is not live database evidence.
+- Paid plans, workspace upgrades, resource creation, migrations, Production deployments, merges, webhook changes and destructive actions retain explicit owner approval.
+- Do not retire Vercel ingress or delete the old Render project until replacement Staging health/SHA, recovered configuration, environment isolation, external/shared dependencies and duplicate side effects are verified and the owner approves the exact resource manifest.
 
-- **Legacy merchant bots (`notification_bots`):** `allow_widget_queries = false` is evidenced unconditionally across all merchant `setWebhook` code paths (`notification-bot.ts`, `managed-bot-webhook.ts`). `0032` records the exact `config_fingerprint` (`phase = 'completed'` when `provider_verified_at` is set, `'uncertain'` otherwise) with `unresolved_external_effect = true` (never inferring pre-cutover `setWebhook` quiescence from `provider_verified_at` alone). Existing ingress, active delivery, managed token refresh, and exact-config same-bot recovery (reusing existing `webhook_url`, `webhook_secret_hash`, and `webhook_secret_ciphertext` without generating a fresh secret) remain supported; secret-rotating relinks/rotations and incompatible config changes remain blocked fail-closed.
-- **Legacy storefront bots (`channel_connections`):** Historical `setWebhook` calls derived `allow_widget_queries` from runtime `TELEGRAM_QUANTITY_WIDGET_ENABLED`, which was not persisted in `0031` PostgreSQL. `0032` refuses to guess `false`: it backfills legacy storefront claims with `allow_widget_queries = NULL`, `config_fingerprint = NULL`, `phase = 'uncertain'`, `unresolved_external_effect = true`, and `last_error_code = 'legacy_storefront_widget_unknown'`. Existing storefront webhook ingress stays active and uninterrupted, while webhook mutations (`managed_bot` refresh, relinks, recoveries, and cross-store transfers) fail closed in quarantine until an authorized operator drains pre-`0032` writers, establishes the connection's true `allow_widget_queries` value, and populates `(allow_widget_queries, config_fingerprint)` with the exact canonical SHA-256 fingerprint (sticky `unresolved_external_effect = true` stays set unless pre-cutover quiescence is also established; lease expiry, identical retry success, `provider_verified_at`, or a URL-only `getWebhookInfo` check never clear uncertainty).
+## Render references
 
-After applying `0032` with the approved migrator (`DATABASE_MIGRATION_URL`), provision the following least-privilege runtime grants (`nokmel_runtime` must not receive `TRUNCATE`, `REFERENCES`, `TRIGGER`, ownership, or `UPDATE` on identity/ownership columns `provider`, `provider_bot_id`, `store_id`, `role`, `target_row_id`, `created_at`):
-
-```sql
-GRANT SELECT, INSERT, DELETE ON TABLE public.provider_bot_claims TO nokmel_runtime;
-GRANT UPDATE (
-  claim_nonce, webhook_url, webhook_secret_hash, allow_widget_queries, config_fingerprint,
-  generation, phase, unresolved_external_effect, lease_until, last_error_code, updated_at
-) ON TABLE public.provider_bot_claims TO nokmel_runtime;
-```
-
-Cutover and rollback constraints:
-
-1. Before applying `0032` or serving traffic that writes Telegram child-bot links, disconnects, managed token refreshes, operational notifications, or assistant readiness reads, inventory and isolate every older non-enforcing deployment and background worker sharing the database (including direct/Preview Vercel URLs, forwarding origins, `/api/stores/:id/channel/*`, `/api/stores/:id/managed-bots/*`, `/api/stores/:id/notifications*`, `/api/channels/**`, and notification schedulers) and drain in-flight child-bot link/disconnect/refresh requests. Older binaries bypass `provider_bot_claims`, `C1` recipient verification, and `C4` readiness evaluation, so a mixed-version write window is unsafe even though schema reads/writes on unmodified columns remain structurally compatible.
-2. Preflight checks intentionally fail closed on conflicting `provider_bot_id` values across roles/stores or malformed/incomplete historical claim rows; resolve duplicates explicitly before re-running `0032` rather than arbitrarily picking a winner. Do not assume legacy storefront `allow_widget_queries` without verified runtime config; quarantined historical storefronts retain uninterrupted webhook ingress while mutating/refresh paths stay blocked until resolved.
-3. Rollback is NOT unrestricted: once `0032` is applied and `provider_bot_claims` tombstones, leases, or generation-fenced assistant records exist, keep `provider_bot_claims` in place (do not drop or truncate it), preserve pending Telegram updates, and keep affected child-bot link/disconnect/managed-webhook/notification routes isolated until an enforcing revision is restored. See the [Merchant Assistant contract](../features/merchant-assistant.md).
-
-### 0033 other-area shipping
-
-`0033` follows `0032`. Apply the reviewed migration before the enforcing application revision serves delivery checkout. It adds:
-
-- `stores.other_area_shipping_fee_minor` (nullable integer, NULL default): NULL means the store has no other-area coverage; 0 is an explicit free-shipping grant; any positive value is the authoritative fee.
-- `other_area_selected boolean NOT NULL DEFAULT false` on `checkout_carts`, `checkout_quotes` and `orders`, plus the check constraints `stores_other_area_fee_nonnegative`, `checkout_carts_other_area_zone`, `checkout_quotes_other_area_zone`, `orders_other_area_zone` (an other-area selection never coexists with a zone id).
-- A widened `conversations_context_valid` check so the `shipping` conversation context (an explicit cart-anchored shipping inquiry, never a placed order) is accepted.
-
-Defaults are safe: with no configured fee the Telegram delivery-zone step offers «Other / my area is not listed» only as a shipping inquiry through the existing cart-context conversation mechanism — never a payable quote, order, reservation or payment instructions. A configured fee flows through the server-side quote (`quote.ts`) and confirmation fences (`confirm.ts` re-reads the authoritative fee; changed or removed coverage invalidates pending quotes with `checkout_stale`). Pre-`0033` application revisions ignore the new columns, but new other-area quotes/orders require the migrated schema. Rollback is dropping the four columns and the five added constraints and restoring the narrower `conversations_context_valid`; do not drop after other-area orders exist (roll forward instead). No new runtime grants are required beyond existing stores/checkout/orders privileges; if privileges are column-scoped, verify SELECT/UPDATE of the new store column and SELECT/INSERT/UPDATE of the new cart/quote/order flag. Do not apply it to a shared database from a PR or local coding session; the independent reviewer may apply reviewed non-destructive Staging migrations under the standing authorization; Production remains owner-approved and separate.
-
-### SHIP-V1 shipping & fulfillment consolidation (no migration)
-
-SHIP-V1 (unified Shipping & Fulfillment settings) adds **no new migration** and keeps the repository journal at `0033`. Free and fixed delivery pricing reuse the existing synthetic `flat_rate = true` `store_shipping_zones` row pointed to by `stores.telegram_default_zone_id` (never buyer-selectable); area-based pricing uses regular group rows plus the `other_area_shipping_fee_minor` semantics above; newly created delivery stores get an explicit zero-fee flat-rate row and an explicit zero Other-area fee inside the store-creation transaction. A NULL Other-area fee always keeps its historical meaning (no confirmed coverage / shipping inquiry) and is never inferred as free shipping, so explicit inquiry survives every pricing-mode transition; no existing NULL is backfilled. Group destination-conflict enforcement is application-level (per-store advisory lock) over existing columns and validates the EFFECTIVE destination list (omitted destinations are loaded under the row lock and re-checked), covering every active group regardless of row count. The legacy settings and sales-process routes reject requests that still carry the removed shipping/fulfillment fields with `stale_shipping_mutation` instead of silently succeeding. No new runtime grants are required. Existing stores, quotes, orders and the historical `telegram_default_zone_id` data remain readable and valid; the legacy regular-zone default continues to price identically and is normalized only on the next merchant save.
-
-### 0031 merchant discovery foundation
-
-`0031` follows the F01 baseline ledger of `0030`. Apply the reviewed migration before serving the new Founder-only routes. It adds research tables, a store-name lookup index and an additive audit extension. It does not backfill profiles or change commerce, sessions or invitation rows. The pre-F02 application remains compatible with the migrated schema before F02 writes are enabled and while discovery audit history is absent.
-
-Once discovery audit entries exist, roll forward with a compatible admin reader. The pre-F02 reader filters by `store_id` alone and lacks the discovery action labels. It would place discovery link/unlink entries in platform scope instead of their historical store's scope. Preserve all audit history. Before enabling F02 writes, isolate older incompatible admin deployments sharing the database, including direct deployment URLs, branch/Preview aliases and custom aliases. Verify the exact approved SHA serving QA and that Founder admin routes remain QA-only. If the enforcing revision is unavailable, keep affected admin traffic closed until a compatible revision is restored.
-
-Review effective grants using the approved migrator/operator connection against the verified target. For A, the runtime needs SELECT/INSERT on `discovery_profiles`, and only the following UPDATE columns (including columns used by profile mutations):
-
-```sql
-GRANT SELECT, INSERT ON public.discovery_profiles TO nokmel_runtime;
-GRANT UPDATE (
-  store_id, display_name, business_name, market, country, category, segment, primary_channel, other_channels,
-  weekly_orders_min, weekly_orders_max, catalog_size_min, catalog_size_max, variant_complexity,
-  tools, team_size, device_context, payment_workflow, shipping_workflow, recruitment_source,
-  primary_problem, reason_for_interest, evidence_context, research_state, interview_date, pilot_state,
-  pilot_type, pilot_start_date, pilot_end_date, pilot_review_date, follow_up_date, next_action, archived_at,
-  archived_by, updated_by, updated_at, revision
-) ON public.discovery_profiles TO nokmel_runtime;
-GRANT INSERT ON public.discovery_notes TO nokmel_runtime;
-```
-
-The A pilot-history insert uses no `RETURNING`. The evidence trigger checks the profile's locked store association for new manual journey notes and reads existing evidence for corrections or offer references. Provision SELECT alongside INSERT as needed in B/C/D for enabled evidence features. No evidence UPDATE, DELETE, TRUNCATE or ownership. No profile DELETE/TRUNCATE or UPDATE of identity/creation columns. Preserve F01 grants on stores, operations and Founder locks and existing audit SELECT/INSERT; if audit privileges are column-scoped, add SELECT on `discovery_store_id` and INSERT on `discovery_store_id`, `discovery_evidence_id`. No audit UPDATE/DELETE/TRUNCATE.
-
-The independent reviewer verifies exact-head CI and the Stage ledger and privileges under the standing Staging authorization. Verify `/api/admin/merchants` and future localized pages remain under the QA-only rules before enabling access. No deployment workflow applies SQL or grants. [F02 contract](../features/merchant-discovery.md).
-
-### 0030 store order intake cutover
-
-`0030` adds defaulted columns to `stores` (intake enabled, revision 0) and `checkout_quotes` (revision 0). Existing active stores and version-zero intake quotes remain compatible; drafts and suspended stores retain their lifecycle. No cart/order snapshots are rewritten. With existing table-level privileges there are no additional grants. If privileges are column-scoped, verify SELECT of the new columns, UPDATE of the two store columns plus `status` and `updated_at`, and INSERT of the quote revision. Activation checks use existing catalog and connection reads and row locks (PostgreSQL requires UPDATE privilege on at least one column of each locked table). Keep the existing Founder locks, operation-key grants and audit SELECT/INSERT; no audit mutation grants.
-
-1. Under the Staging standing authorization, or with explicit owner approval for Production, verify the migration target, exact SQL/ledger and effective runtime privileges. Stop or isolate incompatible order creation before enabling the control commands. Inventory every ingress and deployment sharing the database, including the Telegram storefront webhook `/api/channels/telegram/:connectionId/webhook`, forwarding origins, direct/immutable Vercel Preview URLs, and any workers with order-write access. Drain in-flight old handlers. An alias promotion alone is not isolation. Confirm incompatible endpoints cannot reach an order writer even with legitimate ingress authentication, or remove their access to the database.
-2. Apply `0030` as a separately reviewed migration before deploying the enforcing application. Verify exact deploy SHA, isolation and enforcing routes before allowing pause/resume or opening checkout again. A mixed-version window is only schema-compatible; do not rely on intake control in that window. Keep invitation-route cutover guarantees intact.
-3. Older versions accept defaulted columns but ignore the switch and revision. After any activation/intake transition, even an older deployment serving a currently resumed store could accept a stale quote. If rolling back the app, keep incompatible quote/confirm handlers isolated and checkout closed until an enforcing revision is restored. Existing operations can continue on compatible paths. Leave the additive columns and audit history in place; dropping or resetting revisions can revalidate an old quote. Shared rollout and enabling control belong to the owner after independent review.
-
-`0029` adds a recipient-proof table and an audit action. It does not rewrite existing invitations, hashes, expiration, credentials or memberships. New invitations default to 48 hours, with at most one pending invitation per store and normalized email. A fresh Founder session can prepare a verification code for a pending historical invitation without changing its link or expiry. If a historical pair has multiple pending invitations, resolve the extras by revocation or expiry before issuing a replacement. Deliver the code manually in a message separate from the link to the intended email address. Verification is required for every acceptance, including existing accounts, which still authenticate with their current password. Codes expire with the invitation; five failed attempts require replacement. Never capture invite or authentication bodies or replay these screens.
-
-After applying `0029` using the approved migrator, provision the following minimal runtime grants (existing role, per environment, no automatic deployment grants). For Staging, the independent reviewer may make these least-privilege grants under the standing authorization; Production remains owner-approved:
-
-```sql
-GRANT SELECT, INSERT, DELETE ON TABLE public.invitation_recipient_proofs TO nokmel_runtime;
-GRANT UPDATE (failed_attempts) ON TABLE public.invitation_recipient_proofs TO nokmel_runtime;
-```
-
-Retain the existing audit-table SELECT/INSERT grants as described in [Founder audit read runbook](founder-audit-read.md). Verify that the runtime can read, insert, delete and update only `failed_attempts` on the proof table; no hash/identity UPDATE, TRUNCATE, ownership or grant option. Verify effective privileges and ledger before enabling traffic. The restricted-role invitation lifecycle test exercises this exact new-table privilege contract.
-
-Cut over under the Staging standing authorization after independent review, or with explicit owner approval for Production, and drain or isolate every older deployment that can serve invitation routes against the same database, including direct and Preview URLs. Older binaries can still write the schema but can accept an invitation without a code. They are not safe rollback targets with invitation routes enabled. If recovery requires an older revision, keep invitation routes closed until the enforcing revision can be restored.
-
-`0025` adds only `stores.delivery_customer_name_requirement` as `NOT NULL DEFAULT 'required'`. Existing stores, quotes and orders therefore stay required. It does not rewrite existing orders. The pre-`0025` application revision ignores the column and keeps working against the migrated schema. After a store chooses `optional` or `hidden`, however, that older revision still requires a name for new delivery quotes, so application rollback is limited for new checkout under those settings. Existing orders remain processable; roll forward rather than dropping the column. Do not apply it to a shared database from a PR or local coding session. The independent reviewer may apply reviewed non-destructive Staging migrations under the standing authorization; Production remains owner-approved and separate.
-
-Before rolling back to an application revision from before `0024`, verify that all stores have tracking enabled, all existing orders are tracked, and no untracked checkout quote can still be confirmed. After the first untracked order is created, an application revision from before `0024` does not understand the pinned mode: shipping, pickup handover, cancellation or return of that order expects a reservation that does not exist. Rolling back the migration itself loses the untracked markers. Recover by restoring the post-`0024` application revision, not by dropping the columns.
-
-Before a shared migration, confirm the target environment, database and branch, intended migration set, live ledger, compatible rollback SHA and, for Production or any destructive step, the recovery point. Runtime uses the pooled DATABASE_URL. The explicit migrator uses DATABASE_MIGRATION_URL. Repository migrations and GitHub reports cannot prove the live ledger. For Staging, this verification is the independent reviewer's responsibility; Production still requires explicit owner approval.
-
-Record the app SHA, deployed SHA, migration ledger, feature flags, bot consent and physical acceptance separately. For the current workflow inspect .github/workflows/ci.yml and scripts/deploy-rebuild-staging.mjs. Treat old Render notes and numbered cutover instructions as historical.
+- [Git auto-deploy and CI checks](https://render.com/docs/deploys#automatic-deploys)
+- [Projects and environment isolation](https://render.com/docs/projects)
+- [Health checks](https://render.com/docs/health-checks)
+- [Environment variables](https://render.com/docs/configure-environment-variables)
