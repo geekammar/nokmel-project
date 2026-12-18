@@ -334,53 +334,65 @@ for (const locale of ["ar", "en"] as const) {
   });
 }
 
+test("store preview action keeps contrast in dark appearance", async ({ page }) => {
+  await login(page, "merchant-d@example.test", "en");
+  await openStore(page, "Store D", "en");
+  await page.emulateMedia({ colorScheme: "dark" });
+
+  const preview = page.locator(".top-actions > .button-secondary");
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
+  await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
+});
+
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const draftStore = await createOrderStore("draft", []);
+  const suspendedStore = await createOrderStore("suspended", [{ orderNumber: "CAPTURE-SUSPENDED" }]);
   const cases = [
-    { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft" },
-    { email: "merchant-d@example.test", store: "Store D", slug: "home-active" },
-    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-empty" },
+    { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft-empty" },
+    { email: "merchant-b@example.test", store: "Store B", slug: "home-draft-bot-next" },
+    { email: "merchant-d@example.test", store: "Store D", slug: "home-active-attention" },
+    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-no-orders" },
+    { email: "merchant-f@example.test", store: "Store F", slug: "home-active-handled-orders" },
+    { email: "merchant-d@example.test", storeId: suspendedStore, slug: "home-suspended" },
+  ];
+  const viewports = [
+    { width: 360, height: 640, name: "360x640" },
+    { width: 390, height: 844, name: "390x844" },
+    { width: 412, height: 915, name: "412x915" },
+    { width: 1440, height: 900, name: "1440x900" },
   ];
 
   for (const item of cases) {
     for (const locale of ["ar", "en"] as const) {
-      const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+      const context = await browser.newContext({ viewport: viewports[0], colorScheme: "light" });
       const page = await context.newPage();
       await login(page, item.email, locale);
       if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(page, item.store!, locale);
-      for (const width of [320, 360, 390]) {
-        await page.setViewportSize({ width, height: 800 });
-        await expectNoHorizontalScroll(page, width);
-      }
-      for (const width of [360, 390, 412, 1440]) {
-        await page.setViewportSize({ width, height: 800 });
-        await expectNoHorizontalScroll(page, width);
+      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      const preview = page.locator(".top-actions > .button-secondary");
+      for (const viewport of viewports) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await expectNoHorizontalScroll(page, viewport.width);
+        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
+        await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
+        await expect(preview).toHaveCSS("color", "rgb(25, 43, 80)");
         await page.screenshot({
-          path: info.outputPath(`${item.slug}-${locale}-${width}.png`),
-          fullPage: true,
+          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-light.png`),
         });
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+        await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
+        await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
+        await expectNoHorizontalScroll(page, viewport.width);
+        await page.screenshot({
+          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-dark.png`),
+        });
+        await page.emulateMedia({ colorScheme: "light" });
       }
       await context.close();
-
-      const dark = await browser.newContext({
-        viewport: { width: 360, height: 800 },
-        colorScheme: "dark",
-      });
-      const darkPage = await dark.newPage();
-      await login(darkPage, item.email, locale);
-      if (item.storeId) await darkPage.goto(`/${locale}/app/stores/${item.storeId}`);
-      else await openStore(darkPage, item.store!, locale);
-      for (const width of [360, 390, 412, 1440]) {
-        await darkPage.setViewportSize({ width, height: 800 });
-        await expectNoHorizontalScroll(darkPage, width);
-        await darkPage.screenshot({
-          path: info.outputPath(`${item.slug}-${locale}-${width}-dark.png`),
-          fullPage: true,
-        });
-      }
-      await dark.close();
     }
   }
 

@@ -1,8 +1,15 @@
 import Link from "next/link";
-import type { MerchantStoreListItem } from "@/modules/stores";
 import { StoreLocaleSwitch } from "./store-locale-switch";
 import { AppearanceSettings } from "./appearance-settings";
 import { LogoutButton } from "./logout-button";
+
+type StoreSwitcherItem = {
+  id: string;
+  name: string;
+  nameAr: string;
+  nameEn: string;
+  status: "draft" | "active" | "suspended";
+};
 
 export function StoreHeader({
   locale,
@@ -23,7 +30,7 @@ export function StoreHeader({
   storeId: string;
   storeName: string | null;
   storeStatus: "draft" | "active" | "suspended" | null;
-  stores: MerchantStoreListItem[];
+  stores: StoreSwitcherItem[];
   csrf: string | null;
   copy: {
     brand: string;

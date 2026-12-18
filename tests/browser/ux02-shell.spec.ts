@@ -346,7 +346,7 @@ test("signed-out merchant destinations return to the scoped settings page after 
 
 for (const locale of ["ar", "en"] as const) {
   test(`MX: ${locale} merchant controls stay visible during keyboard navigation`, async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(360_000);
     await login(page, "merchant-d@example.test", locale);
     await openStore(page, "Store D", locale);
     const base = new URL(page.url()).pathname;
@@ -362,8 +362,14 @@ for (const locale of ["ar", "en"] as const) {
       { mode: "system", system: "light" },
       { mode: "system", system: "dark" },
     ] as const;
-    for (const width of [320, 390, 1280]) {
-      await page.setViewportSize({ width, height: 880 });
+    const viewports = [
+      { width: 360, height: 640 },
+      { width: 390, height: 844 },
+      { width: 412, height: 915 },
+      { width: 1440, height: 900 },
+    ];
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport);
       for (const { mode, system } of appearances) {
         await page.emulateMedia({ colorScheme: system });
         await page.evaluate(({ key, mode }) => window.localStorage.setItem(key, mode),
@@ -375,7 +381,7 @@ for (const locale of ["ar", "en"] as const) {
           await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
           await expect(page.locator("body")).toHaveCSS("background-color",
             dark ? "rgb(18, 26, 41)" : "rgb(245, 247, 251)");
-          await expectNoHorizontalScroll(page, width);
+          await expectNoHorizontalScroll(page, viewport.width);
 
           await page.locator("#store-main").focus();
           let stops = 0;
@@ -398,7 +404,7 @@ for (const locale of ["ar", "en"] as const) {
             });
             if (!focus) break;
             stops += 1;
-            expect(focus.visible, `${locale} ${width}px ${mode}/${system} ${path} Tab #${step + 1} ${focus.tag}`).toBe(true);
+            expect(focus.visible, `${locale} ${viewport.width}x${viewport.height} ${mode}/${system} ${path} Tab #${step + 1} ${focus.tag}`).toBe(true);
           }
           expect(stops).toBeGreaterThan(0);
         }
