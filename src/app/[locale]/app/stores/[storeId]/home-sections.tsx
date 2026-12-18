@@ -248,7 +248,7 @@ export function AttentionSection({
   const attention = copy.home.attention;
   const base = `/${locale}/app/stores/${storeId}`;
 
-  if (model.ordersState !== "attention") {
+  if (!model.needsAttention) {
     const noOrders = model.ordersState === "none";
     return (
       <section className="panel home-state home-state-calm" aria-labelledby="home-calm-title">
@@ -268,16 +268,17 @@ export function AttentionSection({
 
   // Transfer review is a subset of attention, so each card shows only its own count.
   const tasks = [
-    { view: "transfers", count: model.attentionTransfersCount, ...attention.transfers },
-    { view: "attention", count: model.attentionOrdersCount, ...attention.orders },
+    { href: `${base}/conversations`, count: model.attentionConversationsCount, ...attention.conversations },
+    { href: `${base}/orders?view=transfers`, count: model.attentionTransfersCount, ...attention.transfers },
+    { href: `${base}/orders?view=attention`, count: model.attentionOrdersCount, ...attention.orders },
   ];
   return (
     <section className="panel" aria-labelledby="home-attention-title">
       <h2 id="home-attention-title">{attention.title}</h2>
       <ul className="home-card-list">
-        {tasks.map(({ view, count, action, detail }) => count !== null ? (
-          <li key={view}>
-            <Link className="home-card" href={`${base}/orders?view=${view}`}>
+        {tasks.map(({ href, count, action, detail }) => count !== null ? (
+          <li key={href}>
+            <Link className="home-card" href={href}>
               <span className="home-card-icon" aria-hidden="true">
                 <AttentionIcon />
               </span>

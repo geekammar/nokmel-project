@@ -7,12 +7,13 @@ export type DashboardCopy = {
     orders: string;
     conversations: string;
     products: string;
-    settings: string;
+    myStore: string;
   };
   header: {
     skipToContent: string;
     backToStores: string;
     account: string;
+    switchStore: string;
   };
   home: {
     title: string;
@@ -34,6 +35,7 @@ export type DashboardCopy = {
     };
     attention: {
       title: string;
+      conversations: { detail: string; action: string };
       orders: { detail: string; action: string };
       transfers: { detail: string; action: string };
       emptyDetail: string;
@@ -69,12 +71,13 @@ const ar: DashboardCopy = {
     orders: "الطلبات",
     conversations: "المحادثات",
     products: "المنتجات",
-    settings: "متجري",
+    myStore: "متجري",
   },
   header: {
     skipToContent: "تخطَّ إلى المحتوى",
     backToStores: "متاجري",
     account: "الحساب",
+    switchStore: "تبديل المتجر",
   },
   home: {
     title: "الرئيسية",
@@ -124,6 +127,10 @@ const ar: DashboardCopy = {
     },
     attention: {
       title: "يحتاج تدخلك",
+      conversations: {
+        detail: "رسائل من العملاء تنتظر ردك.",
+        action: "راجع رسائل العملاء",
+      },
       orders: {
         detail: "طلبات تحتاج إجراءً، بما فيها التحويلات بانتظار المراجعة.",
         action: "راجع الطلبات",
@@ -199,12 +206,13 @@ const en: DashboardCopy = {
     orders: "Orders",
     conversations: "Conversations",
     products: "Products",
-    settings: "My store",
+    myStore: "My store",
   },
   header: {
     skipToContent: "Skip to content",
     backToStores: "My stores",
     account: "Account",
+    switchStore: "Switch store",
   },
   home: {
     title: "Home",
@@ -254,6 +262,10 @@ const en: DashboardCopy = {
     },
     attention: {
       title: "Needs your attention",
+      conversations: {
+        detail: "Customer messages are waiting for your reply.",
+        action: "Review customer messages",
+      },
       orders: {
         detail: "Orders that need action, including transfers awaiting review.",
         action: "Review orders",

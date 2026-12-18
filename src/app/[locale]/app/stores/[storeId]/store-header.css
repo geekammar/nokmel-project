@@ -1,7 +1,7 @@
 /* Store shell only. Shared PageHeader account styles live in theme.css. */
 .store-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: .25rem 1rem;
   padding: .375rem clamp(1.125rem, 4vw, 3rem);
@@ -33,6 +33,30 @@
   color: var(--muted);
   font-size: .9375rem;
 }
+
+.store-switcher { position: relative; justify-self: end; }
+.store-switcher summary {
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px;
+  padding-inline: .75rem; border: 1px solid var(--border-control); border-radius: 10px;
+  cursor: pointer; list-style: none; color: var(--text); font-size: .875rem; font-weight: 600;
+}
+.store-switcher summary::-webkit-details-marker { display: none; }
+.store-switcher summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.store-switcher-list {
+  position: absolute; z-index: 25; inset-block-start: calc(100% + .25rem); inset-inline-end: 0;
+  display: grid; gap: .25rem; inline-size: min(22rem, 88vw); max-block-size: min(26rem, calc(100dvh - 5.5rem));
+  overflow: auto; padding: .5rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.store-switcher:not([open]) > .store-switcher-list { display: none; }
+.store-switcher-list a {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-block-size: 44px;
+  padding: .4rem .6rem; border-radius: 8px; color: var(--text); text-decoration: none;
+}
+.store-switcher-list a:hover, .store-switcher-list a[aria-current="page"] { background: var(--surface-selected); }
+.store-switcher-list a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.store-switcher-list a > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.store-switcher-list .badge { flex: none; }
+.store-switcher-back { border-block-end: 1px solid var(--border); border-radius: 0 !important; }
 
 .store-header-back { color: inherit; text-decoration: none; white-space: nowrap; }
 .store-header-back:hover { text-decoration: underline; }
@@ -76,13 +100,15 @@
   border-radius: 12px;
   background: var(--surface);
 }
+.store-account-menu:not([open]) > .store-account-actions { display: none; }
 
 .store-account-actions .text-link { display: flex; align-items: center; min-block-size: 44px; }
 .store-account-actions .button { inline-size: 100%; }
 
 @media (max-width: 47.99rem) {
-  .store-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .store-header { grid-template-columns: minmax(0, 1fr) auto auto; }
   .store-header-brand { justify-self: start; }
   .store-header-context { grid-column: 1 / -1; grid-row: 2; }
-  .store-account-menu { grid-column: 2; grid-row: 1; }
+  .store-switcher { grid-column: 2; grid-row: 1; }
+  .store-account-menu { grid-column: 3; grid-row: 1; }
 }

@@ -8,6 +8,7 @@ import { AppError } from "@/modules/identity";
 import { requireUserPage } from "../../../_lib/page-session";
 import { AttentionSection, DraftSetupSection } from "./home-sections";
 import { loadHomeViewModel } from "./home-view-model";
+import { PageHeading } from "@/ui/dashboard-primitives";
 
 export const dynamic = "force-dynamic";
 
@@ -51,18 +52,19 @@ export default async function StoreHomePage({
 
   return (
     <div className="workspace-main home-main">
-      <div className="section-heading workspace-heading store-heading">
-        <div>
-          <h1 dir="auto">{model.storeName}</h1>
-          <p className="muted">{dashboard.home.description}</p>
-          <p>
+      <PageHeading
+        className="section-heading workspace-heading store-heading"
+        title={<bdi>{dashboard.home.title}</bdi>}
+        description={dashboard.home.description}
+        status={(
+          <>
             <span className={`badge badge-${model.kind}`}>
               {copy.labels.storeStatus[model.kind]}
             </span>
-          </p>
-          {readOnly ? <p className="form-notice">{dashboard.home.readOnly}</p> : null}
-        </div>
-      </div>
+            {readOnly ? <span className="form-notice">{dashboard.home.readOnly}</span> : null}
+          </>
+        )}
+      />
 
       {model.kind === "draft" ? (
         <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} />

@@ -70,7 +70,8 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await login(page, "merchant-d@example.test", "ar");
   await page.goto(`/ar/app/stores/${storeId}`);
 
-  await expect(page.getByRole("heading", { level: 1, name: "MX-B Orders Fixture" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("MX-B Orders Fixture");
 
   // One primary next step: identity.
   const nextCard = page.locator(".home-card-next");
@@ -132,7 +133,8 @@ test("a completed setup step advances the home after a reload", async ({ page })
 
   // The identity step is done and the catalog step is next.
   await page.goto(`/ar/app/stores/${storeId}`);
-  await expect(page.getByRole("heading", { level: 1, name: "متجر ج" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر ج");
   await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
   await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
   await expect(page.getByText("مكتملة")).toHaveCount(1);
@@ -150,7 +152,8 @@ test("a working store shows real attention counts that match the filtered lists"
   await openStore(page, "Store D", "en");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "Store D" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("Store D");
   await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
 
   const ordersCard = page.getByRole("link", { name: /Review orders/ });
@@ -191,7 +194,8 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await login(page, "merchant-b@example.test", "en");
   await openStore(page, "Store B", "en");
 
-  await expect(page.getByRole("heading", { level: 1, name: "Store B" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("Store B");
   await expect(page.locator(".home-card-next")).toContainText("Store bot connected");
   await expect(page.locator(".home-card-next")).toContainText("Open Telegram settings");
   await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
@@ -241,7 +245,8 @@ test("an active store with nothing to do shows the nearest action instead of zer
   await openStore(page, "Store E", "ar");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "متجر هـ" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر هـ");
   // No attention section and no count badges (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
@@ -264,7 +269,8 @@ test("a store with handled orders shows the quiet state and a link to the order 
   await openStore(page, "Store F", "ar");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "متجر و" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر و");
   await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك", exact: true })).toHaveCount(0);
@@ -348,7 +354,7 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
         await page.setViewportSize({ width, height: 800 });
         await expectNoHorizontalScroll(page, width);
       }
-      for (const width of [360, 768, 1280]) {
+      for (const width of [360, 390, 412, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         await expectNoHorizontalScroll(page, width);
         await page.screenshot({
@@ -366,11 +372,14 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
       await login(darkPage, item.email, locale);
       if (item.storeId) await darkPage.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(darkPage, item.store!, locale);
-      await expectNoHorizontalScroll(darkPage, 360);
-      await darkPage.screenshot({
-        path: info.outputPath(`${item.slug}-${locale}-360-dark.png`),
-        fullPage: true,
-      });
+      for (const width of [360, 390, 412, 1440]) {
+        await darkPage.setViewportSize({ width, height: 800 });
+        await expectNoHorizontalScroll(darkPage, width);
+        await darkPage.screenshot({
+          path: info.outputPath(`${item.slug}-${locale}-${width}-dark.png`),
+          fullPage: true,
+        });
+      }
       await dark.close();
     }
   }

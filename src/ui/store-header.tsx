@@ -1,12 +1,15 @@
 import Link from "next/link";
+import type { MerchantStoreListItem } from "@/modules/stores";
 import { StoreLocaleSwitch } from "./store-locale-switch";
 import { AppearanceSettings } from "./appearance-settings";
 import { LogoutButton } from "./logout-button";
 
 export function StoreHeader({
   locale,
+  storeId,
   storeName,
   storeStatus,
+  stores,
   csrf,
   copy,
   labels,
@@ -14,10 +17,13 @@ export function StoreHeader({
   isAdmin,
   backToStores,
   accountLabel,
+  switchStoreLabel,
 }: {
   locale: "ar" | "en";
+  storeId: string;
   storeName: string | null;
   storeStatus: "draft" | "active" | "suspended" | null;
+  stores: MerchantStoreListItem[];
   csrf: string | null;
   copy: {
     brand: string;
@@ -30,6 +36,7 @@ export function StoreHeader({
   isAdmin: boolean;
   backToStores: string;
   accountLabel: string;
+  switchStoreLabel: string;
 }) {
   const other = locale === "ar" ? "en" : "ar";
   const accountActions = (
@@ -71,19 +78,33 @@ export function StoreHeader({
         <span className="store-header-wordmark">{copy.brand}</span>
       </Link>
       <p className="store-header-context">
-        <Link className="store-header-back" href={`/${locale}/app`}>
-          {backToStores}
-        </Link>
         {storeName !== null && storeStatus !== null ? (
           <>
-            <span aria-hidden="true">/</span>
             <span className="store-header-name" dir="auto">
               {storeName}
             </span>
             <span className={`badge badge-${storeStatus}`}>{labels[storeStatus]}</span>
           </>
-        ) : null}
+        ) : <Link className="store-header-back" href={`/${locale}/app`}>{backToStores}</Link>}
       </p>
+      {storeName !== null ? (
+        <details className="store-switcher">
+          <summary aria-label={switchStoreLabel}>{switchStoreLabel}</summary>
+          <nav className="store-switcher-list" aria-label={switchStoreLabel}>
+            <Link className="store-switcher-back" href={`/${locale}/app`}>{backToStores}</Link>
+            {stores.map((store) => (
+              <Link
+                key={store.id}
+                href={`/${locale}/app/stores/${store.id}`}
+                aria-current={store.id === storeId ? "page" : undefined}
+              >
+                <span dir="auto">{(locale === "ar" ? store.nameAr : store.nameEn) || store.name}</span>
+                <span className={`badge badge-${store.status}`}>{labels[store.status]}</span>
+              </Link>
+            ))}
+          </nav>
+        </details>
+      ) : null}
       <details className="store-account-menu">
         <summary>{accountLabel}</summary>
         <div className="store-account-actions">{accountActions}</div>

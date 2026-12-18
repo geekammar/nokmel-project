@@ -486,6 +486,10 @@ a.entity-title:hover { text-decoration: underline; }
 .settings-link:hover { border-color: var(--sapphire); }
 .settings-link .muted { margin: 0; }
 .settings-link-title { font-weight: 600; }
+.page-heading-copy { min-inline-size: 0; }
+.page-heading-copy > p { max-inline-size: 56ch; }
+.page-heading-status { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block-start: .5rem; }
+.page-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 @media (min-width: 48rem) {
   .store-body { grid-template-columns: 12.5rem minmax(0, 1fr); }
   .store-nav { position: sticky; inset-block-start: 0; align-self: start; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.25rem; padding: 1rem 0.75rem; border-block-start: 0; border-inline-end: 1px solid var(--border); }
