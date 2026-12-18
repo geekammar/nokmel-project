@@ -1,6 +1,6 @@
 # NOKMEL_RELEASE_POLICY_v3.0 — Render
 
-**Status: proposed for Lead review; Render cutover is not verified.** This replaces provider-specific v2.3 instructions after the Render Staging service has been created and accepted. No provider configuration, migration, webhook change, merge, or release is authorized by this document alone.
+**Status: proposed for Lead review; Render cutover is not verified.** Read-only inventory on 2026-12-18 found existing Render services and endpoints, but they are linked to `geekammar/nokmel`; this application and PR #135 are in `geekammar/nokmel-project`. Do not treat those services as hosting this code until the repository, runtime configuration, and data targets are verified. No provider configuration, migration, webhook change, merge, or release is authorized by this document alone.
 
 ## Environments and deployment endpoints
 
@@ -8,16 +8,18 @@ Nokmel has exactly two persistent application environments in one Render project
 
 | Environment | Proposed service | Canonical URL | Release mode |
 |---|---|---|---|
-| Staging | `nokmel-staging` | **PENDING** — set after creation and owner acceptance | Automatic after CI succeeds on `main` |
-| Production | `nokmel-production` | **PENDING** — set after creation and owner acceptance | Manual, explicit owner-approved SHA |
+| Staging | Existing candidate `nokmel-cod-staging` (`srv-dc2ao2e8bjmc73f5cjig`) | `https://nokmel-cod-staging.onrender.com` — existing endpoint; acceptance pending | Automatic after CI succeeds on `main` |
+| Production | Existing candidate `Nokmel` (`srv-dbup2f0ae00c73f71g20`) | `https://rabet-28dn.onrender.com` — existing endpoint; acceptance pending | Manual, explicit owner-approved SHA |
 
-Project `nokmel`, environment names `staging`/`production`, and service-name availability are unverified. Disable PR previews and persistent branch environments. Each environment has one canonical public app URL. Telegram ingress URLs are a distinct existing integration surface and require inventory and a separately reviewed cutover.
+The verified Render project is named `My project` (`prj-dbup2eom7kps73d39i50`), with environments `Production` and `Staging PR48`; these differ from the proposed names. The two services above are reuse candidates, not approved targets: both link `https://github.com/geekammar/nokmel`, not this repository, and their live Neon targets and runtime behavior have not been verified. Their existing `onrender.com` URLs are the canonical URL candidates; do not create duplicate persistent Staging or Production services before reviewing whether these can be safely repointed. The Render services currently use `./Dockerfile`; this repository has no root `Dockerfile`, so a repo change also needs an approved switch to its supported Node/Next build and start commands. One public app URL per environment remains the target. Telegram ingress URLs are a distinct existing integration surface and require a separately reviewed cutover.
+
+The `Staging PR48` environment also contains four suspended branch services: `nokmel-buyer-lang-qa-pr59` (`srv-dc3jiiff3r2c738okfsg`), `nokmel-cod-qa-pr57` (`srv-dc2vp7s9v7es73ev8p60`), `nokmel-cod-qa-pr58` (`srv-dc3e469ksfps739ru1ng`), and `rabet-pr48-staging` (`srv-dc0ussom7kps73dgkpog`). Preserve them until ownership, dependencies, stored configuration, and deletion costs are checked and an exact deletion manifest is approved. No PR-preview or branch service is proposed for the target state.
 
 ## CI and Staging
 
-- Required PR CI jobs: `verify`, `postgres`, `catalog`, `managed-bot`, and `conversations`. Current GitHub reads show no branch protection or ruleset on `main`; configure required checks before relying on automatic Staging releases.
+- Required PR CI jobs: `verify`, `postgres`, `catalog`, `managed-bot`, and `conversations`. Current GitHub reads show no branch protection or ruleset on `main`; an owner must approve and configure required checks before relying on automatic Staging releases.
 - Configure the Render Git-backed Staging service on `main` with **After CI Checks Pass**, with service previews disabled. This is the sole Staging deploy trigger; GitHub Actions must not also call a deploy hook or Render deploy API.
-- Render's `checksPass` accepts GitHub conclusions `success`, `neutral`, or `skipped`, and does not deploy if no checks are detected. Required branch protection is a separate merge gate.
+- Render's `checksPass` waits for all detected checks on the commit; `success`, `neutral`, and `skipped` count as passed, while any failed check blocks the deploy. It also does not deploy if no checks are detected. PR #135's five GitHub Actions jobs passed on run `50349443851`, but the separate Vercel check was observed failing with `Account is blocked`; confirm the check is passing or no longer reported on the exact `main` commit before expecting Render to deploy. Required branch protection is a separate merge gate and needs owner approval.
 - Set the workspace overlapping deploy policy to **Wait**. Render serializes deploys per service. Confirm that a newer main SHA supersedes a queued older release before accepting Staging success.
 - Record full source SHA, CI run URL, Render deploy ID and state, `/api/healthz` response, and runtime SHA. Health must return the exact 40-character SHA; null or mismatch fails acceptance. This app now reads Render's documented runtime `RENDER_GIT_COMMIT` variable.
 - Build, deploy, health, or SHA failure is a failed release and must be reported. Never deploy migrations or change Telegram/provider settings from the application release path.
@@ -54,3 +56,12 @@ Project `nokmel`, environment names `staging`/`production`, and service-name ava
 - [Projects and environment isolation](https://render.com/docs/projects)
 - [Health checks](https://render.com/docs/health-checks)
 - [Environment variables](https://render.com/docs/configure-environment-variables)
+
+## Existing Render inventory (read-only, 2026-12-18)
+
+- Workspace `My Workspace` (`tea-db9st3gm7kps73ek9op0`); project and environment IDs/names are listed above. The project currently has no Render Postgres, Key Value, environment groups, or Blueprint associations. Workspace billing, current charges, credits, custom domains, and external dependency ownership were not available from the CLI/API inventory and remain unverified.
+- Production candidate `Nokmel`: `0.5c-512mb` plan, auto-deploy off, Dockerfile `./Dockerfile`, `/api/healthz`, latest live deploy SHA `28c1c1572e53771259924bd2c4e51812de59ad11` (manual, 2026-11-22). Its environment is unprotected, permits `0.0.0.0/0`, and has cross-environment network isolation off.
+- Staging candidate `nokmel-cod-staging`: Free plan, `checksPass`, Dockerfile `./Dockerfile`, `/api/healthz`, latest live deploy SHA `235e6e18cdc66ba30f1b46833ed4d0336daa3e28` (2026-11-29). Its environment is unprotected, permits `0.0.0.0/0`, and has cross-environment network isolation off. Free service cold-start and usage limits remain relevant.
+- Both active services use `https://github.com/geekammar/nokmel`, not this PR's repository `https://github.com/geekammar/nokmel-project`. The four suspended services are listed above. No Render workflows, disks, custom domains, Postgres, Key Value, or environment groups were returned by read-only inventory. Environment-variable key names were inspected without reading or recording values; they differ between services and do not establish correct secret or database isolation.
+- The application repository contains the notification scheduler endpoint and runner, but its root `vercel.json` has no cron schedule. The separate `telegram-ingress/vercel.json` disables Git deployments. The actual scheduler invocation, Telegram destinations, external databases, storage, and provider dependencies remain unverified; do not create a Render worker or cron service based on source files alone.
+- Current public list prices show the existing `0.5c-512mb` Production plan at $7/month and the Free Staging plan at $0/month before usage overages. Reusing these candidates would add no new service line item, with an indicative baseline of $7/month; this is not an account invoice or proof that the services can host this repository. An always-on paid Staging service at the same smallest listed plan would add about $7/month. Account plan, credits, accrued charges, bandwidth/build usage, and actual bill remain unverified. The prior $75/month proposal is not justified by this inventory.
