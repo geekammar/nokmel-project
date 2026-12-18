@@ -2,7 +2,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { evaluateRoutePolicy, isRouteHostRestricted } from "../../src/http/route-policy";
 
 const canonical = {
-  requestOrigin: "https://staging.example.test",
   hostHeader: "staging.example.test",
 };
 
@@ -39,7 +38,6 @@ test("allows protected routes only on the configured canonical host", () => {
   expect(evaluateRoutePolicy({ pathname: "/en/admin", ...canonical })).toMatchObject({ allowed: true });
   expect(evaluateRoutePolicy({
     pathname: "/ar/login",
-    requestOrigin: "https://other.example.test",
     hostHeader: "other.example.test",
   })).toMatchObject({ allowed: false, reason: "host_mismatch" });
 });
@@ -64,7 +62,6 @@ test("does not let Host or forwarded headers authorize a different request host"
   vi.stubEnv("APP_ORIGIN", "https://staging.example.test");
   expect(evaluateRoutePolicy({
     pathname: "/api/stores/store/settings",
-    requestOrigin: "https://attacker.example.test",
     hostHeader: "attacker.example.test",
     forwardedHost: "staging.example.test",
     forwardedProto: "https",
@@ -88,7 +85,6 @@ test("does not add a gate during the existing local development workflow", () =>
   vi.stubEnv("APP_ORIGIN", undefined);
   expect(evaluateRoutePolicy({
     pathname: "/ar/app/stores/123",
-    requestOrigin: "http://localhost:3000",
     hostHeader: "localhost:3000",
   })).toMatchObject({ protected: true, allowed: true, reason: "disabled" });
 });

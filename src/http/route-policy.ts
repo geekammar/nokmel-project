@@ -1,6 +1,5 @@
 export type RoutePolicyInput = {
   pathname: string;
-  requestOrigin: string;
   hostHeader?: string | null;
   forwardedHost?: string | null;
   forwardedProto?: string | null;
@@ -61,17 +60,6 @@ export function evaluateRoutePolicy(input: RoutePolicyInput): RoutePolicyDecisio
   const expected = canonicalOrigin();
   if (!expected) {
     return { protected: true, allowed: false, reason: "missing_canonical_origin" };
-  }
-
-  let requested: URL;
-  try {
-    requested = new URL(input.requestOrigin);
-  } catch {
-    return { protected: true, allowed: false, reason: "host_mismatch" };
-  }
-
-  if (requested.origin !== expected.origin) {
-    return { protected: true, allowed: false, reason: "host_mismatch" };
   }
 
   const host = exactHeaderValue(input.hostHeader);

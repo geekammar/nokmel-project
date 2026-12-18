@@ -26,7 +26,9 @@ gate to these route families:
 | `/api/media/**` | No host gate | Route-specific media access and content controls |
 
 The gate uses `APP_ORIGIN` only as the configured canonical origin and checks
-the request origin and `Host`. If `X-Forwarded-Host` or `X-Forwarded-Proto` is
+the incoming `Host`. Next.js can construct `request.nextUrl` from an internal
+server name rather than the public host, so that derived URL is deliberately
+not used for this decision. If `X-Forwarded-Host` or `X-Forwarded-Proto` is
 present, it must agree with the configured canonical host and protocol. These
 headers never grant access. A missing or malformed `APP_ORIGIN` denies every
 protected route in production. Local development keeps the prior behavior;

@@ -7,7 +7,6 @@ export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const routePolicy = evaluateRoutePolicy({
     pathname,
-    requestOrigin: request.nextUrl.origin,
     hostHeader: request.headers.get("host"),
     forwardedHost: request.headers.get("x-forwarded-host"),
     forwardedProto: request.headers.get("x-forwarded-proto"),
