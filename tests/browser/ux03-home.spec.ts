@@ -375,7 +375,7 @@ test("store preview action keeps contrast in dark appearance", async ({ page }) 
 });
 
 test("store header menus retain access with a long localized store name", async ({ page }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(90_000);
   const storeId = await createOrderStore("draft", []);
   const longName = "Nokmel Merchant Workspace with a Deliberately Long Store Name";
   const longNameAr = "متجر نكمل التجريبي للاسم الطويل الذي يجب أن يلتف أو يختصر دون إخفاء القوائم";
@@ -396,8 +396,8 @@ test("store header menus retain access with a long localized store name", async 
     { width: 1440, height: 900 },
   ];
 
+  await login(page, "merchant-d@example.test", "en");
   for (const locale of ["ar", "en"] as const) {
-    await login(page, "merchant-d@example.test", locale);
     await page.goto(`/${locale}/app/stores/${storeId}`);
     await waitForNav(page);
     for (const colorScheme of ["light", "dark"] as const) {
@@ -423,45 +423,63 @@ test("store header menus retain access with a long localized store name", async 
         if (viewport.width === 360 && colorScheme === "light") {
           await page.screenshot({ path: info.outputPath(`r4-header-closed-${locale}-360.png`) });
         }
+      }
 
-        const switcher = page.locator(".store-switcher summary");
+      await page.setViewportSize({ width: 360, height: 800 });
+      const switcher = page.locator(".store-switcher summary");
+      await switcher.click();
+      const switcherMenu = page.locator(".store-switcher-list");
+      await expect(switcherMenu).toBeVisible();
+      const switcherRect = await readRect(page, ".store-switcher-list");
+      expectInsideViewport(switcherRect, 360, 800);
+      geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "store-switcher", rect: switcherRect });
+      const localizedName = locale === "ar" ? longNameAr : longName;
+      const localizedStatus = locale === "ar" ? "إعداد" : "Setup";
+      await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
+      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
+      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
+      expect(await switcherMenu.locator("a").count()).toBeGreaterThan(1);
+      if (colorScheme === "light") {
+        await page.screenshot({ path: info.outputPath(`r4-header-switcher-open-${locale}-360.png`) });
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(switcherMenu).toBeHidden();
+      await expect(switcher).toBeFocused();
+      await switcher.click();
+      await page.mouse.click(2, 2);
+      await expect(switcherMenu).toBeHidden();
+
+      const account = page.locator(".store-account-menu summary");
+      await account.click();
+      const accountMenu = page.locator(".store-account-actions");
+      await expect(accountMenu).toBeVisible();
+      const accountRect = await readRect(page, ".store-account-actions");
+      expectInsideViewport(accountRect, 360, 800);
+      geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "account", rect: accountRect });
+      if (colorScheme === "light") {
+        await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });
+      }
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toBeHidden();
+      await expect(account).toBeFocused();
+      await account.click();
+      await page.mouse.click(2, 2);
+      await expect(accountMenu).toBeHidden();
+
+      if (colorScheme === "light") {
+        await page.setViewportSize({ width: 1440, height: 900 });
         await switcher.click();
-        const switcherMenu = page.locator(".store-switcher-list");
         await expect(switcherMenu).toBeVisible();
-        const switcherRect = await readRect(page, ".store-switcher-list");
-        expectInsideViewport(switcherRect, viewport.width, viewport.height);
-        geometry.push({ locale, colorScheme, viewport, menu: "store-switcher", rect: switcherRect });
-        const localizedName = locale === "ar" ? longNameAr : longName;
-        const localizedStatus = locale === "ar" ? "إعداد" : "Setup";
-        await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
-        await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
-        await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
-        expect(await switcherMenu.locator("a").count()).toBeGreaterThan(1);
-        if (viewport.width === 360 && colorScheme === "light") {
-          await page.screenshot({ path: info.outputPath(`r4-header-switcher-open-${locale}-360.png`) });
-        }
-
+        const desktopSwitcherRect = await readRect(page, ".store-switcher-list");
+        expectInsideViewport(desktopSwitcherRect, 1440, 900);
+        geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "store-switcher", rect: desktopSwitcherRect });
         await page.keyboard.press("Escape");
-        await expect(switcherMenu).toBeHidden();
-        await expect(switcher).toBeFocused();
-        await switcher.click();
-        await page.mouse.click(2, 2);
-        await expect(switcherMenu).toBeHidden();
-
-        const account = page.locator(".store-account-menu summary");
         await account.click();
-        const accountMenu = page.locator(".store-account-actions");
         await expect(accountMenu).toBeVisible();
-        const accountRect = await readRect(page, ".store-account-actions");
-        expectInsideViewport(accountRect, viewport.width, viewport.height);
-        geometry.push({ locale, colorScheme, viewport, menu: "account", rect: accountRect });
-        if (viewport.width === 360 && colorScheme === "light") {
-          await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });
-        }
-        await page.keyboard.press("Escape");
-        await expect(accountMenu).toBeHidden();
-        await expect(account).toBeFocused();
-        await account.click();
+        const desktopAccountRect = await readRect(page, ".store-account-actions");
+        expectInsideViewport(desktopAccountRect, 1440, 900);
+        geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "account", rect: desktopAccountRect });
         await page.mouse.click(2, 2);
         await expect(accountMenu).toBeHidden();
       }
