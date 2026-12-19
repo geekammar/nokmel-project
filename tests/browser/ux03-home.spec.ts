@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
@@ -28,6 +29,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  await waitForHydration(page);
   const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
   await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
@@ -85,7 +87,7 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(steps).toHaveCount(5);
   await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "قسم ومنتج منشور" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "بوت المتجر متصل" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت الإشعارات" })).toContainText("اختياري");
   await expect(page.getByText("مكتملة")).toHaveCount(0);
@@ -196,8 +198,10 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
 
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await expect(page.locator(".store-header")).toContainText("Store B");
-  await expect(page.locator(".home-card-next")).toContainText("Store bot connected");
-  await expect(page.locator(".home-card-next")).toContainText("Open Telegram settings");
+  await expect(page.locator(".home-card-next")).toContainText("Store bot not connected");
+  await expect(page.locator(".home-card-action")).toHaveText("Connect your bot");
+  await expect(page.locator(".home-quick-actions").getByRole("link", { name: "Add product" }))
+    .toHaveAttribute("href", /\/products\?new=1$/);
   await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
@@ -225,12 +229,21 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
         await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);
       }
 
-      await db.update(channelConnections).set({ providerVerifiedAt: new Date() })
+      await db.update(channelConnections).set({ status: "linking" })
+        .where(eq(channelConnections.id, connection.id));
+      await page.goto(`/en/app/stores/${storeId}`);
+      await expect(page.locator("[aria-current=step] .home-step-bot-linking"))
+        .toHaveText("Waiting for link confirmation");
+      await expect(page.locator(".home-card-next")).toContainText("Continue link confirmation");
+
+      await db.update(channelConnections).set({ status: "active", providerVerifiedAt: new Date() })
         .where(eq(channelConnections.id, connection.id));
       const base = `/en/app/stores/${storeId}`;
       await page.goto(base);
       await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/preview`);
       await expect(page.locator(".home-step-done .home-step-bot-connected")).toHaveText("Connected");
+      await expect(page.locator(".home-step-done", { has: page.locator(".home-step-bot-connected") }))
+        .toContainText("Store bot connected");
     } finally {
       await db.delete(channelConnections).where(eq(channelConnections.id, connection.id));
     }
@@ -253,8 +266,10 @@ test("an active store with nothing to do shows the nearest action instead of zer
 
   await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "إضافة منتج", exact: true }))
+    .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeId}/products\\?new=1$`));
   await page.getByRole("link", { name: "إضافة منتج", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products\\?new=1$`));
 
   // Orders: one empty state, not two repeated "no orders" messages.
   await page.goto(`/ar/app/stores/${storeId}/orders`);
@@ -343,6 +358,48 @@ test("store preview action keeps contrast in dark appearance", async ({ page }) 
   await expect(preview).toBeVisible();
   await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
   await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
+});
+
+test("store header menus retain access with a long localized store name", async ({ page }, info) => {
+  const storeId = await createOrderStore("draft", []);
+  const longName = "Nokmel Merchant Workspace with a Deliberately Long Store Name";
+  const longNameAr = "متجر نكمل التجريبي للاسم الطويل الذي يجب أن يلتف أو يختصر دون إخفاء القوائم";
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    await db.update(stores).set({ name: longName, nameAr: longNameAr, nameEn: longName })
+      .where(eq(stores.id, storeId));
+  } finally {
+    await close();
+  }
+
+  mkdirSync(info.outputDir, { recursive: true });
+  await login(page, "merchant-d@example.test", "en");
+  await page.goto(`/en/app/stores/${storeId}`);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(page.locator(".store-header-name")).toContainText(longName);
+  await expectNoHorizontalScroll(page, 360);
+  await page.screenshot({ path: info.outputPath("header-long-name-360.png") });
+
+  const switcher = page.locator(".store-switcher summary");
+  await switcher.focus();
+  await switcher.press("Enter");
+  const switcherMenu = page.locator(".store-switcher-list");
+  await expect(switcherMenu).toBeVisible();
+  await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(longName);
+  await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText("Setup");
+  await expectNoHorizontalScroll(page, 360);
+  await page.screenshot({ path: info.outputPath("header-switcher-open-360.png") });
+
+  await switcher.press("Enter");
+  await expect(switcherMenu).toBeHidden();
+  await page.locator(".store-account-menu summary").click();
+  await expect(page.locator(".store-account-actions")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "App appearance" })).toBeVisible();
+  await expect(page.locator('.store-account-actions a[lang="ar"]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath("header-account-open-360.png") });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: info.outputPath("header-long-name-1440.png") });
 });
 
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {

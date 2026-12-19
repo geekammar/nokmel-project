@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
@@ -6,7 +5,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { AppError } from "@/modules/identity";
 import { requireUserPage } from "../../../_lib/page-session";
-import { AttentionSection, DraftSetupSection } from "./home-sections";
+import { AttentionSection, DraftSetupSection, HomeQuickActions } from "./home-sections";
 import { loadHomeViewModel } from "./home-view-model";
 import { PageHeading } from "@/ui/dashboard-primitives";
 
@@ -55,7 +54,6 @@ export default async function StoreHomePage({
       <PageHeading
         className="section-heading workspace-heading store-heading"
         title={<bdi>{dashboard.home.title}</bdi>}
-        description={dashboard.home.description}
         status={(
           <>
             <span className={`badge badge-${model.kind}`}>
@@ -72,13 +70,13 @@ export default async function StoreHomePage({
       {model.kind === "active" ? (
         <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
       ) : null}
-      {model.kind !== "draft" || model.next.key !== "preview" ? (
-        <div className="top-actions">
-          <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/preview`}>
-            {copy.common.preview}
-          </Link>
-        </div>
-      ) : null}
+      <HomeQuickActions
+        locale={locale}
+        storeId={storeId}
+        copy={dashboard}
+        canAddProduct={model.kind === "active" || (model.kind === "draft" && !model.steps.catalogNeedsCategory)}
+        showPreview={model.kind !== "draft" || model.next.key !== "preview"}
+      />
     </div>
   );
 }

@@ -30,6 +30,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
 
 async function submitLogin(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
+  await waitForHydration(page);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
   const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
   // Login keeps submit disabled until React can record the credentials.
@@ -72,14 +73,14 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 }
 
-test("the shell shows the store name and status with four named destinations and aria-current", async ({ page }) => {
+test("the shell shows store identity and four named destinations with aria-current", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test", "en");
   await openStore(page, "Store A", "en");
 
   // Store identity stays in the shell; the route heading names the destination.
   await expect(page.locator(".store-header")).toContainText("Store A");
-  await expect(page.locator(".store-header")).toContainText("Active");
+  await expect(page.locator(".store-header-context")).not.toContainText("Active");
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
 
   // Four named destinations with icons and text; the active one is marked.
@@ -97,6 +98,7 @@ test("the shell shows the store name and status with four named destinations and
   await storeSwitcher.press("Enter");
   const currentStoreLink = page.locator(".store-switcher-list a[aria-current=page]");
   await expect(currentStoreLink).toContainText("Store A");
+  await expect(currentStoreLink).toContainText("Active");
   await expect(currentStoreLink).toHaveAttribute("href", new RegExp(`/app/stores/${storeIdOf(page)}$`));
   await expect(page.locator(".store-switcher-list .store-switcher-back")).toHaveAttribute("href", "/en/app");
   await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");

@@ -86,12 +86,9 @@ export function StoreHeader({
       </Link>
       <p className="store-header-context">
         {storeName !== null && storeStatus !== null ? (
-          <>
-            <span className="store-header-name" dir="auto">
-              {storeName}
-            </span>
-            <span className={`badge badge-${storeStatus}`}>{labels[storeStatus]}</span>
-          </>
+          <span className="store-header-name" dir="auto">
+            {storeName}
+          </span>
         ) : <Link className="store-header-back" href={`/${locale}/app`}>{backToStores}</Link>}
       </p>
       {storeName !== null ? (
