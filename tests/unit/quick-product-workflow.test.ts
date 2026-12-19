@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { finishQuickProduct, type QuickAttempt } from "../../src/ui/quick-product-workflow";
+import { decodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "../../src/ui/quick-product-workflow";
 
 const initial: QuickAttempt = {
   intent: "publish",
@@ -69,4 +69,18 @@ describe("quick product workflow", () => {
     expect(id).toBe("p");
     expect(publish).not.toHaveBeenCalled();
   });
+});
+
+
+it("requires an explicit action and will not publish on a missing submitter",()=>{
+  expect(explicitQuickIntent("publish")).toBe("publish");expect(explicitQuickIntent("draft")).toBe("draft");
+  for(const value of [null, undefined, "", "retry"]) expect(explicitQuickIntent(value)).toBeNull();
+});
+it("rejects broken recovery records and only replays the application field allowlist",()=>{
+  const valid={...initial,createKey:"11111111-1111-4111-8111-111111111111",publishKey:"22222222-2222-4222-8222-222222222222"};
+  expect(decodeQuickAttempt(JSON.stringify({...valid,input:{...valid.input,unexpected:"drop"}}))).toEqual(valid);
+  expect(decodeQuickAttempt("invalid-json")).toBeNull();
+  expect(decodeQuickAttempt(JSON.stringify({...valid,saved:{id:"../other",revision:0}}))).toBeNull();
+  expect(decodeQuickAttempt(JSON.stringify({...valid, input:{...valid.input,imageMediaIds:["not-an-id"]}}))).toBeNull();
+  expect(decodeQuickAttempt(JSON.stringify({...valid,publishKey:valid.createKey}))).toBeNull();
 });

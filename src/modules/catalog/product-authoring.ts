@@ -20,7 +20,10 @@ function locale(value: unknown, field: string): Locale {
 /** A locale is a property of authored content, not of this request's dashboard. */
 export function parseProductContent(input: ProductContentInput, mode: "create" | "update") {
   const legacy = [input.nameAr, input.nameEn, input.descriptionAr, input.descriptionEn].some(v => v !== undefined);
-  const canonical = [input.name, input.nameLocale, input.description, input.descriptionLocale].some(v => v !== undefined);
+  // Old write callers can spread the expanded read view over an unchanged
+  // bilingual product. Its nullable canonical columns are not authored fields.
+  const canonical = [input.name, input.nameLocale, input.description, input.descriptionLocale]
+    .some(v => v !== undefined && v !== null);
   if (legacy && canonical) throw new AppError("invalid_input", 400, { field: "name" });
   const values: MutableContent = {};
   if (legacy) {

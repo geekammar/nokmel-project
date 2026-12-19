@@ -724,6 +724,10 @@ test("canonical name travels from cart to exact quote and immutable order withou
     set name = ${text}, name_locale = 'ar', name_ar = null, name_en = null
     where id = ${setup.product.id}`);
   await rename("شاي أصلي");
+  const english = await getBuyerCatalog(db, setup.storeId, { locale: "en", query: "أصلي" });
+  expect(english.items).toHaveLength(1);
+  expect(english.items[0]).toMatchObject({ id: setup.product.id, name: "شاي أصلي", nameLocale: "ar" });
+  expect((await getBuyerCatalog(db, setup.storeId, { locale: "ar", query: "Classic tea" })).items).toEqual([]);
   const quote = await addDetailsAndPrepare(actor, setup, { quantity: 2 });
   expect((await getBuyerCart(db, actor)).items[0]?.productName).toEqual({ name: "شاي أصلي", nameLocale: "ar" });
   expect(quote.lines[0]).toMatchObject({ name: "شاي أصلي", nameLocale: "ar", lineTotalMinor: 25_000 });

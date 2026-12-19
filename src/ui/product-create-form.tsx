@@ -14,7 +14,7 @@ import {
   useProductCategoryDialog,
 } from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
-import { type ContentLocale, finishQuickProduct, type QuickAttempt } from "./quick-product-workflow";
+import { type ContentLocale, decodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "./quick-product-workflow";
 import { StateMessage } from "./state-message";
 import { useProductGallery } from "./use-product-gallery";
 
@@ -110,6 +110,7 @@ export function ProductCreateForm({
   const [ready, setReady] = useState(false);
   const [restored, setRestored] = useState(false);
   const [attempt, setAttempt] = useState<QuickAttempt | null>(null);
+  const [corruptRecovery, setCorruptRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState<{ code: string; field?: string } | null>(null);
@@ -134,18 +135,15 @@ export function ProductCreateForm({
   useEffect(() => {
     function hydrate() {
       const previous = readDraft(draftKey, primaryLocale);
-      const pending = readStored<QuickAttempt>(recoveryKey);
+      let recovery: string | null = null;
+      try { recovery = sessionStorage.getItem(recoveryKey); } catch { /* No browser storage. */ }
+      const pending = recovery === null ? null : decodeQuickAttempt(recovery);
+      setCorruptRecovery(recovery !== null && pending === null);
       if (previous) {
         setDraft(previous);
         setRestored(true);
       }
-      if (
-        pending?.input &&
-        (pending.intent === "draft" || pending.intent === "publish") &&
-        typeof pending.createKey === "string" &&
-        typeof pending.publishKey === "string"
-      )
-        setAttempt(pending);
+      if (pending) setAttempt(pending);
       setReady(true);
     }
     hydrate();
@@ -187,7 +185,7 @@ export function ProductCreateForm({
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || disabled || lock.current) return;
+    if (!ready || disabled || corruptRecovery || lock.current) return;
     let current = attempt;
     if (!current) {
       const priceMinor = parseMoneyInput(draft.price);
@@ -196,11 +194,13 @@ export function ProductCreateForm({
       if (!priceMinor || priceMinor < 0) return notify("invalid_input", "priceMinor");
       if (trackingEnabled && (!draft.stock.trim() || !Number.isSafeInteger(onHand) || onHand < 0))
         return notify("invalid_input", "onHand");
+      const button = (event.nativeEvent as SubmitEvent).submitter;
+      const intent = explicitQuickIntent(button instanceof HTMLButtonElement ? button.value : null);
+      if (!intent) return;
       const imageMediaIds = gallery.beginSave();
       if (!imageMediaIds) return;
-      const button = (event.nativeEvent as SubmitEvent).submitter;
       current = {
-        intent: button instanceof HTMLButtonElement && button.value === "draft" ? "draft" : "publish",
+        intent,
         createKey: crypto.randomUUID(),
         publishKey: crypto.randomUUID(),
         input: {
@@ -269,7 +269,7 @@ export function ProductCreateForm({
       setBusy(false);
     }
   }
-  const readonly = disabled || busy || !!attempt || !ready;
+  const readonly = disabled || busy || !!attempt || corruptRecovery || !ready;
   const languageOptions = (
     <>
       <option value="ar">{labels.locale.ar}</option>
@@ -433,6 +433,13 @@ export function ProductCreateForm({
         {attempt && !busy && (
           <StateMessage kind="info">{attempt.saved ? f.publishRecovery : f.saveRecovery}</StateMessage>
         )}
+        {corruptRecovery && <div>
+          <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>
+          <div className="button-row">
+            <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>{copy.backToProducts}</Link>
+            <button type="button" className="button button-secondary" onClick={() => { writeStored(recoveryKey,null);setCorruptRecovery(false); }}>{f.reviewedRecovery}</button>
+          </div>
+        </div>}
         <div className="button-row product-create-actions">
           {attempt && !busy ? (
             <>

@@ -33,6 +33,8 @@ export type CatalogCopy = {
       publishRecovery: string;
       saveRecovery: string;
       retry: string;
+      recoveryDamaged: string;
+      reviewedRecovery: string;
       oldContent: string;
       detailsTitle: string;
       advancedTitle: string;
@@ -253,6 +255,8 @@ const ar: CatalogCopy = {
       publishRecovery: "تم حفظ المنتج. أعد محاولة النشر أو افتح المنتج لمراجعته.",
       saveRecovery: "لم نتأكد من نتيجة الحفظ. أعد المحاولة للتحقق من نفس المنتج دون إنشاء نسخة ثانية.",
       retry: "إعادة المحاولة",
+      recoveryDamaged: "تعذّر استرجاع نتيجة المحاولة السابقة. راجع قائمة المنتجات قبل بدء محاولة جديدة.",
+      reviewedRecovery: "راجعت المنتجات، ابدأ محاولة جديدة",
       oldContent: "المحتوى السابق محفوظ للقراءة حتى تتم مراجعته. يمكنك تعديل السعر وباقي الإعدادات.",
       detailsTitle: "تفاصيل إضافية",
       advancedTitle: "خيارات متقدمة",
@@ -484,6 +488,8 @@ const en: CatalogCopy = {
       publishRecovery: "Your product was saved. Retry publication or open the product to review it.",
       saveRecovery: "The save hasn’t been confirmed. Retry to check the same product without creating another.",
       retry: "Retry",
+      recoveryDamaged: "The last save could not be recovered. Check your products before starting another attempt.",
+      reviewedRecovery: "I checked my products; start a new attempt",
       oldContent: "Previous content is read-only until reviewed. You can still change prices and other settings.",
       detailsTitle: "Additional details",
       advancedTitle: "Advanced options",

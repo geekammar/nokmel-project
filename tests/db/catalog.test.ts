@@ -776,3 +776,24 @@ test("canonical search and product detail expose per-field languages without lea
   expect((await getBuyerCatalog(db, storeA, {locale:"ar",query:"Floral"})).items).toHaveLength(1);
   expect((await getBuyerCatalog(db, storeA, {locale:"ar",query:"وصف"})).items).toHaveLength(0);
 });
+
+test("legacy spread edits accept absent canonical content but reject mixed authoring", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const old = await productFor(merchantA, storeA, categoryA.id, "legacy-projection");
+  const [expanded] = await db.select().from(products).where(eq(products.id, old.id));
+  expect(expanded).toMatchObject({ name: null, nameLocale: null, description: null, descriptionLocale: null });
+  const edit = { ...old, ...expanded, productId: old.id, expectedRevision: old.revision,
+    priceMinor: 13000, operationKey: randomUUID() };
+  for (const mixed of [
+    { name: "new content" }, { nameLocale: "ar" },
+    { description: "" }, { descriptionLocale: "en" },
+  ]) {
+    await expect(updateProduct(db, merchantA, { ...edit, ...mixed }))
+      .rejects.toMatchObject({ code: "invalid_input", field: "name" });
+  }
+  expect(await updateProduct(db, merchantA, edit)).toMatchObject({
+    revision: old.revision + 1, priceMinor: 13000, nameAr: old.nameAr, nameEn: old.nameEn,
+  });
+  const [retained] = await db.select().from(products).where(eq(products.id, old.id));
+  expect(retained).toMatchObject({ name: null, nameLocale: null, description: null, descriptionLocale: null });
+});
