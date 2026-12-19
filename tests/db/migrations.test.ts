@@ -1541,3 +1541,40 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
     await adminDb.close();
   }
 });
+
+test("0034 expands only product content; preserves legacy data and never infers an original", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-original-content-"));
+  try {
+    await copyLegacyMigrations(legacy, 33);
+    const database = await createDisposableDatabase("original_content", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const id = fixture.product.id;
+      await db.execute(sql`update products set description_ar = '', description_en = 'Only English' where id = ${id}`);
+      const snapshot = () => db.execute(sql`
+        select to_jsonb(p) - array['name','description','name_locale','description_locale'] as product,
+          (select to_jsonb(o) from orders o where id = ${fixture.order.id}) as historic_order,
+          (select lines from checkout_quotes q where q.id = (select quote_id from orders where id = ${fixture.order.id})) as quote_lines
+        from products p where p.id = ${id}`);
+      const before = await snapshot();
+      await migrateDatabase(database.url, migrations);
+      expect(await snapshot()).toEqual(before);
+      expect(await db.execute(sql`select name, description, name_locale, description_locale from products where id = ${id}`))
+        .toEqual([{ name: null, description: null, name_locale: null, description_locale: null }]);
+      // Old writers can still update or insert; a valid canonical candidate is
+      // independent of both existing translations and the interface locale.
+      await db.execute(sql`update products set name_en = 'Renamed old field' where id = ${id}`);
+      await db.execute(sql`insert into products (store_id, category_id, name_ar, name_en, created_by, slug)
+        select store_id, category_id, 'قديم', 'Legacy', created_by, 'legacy-writer' from products where id = ${id}`);
+      await expect(db.execute(sql`update products set name = 'Unpaired' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set name_locale = 'ar' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set name = repeat('a',81), name_locale = 'ar' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set description_locale = 'en' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set description = repeat('a',1001), description_locale = 'en' where id = ${id}`)).rejects.toThrow();
+      await db.execute(sql`update products set name = 'اسم', name_locale = 'ar', description = 'English', description_locale = 'en' where id = ${id}`);
+      expect(await db.execute(sql`select name_ar, name_en, description_ar, description_en from products where id = ${id}`))
+        .toEqual([{ name_ar: "منتج", name_en: "Renamed old field", description_ar: "", description_en: "Only English" }]);
+    } finally { await close(); await database.drop(); }
+  } finally { await rm(legacy, { recursive: true, force: true }); }
+});
