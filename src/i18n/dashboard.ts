@@ -7,12 +7,13 @@ export type DashboardCopy = {
     orders: string;
     conversations: string;
     products: string;
-    settings: string;
+    myStore: string;
   };
   header: {
     skipToContent: string;
     backToStores: string;
     account: string;
+    switchStore: string;
   };
   home: {
     title: string;
@@ -27,13 +28,20 @@ export type DashboardCopy = {
       done: string;
       identity: { label: string; detail: string; action: string };
       catalog: { label: string; detailNoCategory: string; detailHasCategory: string; actionAddCategory: string; actionAddProduct: string };
-      storefrontBot: { label: string; detail: string; action: string };
+      storefrontBot: {
+        label: string;
+        detail: string;
+        action: string;
+        stateLabel: Record<"connected" | "needs-attention" | "linking" | "unlinked", string>;
+        stateAction: Record<"connected" | "needs-attention" | "linking" | "unlinked", string>;
+      };
       botState: { connected: string; "needs-attention": string; linking: string; unlinked: string };
       preview: { label: string; detail: string; action: string };
       notificationBot: { label: string; detail: string; set: string; unset: string };
     };
     attention: {
       title: string;
+      conversations: { detail: string; action: string };
       orders: { detail: string; action: string };
       transfers: { detail: string; action: string };
       emptyDetail: string;
@@ -42,6 +50,7 @@ export type DashboardCopy = {
       calmDetail: string;
       calmAction: string;
     };
+    quickActions: { title: string; addProduct: string; preview: string };
   };
   settings: {
     title: string;
@@ -69,12 +78,13 @@ const ar: DashboardCopy = {
     orders: "الطلبات",
     conversations: "المحادثات",
     products: "المنتجات",
-    settings: "متجري",
+    myStore: "متجري",
   },
   header: {
     skipToContent: "تخطَّ إلى المحتوى",
     backToStores: "متاجري",
     account: "الحساب",
+    switchStore: "تبديل المتجر",
   },
   home: {
     title: "الرئيسية",
@@ -100,9 +110,21 @@ const ar: DashboardCopy = {
         actionAddProduct: "فتح المنتجات",
       },
       storefrontBot: {
-        label: "بوت المتجر متصل",
-        detail: "اربط بوت تيليجرام ليتصفح المشترون المتجر ويقدموا الطلبات.",
-        action: "فتح إعدادات تيليجرام",
+        label: "بوت المتجر",
+        detail: "ليتصفّح المشترون المتجر ويقدّموا الطلبات عبر تيليجرام.",
+        action: "إعداد البوت",
+        stateLabel: {
+          connected: "بوت المتجر متصل",
+          "needs-attention": "بوت المتجر يحتاج إلى متابعة",
+          linking: "جارٍ ربط بوت المتجر",
+          unlinked: "بوت المتجر غير مربوط",
+        },
+        stateAction: {
+          connected: "مراجعة إعدادات البوت",
+          "needs-attention": "مراجعة اتصال البوت",
+          linking: "متابعة تأكيد الربط",
+          unlinked: "اربط بوتك",
+        },
       },
       botState: {
         connected: "متصل",
@@ -124,20 +146,25 @@ const ar: DashboardCopy = {
     },
     attention: {
       title: "يحتاج تدخلك",
+      conversations: {
+        detail: "رسائل تنتظر ردك.",
+        action: "راجع رسائل العملاء",
+      },
       orders: {
-        detail: "طلبات تحتاج إجراءً، بما فيها التحويلات بانتظار المراجعة.",
+        detail: "طلبات تحتاج إلى إجراء.",
         action: "راجع الطلبات",
       },
       transfers: {
-        detail: "إثباتات تحويل أرسلها المشترون وتنتظر قرارك.",
+        detail: "إثباتات تحويل تنتظر مراجعتك.",
         action: "راجع التحويلات",
       },
       emptyDetail: "لم يصل أي طلب بعد. تابع منتجاتك المنشورة للاستعداد لاستقبال الطلبات.",
       emptyPrimary: "إضافة منتج",
       calmTitle: "لا توجد مهام تحتاج تدخلك",
-      calmDetail: "ستظهر هنا الطلبات والتحويلات التي تحتاج إجراءً منك.",
+      calmDetail: "ستظهر هنا المهام الجديدة.",
       calmAction: "عرض كل الطلبات",
     },
+    quickActions: { title: "إجراءات سريعة", addProduct: "إضافة منتج", preview: "معاينة المتجر" },
   },
   settings: {
     title: "متجري",
@@ -199,12 +226,13 @@ const en: DashboardCopy = {
     orders: "Orders",
     conversations: "Conversations",
     products: "Products",
-    settings: "My store",
+    myStore: "My store",
   },
   header: {
     skipToContent: "Skip to content",
     backToStores: "My stores",
     account: "Account",
+    switchStore: "Switch store",
   },
   home: {
     title: "Home",
@@ -230,9 +258,21 @@ const en: DashboardCopy = {
         actionAddProduct: "Open products",
       },
       storefrontBot: {
-        label: "Store bot connected",
-        detail: "Link a Telegram bot so buyers can browse the store and place orders.",
-        action: "Open Telegram settings",
+        label: "Store bot",
+        detail: "Buyers browse the store and place orders through Telegram.",
+        action: "Set up the bot",
+        stateLabel: {
+          connected: "Store bot connected",
+          "needs-attention": "Store bot needs attention",
+          linking: "Store bot linking in progress",
+          unlinked: "Store bot not connected",
+        },
+        stateAction: {
+          connected: "Review bot settings",
+          "needs-attention": "Review bot connection",
+          linking: "Continue link confirmation",
+          unlinked: "Connect your bot",
+        },
       },
       botState: {
         connected: "Connected",
@@ -254,20 +294,25 @@ const en: DashboardCopy = {
     },
     attention: {
       title: "Needs your attention",
+      conversations: {
+        detail: "Messages are waiting for your reply.",
+        action: "Review customer messages",
+      },
       orders: {
-        detail: "Orders that need action, including transfers awaiting review.",
+        detail: "Orders that need action.",
         action: "Review orders",
       },
       transfers: {
-        detail: "Transfer proofs submitted by buyers and waiting for your decision.",
+        detail: "Transfer proofs are waiting for review.",
         action: "Review transfers",
       },
       emptyDetail: "No orders have arrived yet. Check your published products to get ready for orders.",
       emptyPrimary: "Add product",
       calmTitle: "Nothing needs your attention",
-      calmDetail: "Orders and transfers that need your action will show up here.",
+      calmDetail: "New tasks will appear here.",
       calmAction: "View all orders",
     },
+    quickActions: { title: "Quick actions", addProduct: "Add product", preview: "Preview store" },
   },
   settings: {
     title: "My store",

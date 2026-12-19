@@ -54,7 +54,7 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test");
   await openStore(page, "Store A");
-  await expect(page.getByRole("heading", { level: 1, name: "Store A" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await expectPhoneWidth(page);
 
   await page.getByRole("link", { name: "Products", exact: true }).click();

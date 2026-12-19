@@ -13,6 +13,7 @@ import { AppError } from "@/modules/identity";
 import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { StoreLinkPanel } from "@/ui/store-link-panel";
+import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { requireUserPage } from "../../../../_lib/page-session";
 import styles from "./settings.module.css";
 
@@ -158,10 +159,11 @@ export default async function MerchantSettingsPage({
           <ul className="settings-list">
             {entries.map((entry) => (
               <li key={entry.path}>
-                <Link className="settings-link" href={`${settingsHref}/${entry.path}`}>
-                  <span className="settings-link-title">{entry.title}</span>
-                  <span className="muted">{entry.summary}</span>
-                </Link>
+                <SettingsNavigationRow
+                  href={`${settingsHref}/${entry.path}`}
+                  title={entry.title}
+                  description={entry.summary}
+                />
               </li>
             ))}
           </ul>

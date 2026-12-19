@@ -1,7 +1,7 @@
 /* Store shell only. Shared PageHeader account styles live in theme.css. */
 .store-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: .25rem 1rem;
   padding: .375rem clamp(1.125rem, 4vw, 3rem);
@@ -19,10 +19,13 @@
 
 .store-header-brand {
   gap: .5rem;
+  min-inline-size: 0;
   color: var(--action);
   font-weight: 600;
   text-decoration: none;
 }
+
+.store-header-wordmark { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .store-header-context {
   display: flex;
@@ -32,12 +35,37 @@
   margin: 0;
   color: var(--muted);
   font-size: .9375rem;
+  max-inline-size: 32rem;
 }
+
+.store-switcher { position: relative; justify-self: end; }
+.store-switcher summary {
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px;
+  padding-inline: .75rem; border: 1px solid var(--border-control); border-radius: 10px;
+  cursor: pointer; list-style: none; color: var(--text); font-size: .875rem; font-weight: 600;
+}
+.store-switcher summary::-webkit-details-marker { display: none; }
+.store-switcher summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.store-switcher-list {
+  position: absolute; z-index: 25; inset-block-start: calc(100% + .25rem); inset-inline-end: 0;
+  display: grid; gap: .25rem; inline-size: min(22rem, 88vw); max-block-size: min(26rem, calc(100dvh - 5.5rem));
+  overflow: auto; padding: .5rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.store-switcher:not([open]) > .store-switcher-list { display: none; }
+.store-switcher-list a {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-block-size: 44px;
+  padding: .4rem .6rem; border-radius: 8px; color: var(--text); text-decoration: none;
+}
+.store-switcher-list a:hover, .store-switcher-list a[aria-current="page"] { background: var(--surface-selected); }
+.store-switcher-list a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.store-switcher-list a > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.store-switcher-list .badge { flex: none; }
+.store-switcher-back { border-block-end: 1px solid var(--border); border-radius: 0 !important; }
 
 .store-header-back { color: inherit; text-decoration: none; white-space: nowrap; }
 .store-header-back:hover { text-decoration: underline; }
 .store-header-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
-.store-header-context .badge { flex: none; margin-inline-start: 0; }
+.store-header-name { display: block; max-inline-size: 100%; }
 
 .store-account-menu { position: relative; justify-self: end; }
 .store-account-menu summary {
@@ -76,13 +104,35 @@
   border-radius: 12px;
   background: var(--surface);
 }
+.store-account-menu:not([open]) > .store-account-actions { display: none; }
 
 .store-account-actions .text-link { display: flex; align-items: center; min-block-size: 44px; }
 .store-account-actions .button { inline-size: 100%; }
 
 @media (max-width: 47.99rem) {
-  .store-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .store-header {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    column-gap: .5rem;
+  }
   .store-header-brand { justify-self: start; }
   .store-header-context { grid-column: 1 / -1; grid-row: 2; }
-  .store-account-menu { grid-column: 2; grid-row: 1; }
+  .store-switcher,
+  .store-account-menu { position: static; min-inline-size: 0; }
+  .store-switcher { grid-column: 2; grid-row: 1; }
+  .store-account-menu { grid-column: 3; grid-row: 1; }
+  .store-switcher-list,
+  .store-account-actions {
+    position: absolute;
+    inline-size: min(22rem, calc(100vw - 2rem));
+    max-inline-size: calc(100vw - 2rem);
+  }
+  .store-account-actions { inline-size: min(16rem, calc(100vw - 2rem)); }
+  [dir="rtl"] :is(.store-switcher-list, .store-account-actions) {
+    inset-inline-end: auto;
+    inset-inline-start: 0;
+  }
+  .store-switcher summary,
+  .store-account-menu summary { white-space: nowrap; }
+  .store-header-context { max-inline-size: 100%; }
 }

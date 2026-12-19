@@ -19,6 +19,8 @@ Shipping configuration has one canonical merchant surface (`/settings/shipping`,
 
 Review tests/architecture.test.mjs for import restrictions. See package.json and Foundation CI for lint, typecheck, unit, PostgreSQL and focused browser commands. Real Telegram Android acceptance calls for device evidence.
 
+The merchant dashboard shell, its server-scoped store switcher, adaptive home presentation, and shared UI component contracts are documented in [dashboard foundation](features/dashboard-foundation.md). Keep home attention counts and conversation availability server-derived; the client navigation only reflects the localized route.
+
 ### Founder store control (F01-C / F01-R03)
 
 `GET /api/admin/stores/:storeId/control` reads lifecycle, configured intake, effective `acceptingNewOrders`, and `orderIntakeRevision` from one store row. `POST` takes `{ command: "activate" | "pause" | "resume", expectedRevision: number, operationKey: UUID }`. Writes require same-origin, session CSRF and five-minute Founder MFA rechecked in the transaction. Activation is draft → active and reuses the storefront identity, visible catalog and verified buyer-link checklist. A configured bot and an observed working bot remain separate facts. Pause and resume apply only to active stores; suspended lifecycle remains security containment. Merchant settings and merchant-account status do not control this policy.
