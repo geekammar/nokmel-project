@@ -3,6 +3,10 @@ import type { Locale } from "./locale";
 const en = {
   description: "Manage what customers see, how you sell, and how your store connects.",
   back: "Back to My store",
+  settingsSections: "Settings sections",
+  telegramSections: "Telegram bot sections",
+  customerBotHint: "For customers browsing and ordering from your storefront.",
+  merchantBotHint: "For order alerts and updates for you and your team.",
   customerExperience: "Customer experience",
   salesOperations: "Sales operations",
   channels: "Channels & communication",
@@ -43,6 +47,10 @@ const en = {
 const ar: typeof en = {
   description: "أدر ما يراه العملاء وطريقة البيع وقنوات التواصل في متجرك.",
   back: "العودة إلى متجري",
+  settingsSections: "أقسام الإعدادات",
+  telegramSections: "أقسام بوتات تيليجرام",
+  customerBotHint: "للعملاء لتصفّح واجهة المتجر وإرسال الطلبات.",
+  merchantBotHint: "لك ولفريقك لاستلام إشعارات الطلبات والتحديثات.",
   customerExperience: "تجربة العملاء",
   salesOperations: "عمليات البيع",
   channels: "الاتصال والتواصل",
