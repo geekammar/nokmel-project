@@ -467,6 +467,22 @@ test("store header menus retain access with a long localized store name", async 
       await page.mouse.click(2, 2);
       await expect(accountMenu).toBeHidden();
 
+      // Switch directly between the disclosures without dismissing either first.
+      await switcher.click();
+      await expect(switcherMenu).toBeVisible();
+      await account.click();
+      await expect(accountMenu).toBeVisible();
+      await expect(switcherMenu).toBeHidden();
+      await switcher.press("Enter");
+      await expect(switcherMenu).toBeVisible();
+      await expect(accountMenu).toBeHidden();
+      await account.press("Enter");
+      await expect(accountMenu).toBeVisible();
+      await expect(switcherMenu).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toBeHidden();
+      await expect(account).toBeFocused();
+
       if (colorScheme === "light") {
         await page.setViewportSize({ width: 1440, height: 900 });
         await switcher.click();
