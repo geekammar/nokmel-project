@@ -138,6 +138,16 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser:catalog
+      - name: Upload merchant dashboard browser evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: merchant-dashboard-browser-evidence
+          path: |
+            test-results/
+            docs/evidence/ux02/
+          if-no-files-found: ignore
+          retention-days: 7
 
   managed-bot:
     runs-on: ubuntu-latest

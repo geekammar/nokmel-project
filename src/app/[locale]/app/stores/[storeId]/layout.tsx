@@ -8,7 +8,7 @@ import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { conversationsEnabled } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
-import { getStoreSettings } from "@/modules/stores";
+import { getStoreSettings, listStoresForMerchant } from "@/modules/stores";
 import { CSRF_COOKIE } from "@/shared/cookies";
 import { RouteFocus } from "@/ui/route-focus";
 import { StoreHeader } from "@/ui/store-header";
@@ -30,6 +30,7 @@ export default async function StoreWorkspaceLayout({
 
   let storeName: string | null = null;
   let storeStatus: "draft" | "active" | "suspended" | null = null;
+  let stores: Awaited<ReturnType<typeof listStoresForMerchant>> = [];
   if (principal) {
     try {
       const result = await getStoreSettings(database(), principal, storeId);
@@ -37,6 +38,7 @@ export default async function StoreWorkspaceLayout({
         ? result.settings.nameAr || result.settings.name
         : result.settings.nameEn || result.settings.name;
       storeStatus = result.access.storeStatus;
+      stores = await listStoresForMerchant(database(), principal);
     } catch (error) {
       if (
         error instanceof AppError &&
@@ -62,8 +64,10 @@ export default async function StoreWorkspaceLayout({
       </a>
       <StoreHeader
         locale={locale}
+        storeId={storeId}
         storeName={storeName}
         storeStatus={storeStatus}
+        stores={stores}
         csrf={csrf}
         copy={identity.common}
         labels={catalog.labels.storeStatus}
@@ -71,6 +75,7 @@ export default async function StoreWorkspaceLayout({
         isAdmin={principal?.isPlatformAdmin ?? false}
         backToStores={copy.header.backToStores}
         accountLabel={copy.header.account}
+        switchStoreLabel={copy.header.switchStore}
       />
       <div className="store-body">
         <StoreNav

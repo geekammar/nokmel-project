@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { DashboardCopy } from "@/i18n/dashboard";
 
-type NavKey = keyof DashboardCopy["nav"];
+type NavKey = "home" | "orders" | "conversations" | "products" | "myStore";
 
 function NavIcon({ name }: { name: NavKey }) {
   // Simple stroke icons for UI navigation only — these are not the brand mark.
@@ -52,7 +52,7 @@ function NavIcon({ name }: { name: NavKey }) {
           <path d="M12 12v9" />
         </svg>
       );
-    case "settings":
+    case "myStore":
       return (
         <svg {...common}>
           <path d="M4 10h16l-2-5H6l-2 5ZM5 10v9h14v-9M10 19v-5h4v5" />
@@ -136,7 +136,7 @@ export function StoreNav({
       current: pathname === `${base}/products` || pathname.startsWith(`${base}/products/`),
     },
     {
-      key: "settings",
+      key: "myStore",
       href: `${base}/settings`,
       current: pathname === `${base}/settings` || pathname.startsWith(`${base}/settings/`),
     },

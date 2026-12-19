@@ -3,6 +3,7 @@ import { getBuyerCatalog, listCategories } from "@/modules/catalog";
 import { getTelegramChannelStatus } from "@/modules/channels";
 import type { Principal } from "@/modules/identity";
 import { getNotificationDeliveryOverview } from "@/modules/notifications";
+import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import {
   countOrdersNeedingAttention,
   countOrdersNeedingTransferReview,
@@ -56,6 +57,8 @@ export type ActiveHome = {
   /** null when zero — the card is hidden, never a zero panel. */
   attentionOrdersCount: number | null;
   attentionTransfersCount: number | null;
+  attentionConversationsCount: number | null;
+  needsAttention: boolean;
   ordersState: ActiveOrdersState;
 };
 
@@ -149,20 +152,26 @@ export async function loadHomeViewModel(
     };
   }
 
-  const [attentionOrdersCount, attentionTransfersCount] = await Promise.all([
+  const [attentionOrdersCount, attentionTransfersCount, attentionConversationsCount] = await Promise.all([
     countOrdersNeedingAttention(db, principal, storeId),
     countOrdersNeedingTransferReview(db, principal, storeId),
+    conversationsEnabled(storeId)
+      ? listInbox(db, { storeId, actor: { kind: "dashboard", principal }, limit: 1 }).then((inbox) => inbox.waitingForMerchant)
+      : Promise.resolve(0),
   ]);
-  const needsAction = attentionOrdersCount > 0 || attentionTransfersCount > 0;
+  const needsOrderAction = attentionOrdersCount > 0 || attentionTransfersCount > 0;
+  const needsAttention = needsOrderAction || attentionConversationsCount > 0;
   // Only when quiet, distinguish a store with no order history from one with
   // existing orders. This bounded read is for existence, never a total.
-  const hasOrders = needsAction ||
+  const hasOrders = needsOrderAction ||
     (await listMerchantOrders(db, principal, storeId, { limit: 1 })).items.length > 0;
   return {
     kind: "active",
     storeName,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
-    ordersState: needsAction ? "attention" : hasOrders ? "calm" : "none",
+    attentionConversationsCount: attentionConversationsCount > 0 ? attentionConversationsCount : null,
+    needsAttention,
+    ordersState: needsOrderAction ? "attention" : hasOrders ? "calm" : "none",
   };
 }

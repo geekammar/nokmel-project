@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
@@ -28,6 +29,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
   await page.goto(`/${locale}/login`);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  await waitForHydration(page);
   const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
   await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
@@ -64,13 +66,28 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 }
 
+async function readRect(page: Page, selector: string) {
+  return page.locator(selector).evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  });
+}
+
+function expectInsideViewport(rect: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
+  expect(rect.left, "left edge").toBeGreaterThanOrEqual(0);
+  expect(rect.right, "right edge").toBeLessThanOrEqual(width);
+  expect(rect.top, "top edge").toBeGreaterThanOrEqual(0);
+  expect(rect.bottom, "bottom edge").toBeLessThanOrEqual(height);
+}
+
 test("an empty new store shows one next step, the setup details and no zero panels", async ({ page }) => {
   const storeId = await createOrderStore("draft", []);
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-d@example.test", "ar");
   await page.goto(`/ar/app/stores/${storeId}`);
 
-  await expect(page.getByRole("heading", { level: 1, name: "MX-B Orders Fixture" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("MX-B Orders Fixture");
 
   // One primary next step: identity.
   const nextCard = page.locator(".home-card-next");
@@ -84,7 +101,7 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(steps).toHaveCount(5);
   await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "قسم ومنتج منشور" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "بوت المتجر متصل" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت الإشعارات" })).toContainText("اختياري");
   await expect(page.getByText("مكتملة")).toHaveCount(0);
@@ -132,7 +149,8 @@ test("a completed setup step advances the home after a reload", async ({ page })
 
   // The identity step is done and the catalog step is next.
   await page.goto(`/ar/app/stores/${storeId}`);
-  await expect(page.getByRole("heading", { level: 1, name: "متجر ج" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر ج");
   await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
   await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
   await expect(page.getByText("مكتملة")).toHaveCount(1);
@@ -150,7 +168,8 @@ test("a working store shows real attention counts that match the filtered lists"
   await openStore(page, "Store D", "en");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "Store D" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("Store D");
   await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
 
   const ordersCard = page.getByRole("link", { name: /Review orders/ });
@@ -191,9 +210,12 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await login(page, "merchant-b@example.test", "en");
   await openStore(page, "Store B", "en");
 
-  await expect(page.getByRole("heading", { level: 1, name: "Store B" })).toBeVisible();
-  await expect(page.locator(".home-card-next")).toContainText("Store bot connected");
-  await expect(page.locator(".home-card-next")).toContainText("Open Telegram settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("Store B");
+  await expect(page.locator(".home-card-next")).toContainText("Store bot not connected");
+  await expect(page.locator(".home-card-action")).toHaveText("Connect your bot");
+  await expect(page.locator(".home-quick-actions").getByRole("link", { name: "Add product" }))
+    .toHaveAttribute("href", /\/products\?new=1$/);
   await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
@@ -221,12 +243,21 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
         await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);
       }
 
-      await db.update(channelConnections).set({ providerVerifiedAt: new Date() })
+      await db.update(channelConnections).set({ status: "linking" })
+        .where(eq(channelConnections.id, connection.id));
+      await page.goto(`/en/app/stores/${storeId}`);
+      await expect(page.locator("[aria-current=step] .home-step-bot-linking"))
+        .toHaveText("Waiting for link confirmation");
+      await expect(page.locator(".home-card-next")).toContainText("Continue link confirmation");
+
+      await db.update(channelConnections).set({ status: "active", providerVerifiedAt: new Date() })
         .where(eq(channelConnections.id, connection.id));
       const base = `/en/app/stores/${storeId}`;
       await page.goto(base);
       await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/preview`);
       await expect(page.locator(".home-step-done .home-step-bot-connected")).toHaveText("Connected");
+      await expect(page.locator(".home-step-done", { has: page.locator(".home-step-bot-connected") }))
+        .toContainText("Store bot connected");
     } finally {
       await db.delete(channelConnections).where(eq(channelConnections.id, connection.id));
     }
@@ -241,15 +272,18 @@ test("an active store with nothing to do shows the nearest action instead of zer
   await openStore(page, "Store E", "ar");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "متجر هـ" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر هـ");
   // No attention section and no count badges (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
 
   await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "إضافة منتج", exact: true }))
+    .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeId}/products\\?new=1$`));
   await page.getByRole("link", { name: "إضافة منتج", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products$`));
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products\\?new=1$`));
 
   // Orders: one empty state, not two repeated "no orders" messages.
   await page.goto(`/ar/app/stores/${storeId}/orders`);
@@ -264,7 +298,8 @@ test("a store with handled orders shows the quiet state and a link to the order 
   await openStore(page, "Store F", "ar");
   const storeId = storeIdOf(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "متجر و" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر و");
   await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك", exact: true })).toHaveCount(0);
@@ -328,50 +363,196 @@ for (const locale of ["ar", "en"] as const) {
   });
 }
 
+test("store preview action keeps contrast in dark appearance", async ({ page }) => {
+  await login(page, "merchant-d@example.test", "en");
+  await openStore(page, "Store D", "en");
+  await page.emulateMedia({ colorScheme: "dark" });
+
+  const preview = page.locator(".top-actions > .button-secondary");
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
+  await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
+});
+
+test("store header menus retain access with a long localized store name", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const storeId = await createOrderStore("draft", []);
+  const longName = "Nokmel Merchant Workspace with a Deliberately Long Store Name";
+  const longNameAr = "متجر نكمل التجريبي للاسم الطويل الذي يجب أن يلتف أو يختصر دون إخفاء القوائم";
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    await db.update(stores).set({ name: longName, nameAr: longNameAr, nameEn: longName })
+      .where(eq(stores.id, storeId));
+  } finally {
+    await close();
+  }
+
+  mkdirSync(info.outputDir, { recursive: true });
+  const geometry: Array<Record<string, unknown>> = [];
+  const viewports = [
+    { width: 360, height: 800 },
+    { width: 390, height: 844 },
+    { width: 412, height: 915 },
+    { width: 1440, height: 900 },
+  ];
+
+  await login(page, "merchant-d@example.test", "en");
+  for (const locale of ["ar", "en"] as const) {
+    await page.goto(`/${locale}/app/stores/${storeId}`);
+    await waitForNav(page);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        await expectNoHorizontalScroll(page, viewport.width);
+
+        const headerBoxes = await page.evaluate(() => {
+          const selectors = [".store-header-brand", ".store-switcher summary", ".store-account-menu summary"];
+          return selectors.map((selector) => {
+            const rect = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+            return { selector, left: rect.left, right: rect.right };
+          });
+        });
+        for (const first of headerBoxes) {
+          for (const second of headerBoxes) {
+            if (first === second) continue;
+            const overlaps = first.left < second.right && second.left < first.right;
+            expect(overlaps, `${first.selector} overlaps ${second.selector}`).toBe(false);
+          }
+        }
+        if (viewport.width === 360 && colorScheme === "light") {
+          await page.screenshot({ path: info.outputPath(`r4-header-closed-${locale}-360.png`) });
+        }
+      }
+
+      await page.setViewportSize({ width: 360, height: 800 });
+      const switcher = page.locator(".store-switcher summary");
+      await switcher.click();
+      const switcherMenu = page.locator(".store-switcher-list");
+      await expect(switcherMenu).toBeVisible();
+      const switcherRect = await readRect(page, ".store-switcher-list");
+      expectInsideViewport(switcherRect, 360, 800);
+      geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "store-switcher", rect: switcherRect });
+      const localizedName = locale === "ar" ? longNameAr : longName;
+      const localizedStatus = locale === "ar" ? "إعداد" : "Setup";
+      await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
+      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
+      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
+      expect(await switcherMenu.locator("a").count()).toBeGreaterThan(1);
+      if (colorScheme === "light") {
+        await page.screenshot({ path: info.outputPath(`r4-header-switcher-open-${locale}-360.png`) });
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(switcherMenu).toBeHidden();
+      await expect(switcher).toBeFocused();
+      await switcher.click();
+      await page.mouse.click(2, 2);
+      await expect(switcherMenu).toBeHidden();
+
+      const account = page.locator(".store-account-menu summary");
+      await account.click();
+      const accountMenu = page.locator(".store-account-actions");
+      await expect(accountMenu).toBeVisible();
+      const accountRect = await readRect(page, ".store-account-actions");
+      expectInsideViewport(accountRect, 360, 800);
+      geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "account", rect: accountRect });
+      if (colorScheme === "light") {
+        await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });
+      }
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toBeHidden();
+      await expect(account).toBeFocused();
+      await account.click();
+      await page.mouse.click(2, 2);
+      await expect(accountMenu).toBeHidden();
+
+      // Switch directly between the disclosures without dismissing either first.
+      await switcher.click();
+      await expect(switcherMenu).toBeVisible();
+      await account.click();
+      await expect(accountMenu).toBeVisible();
+      await expect(switcherMenu).toBeHidden();
+      await switcher.press("Enter");
+      await expect(switcherMenu).toBeVisible();
+      await expect(accountMenu).toBeHidden();
+      await account.press("Enter");
+      await expect(accountMenu).toBeVisible();
+      await expect(switcherMenu).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toBeHidden();
+      await expect(account).toBeFocused();
+
+      if (colorScheme === "light") {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await switcher.click();
+        await expect(switcherMenu).toBeVisible();
+        const desktopSwitcherRect = await readRect(page, ".store-switcher-list");
+        expectInsideViewport(desktopSwitcherRect, 1440, 900);
+        geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "store-switcher", rect: desktopSwitcherRect });
+        await page.keyboard.press("Escape");
+        await account.click();
+        await expect(accountMenu).toBeVisible();
+        const desktopAccountRect = await readRect(page, ".store-account-actions");
+        expectInsideViewport(desktopAccountRect, 1440, 900);
+        geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "account", rect: desktopAccountRect });
+        await page.mouse.click(2, 2);
+        await expect(accountMenu).toBeHidden();
+      }
+    }
+  }
+
+  writeFileSync(info.outputPath("r4-header-geometry.json"), `${JSON.stringify(geometry, null, 2)}\n`);
+});
+
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const draftStore = await createOrderStore("draft", []);
+  const suspendedStore = await createOrderStore("suspended", [{ orderNumber: "CAPTURE-SUSPENDED" }]);
   const cases = [
-    { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft" },
-    { email: "merchant-d@example.test", store: "Store D", slug: "home-active" },
-    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-empty" },
+    { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft-empty" },
+    { email: "merchant-b@example.test", store: "Store B", slug: "home-draft-bot-next" },
+    { email: "merchant-d@example.test", store: "Store D", slug: "home-active-attention" },
+    { email: "merchant-e@example.test", store: "Store E", slug: "home-active-no-orders" },
+    { email: "merchant-f@example.test", store: "Store F", slug: "home-active-handled-orders" },
+    { email: "merchant-d@example.test", storeId: suspendedStore, slug: "home-suspended" },
+  ];
+  const viewports = [
+    { width: 360, height: 640, name: "360x640" },
+    { width: 390, height: 844, name: "390x844" },
+    { width: 412, height: 915, name: "412x915" },
+    { width: 1440, height: 900, name: "1440x900" },
   ];
 
   for (const item of cases) {
     for (const locale of ["ar", "en"] as const) {
-      const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+      const context = await browser.newContext({ viewport: viewports[0], colorScheme: "light" });
       const page = await context.newPage();
       await login(page, item.email, locale);
       if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(page, item.store!, locale);
-      for (const width of [320, 360, 390]) {
-        await page.setViewportSize({ width, height: 800 });
-        await expectNoHorizontalScroll(page, width);
-      }
-      for (const width of [360, 768, 1280]) {
-        await page.setViewportSize({ width, height: 800 });
-        await expectNoHorizontalScroll(page, width);
+      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      const preview = page.locator(".top-actions > .button-secondary");
+      for (const viewport of viewports) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await expectNoHorizontalScroll(page, viewport.width);
+        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
+        await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
+        await expect(preview).toHaveCSS("color", "rgb(25, 43, 80)");
         await page.screenshot({
-          path: info.outputPath(`${item.slug}-${locale}-${width}.png`),
-          fullPage: true,
+          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-light.png`),
         });
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+        await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
+        await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
+        await expectNoHorizontalScroll(page, viewport.width);
+        await page.screenshot({
+          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-dark.png`),
+        });
+        await page.emulateMedia({ colorScheme: "light" });
       }
       await context.close();
-
-      const dark = await browser.newContext({
-        viewport: { width: 360, height: 800 },
-        colorScheme: "dark",
-      });
-      const darkPage = await dark.newPage();
-      await login(darkPage, item.email, locale);
-      if (item.storeId) await darkPage.goto(`/${locale}/app/stores/${item.storeId}`);
-      else await openStore(darkPage, item.store!, locale);
-      await expectNoHorizontalScroll(darkPage, 360);
-      await darkPage.screenshot({
-        path: info.outputPath(`${item.slug}-${locale}-360-dark.png`),
-        fullPage: true,
-      });
-      await dark.close();
     }
   }
 

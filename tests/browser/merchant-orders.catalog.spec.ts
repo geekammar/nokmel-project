@@ -61,7 +61,7 @@ for (const locale of ["ar", "en"] as const) {
     await page.setViewportSize({ width: 360, height: 800 });
     await signIn(page, locale, "d");
     await page.goto(home);
-    const tasks = page.locator(".home-card-list");
+    const tasks = page.locator(".home-attention-list");
     await expect(tasks.locator(".home-card-count")).toHaveText(["21", "22"]);
     await expect(tasks.getByRole("link", { name: new RegExp(labels.reviewTransfers) }))
       .toHaveAttribute("href", `${orders}?view=transfers`);

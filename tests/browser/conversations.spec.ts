@@ -126,6 +126,12 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
       const page = await context.newPage();
       await login(page, "inbox-a@example.test", locale);
       await openStore(page, stores.inbox[locale], locale);
+      const messageTask = page.getByRole("link", {
+        name: locale === "ar" ? /راجع رسائل العملاء/ : /Review customer messages/,
+      });
+      await expect(messageTask).toBeVisible();
+      await expect(messageTask.locator(".home-card-count")).toHaveText("3");
+      await expect(messageTask).toHaveAttribute("href", new RegExp(`/${locale}/app/stores/${storeIdOf(page)}/conversations$`));
       await openConversations(page, locale);
       const nav = page.getByRole("navigation", { name: labels[locale].nav });
       await expect(nav.getByRole("link")).toHaveCount(5);
@@ -449,6 +455,8 @@ test("an authorized store outside the pilot cannot open an inbox or a thread", a
     const base = `/en/app/stores/${store.id}/conversations`;
     await page.goto(base);
     await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Store navigation" })
+      .getByRole("link", { name: "Conversations", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("waiting-count")).toHaveCount(0);
     await page.goto(`${base}/${crypto.randomUUID()}`);
     await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();

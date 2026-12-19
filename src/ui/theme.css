@@ -276,6 +276,7 @@ a.entity-title:hover { text-decoration: underline; }
 .section-heading-inline { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .section-heading-inline h2 { margin: 0; font-size: 1.2rem; }
 .workspace-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2rem 4rem; }
+.home-main { inline-size: 100%; max-inline-size: 74rem; margin-inline: auto; }
 .workspace-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .workspace-grid { display: grid; gap: 1.25rem; align-items: start; }
 .workspace-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
@@ -486,6 +487,10 @@ a.entity-title:hover { text-decoration: underline; }
 .settings-link:hover { border-color: var(--sapphire); }
 .settings-link .muted { margin: 0; }
 .settings-link-title { font-weight: 600; }
+.page-heading-copy { min-inline-size: 0; }
+.page-heading-copy > p { max-inline-size: 56ch; }
+.page-heading-status { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block-start: .5rem; }
+.page-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 @media (min-width: 48rem) {
   .store-body { grid-template-columns: 12.5rem minmax(0, 1fr); }
   .store-nav { position: sticky; inset-block-start: 0; align-self: start; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.25rem; padding: 1rem 0.75rem; border-block-start: 0; border-inline-end: 1px solid var(--border); }
@@ -509,6 +514,21 @@ a.home-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 .home-card-title { font-weight: 700; }
 .home-card-detail { color: var(--muted); font-size: 0.9375rem; line-height: 1.6; }
 .home-card-count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--action); background: var(--page); border: 1px solid var(--border); border-radius: 999px; padding: 0.2rem 0.7rem; }
+.home-attention { gap: .75rem; }
+.home-attention-list { list-style: none; display: grid; gap: .25rem; margin: 0; padding: 0; max-inline-size: 58rem; }
+.home-attention-list > li { min-inline-size: 0; }
+.home-attention-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: center; justify-content: start; gap: .2rem .7rem; min-block-size: 44px; padding: .35rem .5rem; border-block-start: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
+.home-attention-list > li:first-child .home-attention-row { border-block-start: 0; }
+.home-attention-row:hover { background: var(--surface-subtle); }
+.home-attention-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home-attention-icon { display: grid; place-items: center; inline-size: 2rem; block-size: 2rem; border-radius: 8px; color: var(--warning); background: var(--warning-bg); }
+.home-attention-icon svg { inline-size: 18px; block-size: 18px; }
+.home-attention-label { font-weight: 650; overflow-wrap: anywhere; }
+.home-attention-detail { grid-column: 2 / -1; color: var(--muted); font-size: .8125rem; line-height: 1.35; }
+.home-attention-row .home-card-count { grid-column: 3; grid-row: 1; padding: .1rem .55rem; min-inline-size: 2rem; text-align: center; }
+.home-quick-actions { display: grid; gap: .6rem; }
+.home-quick-actions h2 { margin: 0; font-size: 1rem; }
+.home-quick-actions .top-actions { gap: .5rem; }
 .home-card-action { display: inline-flex; align-items: center; min-block-size: 44px; padding-inline: 0.9rem; border-radius: 10px; font-weight: 600; color: var(--action); inline-size: 100%; }
 .home-card-next { display: grid; gap: 0.4rem; justify-items: start; border-color: var(--action); }
 .home-card-next .home-card-kicker { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
@@ -536,6 +556,10 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   .home-empty-actions .button { inline-size: 100%; }
   .home-card .home-card-action { inline-size: 100%; justify-content: center; }
   .home-step .home-step-action { inline-size: 100%; }
+  .home-attention-row { grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: .3rem .55rem; padding-inline: .25rem; }
+  .home-attention-icon { inline-size: 1.75rem; block-size: 1.75rem; }
+  .home-attention-detail { grid-column: 2 / -1; }
+  .home-quick-actions .top-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
 }
 
 /* UX-04 settings and daily-work screens */

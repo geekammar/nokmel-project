@@ -30,6 +30,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
 
 async function submitLogin(page: Page, email: string, locale: "ar" | "en") {
   const ar = locale === "ar";
+  await waitForHydration(page);
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
   const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
   // Login keeps submit disabled until React can record the credentials.
@@ -64,23 +65,23 @@ function storeIdOf(page: Page): string {
 }
 
 const navNames = {
-  ar: { home: "الرئيسية", orders: "الطلبات", products: "المنتجات", settings: "متجري" },
-  en: { home: "Home", orders: "Orders", products: "Products", settings: "My store" },
+  ar: { home: "الرئيسية", orders: "الطلبات", products: "المنتجات", myStore: "متجري" },
+  en: { home: "Home", orders: "Orders", products: "Products", myStore: "My store" },
 } as const;
 
 async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 }
 
-test("the shell shows the store name and status with four named destinations and aria-current", async ({ page }) => {
+test("the shell shows store identity and four named destinations with aria-current", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test", "en");
   await openStore(page, "Store A", "en");
 
-  // Quiet header: store name + status, once (the home h1 repeats the name only).
+  // Store identity stays in the shell; the route heading names the destination.
   await expect(page.locator(".store-header")).toContainText("Store A");
-  await expect(page.locator(".store-header")).toContainText("Active");
-  await expect(page.getByRole("heading", { level: 1, name: "Store A" })).toBeVisible();
+  await expect(page.locator(".store-header-context")).not.toContainText("Active");
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
 
   // Four named destinations with icons and text; the active one is marked.
   const nav = page.getByRole("navigation", { name: "Store navigation" });
@@ -89,6 +90,17 @@ test("the shell shows the store name and status with four named destinations and
   }
   await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("Switch store", { exact: true })).toBeVisible();
+  await expect(page.locator(".store-switcher-list")).toBeHidden();
+  await expect(page.locator(".store-account-actions")).toBeHidden();
+  const storeSwitcher = page.locator(".store-switcher summary");
+  await storeSwitcher.focus();
+  await storeSwitcher.press("Enter");
+  const currentStoreLink = page.locator(".store-switcher-list a[aria-current=page]");
+  await expect(currentStoreLink).toContainText("Store A");
+  await expect(currentStoreLink).toContainText("Active");
+  await expect(currentStoreLink).toHaveAttribute("href", new RegExp(`/app/stores/${storeIdOf(page)}$`));
+  await expect(page.locator(".store-switcher-list .store-switcher-back")).toHaveAttribute("href", "/en/app");
   await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");
 
   // Navigation moves aria-current and the destination renders its own heading.
@@ -213,7 +225,7 @@ test("the legacy return link and a reload restore the store bot section on the T
 
 test("captures home, products and settings at RTL/LTR viewports", async ({ browser }) => {
   test.setTimeout(180_000);
-  const widths = [360, 1280];
+  const widths = [360, 390, 412, 1440];
   for (const locale of ["ar", "en"] as const) {
     const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
     const page = await context.newPage();
@@ -227,7 +239,7 @@ test("captures home, products and settings at RTL/LTR viewports", async ({ brows
     const targets = [
       { name: names.home, slug: "home" },
       { name: names.products, slug: "products" },
-      { name: names.settings, slug: "settings" },
+      { name: names.myStore, slug: "settings" },
     ];
     for (const target of targets) {
       if (target.slug !== "home") {
@@ -336,7 +348,7 @@ test("signed-out merchant destinations return to the scoped settings page after 
 
 for (const locale of ["ar", "en"] as const) {
   test(`MX: ${locale} merchant controls stay visible during keyboard navigation`, async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(360_000);
     await login(page, "merchant-d@example.test", locale);
     await openStore(page, "Store D", locale);
     const base = new URL(page.url()).pathname;
@@ -352,8 +364,14 @@ for (const locale of ["ar", "en"] as const) {
       { mode: "system", system: "light" },
       { mode: "system", system: "dark" },
     ] as const;
-    for (const width of [320, 390, 1280]) {
-      await page.setViewportSize({ width, height: 880 });
+    const viewports = [
+      { width: 360, height: 640 },
+      { width: 390, height: 844 },
+      { width: 412, height: 915 },
+      { width: 1440, height: 900 },
+    ];
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport);
       for (const { mode, system } of appearances) {
         await page.emulateMedia({ colorScheme: system });
         await page.evaluate(({ key, mode }) => window.localStorage.setItem(key, mode),
@@ -365,7 +383,7 @@ for (const locale of ["ar", "en"] as const) {
           await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
           await expect(page.locator("body")).toHaveCSS("background-color",
             dark ? "rgb(18, 26, 41)" : "rgb(245, 247, 251)");
-          await expectNoHorizontalScroll(page, width);
+          await expectNoHorizontalScroll(page, viewport.width);
 
           await page.locator("#store-main").focus();
           let stops = 0;
@@ -388,7 +406,7 @@ for (const locale of ["ar", "en"] as const) {
             });
             if (!focus) break;
             stops += 1;
-            expect(focus.visible, `${locale} ${width}px ${mode}/${system} ${path} Tab #${step + 1} ${focus.tag}`).toBe(true);
+            expect(focus.visible, `${locale} ${viewport.width}x${viewport.height} ${mode}/${system} ${path} Tab #${step + 1} ${focus.tag}`).toBe(true);
           }
           expect(stops).toBeGreaterThan(0);
         }
