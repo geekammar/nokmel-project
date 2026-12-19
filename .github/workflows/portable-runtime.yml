@@ -1,0 +1,35 @@
+name: Portable runtime
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/portable-runtime.yml
+      - src/**
+      - public/**
+      - next.config.ts
+      - tsconfig.json
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify the standalone host contract
+        run: |
+          sha="$(git rev-parse HEAD)"
+          docker build --build-arg BUILD_SHA="$sha" -t nokmel-portable .
+          docker run --detach --name nokmel-portable --env PORT=8080 \
+            --publish 127.0.0.1:8080:8080 nokmel-portable
+          trap 'docker logs nokmel-portable; docker rm -f nokmel-portable' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8080/api/healthz |
+            jq --exit-status --arg sha "$sha" '.status == "ok" and .sha == $sha'
