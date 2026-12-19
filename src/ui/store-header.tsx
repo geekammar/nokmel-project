@@ -2,6 +2,7 @@ import Link from "next/link";
 import { StoreLocaleSwitch } from "./store-locale-switch";
 import { AppearanceSettings } from "./appearance-settings";
 import { LogoutButton } from "./logout-button";
+import { StoreHeaderMenuBehavior } from "./store-header-menu-behavior";
 
 type StoreSwitcherItem = {
   id: string;
@@ -69,6 +70,7 @@ export function StoreHeader({
   );
   return (
     <header className="store-header">
+      <StoreHeaderMenuBehavior />
       <Link className="store-header-brand" href={`/${locale}/app`}>
         <span className="store-header-mark" aria-hidden="true">
           <img

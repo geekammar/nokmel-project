@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
@@ -64,6 +64,20 @@ function storeIdOf(page: Page): string {
 
 async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+async function readRect(page: Page, selector: string) {
+  return page.locator(selector).evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  });
+}
+
+function expectInsideViewport(rect: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
+  expect(rect.left, "left edge").toBeGreaterThanOrEqual(0);
+  expect(rect.right, "right edge").toBeLessThanOrEqual(width);
+  expect(rect.top, "top edge").toBeGreaterThanOrEqual(0);
+  expect(rect.bottom, "bottom edge").toBeLessThanOrEqual(height);
 }
 
 test("an empty new store shows one next step, the setup details and no zero panels", async ({ page }) => {
@@ -373,33 +387,87 @@ test("store header menus retain access with a long localized store name", async 
   }
 
   mkdirSync(info.outputDir, { recursive: true });
-  await login(page, "merchant-d@example.test", "en");
-  await page.goto(`/en/app/stores/${storeId}`);
-  await page.setViewportSize({ width: 360, height: 800 });
-  await expect(page.locator(".store-header-name")).toContainText(longName);
-  await expectNoHorizontalScroll(page, 360);
-  await page.screenshot({ path: info.outputPath("header-long-name-360.png") });
+  const geometry: Array<Record<string, unknown>> = [];
+  const viewports = [
+    { width: 360, height: 800 },
+    { width: 390, height: 844 },
+    { width: 412, height: 915 },
+    { width: 1440, height: 900 },
+  ];
 
-  const switcher = page.locator(".store-switcher summary");
-  await switcher.focus();
-  await switcher.press("Enter");
-  const switcherMenu = page.locator(".store-switcher-list");
-  await expect(switcherMenu).toBeVisible();
-  await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(longName);
-  await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText("Setup");
-  await expectNoHorizontalScroll(page, 360);
-  await page.screenshot({ path: info.outputPath("header-switcher-open-360.png") });
+  for (const locale of ["ar", "en"] as const) {
+    await login(page, "merchant-d@example.test", locale);
+    await page.goto(`/${locale}/app/stores/${storeId}`);
+    await waitForNav(page);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        await expectNoHorizontalScroll(page, viewport.width);
 
-  await switcher.press("Enter");
-  await expect(switcherMenu).toBeHidden();
-  await page.locator(".store-account-menu summary").click();
-  await expect(page.locator(".store-account-actions")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "App appearance" })).toBeVisible();
-  await expect(page.locator('.store-account-actions a[lang="ar"]')).toBeVisible();
-  await page.screenshot({ path: info.outputPath("header-account-open-360.png") });
+        const headerBoxes = await page.evaluate(() => {
+          const selectors = [".store-header-brand", ".store-switcher summary", ".store-account-menu summary"];
+          return selectors.map((selector) => {
+            const rect = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+            return { selector, left: rect.left, right: rect.right };
+          });
+        });
+        for (const first of headerBoxes) {
+          for (const second of headerBoxes) {
+            if (first === second) continue;
+            const overlaps = first.left < second.right && second.left < first.right;
+            expect(overlaps, `${first.selector} overlaps ${second.selector}`).toBe(false);
+          }
+        }
+        if (viewport.width === 360 && colorScheme === "light") {
+          await page.screenshot({ path: info.outputPath(`r4-header-closed-${locale}-360.png`) });
+        }
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.screenshot({ path: info.outputPath("header-long-name-1440.png") });
+        const switcher = page.locator(".store-switcher summary");
+        await switcher.click();
+        const switcherMenu = page.locator(".store-switcher-list");
+        await expect(switcherMenu).toBeVisible();
+        const switcherRect = await readRect(page, ".store-switcher-list");
+        expectInsideViewport(switcherRect, viewport.width, viewport.height);
+        geometry.push({ locale, colorScheme, viewport, menu: "store-switcher", rect: switcherRect });
+        const localizedName = locale === "ar" ? longNameAr : longName;
+        const localizedStatus = locale === "ar" ? "مسودة" : "Setup";
+        await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
+        await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
+        await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
+        expect(await switcherMenu.locator("a").count()).toBeGreaterThan(1);
+        if (viewport.width === 360 && colorScheme === "light") {
+          await page.screenshot({ path: info.outputPath(`r4-header-switcher-open-${locale}-360.png`) });
+        }
+
+        await page.keyboard.press("Escape");
+        await expect(switcherMenu).toBeHidden();
+        await expect(switcher).toBeFocused();
+        await switcher.click();
+        await page.mouse.click(2, 2);
+        await expect(switcherMenu).toBeHidden();
+
+        const account = page.locator(".store-account-menu summary");
+        await account.click();
+        const accountMenu = page.locator(".store-account-actions");
+        await expect(accountMenu).toBeVisible();
+        const accountRect = await readRect(page, ".store-account-actions");
+        expectInsideViewport(accountRect, viewport.width, viewport.height);
+        geometry.push({ locale, colorScheme, viewport, menu: "account", rect: accountRect });
+        if (viewport.width === 360 && colorScheme === "light") {
+          await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });
+        }
+        await page.keyboard.press("Escape");
+        await expect(accountMenu).toBeHidden();
+        await expect(account).toBeFocused();
+        await account.click();
+        await page.mouse.click(2, 2);
+        await expect(accountMenu).toBeHidden();
+      }
+    }
+  }
+
+  writeFileSync(info.outputPath("r4-header-geometry.json"), `${JSON.stringify(geometry, null, 2)}\n`);
 });
 
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {

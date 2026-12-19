@@ -19,10 +19,13 @@
 
 .store-header-brand {
   gap: .5rem;
+  min-inline-size: 0;
   color: var(--action);
   font-weight: 600;
   text-decoration: none;
 }
+
+.store-header-wordmark { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .store-header-context {
   display: flex;
@@ -107,10 +110,29 @@
 .store-account-actions .button { inline-size: 100%; }
 
 @media (max-width: 47.99rem) {
-  .store-header { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .store-header {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    column-gap: .5rem;
+  }
   .store-header-brand { justify-self: start; }
   .store-header-context { grid-column: 1 / -1; grid-row: 2; }
+  .store-switcher,
+  .store-account-menu { position: static; min-inline-size: 0; }
   .store-switcher { grid-column: 2; grid-row: 1; }
   .store-account-menu { grid-column: 3; grid-row: 1; }
+  .store-switcher-list,
+  .store-account-actions {
+    position: absolute;
+    inline-size: min(22rem, calc(100vw - 2rem));
+    max-inline-size: calc(100vw - 2rem);
+  }
+  .store-account-actions { inline-size: min(16rem, calc(100vw - 2rem)); }
+  [dir="rtl"] :is(.store-switcher-list, .store-account-actions) {
+    inset-inline-end: auto;
+    inset-inline-start: 0;
+  }
+  .store-switcher summary,
+  .store-account-menu summary { white-space: nowrap; }
   .store-header-context { max-inline-size: 100%; }
 }
