@@ -325,34 +325,61 @@ test("saves are idempotent per operation key and reject stale revisions", async 
   })).rejects.toMatchObject({ code: "stale_revision" });
 });
 
-test("a legacy regular-zone default reads as fixed and normalizes to the flat-rate mechanism on save", async () => {
+test.each([0, 2_500])("keep a real default with fee %i on unrelated saves; only change its rate explicitly", async (fee) => {
   const { merchant, storeId } = await setupStore();
   const group = await createShippingZone(db, merchant, {
     storeId,
     nameAr: "القاهرة",
     nameEn: "Cairo",
-    feeMinor: 2_500,
+    feeMinor: fee,
     enabled: true,
     operationKey: randomUUID(),
   });
   await db
     .update(stores)
-    .set({ telegramDefaultZoneId: group.id })
+    .set({ telegramDefaultZoneId: group.id, otherAreaShippingFeeMinor: null })
     .where(eq(stores.id, storeId));
 
   const view = await getShippingFulfillmentSettings(db, merchant, storeId);
-  expect(view).toMatchObject({
-    pricingMode: "fixed",
-    fixedFeeMinor: 2_500,
-    legacyDefaultZone: true,
-  });
+  const pricingMode = fee === 0 ? "free" : "fixed";
+  expect(view).toMatchObject({ pricingMode, fixedFeeMinor: fee, otherAreaFeeMinor: null });
 
-  const saved = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 2_500 });
-  expect(saved.settings.legacyDefaultZone).toBe(false);
-  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
-  expect(store!.telegramDefaultZoneId).not.toBe(group.id);
-  const groups = await listShippingZones(db, merchant, storeId);
-  expect(groups.map((candidate) => candidate.id)).toContain(group.id);
+  const savedStore = async () => (await db.select().from(stores).where(eq(stores.id, storeId)))[0];
+  const savedGroup = async () => (await db.select().from(storeShippingZones)
+    .where(eq(storeShippingZones.id, group.id)))[0];
+  const beforeGroup = await savedGroup();
+  // An existing full-form client may resend the same price with an unrelated edit.
+  await save(merchant, storeId, {
+    pricingMode, fixedFeeMinor: pricingMode === "fixed" ? fee : undefined,
+    pickupInstructionsEn: "Collect at the shop",
+  });
+  expect(await savedStore()).toMatchObject({
+    telegramDefaultZoneId: group.id, otherAreaShippingFeeMinor: null,
+    pickupInstructionsEn: "Collect at the shop",
+  });
+  expect(await savedGroup()).toEqual(beforeGroup);
+
+  // Current UI omits unchanged pricing: retain even a group rate independently
+  // amended after the form was opened (zone revisions are not store revisions).
+  await db.update(storeShippingZones).set({ feeMinor: fee + 100 }).where(eq(storeShippingZones.id, group.id));
+  const live = await getShippingFulfillmentSettings(db, merchant, storeId);
+  const kept = await updateShippingFulfillmentSettings(db, merchant, {
+    storeId, fulfillmentMethod: live.fulfillmentMethod,
+    pickupInstructionsAr: live.pickupInstructionsAr, pickupInstructionsEn: "Collect at door two",
+    pickupCustomerNameRequirement: live.pickupCustomerNameRequirement,
+    pickupCustomerPhoneRequirement: live.pickupCustomerPhoneRequirement,
+    expectedRevision: live.settingsRevision, operationKey: randomUUID(),
+  });
+  expect(kept.settings).toMatchObject({ fixedFeeMinor: fee + 100, otherAreaFeeMinor: null });
+  expect(await savedStore()).toMatchObject({ telegramDefaultZoneId: group.id });
+
+  const changed = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 5_000 });
+  expect(changed.settings).toMatchObject({ fixedFeeMinor: 5_000, otherAreaFeeMinor: null });
+  const selected = (await savedStore())!.telegramDefaultZoneId!;
+  expect(selected).not.toBe(group.id);
+  const [flat] = await db.select().from(storeShippingZones).where(eq(storeShippingZones.id, selected));
+  expect(flat).toMatchObject({ flatRate: true, enabled: true, feeMinor: 5_000 });
+  expect(await savedGroup()).toMatchObject({ id: group.id, nameEn: "Cairo", feeMinor: fee + 100 });
 });
 
 test("R01: explicit inquiry (NULL) survives fixed -> reload -> area and free -> reload -> area", async () => {
