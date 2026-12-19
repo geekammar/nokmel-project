@@ -74,13 +74,15 @@ export function listInbox(db: Database, input: {
   actor: Extract<ConversationActor, { kind: "dashboard" }>;
   cursor?: InboxCursor;
   limit?: number;
+  waitingOnly?: boolean;
 }) {
   const storeId = id(input.storeId);
   const limit = pageSize(input.limit ?? conversationLimits.inboxPage, conversationLimits.inboxPage);
   const cursor = input.cursor;
   const activity = cursor && new Date(cursor.activityAt);
   const cursorId = cursor && id(cursor.id);
-  if (cursor && (!activity || !Number.isFinite(activity.getTime()) || ![0, 1].includes(cursor.priority))) {
+  if (cursor && (!activity || !Number.isFinite(activity.getTime()) || ![0, 1].includes(cursor.priority)
+    || (input.waitingOnly && cursor.priority !== 0))) {
     throw new AppError("invalid_input", 400, { field: "cursor" });
   }
   const after = cursor && activity && cursorId ? sql`
@@ -100,7 +102,11 @@ export function listInbox(db: Database, input: {
         eq(conversations.lastSeq, conversationMessages.seq),
       ))
       .innerJoin(conversationDeliveries, messageDeliveryJoin)
-      .where(and(eq(conversations.storeId, storeId), after))
+      .where(and(
+        eq(conversations.storeId, storeId),
+        input.waitingOnly ? eq(conversations.status, "waiting_for_merchant") : undefined,
+        after,
+      ))
       .orderBy(asc(priority), desc(conversations.lastActivityAt), desc(conversations.id)).limit(limit + 1);
     const last = rows[limit - 1];
     return {

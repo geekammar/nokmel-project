@@ -26,6 +26,7 @@ export async function GET(
         actor: { kind: "dashboard", principal },
         cursor,
         limit,
+        waitingOnly: url.searchParams.get("view") === "waiting",
       }),
       loadConversationRouteReadiness(db, storeId),
     ]);

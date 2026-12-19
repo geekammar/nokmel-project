@@ -22,10 +22,11 @@ export default async function MerchantConversationsPage({
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const query = await searchParams;
+  const waitingOnly = query.view === "waiting";
   const cursorValue = Array.isArray(query.cursor) ? query.cursor[0] : query.cursor;
   const principal = await requireUserPage(
     locale,
-    conversationInboxHref(locale, storeId, cursorValue),
+    conversationInboxHref(locale, storeId, cursorValue, waitingOnly),
   );
   const copy = conversationsCopy[locale];
   const db = database();
@@ -68,11 +69,12 @@ export default async function MerchantConversationsPage({
       storeId,
       actor: { kind: "dashboard", principal },
       cursor,
+      waitingOnly,
     });
     readiness = await loadConversationRouteReadiness(db, storeId);
   } catch (error) {
     if (cursorValue && error instanceof AppError && error.code === "invalid_input" && error.field === "cursor") {
-      redirect(conversationInboxHref(locale, storeId));
+      redirect(conversationInboxHref(locale, storeId, undefined, waitingOnly));
     }
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
       notFound();
@@ -82,11 +84,12 @@ export default async function MerchantConversationsPage({
 
   return (
     <ConversationInbox
-      key={`${locale}/${storeId}/${cursorValue ?? ""}`}
+      key={`${locale}/${storeId}/${waitingOnly}/${cursorValue ?? ""}`}
       locale={locale}
       storeId={storeId}
       storeName={storeName}
       cursor={cursorValue}
+      waitingOnly={waitingOnly}
       initial={{
         items: inbox.items.map(({ latest, ...conversation }) => ({
           ...toConversationDto(conversation),
