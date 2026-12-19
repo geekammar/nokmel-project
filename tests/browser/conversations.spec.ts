@@ -380,6 +380,40 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await expect(page.getByLabel(labels.en.composer)).toBeVisible();
 });
 
+test("mobile inbox can focus on waiting threads and keeps the filter after refresh and back", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "inbox-a@example.test", "ar");
+  await openStore(page, stores.inbox.ar, "ar");
+  await openConversations(page, "ar");
+  const storeId = storeIdOf(page);
+  const inbox = `/ar/app/stores/${storeId}/conversations`;
+  const filters = page.getByRole("navigation", { name: "تصفية المحادثات" });
+  const waiting = filters.getByRole("link", { name: "بانتظار ردك", exact: true });
+  await waiting.click();
+  await expectSettled(page).toHaveURL(`${inbox}?view=waiting`);
+  await expect(waiting).toHaveAttribute("aria-current", "page");
+  const rows = page.locator(".conversation-row");
+  const count = Number(await page.getByTestId("waiting-count").textContent());
+  expect(count).toBeGreaterThan(0);
+  await expect(rows).toHaveCount(count);
+  await expect(page.locator('.conversation-row:not([data-status="waiting_for_merchant"])')).toHaveCount(0);
+  await expectNoHorizontalScroll(page, 360);
+
+  const refresh = page.waitForResponse((response) => response.url().endsWith(`/api/stores/${storeId}/conversations?view=waiting`));
+  await page.locator(".inbox-panel").getByRole("button").click();
+  expect((await refresh).ok()).toBe(true);
+  await expect(rows).toHaveCount(count);
+  await rows.first().click();
+  await expect(page).toHaveURL(/inboxView=waiting$/);
+  const back = page.getByRole("link", { name: labels.ar.back });
+  await expect(back).toHaveAttribute("href", `${inbox}?view=waiting`);
+  await back.click();
+  await expect(waiting).toHaveAttribute("aria-current", "page");
+  await filters.getByRole("link", { name: "كل المحادثات", exact: true }).click();
+  await expect(page).toHaveURL(inbox);
+  await expect(page.locator('.conversation-row:not([data-status="waiting_for_merchant"])').first()).toBeVisible();
+});
+
 test("an inbox page restores its cursor after reading a conversation", async ({ page }) => {
   await login(page, "inbox-a@example.test", "en");
   await openStore(page, stores.inbox.en, "en");

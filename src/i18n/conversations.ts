@@ -42,6 +42,11 @@ export type ConversationsCopy = {
     disabledTitle: string;
     disabledDetail: string;
     sortNote: string;
+    recentNote: string;
+    filters: string;
+    allThreads: string;
+    waitingThreads: string;
+    noWaiting: string;
     latestLabel: string;
     you: string;
     contextLabel: string;
@@ -171,6 +176,11 @@ const ar: ConversationsCopy = {
     readOnly: "المتجر موقوف. يمكنك مراجعة المحادثات فقط، ولا يمكنك الرد أو تغيير الحالة.",
     disabledTitle: "المحادثات غير مفعّلة لهذا المتجر.",
     disabledDetail: "لم يفتح المشغّل هذه الميزة لهذا المتجر بعد. لا تظهر أي بيانات محادثات هنا.",
+    recentNote: "الأحدث نشاطًا أولًا.",
+    filters: "تصفية المحادثات",
+    allThreads: "كل المحادثات",
+    waitingThreads: "بانتظار ردك",
+    noWaiting: "لا توجد محادثات تنتظر ردك الآن.",
     sortNote: "الترتيب: ما ينتظر ردك أولًا، ثم الأحدث نشاطًا.",
     latestLabel: "آخر رسالة",
     you: "أنت",
@@ -338,6 +348,11 @@ const en: ConversationsCopy = {
     readOnly: "The store is suspended. You can review conversations, but cannot reply or change status.",
     disabledTitle: "Conversations are not enabled for this store.",
     disabledDetail: "The operator has not enabled this feature for this store yet. No conversation data is shown here.",
+    recentNote: "Most recently active first.",
+    filters: "Conversation filters",
+    allThreads: "All conversations",
+    waitingThreads: "Waiting for your reply",
+    noWaiting: "No conversations are waiting for your reply.",
     sortNote: "Order: waiting for you first, then most recent activity.",
     latestLabel: "Last message",
     you: "You",
