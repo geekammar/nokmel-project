@@ -854,11 +854,6 @@ export const products = pgTable(
     nameEn: text("name_en").notNull(),
     descriptionAr: text("description_ar").notNull().default(""),
     descriptionEn: text("description_en").notNull().default(""),
-    // WP-B expansion: all four NULL means the legacy representation is authoritative.
-    name: text("name"),
-    description: text("description"),
-    nameLocale: storeLocale("name_locale"),
-    descriptionLocale: storeLocale("description_locale"),
     saleEnabled: boolean("sale_enabled").notNull().default(true),
     featuredOffer: boolean("featured_offer").notNull().default(false),
     status: productStatus("status").notNull().default("draft"),
@@ -876,16 +871,6 @@ export const products = pgTable(
     unique("products_store_id_unique").on(table.storeId, table.id),
     index("products_store_status_created_idx").on(table.storeId, table.status, table.createdAt, table.id),
     index("products_store_updated_idx").on(table.storeId, table.updatedAt, table.id),
-    check("products_original_name_valid", sql`(
-      (${table.name} is null and ${table.nameLocale} is null) or
-      (${table.name} is not null and ${table.nameLocale} is not null and
-       length(trim(${table.name})) > 0 and length(${table.name}) <= 80)
-    )`),
-    check("products_original_description_valid", sql`(
-      (${table.description} is null and ${table.descriptionLocale} is null) or
-      (${table.description} is not null and ${table.descriptionLocale} is not null and
-       length(trim(${table.description})) > 0 and length(${table.description}) <= 1000)
-    )`),
     check("products_revision_nonnegative", sql`${table.revision} >= 0`),
     foreignKey({
       name: "products_category_store_fk",
