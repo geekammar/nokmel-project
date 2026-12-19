@@ -190,7 +190,199 @@ test("a working store shows real attention counts that match the filtered lists"
   await expect(page.getByRole("link", { name: "All orders" })).toBeVisible();
   await page.locator(".order-list .order-card").first()
     .getByRole("link", { name: "Open order" }).click();
-  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+$`));
+  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attentionimport { mkdirSync, writeFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
+import { channelConnections, stores } from "../../src/db/schema";
+import { createOrderStore } from "./fixtures/merchant-order-store";
+
+const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+
+test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for home browser tests.");
+
+async function waitForNav(page: Page) {
+  // Content-based wait only: `networkidle` is unreliable while the dev server
+  // compiles and reloads the first navigation.
+  await page.waitForFunction(() => {
+    const root = document.querySelector(".store-nav");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function waitForHydration(page: Page) {
+  await page.waitForFunction(() => {
+    const root = document.querySelector("form, .order-actions");
+    return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
+async function login(page: Page, email: string, locale: "ar" | "en") {
+  const ar = locale === "ar";
+  await page.goto(`/${locale}/login`);
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").waitFor();
+  await waitForHydration(page);
+  const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
+  await expect(submit).toBeEnabled();
+  await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
+  await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
+  await submit.click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+}
+
+const arabicStoreNames: Record<string, string> = {
+  "Store A": "متجر أ",
+  "Store B": "متجر ب",
+  "Store C": "متجر ج",
+  "Store D": "متجر د",
+  "Store E": "متجر هـ",
+  "Store F": "متجر و",
+};
+
+async function openStore(page: Page, name: string, locale: "ar" | "en") {
+  // The store list shows the localized store name (WEB-01), falling back to
+  // the base name; seeded Arabic names map from the English ones.
+  const arabic = arabicStoreNames[name];
+  const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
+  await page.locator(".store-card", { hasText: label })
+    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
+  await waitForNav(page);
+}
+
+function storeIdOf(page: Page): string {
+  return new URL(page.url()).pathname.split("/")[4];
+}
+
+async function expectNoHorizontalScroll(page: Page, width: number) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+async function readRect(page: Page, selector: string) {
+  return page.locator(selector).evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  });
+}
+
+function expectInsideViewport(rect: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
+  expect(rect.left, "left edge").toBeGreaterThanOrEqual(0);
+  expect(rect.right, "right edge").toBeLessThanOrEqual(width);
+  expect(rect.top, "top edge").toBeGreaterThanOrEqual(0);
+  expect(rect.bottom, "bottom edge").toBeLessThanOrEqual(height);
+}
+
+test("an empty new store shows one next step, the setup details and no zero panels", async ({ page }) => {
+  const storeId = await createOrderStore("draft", []);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-d@example.test", "ar");
+  await page.goto(`/ar/app/stores/${storeId}`);
+
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("MX-B Orders Fixture");
+
+  // One primary next step: identity.
+  const nextCard = page.locator(".home-card-next");
+  await expect(nextCard).toBeVisible();
+  await expect(nextCard).toContainText("الخطوة التالية");
+  await expect(nextCard).toContainText("هوية المتجر");
+  await expect(nextCard).toContainText("أكمل هوية المتجر");
+
+  // The four step details plus the optional bot row; nothing is done yet.
+  const steps = page.locator(".home-step");
+  await expect(steps).toHaveCount(5);
+  await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "قسم ومنتج منشور" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "بوت الإشعارات" })).toContainText("اختياري");
+  await expect(page.getByText("مكتملة")).toHaveCount(0);
+  // WEB-01: the next step's action appears once, on the next-step card only.
+  await expect(page.getByText("أكمل هوية المتجر")).toHaveCount(1);
+  await expect(page.locator(".home-step-action")).toHaveCount(0);
+  // The storefront bot step reports the Telegram page's connection state.
+  await expect(page.locator(".home-step-bot-unlinked")).toHaveText("غير مربوط");
+
+  // No attention section and no count badges for a draft store (no zero panels).
+  await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
+  await expect(page.locator(".home-card-count")).toHaveCount(0);
+
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(page, width);
+  }
+
+  // Home → setup step is one click.
+  const start = Date.now();
+  await nextCard.click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/[0-9a-f-]+/settings/storefront$`));
+  console.log(`home→setup step: 1 click, ${Date.now() - start}ms`);
+});
+
+test("a completed setup step advances the home after a reload", async ({ page }) => {
+  const storeId = await createOrderStore("draft", []);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-d@example.test", "ar");
+  await page.goto(`/ar/app/stores/${storeId}`);
+
+  await expect(page.locator(".home-card-next")).toContainText("هوية المتجر");
+
+  await page.locator(".home-card-next").click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/settings/storefront$`));
+  await waitForHydration(page);
+
+  await page.getByLabel("اسم المتجر بالعربية").fill("متجر ج");
+  await page.getByLabel("اسم المتجر بالإنجليزية").fill("Store C");
+  await page.getByLabel("ترحيب المتجر بالعربية").fill("أهلًا بك في متجر ج");
+  await page.getByLabel("ترحيب المتجر بالإنجليزية").fill("Welcome to Store C");
+  await page.getByLabel("هاتف الدعم").fill("+201000000009");
+  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+
+  // The identity step is done and the catalog step is next.
+  await page.goto(`/ar/app/stores/${storeId}`);
+  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("متجر ج");
+  await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
+  await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
+  await expect(page.getByText("مكتملة")).toHaveCount(1);
+
+  // A reload keeps the completed step and the advanced next step.
+  await page.reload();
+  await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
+  await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
+  await expect(page.getByText("مكتملة")).toHaveCount(1);
+});
+
+test("a working store shows real attention counts that match the filtered lists", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-d@example.test", "en");
+  await openStore(page, "Store D", "en");
+  const storeId = storeIdOf(page);
+
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await expect(page.locator(".store-header")).toContainText("Store D");
+  await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
+
+  const ordersCard = page.getByRole("link", { name: /Review orders/ });
+  const transfersCard = page.getByRole("link", { name: /Review transfers/ });
+  await expect(ordersCard).toBeVisible();
+  await expect(transfersCard).toBeVisible();
+  const ordersCount = Number((await ordersCard.locator(".home-card-count").innerText()).trim());
+  const transfersCount = Number((await transfersCard.locator(".home-card-count").innerText()).trim());
+  expect(ordersCount).toBe(2);
+  expect(transfersCount).toBe(1);
+
+  // Home → order detail: attention card, then the order (2 clicks).
+  const start = Date.now();
+  await ordersCard.click();
+  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders\\?view=attention$`));
+  await expect(page.getByRole("heading", { name: "Orders that need action" })).toBeVisible();
+  await expect(page.locator(".order-list .order-card")).toHaveCount(ordersCount);
+  await expect(page.getByRole("link", { name: "All orders" })).toBeVisible();
+  await page.locator(".order-list .order-card").first()
+    .getByRole("link", { name: "Open order" }).click();
+  await expect(page).toHaveURL(new RegExp());
   console.log(`home→order detail: 2 clicks, ${Date.now() - start}ms`);
 
   // The transfers card opens the filtered review list with the same count.
