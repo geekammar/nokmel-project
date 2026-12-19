@@ -23,6 +23,7 @@ const copy = {
   ar: {
     filters: "تصفية الطلبات", all: "كل الطلبات", attention: "يحتاج تدخلك",
     transfers: "مراجعة التحويلات", next: "التالي", first: "الصفحة الأولى",
+    openTransfer: "عرض إثبات التحويل", back: "العودة إلى الطلبات",
     reviewOrders: "راجع الطلبات", reviewTransfers: "راجع التحويلات",
     missing: "غير محدد", pickup: "استلام من المتجر", delivery: "توصيل",
     awaiting: "بانتظار إثبات التحويل", underReview: "إثبات التحويل قيد المراجعة",
@@ -30,6 +31,7 @@ const copy = {
   en: {
     filters: "Order filters", all: "All orders", attention: "Attention",
     transfers: "Transfer Review", next: "Next", first: "First page",
+    openTransfer: "View transfer proof", back: "Back to orders",
     reviewOrders: "Review orders", reviewTransfers: "Review transfers",
     missing: "Not set", pickup: "Store pickup", delivery: "Delivery",
     awaiting: "Awaiting transfer proof", underReview: "Transfer proof under review",
@@ -115,6 +117,18 @@ for (const locale of ["ar", "en"] as const) {
     expect(new Set([...transferFirst, ...await refs()]).size).toBe(21);
     await expect(firstPage).toHaveAttribute("href", `${orders}?view=transfers`);
     await expect(next).toHaveCount(0);
+
+    const transferPage = new URL(page.url());
+    const transferRef = await refs();
+    await rows.getByRole("link", { name: labels.openTransfer, exact: true }).click();
+    await expect(page).toHaveURL(/view=transfers&orderCursor=[A-Za-z0-9_-]+#order-payment$/);
+    await expect(page.getByRole("heading", { name: transferRef[0], exact: true })).toBeVisible();
+    await expect(page.locator("#order-payment")).toBeVisible();
+    const back = page.getByRole("link", { name: labels.back, exact: true });
+    await expect(back).toHaveAttribute("href", transferPage.pathname + transferPage.search);
+    await back.click();
+    await expect(page).toHaveURL(transferPage.href);
+    await expect(rows.locator(".entity-title")).toHaveText(transferRef);
 
     await filters.getByRole("link", { name: labels.all, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${orders}$`));
