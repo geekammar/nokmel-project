@@ -1,5 +1,6 @@
 "use client";
 
+import { localizedCategoryName } from "@/shared/category-name";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -449,7 +450,7 @@ export function ProductEditForm({
                   >
                     {categoryOptions.map((category) => (
                       <option key={category.id} value={category.id}>
-                        {locale === "ar" ? category.nameAr : category.nameEn}
+                        {localizedCategoryName(category.nameAr, category.nameEn, locale)}
                         {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
                       </option>
                     ))}

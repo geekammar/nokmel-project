@@ -1,3 +1,4 @@
+import { localizedCategoryName } from "@/shared/category-name";
 import Link from "next/link";
 import type { CatalogCopy } from "@/i18n/catalog";
 import { formatMoneyMinor } from "./money";
@@ -99,7 +100,7 @@ export function ProductList({
     <ul className={`${styles.list} product-list`}>
       {products.map((product) => {
         const name = locale === "ar" ? product.nameAr : product.nameEn;
-        const category = locale === "ar" ? product.categoryNameAr : product.categoryNameEn;
+        const category = localizedCategoryName(product.categoryNameAr, product.categoryNameEn, locale);
         const availability = availabilityOf(product, trackingEnabled);
         return (
           <li key={product.id} className={`${styles.item} product-list-item`}>

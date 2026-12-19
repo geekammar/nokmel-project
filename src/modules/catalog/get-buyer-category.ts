@@ -1,3 +1,4 @@
+import { localizedCategoryName } from "@/shared/category-name";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories } from "@/db/schema";
@@ -32,6 +33,6 @@ export async function getBuyerCategory(
   return {
     id: row.id,
     slug: row.slug,
-    name: input.locale === "ar" ? row.nameAr : row.nameEn,
+    name: localizedCategoryName(row.nameAr, row.nameEn, input.locale),
   };
 }

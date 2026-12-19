@@ -453,6 +453,7 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
   await waitForHydration(page);
   await page.getByLabel("اسم القسم بالعربية").fill("مشروبات");
+  await page.getByText("الترجمة (اختيارية)", { exact: true }).click();
   await page.getByLabel("اسم القسم بالإنجليزية").fill("Drinks");
   await page.getByLabel("رابط القسم").fill("drinks");
   await page.getByRole("button", { name: "إضافة قسم" }).click();

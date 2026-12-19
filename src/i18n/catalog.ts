@@ -109,6 +109,12 @@ export type CatalogCopy = {
     nameEn: string;
     slug: string;
     addTitle: string;
+    editTitle: string;
+    edit: string;
+    nameLanguage: string;
+    translationOptional: string;
+    translationHint: string;
+    defaultLocale: "ar" | "en";
     add: string;
     noCategories: string;
     enable: string;
@@ -342,6 +348,12 @@ const ar: CatalogCopy = {
     nameEn: "اسم القسم بالإنجليزية",
     slug: "رابط القسم",
     addTitle: "قسم جديد",
+    editTitle: "تعديل القسم",
+    edit: "تعديل",
+    nameLanguage: "لغة اسم القسم",
+    translationOptional: "الترجمة (اختيارية)",
+    translationHint: "لو ما أضفتش ترجمة، هيظهر اسم القسم نفسه في اللغتين.",
+    defaultLocale: "ar",
     add: "إضافة قسم",
     noCategories: "لا توجد أقسام بعد.",
     enable: "تفعيل",
@@ -575,6 +587,12 @@ const en: CatalogCopy = {
     nameEn: "Category name in English",
     slug: "Category link",
     addTitle: "New category",
+    editTitle: "Edit category",
+    edit: "Edit",
+    nameLanguage: "Category name language",
+    translationOptional: "Translation (optional)",
+    translationHint: "If you leave the translation blank, shoppers see the same category name in either language.",
+    defaultLocale: "en",
     add: "Add category",
     noCategories: "No categories yet.",
     enable: "Enable",

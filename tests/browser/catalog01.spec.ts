@@ -170,6 +170,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await waitForHydration(page);
 
   await page.getByLabel("اسم القسم بالعربية").fill("مشروبات كتالوج");
+  await page.getByText("الترجمة (اختيارية)", { exact: true }).click();
   await page.getByLabel("اسم القسم بالإنجليزية").fill("Catalog drinks");
   await page.getByLabel("رابط القسم").fill("catalog-drinks");
   await page.getByRole("button", { name: "إضافة قسم" }).click();
@@ -349,7 +350,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   await dialog.getByLabel("اسم القسم بالعربية").fill(categoryName);
-  await dialog.getByLabel("اسم القسم بالإنجليزية").fill(`Candles and gifts ${suffix}`);
+  await expect(dialog.getByLabel("اسم القسم بالإنجليزية")).toBeHidden();
   await dialog.getByLabel("رابط القسم").fill(`wp-b-gifts-${suffix}`);
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
 
@@ -373,6 +374,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await page.getByRole("button", { name: "أضف قسمًا هنا" }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("اسم القسم بالعربية").fill(updatedCategoryName);
+  await dialog.getByText("الترجمة (اختيارية)", { exact: true }).click();
   await dialog.getByLabel("اسم القسم بالإنجليزية").fill(`Scented candles ${suffix}`);
   await dialog.getByLabel("رابط القسم").fill(`wp-b-edit-${suffix}`);
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
@@ -650,4 +652,29 @@ test("CATALOG-01: preview is private, language-independent and hides an empty su
   await expect(anonymousPage).toHaveURL(previewPath);
   await expect(anonymousPage.locator(".storefront")).toHaveAttribute("lang", "ar");
   await anonymous.close();
+});
+
+test("merchant can save a category in one language and later add a translation on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "merchant-h@example.test", "ar");
+  await openStore(page, /Store H|متجر ح/, "ar");
+  const storeId = storeIdOf(page);
+  const unique = String(Date.now());
+  const categoryName = `عطور ${unique}`;
+  const englishName = `Perfume ${unique}`;
+  await page.goto(`/ar/app/stores/${storeId}/products/categories`);
+  await waitForHydration(page);
+  await page.getByLabel("اسم القسم بالعربية").fill(categoryName);
+  await expect(page.getByLabel("اسم القسم بالإنجليزية")).toBeHidden();
+  await page.getByLabel("رابط القسم").fill(`optional-language-${unique}`);
+  await page.getByRole("button", { name: "إضافة قسم", exact: true }).click();
+  const category = page.getByRole("listitem").filter({ hasText: categoryName });
+  await expect(category).toBeVisible();
+  await category.getByRole("button", { name: "تعديل", exact: true }).click();
+  await category.getByText("الترجمة (اختيارية)", { exact: true }).click();
+  await category.getByLabel("اسم القسم بالإنجليزية").fill(englishName);
+  await category.getByRole("button", { name: "حفظ", exact: true }).click();
+  await expect(category.getByText(englishName, { exact: true })).toBeVisible();
+  await expect(category.getByText(categoryName, { exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page, 390);
 });
