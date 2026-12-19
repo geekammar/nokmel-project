@@ -379,3 +379,11 @@ test("C22: raw text remains plain, UTF-16 is bounded and concurrent spam is limi
   expect((await openOrReuseAndAppend(db, { ...input, text })).replayed).toBe(true);
   expect((await openOrReuseAndAppend(db, inquiry(f.otherBuyer))).message.seq).toBe(1);
 });
+
+test("product context records only the authored name and language and stays unchanged after a rename", async () => {
+  await db.update(products).set({ name: "شاي", nameLocale: "ar", nameAr: null, nameEn: null }).where(eq(products.id, f.product.id));
+  const { message } = await openOrReuseAndAppend(db, inquiry(f.buyer, {kind: "product", id: f.product.id}));
+  await db.update(products).set({ name: "Renamed", nameLocale: "en" }).where(eq(products.id, f.product.id));
+  const view = await getConversation(db, {storeId: f.first.storeId, actor: f.first.actor, conversationId: message.conversationId});
+  expect(view.context).toEqual({kind: "product", name: "شاي", nameLocale: "ar"});
+});

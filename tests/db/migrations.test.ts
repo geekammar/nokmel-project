@@ -334,12 +334,17 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
       }).returning();
       // Keep this older test focused on the legacy, non-conversation contract it guards.
       const legacyColumns = () => db.execute(sql`
-        select table_name, column_name, ordinal_position, is_nullable, udt_name, column_default
+        select table_name, column_name, ordinal_position,
+               case when table_name in ('products','order_lines') and column_name in ('name_ar','name_en')
+                 then 'expected transition' else is_nullable end as is_nullable,
+               udt_name, column_default
           from information_schema.columns
           where table_schema = 'public' and table_name not like 'conversation%'
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
+            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
+            and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
@@ -379,6 +384,10 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'provider_bot_claims'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
+            and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid',
+              'products_has_readable_name','products_name_ar_not_null','products_name_en_not_null'))
+            and not (c.relname = 'order_lines' and con.conname in ('order_lines_product_name_snapshot',
+              'order_lines_name_ar_not_null','order_lines_name_en_not_null'))
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
@@ -1577,4 +1586,43 @@ test("0034 expands only product content; preserves legacy data and never infers 
         .toEqual([{ name_ar: "منتج", name_en: "Renamed old field", description_ar: "", description_en: "Only English" }]);
     } finally { await close(); await database.drop(); }
   } finally { await rm(legacy, { recursive: true, force: true }); }
+});
+
+test("0036 keeps real bilingual order/quote history and amounts unchanged; incomplete names are rejected", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-order-label-"));
+  try {
+    await copyLegacyMigrations(legacy, 35);
+    const database = await createDisposableDatabase("order_label_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const {first, order, product} = await seedConversationFixture(db);
+      const [line] = await db.execute<{id: string}>(sql`with sku as (
+        insert into product_skus(store_id, product_id, code, price_minor, is_default) values
+          (${first.storeId}, ${product.id}, 'old-order-sku', 3000, true) returning id
+      )
+      insert into order_lines(store_id, order_id, sku_id, product_id, sku_code, name_ar, name_en, unit_price_minor, quantity, line_total_minor)
+        select ${first.storeId}, ${order.id}, sku.id, ${product.id}, 'old-order-sku', 'شاي', 'Tea', 3000, 1, 3000 from sku returning id`);
+      await db.execute(sql`update checkout_quotes q set lines = (select jsonb_build_array(jsonb_build_object(
+         'skuId', l.sku_id, 'productId', l.product_id, 'nameAr', l.name_ar, 'nameEn', l.name_en, 'skuCode', l.sku_code,
+         'unitPriceMinor', l.unit_price_minor, 'quantity', l.quantity, 'lineTotalMinor', l.line_total_minor
+      )) from order_lines l where l.id=${line.id}) where q.id=(select quote_id from orders where id=${order.id})`);
+      const history = () => db.execute(sql`select (to_jsonb(l) - array['name','name_locale']) as line,
+        to_jsonb(o) as "order", q.lines as quote_lines
+        from order_lines l join orders o on o.id=l.order_id join checkout_quotes q on q.id=o.quote_id
+        where l.id=${line.id}`);
+      const before = await history();
+      expect(before).toHaveLength(1);
+      await migrateDatabase(database.url, migrations);
+      expect(await history()).toEqual(before);
+      await expect(db.execute(sql`update order_lines set name_ar=null where id=${line.id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update order_lines set name='Tea', name_locale='en' where id=${line.id}`)).rejects.toThrow();
+      expect(await db.execute(sql`select name, name_locale from order_lines where id=${line.id}`))
+        .toEqual([{name: null, name_locale: null}]);
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
 });

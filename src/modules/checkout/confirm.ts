@@ -1,4 +1,4 @@
-import { snapshotProductName } from "@/shared/product-name-snapshot";
+import { quoteNameSnapshot } from "@/shared/product-name-snapshot";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
@@ -67,10 +67,7 @@ async function lockProducts(
         categoryId: products.categoryId,
         status: products.status,
         saleEnabled: products.saleEnabled,
-        name: products.name,
-        nameLocale: products.nameLocale,
-        nameAr: products.nameAr,
-        nameEn: products.nameEn,
+        name: products.name, nameLocale: products.nameLocale, nameAr: products.nameAr, nameEn: products.nameEn,
       })
       .from(products)
       .where(and(eq(products.id, productId), eq(products.storeId, storeId)))
@@ -314,12 +311,16 @@ export async function confirmCheckoutTx(
     .map((item) => {
       const product = productRows.get(item.productId);
       const sku = skuRows.get(item.skuId);
-      if (!product || !sku) throw new AppError("cart_unavailable", 409);
+      const quoted = quotedLines.find((line) => line.skuId === item.skuId);
+      if (!product || !sku || !quoted) throw new AppError("cart_unavailable", 409);
+      const title = quoteNameSnapshot(quoted, product);
+      if (!title) throw new AppError("checkout_stale", 409);
       return {
         skuId: item.skuId,
         productId: item.productId,
         skuCode: sku.code,
-        ...snapshotProductName(product),
+        // Snapshot the accepted quote label, not a rename between quote and confirm.
+        ...title,
         unitPriceMinor: sku.priceMinor,
         quantity: item.quantity,
         lineTotalMinor: sku.priceMinor * item.quantity,

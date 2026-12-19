@@ -754,3 +754,25 @@ test("quick writes respect tracked stock and do not resolve or overwrite histori
   const [retained] = await db.select().from(products).where(eq(products.id, old.id));
   expect(retained).toMatchObject({ name: null, nameLocale: null, descriptionAr: old.descriptionAr, descriptionEn: old.descriptionEn });
 });
+
+test("canonical search and product detail expose per-field languages without leaking archived text or stores", async () => {
+  const { storeA, storeB, merchantA, categoryA } = await twoTenants();
+  const old = await productFor(merchantA, storeA, categoryA.id, "stable-link");
+  await publishProduct(db, merchantA, { storeId: storeA, productId: old.id, expectedRevision: 0, operationKey: randomUUID() });
+  // Simulate an independently reconciled name; the different old description
+  // remains unresolved. No migration/guesses are being run on real data.
+  await db.update(products).set({ name: "أريج الزهور", nameLocale: "ar" }).where(eq(products.id, old.id));
+  const match = await getBuyerCatalog(db, storeA, { locale: "en", query: "الزهور" });
+  expect(match.items).toHaveLength(1);
+  expect(match.items[0]).toMatchObject({ id: old.id, name: "أريج الزهور", nameLocale: "ar", description: "Description" });
+  expect(match.items[0]).not.toHaveProperty("descriptionLocale");
+  expect((await getBuyerCatalog(db, storeA, {locale:"en", query:"Classic tea"})).items).toHaveLength(0);
+  expect((await getBuyerCatalog(db, storeB, {locale:"en", query:"الزهور"})).items).toHaveLength(0);
+  expect((await listMerchantProducts(db, merchantA, storeA, {search:"الزهور"})).items.map(p => p.id)).toEqual([old.id]);
+  expect((await listMerchantProducts(db, merchantA, storeA, {search:"Classic tea"})).items).toHaveLength(0);
+  await db.update(products).set({ description: "Floral", descriptionLocale: "en" }).where(eq(products.id, old.id));
+  const detail = await getBuyerProduct(db, storeA, {locale:"ar", productId:old.id});
+  expect(detail).toMatchObject({name:"أريج الزهور", nameLocale:"ar", description:"Floral", descriptionLocale:"en", slug:"stable-link"});
+  expect((await getBuyerCatalog(db, storeA, {locale:"ar",query:"Floral"})).items).toHaveLength(1);
+  expect((await getBuyerCatalog(db, storeA, {locale:"ar",query:"وصف"})).items).toHaveLength(0);
+});

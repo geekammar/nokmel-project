@@ -1,0 +1,7 @@
+# Original product names in checkout and conversations (0036)
+
+Release boundary: apply the reviewed 0034 → 0035 → 0036 migrations in order to the approved target **before** running the compatible reader/writer. No deployment or migration is performed from application code. Verify column-scoped runtime grants for inserting/selecting order_lines.name and order_lines.name_locale. Check local, disposable upgrade/confirmation tests before requesting a Staging migration.
+
+Old order lines retain both original stored translations; no historical amounts, references, order/quote/conversation JSON, or customer data are backfilled. Canonical order lines contain only name and its original language and reject missing/mixed storage forms. During transition, a quote for an unresolved bilingual product retains a genuine bilingual snapshot; newly authored products produce a canonical quote. Confirm records the name the buyer reviewed even if the product is renamed while the quote is pending; pricing, inventory, authorization and stale-quote checks remain server-side.
+
+After emitting a canonical snapshot, do not roll back to an old binary that only understands bilingual order, quote or conversation shapes. Keep the data and the compatible reader; roll forward or use a tested compatibility revision. Do not reverse columns or restore old snapshots over new transactions. See [the release policy](release-policy.md).

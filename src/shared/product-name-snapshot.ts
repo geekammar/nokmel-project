@@ -20,11 +20,23 @@ export function snapshotProductName(source: NameSource): ProductNameSnapshot {
   throw new Error("Invalid product name snapshot");
 }
 
+/** Some pre-0030 pending quote lines contained amounts/IDs but no title keys.
+ * Do not synthesize translations or mutate the stored quote. Fall back to the
+ * same validated SKU/product only when the entire name shape is absent.
+ */
+export function quoteNameSnapshot(source: NameSource, fallback?: NameSource): ProductNameSnapshot | null {
+  if (["name", "nameLocale", "nameAr", "nameEn"].some((key) => Object.hasOwn(source, key)))
+    return snapshotProductName(source);
+  return fallback ? snapshotProductName(fallback) : null;
+}
+
+export function displayAuthoredText(value: string, authored: Locale | null | undefined, locale: Locale): string {
+  if (!value || !authored || authored === locale) return value;
+  return locale === "ar" ? `${value} (بالإنجليزية)` : `${value} (Arabic)`;
+}
+
 export function displaySnapshotName(source: NameSource, locale: Locale): string {
   const snap = snapshotProductName(source);
-  if (snap.name !== undefined) {
-    if (snap.nameLocale === locale) return snap.name;
-    return locale === "ar" ? `${snap.name} (بالإنجليزية)` : `${snap.name} (Arabic)`;
-  }
+  if (snap.name !== undefined) return displayAuthoredText(snap.name, snap.nameLocale, locale);
   return locale === "ar" ? snap.nameAr : snap.nameEn;
 }
