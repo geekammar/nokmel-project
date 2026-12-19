@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, memberships, stores, users } from "../../src/db/schema";
+import { channelConnections, memberships, stores, storeShippingZones, users } from "../../src/db/schema";
 import { channelCopy } from "../../src/i18n/channel";
 import { dashboardCopy } from "../../src/i18n/dashboard";
 import { myStoreCopy } from "../../src/i18n/my-store";
@@ -302,5 +302,42 @@ test("unverified, draft and suspended storefronts never offer customer open or s
       await page.goto(`${path}/shipping`);
       await expect(page.getByRole("button", { name: "Add a shipping group" })).toHaveCount(0);
     }
+  }
+});
+
+test("delivery settings retain the displayed group's live fee unless the merchant edits pricing", async ({ page }) => {
+  const { storeId } = await fixtureStore("active");
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    const [group] = await db.insert(storeShippingZones)
+      .values({ storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2_500 })
+      .returning({ id: storeShippingZones.id });
+    await db.update(stores).set({ telegramDefaultZoneId: group.id }).where(eq(stores.id, storeId));
+    await signIn(page, "ar");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`/ar/app/stores/${storeId}/settings/shipping`);
+    const fee = page.locator("#fixed-fee");
+    await expect(fee).toBeVisible();
+    const save = page.getByRole("button", { name: shippingFulfillmentCopy.ar.save, exact: true });
+    // An independent update changes the rate while the original form is open.
+    await db.update(storeShippingZones).set({ feeMinor: 3_000 }).where(eq(storeShippingZones.id, group.id));
+    const path = `/api/stores/${storeId}/shipping-fulfillment`;
+    const done = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
+    await save.click();
+    expect((await done).status()).toBe(200);
+    const [unchanged] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(unchanged.telegramDefaultZoneId).toBe(group.id);
+    await page.reload();
+    await expect(fee).toHaveValue(/^30(?:\.00)?$/);
+    await fee.fill("45");
+    const changed = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
+    await save.click();
+    expect((await changed).status()).toBe(200);
+    const [updated] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(updated.telegramDefaultZoneId).not.toBe(group.id);
+    await page.reload();
+    await expect(fee).toHaveValue(/^45(?:\.00)?$/);
+  } finally {
+    await close();
   }
 });
