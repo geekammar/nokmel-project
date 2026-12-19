@@ -322,6 +322,53 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await expectNoHorizontalScroll(page, 1280);
 });
 
+test("WP-B: create a category without leaving or losing the product draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-h@example.test", "ar");
+  await openStore(page, /Store H|متجر ح/, "ar");
+  const storeId = storeIdOf(page);
+  const suffix = Date.now();
+  const productName = `شمعة ياسمين ${suffix}`;
+  const categoryName = `شموع وهدايا ${suffix}`;
+  const destination = `/ar/app/stores/${storeId}/products?new=1`;
+  await page.goto(destination);
+  await waitForHydration(page);
+  await page.getByLabel("اسم المنتج بالعربية").fill(productName);
+  await page.getByLabel("اسم المنتج بالإنجليزية").fill(`Jasmine candle ${suffix}`);
+  await page.getByLabel("رابط المنتج").fill(`wp-b-candle-${suffix}`);
+  await page.getByLabel("السعر").fill("250.00");
+
+  const trigger = page.getByRole("button", { name: "أضف قسمًا هنا" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "قسم جديد" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue(productName);
+
+  await trigger.click();
+  await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByLabel("اسم القسم بالعربية").fill(categoryName);
+  await dialog.getByLabel("اسم القسم بالإنجليزية").fill(`Candles and gifts ${suffix}`);
+  await dialog.getByLabel("رابط القسم").fill(`wp-b-gifts-${suffix}`);
+  await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(destination);
+  await expect(page.getByText("تمت إضافة القسم واختياره لهذا المنتج.")).toBeVisible();
+  await expect(page.locator("#new-product-category option:checked")).toHaveText(categoryName);
+  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue(productName);
+  await expect(page.getByLabel("السعر")).toHaveValue("250.00");
+  await expectNoHorizontalScroll(page, 360);
+  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`));
+  await expect(page.locator(".badge-draft")).toBeVisible();
+});
+
 test("CATALOG-01: compact list separates publication from availability and respects tracking", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 320, height: 800 });
