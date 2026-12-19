@@ -51,7 +51,6 @@ export type ShippingFulfillmentCopy = {
   conflictTitle: string;
   conflictLine: string;
   conflictError: string;
-  legacyDefaultNotice: string;
   save: string;
   saving: string;
   saved: string;
@@ -112,7 +111,6 @@ const ar: ShippingFulfillmentCopy = {
   conflictTitle: "وجهات متعارضة بين مجموعات مفعّلة",
   conflictLine: "الوجهة «{destination}» مكررة في مجموعة «{zoneName}».",
   conflictError: "الوجهة «{destination}» مغطاة بالفعل في مجموعة «{zoneName}». عدّل إحدى المجموعتين أو عطّل واحدة منها قبل الحفظ.",
-  legacyDefaultNotice: "لدى هذا المتجر منطقة افتراضية محفوظة قديمة تُطبق على المشترين. عند حفظ هذا النموذج تُحفظ بنفس الرسوم عبر آلية السعر الموحّد، وتبقى المجموعة القديمة ضمن المجموعات.",
   save: "حفظ الشحن والتنفيذ",
   saving: "جارٍ الحفظ…",
   saved: "حُفظت إعدادات الشحن والتنفيذ. الطلبات الجديدة ستستخدمها.",
@@ -173,7 +171,6 @@ const en: ShippingFulfillmentCopy = {
   conflictTitle: "Conflicting destinations across active groups",
   conflictLine: "Destination “{destination}” also appears in “{zoneName}”.",
   conflictError: "Destination “{destination}” is already covered by “{zoneName}”. Edit or disable one of the groups before saving.",
-  legacyDefaultNotice: "This store has an older saved default zone applied to buyers. Saving this form keeps the same fee through the unified flat-rate mechanism, and the old group stays in the groups list.",
   save: "Save shipping & fulfillment",
   saving: "Saving…",
   saved: "Shipping & fulfillment saved. New orders will use these settings.",
