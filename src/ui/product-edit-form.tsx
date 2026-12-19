@@ -6,13 +6,12 @@ import Link from "next/link";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
+import { ProductCategoryDialog, useProductCategoryDialog, type ProductCategory } from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
 import { useProductGallery } from "./use-product-gallery";
 import type { CatalogCopy } from "@/i18n/catalog";
-
-type Category = { id: string; nameAr: string; nameEn: string; enabled: boolean };
 
 function fieldMessage(
   errors: Record<string, string>,
@@ -55,6 +54,8 @@ export function ProductEditForm({
   csrf,
   copy,
   common,
+  categoryCopy,
+  categoryAction,
   labels,
   errors,
   disabled,
@@ -65,10 +66,12 @@ export function ProductEditForm({
   storeId: string;
   locale: "ar" | "en";
   product: Product;
-  categories: Category[];
+  categories: ProductCategory[];
   csrf: string;
   copy: CatalogCopy["product"];
   common: CatalogCopy["common"];
+  categoryCopy: CatalogCopy["categories"];
+  categoryAction: Pick<CatalogCopy["products"], "addCategoryHere" | "categoryAdded">;
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
@@ -97,6 +100,13 @@ export function ProductEditForm({
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const inlineCategory = useProductCategoryDialog(categories, (id) => {
+    setCategoryId(id);
+    if (fieldError === "categoryId") {
+      setFieldError(null);
+      setErrorCode(null);
+    }
+  });
   const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
   // Keep the required translated name discoverable; the section can be
   // collapsed once the translation is complete.
@@ -347,18 +357,6 @@ export function ProductEditForm({
             {languageFields(primaryLocale)}
           </section>
 
-          <details
-            className="advanced-options"
-            open={translationOpen || translationHasError}
-            onToggle={(event) => setTranslationOpen(event.currentTarget.open)}
-          >
-            <summary>{common.productForm.translationTitle}</summary>
-            <div className="advanced-options-body">
-              <p className="form-note">{common.productForm.translationHint}</p>
-              {languageFields(secondaryLocale)}
-            </div>
-          </details>
-
           <section className="subform" aria-labelledby="product-details-title">
             <h3 id="product-details-title">{common.productForm.detailsTitle}</h3>
             <p className="form-note">{common.productForm.detailsHint}</p>
@@ -389,7 +387,7 @@ export function ProductEditForm({
                   aria-invalid={fieldError === "categoryId" || undefined}
                   aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
                 >
-                  {categories.map((category) => (
+                  {inlineCategory.options.map((category) => (
                     <option key={category.id} value={category.id}>
                       {locale === "ar" ? category.nameAr : category.nameEn}
                       {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
@@ -402,6 +400,20 @@ export function ProductEditForm({
                 />
               </div>
             </div>
+            {archived || disabled ? null : (
+              <div className="button-row">
+                <button
+                  ref={inlineCategory.triggerRef}
+                  className="button button-small button-secondary"
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => inlineCategory.dialogRef.current?.showModal()}
+                >
+                  {categoryAction.addCategoryHere}
+                </button>
+                <span role="status">{inlineCategory.hasAddedCategory ? categoryAction.categoryAdded : null}</span>
+              </div>
+            )}
             <div className="field-row">
               <div className="field">
                 <label htmlFor="product-price">{copy.price}</label>
@@ -456,6 +468,18 @@ export function ProductEditForm({
               </label>
             </fieldset>
           </section>
+
+          <details
+            className="advanced-options"
+            open={translationOpen || translationHasError}
+            onToggle={(event) => setTranslationOpen(event.currentTarget.open)}
+          >
+            <summary>{common.productForm.translationTitle}</summary>
+            <div className="advanced-options-body">
+              <p className="form-note">{common.productForm.translationHint}</p>
+              {languageFields(secondaryLocale)}
+            </div>
+          </details>
 
           <details
             className="advanced-options"
@@ -517,6 +541,17 @@ export function ProductEditForm({
         </div>
         {dirty ? <p className="form-note">{copy.saveFirst}</p> : null}
       </form>
+      {archived || disabled ? null : (
+        <ProductCategoryDialog
+          state={inlineCategory}
+          storeId={storeId}
+          csrf={csrf}
+          copy={categoryCopy}
+          common={common}
+          labels={labels}
+          errors={errors}
+        />
+      )}
     </div>
   );
 }
