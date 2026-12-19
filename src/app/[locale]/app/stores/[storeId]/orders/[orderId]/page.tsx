@@ -13,6 +13,7 @@ import { OrderActions } from "@/ui/order-actions";
 import { OrderStatusFacts } from "@/ui/order-status";
 import { PaymentReviewPanel } from "@/ui/payment-review-panel";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { orderListLocation, parseOrderView } from "../navigation";
 import styles from "./order-detail.module.css";
 
 export const dynamic = "force-dynamic";
@@ -21,10 +22,15 @@ type OrderDetail = Awaited<ReturnType<typeof getMerchantOrder>>;
 
 export default async function MerchantOrderPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/orders/[orderId]">) {
   const { locale, storeId, orderId } = await params;
   if (!isLocale(locale)) notFound();
-  const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/orders/${orderId}`);
+  const { view, orderCursor } = await searchParams;
+  const currentView = parseOrderView(view);
+  const ordersPath = `/${locale}/app/stores/${storeId}/orders`;
+  const backHref = orderListLocation(ordersPath, currentView, orderCursor);
+  const principal = await requireUserPage(locale, orderListLocation(`${ordersPath}/${orderId}`, currentView, orderCursor));
   const csrf = await pageCsrfToken(locale);
 
   let order;
@@ -112,7 +118,7 @@ export default async function MerchantOrderPage({
   };
 
   const paymentSection = (
-    <section className={reviewNext ? styles.reviewPayment : "panel"} aria-labelledby="payment-title">
+    <section id="order-payment" className={reviewNext ? styles.reviewPayment : "panel"} aria-labelledby="payment-title">
       <h2 id="payment-title">{wallet ? payments.review.title : detail.payment}</h2>
       <dl className={styles.facts}>
         <Fact label={payments.review.method}>{payments.labels.method[order.payment.method]}</Fact>
@@ -145,7 +151,7 @@ export default async function MerchantOrderPage({
     <div className={`workspace-main order-detail-main ${styles.workspace}`}>
       <header className="section-heading workspace-heading store-heading">
         <div>
-          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/orders`}>
+          <Link className="text-link" href={backHref}>
             {common.backToOrders}
           </Link>
           <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>

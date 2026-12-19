@@ -16,10 +16,9 @@ import { formatMoneyMinor } from "@/ui/money";
 import { OrderStatusFacts } from "@/ui/order-status";
 import { requireUserPage } from "../../../../_lib/page-session";
 
-export const dynamic = "force-dynamic";
+import { orderListLocation, orderViews, parseOrderView, type OrderView } from "./navigation";
 
-const views = ["all", "attention", "transfers"] as const;
-type OrderView = (typeof views)[number];
+export const dynamic = "force-dynamic";
 
 export default async function MerchantOrdersPage({
   params,
@@ -30,14 +29,8 @@ export default async function MerchantOrdersPage({
   const base = `/${locale}/app/stores/${storeId}`;
   const ordersPath = `${base}/orders`;
   const { orderCursor, view } = await searchParams;
-  const viewParam = Array.isArray(view) ? view[0] : view;
-  const activeView = viewParam === "attention" || viewParam === "transfers" ? viewParam : "all";
-  const viewHref = (target: OrderView, cursor?: string) => {
-    const query = new URLSearchParams();
-    if (target !== "all") query.set("view", target);
-    if (cursor) query.set("orderCursor", cursor);
-    return query.size ? `${ordersPath}?${query}` : ordersPath;
-  };
+  const activeView = parseOrderView(view);
+  const viewHref = (target: OrderView, cursor?: string) => orderListLocation(ordersPath, target, cursor);
   const returnTo = viewHref(activeView, typeof orderCursor === "string" ? orderCursor : undefined);
   const principal = await requireUserPage(locale, returnTo);
   const db = database();
@@ -97,7 +90,7 @@ export default async function MerchantOrdersPage({
       {storeStatus === "suspended" ? <p className="form-notice">{copy.common.readOnly}</p> : null}
 
       <nav className="top-actions" aria-label={copy.list.filters}>
-        {views.map((target) => (
+        {orderViews.map((target) => (
           <Link
             key={target}
             className={`button button-small${target === activeView ? "" : " button-secondary"}`}
@@ -128,7 +121,8 @@ export default async function MerchantOrdersPage({
               <OrderRow
                 key={order.id}
                 order={order}
-                ordersPath={ordersPath}
+                detailHref={orderListLocation(`${ordersPath}/${order.id}`, activeView, orderCursor)}
+                transferQueue={activeView === "transfers"}
                 copy={copy}
                 locale={locale}
                 placedAt={dateFormat.format(order.createdAt)}
@@ -157,13 +151,15 @@ export default async function MerchantOrdersPage({
 
 function OrderRow({
   locale,
-  ordersPath,
+  detailHref,
+  transferQueue,
   order,
   copy,
   placedAt,
 }: {
   locale: "ar" | "en";
-  ordersPath: string;
+  detailHref: string;
+  transferQueue: boolean;
   order: MerchantOrderListItem;
   copy: OrdersCopy;
   placedAt: string;
@@ -172,7 +168,7 @@ function OrderRow({
     <li className={`order-card${order.needsAttention ? " order-card-attention" : ""}`}>
       <div className="order-card-main">
         <div className="order-card-title">
-          <Link className="entity-title" href={`${ordersPath}/${order.id}`}>
+          <Link className="entity-title" href={detailHref}>
             <bdi dir="ltr">{order.orderNumber}</bdi>
           </Link>
           {order.paymentException ? (
@@ -200,8 +196,8 @@ function OrderRow({
       </div>
       <div className="order-card-side">
         <bdi className="order-total">{formatMoneyMinor(order.totalMinor, locale, order.currency)}</bdi>
-        <Link className="button button-small button-secondary" href={`${ordersPath}/${order.id}`}>
-          {copy.common.openOrder}
+        <Link className="button button-secondary" href={transferQueue ? `${detailHref}#order-payment` : detailHref}>
+          {transferQueue ? copy.list.openTransfer : copy.common.openOrder}
         </Link>
       </div>
     </li>
