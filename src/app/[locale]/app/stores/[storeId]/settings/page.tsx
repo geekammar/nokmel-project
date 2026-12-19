@@ -13,7 +13,7 @@ import { AppError } from "@/modules/identity";
 import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { StoreLinkPanel } from "@/ui/store-link-panel";
-import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
+import { PageHeading, SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { requireUserPage } from "../../../../_lib/page-session";
 import styles from "./settings.module.css";
 
@@ -130,10 +130,12 @@ export default async function MerchantSettingsPage({
 
   return (
     <div className={`${styles.hub} workspace-stack`}>
-      <header className="section-heading store-heading">
-        <h1>{settings.title}</h1>
-        <p className="muted">{copy.description}</p>
-      </header>
+      <PageHeading title={settings.title} description={copy.description} />
+      <nav className={styles.jump} aria-label={copy.settingsSections}>
+        {groups.map(({ id, title }) => (
+          <a key={id} className="button button-secondary" href={`#section-${id}`}>{title}</a>
+        ))}
+      </nav>
       <section className={`panel ${styles.identity}`} aria-labelledby="store-identity-title">
         <div className={styles.identityHeading}>
           <h2 id="store-identity-title"><bdi>{name}</bdi></h2>
@@ -154,7 +156,7 @@ export default async function MerchantSettingsPage({
         ) : <p className="form-note">{buyerAvailability}</p>}
       </section>
       {groups.map(({ id, title, entries }) => (
-        <section key={id} className={styles.group} aria-labelledby={id}>
+        <section key={id} id={`section-${id}`} className={styles.group} aria-labelledby={id}>
           <h2 id={id}>{title}</h2>
           <ul className="settings-list">
             {entries.map((entry) => (

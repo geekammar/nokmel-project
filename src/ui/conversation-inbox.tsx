@@ -9,7 +9,7 @@ import { RouteReadinessPanel } from "./conversation-readiness";
 import { StateMessage } from "./state-message";
 import { ToneIcon } from "./order-status";
 import { ConversationStateBadge, DeliveryBadge } from "./conversation-badges";
-import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref, formatConversationTime } from "./conversation-context";
+import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref, conversationInboxQuery, formatConversationTime } from "./conversation-context";
 
 function LinkProgress({ label }: { label: string }) {
   const { pending } = useLinkStatus();
@@ -30,6 +30,7 @@ export function ConversationInbox({
   storeName,
   initial,
   cursor,
+  waitingOnly,
   copy,
 }: {
   locale: "ar" | "en";
@@ -37,6 +38,7 @@ export function ConversationInbox({
   storeName: string;
   initial: InboxSnapshot;
   cursor?: string;
+  waitingOnly: boolean;
   copy: ConversationsCopy;
 }) {
   const base = conversationInboxHref(locale, storeId);
@@ -49,7 +51,8 @@ export function ConversationInbox({
     if (refreshing.current) return;
     refreshing.current = true;
     setRefreshState("loading");
-    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    const params = conversationInboxQuery(cursor, waitingOnly);
+    const query = params.size ? `?${params}` : "";
     try {
       const updated = await getJson<InboxSnapshot>(`/api/stores/${storeId}/conversations${query}`, {
         timeoutMs: 15_000,
@@ -93,11 +96,23 @@ export function ConversationInbox({
         </p>
       ) : null}
 
+      <nav className="top-actions" aria-label={copy.inbox.filters}>
+        <Link className={`button${waitingOnly ? " button-secondary" : ""}`} href={base}
+          aria-current={waitingOnly ? undefined : "page"} prefetch={false}>
+          {copy.inbox.allThreads}
+        </Link>
+        <Link className={`button${waitingOnly ? "" : " button-secondary"}`}
+          href={conversationInboxHref(locale, storeId, undefined, true)}
+          aria-current={waitingOnly ? "page" : undefined} prefetch={false}>
+          {copy.inbox.waitingThreads}
+        </Link>
+      </nav>
+
       <section className="panel inbox-panel" aria-labelledby="inbox-list-title">
         <div className="section-heading-inline">
           <div>
             <h2 id="inbox-list-title">{copy.inbox.listLabel}</h2>
-            <p className="muted">{copy.inbox.sortNote}</p>
+            <p className="muted">{waitingOnly ? copy.inbox.recentNote : copy.inbox.sortNote}</p>
           </div>
           <button className="button button-small button-secondary" type="button"
             aria-disabled={refreshState === "loading"}
@@ -111,7 +126,7 @@ export function ConversationInbox({
 
         {items.length === 0 ? (
           <div className="conversation-empty">
-            {cursor ? <p>{copy.inbox.emptyPage}</p> : (
+            {cursor ? <p>{copy.inbox.emptyPage}</p> : waitingOnly ? <p>{copy.inbox.noWaiting}</p> : (
               <>
                 <h3>{copy.inbox.emptyTitle}</h3>
                 <p className="muted">{copy.inbox.emptyDetail}</p>
@@ -122,7 +137,10 @@ export function ConversationInbox({
           <ul className="conversation-list" aria-label={copy.inbox.listLabel}>
             {items.map(({ latest, ...conversation }) => {
               const buyer = conversationBuyerLabel(conversation, copy);
-              const returnQuery = cursor ? `?${new URLSearchParams({ inboxCursor: cursor })}` : "";
+              const returnParams = new URLSearchParams();
+              if (cursor) returnParams.set("inboxCursor", cursor);
+              if (waitingOnly) returnParams.set("inboxView", "waiting");
+              const returnQuery = returnParams.size ? `?${returnParams}` : "";
               return (
                 <li key={conversation.id}>
                   <Link
@@ -169,14 +187,14 @@ export function ConversationInbox({
         {nextCursor || cursor ? (
           <nav className="pagination-row" aria-label={copy.inbox.listLabel}>
             {cursor ? (
-              <Link className="button button-small button-secondary" href={base} prefetch={false}>
+              <Link className="button button-small button-secondary" href={conversationInboxHref(locale, storeId, undefined, waitingOnly)} prefetch={false}>
                 {copy.inbox.firstPage} <LinkProgress label={copy.inbox.loading} />
               </Link>
             ) : null}
             {nextCursor ? (
               <Link
                 className="button button-small button-secondary"
-                href={conversationInboxHref(locale, storeId, nextCursor)}
+                href={conversationInboxHref(locale, storeId, nextCursor, waitingOnly)}
                 prefetch={false}
               >
                 {copy.inbox.loadMore} <LinkProgress label={copy.inbox.loading} />

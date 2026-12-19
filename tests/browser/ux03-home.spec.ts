@@ -190,7 +190,7 @@ test("a working store shows real attention counts that match the filtered lists"
   await expect(page.getByRole("link", { name: "All orders" })).toBeVisible();
   await page.locator(".order-list .order-card").first()
     .getByRole("link", { name: "Open order" }).click();
-  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+$`));
+  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attention$`));
   console.log(`home→order detail: 2 clicks, ${Date.now() - start}ms`);
 
   // The transfers card opens the filtered review list with the same count.

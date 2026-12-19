@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
+import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { categories, inventory, mediaAssets, productSkus, products } from "@/db/schema";
 import {
@@ -34,12 +34,15 @@ export async function listMerchantProducts(
   db: Database,
   actor: Principal | null,
   storeIdValue: unknown,
-  input: { limit?: unknown; cursor?: unknown } = {},
+  input: { limit?: unknown; cursor?: unknown; search?: string; status?: MerchantProductListItem["status"] } = {},
 ): Promise<{ items: MerchantProductListItem[]; nextCursor: string | null }> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
   const limit = parseCatalogLimit(input.limit);
   const cursor = decodeCatalogCursor(input.cursor);
+  const term = input.search?.trim().slice(0, 80) ?? "";
+  // PostgreSQL LIKE treats these characters as wildcards unless escaped.
+  const pattern = term ? `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%` : null;
 
   const rows = await db
     .select({
@@ -83,6 +86,8 @@ export async function listMerchantProducts(
     .where(
       and(
         eq(products.storeId, storeId),
+        input.status ? eq(products.status, input.status) : undefined,
+        pattern ? or(ilike(products.nameAr, pattern), ilike(products.nameEn, pattern), ilike(products.slug, pattern)) : undefined,
         cursor
           ? or(
               lt(products.updatedAt, cursor.createdAt),

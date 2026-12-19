@@ -5,9 +5,17 @@ export function conversationBuyerLabel(conversation: ConversationDto, copy: Conv
   return conversation.buyerDisplayName?.trim() || `${copy.detail.buyer} #${conversation.buyerId.slice(0, 8)}`;
 }
 
-export function conversationInboxHref(locale: "ar" | "en", storeId: string, cursor?: string) {
+export function conversationInboxQuery(cursor?: string, waitingOnly = false) {
+  const query = new URLSearchParams();
+  if (waitingOnly) query.set("view", "waiting");
+  if (cursor) query.set("cursor", cursor);
+  return query;
+}
+
+export function conversationInboxHref(locale: "ar" | "en", storeId: string, cursor?: string, waitingOnly = false) {
   const base = `/${locale}/app/stores/${storeId}/conversations`;
-  return cursor ? `${base}?${new URLSearchParams({ cursor })}` : base;
+  const query = conversationInboxQuery(cursor, waitingOnly);
+  return query.size ? `${base}?${query}` : base;
 }
 
 export function formatConversationTime(value: string, locale: "ar" | "en") {

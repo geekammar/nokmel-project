@@ -28,15 +28,19 @@ export default async function MerchantConversationPage({
   const query = await searchParams;
   const cursorValue = Array.isArray(query.cursor) ? query.cursor[0] : query.cursor;
   const inboxCursor = typeof query.inboxCursor === "string" ? query.inboxCursor : undefined;
-  let backHref = conversationInboxHref(locale, storeId);
+  const waitingOnly = query.inboxView === "waiting";
+  let validInboxCursor: string | undefined;
   try {
-    if (decodeInboxCursor(inboxCursor)) backHref = conversationInboxHref(locale, storeId, inboxCursor);
+    const decoded = decodeInboxCursor(inboxCursor);
+    if (decoded && (!waitingOnly || decoded.priority === 0)) validInboxCursor = inboxCursor;
   } catch (error) {
     if (!(error instanceof AppError && error.code === "invalid_input")) throw error;
   }
+  const backHref = conversationInboxHref(locale, storeId, validInboxCursor, waitingOnly);
   const threadQuery = new URLSearchParams();
   if (cursorValue) threadQuery.set("cursor", cursorValue);
-  if (inboxCursor && backHref.includes("?")) threadQuery.set("inboxCursor", inboxCursor);
+  if (validInboxCursor) threadQuery.set("inboxCursor", validInboxCursor);
+  if (waitingOnly) threadQuery.set("inboxView", "waiting");
   const principal = await requireUserPage(
     locale,
     `${conversationInboxHref(locale, storeId)}/${conversationId}${threadQuery.size ? `?${threadQuery}` : ""}`,
