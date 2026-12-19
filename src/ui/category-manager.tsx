@@ -144,13 +144,15 @@ function CategoryRow({
   );
 }
 
-function AddCategoryForm({
+export function AddCategoryForm({
   storeId,
   csrf,
   copy,
   common,
   labels,
   errors,
+  onCreated,
+  onDismiss,
 }: {
   storeId: string;
   csrf: string;
@@ -158,6 +160,8 @@ function AddCategoryForm({
   common: CatalogCopy["common"];
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
+  onCreated?: (category: Category) => void;
+  onDismiss?: () => void;
 }) {
   const router = useRouter();
   const [nameAr, setNameAr] = useState("");
@@ -171,11 +175,12 @@ function AddCategoryForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError(null);
     setFieldError(null);
     try {
-      await postJson(
+      const result = await postJson<{ category: Category }>(
         `/api/stores/${storeId}/categories`,
         { nameAr, nameEn, slug, enabled, operationKey },
         { csrf },
@@ -185,7 +190,8 @@ function AddCategoryForm({
       setSlug("");
       setEnabled(true);
       setOperationKey(crypto.randomUUID());
-      router.refresh();
+      if (onCreated) onCreated(result.category);
+      else router.refresh();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
@@ -195,8 +201,8 @@ function AddCategoryForm({
   }
 
   return (
-    <form className="subform" onSubmit={submit} noValidate>
-      <h3>{copy.addTitle}</h3>
+    <form className="subform" onSubmit={submit} noValidate aria-busy={pending}>
+      {onCreated ? null : <h3>{copy.addTitle}</h3>}
       <div className="field-row">
         <div className="field">
           <label htmlFor="new-category-ar">{copy.nameAr}</label>
@@ -238,7 +244,7 @@ function AddCategoryForm({
           aria-invalid={fieldError === "slug" || undefined}
         />
       </div>
-      <label className="check-field" htmlFor="new-category-enabled">
+      {onCreated ? null : <label className="check-field" htmlFor="new-category-enabled">
         <input
           id="new-category-enabled"
           type="checkbox"
@@ -246,11 +252,18 @@ function AddCategoryForm({
           onChange={(event) => setEnabled(event.target.checked)}
         />
         {labels.enabled}
-      </label>
+      </label>}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <button className="button button-small" type="submit" disabled={pending}>
-        {pending ? common.adding : copy.add}
-      </button>
+      <div className="button-row">
+        <button className="button button-small" type="submit" disabled={pending}>
+          {pending ? common.adding : copy.add}
+        </button>
+        {onDismiss ? (
+          <button className="button button-small button-secondary" type="button" disabled={pending} onClick={onDismiss}>
+            {common.cancel}
+          </button>
+        ) : null}
+      </div>
     </form>
   );
 }

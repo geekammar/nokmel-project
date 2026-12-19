@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
+import { AddCategoryForm } from "./category-manager";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
 import { ProductGalleryField } from "./product-gallery-field";
@@ -128,6 +129,8 @@ export function ProductCreateForm({
   csrf,
   copy,
   common,
+  categoryCopy,
+  labels,
   errors,
   disabled,
   mediaAvailable,
@@ -141,6 +144,8 @@ export function ProductCreateForm({
   csrf: string;
   copy: CatalogCopy["products"];
   common: CatalogCopy["common"];
+  categoryCopy: CatalogCopy["categories"];
+  labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
   mediaAvailable: boolean;
@@ -150,6 +155,14 @@ export function ProductCreateForm({
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
+  const [addedCategories, setAddedCategories] = useState<Category[]>([]);
+  const [categoryAnnouncement, setCategoryAnnouncement] = useState("");
+  const categoryDialog = useRef<HTMLDialogElement>(null);
+  const categoryTrigger = useRef<HTMLButtonElement>(null);
+  const categoryOptions = [
+    ...categories,
+    ...addedCategories.filter((added) => !categories.some((category) => category.id === added.id)),
+  ];
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [slug, setSlug] = useState("");
@@ -169,11 +182,11 @@ export function ProductCreateForm({
   // The translation section starts open because both names are required; the
   // merchant can collapse the optional descriptions once the translation is set.
   const [translationOpen, setTranslationOpen] = useState(true);
-  const selectedCategory = categories.find((category) => category.id === categoryId)?.id
-    ?? categories[0]?.id
+  const selectedCategory = categoryOptions.find((category) => category.id === categoryId)?.id
+    ?? categoryOptions[0]?.id
     ?? "";
 
-  const noCategory = categories.length === 0;
+  const noCategory = categoryOptions.length === 0;
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
   const secondaryNameField = secondaryLocale === "ar" ? "nameAr" : "nameEn";
   const secondaryDescriptionField = secondaryLocale === "ar" ? "descriptionAr" : "descriptionEn";
@@ -434,7 +447,7 @@ export function ProductCreateForm({
                   aria-invalid={fieldError === "categoryId" || undefined}
                   aria-describedby={fieldError === "categoryId" ? "new-product-category-error" : undefined}
                 >
-                  {categories.map((category) => (
+                  {categoryOptions.map((category) => (
                     <option key={category.id} value={category.id}>
                       {locale === "ar" ? category.nameAr : category.nameEn}
                       {category.enabled ? "" : " (disabled)"}
@@ -448,6 +461,20 @@ export function ProductCreateForm({
               </div>
             )}
           </div>
+          {disabled ? null : (
+            <div className="button-row">
+              <button
+                ref={categoryTrigger}
+                className={noCategory ? "button button-small" : "button button-small button-secondary"}
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => categoryDialog.current?.showModal()}
+              >
+                {copy.addCategoryHere}
+              </button>
+              <span role="status">{categoryAnnouncement}</span>
+            </div>
+          )}
           <div className="field-row">
             <div className="field">
               <label htmlFor="new-product-price">{copy.price}</label>
@@ -504,7 +531,7 @@ export function ProductCreateForm({
         {noCategory ? (
           <div className="product-create-actions">
             <Link
-              className="button"
+              className="text-link"
               href={`/${locale}/app/stores/${storeId}/products/categories?from=product`}
             >
               {copy.addCategoryAndContinue}
@@ -519,6 +546,46 @@ export function ProductCreateForm({
           </button>
         )}
       </form>
+      {disabled ? null : (
+        <dialog
+          ref={categoryDialog}
+          className="founder-dialog"
+          aria-labelledby="product-category-dialog-title"
+          onCancel={(event) => {
+            if (event.currentTarget.querySelector('form[aria-busy="true"]')) event.preventDefault();
+          }}
+          onClose={() => categoryTrigger.current?.focus()}
+        >
+          <div className="founder-dialog-panel">
+            <div className="founder-dialog-header">
+              <h2 id="product-category-dialog-title" className="founder-dialog-title">{categoryCopy.addTitle}</h2>
+            </div>
+            <div className="founder-dialog-body">
+              <AddCategoryForm
+                storeId={storeId}
+                csrf={csrf}
+                copy={categoryCopy}
+                common={common}
+                labels={labels}
+                errors={errors}
+                onDismiss={() => categoryDialog.current?.close()}
+                onCreated={(category) => {
+                  setAddedCategories((previous) =>
+                    [...previous.filter((entry) => entry.id !== category.id), category],
+                  );
+                  setCategoryId(category.id);
+                  setCategoryAnnouncement(copy.categoryAdded);
+                  if (fieldError === "categoryId") {
+                    setFieldError(null);
+                    setErrorCode(null);
+                  }
+                  categoryDialog.current?.close();
+                }}
+              />
+            </div>
+          </div>
+        </dialog>
+      )}
     </section>
   );
 }

@@ -125,6 +125,8 @@ export default async function MerchantProductsPage({
         csrf={csrf}
         copy={copy.products}
         common={copy.common}
+        categoryCopy={copy.categories}
+        labels={copy.labels}
         errors={identity.errors}
         disabled={readOnly}
       />

@@ -132,6 +132,8 @@ export type CatalogCopy = {
     noCategoryTitle: string;
     addCategoryAction: string;
     addCategoryAndContinue: string;
+    addCategoryHere: string;
+    categoryAdded: string;
     noCategoryHint: string;
     draftRestored: string;
     openProduct: string;
@@ -351,7 +353,9 @@ const ar: CatalogCopy = {
     noCategoryTitle: "لا يمكن حفظ المنتج قبل وجود قسم",
     addCategoryAction: "إضافة قسم",
     addCategoryAndContinue: "إضافة قسم والمتابعة",
-    noCategoryHint: "اكتب تفاصيل المنتج أولًا، ثم أنشئ قسمًا وارجع لإكماله. نحتفظ بمدخلاتك غير الحساسة في هذا التبويب.",
+    addCategoryHere: "أضف قسمًا هنا",
+    categoryAdded: "تمت إضافة القسم واختياره لهذا المنتج.",
+    noCategoryHint: "أضف قسمًا من هنا وأكمل المنتج دون مغادرة الصفحة.",
     draftRestored: "استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.",
     openProduct: "تعديل المنتج",
     columns: "الحالة والسعر والمخزون",
@@ -570,7 +574,9 @@ const en: CatalogCopy = {
     noCategoryTitle: "The product cannot be saved before a category exists",
     addCategoryAction: "Add category",
     addCategoryAndContinue: "Add category and continue",
-    noCategoryHint: "Write the product details first, then create a category and come back. We keep your non-sensitive inputs in this tab.",
+    addCategoryHere: "Add a category here",
+    categoryAdded: "Category added and selected for this product.",
+    noCategoryHint: "Add a category here and finish the product without leaving this page.",
     draftRestored: "We restored your unsaved product draft. Continue where you left off.",
     openProduct: "Edit product",
     columns: "Status, price and stock",
