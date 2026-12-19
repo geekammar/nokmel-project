@@ -1,0 +1,122 @@
+# Render Staging route and deployment contract
+
+This guide records the owner-approved Render prelaunch Staging design. It does
+not authorize a database, Telegram or Vercel change. The release and migration
+authority remains [release and migrations](release-policy.md).
+
+## Route policy
+
+When `NODE_ENV=production`, `src/proxy.ts` applies a fail-closed canonical-host
+gate to these route families:
+
+| Route family | Canonical host required | Additional application control |
+|---|---:|---|
+| `/{ar|en}/app/**` merchant dashboard | Yes | Session, membership, tenant and action authorization; CSRF on writes |
+| `/{ar|en}/login/**` merchant and Founder sign-in | Yes | Password, throttling, Founder MFA and pending challenge rules |
+| `/{ar|en}/admin/**` Founder console | Yes | Platform-admin authorization, fresh MFA step-up and audit |
+| `/{ar|en}/invite/**` invitation UI | Yes | Bounded invitation flow and recipient proof |
+| `/api/auth/**` | Yes | Same-origin, pre-auth CSRF, throttling, session/MFA controls |
+| `/api/admin/**` | Yes | Same-origin, session CSRF, admin authorization, fresh MFA where required |
+| `/api/invitations/**` | Yes | Same-origin, pre-auth CSRF, recipient proof and one-time semantics |
+| `/api/stores/**` | Yes | Same-origin, session CSRF, merchant membership and store scope |
+| `/api/channels/**` | Yes | Telegram secret/body checks, bot ownership and tenant controls |
+| `/api/internal/notifications/**` | Yes | Feature flag plus constant-time bearer secret |
+| `/api/healthz` | No | Returns service status and only a 40-character validated build SHA when provider metadata is present; no database or credential disclosure |
+| `/api/media/**` | Yes | Session authorization, viewer scope and content controls |
+| Other browser pages and APIs | Canonical-host gate not added here | Render Staging access gate applies to all dynamic routes |
+
+The gate uses `APP_ORIGIN` only as the configured canonical origin and checks
+the incoming `Host`. Next.js can construct `request.nextUrl` from an internal
+server name rather than the public host, so that derived URL is deliberately
+not used for this decision. If `X-Forwarded-Host` or `X-Forwarded-Proto` is
+present, it must agree with the configured canonical host and protocol. These
+headers never grant access. A missing or malformed `APP_ORIGIN` denies every
+protected route in production. Local development keeps the prior behavior;
+production browser fixtures set an explicit loopback origin and exercise the
+same gate.
+
+## Owner-approved prelaunch application access gate
+
+The Render Staging service runs with `NODE_ENV=production` and must explicitly
+set `NOKMEL_DEPLOYMENT_ENV=staging`, `NOKMEL_STAGING_ACCESS_ENABLED=true`, a
+dedicated Staging username, a random password with at least 32 bytes of
+entropy, and `APP_ORIGIN=https://<stable-service>.onrender.com`. Generate the
+password out of band (for example, `openssl rand -base64 36`); store it only in
+the Render service secret configuration and an owner-approved password
+manager. Never commit, log, paste into chat, or include it in evidence. Missing
+or invalid configuration returns 503 for dynamic application routes. Missing
+or incorrect Basic credentials returns 401. Authenticated dynamic responses
+and denials use `Cache-Control: no-store`; the gate covers Arabic and English
+routes and the APIs, including media. Only `/api/healthz` is public; the Proxy
+matcher excludes framework static assets.
+
+The Staging service must use Render's HTTPS URL, managed TLS and HTTP-to-HTTPS
+redirect. The app additionally requires `X-Forwarded-Proto: https` before
+accepting Basic credentials. This header check is a fail-closed application
+assertion, not a trusted perimeter: forwarded headers can be supplied by a
+direct caller, just like `Host`. A public service URL remains directly
+reachable, and the shared Basic secret grants the same pre-auth access to every
+holder. The gate does not replace login, Founder MFA/step-up, merchant auth,
+session security, CSRF, invitations, tenant isolation, webhook validation,
+scheduler authentication, rate limiting, or audit behavior.
+
+The gate also returns 404 for every `/api/channels/**` and
+`/api/internal/notifications/**` route during Staging, even with valid Basic
+credentials. Configure Telegram approval flags, payment-related integration
+flags, media staging, scheduler approval, and conversation pilots explicitly
+off; do not attach any live provider credentials. Do not use real customer
+data or credentials and do not publish the URL for unrestricted testing.
+
+This application-level policy is the owner's narrow prelaunch exception to
+the prior mandatory external QA perimeter requirement. It does not apply to
+Production or live integrations. The existing Vercel QA firewall and Telegram
+ingress remain untouched. Do not claim that the Basic gate or host/header
+checks prevent direct-origin access. Before commercial launch, conduct a new
+security review and decide on production-grade access controls, secret
+rotation, monitoring, and externally reachable integration design.
+
+## Render service contract
+
+The target is one stable native Node web service for
+`geekammar/nokmel-project`, initially deployed manually from the exact reviewed
+PR candidate. Keep automatic deployment disabled for that initial bring-up.
+After PR #135 receives Lead review, owner merge, and all five Foundation CI jobs
+pass on the exact merged `main` SHA, enable the single Render deployment path
+with automatic deploy after CI checks pass. Keep Preview environments,
+workers, cron services, Docker image and Render database disabled. Use the
+repository's `.node-version` (`24.22.3`) and `packageManager` (`pnpm@11.25.0`):
+
+```text
+Build:  corepack enable && corepack prepare pnpm@11.25.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm build
+Start:  pnpm start --hostname 0.0.0.0 --port $PORT
+Health: /api/healthz
+Initial auto deploy: Off; later After CI Checks Pass on reviewed main only
+Previews: disabled
+Plan: Free native Node web service, isolated development Staging only
+```
+
+Set `APP_ORIGIN` to the stable Staging URL,
+`NOKMEL_ROUTE_PROTECTION=canonical-host`, and the Staging Basic variables above.
+Do not attach `DATABASE_URL` until hosted gate checks pass. Then use only the
+separate Neon Staging pooled connection, never Production credentials/data.
+Keep `DATABASE_MIGRATION_URL` out of the web service; reviewed migrations are
+separate operations. Explicitly set Telegram linking, managed bots, notification
+scheduler, payment/external integrations, conversation pilots, and media staging
+off. Set `BUILD_SHA` only if Render does not supply `RENDER_GIT_COMMIT`; health
+prefers Render's value and emits only a validated 40-character SHA.
+
+Render's current official Free plan documentation says Free web services are
+$0 compute, sleep after 15 idle minutes, use ephemeral storage, and share 750
+Free instance hours/workspace/month. Bandwidth and build-pipeline minutes count
+against included workspace usage; overage can be billable depending on payment
+and spend-limit settings. Verify workspace monthly included usage and spend
+limits before provisioning; the plan selection alone cannot guarantee that
+usage stays within included quotas. No paid upgrade or new database is approved.
+
+Render's documented `After CI Checks Pass` mode can wait for GitHub Actions
+checks, but it does not itself verify this application's health SHA or access
+policy. Acceptance checks must verify both. A Free service is development/test
+only, may cold-start, may be suspended at usage limits, and has no persistent
+filesystem. The future Production service must use a separately reviewed plan,
+environment variables, database and secrets, with automatic deploy disabled
+and explicit owner approval for each exact release SHA.

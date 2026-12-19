@@ -35,7 +35,13 @@ if (!conversationsDatabaseUrl || catalogDatabaseUrl || managedBotDatabaseUrl) {
   webServers.push({
     command: "pnpm start --hostname 127.0.0.1 --port 3100",
     url: "http://127.0.0.1:3100/api/healthz",
-    env: { DATABASE_URL: "", BUILD_SHA: "", VERCEL_GIT_COMMIT_SHA: "" },
+    env: {
+      DATABASE_URL: "",
+      APP_ORIGIN: "http://127.0.0.1:3100",
+      NOKMEL_ROUTE_PROTECTION: "canonical-host",
+      BUILD_SHA: "",
+      VERCEL_GIT_COMMIT_SHA: "",
+    },
     reuseExistingServer: false,
   });
 }
