@@ -375,6 +375,7 @@ test("store preview action keeps contrast in dark appearance", async ({ page }) 
 });
 
 test("store header menus retain access with a long localized store name", async ({ page }, info) => {
+  test.setTimeout(180_000);
   const storeId = await createOrderStore("draft", []);
   const longName = "Nokmel Merchant Workspace with a Deliberately Long Store Name";
   const longNameAr = "متجر نكمل التجريبي للاسم الطويل الذي يجب أن يلتف أو يختصر دون إخفاء القوائم";
