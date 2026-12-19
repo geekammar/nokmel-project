@@ -625,7 +625,14 @@ test("CATALOG-01: preview is private, language-independent and hides an empty su
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalScroll(page, 390);
   await page.screenshot({ path: "docs/evidence/catalog01/after-empty-preview-ar-390-dark.png", fullPage: true });
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  // App Router metadata can be duplicated during a client transition. Do not
+  // pick the first tag: require at least one and verify every published directive.
+  await expect.poll(() => page.locator('meta[name="robots"]').evaluateAll(tags =>
+    tags.length > 0 && tags.every(tag => {
+      const directives = (tag.getAttribute("content") ?? "").toLowerCase().split(",").map(part => part.trim());
+      return directives.includes("noindex") && !directives.includes("index");
+    }),
+  )).toBe(true);
   await context.close();
 
   // A signed-out visitor cannot open the merchant preview or a tenant's data.

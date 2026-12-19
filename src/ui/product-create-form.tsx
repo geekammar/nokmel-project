@@ -398,14 +398,7 @@ export function ProductCreateForm({
                 <select
                   id="new-product-name-locale"
                   value={draft.nameLocale}
-                  onChange={(e) => {
-                    const value = e.target.value as ContentLocale;
-                    setDraft((d) => ({
-                      ...d,
-                      nameLocale: value,
-                      descriptionLocale: d.descriptionLocale === d.nameLocale ? value : d.descriptionLocale,
-                    }));
-                  }}
+                  onChange={(e) => set("nameLocale", e.target.value)}
                 >
                   {languageOptions}
                 </select>

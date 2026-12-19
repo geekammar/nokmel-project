@@ -32,6 +32,13 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   const stock = page.locator("#new-product-stock");
   if (await stock.count()) await stock.fill("4");
   await expect(page.locator("#new-product-slug")).toBeHidden();
+  // An English description can belong to an Arabic name, independent of the interface.
+  await page.locator("details").filter({ has: page.locator("#new-product-name-locale") }).locator("summary").click();
+  await page.locator("#new-product-description").fill("Loose black tea");
+  await page.locator("#new-product-name-locale").selectOption("en");
+  await page.locator("#new-product-description-locale").selectOption("en");
+  await page.locator("#new-product-name-locale").selectOption("ar");
+  await expect(page.locator("#new-product-description-locale")).toHaveValue("en");
   let creates = 0;
   const ids: string[] = [],
     keys: string[] = [];
@@ -54,6 +61,9 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   await page.getByRole("button", { name: "إعادة المحاولة" }).click();
   await expect(page.locator(".badge-published")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(title);
+  await expect(page.locator("#product-description")).toHaveValue("Loose black tea");
+  await expect(page.locator("#product-description-locale")).toHaveValue("en");
+  await expect(page.locator("#product-name-locale")).toHaveValue("ar");
   expect(creates).toBe(1);
   expect(ids).toHaveLength(2);
   expect(ids[0]).toBe(ids[1]);
