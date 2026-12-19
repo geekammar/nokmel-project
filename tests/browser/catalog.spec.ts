@@ -1,3 +1,4 @@
+import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
@@ -62,19 +63,19 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 1, name: "Products" })).toBeVisible();
 
-  await page.getByLabel("Product name in Arabic").fill("شاي المتجر أ");
-  await page.getByLabel("Product name in English").fill("Store A Tea");
+  await page.getByLabel("Product name", { exact: true }).fill("Store A Tea");
+  await openProductDetails(page);
   await page.getByLabel("Product link").fill("a-tea");
   await page.getByLabel("Price").fill("not-a-price");
   await page.getByLabel("On-hand stock").fill("3");
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page.locator(".field-error")).toBeVisible();
-  await expect(page.getByLabel("Product name in English")).toHaveValue("Store A Tea");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Store A Tea");
   await expect(page.getByLabel("Product link")).toHaveValue("a-tea");
   await expect(page.getByLabel("On-hand stock")).toHaveValue("3");
 
   await page.getByLabel("Price").fill("120.00");
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/products\/[0-9a-f-]+$/);
   await expect(page.getByRole("heading", { level: 1, name: "Store A Tea" })).toBeVisible();
   await waitForHydration(page);

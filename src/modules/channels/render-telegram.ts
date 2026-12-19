@@ -1,3 +1,4 @@
+import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
 import {
   resolveStorefrontLabels,
@@ -881,7 +882,7 @@ function renderClassicView(
       "",
       ar ? "المنتجات" : "Items",
       ...order.lines.flatMap((line) => [
-        ar ? line.nameAr : line.nameEn,
+        displaySnapshotName(line, locale),
         `${line.quantity} × ${formatProductPrice(line.unitPriceMinor, locale)} = ${formatChannelPrice(line.lineTotalMinor, locale)}`,
       ]),
       "",

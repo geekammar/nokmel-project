@@ -239,7 +239,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(35);
+    expect(Number(before[0].count)).toBe(37);
   } finally {
     await firstConnection.close();
   }
@@ -251,7 +251,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(35);
+    expect(Number(after[0].count)).toBe(37);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -340,7 +340,6 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
-            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
@@ -380,7 +379,6 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'provider_bot_claims'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
-            and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid'))
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
@@ -814,7 +812,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 35 });
+      expect(ledger).toEqual({ count: 37 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement

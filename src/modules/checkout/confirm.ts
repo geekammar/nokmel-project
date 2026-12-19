@@ -1,3 +1,4 @@
+import { snapshotProductName } from "@/shared/product-name-snapshot";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
@@ -57,7 +58,7 @@ async function lockProducts(
 ) {
   const rows = new Map<
     string,
-    { id: string; categoryId: string; status: "draft" | "published" | "archived"; nameAr: string; nameEn: string; saleEnabled: boolean }
+    { id: string; categoryId: string; status: "draft" | "published" | "archived"; name: string | null; nameLocale: "ar" | "en" | null; nameAr: string | null; nameEn: string | null; saleEnabled: boolean }
   >();
   for (const productId of [...new Set(productIds)].sort()) {
     const [row] = await tx
@@ -66,6 +67,8 @@ async function lockProducts(
         categoryId: products.categoryId,
         status: products.status,
         saleEnabled: products.saleEnabled,
+        name: products.name,
+        nameLocale: products.nameLocale,
         nameAr: products.nameAr,
         nameEn: products.nameEn,
       })
@@ -316,8 +319,7 @@ export async function confirmCheckoutTx(
         skuId: item.skuId,
         productId: item.productId,
         skuCode: sku.code,
-        nameAr: product.nameAr,
-        nameEn: product.nameEn,
+        ...snapshotProductName(product),
         unitPriceMinor: sku.priceMinor,
         quantity: item.quantity,
         lineTotalMinor: sku.priceMinor * item.quantity,

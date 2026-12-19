@@ -3,7 +3,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import type { Database } from "../../src/db/types";
-import { inventory, mediaAssets, stores } from "../../src/db/schema";
+import { categories, inventory, mediaAssets, operationKeys, products, stores } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -689,4 +689,68 @@ test("store cover and presentation fields stay store-scoped", async () => {
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "invalid_input", field: "coverMediaId" });
+});
+
+test("quick add uses one original, a transactional default, stable unique URLs and independent publish replay", async () => {
+  const { storeA, merchantA, categoryA, categoryB } = await twoTenants();
+  await db.update(stores).set({ inventoryTrackingEnabled: false }).where(eq(stores.id, storeA));
+  await db.update(categories).set({ enabled: false, slug: "general" }).where(eq(categories.id, categoryA.id));
+  const input = { storeId: storeA, name: "Earl Grey", nameLocale: "en", priceMinor: 12500, operationKey: randomUUID() };
+  const [first, second] = await Promise.all([createProduct(db, merchantA, input),
+    createProduct(db, merchantA, { ...input, operationKey: randomUUID() })]);
+  expect(first.categoryId).not.toEqual(categoryA.id);
+  expect(first.categoryId).toEqual(second.categoryId);
+  expect(first.slug).not.toEqual(second.slug);
+  expect([first.slug, second.slug]).toContain("earl-grey");
+  const [record] = await db.select().from(products).where(eq(products.id, first.id));
+  expect(record).toMatchObject({ name: "Earl Grey", nameLocale: "en", nameAr: null, nameEn: null,
+    description: null, descriptionLocale: null, status: "draft" });
+  expect((await db.select().from(categories).where(eq(categories.storeId, storeA))).filter(c => c.enabled)).toHaveLength(1);
+  expect(first.onHand).toBe(0);
+  await expect(createProduct(db, merchantA, { ...input, priceMinor: 15000 })).rejects.toMatchObject({ code: "conflict" });
+  await expect(createProduct(db, merchantA, { ...input, categoryId: categoryB.id, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "invalid_input", field: "categoryId" });
+  const createReplay = await createProduct(db, merchantA, input);
+  expect(createReplay).toMatchObject({ id: first.id, replayed: true });
+  const legacyReceiptKey = randomUUID();
+  await db.insert(operationKeys).values({ actorUserId: merchantA.userId, key: legacyReceiptKey,
+    operation: `catalog.product.create:${storeA}`, result: { storeId: storeA, productId: second.id } });
+  await expect(createProduct(db, merchantA, { ...input, operationKey: legacyReceiptKey }))
+    .rejects.toMatchObject({ code: "conflict" });
+  const command = { storeId: storeA, productId: first.id, expectedRevision: 0, operationKey: randomUUID() };
+  await expect(publishProduct(db, merchantA, { ...command, expectedRevision: 1 }))
+    .rejects.toMatchObject({ code: "stale_revision" });
+  expect(await publishProduct(db, merchantA, command)).toMatchObject({ id: first.id, status: "published" });
+  expect(await publishProduct(db, merchantA, command)).toMatchObject({ id: first.id, replayed: true });
+  await expect(publishProduct(db, merchantA, { ...command, productId: second.id }))
+    .rejects.toMatchObject({ code: "conflict" });
+  const renamed = await updateProduct(db, merchantA, { storeId: storeA, productId: first.id, categoryId: first.categoryId,
+    slug: first.slug, name: "شاي", nameLocale: "ar", description: "Original", descriptionLocale: "en",
+    priceMinor: 15000, expectedRevision: 1, operationKey: randomUUID() });
+  expect(renamed.slug).toBe(first.slug);
+  const [changed] = await db.select().from(products).where(eq(products.id, first.id));
+  expect(changed).toMatchObject({ name: "شاي", nameLocale: "ar", nameAr: null, nameEn: null,
+    description: "Original", descriptionLocale: "en" });
+});
+
+test("quick writes respect tracked stock and do not resolve or overwrite historical bilingual products", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const basic = { storeId: storeA, name: "جديد", nameLocale: "ar", priceMinor: 1000, operationKey: randomUUID() };
+  await expect(createProduct(db, merchantA, basic)).rejects.toMatchObject({ code: "invalid_input", field: "onHand" });
+  const canon = await createProduct(db, merchantA, { ...basic, onHand: 3 });
+  expect(canon.slug).toMatch(/^product-[a-f0-9]{32}$/);
+  expect(canon.onHand).toBe(3);
+  const old = await productFor(merchantA, storeA, categoryA.id, "old-tea");
+  const edit = { storeId: storeA, productId: old.id, categoryId: old.categoryId, slug: old.slug, onHand: 4,
+    priceMinor: 12000, expectedRevision: 0, operationKey: randomUUID() };
+  await expect(updateProduct(db, merchantA, { ...edit, name: "destroy original", nameLocale: "en" }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await expect(updateProduct(db, merchantA, { ...edit, productId: canon.id, nameEn: "E", nameAr: "ا" }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await db.update(stores).set({ inventoryTrackingEnabled: false }).where(eq(stores.id, storeA));
+  await expect(updateProduct(db, merchantA, edit)).rejects.toMatchObject({ code: "invalid_input", field: "onHand" });
+  const updated = await updateProduct(db, merchantA, { ...edit, onHand: undefined });
+  expect(updated).toMatchObject({ nameAr: old.nameAr, nameEn: old.nameEn, onHand: 4, priceMinor: 12000, revision: 1 });
+  const [retained] = await db.select().from(products).where(eq(products.id, old.id));
+  expect(retained).toMatchObject({ name: null, nameLocale: null, descriptionAr: old.descriptionAr, descriptionEn: old.descriptionEn });
 });

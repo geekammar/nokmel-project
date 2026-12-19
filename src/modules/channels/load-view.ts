@@ -1,3 +1,4 @@
+import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import type { Executor } from "@/db/types";
 import type { ChannelBuyerSession } from "@/db/schema";
 import { resolveStorefrontLabels, storefrontLabelRegistry } from "@/shared/storefront-labels";
@@ -45,7 +46,7 @@ function cartItems(cart: BuyerCart, locale: "ar" | "en") {
   return cart.items.map((item) => ({
     skuId: item.skuId,
     productId: item.productId,
-    name: locale === "ar" ? item.productNameAr : item.productNameEn,
+    name: displaySnapshotName(item.productName, locale),
     unitPriceMinor: item.unitPriceMinor,
     quantity: item.quantity,
     lineTotalMinor: item.lineTotalMinor,
@@ -300,7 +301,7 @@ export async function loadChannelView(
               currency: "EGP",
               lines: lines.map((line) => ({
                 skuId: line.skuId,
-                name: session.locale === "ar" ? line.nameAr : line.nameEn,
+                name: displaySnapshotName(line, session.locale),
                 unitPriceMinor: line.unitPriceMinor,
                 quantity: line.quantity,
                 lineTotalMinor: line.lineTotalMinor,

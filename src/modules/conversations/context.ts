@@ -1,3 +1,4 @@
+import { snapshotProductName } from "@/shared/product-name-snapshot";
 import { and, eq, sql } from "drizzle-orm";
 import { checkoutCartItems, checkoutCarts, orders, products, productSkus } from "@/db/schema";
 import type { Transaction } from "@/db/types";
@@ -26,13 +27,16 @@ export async function snapshot(
     }
     case "product": {
       const [product] = await tx.select({
+        name: products.name, nameLocale: products.nameLocale,
         nameAr: products.nameAr, nameEn: products.nameEn, priceMinor: productSkus.priceMinor,
       }).from(products).leftJoin(productSkus, and(
         eq(productSkus.storeId, products.storeId), eq(productSkus.productId, products.id), eq(productSkus.isDefault, true),
       )).where(and(eq(products.storeId, storeId), eq(products.id, context.id), eq(products.status, "published")));
       if (!product) throw new AppError("not_found", 404);
-      return { kind: "product", nameAr: product.nameAr.slice(0, 160).toWellFormed(),
-        nameEn: product.nameEn.slice(0, 160).toWellFormed(),
+      const bounded = (value: string | null) => value?.slice(0, 160).toWellFormed() ?? null;
+      const title = snapshotProductName({ name: bounded(product.name), nameLocale: product.nameLocale,
+        nameAr: bounded(product.nameAr), nameEn: bounded(product.nameEn) });
+      return { kind: "product", ...title,
         ...(product.priceMinor === null ? {} : { priceMinor: product.priceMinor }) };
     }
     case "order": {

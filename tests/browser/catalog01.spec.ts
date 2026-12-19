@@ -1,3 +1,4 @@
+import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
@@ -48,14 +49,6 @@ function storeIdOf(page: Page): string {
 
 async function expectNoHorizontalScroll(page: Page, width: number) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-}
-
-async function openTranslation(page: Page, locale: "ar" | "en") {
-  const title = locale === "ar" ? "الترجمة إلى اللغة الأخرى" : "Translation into the other language";
-  const details = page.locator("details.advanced-options", { hasText: title });
-  if ((await details.getAttribute("open")) === null) {
-    await details.locator("summary").click();
-  }
 }
 
 async function setInventoryTracking(
@@ -122,7 +115,7 @@ async function storeFixture(name: string): Promise<{ storeId: string; productId:
   });
 }
 
-test("CATALOG-01: no-category journey keeps the draft and returns from category creation", async ({ page }) => {
+test("CATALOG-01: automatic category is optional and visiting category management retains the draft", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, "merchant-h@example.test", "ar");
@@ -132,39 +125,43 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await page.goto(`/ar/app/stores/${storeId}/products`);
   await waitForHydration(page);
 
-  // One page title and one description: the panel no longer repeats them.
+  // The create panel does not repeat the list title.
   await expect(page.getByRole("heading", { level: 1, name: "المنتجات" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "المنتجات" })).toHaveCount(0);
-  await expect(page.getByText("كل منتج له صنف افتراضي واحد ومخزون واحد. أنشئ مسودة ثم راجعها وانشرها.")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeVisible();
 
   // A clean visit does not claim that anything was restored.
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toHaveCount(0);
 
-  // Even a stored but empty draft object is not "restored input".
-  await page.evaluate((id) => {
-    window.sessionStorage.setItem(`nokmel:product-draft:${id}`, JSON.stringify({
-      categoryId: "", nameAr: "", nameEn: "", slug: "", descriptionAr: "",
-      descriptionEn: "", price: "", stock: "0",
+  // Discover this signed-in merchant/store’s draft key through actual form input.
+  await page.locator("#new-product-name").fill("temporary");
+  const draftKey = await page.waitForFunction((id) =>
+    Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") && key.endsWith(`:${id}`)), storeId,
+  ).then(handle => handle.jsonValue());
+  // Even a stored but empty draft is not restored merchant input.
+  await page.evaluate((key) => {
+    if (!key) throw new Error("Missing merchant-scoped draft");
+    sessionStorage.setItem(key, JSON.stringify({
+      categoryId: "", name: "", slug: "", description: "", price: "", stock: "",
     }));
-  }, storeId);
+  }, draftKey);
   await page.reload();
   await waitForHydration(page);
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toHaveCount(0);
-  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue("");
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("");
 
-  await expect(page.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم والمتابعة" })).toBeVisible();
-  await expect(page.locator(".product-create-actions").getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "حفظ كمسودة" })).toBeEnabled();
+  await openProductDetails(page);
+  await expect(page.locator("#new-product-category")).toHaveValue("");
 
-  await page.getByLabel("اسم المنتج بالعربية").fill("شاي كتالوج");
-  await page.getByLabel("اسم المنتج بالإنجليزية").fill("Catalog tea");
+  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي كتالوج");
   await page.getByLabel("رابط المنتج").fill("catalog01-tea");
-  await page.getByLabel("الوصف بالعربية").fill("وصف تجريبي لمسار القسم.");
-  await page.getByLabel("الوصف بالإنجليزية").fill("Synthetic description for the category journey.");
+  await page.locator("#new-product-description").fill("وصف تجريبي لمسار القسم.");
   await page.getByLabel("السعر").fill("45.00");
   await page.getByLabel("المخزون المتاح").fill("7");
   await expectNoHorizontalScroll(page, 390);
 
-  const addCategory = page.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم والمتابعة" });
+  const addCategory = page.locator('a[href$="/products/categories?from=product"]');
   await addCategory.scrollIntoViewIfNeeded();
   await addCategory.click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
@@ -184,11 +181,10 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
 
   // The message appears only for actual restored input.
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toBeVisible();
-  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue("شاي كتالوج");
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Catalog tea");
-  await expect(page.getByLabel("رابط المنتج")).toHaveValue("catalog01-tea");
-  await expect(page.getByLabel("الوصف بالعربية")).toHaveValue("وصف تجريبي لمسار القسم.");
-  await expect(page.getByLabel("الوصف بالإنجليزية")).toHaveValue("Synthetic description for the category journey.");
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي كتالوج");
+  await openProductDetails(page);
+  await expect(page.locator("#new-product-slug")).toHaveValue("catalog01-tea");
+  await expect(page.locator("#new-product-description")).toHaveValue("وصف تجريبي لمسار القسم.");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
   await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
 
@@ -201,23 +197,23 @@ test("CATALOG-01: no-category journey keeps the draft and returns from category 
   await page.getByLabel("كلمة المرور").fill(password);
   await page.getByRole("button", { name: "تسجيل الدخول" }).click();
   await expect(page).toHaveURL(draftDestination);
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Catalog tea");
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي كتالوج");
 
   // Editing after the restore dismisses the restore notice instead of leaving
   // it as a permanent banner.
-  await page.getByLabel("اسم المنتج بالعربية").fill("شاي كتالوج ");
+  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي كتالوج ");
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toHaveCount(0);
-  await page.getByLabel("اسم المنتج بالعربية").fill("شاي كتالوج");
+  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي كتالوج");
 
   // Reload keeps the same non-sensitive draft and values.
   await page.reload();
   await waitForHydration(page);
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toBeVisible();
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Catalog tea");
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي كتالوج");
   await expectNoHorizontalScroll(page, 390);
 
   // Create the draft and confirm its buyer visibility is explained.
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,
   });
@@ -244,14 +240,13 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
 
   await page.goto(`/en/app/stores/${storeId}/products`);
   await waitForHydration(page);
-  await page.getByLabel("Product name in Arabic").fill("شاي محرر كتالوج");
-  await page.getByLabel("Product name in English").fill("Catalog editor tea");
+  await page.getByLabel("Product name", { exact: true }).fill("Catalog editor tea");
+  await openProductDetails(page);
   await page.getByLabel("Product link").fill(`catalog01-editor-${Date.now()}`);
-  await page.getByLabel("Description in Arabic").fill("وصف عربي تجريبي.");
-  await page.getByLabel("Description in English").fill("Synthetic English description.");
+  await page.locator("#new-product-description").fill("Synthetic English description.");
   await page.getByLabel("Price").fill("60.00");
   await page.getByLabel("On-hand stock").fill("5");
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/products/[0-9a-f-]+$`));
   await waitForHydration(page);
 
@@ -270,7 +265,7 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   });
   await gallery.getByRole("button", { name: "Product image 1, Upload failed" }).click();
   await expect(gallery.getByRole("alert")).toContainText("Couldn't reach the server");
-  await expect(page.getByLabel("Product name in English")).toHaveValue("Catalog editor tea");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Catalog editor tea");
   await expect(page.getByLabel("Price")).toHaveValue("60.00");
   await page.unroute("**/api/stores/*/media");
 
@@ -279,12 +274,11 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
 
   // Saving while offline keeps the new value and explains the failure; the
   // retry succeeds after reconnecting.
-  await openTranslation(page, "en");
-  await page.getByLabel("Product name in English").fill("Catalog editor tea offline");
+  await page.getByLabel("Product name", { exact: true }).fill("Catalog editor tea offline");
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".form-error")).toContainText("Couldn't reach the server");
-  await expect(page.getByLabel("Product name in English")).toHaveValue("Catalog editor tea offline");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Catalog editor tea offline");
   await page.context().setOffline(false);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Product saved.")).toBeVisible();
@@ -295,14 +289,16 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await expect(page.locator(".product-status-summary")).toContainText("Published: it now appears in the store preview");
   await expect(page.locator(".product-status-summary-published")).toBeVisible();
 
-  await page.getByLabel("Product name in Arabic").fill("شاي محرر كتالوج محدّث");
-  await openTranslation(page, "en");
-  await page.getByLabel("Description in English").fill("Updated after publishing.");
+  await page.getByLabel("Product name", { exact: true }).fill("شاي محرر كتالوج محدّث");
+  await openProductDetails(page, "edit");
+  await page.locator("#product-name-locale").selectOption("ar");
+  await page.locator("#product-description").fill("Updated after publishing.");
+  await page.locator("#product-description-locale").selectOption("en");
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".form-error")).toContainText("Couldn't reach the server");
-  await expect(page.getByLabel("Product name in Arabic")).toHaveValue("شاي محرر كتالوج محدّث");
-  await expect(page.getByLabel("Description in English")).toHaveValue("Updated after publishing.");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("شاي محرر كتالوج محدّث");
+  await expect(page.locator("#product-description")).toHaveValue("Updated after publishing.");
   await page.context().setOffline(false);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Product saved.")).toBeVisible();
@@ -310,7 +306,7 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
 
   // The published edit reaches the buyer projection and the localized price.
   await page.goto(`/en/app/stores/${storeId}/preview?lang=en`);
-  await expect(page.getByRole("heading", { level: 3, name: "Catalog editor tea offline" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "شاي محرر كتالوج محدّث" })).toBeVisible();
   await expect(page.getByText("Updated after publishing.")).toBeVisible();
   await expect(page.getByText("Egyptian pound (EGP)")).toBeVisible();
   await expectNoHorizontalScroll(page, 390);
@@ -334,10 +330,11 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   const destination = `/ar/app/stores/${storeId}/products?new=1`;
   await page.goto(destination);
   await waitForHydration(page);
-  await page.getByLabel("اسم المنتج بالعربية").fill(productName);
-  await page.getByLabel("اسم المنتج بالإنجليزية").fill(`Jasmine candle ${suffix}`);
+  await page.getByLabel("اسم المنتج", { exact: true }).fill(productName);
+  await openProductDetails(page);
   await page.getByLabel("رابط المنتج").fill(`wp-b-candle-${suffix}`);
   await page.getByLabel("السعر").fill("250.00");
+  await page.locator("#new-product-stock").fill("3");
 
   const trigger = page.getByRole("button", { name: "أضف قسمًا هنا" });
   await trigger.click();
@@ -346,7 +343,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
-  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue(productName);
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(productName);
 
   await trigger.click();
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
@@ -361,10 +358,10 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(page).toHaveURL(destination);
   await expect(page.getByText("تمت إضافة القسم واختياره لهذا المنتج.")).toBeVisible();
   await expect(page.locator("#new-product-category option:checked")).toHaveText(categoryName);
-  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue(productName);
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(productName);
   await expect(page.getByLabel("السعر")).toHaveValue("250.00");
   await expectNoHorizontalScroll(page, 360);
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`));
   await expect(page.locator(".badge-draft")).toBeVisible();
 
@@ -372,6 +369,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   const updatedCategoryName = `شموع معطرة ${suffix}`;
   await waitForHydration(page);
   await page.locator("#product-price").fill("275.00");
+  await openProductDetails(page, "edit");
   await page.getByRole("button", { name: "أضف قسمًا هنا" }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("اسم القسم بالعربية").fill(updatedCategoryName);
@@ -393,7 +391,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   const search = page.getByRole("search", { name: "البحث في المنتجات" });
   const query = search.getByLabel("البحث في المنتجات");
   const status = search.getByLabel("حالة النشر");
-  await query.fill(`Jasmine candle ${suffix}`);
+  await query.fill(productName);
   await status.selectOption("draft");
   await search.getByRole("button", { name: "بحث", exact: true }).click();
   await expect(page).toHaveURL(/status=draft/);
@@ -420,79 +418,43 @@ test("CATALOG-01: compact list separates publication from availability and respe
   const storeId = storeIdOf(page);
   const run = Date.now();
   const longName = `منتج القائمة المضغوطة ذو الاسم الطويل جدًا للتحقق من الالتفاف ${run}`;
-  const longNameEn = `Compact catalog product with a long name ${run}`;
   const publishedSlug = `mx-d-published-${run}`;
   const draftName = `منتج مسودة بدون صورة ${run}`;
-  const draftNameEn = `Draft product without an image ${run}`;
   const draftSlug = `mx-d-draft-${run}`;
 
   await setInventoryTracking(page, "ar", storeId, true);
   await page.goto(`/ar/app/stores/${storeId}/products`);
   await waitForHydration(page);
 
-  if ((await page.locator("#new-product-category").count()) === 0) {
-    await page.goto(`/ar/app/stores/${storeId}/products/categories?from=product`);
-    await waitForHydration(page);
-    await page.getByLabel("اسم القسم بالعربية").fill(`أقسام القائمة ${run}`);
-    await page.getByLabel("اسم القسم بالإنجليزية").fill(`List categories ${run}`);
-    await page.getByLabel("رابط القسم").fill(`mx-d-category-${run}`);
-    await page.getByRole("button", { name: "إضافة قسم" }).click();
-    await expect(page.getByText(`أقسام القائمة ${run}`)).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("link", { name: "العودة إلى مسودة المنتج" }).first().click();
-    await expect(page).toHaveURL(`/ar/app/stores/${storeId}/products?new=1`);
-    await waitForHydration(page);
-  }
-
-  await page.getByLabel("اسم المنتج بالعربية").fill(longName);
-  await openTranslation(page, "ar");
-  await page.getByLabel("اسم المنتج بالإنجليزية").fill(longNameEn);
-  await page.getByLabel("الوصف بالعربية").fill("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
-  await page.getByLabel("الوصف بالإنجليزية").fill("Synthetic long-name product without an image.");
+  await openProductDetails(page);
+  await expect(page.locator("#new-product-category")).toHaveValue("");
+  await page.getByLabel("اسم المنتج", { exact: true }).fill(longName);
+  await page.locator("#new-product-description").fill("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
   await page.getByLabel("رابط المنتج").fill(publishedSlug);
   await page.getByLabel("السعر").fill("123.45");
   await page.getByLabel("المخزون المتاح").fill("0");
-  const requiredTranslation = page.getByLabel("اسم المنتج بالإنجليزية");
-  const createTranslation = page.locator("details.advanced-options", {
-    hasText: "الترجمة إلى اللغة الأخرى",
-  });
-  await requiredTranslation.clear();
-  await createTranslation.locator("summary").click();
-  await expect(requiredTranslation).toBeHidden();
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
-  await expect(requiredTranslation).toBeFocused();
-  await requiredTranslation.fill(longNameEn);
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveCount(0);
+  await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,
   });
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 1, name: longName })).toBeVisible();
 
-  const translation = page.locator("details.advanced-options", {
-    hasText: "الترجمة إلى اللغة الأخرى",
-  });
-  await expect(translation.locator("summary")).toBeVisible();
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toBeVisible();
-  await translation.locator("summary").click();
-  await expect(translation).not.toHaveAttribute("open");
-  await openTranslation(page, "ar");
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue(longNameEn);
-  await expect(page.getByLabel("الوصف بالإنجليزية")).toHaveValue(
-    "Synthetic long-name product without an image.",
-  );
+  await openProductDetails(page, "edit");
+  await expect(page.locator("#product-description")).toHaveValue("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
+  await expect(page.locator("#product-slug")).toHaveValue(publishedSlug);
   await expect(page.getByRole("button", { name: "حفظ التغييرات" })).toBeVisible();
-  await page.getByRole("button", { name: "نشر المنتج" }).click();
   await expect(page.locator(".badge-published")).toHaveText("منشور", { timeout: 30_000 });
 
   await page.goto(`/ar/app/stores/${storeId}/products`);
   await waitForHydration(page);
-  await page.getByLabel("اسم المنتج بالعربية").fill(draftName);
-  await openTranslation(page, "ar");
-  await page.getByLabel("اسم المنتج بالإنجليزية").fill(draftNameEn);
+  await page.getByLabel("اسم المنتج", { exact: true }).fill(draftName);
+  await openProductDetails(page);
   await page.getByLabel("رابط المنتج").fill(draftSlug);
   await page.getByLabel("السعر").fill("10.00");
   await page.getByLabel("المخزون المتاح").fill("0");
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,
   });
@@ -515,7 +477,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
 
   await page.goto(`/en/app/stores/${storeId}/products`);
   await waitForHydration(page);
-  const enPublishedRow = page.getByRole("listitem").filter({ hasText: longNameEn });
+  const enPublishedRow = page.getByRole("listitem").filter({ hasText: longName });
   await expect(enPublishedRow).toContainText("Published");
   await expect(enPublishedRow).toContainText("Out of stock");
   await expect(enPublishedRow).toContainText("On-hand stock");
@@ -531,6 +493,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
     await page.goto(`/ar/app/stores/${storeId}/products`);
     await waitForHydration(page);
     const untrackedRow = page.getByRole("listitem").filter({ hasText: longName });
+    await expect(page.locator("#new-product-stock")).toHaveCount(0);
     await expect(untrackedRow).toContainText("ظاهر للبيع", { timeout: 30_000 });
     await expect(untrackedRow).toContainText("المخزون غير متتبّع");
     await expect(untrackedRow).not.toContainText("نفد المخزون");
@@ -543,7 +506,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
 
     await page.goto(`/en/app/stores/${storeId}/products`);
     await waitForHydration(page);
-    const enUntrackedRow = page.getByRole("listitem").filter({ hasText: longNameEn });
+    const enUntrackedRow = page.getByRole("listitem").filter({ hasText: longName });
     await expect(enUntrackedRow).toContainText("Listed for sale", { timeout: 30_000 });
     await expect(enUntrackedRow).toContainText("Stock not tracked");
     await expect(enUntrackedRow).not.toContainText("Out of stock");
@@ -568,9 +531,11 @@ test("CATALOG-01: suspended stores keep the catalog review-only", async ({ page 
     await page.goto(`/ar/app/stores/${storeId}/products`);
     await waitForHydration(page);
     await expect(page.getByRole("link", { name: "إضافة منتج" })).toHaveCount(0);
-    await expect(page.getByLabel("اسم المنتج بالعربية")).toBeDisabled();
-    await expect(page.getByLabel("رابط المنتج")).toBeDisabled();
-    await expect(page.getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
+    await expect(page.getByLabel("اسم المنتج", { exact: true })).toBeDisabled();
+    await openProductDetails(page);
+    await expect(page.locator("#new-product-slug")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "حفظ كمسودة" })).toBeDisabled();
     await expectNoHorizontalScroll(page, 320);
 
     if (fixture.productId) {
@@ -578,7 +543,10 @@ test("CATALOG-01: suspended stores keep the catalog review-only", async ({ page 
         `/ar/app/stores/${storeId}/products/${fixture.productId}`,
       );
       await waitForHydration(page);
-      await expect(page.getByLabel("اسم المنتج بالعربية")).toBeDisabled();
+      // Reconciled products disable the name; unresolved historical records
+      // render read-only names instead. Neither exposes an enabled editor.
+      await expect(page.locator("#product-name:enabled")).toHaveCount(0);
+      await expect(page.locator("#product-price")).toBeDisabled();
       await expect(page.getByRole("button", { name: "حفظ التغييرات" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "نشر المنتج" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "أرشفة المنتج" })).toHaveCount(0);
