@@ -12,7 +12,7 @@ export type RoutePolicyDecision = {
 };
 
 const LOCALIZED_RESTRICTED_ROUTE = /^\/(?:ar|en)\/(?:admin|app|invite|login)(?:\/|$)/;
-const RESTRICTED_API_ROUTE = /^\/api\/(?:admin|auth|channels|invitations|internal\/notifications|stores)(?:\/|$)/;
+const RESTRICTED_API_ROUTE = /^\/api\/(?:admin|auth|channels|invitations|internal\/notifications|media|stores)(?:\/|$)/;
 
 /**
  * Routes that previously depended on the QA-only Vercel firewall. Public

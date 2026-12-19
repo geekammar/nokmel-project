@@ -13,6 +13,7 @@ test.each([
   "/api/auth/login",
   "/api/invitations/accept",
   "/api/stores/123/settings",
+  "/api/media/123",
   "/api/channels/telegram/123/webhook",
   "/api/channels/managed/telegram/storefront/webhook",
   "/api/internal/notifications/scheduler",
@@ -20,7 +21,7 @@ test.each([
   expect(isRouteHostRestricted(pathname)).toBe(true);
 });
 
-test.each(["/en", "/ar", "/api/healthz", "/api/media/123"])(
+test.each(["/en", "/ar", "/api/healthz"])(
   "keeps public route %s outside the host gate",
   (pathname) => {
     vi.stubEnv("NODE_ENV", "production");
