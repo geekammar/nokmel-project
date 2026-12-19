@@ -431,7 +431,7 @@ test("store header menus retain access with a long localized store name", async 
         expectInsideViewport(switcherRect, viewport.width, viewport.height);
         geometry.push({ locale, colorScheme, viewport, menu: "store-switcher", rect: switcherRect });
         const localizedName = locale === "ar" ? longNameAr : longName;
-        const localizedStatus = locale === "ar" ? "مسودة" : "Setup";
+        const localizedStatus = locale === "ar" ? "إعداد" : "Setup";
         await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
         await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
         await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
