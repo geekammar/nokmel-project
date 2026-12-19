@@ -175,7 +175,6 @@ export function ProductCreateForm({
       setErrorCode(null);
     }
   });
-  const categoryOptions = categoryOptions;
   const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
   // The translation section starts open because both names are required; the
   // merchant can collapse the optional descriptions once the translation is set.
