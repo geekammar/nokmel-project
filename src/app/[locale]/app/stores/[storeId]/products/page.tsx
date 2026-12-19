@@ -29,7 +29,12 @@ export default async function MerchantProductsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/products">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const { productCursor, new: newProduct } = await searchParams;
+  const { productCursor, new: newProduct, q, status } = await searchParams;
+  const search = typeof q === "string" ? q.trim().slice(0, 80) : "";
+  const productStatus = status === "draft" || status === "published" || status === "archived"
+    ? status
+    : undefined;
+  const filtered = Boolean(search || productStatus);
   const creating = newProduct === "1";
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
   const principal = await requireUserPage(locale, creating ? `${productsHref}?new=1` : productsHref);
@@ -47,7 +52,12 @@ export default async function MerchantProductsPage({
       listCategories(db, principal, storeId),
       creating
         ? Promise.resolve(emptyProductPage)
-        : listMerchantProducts(db, principal, storeId, { limit: 20, cursor: productCursor }),
+        : listMerchantProducts(db, principal, storeId, {
+            limit: 20,
+            cursor: productCursor,
+            search,
+            status: productStatus,
+          }),
     ]);
   } catch (error) {
     if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
@@ -60,6 +70,10 @@ export default async function MerchantProductsPage({
   const identity = identityCopy[locale];
   const readOnly = settings.access.storeStatus === "suspended";
   const categoriesHref = `${productsHref}/categories`;
+  const nextPage = new URLSearchParams();
+  if (search) nextPage.set("q", search);
+  if (productStatus) nextPage.set("status", productStatus);
+  if (products.nextCursor) nextPage.set("productCursor", products.nextCursor);
 
   return (
     <div className="workspace-stack">
@@ -90,21 +104,46 @@ export default async function MerchantProductsPage({
 
       {creating ? null : (
         <section className="panel" aria-labelledby="products-title">
-          <ProductList
-            locale={locale}
-            storeId={storeId}
-            products={products.items}
-            copy={copy.products}
-            labels={copy.labels}
-            currency={settings.settings.currency}
-            trackingEnabled={salesProcess.inventoryTrackingEnabled}
-          />
+          <form key={JSON.stringify([search, productStatus ?? ""])} action={productsHref} method="get" role="search" aria-label={copy.products.catalogSearch.label}>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="catalog-product-search">{copy.products.catalogSearch.label}</label>
+                <input id="catalog-product-search" type="search" name="q" dir="auto" maxLength={80} defaultValue={search} />
+              </div>
+              <div className="field">
+                <label htmlFor="catalog-product-status">{copy.products.catalogSearch.status}</label>
+                <select id="catalog-product-status" name="status" defaultValue={productStatus ?? ""}>
+                  <option value="">{copy.products.catalogSearch.all}</option>
+                  <option value="draft">{copy.labels.productStatus.draft}</option>
+                  <option value="published">{copy.labels.productStatus.published}</option>
+                  <option value="archived">{copy.labels.productStatus.archived}</option>
+                </select>
+              </div>
+            </div>
+            <div className="button-row">
+              <button className="button button-secondary button-small" type="submit">{copy.products.catalogSearch.apply}</button>
+              {filtered ? <Link className="text-link" href={productsHref}>{copy.products.catalogSearch.reset}</Link> : null}
+            </div>
+          </form>
+          {filtered && products.items.length === 0 ? (
+            <p className="muted">{copy.products.catalogSearch.empty}</p>
+          ) : (
+            <ProductList
+              locale={locale}
+              storeId={storeId}
+              products={products.items}
+              copy={copy.products}
+              labels={copy.labels}
+              currency={settings.settings.currency}
+              trackingEnabled={salesProcess.inventoryTrackingEnabled}
+            />
+          )}
           {products.nextCursor ? (
             <div className="pagination-row">
               <Link
                 className="text-link"
                 rel="next"
-                href={`${productsHref}?productCursor=${encodeURIComponent(products.nextCursor)}`}
+                href={`${productsHref}?${nextPage.toString()}`}
               >
                 {copy.common.next}
               </Link>

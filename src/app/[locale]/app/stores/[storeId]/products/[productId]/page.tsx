@@ -75,6 +75,8 @@ export default async function ProductEditPage({
         csrf={csrf}
         copy={copy.product}
         common={copy.common}
+        categoryCopy={copy.categories}
+        categoryAction={copy.products}
         labels={copy.labels}
         errors={identity.errors}
         disabled={access.storeStatus === "suspended"}

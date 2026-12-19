@@ -134,6 +134,7 @@ export type CatalogCopy = {
     addCategoryAndContinue: string;
     addCategoryHere: string;
     categoryAdded: string;
+    catalogSearch: { label: string; status: string; all: string; apply: string; reset: string; empty: string };
     noCategoryHint: string;
     draftRestored: string;
     openProduct: string;
@@ -355,6 +356,7 @@ const ar: CatalogCopy = {
     addCategoryAndContinue: "إضافة قسم والمتابعة",
     addCategoryHere: "أضف قسمًا هنا",
     categoryAdded: "تمت إضافة القسم واختياره لهذا المنتج.",
+    catalogSearch: { label: "البحث في المنتجات", status: "حالة النشر", all: "كل الحالات", apply: "بحث", reset: "مسح الفلاتر", empty: "لا توجد منتجات تطابق البحث أو حالة النشر." },
     noCategoryHint: "أضف قسمًا من هنا وأكمل المنتج دون مغادرة الصفحة.",
     draftRestored: "استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.",
     openProduct: "تعديل المنتج",
@@ -576,6 +578,7 @@ const en: CatalogCopy = {
     addCategoryAndContinue: "Add category and continue",
     addCategoryHere: "Add a category here",
     categoryAdded: "Category added and selected for this product.",
+    catalogSearch: { label: "Search products", status: "Publication status", all: "All statuses", apply: "Search", reset: "Clear filters", empty: "No products match this search or publication status." },
     noCategoryHint: "Add a category here and finish the product without leaving this page.",
     draftRestored: "We restored your unsaved product draft. Continue where you left off.",
     openProduct: "Edit product",
