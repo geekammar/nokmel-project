@@ -16,6 +16,7 @@ import {
 } from "@/modules/channels";
 import { conversationsEnabled } from "@/modules/conversations";
 import { ConversationPairing } from "@/ui/conversation-pairing";
+import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { AppError } from "@/modules/identity";
 import { directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
@@ -79,6 +80,7 @@ export default async function MerchantTelegramSettingsPage({
 
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
+  const channelNavigation = myStoreCopy[locale];
   const directCopy = directCreationCopy[locale];
   const readOnly = storeStatus === "suspended";
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
@@ -92,6 +94,18 @@ export default async function MerchantTelegramSettingsPage({
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
       {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
+      <nav aria-label={channelNavigation.telegramSections}>
+        <ul className="settings-list">
+          <li>
+            <SettingsNavigationRow href="#channel-title" title={channelNavigation.storeBot}
+              description={channelNavigation.customerBotHint} />
+          </li>
+          <li>
+            <SettingsNavigationRow href="#notifications-title" title={channelNavigation.notificationBot}
+              description={channelNavigation.merchantBotHint} />
+          </li>
+        </ul>
+      </nav>
       <TelegramChannelPanel
         storeId={storeId}
         locale={locale}

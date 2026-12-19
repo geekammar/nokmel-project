@@ -708,4 +708,23 @@ test("WEB-01: Telegram opens with the store bot and a labelled link state", asyn
   await expect(page.locator("#channel-title ~ .connection-state")).toHaveAttribute("data-state", "unlinked");
   await expect(page.locator("#channel-title ~ .connection-state")).toContainText("غير مربوط");
   await expectNoHorizontalScroll(page, 360);
+  const channels = page.getByRole("navigation", { name: "أقسام بوتات تيليجرام" });
+  const customer = channels.getByRole("link", { name: /متجرك على تيليجرام/ });
+  const merchant = channels.getByRole("link", { name: /إشعارات التاجر/ });
+  await expect(customer).toHaveAttribute("href", "#channel-title");
+  await expect(customer).toContainText("للعملاء");
+  await expect(merchant).toHaveAttribute("href", "#notifications-title");
+  await expect(merchant).toContainText("لك ولفريقك");
+  await merchant.click();
+  await expect(page).toHaveURL(/#notifications-title$/);
+  await expect(page.locator("#notifications-title")).toBeInViewport();
+
+  await page.goto(`/ar/app/stores/${storeId}/settings`);
+  const sections = page.getByRole("navigation", { name: "أقسام الإعدادات" });
+  await expect(sections.getByRole("link")).toHaveCount(3);
+  const group = sections.getByRole("link", { name: "الاتصال والتواصل", exact: true });
+  await group.click();
+  await expect(page).toHaveURL(/#section-channels-and-communication$/);
+  await expect(page.getByRole("heading", { name: "الاتصال والتواصل", exact: true })).toBeInViewport();
+  await expectNoHorizontalScroll(page, 360);
 });
