@@ -50,13 +50,12 @@ type Settings = {
   pricingMode: PricingMode;
   fixedFeeMinor: number | null;
   otherAreaFeeMinor: number | null;
-  legacyDefaultZone: boolean;
   settingsRevision: number;
   wallet: { enabled: boolean; ready: boolean };
 };
 
 type SaveResponse = {
-  settings: { settingsRevision: number };
+  settings: Pick<Settings, "settingsRevision" | "pricingMode" | "fixedFeeMinor" | "otherAreaFeeMinor">;
 };
 
 export function ShippingFulfillmentForm({
@@ -115,6 +114,12 @@ export function ShippingFulfillmentForm({
     settings.otherAreaFeeMinor !== null && settings.otherAreaFeeMinor > 0
       ? moneyInputValue(settings.otherAreaFeeMinor) : "",
   );
+  // Compare against the values the merchant saw, not a later server refresh.
+  const [savedPricing, setSavedPricing] = useState({
+    mode: settings.pricingMode,
+    fixed: settings.fixedFeeMinor,
+    other: settings.otherAreaFeeMinor,
+  });
   const [revision, setRevision] = useState(settings.settingsRevision);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
@@ -163,6 +168,10 @@ export function ShippingFulfillmentForm({
       setStatus(null);
       return;
     }
+    const nextOther = otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
+    const pricingChanged = !pickup && (pricingMode !== savedPricing.mode ||
+      (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
+      (pricingMode === "area" && nextOther !== savedPricing.other));
     setPending(true);
     setError(null);
     setFieldError(null);
@@ -176,10 +185,10 @@ export function ShippingFulfillmentForm({
           pickupInstructionsEn,
           pickupCustomerNameRequirement: pickupNameRequirement,
           pickupCustomerPhoneRequirement: pickupPhoneRequirement,
-          pricingMode,
-          fixedFeeMinor: !pickup && pricingMode === "fixed" ? fee : undefined,
+          pricingMode: pricingChanged ? pricingMode : undefined,
+          fixedFeeMinor: pricingChanged && pricingMode === "fixed" ? fee : undefined,
           otherAreaPolicy:
-            !pickup && pricingMode === "area"
+            pricingChanged && pricingMode === "area"
               ? otherAreaChoice === "free"
                 ? { kind: "free" }
                 : otherAreaChoice === "fixed"
@@ -191,7 +200,14 @@ export function ShippingFulfillmentForm({
         },
         { csrf },
       );
-      setRevision(result.settings.settingsRevision);
+      const updated = result.settings;
+      setSavedPricing({ mode: updated.pricingMode, fixed: updated.fixedFeeMinor, other: updated.otherAreaFeeMinor });
+      setPricingMode(updated.pricingMode);
+      setFixedFee(updated.fixedFeeMinor === null ? "" : moneyInputValue(updated.fixedFeeMinor));
+      setOtherAreaChoice(updated.otherAreaFeeMinor === null ? "inquiry" : updated.otherAreaFeeMinor === 0 ? "free" : "fixed");
+      setOtherAreaFee(updated.otherAreaFeeMinor !== null && updated.otherAreaFeeMinor > 0
+        ? moneyInputValue(updated.otherAreaFeeMinor) : "");
+      setRevision(updated.settingsRevision);
       setOperationKey(crypto.randomUUID());
       setStatus(copy.saved);
       router.refresh();
@@ -394,9 +410,6 @@ export function ShippingFulfillmentForm({
             </label>
           </fieldset>
           <p className="form-note">{copy.pricingPreserveNote}</p>
-          {settings.legacyDefaultZone ? (
-            <p className="form-notice">{copy.legacyDefaultNotice}</p>
-          ) : null}
 
           {pricingMode === "area" ? (
             <div className="shipping-fulfillment-subsection" role="group" aria-labelledby="other-area-title">

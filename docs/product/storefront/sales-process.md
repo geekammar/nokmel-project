@@ -40,8 +40,9 @@ Free and fixed share the existing storage: a synthetic `flat_rate = true`
 zone pointed to by `stores.telegram_default_zone_id`. That synthetic row is
 never presented to buyers as a geographical group (it is excluded from every
 buyer-facing group listing). A legacy store default pointing at a regular
-group still reads as a fixed fee and is normalized to the flat-rate mechanism
-on the first save without changing the buyer-visible price.
+group reads as free or fixed according to its existing fee. Reading the page or
+saving unrelated fulfillment settings keeps the same group and fee. Only changing
+the pricing mode or fee replaces that default; the original group is retained.
 
 Switching modes never deletes groups or the saved Other-area policy. A NULL
 fee always keeps its conservative meaning (no confirmed coverage / shipping
