@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import { AddCategoryForm } from "./category-manager";
 
@@ -24,7 +24,9 @@ export function useProductCategoryDialog(categories: ProductCategory[], onSelect
 }
 
 export function ProductCategoryDialog({
-  state,
+  dialogRef,
+  triggerRef,
+  onCreated,
   storeId,
   csrf,
   copy,
@@ -32,7 +34,9 @@ export function ProductCategoryDialog({
   labels,
   errors,
 }: {
-  state: ReturnType<typeof useProductCategoryDialog>;
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  onCreated: (category: ProductCategory) => void;
   storeId: string;
   csrf: string;
   copy: CatalogCopy["categories"];
@@ -43,13 +47,13 @@ export function ProductCategoryDialog({
   const titleId = useId();
   return (
     <dialog
-      ref={state.dialogRef}
+      ref={dialogRef}
       className="founder-dialog"
       aria-labelledby={titleId}
       onCancel={(event) => {
         if (event.currentTarget.querySelector('form[aria-busy="true"]')) event.preventDefault();
       }}
-      onClose={() => state.triggerRef.current?.focus()}
+      onClose={() => triggerRef.current?.focus()}
     >
       <div className="founder-dialog-panel">
         <div className="founder-dialog-header">
@@ -63,8 +67,8 @@ export function ProductCategoryDialog({
             common={common}
             labels={labels}
             errors={errors}
-            onDismiss={() => state.dialogRef.current?.close()}
-            onCreated={state.addCategory}
+            onDismiss={() => dialogRef.current?.close()}
+            onCreated={onCreated}
           />
         </div>
       </div>

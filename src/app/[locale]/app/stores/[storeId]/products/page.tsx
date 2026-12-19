@@ -104,7 +104,7 @@ export default async function MerchantProductsPage({
 
       {creating ? null : (
         <section className="panel" aria-labelledby="products-title">
-          <form action={productsHref} method="get" role="search" aria-label={copy.products.catalogSearch.label}>
+          <form key={JSON.stringify([search, productStatus ?? ""])} action={productsHref} method="get" role="search" aria-label={copy.products.catalogSearch.label}>
             <div className="field-row">
               <div className="field">
                 <label htmlFor="catalog-product-search">{copy.products.catalogSearch.label}</label>

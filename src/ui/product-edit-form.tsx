@@ -100,7 +100,7 @@ export function ProductEditForm({
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const inlineCategory = useProductCategoryDialog(categories, (id) => {
+  const { dialogRef, triggerRef, options: categoryOptions, hasAddedCategory, addCategory } = useProductCategoryDialog(categories, (id) => {
     setCategoryId(id);
     if (fieldError === "categoryId") {
       setFieldError(null);
@@ -387,7 +387,7 @@ export function ProductEditForm({
                   aria-invalid={fieldError === "categoryId" || undefined}
                   aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
                 >
-                  {inlineCategory.options.map((category) => (
+                  {categoryOptions.map((category) => (
                     <option key={category.id} value={category.id}>
                       {locale === "ar" ? category.nameAr : category.nameEn}
                       {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
@@ -403,15 +403,15 @@ export function ProductEditForm({
             {archived || disabled ? null : (
               <div className="button-row">
                 <button
-                  ref={inlineCategory.triggerRef}
+                  ref={triggerRef}
                   className="button button-small button-secondary"
                   type="button"
                   aria-haspopup="dialog"
-                  onClick={() => inlineCategory.dialogRef.current?.showModal()}
+                  onClick={() => dialogRef.current?.showModal()}
                 >
                   {categoryAction.addCategoryHere}
                 </button>
-                <span role="status">{inlineCategory.hasAddedCategory ? categoryAction.categoryAdded : null}</span>
+                <span role="status">{hasAddedCategory ? categoryAction.categoryAdded : null}</span>
               </div>
             )}
             <div className="field-row">
@@ -543,7 +543,9 @@ export function ProductEditForm({
       </form>
       {archived || disabled ? null : (
         <ProductCategoryDialog
-          state={inlineCategory}
+          dialogRef={dialogRef}
+          triggerRef={triggerRef}
+          onCreated={addCategory}
           storeId={storeId}
           csrf={csrf}
           copy={categoryCopy}

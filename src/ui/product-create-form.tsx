@@ -168,14 +168,14 @@ export function ProductCreateForm({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
-  const inlineCategory = useProductCategoryDialog(categories, (id) => {
+  const { dialogRef, triggerRef, options: categoryOptions, hasAddedCategory, addCategory } = useProductCategoryDialog(categories, (id) => {
     setCategoryId(id);
     if (fieldError === "categoryId") {
       setFieldError(null);
       setErrorCode(null);
     }
   });
-  const categoryOptions = inlineCategory.options;
+  const categoryOptions = categoryOptions;
   const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
   // The translation section starts open because both names are required; the
   // merchant can collapse the optional descriptions once the translation is set.
@@ -450,15 +450,15 @@ export function ProductCreateForm({
           {disabled ? null : (
             <div className="button-row">
               <button
-                ref={inlineCategory.triggerRef}
+                ref={triggerRef}
                 className={noCategory ? "button button-small" : "button button-small button-secondary"}
                 type="button"
                 aria-haspopup="dialog"
-                onClick={() => inlineCategory.dialogRef.current?.showModal()}
+                onClick={() => dialogRef.current?.showModal()}
               >
                 {copy.addCategoryHere}
               </button>
-              <span role="status">{inlineCategory.hasAddedCategory ? copy.categoryAdded : null}</span>
+              <span role="status">{hasAddedCategory ? copy.categoryAdded : null}</span>
             </div>
           )}
           <div className="field-row">
@@ -546,7 +546,9 @@ export function ProductCreateForm({
       </form>
       {disabled ? null : (
         <ProductCategoryDialog
-          state={inlineCategory}
+          dialogRef={dialogRef}
+          triggerRef={triggerRef}
+          onCreated={addCategory}
           storeId={storeId}
           csrf={csrf}
           copy={categoryCopy}
