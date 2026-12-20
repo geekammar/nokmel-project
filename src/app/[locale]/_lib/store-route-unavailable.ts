@@ -1,4 +1,4 @@
-import { AppError } from "@/modules/identity/errors";
+import { AppError } from "@/modules/identity";
 
 // A revoked membership, an absent store, and a store this account never had
 // access to all get the same localized unavailable page, including on client
