@@ -2,7 +2,7 @@ import type { Locale } from "./locale";
 import type { ErrorCode } from "@/shared/error-codes";
 
 type StoreStatus = "draft" | "active" | "suspended";
-type MemberRole = "owner" | "member";
+type MemberRole = "owner" | "member" | "viewer";
 type InvitationStatus = "pending" | "expired" | "used" | "revoked";
 
 export type IdentityCopy = {
@@ -38,6 +38,7 @@ export type IdentityCopy = {
     emptyTitle: string;
     emptyBody: string;
     readOnly: string;
+    viewerNotice: string;
     role: string;
   };
   admin: {
@@ -145,6 +146,7 @@ const ar: IdentityCopy = {
     emptyTitle: "لا يوجد متجر مرتبط بعد",
     emptyBody: "سيظهر متجرك هنا بعد قبول الدعوة من مدير المنصة.",
     readOnly: "قراءة فقط",
+    viewerNotice: "صلاحيتك في هذا المتجر للقراءة فقط. يمكنك عرض البيانات دون تعديلها.",
     role: "الدور",
   },
   admin: {
@@ -217,6 +219,7 @@ const ar: IdentityCopy = {
     role: {
       owner: "مالك",
       member: "عضو",
+      viewer: "للقراءة فقط",
     },
     invitationStatus: {
       pending: "بانتظار القبول",
@@ -365,6 +368,7 @@ const en: IdentityCopy = {
     emptyTitle: "No store linked yet",
     emptyBody: "Your store will appear here after you accept the platform admin invitation.",
     readOnly: "Read only",
+    viewerNotice: "Your access to this store is read only. You can view data but cannot make changes.",
     role: "Role",
   },
   admin: {
@@ -437,6 +441,7 @@ const en: IdentityCopy = {
     role: {
       owner: "Owner",
       member: "Member",
+      viewer: "Read-only viewer",
     },
     invitationStatus: {
       pending: "Awaiting acceptance",

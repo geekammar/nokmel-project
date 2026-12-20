@@ -65,7 +65,7 @@ export default async function StoreHomePage({
         )}
       />
 
-      {model.kind === "draft" ? (
+      {model.kind === "draft" && model.canWrite ? (
         <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
       ) : null}
       {model.kind === "active" ? (
@@ -80,8 +80,8 @@ export default async function StoreHomePage({
         locale={locale}
         storeId={storeId}
         copy={dashboard}
-        canAddProduct={model.kind === "active" || (model.kind === "draft" && model.steps.catalogDone)}
-        showPreview={model.kind !== "draft" || model.next.key !== "preview"}
+        canAddProduct={model.canWrite && (model.kind === "active" || (model.kind === "draft" && model.steps.catalogDone))}
+        showPreview={!model.canWrite || model.kind !== "draft" || model.next.key !== "preview"}
         showHelp={readOnly}
       />
     </div>

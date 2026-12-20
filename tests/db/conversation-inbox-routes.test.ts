@@ -9,15 +9,19 @@ import {
   conversationTelegramMessages,
   conversations,
   notificationBots,
+  memberships,
+  users,
   operationKeys,
   stores,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
   issueSession,
+  requireMerchantWorkspaceAccess,
   type IssuedSession,
 } from "../../src/modules/identity";
 import {
+  appendReply,
   openOrReuseAndAppend,
   type ConversationActor,
 } from "../../src/modules/conversations";
@@ -31,8 +35,15 @@ import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversat
 import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
 import { POST as retryRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/[messageId]/retry/route";
 import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
+import { POST as createCategoryRoute } from "../../src/app/api/stores/[storeId]/categories/route";
+import { POST as updateSalesProcessRoute } from "../../src/app/api/stores/[storeId]/sales-process/route";
+import { getNotificationBotStatus } from "../../src/modules/channels";
+import { GET as channelRoute } from "../../src/app/api/stores/[storeId]/channel/route";
+import { GET as notificationOverviewRoute } from "../../src/app/api/stores/[storeId]/notifications/route";
+import { getMerchantOrder } from "../../src/modules/orders";
 import { TelegramProviderError } from "../../src/modules/channels/telegram-provider";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
+import { seedViewerTelegramAttempts, viewerTelegramFixture } from "../fixtures/viewer-telegram";
 import { seedConversationFixture } from "../fixtures/conversations";
 import {
   createDisposableDatabase,
@@ -192,6 +203,141 @@ async function addSyntheticHistory(conversationId: string, count: number) {
     }).where(eq(conversations.id, conversationId));
   });
 }
+
+test("a live read-only viewer sees their inbox but cannot reply, retry, close or change store data", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  const [viewer] = await state.db.insert(users).values({
+    email: "viewer-role-fixture@example.test", passwordHash: "fixture",
+  }).returning();
+  const [membership] = await state.db.insert(memberships).values({
+    userId: viewer.id, storeId: f.first.storeId, role: "viewer",
+  }).returning();
+  const session = await issueSession(state.db, viewer.id);
+  const auth = { session: session.sessionToken, csrf: session.csrfToken };
+  const principal = { ...f.first.actor.principal, userId: viewer.id };
+  const storeId = f.first.storeId;
+  const conversationId = message.conversationId;
+  const inboxHref = `/api/stores/${storeId}/conversations`;
+  const detailHref = `${inboxHref}/${conversationId}`;
+  const store = { params: Promise.resolve({ storeId }) };
+  const thread = { params: Promise.resolve({ storeId, conversationId }) };
+  const retry = { params: Promise.resolve({ storeId, conversationId, messageId: message.id }) };
+  const post = (href: string, body: object = {}) => request(href, {
+    method: "POST", auth, body: { operationKey: randomUUID(), ...body },
+  });
+
+  const inbox = await inboxRoute(request(inboxHref, { auth }), store);
+  expect(inbox.status).toBe(200);
+  expect(inbox.headers.get("Cache-Control")).toContain("no-store");
+  expect(await inbox.json()).toMatchObject({ readOnly: true, readOnlyReason: "viewer",
+    items: [{ id: conversationId }] });
+  const detail = await detailRoute(request(detailHref, { auth }), thread);
+  expect(detail.status).toBe(200);
+  expect(await detail.json()).toMatchObject({ readOnly: true, readOnlyReason: "viewer",
+    messages: [{ id: message.id }] });
+  const order = await getMerchantOrder(state.db, principal, storeId, f.order.id);
+  expect(order).toMatchObject({ canOperate: false, availableCommands: [], access: { role: "viewer" } });
+
+  for (const response of await Promise.all([
+    messageRoute(post(`${detailHref}/messages`, { text: "Blocked" }), thread),
+    retryRoute(post(`${detailHref}/messages/${message.id}/retry`), retry),
+    statusRoute(post(`${detailHref}/status`, { expectedVersion: 1, action: "close" }), thread),
+    createCategoryRoute(post(`/api/stores/${storeId}/categories`, { nameEn: "Blocked" }), store),
+    updateSalesProcessRoute(post(`/api/stores/${storeId}/sales-process`, {
+      expectedRevision: 0, quantitySelectionEnabled: true, inventoryTrackingEnabled: true,
+    }), store),
+  ])) expect(response.status).toBe(403);
+
+  // The conversation domain denies direct authenticated actor writes too; it
+  // must not rely only on the HTTP guard or trust a simulated provider adapter.
+  for (const actor of [
+    { kind: "dashboard" as const, principal },
+    { kind: "merchant_channel" as const, userId: viewer.id, channel: async () => {} },
+  ]) {
+    const source = actor.kind === "dashboard"
+      ? { kind: "dashboard" as const, operationKey: randomUUID() }
+      : { kind: "channel" as const, endpoint: "fixture", updateKey: randomUUID(), messageKey: randomUUID() };
+    await expect(appendReply(state.db, { actor, storeId, conversationId, parentId: message.id,
+      source, route: { kind: "unavailable" }, text: "Also blocked" }))
+      .rejects.toMatchObject({ status: 403 });
+  }
+  expect(await state.db.select().from(conversationMessages)).toHaveLength(1);
+  expect(await state.db.select().from(operationKeys)).toHaveLength(0);
+  expect(state.send).not.toHaveBeenCalled();
+
+  const second = f.second.storeId;
+  expect((await inboxRoute(request(`/api/stores/${second}/conversations`, { auth }),
+    { params: Promise.resolve({ storeId: second }) })).status).toBe(403);
+  await state.db.update(memberships).set({ status: "revoked", revokedAt: new Date() })
+    .where(eq(memberships.id, membership.id));
+  expect((await inboxRoute(request(inboxHref, { auth }), store)).status).toBe(403);
+  await expect(requireMerchantWorkspaceAccess(state.db, principal, storeId, "read"))
+    .rejects.toMatchObject({ code: "membership_revoked" });
+});
+
+test("viewer reads Telegram setup status without access to linking capabilities or pending identity", async () => {
+  const storeId = f.first.storeId;
+  const connectionId = f.first.storeBot.id;
+  const botId = f.first.merchantBot.id;
+  await state.db.update(notificationBots).set({ botUsername: "fixture_merchant_bot" })
+    .where(eq(notificationBots.id, botId));
+  await seedViewerTelegramAttempts(state.db, { storeId, connectionId, botId });
+
+  const [viewer, member] = await state.db.insert(users).values([
+    { email: "link-viewer-fixture@example.test", passwordHash: "fixture" },
+    { email: "link-member-fixture@example.test", passwordHash: "fixture" },
+  ]).returning();
+  await state.db.insert(memberships).values([
+    { storeId, userId: viewer.id, role: "viewer" },
+    { storeId, userId: member.id, role: "member" },
+  ]);
+  const [viewerSession, memberSession] = await Promise.all([
+    issueSession(state.db, viewer.id), issueSession(state.db, member.id),
+  ]);
+  const authFor = (session: IssuedSession) => ({ session: session.sessionToken, csrf: session.csrfToken });
+  const pathname = `/api/stores/${storeId}`;
+  const store = { params: Promise.resolve({ storeId }) };
+
+  for (const auth of [firstAuth.cookie, authFor(memberSession)]) {
+    const status = await channelRoute(request(`${pathname}/channel`, { auth }), store);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ status: { attempt: {
+      state: "candidate_recorded", deepLink: `https://t.me/fixture_store_bot?start=${viewerTelegramFixture.storefront}`,
+      candidate: { telegramUserId: viewerTelegramFixture.candidateUserId },
+    } } });
+  }
+
+  const viewerAuth = authFor(viewerSession);
+  const viewerChannel = await channelRoute(request(`${pathname}/channel`, { auth: viewerAuth }), store);
+  const viewerOverview = await notificationOverviewRoute(request(`${pathname}/notifications`, { auth: viewerAuth }), store);
+  for (const result of [viewerChannel, viewerOverview]) {
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("no-store");
+    const raw = await result.clone().text();
+    for (const marker of Object.values(viewerTelegramFixture)) expect(raw).not.toContain(marker);
+  }
+  expect(await viewerChannel.json()).toMatchObject({ status: {
+    connection: { buyerLink: "https://t.me/fixture_store_bot" },
+    attempt: { state: "candidate_recorded", deepLink: null, candidate: null },
+  } });
+  expect(await viewerOverview.json()).toMatchObject({ overview: {
+    attempt: { state: "candidate_recorded", deepLink: null, candidate: null },
+  } });
+
+  const viewerPrincipal = { ...f.first.actor.principal, userId: viewer.id };
+  const memberPrincipal = { ...f.first.actor.principal, userId: member.id };
+  expect(await getNotificationBotStatus(state.db, viewerPrincipal, storeId)).toMatchObject({
+    attempt: { state: "candidate_recorded", deepLink: null, candidate: null },
+  });
+  for (const principal of [f.first.actor.principal, memberPrincipal]) {
+    expect(await getNotificationBotStatus(state.db, principal, storeId)).toMatchObject({
+      attempt: { state: "candidate_recorded",
+        deepLink: `https://t.me/fixture_merchant_bot?start=${viewerTelegramFixture.notification}`,
+        candidate: { telegramUserId: viewerTelegramFixture.candidateUserId } },
+    });
+  }
+  expect(state.send).not.toHaveBeenCalled();
+});
 
 test("inbox API sorts waiting first, keeps a stable cursor and protects the store boundary", async () => {
   const first = await buyerConversation(f.buyer, { kind: "store" }, "First question");

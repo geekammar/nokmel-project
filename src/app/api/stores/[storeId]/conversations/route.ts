@@ -5,7 +5,7 @@ import { decodeInboxCursor, encodeInboxCursor } from "@/http/conversation-cursor
 import { merchantReadRequest } from "@/http/merchant-request";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
-import { AppError } from "@/modules/identity";
+import { AppError, isMerchantWriter } from "@/modules/identity";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +36,7 @@ export async function GET(
       items: inbox.items,
       nextCursor: inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null,
       readiness,
-      ...conversationAvailability(access.storeStatus),
+      ...conversationAvailability(access.storeStatus, isMerchantWriter(access.role)),
     });
   } catch (error) {
     return apiError(error);

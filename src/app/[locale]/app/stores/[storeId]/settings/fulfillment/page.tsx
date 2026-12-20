@@ -55,7 +55,7 @@ export default async function MerchantSalesProcessSettingsPage({
   const productStatuses = catalogCopy[locale].labels.productStatus;
   const numbers = new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en-EG");
   const fulfillment = shippingFulfillmentCopy[locale];
-  const readOnly = settings.storeStatus === "suspended";
+  const readOnly = settings.readOnly;
   const fulfillmentLabel =
     settings.fulfillmentMethod === "pickup" ? fulfillment.pickup : fulfillment.delivery;
 
@@ -67,7 +67,7 @@ export default async function MerchantSalesProcessSettingsPage({
         storeId={storeId}
         settings={settings}
         csrf={csrf}
-        copy={sales}
+        copy={readOnly && settings.storeStatus !== "suspended" ? { ...sales, readOnly: identity.app.viewerNotice } : sales}
         common={catalogCopy[locale].common}
         errors={identity.errors}
         disabled={readOnly}

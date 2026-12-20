@@ -33,9 +33,9 @@ import {
 import { webhookConfigFingerprint } from "../../src/modules/channels/provider-bot-claim";
 import { encryptChannelSecret, hashChannelSecret } from "../../src/modules/channels/secret-box";
 import type { TelegramManagerProvider } from "../../src/modules/channels/telegram-provider";
-import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken } from "../../src/modules/identity";
+import { authenticateSession, bootstrapFirstAdmin, generateOpaqueToken, hashToken, requireMerchantWorkspaceAccess } from "../../src/modules/identity";
 import { confirmCheckout } from "../../src/modules/checkout";
-import { acceptInvitation, issueInvitation, prepareInvitationRecipient } from "../../src/modules/stores";
+import { acceptInvitation, issueInvitation, prepareInvitationRecipient, listStoresForMerchant } from "../../src/modules/stores";
 import { openOrReuseAndAppend } from "../../src/modules/conversations";
 import { conversationSource, seedConversationFixture } from "../fixtures/conversations";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
@@ -100,6 +100,53 @@ async function copyLegacyMigrations(legacy: string, through: number) {
     copyFile(join(migrations, `${tag}.sql`), join(legacy, `${tag}.sql`)),
   ));
 }
+
+test("0038 adds a viewer without rewriting memberships and the new reader still works on 0037", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-viewer-upgrade-"));
+  try {
+    await copyLegacyMigrations(legacy, 37);
+    const database = await createDisposableDatabase("viewer_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const owner = fixture.first.actor.principal;
+      const [user] = await db.insert(schema.users).values({
+        email: "readonly-migration-fixture@example.test", passwordHash: "fixture",
+      }).returning();
+      const member = { ...owner, userId: user.id };
+      await db.insert(memberships).values({ storeId: fixture.second.storeId, userId: user.id, role: "member" });
+      const roles = async () => (await db.execute<{ labels: string[] }>(sql`
+        select enum_range(null::membership_role)::text[] as labels
+      `))[0].labels;
+      expect(await roles()).toEqual(["owner", "member"]);
+      expect(await listStoresForMerchant(db, owner)).toMatchObject([{ id: fixture.first.storeId, role: "owner" }]);
+      expect(await listStoresForMerchant(db, member)).toMatchObject([{ id: fixture.second.storeId, role: "member" }]);
+      await expect(requireMerchantWorkspaceAccess(db, member, fixture.second.storeId, "write"))
+        .resolves.toMatchObject({ role: "member" });
+
+      const before = await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`);
+      await migrateDatabase(database.url, migrations);
+      expect(await roles()).toEqual(["owner", "member", "viewer"]);
+      expect(await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`)).toEqual(before);
+      expect(await listStoresForMerchant(db, member)).toMatchObject([{ id: fixture.second.storeId, role: "member" }]);
+
+      await db.insert(memberships).values({ storeId: fixture.first.storeId, userId: user.id, role: "viewer" });
+      expect(await listStoresForMerchant(db, member)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: fixture.second.storeId, role: "member" }),
+        expect.objectContaining({ id: fixture.first.storeId, role: "viewer" }),
+      ]));
+      await expect(requireMerchantWorkspaceAccess(db, member, fixture.first.storeId, "read"))
+        .resolves.toMatchObject({ role: "viewer" });
+      await expect(requireMerchantWorkspaceAccess(db, member, fixture.first.storeId, "write"))
+        .rejects.toMatchObject({ code: "forbidden" });
+    } finally {
+      await close();
+      await database.drop();
+    }
+  } finally {
+    await rm(legacy, { recursive: true });
+  }
+});
 
 test("0030 keeps an active 0029 store and its unconfirmed quote compatible without rewriting orders", async () => {
   const legacy = await mkdtemp(join(tmpdir(), "nokmel-order-intake-"));

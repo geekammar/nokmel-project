@@ -32,7 +32,7 @@ export function InvitationForm({
   common: IdentityCopy["common"];
   labels: IdentityCopy["labels"];
   errors: IdentityCopy["errors"];
-  pendingInvitations: { id: string; email: string; role: "owner" | "member"; hasRecipientCode: boolean }[];
+  pendingInvitations: { id: string; email: string; role: "owner" | "member" | "viewer"; hasRecipientCode: boolean }[];
 }) {
   const router = useRouter();
   const [email, setEmail] = useState("");

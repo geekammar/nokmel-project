@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
@@ -9,6 +9,7 @@ import {
   listMerchantProducts,
   type MerchantProductListItem,
 } from "@/modules/catalog";
+import { isMerchantWriter } from "@/modules/identity";
 import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
@@ -70,7 +71,9 @@ export default async function MerchantProductsPage({
 
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
-  const readOnly = settings.access.storeStatus === "suspended";
+  const viewer = !isMerchantWriter(settings.access.role);
+  if (creating && viewer) redirect(productsHref);
+  const readOnly = settings.access.storeStatus === "suspended" || viewer;
   const categoriesHref = catalogListLocation(`${productsHref}/categories`, listContext);
 
   return (

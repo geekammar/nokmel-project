@@ -7,7 +7,7 @@ export type StoreMember = {
   membershipId: string;
   userId: string;
   email: string;
-  role: "owner" | "member";
+  role: (typeof memberships.$inferSelect)["role"];
   status: "active" | "revoked";
   userStatus: "active" | "disabled";
   createdAt: Date;

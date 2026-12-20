@@ -267,6 +267,13 @@
       "when": 1797725538225,
       "tag": "0037_category_display_order",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797777686095,
+      "tag": "0038_merchant_viewer_role",
+      "breakpoints": true
     }
   ]
 }

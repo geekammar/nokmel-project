@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { memberships, stores } from "@/db/schema";
 import { AppError, requirePlatformAdmin, supportedMerchantRoles, type Principal, type SupportedMerchantRole } from "../identity";
@@ -85,7 +85,8 @@ export async function listStoresForMerchant(
     .innerJoin(stores, eq(stores.id, memberships.storeId))
     .where(and(
       eq(memberships.userId, actor.userId), eq(memberships.status, "active"),
-      inArray(memberships.role, [...supportedMerchantRoles]),
+      // Keep the viewer-capable reader safe while the prior enum is still live.
+      inArray(sql<string>`${memberships.role}::text`, [...supportedMerchantRoles]),
     ))
     .orderBy(desc(stores.createdAt))
     .limit(50);
