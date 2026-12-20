@@ -1,0 +1,11 @@
+# Merchant dashboard installation
+
+Installation is optional. From the store’s **Account** menu, choose **Install merchant dashboard** when the browser offers a native prompt; otherwise **Add to Home Screen** explains the browser’s own controls. No prompt interrupts setup or the first order. No install action is shown in standalone mode; availability and Telegram link capture depend on the device and browser.
+
+The manifest is linked only in the merchant layout with same-origin credentials for protected Staging. Arabic and English share one origin-relative application ID, distinct per environment. Launch opens the existing signed-in store chooser in the installation language, never a stored merchant/store identifier. Each manifest scopes to its existing localized merchant prefix, **not** the whole origin. Switching language, opening a link of another locale, sign-in and founder pages may open with browser chrome; no session checks or return-path rules are changed to force window capture.
+
+PNG icons are scaled from the official paths in `public/nokmel-mark-light-surface.svg` and centered on an opaque square with the mark inside the maskable safe area. These are public brand assets.
+
+No service worker, Cache Storage, persistent private draft, mutation queue, prefetch of customer data, push registration, badge, or install tracking is introduced. Browser and standalone run the same live application. On reconnect or return from another app, read-only server refresh rechecks the current screen; an unconfirmed write is never replayed by that refresh. A restored back/forward snapshot is hidden and refetched; when login changes in another tab, return to the app requires a fresh document. Changes to membership still take effect through existing server authorization. Removing the manifest does not uninstall existing icons; the underlying launch URL remains an ordinary authenticated merchant route. No worker activation or forced version update interrupts editing.
+
+**Acceptance remaining outside automation:** Android install/standalone icon and display, switching locale and returning from Telegram, actual camera/gallery, suspended/expired sessions, updates across releases; Safari fallback on device. Do not treat synthetic install events, screenshots or browser emulation as an installed-app acceptance result.

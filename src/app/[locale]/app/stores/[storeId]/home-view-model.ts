@@ -1,8 +1,8 @@
 import type { Database } from "@/db/types";
 import { getBuyerCatalog, listCategories } from "@/modules/catalog";
-import { getTelegramChannelStatus } from "@/modules/channels";
+import { getMerchantAssistantOverview, getTelegramChannelStatus, type MerchantAssistantState } from "@/modules/channels";
+import { loadCheckoutPolicy } from "@/modules/checkout";
 import type { Principal } from "@/modules/identity";
-import { getNotificationDeliveryOverview } from "@/modules/notifications";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import {
   countOrdersNeedingAttention,
@@ -29,7 +29,12 @@ export type DraftHome = {
     /** true when no category exists yet — the catalog step starts with one. */
     catalogNeedsCategory: boolean;
   };
-  notificationBotSet: boolean;
+  assistantState: MerchantAssistantState;
+  checkout: {
+    fulfillment: "delivery" | "pickup";
+    paymentMethods: readonly ("cod" | "manual_wallet")[];
+    pickupPaymentBlocked: boolean;
+  };
   allRequiredDone: boolean;
 };
 
@@ -106,13 +111,14 @@ export async function loadHomeViewModel(
   }
 
   if (access.storeStatus === "draft") {
-    const [categories, catalog, channel, notifications] = await Promise.all([
+    const [categories, catalog, channel, assistant, checkout] = await Promise.all([
       listCategories(db, principal, storeId),
       // Same authorized flow as Preview: settings access above establishes scope,
       // then the catalog checks whether there is something a buyer can see.
       getBuyerCatalog(db, storeId, { locale, limit: 1 }),
       getTelegramChannelStatus(db, principal, storeId),
-      getNotificationDeliveryOverview(db, principal, storeId),
+      getMerchantAssistantOverview(db, principal, storeId),
+      loadCheckoutPolicy(db, storeId),
     ]);
     const identityDone = identityComplete(settings);
     const catalogDone = catalog.items.length > 0;
@@ -147,7 +153,12 @@ export async function loadHomeViewModel(
             : `${base}/products`,
         catalogNeedsCategory: categories.length === 0,
       },
-      notificationBotSet: notifications.bot !== null,
+      assistantState: assistant.readiness.state,
+      checkout: {
+        fulfillment: checkout.policy.fulfillment.method,
+        paymentMethods: checkout.policy.payments.availableMethods,
+        pickupPaymentBlocked: checkout.policy.payments.pickupPaymentReason !== null,
+      },
       allRequiredDone: identityDone && catalogDone && botDone,
     };
   }

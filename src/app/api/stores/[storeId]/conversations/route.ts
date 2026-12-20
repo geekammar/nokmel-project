@@ -1,3 +1,4 @@
+import { conversationAvailability } from "@/shared/conversation-availability";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { decodeInboxCursor, encodeInboxCursor } from "@/http/conversation-cursor";
@@ -35,7 +36,7 @@ export async function GET(
       items: inbox.items,
       nextCursor: inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null,
       readiness,
-      readOnly: access.storeStatus === "suspended",
+      ...conversationAvailability(access.storeStatus),
     });
   } catch (error) {
     return apiError(error);

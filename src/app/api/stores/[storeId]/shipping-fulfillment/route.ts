@@ -21,6 +21,7 @@ export async function POST(
       pickupCustomerPhoneRequirement: body.pickupCustomerPhoneRequirement,
       pricingMode: body.pricingMode,
       fixedFeeMinor: body.fixedFeeMinor,
+      replaceDefaultGroup: body.replaceDefaultGroup,
       otherAreaPolicy: body.otherAreaPolicy,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
