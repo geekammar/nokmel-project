@@ -64,7 +64,9 @@ test("contextual help and storefront sharing respect order state, access and ver
   await signIn(page);
   const writes: string[] = [];
   page.on("request", request => {
-    if (request.method() === "POST") writes.push(request.url());
+    if (request.method() === "POST" && new URL(request.url()).pathname !== "/__nextjs_original-stack-frames") {
+      writes.push(request.url());
+    }
   });
 
   for (const locale of ["ar", "en"] as const) {
