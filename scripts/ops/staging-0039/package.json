@@ -1,0 +1,10 @@
+{
+  "name": "nokmel-stage-0039-operator",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "postgres": "4.1.1",
+    "drizzle-orm": "0.45.4"
+  }
+}

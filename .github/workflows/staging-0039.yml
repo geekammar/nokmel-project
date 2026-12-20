@@ -1,0 +1,57 @@
+name: Isolated Staging migration 0039
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect the isolated Staging ledger or apply reviewed 0039 and its two runtime rights
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, apply]
+permissions:
+  contents: read
+concurrency:
+  group: nokmel-isolated-staging-database-migration
+  cancel-in-progress: false
+jobs:
+  operator:
+    if: github.repository == 'geekammar/nokmel-project' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: nokmel-staging-migration-0039
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out reviewed default-branch workflow code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read only immutable reviewed migration files
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: d0a2aa8e0a956cd0344fdc0ae0cb1687935aa999
+          path: reviewed-migration
+          sparse-checkout: /drizzle/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify Foundation CI for the exact reviewed head
+        run: |
+          set -euo pipefail
+          run_url="https://api.github.com/repos/geekammar/nokmel-project/actions/runs/50656955537"
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url" |
+            jq -e '.name == "Foundation CI" and .head_sha == "d0a2aa8e0a956cd0344fdc0ae0cb1687935aa999" and .event == "pull_request" and .status == "completed" and .conclusion == "success"' >/dev/null
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url/jobs?per_page=100" |
+            jq -e '.total_count == 5 and ([.jobs[] | select(.status == "completed" and .conclusion == "success") | .name] | sort) == ["catalog","conversations","managed-bot","postgres","verify"]' >/dev/null
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.24.0
+      - name: Install the trusted locked operator dependency before exposing any credential
+        run: npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --prefix scripts/ops/staging-0039
+      - name: Execute only the guarded Staging operator
+        env:
+          NOKMEL_STAGE_0039_OPERATION: ${{ inputs.operation }}
+          NOKMEL_STAGE_0039_DB_HOST: ${{ secrets.NOKMEL_STAGE_0039_DB_HOST }}
+          NOKMEL_STAGE_0039_DB_NAME: ${{ secrets.NOKMEL_STAGE_0039_DB_NAME }}
+          NOKMEL_STAGE_0039_MIGRATOR: ${{ secrets.NOKMEL_STAGE_0039_MIGRATOR }}
+          NOKMEL_STAGE_0039_RUNTIME_ROLE: ${{ secrets.NOKMEL_STAGE_0039_RUNTIME_ROLE }}
+          NOKMEL_STAGE_0039_MIGRATION_URL: ${{ secrets.NOKMEL_STAGE_0039_MIGRATION_URL }}
+        run: node scripts/ops/staging-0039/run.mts
