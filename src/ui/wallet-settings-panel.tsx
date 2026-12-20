@@ -2,8 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ApiClientError, postJson } from "./api";
+import { ApiClientError } from "./api";
 import { errorMessage } from "./error-message";
+import { MerchantEditRecovery } from "./merchant-edit-save";
+import { useSettingsEditSave } from "./settings-edit-save";
+import type { CatalogCopy } from "@/i18n/catalog";
 import { StateMessage } from "./state-message";
 import type { PaymentsCopy } from "@/i18n/payments";
 
@@ -17,14 +20,11 @@ type Settings = {
   revision: number;
 };
 
-type SaveResponse = {
-  settings: Settings;
-};
-
 export function WalletSettingsPanel({
   storeId,
   settings,
   csrf,
+  common,
   copy,
   errors,
   disabled,
@@ -33,6 +33,7 @@ export function WalletSettingsPanel({
   storeId: string;
   settings: Settings;
   csrf: string;
+  common: CatalogCopy["common"];
   copy: PaymentsCopy["wallet"];
   errors: Record<string, string>;
   disabled: boolean;
@@ -49,52 +50,45 @@ export function WalletSettingsPanel({
   const [instructionsEn, setInstructionsEn] = useState(settings.instructionsEn);
   const [expiryHours, setExpiryHours] = useState(String(settings.expiryHours));
   const [revision, setRevision] = useState(settings.revision);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [pending, setPending] = useState(false);
+  const mutation = useSettingsEditSave<Settings & { id: string; storeId: string }>({
+    endpoint: `/api/stores/${storeId}/wallet`, storeId, csrf,
+  });
+  const pending = mutation.pending;
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const showFields = editing;
 
+  const body = { enabled, recipientName, recipientPhone, instructionsAr, instructionsEn,
+    expiryHours: Number(expiryHours), expectedRevision: revision };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
-    setPending(true);
+    if (disabled || mutation.blocked(body)) return;
     setError(null);
     setFieldError(null);
     setStatus(null);
-    try {
-      const result = await postJson<SaveResponse>(
-        `/api/stores/${storeId}/wallet`,
-        {
-          enabled,
-          recipientName,
-          recipientPhone,
-          instructionsAr,
-          instructionsEn,
-          expiryHours: Number(expiryHours),
-          expectedRevision: revision,
-          operationKey,
-        },
-        { csrf },
-      );
-      setRevision(result.settings.revision);
-      setEnabled(result.settings.enabled);
-      setEditing(result.settings.enabled);
-      setOperationKey(crypto.randomUUID());
+    const result = await mutation.save(body);
+    if (result.kind === "saved") {
+      setRevision(result.row.revision);
+      setEnabled(result.row.enabled);
+      setEditing(result.row.enabled);
+      setRecipientName(result.row.recipientName);
+      setRecipientPhone(result.row.recipientPhone);
+      setInstructionsAr(result.row.instructionsAr);
+      setInstructionsEn(result.row.instructionsEn);
+      setExpiryHours(String(result.row.expiryHours));
       setStatus(copy.saved);
       router.refresh();
-    } catch (caught) {
+    } else if (result.kind === "error") {
+      const caught = result.error;
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
-    } finally {
-      setPending(false);
     }
   }
 
   return (
-    <form className="form-card wallet-panel" onSubmit={submit} noValidate>
+    <form className="form-card wallet-panel" onSubmit={submit} onChange={() => setStatus(null)} noValidate>
       <h2>{copy.title}</h2>
       <p className="muted">{copy.description}</p>
 
@@ -145,7 +139,7 @@ export function WalletSettingsPanel({
               type="checkbox"
               checked={enabled}
               onChange={(event) => setEnabled(event.target.checked)}
-              disabled={disabled || pending}
+              disabled={disabled || pending || Boolean(mutation.recovery)}
             />
             <span>{copy.enabled}</span>
           </label>
@@ -162,7 +156,7 @@ export function WalletSettingsPanel({
                 value={recipientName}
                 onChange={(event) => setRecipientName(event.target.value)}
                 aria-invalid={fieldError === "recipientName" || undefined}
-                disabled={disabled || pending}
+                disabled={disabled || pending || Boolean(mutation.recovery)}
                 dir="auto"
               />
             </div>
@@ -178,7 +172,7 @@ export function WalletSettingsPanel({
                 value={recipientPhone}
                 onChange={(event) => setRecipientPhone(event.target.value)}
                 aria-invalid={fieldError === "recipientPhone" || undefined}
-                disabled={disabled || pending}
+                disabled={disabled || pending || Boolean(mutation.recovery)}
               />
             </div>
           </div>
@@ -194,7 +188,7 @@ export function WalletSettingsPanel({
                 value={instructionsAr}
                 onChange={(event) => setInstructionsAr(event.target.value)}
                 aria-invalid={fieldError === "instructionsAr" || undefined}
-                disabled={disabled || pending}
+                disabled={disabled || pending || Boolean(mutation.recovery)}
               />
             </div>
             <div className="field">
@@ -208,7 +202,7 @@ export function WalletSettingsPanel({
                 value={instructionsEn}
                 onChange={(event) => setInstructionsEn(event.target.value)}
                 aria-invalid={fieldError === "instructionsEn" || undefined}
-                disabled={disabled || pending}
+                disabled={disabled || pending || Boolean(mutation.recovery)}
               />
             </div>
           </div>
@@ -224,17 +218,18 @@ export function WalletSettingsPanel({
               value={expiryHours}
               onChange={(event) => setExpiryHours(event.target.value)}
               aria-invalid={fieldError === "expiryHours" || undefined}
-              disabled={disabled || pending}
+              disabled={disabled || pending || Boolean(mutation.recovery)}
             />
             <p className="form-note">{copy.expiryHint}</p>
           </div>
           <p className="form-note">{copy.mobileHint}</p>
           {!enabled ? <p className="form-notice">{pickupImpact ?? copy.disabledHint}</p> : null}
-          <button className="button" type="submit" disabled={disabled || pending}>
-            {pending ? copy.save : copy.save}
+          <button className="button" type="submit" disabled={disabled || pending || mutation.blocked(body)}>
+            {mutation.label(common, copy.save)}
           </button>
         </>
       )}
+      <MerchantEditRecovery copy={common.editRecovery} recovery={mutation.recovery} blocked={mutation.blocked(body)} />
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
     </form>

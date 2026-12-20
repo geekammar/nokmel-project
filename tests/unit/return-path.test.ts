@@ -91,7 +91,7 @@ test("keeps only bounded catalog filters on same-locale catalog destinations", (
     expect(assertReturnPath(path + query, "en")).toBeNull();
     for (const invalid of [
       "?q=one&q=two", "?q=%00", "?q=", `?q=${"a".repeat(81)}`, "?status=available",
-      "?productCursor=not-a-cursor", `${query}&next=https%3A%2F%2Fexample.test`, `${query}&from=product`,
+      "?productCursor=not-a-cursor", `${query}&next=https%3A%2F%2Fexample.test`, `${query}&from=unknown`,
     ]) {
       expect(assertReturnPath(path + invalid, "ar")).toBeNull();
     }
@@ -140,6 +140,16 @@ test("preserves focused creation and category return only on their catalog route
   expect(assertReturnPath(products + "?from=product", "ar")).toBeNull();
   expect(assertReturnPath(products + "/categories?new=1", "ar")).toBeNull();
   expect(assertReturnPath(create + "&new=1", "ar")).toBeNull();
+  const cursor = Buffer.from(JSON.stringify({ createdAt: "2026-01-10T12:20:00.000Z", id: "7a0bc9d0-2c6e-4d5a-8f2b-111111111111" })).toString("base64url");
+  for (const journey of [create, categories]) {
+    const destination = journey + "&" + new URLSearchParams({ q: "ع".repeat(80), status: "draft", productCursor: cursor });
+    expect(assertReturnPath(destination, "ar")).toBe(destination);
+    expect(assertReturnPath(destination, "en")).toBeNull();
+    for (const extra of ["&new=1", "&from=product", "&next=https%3A%2F%2Fexample.test", "&storeId=other"]) {
+      expect(assertReturnPath(journey + "&q=tea" + extra, "ar")).toBeNull();
+    }
+  }
+  expect(assertReturnPath(products + "/7a0bc9d0-2c6e-4d5a-8f2b-111111111111?new=1&q=tea", "ar")).toBeNull();
 });
 
 test("preserves the conversation pagination context after login", () => {

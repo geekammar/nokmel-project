@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, type CSSProperties } from "react";
+import { merchantReadCopy } from "@/i18n/merchant-read";
 import type { DashboardCopy } from "@/i18n/dashboard";
 
 type NavKey = "home" | "orders" | "conversations" | "products" | "myStore";
@@ -59,6 +60,13 @@ function NavIcon({ name }: { name: NavKey }) {
         </svg>
       );
   }
+}
+
+// Keep pending feedback inside the already-rendered link. A route-wide
+// streaming fallback could commit HTTP 200 before access checks return 404.
+function NavigationLabel({ label, loading }: { label: string; loading: string }) {
+  const { pending } = useLinkStatus();
+  return pending ? <span role="status">{loading}</span> : <span>{label}</span>;
 }
 
 export function StoreNav({
@@ -154,10 +162,11 @@ export function StoreNav({
           key={item.key}
           className="store-nav-item"
           href={item.href}
+          aria-label={copy.nav[item.key]}
           aria-current={item.current ? "page" : undefined}
         >
           <NavIcon name={item.key} />
-          <span>{copy.nav[item.key]}</span>
+          <NavigationLabel label={copy.nav[item.key]} loading={merchantReadCopy[locale].loading} />
         </Link>
       ))}
     </nav>

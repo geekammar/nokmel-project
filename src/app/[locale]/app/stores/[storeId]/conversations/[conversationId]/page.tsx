@@ -12,7 +12,8 @@ import { AppError, isMerchantWriter } from "@/modules/identity";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
-import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
+import { ConversationBuyerIdentity } from "@/ui/conversation-buyer-identity";
+import { conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
 import { RouteReadinessPanel } from "@/ui/conversation-readiness";
 import { ConversationThread } from "@/ui/conversation-thread";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -105,7 +106,6 @@ export default async function MerchantConversationPage({
   const context = conversationContextLabel(conversation.context, copy, locale);
   const availability = conversationAvailability(storeStatus, canWrite);
   const initialConversation = toConversationDto(conversation);
-  const buyerName = conversationBuyerLabel(initialConversation, copy);
   const initialMessages = history.messages.map(toMessageDto);
   const initialNextCursor = history.nextCursor ? encodeHistoryCursor(history.nextCursor) : null;
   const ref = conversation.contextRef;
@@ -135,7 +135,7 @@ export default async function MerchantConversationPage({
         </p>
         <div className="conversation-heading">
           <div>
-            <h1><bdi>{buyerName}</bdi></h1>
+            <h1><ConversationBuyerIdentity buyer={initialConversation} copy={copy} /></h1>
             <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
           </div>
           <div className="conversation-commerce">

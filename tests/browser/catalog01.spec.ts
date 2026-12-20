@@ -550,15 +550,42 @@ test("Catalog back links restore only same-store search, status and pagination",
     await back.click();
     await expect(page).toHaveURL(listPath);
 
-    // The separate create-draft detour keeps its existing return target.
-    await page.goto(`${listPath}/categories?from=product&${currentUrl.searchParams}`);
-    await expect(back).toHaveAttribute("href", `${listPath}?new=1`);
+    // The add CTA, draft category detour, and cancel preserve page two, not
+    // just the filter labels. Reapplying a new filter still resets the cursor.
+    await page.goto(destination);
+    const createHref = `${listPath}?new=1&${currentUrl.searchParams}`;
+    const createLink = page.getByRole("link", { name: ar ? "إضافة منتج" : "Add product", exact: true });
+    await expect(createLink).toHaveAttribute("href", createHref);
+    await createLink.click();
+    await expect(page).toHaveURL(createHref);
+    await expect(back).toHaveAttribute("href", destination);
+    await openProductDetails(page);
+    const categoryHref = `${listPath}/categories?from=product&${currentUrl.searchParams}`;
+    await page.locator(`a[href="${categoryHref}"]`).click();
+    await expect(page).toHaveURL(categoryHref);
+    await back.click();
+    await expect(page).toHaveURL(createHref);
 
     if (ar) {
       await context.clearCookies();
       await page.goto(editor.href);
       expect(new URL(page.url()).searchParams.get("next")).toBe(editor.pathname + editor.search);
+      await page.goto(createHref);
+      await expect(page).toHaveURL(`/ar/login?next=${encodeURIComponent(createHref)}`);
+      await page.getByLabel("البريد الإلكتروني").fill("merchant-b@example.test");
+      await page.getByLabel("كلمة المرور").fill(password);
+      await page.getByRole("button", { name: "تسجيل الدخول" }).click();
+      await expect(page).toHaveURL(createHref);
+      await expect(page.locator("#new-product-name")).toHaveValue("");
     }
+    await back.click();
+    await expect(page).toHaveURL(destination);
+    await expect(rows).toHaveCount(1);
+    await search.fill(term + " 1");
+    await filters.getByRole("button", { name: ar ? "بحث" : "Search", exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname === listPath && url.searchParams.get("q") === term + " 1"
+      && !url.searchParams.has("productCursor") && !url.searchParams.has("new"));
+
   }
 });
 
