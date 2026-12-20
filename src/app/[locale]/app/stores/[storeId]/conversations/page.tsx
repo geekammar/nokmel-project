@@ -1,3 +1,4 @@
+import { conversationAvailability } from "@/shared/conversation-availability";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { decodeInboxCursor, encodeInboxCursor } from "@/http/conversation-cursor";
@@ -98,7 +99,7 @@ export default async function MerchantConversationsPage({
         })),
         nextCursor: inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null,
         waitingForMerchant: inbox.waitingForMerchant,
-        readOnly: storeStatus === "suspended",
+        ...conversationAvailability(storeStatus),
         readiness,
       }}
       copy={copy}

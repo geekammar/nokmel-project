@@ -113,6 +113,7 @@ async function save(
       input.pickupCustomerPhoneRequirement ?? current.pickupCustomerPhoneRequirement,
     pricingMode: input.pricingMode ?? current.pricingMode,
     fixedFeeMinor: input.fixedFeeMinor,
+    replaceDefaultGroup: input.replaceDefaultGroup,
     otherAreaPolicy: input.otherAreaPolicy,
     expectedRevision: input.expectedRevision ?? current.settingsRevision,
     operationKey: input.operationKey ?? randomUUID(),
@@ -342,7 +343,7 @@ test.each([0, 2_500])("keep a real default with fee %i on unrelated saves; only 
 
   const view = await getShippingFulfillmentSettings(db, merchant, storeId);
   const pricingMode = fee === 0 ? "free" : "fixed";
-  expect(view).toMatchObject({ pricingMode, fixedFeeMinor: fee, otherAreaFeeMinor: null });
+  expect(view).toMatchObject({ pricingMode: "area", fixedFeeMinor: null, defaultGroupId: group.id, otherAreaFeeMinor: null });
 
   const savedStore = async () => (await db.select().from(stores).where(eq(stores.id, storeId)))[0];
   const savedGroup = async () => (await db.select().from(storeShippingZones)
@@ -370,15 +371,15 @@ test.each([0, 2_500])("keep a real default with fee %i on unrelated saves; only 
     pickupCustomerPhoneRequirement: live.pickupCustomerPhoneRequirement,
     expectedRevision: live.settingsRevision, operationKey: randomUUID(),
   });
-  expect(kept.settings).toMatchObject({ fixedFeeMinor: fee + 100, otherAreaFeeMinor: null });
+  expect(kept.settings).toMatchObject({ pricingMode: "area", fixedFeeMinor: null, defaultGroupId: group.id, otherAreaFeeMinor: null });
   expect(await savedStore()).toMatchObject({ telegramDefaultZoneId: group.id });
 
-  const changed = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: 5_000 });
-  expect(changed.settings).toMatchObject({ fixedFeeMinor: 5_000, otherAreaFeeMinor: null });
+  const changed = await save(merchant, storeId, { pricingMode: "fixed", fixedFeeMinor: fee + 100, replaceDefaultGroup: true });
+  expect(changed.settings).toMatchObject({ pricingMode: "fixed", defaultGroupId: null, fixedFeeMinor: fee + 100, otherAreaFeeMinor: null });
   const selected = (await savedStore())!.telegramDefaultZoneId!;
   expect(selected).not.toBe(group.id);
   const [flat] = await db.select().from(storeShippingZones).where(eq(storeShippingZones.id, selected));
-  expect(flat).toMatchObject({ flatRate: true, enabled: true, feeMinor: 5_000 });
+  expect(flat).toMatchObject({ flatRate: true, enabled: true, feeMinor: fee + 100 });
   expect(await savedGroup()).toMatchObject({ id: group.id, nameEn: "Cairo", feeMinor: fee + 100 });
 });
 

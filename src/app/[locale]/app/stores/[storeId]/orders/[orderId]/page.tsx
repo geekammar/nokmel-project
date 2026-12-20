@@ -155,6 +155,9 @@ export default async function MerchantOrderPage({
             {common.backToOrders}
           </Link>
           <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
+          <p className={styles.summaryTotal}>
+            {common.total}: <strong><bdi>{money(order.totalMinor)}</bdi></strong>
+          </p>
           <p className="muted">
             {common.placedAt}: <time dateTime={order.createdAt.toISOString()}>{dateTime.format(order.createdAt)}</time>
             {" · "}{pickup ? common.pickupMethod : common.deliveryMethod}
@@ -275,8 +278,8 @@ export default async function MerchantOrderPage({
       </div>
       {!reviewNext ? paymentSection : null}
 
-      <section className="panel" aria-labelledby="audit-title">
-        <h2 id="audit-title">{detail.history}</h2>
+      <details className={`panel ${styles.history}`}>
+        <summary>{detail.history}</summary>
         {order.events.length === 0 ? <p className="muted">{common.noEvents}</p> : (
           <ol className="order-audit">
             {order.events.map((event) => (
@@ -309,7 +312,7 @@ export default async function MerchantOrderPage({
             ))}
           </ol>
         )}
-      </section>
+      </details>
     </div>
   );
 }
