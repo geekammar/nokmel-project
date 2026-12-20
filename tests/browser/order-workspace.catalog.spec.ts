@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import {
@@ -31,6 +31,20 @@ async function signIn(page: Page, locale: "ar" | "en", merchant = "d") {
     },
   });
   expect(response.status()).toBe(200);
+}
+
+async function captureUncertainOrder(page: Page, info: TestInfo, locale: string) {
+  for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const notice = page.getByTestId("order-outcome");
+      await expect(notice.getByRole("button")).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await notice.screenshot({ path: info.outputPath(`uncertain-${locale}-${width}-${colorScheme}.png`) });
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
 }
 
 async function walletOrder(status: "active" | "suspended", screenshot = false) {
@@ -107,7 +121,7 @@ const labels = {
 };
 
 for (const locale of ["ar", "en"] as const) {
-  test(`${locale}: wallet review, stored pickup snapshots and handover`, async ({ page }) => {
+  test(`${locale}: wallet review, stored pickup snapshots and handover`, async ({ page }, info) => {
     test.setTimeout(90_000);
     const copy = labels[locale];
     const { order, evidence, path } = await walletOrder("active");
@@ -128,6 +142,8 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.getByText(copy.shipping, { exact: true })).toHaveCount(0);
     const amount = new Intl.NumberFormat(copy.currency, { style: "currency", currency: "EGP" }).format(100);
     await expect(page.getByText(copy.expected, { exact: true }).locator("..").locator("dd")).toHaveText(amount);
+    await expect(page.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) })
+      .locator("strong bdi")).toHaveText(amount);
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -177,6 +193,7 @@ for (const locale of ["ar", "en"] as const) {
       if (locale === "en") {
         const outcome = page.getByTestId("order-outcome");
         await expect(outcome.getByRole("alert")).toContainText("hasn’t been confirmed");
+        await captureUncertainOrder(page, info, "en");
         await expect(verify).toBeDisabled();
         await expect(reason).toBeDisabled();
         await expect(page.getByRole("button", { name: "Review rejection options" })).toBeDisabled();
@@ -208,7 +225,16 @@ for (const locale of ["ar", "en"] as const) {
       await expect(page.locator(".badge-order-collected")).toBeVisible();
       await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
       await expect(page.getByRole("button", { name: copy.collect, exact: true })).toHaveCount(0);
-      await expect(page.locator(".order-audit li")).toHaveCount(4);
+      const history = page.locator("details").filter({ has: page.locator(".order-audit") });
+      const summary = history.locator("summary");
+      await expect(summary).toHaveText(locale === "ar" ? "سجل الطلب" : "Order history");
+      await expect(history.locator("li")).toHaveCount(4);
+      await expect(history.locator("li").first()).toBeHidden();
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await expect(history.locator("li").first()).toBeVisible();
+      await page.keyboard.press("Space");
+      await expect(history.locator("li").first()).toBeHidden();
     } finally {
       await close();
     }
@@ -266,7 +292,8 @@ test("suspended owner can read authorized proof; another merchant cannot read th
   expect((await page.request.get(href)).status()).toBe(403);
 });
 
-test("cancellation with a lost response reads the order instead of cancelling twice", async ({ page }) => {
+test("cancellation with a lost response reads the order instead of cancelling twice", async ({ page }, info) => {
+  test.setTimeout(60_000);
   const storeId = await createOrderStore("active", [{
     orderNumber: "RECOVERY-CANCEL", paymentMethod: "cod", paymentStatus: "cod_pending",
     fulfillmentMethod: "delivery", customerName: "Synthetic buyer",
@@ -289,6 +316,7 @@ test("cancellation with a lost response reads the order instead of cancelling tw
     await page.locator(".order-actions form.subform button[type=submit]").click();
     const outcome = page.getByTestId("order-outcome");
     await expect(outcome.getByRole("alert")).toContainText("لم تتأكد");
+    await captureUncertainOrder(page, info, "ar");
     await expect(page.locator("#order-action-detail")).toBeDisabled();
     await expect(page.getByRole("button", { name: labels.ar.accept, exact: true })).toBeDisabled();
     await outcome.getByRole("button", { name: "تحقّق من حالة الطلب" }).click();

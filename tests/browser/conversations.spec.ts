@@ -121,17 +121,28 @@ function csrfFromCookie(cookie: string): string {
 test("captures the light and dark inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   for (const locale of ["ar", "en"] as const) {
-    for (const width of [360, 1280]) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "light" });
-      const page = await context.newPage();
-      await login(page, "inbox-a@example.test", locale);
-      await openStore(page, stores.inbox[locale], locale);
+    const context = await browser.newContext({ colorScheme: "light" });
+    const page = await context.newPage();
+    await login(page, "inbox-a@example.test", locale);
+    await openStore(page, stores.inbox[locale], locale);
+    const home = page.url();
+    const inbox = new URL(home).pathname + "/conversations";
+    for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(home);
       const messageTask = page.getByRole("link", {
         name: locale === "ar" ? /راجع رسائل العملاء/ : /Review customer messages/,
       });
       await expect(messageTask).toBeVisible();
       await expect(messageTask.locator(".home-card-count")).toHaveText("3");
-      await expect(messageTask).toHaveAttribute("href", new RegExp(`/${locale}/app/stores/${storeIdOf(page)}/conversations$`));
+      await expect(messageTask).toHaveAttribute("href", `${inbox}?view=waiting`);
+      // The Home number counts only threads waiting for this merchant, not every thread.
+      await expect(page.locator(".home-attention-row").last()).toHaveAttribute("href", `${inbox}?view=waiting`);
+      await messageTask.click();
+      await expectSettled(page).toHaveURL(`${inbox}?view=waiting`);
+      await expect(page.locator(".conversation-row")).toHaveCount(3);
+      await expect(page.locator('.conversation-row:not([data-status="waiting_for_merchant"])')).toHaveCount(0);
+      // The normal navigation remains an unfiltered inbox.
       await openConversations(page, locale);
       const nav = page.getByRole("navigation", { name: labels[locale].nav });
       await expect(nav.getByRole("link")).toHaveCount(5);
@@ -139,8 +150,8 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
         await page.setViewportSize({ width: checkWidth, height: 900 });
         await expectNoHorizontalScroll(page, checkWidth);
       }
-      await page.setViewportSize({ width, height: 900 });
-      expect(await page.locator(".conversation-row").count()).toBe(5);
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(".conversation-row")).toHaveCount(5);
       await expect(page.getByTestId("waiting-count")).toHaveText("3");
       await expectNoHorizontalScroll(page, width);
       await page.screenshot({
@@ -175,8 +186,8 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
         path: testInfo.outputPath(`detail-${locale}-${width}.png`),
         fullPage: true,
       });
-      await context.close();
     }
+    await context.close();
   }
 
   const narrow = await browser.newContext({ viewport: { width: 320, height: 800 } });
