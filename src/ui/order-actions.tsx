@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { OrdersCopy } from "@/i18n/orders";
+import { useOrderDecisionGate } from "./order-decision-recovery";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
@@ -42,6 +43,7 @@ export function OrderActions({
   errors: Record<string, string>;
 }) {
   const router = useRouter();
+  const gate = useOrderDecisionGate();
   const request = useRef({ busy: false, blockedRevision: -1, keys: new Map<string, string>() });
   const [blockedRevision, setBlockedRevision] = useState(-1);
   const [pending, setPending] = useState<Command | null>(null);
@@ -61,7 +63,7 @@ export function OrderActions({
 
   async function run(command: Command, fields: Record<string, string | undefined> = {}) {
     const submission = request.current;
-    if (submission.busy || submission.blockedRevision === revision || !availableCommands.includes(command)) return;
+    if (submission.busy || submission.blockedRevision === revision || !availableCommands.includes(command) || !gate.begin()) return;
     submission.busy = true;
     setPending(command);
     setError(null);
@@ -72,7 +74,7 @@ export function OrderActions({
     try {
       await postJson(`/api/stores/${storeId}/orders/${orderId}/commands`, {
         command, expectedVersion: revision, operationKey, ...fields,
-      }, { csrf });
+      }, { csrf, timeoutMs: 25_000 });
       setCarrier("");
       setTrackingNumber("");
       setExtraCommand(null);
@@ -81,9 +83,14 @@ export function OrderActions({
       refreshAfterChange();
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "internal";
+      if (code === "network" || code === "internal") {
+        gate.uncertain(() => { void run(command, fields); });
+        return;
+      }
       setError(errorMessage(errors, code));
       if (code === "stale_revision") refreshAfterChange();
     } finally {
+      gate.finish();
       submission.busy = false;
       setPending(null);
     }
@@ -91,7 +98,7 @@ export function OrderActions({
 
   const pickup = fulfillmentMethod === "pickup";
   const { actions, common } = copy;
-  const disabled = pending !== null || blockedRevision === revision;
+  const disabled = gate.locked || pending !== null || blockedRevision === revision;
   const candidate = action === "retry_delivery" ? "ship" : action;
   const primary = candidate && candidate !== "review_transfer" && availableCommands.includes(candidate)
     ? candidate : null;

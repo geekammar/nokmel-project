@@ -156,41 +156,47 @@ for (const locale of ["ar", "en"] as const) {
       expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))
         .toHaveLength(0);
 
-      const reviewRequests: string[] = [];
-      const retryKeys: string[] = [];
+      const reviewRequests: { decision: string; operationKey: string; reason: string }[] = [];
       await page.route("**/payment/review", async (route) => {
-        const request = route.request().postDataJSON();
-        if (locale === "en" && retryKeys.length < 2) {
-          retryKeys.push(request.operationKey);
+        reviewRequests.push(route.request().postDataJSON());
+        if (locale === "en") {
+          // First request never reaches the server. The second commits, but its
+          // response is lost. Both are indistinguishable to the browser.
+          if (reviewRequests.length === 2) expect((await route.fetch()).status()).toBe(200);
           await route.abort();
-          return;
+        } else {
+          await route.continue();
         }
-        if (locale === "en") retryKeys.push(request.operationKey);
-        reviewRequests.push(request.decision);
-        await route.continue();
       });
-      if (locale === "en") {
-        await reason.fill("First synthetic reason.");
-        for (const count of [1, 2]) {
-          await verify.click();
-          await expect.poll(() => retryKeys.length).toBe(count);
-          await expect(page.locator(".payment-review .form-error")).toBeVisible();
-          await expect(verify).toBeEnabled();
-        }
-      }
       await reason.fill("Synthetic wallet match after refresh.");
       await expect(verify).toBeEnabled();
       await verify.evaluate((button: HTMLButtonElement) => {
         button.form?.requestSubmit(button);
         button.form?.requestSubmit(button);
       });
-      await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
-      expect(reviewRequests).toEqual(["verified"]);
       if (locale === "en") {
-        expect(retryKeys).toHaveLength(3);
-        expect(retryKeys[0]).toBe(retryKeys[1]);
-        expect(retryKeys[2]).not.toBe(retryKeys[1]);
+        const outcome = page.getByTestId("order-outcome");
+        await expect(outcome.getByRole("alert")).toContainText("hasn’t been confirmed");
+        await expect(verify).toBeDisabled();
+        await expect(reason).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Review rejection options" })).toBeDisabled();
+        await expect(outcome.getByRole("button", { name: "Retry the same request" })).toHaveCount(0);
+        await outcome.getByRole("button", { name: "Check order status" }).click();
+        await expect(outcome.getByRole("alert")).toContainText("has not changed");
+        expect(reviewRequests).toHaveLength(1); // Checking the real order is read-only.
+        await outcome.getByRole("button", { name: "Retry the same request" }).click();
+        await expect(outcome.getByRole("alert")).toContainText("hasn’t been confirmed");
+        expect(reviewRequests).toHaveLength(2);
+        expect(reviewRequests[1].operationKey).toBe(reviewRequests[0].operationKey);
+        expect(reviewRequests[1].reason).toBe(reviewRequests[0].reason);
+        await outcome.getByRole("button", { name: "Check order status" }).click();
+        await expect(outcome.getByRole("alert")).toContainText("order has changed");
+        await expect(outcome.getByRole("button", { name: "Retry the same request" })).toHaveCount(0);
+        await outcome.getByRole("button", { name: "Continue with the updated order" }).click();
+        expect(reviewRequests).toHaveLength(2);
       }
+      await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
+      expect(reviewRequests.every(({ decision }) => decision === "verified")).toBe(true);
       expect(await db.select().from(manualPaymentReviews).where(eq(manualPaymentReviews.evidenceId, evidence.id)))
         .toHaveLength(1);
 
@@ -258,4 +264,38 @@ test("suspended owner can read authorized proof; another merchant cannot read th
   expect((await page.goto(`/en${path}`))?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "WORKSPACE-PICKUP" })).toHaveCount(0);
   expect((await page.request.get(href)).status()).toBe(403);
+});
+
+test("cancellation with a lost response reads the order instead of cancelling twice", async ({ page }) => {
+  const storeId = await createOrderStore("active", [{
+    orderNumber: "RECOVERY-CANCEL", paymentMethod: "cod", paymentStatus: "cod_pending",
+    fulfillmentMethod: "delivery", customerName: "Synthetic buyer",
+  }]);
+  const { db, close } = catalogDatabase();
+  try {
+    const [order] = await db.update(orders).set({ inventoryTracking: false })
+      .where(eq(orders.storeId, storeId)).returning();
+    await signIn(page, "ar");
+    await page.goto(`/ar/app/stores/${storeId}/orders/${order.id}`);
+    await page.getByText("إجراءات أخرى للطلب", { exact: true }).click();
+    await page.getByRole("button", { name: "إلغاء قبل الشحن" }).click();
+    await page.locator("#order-action-detail").fill("سبب تجريبي");
+    let requests = 0;
+    await page.route("**/commands", async (route) => {
+      requests++;
+      expect((await route.fetch()).status()).toBe(200);
+      await route.abort();
+    });
+    await page.locator(".order-actions form.subform button[type=submit]").click();
+    const outcome = page.getByTestId("order-outcome");
+    await expect(outcome.getByRole("alert")).toContainText("لم تتأكد");
+    await expect(page.locator("#order-action-detail")).toBeDisabled();
+    await expect(page.getByRole("button", { name: labels.ar.accept, exact: true })).toBeDisabled();
+    await outcome.getByRole("button", { name: "تحقّق من حالة الطلب" }).click();
+    await expect(outcome.getByRole("alert")).toContainText("تغيّرت حالة الطلب");
+    await expect(page.locator(".badge-order-cancelled")).toBeVisible();
+    await expect(page.locator(".order-audit li")).toHaveCount(1);
+    await expect(outcome.getByRole("button", { name: "أعد نفس العملية" })).toHaveCount(0);
+    expect(requests).toBe(1);
+  } finally { await close(); }
 });

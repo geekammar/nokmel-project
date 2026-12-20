@@ -9,6 +9,7 @@ import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
+import { OrderDecisionRecovery } from "@/ui/order-decision-recovery";
 import { OrderActions } from "@/ui/order-actions";
 import { OrderStatusFacts } from "@/ui/order-status";
 import { PaymentReviewPanel } from "@/ui/payment-review-panel";
@@ -148,6 +149,12 @@ export default async function MerchantOrderPage({
   );
 
   return (
+    <OrderDecisionRecovery
+      key={order.id}
+      decisionState={JSON.stringify([order.revision, order.canOperate, commands, reviewNext, lateNext, deadlinePassed])}
+      readStamp={crypto.randomUUID()}
+      copy={detail}
+    >
     <div className={`workspace-main order-detail-main ${styles.workspace}`}>
       <header className="section-heading workspace-heading store-heading">
         <div>
@@ -311,6 +318,7 @@ export default async function MerchantOrderPage({
         )}
       </section>
     </div>
+    </OrderDecisionRecovery>
   );
 }
 
