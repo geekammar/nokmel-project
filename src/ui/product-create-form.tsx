@@ -106,6 +106,7 @@ export function ProductCreateForm({
   const router = useRouter();
   const draftKey = `nokmel:quick-product:${userId}:${storeId}`;
   const recoveryKey = draftKey + ":recovery";
+  const draftImagesKey = draftKey + ":images";
   const [draft, setDraft] = useState(() => blankDraft(primaryLocale));
   const [ready, setReady] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -116,7 +117,7 @@ export function ProductCreateForm({
   const [error, setError] = useState<{ code: string; field?: string } | null>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const gallery = useProductGallery([], storeId, csrf, mediaAvailable);
+  const gallery = useProductGallery([], storeId, csrf, mediaAvailable, draftImagesKey);
   const set = (key: keyof Draft, value: string) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setRestored(false);
@@ -250,6 +251,7 @@ export function ProductCreateForm({
         },
       );
       writeStored(draftKey, null);
+      writeStored(draftImagesKey, null);
       writeStored(recoveryKey, null);
       router.push(`/${locale}/app/stores/${storeId}/products/${encodeURIComponent(id)}`);
     } catch (caught) {
@@ -446,6 +448,7 @@ export function ProductCreateForm({
                   onClick={() => {
                     writeStored(recoveryKey, null);
                     writeStored(draftKey, null);
+                    writeStored(draftImagesKey, null);
                   }}
                 >
                   {copy.openProduct}

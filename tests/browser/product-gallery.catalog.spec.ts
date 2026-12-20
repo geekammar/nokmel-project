@@ -70,7 +70,9 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   const uploaded = new Map<string, string>();
   let lostResponseKey: string | undefined;
   let retryReplayed = false;
+  let uploadRequests = 0;
   await page.route(uploadPath, async (route) => {
+    uploadRequests++;
     const { filename, operationKey } = route.request().postDataJSON();
     if (filename === "first.png") await releaseFirst.promise;
     const response = await route.fetch();
@@ -117,6 +119,14 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   await expect(create).toBeEnabled();
   const original = ["first.png", "second.png", "retry.png"].map((name) => uploaded.get(name));
   expect(await order(page)).toEqual(original);
+  // A return to an unsaved draft restores confirmed upload IDs and order, not the files.
+  const beforeReloadUploads = uploadRequests;
+  await page.reload();
+  await waitForForm(page, "#new-product-name");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Gallery edited during upload");
+  await expect(thumbnails(page)).toHaveCount(3);
+  expect(await order(page)).toEqual(original);
+  expect(uploadRequests).toBe(beforeReloadUploads);
   await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Gallery edited during upload");
   await create.evaluate((button: HTMLButtonElement) => {
     const form = button.form!;
