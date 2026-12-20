@@ -70,6 +70,15 @@ export async function getManualWalletSettings(
   return getManualWalletSettingsForCheckout(db, storeId);
 }
 
+/** Return only the revision, never wallet destination details, for an explicit recovery read. */
+export async function getEditableWalletRevision(db: Database, actor: Principal | null, value: unknown) {
+  const storeId = assertUuid(value, "storeId");
+  await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const [row] = await db.select({ revision: manualWalletSettings.revision })
+    .from(manualWalletSettings).where(eq(manualWalletSettings.storeId, storeId)).limit(1);
+  return { id: storeId, storeId, revision: row?.revision ?? 0 };
+}
+
 export async function updateManualWalletSettings(
   db: Database,
   actor: Principal | null,
@@ -109,10 +118,15 @@ export async function updateManualWalletSettings(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      return {
-        ...(await getManualWalletSettingsForCheckout(tx, access.storeId)),
-        replayed: true,
-      };
+      const current = await getManualWalletSettingsForCheckout(tx, access.storeId, { lock: true });
+      // Bind the recorded actor/store operation to its exact normalized, still-current
+      // settings. No names, phone numbers, instructions or fingerprints enter receipts.
+      if (existing.storeId !== access.storeId || existing.revision !== expectedRevision + 1 ||
+          current.revision !== existing.revision || current.enabled !== enabled ||
+          current.recipientName !== recipientName || current.recipientPhone !== recipientPhone ||
+          current.instructionsAr !== instructionsAr || current.instructionsEn !== instructionsEn ||
+          current.expiryHours !== expiryHours) throw new AppError("conflict", 409);
+      return { ...current, replayed: true };
     }
 
     await tx

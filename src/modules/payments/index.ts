@@ -49,6 +49,7 @@ export {
 } from "./state";
 export {
   getManualWalletSettings,
+  getEditableWalletRevision,
   getManualWalletSettingsForCheckout,
   updateManualWalletSettings,
   type ManualWalletSettings,

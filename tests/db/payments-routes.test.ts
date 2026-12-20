@@ -38,7 +38,8 @@ import {
   CSRF_HEADER,
   SESSION_COOKIE,
 } from "../../src/shared/cookies";
-import { POST as walletRoute } from "../../src/app/api/stores/[storeId]/wallet/route";
+import { GET as walletRevision, POST as walletRoute } from "../../src/app/api/stores/[storeId]/wallet/route";
+import { GET as codRevision } from "../../src/app/api/stores/[storeId]/cash-on-delivery/route";
 import { POST as reviewRoute } from "../../src/app/api/stores/[storeId]/orders/[orderId]/payment/review/route";
 import { GET as evidenceRoute } from "../../src/app/api/stores/[storeId]/payment-evidence/[evidenceId]/route";
 import {
@@ -240,6 +241,18 @@ test("wallet and payment routes enforce CSRF, store scope and authorized evidenc
   const tenant = await createWalletTenant(admin, "a");
   const other = await createWalletTenant(admin, "b");
 
+  // These GETs are read-only recovery signals, not a second way to obtain destination details.
+  for (const [endpoint, read] of [["wallet", walletRevision], ["cash-on-delivery", codRevision]] as const) {
+    const path = `/api/stores/${tenant.storeId}/${endpoint}`;
+    const context = { params: Promise.resolve({ storeId: tenant.storeId }) };
+    const result = await read(request(path, undefined, { auth: tenant.auth, method: "GET" }), context);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("cache-control")).toBe("no-store");
+    expect(await result.json()).toEqual({ settings: { id: tenant.storeId, storeId: tenant.storeId, revision: expect.any(Number) } });
+    expect((await read(request(path, undefined, { auth: other.auth, method: "GET" }), context)).status).toBe(403);
+    expect((await read(request(path, undefined, { method: "GET" }), context)).status).toBe(403);
+  }
+
   const walletBody = {
     enabled: true,
     recipientName: "Route Wallet",
@@ -372,4 +385,19 @@ test("wallet and payment routes enforce CSRF, store scope and authorized evidenc
   expect(evidence.headers.get("content-type")).toBe("image/png");
   expect(evidence.headers.get("cache-control")).toBe("private, no-store");
   expect(Buffer.from(await evidence.arrayBuffer()).equals(PNG)).toBe(true);
+});
+
+test("payment setup recovery cannot resume after membership becomes read-only", async () => {
+  const { admin } = await adminAndAuth();
+  const tenant = await createWalletTenant(admin, "viewer");
+  await state.db.execute(sql`update memberships set role = 'viewer'
+    where user_id = ${tenant.principal.userId} and store_id = ${tenant.storeId}`);
+  const context = { params: Promise.resolve({ storeId: tenant.storeId }) };
+  for (const [endpoint, read] of [["wallet", walletRevision], ["cash-on-delivery", codRevision]] as const) {
+    const result = await read(request(`/api/stores/${tenant.storeId}/${endpoint}`, undefined, {
+      auth: tenant.auth, method: "GET",
+    }), context);
+    expect(result.status).toBe(403);
+    expect(await result.json()).toEqual({ error: { code: "forbidden" } });
+  }
 });
