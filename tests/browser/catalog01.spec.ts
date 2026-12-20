@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { reconnectMerchant } from "./fixtures/merchant-offline";
+import { createOrderStore } from "./fixtures/merchant-order-store";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -457,6 +459,103 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await search.getByRole("link", { name: "مسح الفلاتر" }).click();
   await expect(query).toHaveValue("");
   await expect(status).toHaveValue("");
+});
+
+test("Catalog back links restore only same-store search, status and pagination", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const store = await createOrderStore("active", [], "merchant-b@example.test");
+  const stamp = randomUUID().slice(0, 8);
+  const term = `Catalog + & ${stamp}`;
+  // More than one page of matching products in an isolated store, plus one
+  // publication mismatch. Seed exact updated_at ordering for the next link.
+  await withE2eDatabase((sql) => sql`
+    with category as (
+      insert into categories (store_id, slug, name_ar, name_en)
+      values (${store}, 'navigation-fixture', 'قسم الاختبار', 'Navigation fixture')
+      returning id
+    ), seeded_products as (
+      insert into products (store_id, category_id, slug, name, name_locale, status, created_by, updated_at)
+      select s.id, category.id, ${"nav-" + stamp + "-"} || i, ${term} || ' ' || i, 'en',
+        case when i = 22 then 'published'::product_status else 'draft'::product_status end,
+        s.created_by, timestamptz '2026-01-01 00:00:00+00' + i * interval '1 second'
+      from stores s cross join category cross join generate_series(1, 22) as i
+      where s.id = ${store}
+      returning store_id, id, slug
+    ), seeded_skus as (
+      insert into product_skus (store_id, product_id, code, price_minor)
+      select store_id, id, slug, 10000 from seeded_products
+      returning store_id, id
+    )
+    insert into inventory (store_id, sku_id, on_hand)
+    select store_id, id, 1 from seeded_skus
+  `);
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "merchant-b@example.test", "en");
+  for (const locale of ["en", "ar"] as const) {
+    const ar = locale === "ar";
+    const listPath = `/${locale}/app/stores/${store}/products`;
+    await page.goto(listPath);
+    const filters = page.getByRole("search");
+    const search = filters.getByRole("searchbox");
+    const status = filters.getByRole("combobox");
+    await search.fill(term);
+    await status.selectOption("draft");
+    await filters.getByRole("button", { name: ar ? "بحث" : "Search", exact: true }).click();
+    await expect(page).toHaveURL(/status=draft/);
+    await expect(page.locator(".product-list-item")).toHaveCount(20);
+    await page.locator("a[rel=next]").click();
+    await expect(page).toHaveURL(url => url.pathname === listPath && url.searchParams.has("productCursor"));
+    const currentUrl = new URL(page.url());
+    const cursor = currentUrl.searchParams.get("productCursor");
+    expect(cursor).toBeTruthy();
+    expect(currentUrl.searchParams.get("q")).toBe(term);
+    expect(currentUrl.searchParams.get("status")).toBe("draft");
+    const destination = currentUrl.pathname + currentUrl.search;
+    const rows = page.locator(".product-list-item");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(term + " 1");
+
+    await rows.first().getByRole("link").click();
+    await expect(page).toHaveURL(url => url.pathname.startsWith(listPath + "/") && url.search === currentUrl.search);
+    const editor = new URL(page.url());
+    await page.reload();
+    const back = page.locator("a.workspace-back");
+    await expect(back).toHaveAttribute("href", destination);
+    await back.click();
+    await expect(page).toHaveURL(destination);
+    await expect(search).toHaveValue(term);
+    await expect(status).toHaveValue("draft");
+    await expect(rows).toHaveCount(1);
+
+    await page.getByRole("link", { name: ar ? "الأقسام" : "Categories", exact: true }).click();
+    await expect(page).toHaveURL(`${listPath}/categories${currentUrl.search}`);
+    await expect(back).toHaveAttribute("href", destination);
+    await back.click();
+    await expect(page).toHaveURL(destination);
+    await expect(rows).toHaveCount(1);
+
+    // Forged routes and duplicate controls cannot influence the destination;
+    // a malformed but alphabetically valid keyset cursor is also discarded.
+    const bad = "?q=first&q=second&status=featured&productCursor=not-a-cursor" +
+      "&next=https%3A%2F%2Fexample.test&storeId=foreign&new=1#destination";
+    await page.goto(editor.pathname + bad);
+    await expect(back).toHaveAttribute("href", listPath);
+    await page.goto(`${listPath}/categories${bad}`);
+    await expect(back).toHaveAttribute("href", listPath);
+    await back.click();
+    await expect(page).toHaveURL(listPath);
+
+    // The separate create-draft detour keeps its existing return target.
+    await page.goto(`${listPath}/categories?from=product&${currentUrl.searchParams}`);
+    await expect(back).toHaveAttribute("href", `${listPath}?new=1`);
+
+    if (ar) {
+      await context.clearCookies();
+      await page.goto(editor.href);
+      expect(new URL(page.url()).searchParams.get("next")).toBe(editor.pathname + editor.search);
+    }
+  }
 });
 
 test("CATALOG-01: compact list separates publication from availability and respects tracking", async ({ page }) => {

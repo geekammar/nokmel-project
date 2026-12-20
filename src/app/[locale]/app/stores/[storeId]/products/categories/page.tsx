@@ -9,6 +9,7 @@ import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavail
 import { getStoreSettings } from "@/modules/stores";
 import { CategoryManager } from "@/ui/category-manager";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { catalogListLocation, parseCatalogListContext } from "../navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -17,15 +18,16 @@ export default async function MerchantCategoriesPage({
   searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/products/categories">) {
   const { locale, storeId } = await params;
-  const { from } = await searchParams;
-  const fromProduct = from === "product";
+  const query = await searchParams;
+  const fromProduct = query.from === "product";
   if (!isLocale(locale)) notFound();
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
   const categoriesHref = `${productsHref}/categories`;
   const draftHref = `${productsHref}?new=1`;
+  const listContext = parseCatalogListContext(query);
   const principal = await requireUserPage(
     locale,
-    fromProduct ? `${categoriesHref}?from=product` : categoriesHref,
+    fromProduct ? `${categoriesHref}?from=product` : catalogListLocation(categoriesHref, listContext),
   );
   const csrf = await pageCsrfToken(locale);
   const db = database();
@@ -52,7 +54,7 @@ export default async function MerchantCategoriesPage({
       <div className="section-heading store-heading">
         <Link
           className="text-link workspace-back"
-          href={fromProduct ? draftHref : productsHref}
+          href={fromProduct ? draftHref : catalogListLocation(productsHref, listContext)}
         >
           {fromProduct ? copy.categories.backToProductDraft : copy.categories.backToProducts}
         </Link>

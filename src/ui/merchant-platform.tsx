@@ -14,6 +14,7 @@ import type { Locale } from "@/i18n/locale";
 
 type InstallEvent = Event & { prompt(): Promise<unknown> };
 type InstallMode = "unavailable" | "manual" | "ios" | "native" | "installed";
+type ResumeState = "ready" | "checking" | "offline" | "unverified";
 const Install = createContext<{ mode: InstallMode; prompt(): Promise<void> } | null>(null);
 const labels = {
   ar: {
@@ -26,6 +27,8 @@ const labels = {
     reopen: "إعادة فتح اللوحة", confirmReopen: "إعادة فتح اللوحة الآن؟ ستفقد أي تعديلات لم تحفظها.",
     waiting: "انتظر حتى تعرف نتيجة الحفظ أو الإرسال قبل إعادة فتح اللوحة.",
     dismiss: "إغلاق",
+    checking: "جارٍ التأكد من إمكانية الوصول للمتجر.",
+    resumeOffline: "اتصل بالإنترنت للعودة إلى اللوحة. لم تُرسل تغييراتك غير المحفوظة تلقائيًا.",
     unverified: "تعذّر التأكد من إمكانية الوصول للمتجر. تعديلاتك ما زالت موجودة في هذا التبويب.",
     retry: "حاول مرة أخرى",
   },
@@ -39,6 +42,8 @@ const labels = {
     reopen: "Reopen dashboard", confirmReopen: "Reopen now? Changes you haven’t saved will be lost.",
     waiting: "Wait for the current save or send to finish before reopening the dashboard.",
     dismiss: "Dismiss",
+    checking: "Checking your access to the store.",
+    resumeOffline: "Reconnect to return to the dashboard. Unsaved changes are not sent automatically.",
     unverified: "Couldn’t verify access. Your changes are still in this tab.",
     retry: "Try again",
   },
@@ -58,6 +63,7 @@ function fallbackMode(): InstallMode {
 
 export function MerchantPlatform({ locale, revision, children }: { locale: Locale; revision: string | null; children: ReactNode }) {
   const retryAccess = useRef<() => void>(() => {});
+  const workspace = useRef<HTMLDivElement>(null);
   const prompt = useRef<InstallEvent | null>(null);
   const [mode, setMode] = useState<InstallMode>("unavailable");
   const online = useMerchantOnline();
@@ -67,7 +73,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
   const [serverRevision, setServerRevision] = useState<string | null>(null);
   const updateAvailable = !!openedRevision && (serverRevision ?? revision) !== openedRevision;
   const [reconnected, setReconnected] = useState(false);
-  const [accessUnverified, setAccessUnverified] = useState(false);
+  const [resumeState, setResumeState] = useState<ResumeState>("ready");
   const copy = labels[locale];
 
   useEffect(() => {
@@ -95,73 +101,115 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
 
   useEffect(() => {
     const initialCsrf = readCookie(CSRF_COOKIE);
+    const isHidden = () => document.visibilityState === "hidden";
     let active = true;
+    let reauthorizing = false;
     let current: AbortController | null = null;
+
+    const changeState = (next: ResumeState) => {
+      // A hidden tab can be suspended before React is able to commit state.
+      // Mask the mounted DOM synchronously; keep its draft and pending work.
+      const view = workspace.current;
+      if (view) {
+        view.toggleAttribute("data-merchant-resume-hold", next !== "ready");
+        view.inert = next !== "ready";
+      }
+      setResumeState(next);
+    };
+    const stopCheck = () => {
+      const previous = current;
+      current = null;
+      previous?.abort();
+    };
     const reauthorizeDocument = () => {
+      if (reauthorizing) return;
+      stopCheck();
       redactMerchantTabDrafts();
-      document.documentElement.style.visibility = "hidden";
+      if (!navigator.onLine) {
+        changeState("offline");
+        return;
+      }
+      reauthorizing = true;
+      changeState("checking");
       window.location.reload();
     };
     const resume = async () => {
+      if (reauthorizing || isHidden()) return;
       if (initialCsrf !== readCookie(CSRF_COOKIE)) {
         reauthorizeDocument();
         return;
       }
-      if (!navigator.onLine || current) return;
+      if (!navigator.onLine) {
+        stopCheck();
+        changeState("offline");
+        return;
+      }
+      if (current) return;
+      changeState("checking");
       const request = new AbortController();
       current = request;
       const path = window.location.pathname;
       const timeout = window.setTimeout(() => request.abort(), 5000);
+      let retryPath = false;
       try {
-        // Even after a matching health check, a rollout may replace the
-        // server between requests. Never use a lifecycle RSC refresh here.
+        // Neither a visibility recheck nor a revision change replaces private
+        // React state. Only verified access can reveal the mounted workspace.
         const result = await checkMerchantResume(fetch, path, openedRevision, request.signal);
-        if (!active) return;
+        if (!active || current !== request || isHidden()) return;
         if (initialCsrf !== readCookie(CSRF_COOKIE)) {
           reauthorizeDocument();
           return;
         }
-        if (window.location.pathname !== path) return;
+        if (window.location.pathname !== path) {
+          retryPath = true;
+          return;
+        }
         if (result.revision) setServerRevision(result.revision);
         if (result.access === "denied") {
           reauthorizeDocument();
           return;
         }
-        // Keep the mounted draft private and retryable when no authoritative
-        // answer arrives. Already-open offline input remains usable.
-        if (navigator.onLine) setAccessUnverified(result.access !== "allowed");
+        changeState(!navigator.onLine ? "offline" : result.access === "allowed" ? "ready" : "unverified");
       } finally {
         window.clearTimeout(timeout);
         request.abort();
-        current = null;
+        if (current === request) {
+          current = null;
+          if (retryPath) void resume();
+        }
       }
+    };
+    // Ordinary loss of connectivity does not hide currently visible inputs.
+    // A suspended or restored document is different and needs reauthorization.
+    const suspend = () => {
+      if (reauthorizing) return;
+      stopCheck();
+      changeState(navigator.onLine ? "checking" : "offline");
     };
     retryAccess.current = () => { void resume(); };
     const reconnect = () => { setReconnected(true); void resume(); };
-    const visible = () => { if (document.visibilityState === "visible") void resume(); };
+    const visibility = () => {
+      if (isHidden()) suspend();
+      else void resume();
+    };
     const hideSnapshot = (event: PageTransitionEvent) => {
-      if (event.persisted) document.documentElement.style.visibility = "hidden";
+      if (event.persisted) suspend();
     };
     const restore = (event: PageTransitionEvent) => {
-      // History restored a whole private document, not React state; require a
-      // new authorized request before displaying that snapshot again.
-      if (event.persisted) {
-        if (initialCsrf !== readCookie(CSRF_COOKIE)) redactMerchantTabDrafts();
-        window.location.reload();
-      }
+      if (event.persisted) void resume();
     };
     window.addEventListener("online", reconnect);
     window.addEventListener("pagehide", hideSnapshot);
     window.addEventListener("pageshow", restore);
-    document.addEventListener("visibilitychange", visible);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
-      current?.abort();
+      stopCheck();
       retryAccess.current = () => {};
       window.removeEventListener("online", reconnect);
       window.removeEventListener("pagehide", hideSnapshot);
       window.removeEventListener("pageshow", restore);
-      document.removeEventListener("visibilitychange", visible);
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [openedRevision]);
 
@@ -175,7 +223,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
   }
 
   return <Install.Provider value={{ mode, prompt: askToInstall }}>
-    {!online || reconnected || updateAvailable ? <aside className={styles.notice} role="status" aria-live="polite">
+    {resumeState === "ready" && (!online || reconnected || updateAvailable) ? <aside className={styles.notice} role="status" aria-live="polite">
       {!online ? copy.offline : updateAvailable ? <>{copy.update}{" "}
         <button type="button" className="button button-secondary" onClick={() => {
           if (hasPendingStoreWrite()) { window.alert(copy.waiting); return; }
@@ -185,12 +233,12 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
         <button type="button" className="button button-secondary" onClick={() => setReconnected(false)}>{copy.dismiss}</button>
       </>}
     </aside> : null}
-    {accessUnverified ? <section className={styles.access} role="status">
-      <p>{copy.unverified}</p>
-      <button type="button" className="button button-secondary" disabled={!online}
-        onClick={() => retryAccess.current()}>{copy.retry}</button>
+    {resumeState !== "ready" ? <section className={styles.access} role="status">
+      <p>{resumeState === "checking" ? copy.checking : resumeState === "offline" ? copy.resumeOffline : copy.unverified}</p>
+      {resumeState !== "checking" ? <button type="button" className="button button-secondary" disabled={!online}
+        onClick={() => retryAccess.current()}>{copy.retry}</button> : null}
     </section> : null}
-    <div className={accessUnverified ? undefined : styles.workspace} hidden={accessUnverified}>{children}</div>
+    <div className={styles.workspace} ref={workspace}>{children}</div>
   </Install.Provider>;
 }
 

@@ -8,6 +8,8 @@ import {
   authorizeMerchantReply, getRecipientEligibility, resolveRecipient, resolveRecipientFallback, revalidateRecipient,
   type BotActivation, type MerchantReplyReference, type RecipientBinding, type RecipientReader, type RecipientState,
 } from "../../src/modules/channels/conversations/recipients";
+import { assertReturnPath } from "../../src/http/return-path";
+import { deliveredConversationKeyboard, merchantConversationDashboardUrl } from "../../src/modules/channels/conversations/relay-copy";
 import { sendConversationReply } from "../../src/modules/channels/conversations/reply-delivery";
 import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { sendTelegramDelivery } from "../../src/modules/channels/telegram-provider";
@@ -436,5 +438,47 @@ describe("Telegram conversation reply transport", () => {
     expect(await sendConversationReply(provider, destination, input, parent, async () => "synthetic")).toEqual(sent);
     expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ reply_parameters: { message_id: 35 } });
     expect(JSON.parse(fetch.mock.calls[3][1].body)).toMatchObject({ text: "«Parent»\n\n" + input.text });
+  });
+});
+
+
+describe("merchant conversation dashboard links", () => {
+  const origin = "https://nokmel.example";
+  const storeId = "7a5617bd-4fcb-46ca-af46-66e9685812e3";
+  const conversationId = "c0d5e052-3bc2-494e-955f-ef78bc0f86af";
+
+  it.each([
+    ["ar", "فتح في لوحة التاجر"],
+    ["en", "Open in merchant dashboard"],
+  ] as const)("preserves the authenticated %s destination and keeps buyer actions unchanged", (locale, text) => {
+    const url = merchantConversationDashboardUrl(origin, locale, storeId, conversationId);
+    expect(url).toBe(`${origin}/${locale}/app/stores/${storeId}/conversations/${conversationId}`);
+    const destination = new URL(url!);
+    expect(assertReturnPath(destination.pathname, locale)).toBe(destination.pathname);
+    expect(destination.search).toBe("");
+    expect(destination.hash).toBe("");
+    const existing = deliveredConversationKeyboard(locale, "merchant", "https://t.me/fixture_bot");
+    expect(deliveredConversationKeyboard(locale, "merchant", "https://t.me/fixture_bot", url))
+      .toEqual([...existing, [{ text, url }]]);
+    expect(deliveredConversationKeyboard(locale, "buyer", "https://t.me/fixture_bot", url))
+      .toEqual(deliveredConversationKeyboard(locale, "buyer", "https://t.me/fixture_bot"));
+  });
+
+  it.each([
+    undefined, "", "http://127.0.0.1:3000", "http://nokmel.example", "//nokmel.example",
+    "https://user:password@nokmel.example", "https://nokmel.example/path",
+    "https://nokmel.example/?next=https://other.example", "https://nokmel.example/#fragment",
+  ])("omits the extra link without stopping delivery for invalid APP_ORIGIN %s", (value) => {
+    const url = merchantConversationDashboardUrl(value, "en", storeId, conversationId);
+    expect(url).toBeUndefined();
+    expect(deliveredConversationKeyboard("en", "merchant", undefined, url)).toEqual([
+      [{ text: "↩ Reply to customer", callbackData: "cv:r", style: "success" }],
+      [{ text: "View conversation", callbackData: "cv:h" }],
+    ]);
+  });
+
+  it("rejects malformed route identifiers instead of constructing a destination", () => {
+    expect(merchantConversationDashboardUrl(origin, "ar", "../admin", conversationId)).toBeUndefined();
+    expect(merchantConversationDashboardUrl(origin, "ar", storeId, `${conversationId}?token=fixture`)).toBeUndefined();
   });
 });

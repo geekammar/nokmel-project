@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { SESSION_COOKIE } from "../../src/shared/cookies";
 
 test.skip(!process.env.E2E_DATABASE_URL, "Uses only the disposable catalog fixture.");
 for (const locale of ["ar", "en"] as const) {
@@ -156,4 +157,74 @@ test("a failed resume recheck masks the workspace without losing unsaved input, 
   await expect(form).toBeVisible();
   await expect(form).toHaveValue("Unsaved name for private tab");
   expect(otherRequests).toEqual([]);
+});
+
+test("merchant restore shields an offline or unchecked snapshot, preserving the draft until access is decided", async ({ page }) => {
+  test.slow();
+  await page.goto("/en/login");
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/en\/app$/);
+  const href = await page.locator(".store-card").filter({ hasText: "Store A" })
+    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  if (!href || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(href)) throw new Error("Missing synthetic store link");
+  await page.goto(href + "/settings/storefront");
+  const form = page.locator("#store-name-en");
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some(key => key.startsWith("__reactProps$")));
+  await form.fill("Private draft for this store");
+  const filter = /\/api\/auth\/merchant-access\?storeId=/;
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (!["GET", "HEAD"].includes(request.method())) writes.push(request.url());
+  });
+
+  // Losing network while actively editing is not a reason to hide the form.
+  await page.context().setOffline(true);
+  await expect(page.getByText("You’re offline.", { exact: false })).toBeVisible();
+  await expect(form).toBeEditable();
+
+  // Exercise the same events as a real BFCache transition. No claim that
+  // Chromium actually admitted this protected document to its cache.
+  const hiddenAtBoundary = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    const view = document.querySelector<HTMLElement>("[data-merchant-resume-hold]");
+    const shielded = view?.inert && getComputedStyle(view).visibility === "hidden";
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    return shielded;
+  });
+  expect(hiddenAtBoundary).toBe(true);
+  await expect(page.getByText("Reconnect to return to the dashboard.", { exact: false })).toBeVisible();
+  await expect(form).toBeHidden();
+
+  let releaseAllowed!: () => void;
+  const allowed = new Promise<void>(resolve => { releaseAllowed = resolve; });
+  await page.route(filter, async route => { await allowed; await route.continue(); });
+  await page.context().setOffline(false);
+  await expect(page.getByText("Checking your access to the store.")).toBeVisible();
+  await expect(form).toBeAttached();
+  await expect(form).toBeHidden();
+  const accepted = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  releaseAllowed();
+  expect((await accepted).status()).toBe(204);
+  await expect(form).toBeVisible();
+  await expect(form).toHaveValue("Private draft for this store");
+  await page.unroute(filter);
+
+  // Keep the CSRF cookie unchanged to exercise a true server denial instead
+  // of the early account-cookie-change branch.
+  await page.context().clearCookies({ name: SESSION_COOKIE });
+  let releaseDenied!: () => void;
+  const denied = new Promise<void>(resolve => { releaseDenied = resolve; });
+  await page.route(filter, async route => { await denied; await route.continue(); });
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.getByText("Checking your access to the store.")).toBeVisible();
+  await expect(form).toBeHidden();
+  const refusal = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  releaseDenied();
+  expect((await refusal).status()).toBe(403);
+  await expect(page).toHaveURL(/\/en\/login/);
+  await expect(form).toHaveCount(0);
+  expect(writes).toEqual([]);
 });

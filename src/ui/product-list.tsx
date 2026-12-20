@@ -79,7 +79,7 @@ function ImagePlaceholder({ label }: { label: string }) {
 
 export function ProductList({
   locale,
-  storeId,
+  productHref,
   products,
   copy,
   labels,
@@ -87,7 +87,7 @@ export function ProductList({
   trackingEnabled,
 }: {
   locale: "ar" | "en";
-  storeId: string;
+  productHref: (productId: string) => string;
   products: Product[];
   copy: CatalogCopy["products"];
   labels: CatalogCopy["labels"];
@@ -122,7 +122,7 @@ export function ProductList({
               <Link
                 className={styles.name}
                 aria-label={`${copy.openProduct}: ${name}`}
-                href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
+                href={productHref(product.id)}
               >
                 {name}
               </Link>

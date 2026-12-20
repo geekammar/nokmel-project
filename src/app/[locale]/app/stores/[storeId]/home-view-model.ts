@@ -1,7 +1,7 @@
 import type { Database } from "@/db/types";
 import { getBuyerCatalog } from "@/modules/catalog";
 import { getMerchantAssistantOverview, getTelegramChannelStatus, type MerchantAssistantState } from "@/modules/channels";
-import { loadCheckoutPolicy } from "@/modules/checkout";
+import { loadCheckoutPolicy, loadSalesSettings } from "@/modules/checkout";
 import type { Principal } from "@/modules/identity";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import {
@@ -57,6 +57,7 @@ export type ActiveOrdersState = "none" | "calm" | "attention";
 export type ActiveHome = {
   kind: "active";
   storeName: string;
+  orderIntakePaused: boolean;
   /** null when zero — the card is hidden, never a zero panel. */
   attentionOrdersCount: number | null;
   attentionTransfersCount: number | null;
@@ -152,7 +153,8 @@ export async function loadHomeViewModel(
     };
   }
 
-  const [attentionOrdersCount, attentionTransfersCount, attentionConversationsCount] = await Promise.all([
+  const [sales, attentionOrdersCount, attentionTransfersCount, attentionConversationsCount] = await Promise.all([
+    loadSalesSettings(db, storeId),
     countOrdersNeedingAttention(db, principal, storeId),
     countOrdersNeedingTransferReview(db, principal, storeId),
     conversationsEnabled(storeId)
@@ -168,6 +170,7 @@ export async function loadHomeViewModel(
   return {
     kind: "active",
     storeName,
+    orderIntakePaused: sales.status === "active" && !sales.orderIntakeEnabled,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
     attentionConversationsCount: attentionConversationsCount > 0 ? attentionConversationsCount : null,

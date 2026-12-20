@@ -11,7 +11,7 @@ import { loadBuyerSession } from "../buyer-session";
 import { decryptChannelSecret } from "../secret-box";
 import type { TelegramProvider } from "../telegram-provider";
 import { resolveRecipientFallback } from "./recipients";
-import { contextLabel, deliveredConversationKeyboard, relayCopy } from "./relay-copy";
+import { contextLabel, deliveredConversationKeyboard, merchantConversationDashboardUrl, relayCopy } from "./relay-copy";
 import {
   activationKey, buyerRouteFor, buyerTelegramDestination, loadRelayBots, markRecipientUnreachable, merchantRelayRoute,
   plannedMerchant, recipientReader,
@@ -94,12 +94,14 @@ async function dispatch(db: Database, provider: TelegramProvider, job: DeliveryC
     ...(destination.merchant && price ? [price] : []),
     ...(destination.merchant ? [semanticSeparator] : []),
   ].join("\n\n");
+  const dashboardUrl = destination.merchant
+    ? merchantConversationDashboardUrl(process.env.APP_ORIGIN, locale, job.storeId, job.conversationId) : undefined;
   let revoked = false;
   const result = await sendConversationReply(provider, destination, {
     header,
     entities: boldTitle(title),
     text: job.message.text,
-    keyboard: deliveredConversationKeyboard(locale, job.recipientRole, productUrl ?? undefined),
+    keyboard: deliveredConversationKeyboard(locale, job.recipientRole, productUrl ?? undefined, dashboardUrl),
   }, parent && {
     excerpt: parent.excerpt,
     anchor: anchor ? { ...destination, messageId: Number(anchor.id) } : null,
