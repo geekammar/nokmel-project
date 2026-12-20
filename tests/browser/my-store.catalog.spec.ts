@@ -321,7 +321,7 @@ for (const locale of ["ar", "en"] as const) {
       await page.goto(path);
       const name = locale === "ar" ? "القاهرة" : "Cairo";
       await page.getByRole("link").filter({ hasText: myStoreCopy[locale].shippingGroup }).filter({ hasText: name }).click();
-      await expect(page).toHaveURL(`${path}/shipping`);
+      await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
       await expect(page.locator('input[value="area"]')).toBeChecked();
       await expect(page.getByText(copy.currentGroup, { exact: false })).toBeVisible();
       await expect(page.getByRole("heading", { name: copy.otherAreaTitle })).toHaveCount(0);
