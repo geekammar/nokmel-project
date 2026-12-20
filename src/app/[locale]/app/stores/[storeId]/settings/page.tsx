@@ -10,7 +10,7 @@ import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
 import { getNotificationBotStatus, getTelegramChannelStatus } from "@/modules/channels";
 import { loadCheckoutPolicy } from "@/modules/checkout";
 import { AppError } from "@/modules/identity";
-import { getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
+import { classifyShippingPricing, getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { StoreLinkPanel } from "@/ui/store-link-panel";
 import { PageHeading, SettingsNavigationRow } from "@/ui/dashboard-primitives";
@@ -66,15 +66,12 @@ export default async function MerchantSettingsPage({
   );
   const defaultZone = zones.find((zone) => zone.id === policy.delivery.defaultZoneId);
   const fulfillmentLabel = pickup ? fulfillment.pickup : fulfillment.delivery;
-  const pricingLabel = pickup
-    ? null
-    : defaultZone
-      ? defaultZone.feeMinor === 0
-        ? copy.shippingFree
-        : `${copy.shippingFlat}: ${formatMoneyMinor(defaultZone.feeMinor, locale, store.currency)}`
-      : zones.length
-        ? copy.shippingZones
-        : copy.noShippingZones;
+  const pricingMode = classifyShippingPricing(policy.delivery.defaultZoneId, defaultZone);
+  const pricingLabel = pricingMode === null ? copy.invalidShippingGroup
+    : pricingMode === "free" ? copy.shippingFree
+    : pricingMode === "fixed" ? `${copy.shippingFlat}: ${formatMoneyMinor(defaultZone!.feeMinor, locale, store.currency)}`
+    : defaultZone ? `${copy.shippingGroup}: ${locale === "ar" ? defaultZone.nameAr : defaultZone.nameEn}`
+    : zones.some(zone => !zone.flatRate) ? copy.shippingZones : copy.noShippingZones;
   const shippingSummary = pickup
     ? fulfillmentLabel
     : `${fulfillmentLabel} · ${pricingLabel ?? ""}`;

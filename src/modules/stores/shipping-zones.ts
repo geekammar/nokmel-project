@@ -206,7 +206,7 @@ export async function listEnabledShippingZones(
   db: Database,
   storeId: string,
   options: { includeFlatRate?: boolean } = {},
-): Promise<ShippingZone[]> {
+): Promise<(ShippingZone & { flatRate: boolean })[]> {
   // No row limit: the chooser renders a bounded button set while search must
   // still discover any covered destination.
   return db
@@ -218,6 +218,7 @@ export async function listEnabledShippingZones(
       feeMinor: storeShippingZones.feeMinor,
       destinations: storeShippingZones.destinations,
       enabled: storeShippingZones.enabled,
+      flatRate: storeShippingZones.flatRate,
       revision: storeShippingZones.revision,
     })
     .from(storeShippingZones)

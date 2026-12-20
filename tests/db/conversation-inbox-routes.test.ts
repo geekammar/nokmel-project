@@ -418,6 +418,25 @@ test("C15/C16/C18: cross-store reads, suspended writes and unknown delivery stay
   expect((await denied.json()).error.code).toBe("store_suspended");
 });
 
+test("a draft store can read history but neither inbox nor thread advertises write access", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  await state.db.update(stores).set({ status: "draft" }).where(eq(stores.id, f.first.storeId));
+  const scope = { storeId: f.first.storeId };
+  const path = `/api/stores/${scope.storeId}/conversations`;
+  const detailPath = `${path}/${message.conversationId}`;
+  const auth = { auth: firstAuth.cookie };
+  const [inbox, thread] = await Promise.all([
+    inboxRoute(request(path, auth), { params: Promise.resolve(scope) }),
+    detailRoute(request(detailPath, auth), {
+      params: Promise.resolve({ ...scope, conversationId: message.conversationId }),
+    }),
+  ]);
+  for (const response of [inbox, thread]) {
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ readOnly: true, readOnlyReason: "draft" });
+  }
+});
+
 test("C22: dashboard text stays plain, bounded, and escapes nothing at the API boundary", async () => {
   const { message } = await buyerConversation(f.buyer);
   const path = `/api/stores/${f.first.storeId}/conversations/${message.conversationId}/messages`;

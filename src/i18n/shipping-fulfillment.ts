@@ -36,6 +36,9 @@ export type ShippingFulfillmentCopy = {
   fixedFeeLabel: string;
   fixedFeeHint: string;
   pricingPreserveNote: string;
+  currentGroup: string;
+  letBuyersChoose: string;
+  invalidRate: string;
   groupsTitle: string;
   groupsHint: string;
   otherAreaTitle: string;
@@ -96,6 +99,9 @@ const ar: ShippingFulfillmentCopy = {
   fixedFeeLabel: "رسوم الشحن الثابتة (بالجنيه)",
   fixedFeeHint: "أدخل قيمة أكبر من صفر، أو اختر الشحن المجاني. تُدرج الرسوم في عرض السعر والإجمالي النهائي.",
   pricingPreserveNote: "عند العودة إلى أي وضع لاحقًا تبقى المجموعات ورسومها وسياسة «منطقة أخرى» محفوظة.",
+  currentGroup: "يستخدم المتجر مجموعة التوصيل هذه حاليًا لجميع الطلبات",
+  letBuyersChoose: "السماح للمشتري باختيار منطقته بدلًا من ذلك",
+  invalidRate: "تعذّر استخدام تسعير التوصيل المحدد. اختر طريقة تسعير واحفظها لإتاحة التوصيل.",
   groupsTitle: "مجموعات مناطق الشحن",
   groupsHint: "كل مجموعة تغطي وجهات محددة برسوم واحدة. يرى المشتري الوجهات المغطاة ويستطيع البحث باسم أي وجهة.",
   otherAreaTitle: "سياسة «منطقة أخرى»",
@@ -156,6 +162,9 @@ const en: ShippingFulfillmentCopy = {
   fixedFeeLabel: "Fixed shipping fee (EGP)",
   fixedFeeHint: "Enter an amount above zero, or choose free shipping. The fee is included in the quote and the final total.",
   pricingPreserveNote: "Returning to any mode later keeps the groups, their fees and the Other-area policy.",
+  currentGroup: "Checkout currently uses this delivery group for all orders",
+  letBuyersChoose: "Let buyers choose their area instead",
+  invalidRate: "The selected delivery rate is unavailable. Choose and save a pricing option to restore delivery.",
   groupsTitle: "Shipping groups",
   groupsHint: "Each group covers specific destinations with one fee. Buyers see the covered destinations and can search by destination name.",
   otherAreaTitle: "Other-area policy",

@@ -1,10 +1,16 @@
-import type { ReactNode } from "react";
+import { notFound } from "next/navigation";
+import { isLocale } from "@/i18n/locale";
+import { MerchantPlatform } from "@/ui/merchant-platform";
 
-export default function MerchantLayout({ children }: { children: ReactNode }) {
+export default async function MerchantLayout({ children, params }: LayoutProps<"/[locale]/app">) {
+  const { locale } = await params;
+  if (!isLocale(locale)) notFound();
   return (
     <>
+      {/* Send same-origin credentials so the manifest respects protected Staging too. */}
+      <link rel="manifest" href={`/${locale}/app/manifest.webmanifest`} crossOrigin="use-credentials" />
       <span hidden data-merchant-appearance-scope />
-      {children}
+      <MerchantPlatform locale={locale}>{children}</MerchantPlatform>
     </>
   );
 }
