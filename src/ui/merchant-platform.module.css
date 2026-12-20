@@ -11,3 +11,5 @@
   overflow-wrap: anywhere;
 }
 .notice button { min-block-size: 44px; margin-inline-start: .375rem; }
+.access { padding: 1rem; text-align: center; }
+.workspace { display: contents; }

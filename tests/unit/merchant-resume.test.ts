@@ -1,0 +1,63 @@
+import { expect, test, vi } from "vitest";
+import { checkMerchantResume, merchantScopeFromPath } from "../../src/ui/merchant-resume";
+
+const opened = "a".repeat(40);
+const rollback = "b".repeat(40);
+const store = "7602e327-0228-4af2-b136-0e31ff130abd";
+const thread = "d6b33109-e444-4c53-9e3a-504b7a3fab8f";
+const path = `/en/app/stores/${store}/settings/storefront`;
+const accessEndpoint = `/api/auth/merchant-access?storeId=${store}`;
+const signal = new AbortController().signal;
+
+test("extracts only the expected store and optional conversation scope", () => {
+  expect(merchantScopeFromPath(path)).toEqual({ storeId: store });
+  expect(merchantScopeFromPath(`/ar/app/stores/${store}/conversations/${thread}`))
+    .toEqual({ storeId: store, conversations: true, threadId: thread });
+  expect(merchantScopeFromPath("/ar/app/shortcuts/conversations")).toBeNull();
+  expect(merchantScopeFromPath("/en/app/stores/invalid/conversations")).toBeNull();
+});
+
+test("resumes with a public no-credential revision and a private status-only check", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: opened })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(checkMerchantResume(fetch, path, opened, signal)).resolves.toEqual({ revision: opened, access: "allowed" });
+  expect(fetch.mock.calls).toEqual([
+    ["/api/healthz", { credentials: "omit", cache: "no-store", redirect: "error", signal }],
+    [accessEndpoint, { method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error", signal }],
+  ]);
+});
+
+test.each([[200, "allowed"], [403, "denied"], [500, "unverified"]])("old build requires positive scoped access (legacy status %i)", async (status, access) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: rollback }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  await expect(checkMerchantResume(fetch, path, opened, signal)).resolves.toEqual({ revision: rollback, access });
+  expect(fetch).toHaveBeenLastCalledWith(`/api/stores/${store}/channel`, expect.objectContaining({ method: "HEAD" }));
+});
+
+test("rollback checks exact conversation scope and treats disabled or missing thread as denied", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: rollback }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await expect(checkMerchantResume(fetch, `/ar/app/stores/${store}/conversations/${thread}`, opened, signal))
+    .resolves.toEqual({ revision: rollback, access: "denied" });
+  expect(fetch.mock.calls[1]?.[0]).toBe(`${accessEndpoint}&scope=conversations&threadId=${thread}`);
+  expect(fetch.mock.calls[2]?.[0]).toBe(`/api/stores/${store}/conversations/${thread}?limit=1`);
+});
+
+test.each([
+  [path, opened], [path, null], ["/en/app", rollback],
+])("fail closed without a known legacy store scope for %s and revision %s", async (pathname, sha) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ sha }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await expect(checkMerchantResume(fetch, pathname, opened, signal)).resolves.toMatchObject({ access: "unverified" });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("verified denial is not delayed by an unavailable health endpoint", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(checkMerchantResume(fetch, path, opened, signal)).resolves.toEqual({ revision: null, access: "denied" });
+});

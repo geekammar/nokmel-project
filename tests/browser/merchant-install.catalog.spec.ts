@@ -106,6 +106,9 @@ for (const locale of ["ar", "en"] as const) {
     await expect(dormant).toHaveURL(new RegExp(`/${locale}/login`));
     await expect(dormant.locator(".store-shell")).toHaveCount(0);
     const signedOutShortcut = await context.newPage();
+    const access = await signedOutShortcut.request.head("/api/auth/merchant-access");
+    expect(access.status()).toBe(403);
+    expect(access.headers()["cache-control"]).toContain("no-store");
     await signedOutShortcut.goto(shortcut);
     await expect(signedOutShortcut).toHaveURL(new RegExp(`/${locale}/login\\?next=`));
     expect(new URL(signedOutShortcut.url()).searchParams.get("next")).toBe(shortcut);
@@ -115,3 +118,42 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator(".store-shell")).toHaveCount(0);
   });
 }
+
+test("a failed resume recheck masks the workspace without losing unsaved input, then recovers", async ({ page }) => {
+  test.slow();
+  await page.goto("/en/login");
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/en\/app$/);
+  const href = await page.locator(".store-card").filter({ hasText: "Store A" })
+    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  if (!href || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(href)) throw new Error("Missing synthetic store link");
+  await page.goto(href + "/settings/storefront");
+  const form = page.locator("#store-name-en");
+  await expect(form).toBeEditable();
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some(key => key.startsWith("__reactProps$")));
+  await form.fill("Unsaved name for private tab");
+  const filter = /\/api\/auth\/merchant-access\?storeId=/;
+  await page.route(filter, route => route.fulfill({ status: 503 }));
+  const otherRequests: string[] = [];
+  page.on("request", request => {
+    if (request.isNavigationRequest() || request.headers().rsc || !["GET", "HEAD"].includes(request.method())) {
+      otherRequests.push(request.url());
+    }
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const retry = page.getByRole("button", {name: "Try again", exact: true});
+  await expect(retry).toBeVisible();
+  await expect(form).toBeHidden();
+  await page.unroute(filter);
+  const recheck = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  await retry.click();
+  const response = await recheck;
+  expect(response.status()).toBe(204);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  await expect(form).toBeVisible();
+  await expect(form).toHaveValue("Unsaved name for private tab");
+  expect(otherRequests).toEqual([]);
+});
