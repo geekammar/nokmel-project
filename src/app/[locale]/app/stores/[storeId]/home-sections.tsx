@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { conversationInboxHref } from "@/ui/conversation-context";
 import type { DashboardCopy } from "@/i18n/dashboard";
 import type { ActiveHome, DraftHome, SetupStepKey } from "./home-view-model";
 
@@ -276,9 +277,9 @@ export function AttentionSection({
 
   // Transfer review is a subset of attention, so each card shows only its own count.
   const tasks = [
-    { href: `${base}/conversations`, count: model.attentionConversationsCount, ...attention.conversations },
     { href: `${base}/orders?view=transfers`, count: model.attentionTransfersCount, ...attention.transfers },
     { href: `${base}/orders?view=attention`, count: model.attentionOrdersCount, ...attention.orders },
+    { href: conversationInboxHref(locale, storeId, undefined, true), count: model.attentionConversationsCount, ...attention.conversations },
   ];
   return (
     <section className="panel home-attention" aria-labelledby="home-attention-title">
