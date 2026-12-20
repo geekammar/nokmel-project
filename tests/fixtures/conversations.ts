@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
   categories, channelBuyers, channelConnections, memberships,
-  notificationBots, products, storeShippingZones, users,
+  notificationBots, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import type { ConversationActor, MessageSource, RelayRoute } from "../../src/modules/conversations";
@@ -60,10 +60,13 @@ export async function seedConversationFixture(db: Database) {
     const [category] = await tx.insert(categories).values({
       storeId: first.storeId, nameAr: "فئة", nameEn: "Fixture", slug: "fixture",
     }).returning();
-    const [product] = await tx.insert(products).values({
-      storeId: first.storeId, categoryId: category.id, nameAr: "منتج", nameEn: "Fixture product",
-      createdBy: first.user.id, status: "published", slug: "fixture",
-    }).returning();
+    // Also runs at pre-0034 cut points: never project or insert future columns.
+    const [product] = await tx.execute<{ id: string }>(sql`
+      insert into products (store_id, category_id, name_ar, name_en, created_by, status, slug)
+      values (${first.storeId}, ${category.id}, 'منتج', 'Fixture product',
+              ${first.user.id}, 'published', 'fixture')
+      returning id
+    `);
     const [zone] = await tx.insert(storeShippingZones).values({
       storeId: first.storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2000,
     }).returning();

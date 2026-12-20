@@ -239,7 +239,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(34);
+    expect(Number(before[0].count)).toBe(35);
   } finally {
     await firstConnection.close();
   }
@@ -251,7 +251,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(34);
+    expect(Number(after[0].count)).toBe(35);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -340,6 +340,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
+            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
             and not (table_name = 'sessions' and column_name in ('mfa_generation', 'mfa_verified_at'))
@@ -379,6 +380,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'provider_bot_claims'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
+            and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid'))
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
@@ -812,7 +814,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 34 });
+      expect(ledger).toEqual({ count: 35 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -1540,4 +1542,41 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
     await adminDb.db.execute(sql.raw(`drop role if exists "${roleName}"`)).catch(() => undefined);
     await adminDb.close();
   }
+});
+
+test("0034 expands only product content; preserves legacy data and never infers an original", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-original-content-"));
+  try {
+    await copyLegacyMigrations(legacy, 33);
+    const database = await createDisposableDatabase("original_content", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const id = fixture.product.id;
+      await db.execute(sql`update products set description_ar = '', description_en = 'Only English' where id = ${id}`);
+      const snapshot = () => db.execute(sql`
+        select to_jsonb(p) - array['name','description','name_locale','description_locale'] as product,
+          (select to_jsonb(o) from orders o where id = ${fixture.order.id}) as historic_order,
+          (select lines from checkout_quotes q where q.id = (select quote_id from orders where id = ${fixture.order.id})) as quote_lines
+        from products p where p.id = ${id}`);
+      const before = await snapshot();
+      await migrateDatabase(database.url, migrations);
+      expect(await snapshot()).toEqual(before);
+      expect(await db.execute(sql`select name, description, name_locale, description_locale from products where id = ${id}`))
+        .toEqual([{ name: null, description: null, name_locale: null, description_locale: null }]);
+      // Old writers can still update or insert; a valid canonical candidate is
+      // independent of both existing translations and the interface locale.
+      await db.execute(sql`update products set name_en = 'Renamed old field' where id = ${id}`);
+      await db.execute(sql`insert into products (store_id, category_id, name_ar, name_en, created_by, slug)
+        select store_id, category_id, 'قديم', 'Legacy', created_by, 'legacy-writer' from products where id = ${id}`);
+      await expect(db.execute(sql`update products set name = 'Unpaired' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set name_locale = 'ar' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set name = repeat('a',81), name_locale = 'ar' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set description_locale = 'en' where id = ${id}`)).rejects.toThrow();
+      await expect(db.execute(sql`update products set description = repeat('a',1001), description_locale = 'en' where id = ${id}`)).rejects.toThrow();
+      await db.execute(sql`update products set name = 'اسم', name_locale = 'ar', description = 'English', description_locale = 'en' where id = ${id}`);
+      expect(await db.execute(sql`select name_ar, name_en, description_ar, description_en from products where id = ${id}`))
+        .toEqual([{ name_ar: "منتج", name_en: "Renamed old field", description_ar: "", description_en: "Only English" }]);
+    } finally { await close(); await database.drop(); }
+  } finally { await rm(legacy, { recursive: true, force: true }); }
 });

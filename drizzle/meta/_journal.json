@@ -239,6 +239,13 @@
       "when": 1797281475316,
       "tag": "0033_other_area_shipping",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797716115457,
+      "tag": "0034_product_original_content_expand",
+      "breakpoints": true
     }
   ]
 }
