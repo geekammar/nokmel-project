@@ -305,39 +305,66 @@ test("unverified, draft and suspended storefronts never offer customer open or s
   }
 });
 
-test("delivery settings retain the displayed group's live fee unless the merchant edits pricing", async ({ page }) => {
-  const { storeId } = await fixtureStore("active");
-  const { db, close } = createDatabase(databaseUrl!);
-  try {
-    const [group] = await db.insert(storeShippingZones)
-      .values({ storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2_500 })
-      .returning({ id: storeShippingZones.id });
-    await db.update(stores).set({ telegramDefaultZoneId: group.id }).where(eq(stores.id, storeId));
-    await signIn(page, "ar");
-    await page.setViewportSize({ width: 360, height: 800 });
-    await page.goto(`/ar/app/stores/${storeId}/settings/shipping`);
-    const fee = page.locator("#fixed-fee");
-    await expect(fee).toBeVisible();
-    const save = page.getByRole("button", { name: shippingFulfillmentCopy.ar.save, exact: true });
-    // An independent update changes the rate while the original form is open.
-    await db.update(storeShippingZones).set({ feeMinor: 3_000 }).where(eq(storeShippingZones.id, group.id));
-    const path = `/api/stores/${storeId}/shipping-fulfillment`;
-    const done = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
-    await save.click();
-    expect((await done).status()).toBe(200);
-    const [unchanged] = await db.select().from(stores).where(eq(stores.id, storeId));
-    expect(unchanged.telegramDefaultZoneId).toBe(group.id);
-    await page.reload();
-    await expect(fee).toHaveValue(/^30(?:\.00)?$/);
-    await fee.fill("45");
-    const changed = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
-    await save.click();
-    expect((await changed).status()).toBe(200);
-    const [updated] = await db.select().from(stores).where(eq(stores.id, storeId));
-    expect(updated.telegramDefaultZoneId).not.toBe(group.id);
-    await page.reload();
-    await expect(fee).toHaveValue(/^45(?:\.00)?$/);
-  } finally {
-    await close();
-  }
-});
+for (const locale of ["ar", "en"] as const) {
+  test(`existing group is named, preserved on save, and only changed explicitly: ${locale}`, async ({ page }) => {
+    const { storeId } = await fixtureStore("active");
+    const { db, close } = createDatabase(databaseUrl!);
+    const copy = shippingFulfillmentCopy[locale];
+    const path = `/${locale}/app/stores/${storeId}/settings`;
+    try {
+      const [group] = await db.insert(storeShippingZones)
+        .values({ storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2_500 })
+        .returning({ id: storeShippingZones.id });
+      await db.update(stores).set({ telegramDefaultZoneId: group.id, otherAreaShippingFeeMinor: 1_500 }).where(eq(stores.id, storeId));
+      await signIn(page, locale);
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto(path);
+      const name = locale === "ar" ? "القاهرة" : "Cairo";
+      await page.getByRole("link").filter({ hasText: myStoreCopy[locale].shippingGroup }).filter({ hasText: name }).click();
+      await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
+      await expect(page.locator('input[value="area"]')).toBeChecked();
+      await expect(page.getByText(copy.currentGroup, { exact: false })).toBeVisible();
+      await expect(page.getByRole("heading", { name: copy.otherAreaTitle })).toHaveCount(0);
+      await expect(page.locator("#fixed-fee")).toHaveCount(0);
+      await checkWidth(page, 360);
+      await db.update(storeShippingZones).set({ feeMinor: 3_000 }).where(eq(storeShippingZones.id, group.id));
+      const save = page.getByRole("button", { name: copy.save, exact: true });
+      async function saveForm() {
+        const done = page.waitForResponse(r => r.url().endsWith(`/api/stores/${storeId}/shipping-fulfillment`) && r.request().method() === "POST");
+        await save.click();
+        expect((await done).status()).toBe(200);
+      }
+      // Abandon an incomplete edit to a now-hidden field; other settings must still save.
+      const release = page.getByRole("checkbox", { name: copy.letBuyersChoose });
+      await release.check();
+      await page.locator("#other-area-fee").fill("");
+      await release.uncheck();
+      await saveForm();
+      const [unchanged] = await db.select().from(stores).where(eq(stores.id, storeId));
+      expect(unchanged.telegramDefaultZoneId).toBe(group.id);
+      expect(unchanged.otherAreaShippingFeeMinor).toBe(1_500);
+      await page.reload();
+      if (locale === "ar") {
+        // Replacing a group by a flat rate at the SAME fee is an explicit choice.
+        await page.locator('input[name="pricing-mode"][value="fixed"]').check();
+        await page.locator("#fixed-fee").fill("30");
+        await saveForm();
+        await page.reload();
+        await expect(page.locator("#fixed-fee")).toHaveValue(/^30(?:\.00)?$/);
+      } else {
+        await page.getByRole("checkbox", { name: copy.letBuyersChoose }).check();
+        await expect(page.getByRole("heading", { name: copy.otherAreaTitle })).toBeVisible();
+        await saveForm();
+        await page.reload();
+        await expect(page.getByRole("checkbox", { name: copy.letBuyersChoose })).toHaveCount(0);
+      }
+      const [updated] = await db.select().from(stores).where(eq(stores.id, storeId));
+      if (locale === "en") expect(updated.telegramDefaultZoneId).toBeNull();
+      else expect(updated.telegramDefaultZoneId).not.toBe(group.id);
+      const [original] = await db.select().from(storeShippingZones).where(eq(storeShippingZones.id, group.id));
+      expect(original).toMatchObject({ enabled: true, feeMinor: 3_000 });
+    } finally {
+      await close();
+    }
+  });
+}
