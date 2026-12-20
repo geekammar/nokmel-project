@@ -87,7 +87,6 @@ export function ProductCreateForm({
   mediaAvailable,
   trackingEnabled,
   primaryLocale,
-  showHeading = true,
 }: {
   storeId: string;
   userId: string;
@@ -103,7 +102,6 @@ export function ProductCreateForm({
   mediaAvailable: boolean;
   trackingEnabled: boolean;
   primaryLocale: ContentLocale;
-  showHeading?: boolean;
 }) {
   const router = useRouter();
   const draftKey = `nokmel:quick-product:${userId}:${storeId}`;
@@ -307,7 +305,6 @@ export function ProductCreateForm({
   );
   return (
     <section className="panel" aria-label={copy.createTitle}>
-      {showHeading && <h2 id="new-product-title">{copy.createTitle}</h2>}
       {restored && !attempt && <StateMessage kind="info">{copy.draftRestored}</StateMessage>}
       <form className="form-card form-card-flat" ref={form} onSubmit={submit} noValidate>
         <fieldset className="fieldset-reset" disabled={readonly}>

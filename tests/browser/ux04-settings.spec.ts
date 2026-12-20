@@ -425,7 +425,7 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await openStore(page, "Store C", "ar");
   const storeId = storeIdOf(page);
 
-  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await page.goto(`/ar/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
 
   // A missing category never blocks creation; specifying one is optional.
@@ -593,7 +593,7 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   await login(productsPage, "merchant-e@example.test", "ar");
   await openStore(productsPage, "Store E", "ar");
   const productsStoreId = storeIdOf(productsPage);
-  await productsPage.goto(`/ar/app/stores/${productsStoreId}/products`);
+  await productsPage.goto(`/ar/app/stores/${productsStoreId}/products?new=1`);
   await waitForHydration(productsPage);
   await expect(productsPage.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeEnabled();
   await expect(productsPage.getByRole("button", { name: "حفظ كمسودة" })).toBeEnabled();

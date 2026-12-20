@@ -125,9 +125,15 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await page.goto(`/ar/app/stores/${storeId}/products`);
   await waitForHydration(page);
 
-  // The create panel does not repeat the list title.
+  // Browse is a list with one create entry, not a second editor.
   await expect(page.getByRole("heading", { level: 1, name: "المنتجات" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "المنتجات" })).toHaveCount(0);
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("search")).toBeVisible();
+  const add = page.getByRole("link", { name: "إضافة منتج", exact: true });
+  await expect(add).toHaveCount(1);
+  await add.click();
+  await expect(page).toHaveURL(`/ar/app/stores/${storeId}/products?new=1`);
+  await expect(page.getByRole("search")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeVisible();
 
   // A clean visit does not claim that anything was restored.
@@ -238,7 +244,7 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await openStore(page, /Store A/, "en");
   const storeId = storeIdOf(page);
 
-  await page.goto(`/en/app/stores/${storeId}/products`);
+  await page.goto(`/en/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
   await page.getByLabel("Product name", { exact: true }).fill("Catalog editor tea");
   await openProductDetails(page);
@@ -423,7 +429,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   const draftSlug = `mx-d-draft-${run}`;
 
   await setInventoryTracking(page, "ar", storeId, true);
-  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await page.goto(`/ar/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
 
   await openProductDetails(page);
@@ -447,7 +453,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await expect(page.getByRole("button", { name: "حفظ التغييرات" })).toBeVisible();
   await expect(page.locator(".badge-published")).toHaveText("منشور", { timeout: 30_000 });
 
-  await page.goto(`/ar/app/stores/${storeId}/products`);
+  await page.goto(`/ar/app/stores/${storeId}/products?new=1`);
   await waitForHydration(page);
   await page.getByLabel("اسم المنتج", { exact: true }).fill(draftName);
   await openProductDetails(page);
@@ -493,7 +499,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
     await page.goto(`/ar/app/stores/${storeId}/products`);
     await waitForHydration(page);
     const untrackedRow = page.getByRole("listitem").filter({ hasText: longName });
-    await expect(page.locator("#new-product-stock")).toHaveCount(0);
+    await expect(page.locator("#new-product-name")).toHaveCount(0);
     await expect(untrackedRow).toContainText("ظاهر للبيع", { timeout: 30_000 });
     await expect(untrackedRow).toContainText("المخزون غير متتبّع");
     await expect(untrackedRow).not.toContainText("نفد المخزون");
@@ -513,6 +519,11 @@ test("CATALOG-01: compact list separates publication from availability and respe
     await expectNoHorizontalScroll(page, 320);
     await page.setViewportSize({ width: 1280, height: 900 });
     await expectNoHorizontalScroll(page, 1280);
+
+    // Tracking is still a composer capability; checking a field absent from the list would be vacuous.
+    await page.getByRole("link", { name: "Add product", exact: true }).click();
+    await expect(page.locator("#new-product-name")).toBeVisible();
+    await expect(page.locator("#new-product-stock")).toHaveCount(0);
   } finally {
     if (trackingDisabled) await setInventoryTracking(page, "ar", storeId, true);
   }
@@ -531,6 +542,9 @@ test("CATALOG-01: suspended stores keep the catalog review-only", async ({ page 
     await page.goto(`/ar/app/stores/${storeId}/products`);
     await waitForHydration(page);
     await expect(page.getByRole("link", { name: "إضافة منتج" })).toHaveCount(0);
+    await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveCount(0);
+    // An old direct link to the composer is still read-only.
+    await page.goto(`/ar/app/stores/${storeId}/products?new=1`);
     await expect(page.getByLabel("اسم المنتج", { exact: true })).toBeDisabled();
     await openProductDetails(page);
     await expect(page.locator("#new-product-slug")).toBeDisabled();

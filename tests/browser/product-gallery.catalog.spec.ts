@@ -56,7 +56,7 @@ async function captureGallery(gallery: Locator, info: TestInfo, name: string) {
 test("mobile create reserves slot order, recovers partial uploads and fences keyboard and rapid saves", async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const store = await signIn(page, "a");
-  await page.goto(`${store}/products`);
+  await page.goto(`${store}/products?new=1`);
   await fillProduct(page, `gallery-mobile-${randomUUID().slice(0, 8)}`);
   const gallery = galleryFor(page);
   const picker = gallery.locator('input[multiple]');

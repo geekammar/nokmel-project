@@ -49,7 +49,7 @@ export default async function MerchantProductsPage({
     [settings, salesProcess, categories, products] = await Promise.all([
       getStoreSettings(db, principal, storeId),
       getSalesProcessSettings(db, principal, storeId),
-      listCategories(db, principal, storeId),
+      creating ? listCategories(db, principal, storeId) : [],
       creating
         ? Promise.resolve(emptyProductPage)
         : listMerchantProducts(db, principal, storeId, {
@@ -96,9 +96,11 @@ export default async function MerchantProductsPage({
               {copy.products.createTitle}
             </Link>
           )}
-          <Link className="text-link" href={categoriesHref}>
-            {copy.categories.title}
-          </Link>
+          {!creating && (
+            <Link className="text-link" href={categoriesHref}>
+              {copy.categories.title}
+            </Link>
+          )}
         </div>
       </div>
 
@@ -152,24 +154,25 @@ export default async function MerchantProductsPage({
         </section>
       )}
 
-      <ProductCreateForm
-        key={`${principal.userId}:${storeId}`}
-        userId={principal.userId}
-        mediaAvailable={mediaUploadsEnabled()}
-        trackingEnabled={salesProcess.inventoryTrackingEnabled}
-        primaryLocale={settings.settings.defaultLocale}
-        showHeading={!creating}
-        storeId={storeId}
-        locale={locale}
-        categories={categories}
-        csrf={csrf}
-        copy={copy.products}
-        common={copy.common}
-        categoryCopy={copy.categories}
-        labels={copy.labels}
-        errors={identity.errors}
-        disabled={readOnly}
-      />
+      {creating && (
+        <ProductCreateForm
+          key={`${principal.userId}:${storeId}`}
+          userId={principal.userId}
+          mediaAvailable={mediaUploadsEnabled()}
+          trackingEnabled={salesProcess.inventoryTrackingEnabled}
+          primaryLocale={settings.settings.defaultLocale}
+          storeId={storeId}
+          locale={locale}
+          categories={categories}
+          csrf={csrf}
+          copy={copy.products}
+          common={copy.common}
+          categoryCopy={copy.categories}
+          labels={copy.labels}
+          errors={identity.errors}
+          disabled={readOnly}
+        />
+      )}
     </div>
   );
 }
