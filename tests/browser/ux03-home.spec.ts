@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, notificationBots, stores } from "../../src/db/schema";
+import { categories, channelConnections, notificationBots, stores } from "../../src/db/schema";
 import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -100,7 +100,7 @@ test("an empty new store shows one next step, the setup details and no zero pane
   const steps = page.locator(".home-step");
   await expect(steps).toHaveCount(5);
   await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "قسم ومنتج منشور" })).toBeVisible();
+  await expect(page.locator(".home-step", { hasText: "أول منتج منشور" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "مساعد متجرك" })).toContainText("اختياري");
@@ -133,7 +133,8 @@ test("an empty new store shows one next step, the setup details and no zero pane
   console.log(`home→setup step: 1 click, ${Date.now() - start}ms`);
 });
 
-test("a completed setup step advances the home after a reload", async ({ page }) => {
+test("draft Home opens first-product authoring without an existing category in AR and EN", async ({ page }) => {
+  test.setTimeout(90_000);
   const storeId = await createOrderStore("draft", []);
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-d@example.test", "ar");
@@ -153,19 +154,53 @@ test("a completed setup step advances the home after a reload", async ({ page })
   await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
   await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
 
-  // The identity step is done and the catalog step is next.
-  await page.goto(`/ar/app/stores/${storeId}`);
-  await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
+  // Persisted identity advances Home without a manual category step.
+  const arBase = `/ar/app/stores/${storeId}`;
+  const enBase = `/en/app/stores/${storeId}`;
+  await page.goto(arBase);
   await expect(page.locator(".store-header")).toContainText("متجر ج");
-  await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
-  await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
   await expect(page.getByText("مكتملة")).toHaveCount(1);
-
-  // A reload keeps the completed step and the advanced next step.
   await page.reload();
-  await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
-  await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
-  await expect(page.getByText("مكتملة")).toHaveCount(1);
+
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    await expect.poll(() => db.select().from(categories).where(eq(categories.storeId, storeId)))
+      .toHaveLength(0);
+    for (const [base, title, action] of [
+      [arBase, "أول منتج منشور", "إضافة منتج"],
+      [enBase, "First published product", "Add product"],
+    ]) {
+      await page.goto(base);
+      const next = page.locator(".home-card-next");
+      await expect(next).toContainText(title);
+      await expect(next).toContainText(action);
+      await expect(next).toHaveAttribute("href", `${base}/products?new=1`);
+      await expect(page.locator(".home-step-current")).toHaveAttribute("href", `${base}/products?new=1`);
+      await expect(page.locator(".home-quick-actions").getByRole("link", { name: action })).toHaveCount(0);
+      await next.click();
+      await expect(page).toHaveURL(`${base}/products?new=1`);
+      await expect(page.getByRole("heading", { level: 1, name: action })).toBeVisible();
+    }
+
+    // Publish via the existing form with the category left unspecified.
+    const name = page.getByLabel("Product name", { exact: true });
+    await expect(name).toBeEditable();
+    await name.fill("First fixture product");
+    await page.getByLabel("Price").fill("45.00");
+    await page.getByRole("button", { name: "Add and publish" }).click();
+    await expect(page).toHaveURL(new RegExp(`${enBase}/products/[0-9a-f-]+$`));
+    await expect(page.getByRole("heading", { level: 1, name: "First fixture product" })).toBeVisible();
+    const [automaticCategory] = await db.select({ slug: categories.slug })
+      .from(categories).where(eq(categories.storeId, storeId));
+    expect(automaticCategory?.slug).toBe("general");
+
+    await page.goto(enBase);
+    await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${enBase}/settings/telegram`);
+    await expect(page.locator(".home-step-done", { hasText: "First published product" }))
+      .toHaveAttribute("href", `${enBase}/products`);
+  } finally {
+    await close();
+  }
 });
 
 test("draft checkout and optional assistant reflect persisted settings without changing activation", async ({ page }) => {
