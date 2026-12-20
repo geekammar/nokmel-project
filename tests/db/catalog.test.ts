@@ -16,6 +16,8 @@ import {
   getBuyerCatalog,
   getBuyerCategory,
   listBuyerCategories,
+  listCategories,
+  moveCategory,
   getBuyerProduct,
   getMerchantProduct,
   listMerchantProducts,
@@ -848,4 +850,42 @@ test("category links are generated for single-language names; explicit links, re
     .rejects.toMatchObject({ code: "invalid_input", field: "slug" });
   expect(await updateCategory(db, merchant, { storeId, categoryId: arabic.id, nameAr: "عطور جديدة",
     slug: arabic.slug, enabled: true, expectedRevision: 0, operationKey: randomUUID() })).toMatchObject({ id: arabic.id, slug: arabic.slug });
+});
+
+test("moving a category orders both lists, preserving IDs, default order and store boundaries", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryA, categoryB } = await twoTenants();
+  const add = (slug: string) => createCategory(db, merchantA, {
+    storeId: storeA, slug, nameEn: slug, operationKey: randomUUID(),
+  });
+  const [coffee, milk] = [await add("coffee"), await add("milk")];
+  for (const item of [categoryA, coffee, milk]) {
+    const product = await productFor(merchantA, storeA, item.id, "item-" + item.slug);
+    await publishProduct(db, merchantA, { storeId: storeA, productId: product.id, expectedRevision: 0, operationKey: randomUUID() });
+  }
+  const merchantIds = async () => (await listCategories(db, merchantA, storeA)).map(c => c.id);
+  const buyerIds = async () => (await listBuyerCategories(db, storeA, { locale: "ar" })).map(c => c.id);
+  const initial = [categoryA.id, coffee.id, milk.id];
+  expect(await merchantIds()).toEqual(initial);
+  expect(await buyerIds()).toEqual(initial);
+  const snapshot = await db.select({ id: categories.id, createdAt: categories.createdAt, slug: categories.slug, revision: categories.revision })
+    .from(categories).where(eq(categories.storeId, storeA));
+  const move = { storeId: storeA, categoryId: milk.id, neighborId: coffee.id, direction: "up", operationKey: randomUUID() };
+  expect(await moveCategory(db, merchantA, move)).toEqual({ replayed: false });
+  expect(await moveCategory(db, merchantA, move)).toEqual({ replayed: true });
+  expect(await merchantIds()).toEqual([categoryA.id, milk.id, coffee.id]);
+  expect(await buyerIds()).toEqual(await merchantIds());
+  await expect(moveCategory(db, merchantA, { ...move, operationKey: randomUUID() })).rejects.toMatchObject({ code: "stale_revision" });
+  await expect(moveCategory(db, merchantA, { ...move, neighborId: categoryB.id, operationKey: randomUUID() })).rejects.toMatchObject({ code: "stale_revision" });
+  await expect(moveCategory(db, merchantB, move)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(moveCategory(db, merchantA, { ...move, direction: "down" })).rejects.toMatchObject({ code: "conflict" });
+  expect((await listCategories(db, merchantB, storeB)).map(c => c.id)).toEqual([categoryB.id]);
+  const snapAfter = await db.select({ id: categories.id, createdAt: categories.createdAt, slug: categories.slug, revision: categories.revision })
+    .from(categories).where(eq(categories.storeId, storeA));
+  expect(snapAfter).toEqual(expect.arrayContaining(snapshot));
+  expect((await db.select({ id:products.categoryId }).from(products).where(eq(products.storeId, storeA))).map(p=>p.id).sort())
+    .toEqual([...initial].sort());
+  const later = await add("later");
+  expect(await merchantIds()).toEqual([categoryA.id, milk.id, coffee.id, later.id]);
+  await moveCategory(db, merchantA, { ...move, direction: "down", operationKey: randomUUID() });
+  expect(await merchantIds()).toEqual([...initial, later.id]);
 });

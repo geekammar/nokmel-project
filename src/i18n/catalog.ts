@@ -123,6 +123,11 @@ export type CatalogCopy = {
     enable: string;
     disable: string;
     statusChanged: string;
+    arrange: string;
+    doneArranging: string;
+    earlier: string;
+    later: string;
+    orderSaved: string;
     fromProductTitle: string;
     fromProductHint: string;
     backToProductDraft: string;
@@ -348,7 +353,7 @@ const ar: CatalogCopy = {
   },
   categories: {
     title: "الأقسام",
-    description: "أقسام مسطحة داخل المتجر. القسم المعطل يخفي منتجاته من معاينة العميل.",
+    description: "تعطيل القسم يخفيه ويخفي منتجاته عن المشترين دون حذفها. يمكنك تفعيله مجددًا.",
     nameAr: "اسم القسم بالعربية",
     nameEn: "اسم القسم بالإنجليزية",
     slug: "رابط القسم",
@@ -366,6 +371,11 @@ const ar: CatalogCopy = {
     enable: "تفعيل",
     disable: "تعطيل",
     statusChanged: "تم تحديث حالة القسم.",
+    arrange: "ترتيب الأقسام",
+    doneArranging: "إنهاء الترتيب",
+    earlier: "نقل لأعلى",
+    later: "نقل لأسفل",
+    orderSaved: "تم تحديث ترتيب الأقسام.",
     fromProductTitle: "أنشئ القسم ثم عُد إلى مسودة المنتج",
     fromProductHint: "احتفظنا بمدخلات المنتج غير المحفوظة. بعد إضافة القسم استخدم زر العودة أدناه لإكمال المنتج.",
     backToProductDraft: "العودة إلى مسودة المنتج",
@@ -591,7 +601,7 @@ const en: CatalogCopy = {
   },
   categories: {
     title: "Categories",
-    description: "Flat categories inside the store. A disabled category hides its products from the buyer preview.",
+    description: "Disabling a category hides it and its products from shoppers without deleting them. You can enable it again.",
     nameAr: "Category name in Arabic",
     nameEn: "Category name in English",
     slug: "Category link",
@@ -609,6 +619,11 @@ const en: CatalogCopy = {
     enable: "Enable",
     disable: "Disable",
     statusChanged: "Category status updated.",
+    arrange: "Reorder categories",
+    doneArranging: "Done reordering",
+    earlier: "Move up",
+    later: "Move down",
+    orderSaved: "Category order updated.",
     fromProductTitle: "Create the category, then return to the product draft",
     fromProductHint: "We kept your unsaved product inputs. After adding the category, use the return button below to finish the product.",
     backToProductDraft: "Return to product draft",
