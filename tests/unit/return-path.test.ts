@@ -81,6 +81,24 @@ test("preserves only the supported order filters and cursor on the store order l
   }
 });
 
+test("keeps only bounded catalog filters on same-locale catalog destinations", () => {
+  const uuid = "7a0bc9d0-2c6e-4d5a-8f2b-111111111111";
+  const products = `/ar/app/stores/${uuid}/products`;
+  const cursor = Buffer.from(JSON.stringify({ createdAt: "2026-01-10T12:20:00.000Z", id: uuid })).toString("base64url");
+  const query = `?q=Catalog+%2B+%26+test&status=draft&productCursor=${cursor}`;
+  for (const path of [products, `${products}/categories`, `${products}/${uuid}`]) {
+    expect(assertReturnPath(path + query, "ar")).toBe(path + query);
+    expect(assertReturnPath(path + query, "en")).toBeNull();
+    for (const invalid of [
+      "?q=one&q=two", "?q=%00", "?q=", `?q=${"a".repeat(81)}`, "?status=available",
+      "?productCursor=not-a-cursor", `${query}&next=https%3A%2F%2Fexample.test`, `${query}&from=product`,
+    ]) {
+      expect(assertReturnPath(path + invalid, "ar")).toBeNull();
+    }
+  }
+  expect(assertReturnPath(`${products}/not-a-product${query}`, "ar")).toBeNull();
+});
+
 test("preserves focused creation and category return only on their catalog routes", () => {
   const products = "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/products";
   const create = products + "?new=1";

@@ -10,17 +10,21 @@ import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { ProductEditForm } from "@/ui/product-edit-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { catalogListLocation, parseCatalogListContext } from "../navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function ProductEditPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/products/[productId]">) {
   const { locale, storeId, productId } = await params;
   if (!isLocale(locale)) notFound();
+  const productsHref = `/${locale}/app/stores/${storeId}/products`;
+  const listContext = parseCatalogListContext(await searchParams);
   const principal = await requireUserPage(
     locale,
-    `/${locale}/app/stores/${storeId}/products/${productId}`,
+    catalogListLocation(`${productsHref}/${productId}`, listContext),
   );
   const csrf = await pageCsrfToken(locale);
   const db = database();
@@ -57,7 +61,7 @@ export default async function ProductEditPage({
       <div className="section-heading store-heading">
         <Link
           className="text-link workspace-back"
-          href={`/${locale}/app/stores/${storeId}/products`}
+          href={catalogListLocation(productsHref, listContext)}
         >
           {copy.products.backToProducts}
         </Link>

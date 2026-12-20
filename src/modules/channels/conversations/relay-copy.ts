@@ -1,7 +1,9 @@
+import { conversationInboxHref } from "@/shared/conversation-path";
 import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import type { ContextSnapshot, SenderRole } from "@/modules/conversations";
 import { boldTitle, screenTitle, semanticSeparator } from "../message-format";
 import type { TelegramKeyboard } from "../telegram-provider";
+import { assertAppOrigin, isUuid } from "../validation";
 
 // Also lets ingress recognize bot-authored prompts/deliveries whose Telegram
 // outcome was unknown, without treating their contents as authorization.
@@ -16,7 +18,7 @@ export const relayCopy = {
   ar: {
     customer: "العميل", seller: "البائع", inquiry: "استفسار جديد من عميل", followUp: "رسالة جديدة من العميل",
     history: "سجل المحادثة", replyBuyer: "↩ رد على البائع", replyMerchant: "↩ الرد على العميل",
-    historyButton: "عرض المحادثة", latest: "أحدث الرسائل", older: "رسائل أقدم", cancel: "إلغاء",
+    historyButton: "عرض المحادثة", openDashboard: "فتح في لوحة التاجر", latest: "أحدث الرسائل", older: "رسائل أقدم", cancel: "إلغاء",
     continue: "متابعة التسوق", viewProduct: "عرض المنتج", retry: "إعادة المحاولة", ask: "اسأل البائع",
     productQuestion: "ما الذي تريد معرفته عن هذا المنتج؟", orderQuestion: "كيف يمكن للبائع مساعدتك بخصوص طلبك؟",
     generalQuestion: "كيف يمكننا مساعدتك؟", hint: "اكتب سؤالك وسنرسله إلى البائع.",
@@ -41,7 +43,7 @@ export const relayCopy = {
   en: {
     customer: "Customer", seller: "Seller", inquiry: "New customer inquiry", followUp: "New message from the customer",
     history: "Conversation history", replyBuyer: "↩ Reply to seller", replyMerchant: "↩ Reply to customer",
-    historyButton: "View conversation", latest: "Latest messages", older: "Older messages", cancel: "Cancel",
+    historyButton: "View conversation", openDashboard: "Open in merchant dashboard", latest: "Latest messages", older: "Older messages", cancel: "Cancel",
     continue: "Continue shopping", viewProduct: "View product", retry: "Retry", ask: "Ask the seller",
     productQuestion: "What would you like to know about this product?", orderQuestion: "How can the seller help with your order?",
     generalQuestion: "How can we help?", hint: "Write your question and we'll send it to the seller.",
@@ -127,7 +129,26 @@ export function continueShoppingKeyboard(locale: RelayLocale): TelegramKeyboard 
   return [[{ text: `🛍️ ${relayCopy[locale].continue}`, callbackData: "cv:s", style: "success" }]];
 }
 
-export function deliveredConversationKeyboard(locale: RelayLocale, viewer: SenderRole, productUrl?: string) {
+/** A plain authenticated dashboard destination, never a sign-in or delivery credential. */
+export function merchantConversationDashboardUrl(
+  appOrigin: string | undefined, locale: RelayLocale, storeId: string, conversationId: string,
+): string | undefined {
+  if (!isUuid(storeId) || !isUuid(conversationId)) return undefined;
+  let origin: string;
+  try {
+    origin = assertAppOrigin(appOrigin);
+  } catch {
+    // An unavailable dashboard must not interrupt the existing Telegram delivery.
+    return undefined;
+  }
+  if (!origin.startsWith("https://") || (appOrigin !== origin && appOrigin !== `${origin}/`)) return undefined;
+  const path = `${conversationInboxHref(locale, storeId.toLowerCase())}/${conversationId.toLowerCase()}`;
+  return new URL(path, origin).href;
+}
+
+export function deliveredConversationKeyboard(
+  locale: RelayLocale, viewer: SenderRole, productUrl?: string, dashboardUrl?: string,
+) {
   const copy = relayCopy[locale];
   const productButton = productUrl ? [{ text: copy.viewProduct, url: productUrl }] : [];
   const keyboard: TelegramKeyboard = [[{
@@ -135,6 +156,7 @@ export function deliveredConversationKeyboard(locale: RelayLocale, viewer: Sende
   }]];
   if (viewer === "merchant") {
     keyboard.push([{ text: copy.historyButton, callbackData: "cv:h" }, ...productButton]);
+    if (dashboardUrl) keyboard.push([{ text: copy.openDashboard, url: dashboardUrl }]);
   } else {
     keyboard.push([...productButton, { text: copy.continue, callbackData: "cv:s" }]);
   }

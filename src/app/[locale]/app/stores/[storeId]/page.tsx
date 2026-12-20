@@ -8,6 +8,7 @@ import { requireUserPage } from "../../../_lib/page-session";
 import { AttentionSection, DraftSetupSection, HomeQuickActions } from "./home-sections";
 import { loadHomeViewModel } from "./home-view-model";
 import { PageHeading } from "@/ui/dashboard-primitives";
+import { StateMessage } from "@/ui/state-message";
 
 export const dynamic = "force-dynamic";
 
@@ -68,7 +69,12 @@ export default async function StoreHomePage({
         <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
       ) : null}
       {model.kind === "active" ? (
-        <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+        <>
+          {model.orderIntakePaused ? (
+            <StateMessage kind="warning">{dashboard.home.orderIntakePaused}</StateMessage>
+          ) : null}
+          <AttentionSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+        </>
       ) : null}
       <HomeQuickActions
         locale={locale}

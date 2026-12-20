@@ -15,6 +15,7 @@ const THREAD_QUERY_PATTERN = /^\?(?:(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inb
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
 // Matches assertUuid (src/modules/identity/validation.ts) and founder audit query validation.
 const UUID_SEGMENT = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const CATALOG_CONTEXT_PATH = new RegExp(`^/(?:ar|en)/app/stores/${UUID_SEGMENT}/products(?:/categories|/${UUID_SEGMENT})?$`, "i");
 const TELEGRAM_SETTINGS_PATH = new RegExp(`^/(?:ar|en)/app/stores/${UUID_SEGMENT}/settings/telegram$`, "i");
 const ADMIN_STORE_PATH = new RegExp(`^/(?:ar|en)/admin/stores/${UUID_SEGMENT}$`, "i");
 const ADMIN_PROFILE_PATH = new RegExp(`^/(?:ar|en)/admin/merchants/${UUID_SEGMENT}$`, "i");
@@ -69,6 +70,27 @@ function validStoreListQuery(search: string): boolean {
   if (entries.length !== 1) return false;
   const [key, value] = entries[0];
   return key === "cursor" && validStoreCursor(value);
+}
+
+function validCatalogContextQuery(search: string): boolean {
+  const entries = [...new URLSearchParams(search)];
+  if (!entries.length || entries.length > 3) return false;
+  const seen = new Set<string>();
+  for (const [key, value] of entries) {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (key === "q") {
+      if (!value.trim() || value.length > 80 || CONTROL_OR_SURROGATE.test(value)) return false;
+    } else if (key === "status") {
+      if (value !== "draft" && value !== "published" && value !== "archived") return false;
+    } else if (key === "productCursor") {
+      // Catalog and store lookups share the same timestamp + UUID cursor shape.
+      if (!validStoreCursor(value)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 function validCalendarDate(value: string): boolean {
@@ -295,11 +317,12 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
     && ORDER_LIST_QUERY_PATTERN.test(url.search);
   const catalogJourney = CATALOG_PATH_PATTERN.test(url.pathname)
     && url.search === (url.pathname.endsWith("/categories") ? "?from=product" : "?new=1");
+  const catalogContext = CATALOG_CONTEXT_PATH.test(url.pathname) && validCatalogContextQuery(url.search);
   const conversationPage = CONVERSATION_PATH_PATTERN.test(url.pathname)
     && (url.pathname.endsWith("/conversations") ? INBOX_QUERY_PATTERN : THREAD_QUERY_PATTERN).test(url.search);
   if (
     url.search && !RETURN_QUERY_PATTERN.test(url.search)
-    && !deliveryStatus && !previewLanguage && !orderView && !catalogJourney && !conversationPage
+    && !deliveryStatus && !previewLanguage && !orderView && !catalogJourney && !catalogContext && !conversationPage
   ) {
     return null;
   }
