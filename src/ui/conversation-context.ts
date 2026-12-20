@@ -1,3 +1,4 @@
+import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import type { ConversationContext, ConversationDto } from "@/ui/conversation-types";
 
@@ -39,7 +40,7 @@ export function conversationContextLabel(
     case "shipping":
       return copy.context.shipping.replace("{{count}}", String(context.itemCount));
     case "product":
-      return `${copy.context.product}: ${locale === "ar" ? context.nameAr : context.nameEn}`;
+      return `${copy.context.product}: ${displaySnapshotName(context, locale)}`;
     case "order":
       return `${copy.context.order} #${context.number}`;
   }

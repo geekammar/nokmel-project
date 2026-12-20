@@ -1,3 +1,4 @@
+import { displayAuthoredText } from "@/shared/product-name-snapshot";
 import type { BuyerCatalogItem } from "../catalog";
 import { CART_QUANTITY_MAX } from "../checkout";
 import { resolveStorefrontLabels, storefrontLabelOr, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
@@ -17,7 +18,7 @@ export function quantityWidgetCaption(
   product: BuyerCatalogItem,
   locale: "ar" | "en",
 ): string {
-  return `${product.name} — ${formatProductPrice(product.priceMinor, locale)}`;
+  return `${displayAuthoredText(product.name, product.nameLocale, locale)} — ${formatProductPrice(product.priceMinor, locale)}`;
 }
 
 export function renderQuantityWidget(
@@ -55,7 +56,7 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
 #save:disabled{opacity:.65}
 #status{min-height:1.5em}
 </style>
-<h1>${escape(product.name)}</h1>
+<h1>${escape(displayAuthoredText(product.name, product.nameLocale, locale))}</h1>
 <p id="unit">${ar ? "سعر القطعة" : "Unit price"}: ${formatProductPrice(product.priceMinor, locale)}</p>
 <div class="controls" role="group" aria-label="${ar ? "اختيار الكمية" : "Choose quantity"}">
 <button id="minus" type="button" aria-label="${ar ? "تقليل الكمية" : "Decrease quantity"}">−</button>

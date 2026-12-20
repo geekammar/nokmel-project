@@ -1,3 +1,4 @@
+import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import { and, asc, desc, eq, lt, or, sql } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
@@ -24,12 +25,10 @@ export type OrderList = {
   nextCursor: string | null;
 };
 
-export type NewOrderLine = {
+export type NewOrderLine = ProductNameSnapshot & {
   skuId: string;
   productId: string;
   skuCode: string;
-  nameAr: string;
-  nameEn: string;
   unitPriceMinor: number;
   quantity: number;
   lineTotalMinor: number;
@@ -131,6 +130,8 @@ export async function insertOrderTx(
         skuId: line.skuId,
         productId: line.productId,
         skuCode: line.skuCode,
+        name: line.name,
+        nameLocale: line.nameLocale,
         nameAr: line.nameAr,
         nameEn: line.nameEn,
         unitPriceMinor: line.unitPriceMinor,

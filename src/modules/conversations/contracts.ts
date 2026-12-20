@@ -1,3 +1,4 @@
+import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import type { Transaction } from "@/db/types";
 import type { Principal } from "@/modules/identity";
 
@@ -10,7 +11,7 @@ export type ContextSnapshot =
   | { kind: "store" }
   | { kind: "cart"; itemCount: number }
   | { kind: "shipping"; itemCount: number }
-  | { kind: "product"; nameAr: string; nameEn: string; priceMinor?: number }
+  | (ProductNameSnapshot & { kind: "product"; priceMinor?: number })
   | { kind: "order"; number: string };
 
 /** Construct at a trusted boundary, never deserialize an actor from a request body. */

@@ -1,3 +1,4 @@
+import { quantityWidgetCaption } from "../../src/modules/channels/quantity-widget";
 import { expect, it } from "vitest";
 import { renderRichProduct } from "../../src/modules/channels/render-rich";
 import { renderChannelView } from "../../src/modules/channels/render-telegram";
@@ -81,4 +82,14 @@ it("references each gallery attachment in order and keeps a text-only empty fall
   const missing = renderRichProduct(product, "en", { count: 0, missing: true });
   expect(missing).toContain("Some images are unavailable.");
   expect(missing).not.toContain("<img");
+});
+
+it("marks original-language product text, without changing HTML escaping or multilingual legacy titles", () => {
+  const original = { ...product, product: { ...product.product, name: "شاي <", nameLocale: "ar" as const,
+    description: "Fresh tea", descriptionLocale: "en" as const } };
+  expect(renderRichProduct(original, "en", { count: 0, missing: false })).toContain("<h1>شاي &lt; (Arabic)</h1>");
+  expect(renderRichProduct(original, "ar", { count: 0, missing: false })).toContain("Fresh tea (بالإنجليزية)");
+  expect(quantityWidgetCaption(original.product, "en")).toContain("شاي < (Arabic)");
+  const shown = renderChannelView(original, { locale: "en", revision: 1, appOrigin: "https://nokmel.test" });
+  expect(shown).toMatchObject({ kind: "text", text: expect.stringContaining("شاي < (Arabic)") });
 });

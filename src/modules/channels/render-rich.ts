@@ -1,3 +1,4 @@
+import { displayAuthoredText } from "@/shared/product-name-snapshot";
 import { resolveStorefrontLabels, type ResolvedStorefrontLabels } from "@/shared/storefront-labels";
 import { formatProductPrice } from "./copy";
 import { productAvailability, productDescriptionPreview, productCartStatus } from "./render-telegram";
@@ -29,12 +30,12 @@ export function renderRichProduct(
     : "";
 
   return [
-    `<h1>${escapeHtml(product.name)}</h1>`,
+    `<h1>${escapeHtml(displayAuthoredText(product.name, product.nameLocale, locale))}</h1>`,
     `<h2>${escapeHtml(formatProductPrice(product.priceMinor, locale))}</h2>`,
     `<p>${escapeHtml(availability)}</p>`,
     image,
     missing,
-    preview ? `<p>${escapeHtml(preview)}</p>` : "",
+    preview ? `<p>${escapeHtml(displayAuthoredText(preview, product.descriptionLocale, locale))}</p>` : "",
     cart ? `<hr/><p>${escapeHtml(cart)}</p>` : "",
   ].join("");
 }

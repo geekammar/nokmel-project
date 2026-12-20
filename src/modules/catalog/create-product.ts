@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { categories, inventory, productSkus, products } from "@/db/schema";
+import { inventory, productSkus, products, stores } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -10,28 +10,20 @@ import {
 import { assertOnHand } from "../inventory";
 import { parseProductImageIds, replaceProductMedia } from "../media";
 import { findOperation, lockOperation, recordOperation } from "../operations";
-import { isUniqueViolation } from "@/shared/postgres-errors";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
-import {
-  assertCatalogName,
-  assertPriceMinor,
-  assertProductDescription,
-  assertSlug,
-} from "./validation";
+import { assertPriceMinor, assertSlug } from "./validation";
+import { parseProductContent, productCommandFingerprint, verifyProductReplay, type ProductContentInput } from "./product-authoring";
+import { resolveProductCategory, suggestProductSlug } from "./quick-product-defaults";
 
 export async function createProduct(
   db: Database,
   actor: Principal | null,
-  input: {
+  input: ProductContentInput & {
     storeId: unknown;
-    categoryId: unknown;
-    slug: unknown;
-    nameAr: unknown;
-    nameEn: unknown;
-    descriptionAr?: unknown;
-    descriptionEn?: unknown;
+    categoryId?: unknown;
+    slug?: unknown;
     priceMinor: unknown;
-    onHand: unknown;
+    onHand?: unknown;
     imageMediaId?: unknown;
     imageMediaIds?: unknown;
     operationKey: unknown;
@@ -40,101 +32,99 @@ export async function createProduct(
 ): Promise<MerchantProduct & { replayed: boolean }> {
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  const categoryId = assertUuid(input.categoryId, "categoryId");
-  const slug = assertSlug(input.slug);
-  const nameAr = assertCatalogName(input.nameAr, "nameAr");
-  const nameEn = assertCatalogName(input.nameEn, "nameEn");
-  const descriptionAr = assertProductDescription(input.descriptionAr, "descriptionAr");
-  const descriptionEn = assertProductDescription(input.descriptionEn, "descriptionEn");
+  const content = parseProductContent(input, "create");
+  const categoryId = input.categoryId === undefined && !content.legacy ? null : assertUuid(input.categoryId, "categoryId");
+  const chosenSlug = input.slug === undefined && !content.legacy ? null : assertSlug(input.slug);
+  if (!content.legacy && typeof input.priceMinor !== "number") throw new AppError("invalid_input", 400, { field: "priceMinor" });
+  if (!content.legacy && input.onHand !== undefined && typeof input.onHand !== "number")
+    throw new AppError("invalid_input", 400, { field: "onHand" });
   const priceMinor = assertPriceMinor(input.priceMinor);
-  const onHand = assertOnHand(input.onHand);
+  const quantity = input.onHand === undefined ? null : assertOnHand(input.onHand);
   const imageMediaIds = parseProductImageIds(input.imageMediaIds, input.imageMediaId);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.create:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = productCommandFingerprint([categoryId, chosenSlug, content.values, priceMinor, quantity, imageMediaIds]);
 
-  try {
-    return await db.transaction(async (tx) => {
-      await lockOperation(tx, actor!.userId, operation, operationKey);
-      const existing = await findOperation(tx, actor!.userId, operation, operationKey);
-      if (existing) {
-        const productId = typeof existing.productId === "string" ? existing.productId : "";
-        const row = await loadMerchantProduct(tx, access.storeId, productId);
-        if (!row) throw new AppError("conflict", 409);
-        return { ...row, replayed: true };
-      }
+  return db.transaction(async (tx) => {
+    await lockOperation(tx, actor!.userId, operation, operationKey);
+    const existing = await findOperation(tx, actor!.userId, operation, operationKey);
+    if (existing) {
+      // A receipt from the old bilingual endpoint has no command fingerprint and
+      // cannot represent a canonical create. Don't return a different legacy draft.
+      if (!content.legacy && !existing.fingerprint) throw new AppError("conflict", 409);
+      verifyProductReplay(existing, fingerprint);
+      const productId = typeof existing.productId === "string" ? existing.productId : "";
+      const row = await loadMerchantProduct(tx, access.storeId, productId);
+      if (!row) throw new AppError("conflict", 409);
+      return { ...row, replayed: true };
+    }
 
-      const [category] = await tx
-        .select({ id: categories.id })
-        .from(categories)
-        .where(and(eq(categories.id, categoryId), eq(categories.storeId, access.storeId)))
-        .limit(1);
-      if (!category) throw new AppError("invalid_input", 400, { field: "categoryId" });
+    // Lock before selecting the default: concurrent first products share one category.
+    const storeQuery = tx.select({ tracking: stores.inventoryTrackingEnabled }).from(stores)
+      .where(eq(stores.id, access.storeId));
+    const [store] = await storeQuery.for(categoryId === null ? "no key update" : "share");
+    if (!store) throw new AppError("not_found", 404);
+    if (quantity === null && (content.legacy || store.tracking))
+      throw new AppError("invalid_input", 400, { field: "onHand" });
+    if (!content.legacy && !store.tracking && quantity !== null)
+      throw new AppError("invalid_input", 400, { field: "onHand" });
+    const resolvedCategoryId = await resolveProductCategory(tx, access.storeId, categoryId);
 
-      const [product] = await tx
-        .insert(products)
-        .values({
-          storeId: access.storeId,
-          categoryId,
-          slug,
-          nameAr,
-          nameEn,
-          descriptionAr,
-          descriptionEn,
-          status: "draft",
-          revision: 0,
-          createdBy: actor!.userId,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning({ id: products.id });
-
-      const skuCode = `SKU-${product.id.replaceAll("-", "").toUpperCase()}`;
-      const [sku] = await tx
-        .insert(productSkus)
-        .values({
-          storeId: access.storeId,
-          productId: product.id,
-          code: skuCode,
-          priceMinor,
-          isDefault: true,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning({ id: productSkus.id });
-
-      await tx.insert(inventory).values({
-        skuId: sku.id,
+    let product: { id: string } | undefined;
+    for (let attempt = 0; attempt < 4 && !product; attempt++) {
+      const slug = chosenSlug ?? suggestProductSlug(content.values.name!, attempt > 0);
+      [product] = await tx.insert(products).values({
+        storeId: access.storeId, categoryId: resolvedCategoryId, slug,
+        ...content.values, status: "draft", revision: 0, createdBy: actor!.userId,
+        createdAt: now, updatedAt: now,
+      }).onConflictDoNothing({ target: [products.storeId, products.slug] }).returning({ id: products.id });
+      if (!product && chosenSlug !== null) throw new AppError("slug_taken", 409, { field: "slug" });
+    }
+    if (!product) throw new AppError("conflict", 409);
+    const onHand = quantity ?? 0;
+    const skuCode = `SKU-${product.id.replaceAll("-", "").toUpperCase()}`;
+    const [sku] = await tx
+      .insert(productSkus)
+      .values({
         storeId: access.storeId,
-        onHand,
+        productId: product.id,
+        code: skuCode,
+        priceMinor,
+        isDefault: true,
+        createdAt: now,
         updatedAt: now,
-      });
+      })
+      .returning({ id: productSkus.id });
 
-      if (imageMediaIds?.length) {
-        await replaceProductMedia(tx, {
-          storeId: access.storeId,
-          productId: product.id,
-          mediaIds: imageMediaIds,
-          publish: false,
-          now,
-        });
-      }
-
-      const created = await loadMerchantProduct(tx, access.storeId, product.id);
-      if (!created) throw new AppError("internal", 500);
-
-      await recordOperation(
-        tx,
-        actor!.userId,
-        operation,
-        operationKey,
-        { productId: product.id, storeId: access.storeId },
-        now,
-      );
-      return { ...created, replayed: false };
+    await tx.insert(inventory).values({
+      skuId: sku.id,
+      storeId: access.storeId,
+      onHand,
+      updatedAt: now,
     });
-  } catch (error) {
-    if (isUniqueViolation(error)) throw new AppError("slug_taken", 409, { field: "slug" });
-    throw error;
-  }
+
+    if (imageMediaIds?.length) {
+      await replaceProductMedia(tx, {
+        storeId: access.storeId,
+        productId: product.id,
+        mediaIds: imageMediaIds,
+        publish: false,
+        now,
+      });
+    }
+
+    const created = await loadMerchantProduct(tx, access.storeId, product.id);
+    if (!created) throw new AppError("internal", 500);
+
+    await recordOperation(
+      tx,
+      actor!.userId,
+      operation,
+      operationKey,
+      { productId: product.id, storeId: access.storeId, fingerprint },
+      now,
+    );
+    return { ...created, replayed: false };
+  });
 }

@@ -1,3 +1,4 @@
+import { displayAuthoredText } from "@/shared/product-name-snapshot";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   channelBuyers, channelBuyerSessions, channelUpdates, notificationBotUpdates,
@@ -193,7 +194,7 @@ async function entryTarget(
       if (session.view !== "product" || !session.productId) throw badReply();
       const product = await getBuyerProduct(tx, storeId, { productId: session.productId, locale: session.locale });
       if (!product) throw badReply();
-      return { target: { context: { kind: "product", id: product.id } }, label: product.name };
+      return { target: { context: { kind: "product", id: product.id } }, label: displayAuthoredText(product.name, product.nameLocale, session.locale) };
     }
   }
 }

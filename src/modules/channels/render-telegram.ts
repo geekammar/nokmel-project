@@ -1,3 +1,4 @@
+import { displayAuthoredText, displaySnapshotName } from "@/shared/product-name-snapshot";
 import { defaultStorefrontOrder, isStorefrontOrder, type StorefrontAction } from "@/shared/storefront-menu";
 import {
   resolveStorefrontLabels,
@@ -196,7 +197,7 @@ function catalogChoices(items: BuyerCatalogItem[], locale: "ar" | "en", revision
   return productChoices(items.map((item) => {
     const status = productAvailability(item, locale);
     const availability = item.inStock && item.saleEnabled !== false ? "" : ` · ${status}`;
-    const name = productChoiceName(item.name);
+    const name = productChoiceName(displayAuthoredText(item.name, item.nameLocale, locale));
     return {
       label: `${name} · ${formatProductPrice(item.priceMinor, locale)}${availability}`,
       callback: { action: "product", revision, id: item.id },
@@ -881,7 +882,7 @@ function renderClassicView(
       "",
       ar ? "المنتجات" : "Items",
       ...order.lines.flatMap((line) => [
-        ar ? line.nameAr : line.nameEn,
+        displaySnapshotName(line, locale),
         `${line.quantity} × ${formatProductPrice(line.unitPriceMinor, locale)} = ${formatChannelPrice(line.lineTotalMinor, locale)}`,
       ]),
       "",
@@ -954,6 +955,7 @@ function renderClassicView(
   }
 
   const product = view.product;
+  const title = displayAuthoredText(product.name, product.nameLocale, input.locale);
   const ar = input.locale === "ar";
   const { revision } = input;
   const price = `${storefrontIcon.price} ${ar ? "السعر" : "Price"}: ${formatChannelPrice(product.priceMinor, input.locale)}`;
@@ -963,8 +965,8 @@ function renderClassicView(
   const cartStatus = productCartStatus(view.cartQuantity, input.locale, labels);
   const cartSection = cartStatus ? ["", divider, cartStatus] : [];
   const entities: TelegramTextEntity[] = [
-    { type: "bold", offset: 0, length: product.name.length },
-    { type: "bold", offset: product.name.length + 1, length: price.length },
+    { type: "bold", offset: 0, length: title.length },
+    { type: "bold", offset: title.length + 1, length: price.length },
   ];
   const cartAction = cartProductActionLabel(input.locale, labels, view.cartQuantity > 0);
   const cartButton = button(`${cartAction} (${view.cartCount})`, { action: "cart", revision });
@@ -972,7 +974,7 @@ function renderClassicView(
   if (input.productDetails) {
     return {
       kind: "text",
-      text: [product.name, price, ...status, ...cartSection, "", product.description].join("\n"),
+      text: [title, price, ...status, ...cartSection, "", displayAuthoredText(product.description, product.descriptionLocale, input.locale)].join("\n"),
       entities,
       keyboard: [
         [button(ar ? "العودة للمنتج" : "Back to product", { action: "product_compact", revision })],
@@ -1040,7 +1042,7 @@ function renderClassicView(
     [button(copy.back, { action: "back", revision }), button(copy.home, { action: "home", revision })],
     [button(copy.language, { action: "languages", revision })],
   );
-  const text = [product.name, price, ...status, ...(preview ? ["", preview] : []), ...cartSection].join("\n");
+  const text = [title, price, ...status, ...(preview ? ["", displayAuthoredText(preview, product.descriptionLocale, input.locale)] : []), ...cartSection].join("\n");
   if (photoId) {
     return {
       kind: "photo",

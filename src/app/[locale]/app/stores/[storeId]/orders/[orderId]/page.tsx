@@ -1,3 +1,4 @@
+import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -212,7 +213,7 @@ export default async function MerchantOrderPage({
             {order.lines.map((line) => (
               <li key={line.id}>
                 <div>
-                  <strong className="entity-title" dir="auto">{locale === "ar" ? line.nameAr : line.nameEn}</strong>
+                  <strong className="entity-title" dir="auto">{displaySnapshotName(line, locale)}</strong>
                   <span className="muted">
                     <bdi dir="ltr">{line.skuCode}</bdi> · {common.quantity}: {line.quantity}
                     {" · "}{detail.unitPrice}: {money(line.unitPriceMinor)}

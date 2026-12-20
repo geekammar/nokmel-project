@@ -716,3 +716,29 @@ test("bounds My Orders pages and keeps them scoped to the buyer", async () => {
     nextCursor: null,
   });
 });
+
+test("canonical name travels from cart to exact quote and immutable order without synthesized translations", async () => {
+  const setup = await setupStore();
+  const actor = buyer(setup.storeId);
+  const rename = (text: string) => db.execute(sql`update products
+    set name = ${text}, name_locale = 'ar', name_ar = null, name_en = null
+    where id = ${setup.product.id}`);
+  await rename("شاي أصلي");
+  const english = await getBuyerCatalog(db, setup.storeId, { locale: "en", query: "أصلي" });
+  expect(english.items).toHaveLength(1);
+  expect(english.items[0]).toMatchObject({ id: setup.product.id, name: "شاي أصلي", nameLocale: "ar" });
+  expect((await getBuyerCatalog(db, setup.storeId, { locale: "ar", query: "Classic tea" })).items).toEqual([]);
+  const quote = await addDetailsAndPrepare(actor, setup, { quantity: 2 });
+  expect((await getBuyerCart(db, actor)).items[0]?.productName).toEqual({ name: "شاي أصلي", nameLocale: "ar" });
+  expect(quote.lines[0]).toMatchObject({ name: "شاي أصلي", nameLocale: "ar", lineTotalMinor: 25_000 });
+  expect(quote.lines[0]).not.toHaveProperty("nameAr");
+  expect(quote.lines[0]).not.toHaveProperty("nameEn");
+  await rename("اسم لاحق");
+  const confirmation = { checkoutKey: quote.checkoutKey, expectedVersion: quote.version };
+  const { order } = await confirmCheckout(db, actor, confirmation);
+  expect(order.lines[0]).toMatchObject({ name: "شاي أصلي", nameLocale: "ar", nameAr: null, nameEn: null, lineTotalMinor: 25_000 });
+  expect(order.totalMinor).toBe(27_500);
+  expect((await confirmCheckout(db, actor, confirmation)).replayed).toBe(true);
+  expect((await getBuyerOrder(db, actor, order.id))?.lines).toEqual(order.lines);
+  expect(await getBuyerOrder(db, buyer(setup.storeId), order.id)).toBeNull();
+});

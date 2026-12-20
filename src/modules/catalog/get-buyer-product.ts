@@ -1,3 +1,4 @@
+import { productContentRead } from "./product-content-read";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products, stores } from "@/db/schema";
@@ -21,10 +22,7 @@ export async function getBuyerProduct(
       id: products.id,
       skuId: productSkus.id,
       slug: products.slug,
-      nameAr: products.nameAr,
-      nameEn: products.nameEn,
-      descriptionAr: products.descriptionAr,
-      descriptionEn: products.descriptionEn,
+      ...productContentRead,
       categoryId: categories.id,
       categorySlug: categories.slug,
       categoryNameAr: categories.nameAr,
@@ -76,6 +74,8 @@ export async function getBuyerProduct(
     slug: row.slug,
     name: input.locale === "ar" ? row.nameAr : row.nameEn,
     description: input.locale === "ar" ? row.descriptionAr : row.descriptionEn,
+    ...(row.nameLocale ? { nameLocale: row.nameLocale } : {}),
+    ...(row.descriptionLocale ? { descriptionLocale: row.descriptionLocale } : {}),
     category: {
       id: row.categoryId,
       slug: row.categorySlug,

@@ -1,3 +1,4 @@
+import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import { sql } from "drizzle-orm";
 import type {
   ContextRef, ContextSnapshot, ConversationStatus, DeliveryFailure, DeliveryStatus, SenderRole,
@@ -850,10 +851,15 @@ export const products = pgTable(
       .references(() => stores.id, { onDelete: "cascade" }),
     categoryId: uuid("category_id").notNull(),
     slug: text("slug").notNull(),
-    nameAr: text("name_ar").notNull(),
-    nameEn: text("name_en").notNull(),
+    nameAr: text("name_ar"),
+    nameEn: text("name_en"),
     descriptionAr: text("description_ar").notNull().default(""),
     descriptionEn: text("description_en").notNull().default(""),
+    // WP-B expansion: all four NULL means the legacy representation is authoritative.
+    name: text("name"),
+    description: text("description"),
+    nameLocale: storeLocale("name_locale"),
+    descriptionLocale: storeLocale("description_locale"),
     saleEnabled: boolean("sale_enabled").notNull().default(true),
     featuredOffer: boolean("featured_offer").notNull().default(false),
     status: productStatus("status").notNull().default("draft"),
@@ -871,6 +877,17 @@ export const products = pgTable(
     unique("products_store_id_unique").on(table.storeId, table.id),
     index("products_store_status_created_idx").on(table.storeId, table.status, table.createdAt, table.id),
     index("products_store_updated_idx").on(table.storeId, table.updatedAt, table.id),
+    check("products_has_readable_name", sql`${table.name} is not null or (${table.nameAr} is not null and ${table.nameEn} is not null)`),
+    check("products_original_name_valid", sql`(
+      (${table.name} is null and ${table.nameLocale} is null) or
+      (${table.name} is not null and ${table.nameLocale} is not null and
+       length(trim(${table.name})) > 0 and length(${table.name}) <= 80)
+    )`),
+    check("products_original_description_valid", sql`(
+      (${table.description} is null and ${table.descriptionLocale} is null) or
+      (${table.description} is not null and ${table.descriptionLocale} is not null and
+       length(trim(${table.description})) > 0 and length(${table.description}) <= 1000)
+    )`),
     check("products_revision_nonnegative", sql`${table.revision} >= 0`),
     foreignKey({
       name: "products_category_store_fk",
@@ -1274,12 +1291,10 @@ export const channelInquiries = pgTable(
   ],
 );
 
-export type CheckoutQuoteLineSnapshot = {
+export type CheckoutQuoteLineSnapshot = ProductNameSnapshot & {
   skuId: string;
   productId: string;
   skuCode: string;
-  nameAr: string;
-  nameEn: string;
   unitPriceMinor: number;
   quantity: number;
   lineTotalMinor: number;
@@ -1567,14 +1582,23 @@ export const orderLines = pgTable(
     skuId: uuid("sku_id").notNull(),
     productId: uuid("product_id").notNull(),
     skuCode: text("sku_code").notNull(),
-    nameAr: text("name_ar").notNull(),
-    nameEn: text("name_en").notNull(),
+    name: text("name"),
+    nameLocale: storeLocale("name_locale"),
+    nameAr: text("name_ar"),
+    nameEn: text("name_en"),
     unitPriceMinor: integer("unit_price_minor").notNull(),
     quantity: integer("quantity").notNull(),
     lineTotalMinor: integer("line_total_minor").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check("order_lines_product_name_snapshot", sql`(
+      ${table.name} is not null and ${table.nameLocale} is not null
+      and ${table.nameAr} is null and ${table.nameEn} is null
+    ) or (
+      ${table.name} is null and ${table.nameLocale} is null
+      and ${table.nameAr} is not null and ${table.nameEn} is not null
+    )`),
     unique("order_lines_order_sku_unique").on(table.orderId, table.skuId),
     check("order_lines_unit_price_nonnegative", sql`${table.unitPriceMinor} >= 0`),
     check("order_lines_quantity_positive", sql`${table.quantity} > 0`),

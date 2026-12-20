@@ -6,7 +6,11 @@ import Link from "next/link";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { ProductCategoryDialog, useProductCategoryDialog, type ProductCategory } from "./product-category-dialog";
+import {
+  ProductCategoryDialog,
+  useProductCategoryDialog,
+  type ProductCategory,
+} from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
@@ -25,12 +29,16 @@ function fieldMessage(
   }
   const known = copy[field as keyof typeof copy];
   if (known) return known;
-  return code ? errors[code] ?? errors.invalid_input : errors.invalid_input;
+  return code ? (errors[code] ?? errors.invalid_input) : errors.invalid_input;
 }
 
 type Product = {
   id: string;
   categoryId: string;
+  name?: string | null;
+  description?: string | null;
+  nameLocale?: "ar" | "en" | null;
+  descriptionLocale?: "ar" | "en" | null;
   nameAr: string;
   nameEn: string;
   slug: string;
@@ -81,11 +89,16 @@ export function ProductEditForm({
 }) {
   const router = useRouter();
   const [categoryId, setCategoryId] = useState(product.categoryId);
-  const [nameAr, setNameAr] = useState(product.nameAr);
-  const [nameEn, setNameEn] = useState(product.nameEn);
+  const editableName = product.name != null && product.nameLocale != null;
+  const editableDescription =
+    product.descriptionLocale != null || (editableName && !product.descriptionAr && !product.descriptionEn);
+  const [name, setName] = useState(product.name ?? "");
+  const [description, setDescription] = useState(product.description ?? "");
+  const [nameLocale, setNameLocale] = useState(product.nameLocale ?? primaryLocale);
+  const [descriptionLocale, setDescriptionLocale] = useState(
+    product.descriptionLocale ?? product.nameLocale ?? primaryLocale,
+  );
   const [slug, setSlug] = useState(product.slug);
-  const [descriptionAr, setDescriptionAr] = useState(product.descriptionAr);
-  const [descriptionEn, setDescriptionEn] = useState(product.descriptionEn);
   const [price, setPrice] = useState((product.priceMinor / 100).toFixed(2));
   const [saleEnabled, setSaleEnabled] = useState(product.saleEnabled);
   const [featuredOffer, setFeaturedOffer] = useState(product.featuredOffer);
@@ -94,56 +107,59 @@ export function ProductEditForm({
   const [savedImages, setSavedImages] = useState(product.imageMediaIds);
   const [revision, setRevision] = useState(product.revision);
   const [status, setStatus] = useState(product.status);
-  const [saved, setSaved] = useState(() => snapshot(product));
+  const [saved, setSaved] = useState(() => snapshot(product, primaryLocale));
   const [pending, setPending] = useState<"save" | "publish" | "archive" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const { dialogRef, triggerRef, options: categoryOptions, hasAddedCategory, addCategory } = useProductCategoryDialog(categories, (id) => {
+  const {
+    dialogRef,
+    triggerRef,
+    options: categoryOptions,
+    hasAddedCategory,
+    addCategory,
+  } = useProductCategoryDialog(categories, (id) => {
     setCategoryId(id);
     if (fieldError === "categoryId") {
       setFieldError(null);
       setErrorCode(null);
     }
   });
-  const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
-  // Keep the required translated name discoverable; the section can be
-  // collapsed once the translation is complete.
-  const [translationOpen, setTranslationOpen] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const current = { categoryId, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock, saleEnabled, featuredOffer };
-  const dirty = gallery.imageIds.join(",") !== savedImages.join(",") || JSON.stringify(current) !== JSON.stringify(saved);
+  const current = {
+    categoryId,
+    name,
+    description,
+    nameLocale,
+    descriptionLocale,
+    slug,
+    price,
+    stock,
+    saleEnabled,
+    featuredOffer,
+  };
+  const dirty =
+    gallery.imageIds.join(",") !== savedImages.join(",") || JSON.stringify(current) !== JSON.stringify(saved);
   const archived = status === "archived";
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
-  const secondaryNameField = secondaryLocale === "ar" ? "nameAr" : "nameEn";
-  const secondaryDescriptionField = secondaryLocale === "ar" ? "descriptionAr" : "descriptionEn";
-  const translationHasError =
-    fieldError === secondaryNameField || fieldError === secondaryDescriptionField;
-
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || archived || pending || gallery.blocked) return;
-    const translatedName = secondaryLocale === "ar" ? nameAr : nameEn;
-    if (!translatedName.trim()) {
-      setError(null);
+    if (editableName && !name.trim()) {
+      setFieldError("name");
       setErrorCode("invalid_input");
-      setFieldError(secondaryNameField);
-      const input = event.currentTarget.querySelector<HTMLInputElement>(
-        `#product-name-${secondaryLocale}`,
-      );
-      const section = input?.closest("details");
-      if (section) section.open = true;
-      input?.focus();
+      setError(null);
+      event.currentTarget.querySelector<HTMLInputElement>("#product-name")?.focus();
       return;
     }
     const priceMinor = parseMoneyInput(price);
     const onHand = Number(stock);
-    if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
+    if (!priceMinor || (trackingEnabled && (!stock.trim() || !Number.isSafeInteger(onHand) || onHand < 0))) {
       setError(null);
       setErrorCode("invalid_input");
-      setFieldError(priceMinor === null ? "priceMinor" : "onHand");
+      setFieldError(!priceMinor ? "priceMinor" : "onHand");
       return;
     }
     const imageMediaIds = gallery.beginSave();
@@ -156,13 +172,11 @@ export function ProductEditForm({
     try {
       const body: Record<string, unknown> = {
         categoryId,
-        nameAr,
-        nameEn,
+        ...(editableName && { name, nameLocale }),
+        ...(editableDescription && { description, descriptionLocale }),
         slug,
-        descriptionAr,
-        descriptionEn,
         priceMinor,
-        onHand,
+        ...(trackingEnabled && { onHand }),
         saleEnabled,
         featuredOffer,
         expectedRevision: revision,
@@ -181,7 +195,7 @@ export function ProductEditForm({
       router.refresh();
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "internal";
-      const field = caught instanceof ApiClientError ? caught.field ?? null : null;
+      const field = caught instanceof ApiClientError ? (caught.field ?? null) : null;
       setErrorCode(code);
       setFieldError(field);
       setError(field ? null : errorMessage(errors, code));
@@ -211,7 +225,9 @@ export function ProductEditForm({
     setError(null);
     setNotice(null);
     try {
-      const result = await postJson<{ product: { revision: number; status: "draft" | "published" | "archived" } }>(
+      const result = await postJson<{
+        product: { revision: number; status: "draft" | "published" | "archived" };
+      }>(
         `/api/stores/${storeId}/products/${product.id}/publish`,
         { expectedRevision: revision, operationKey: crypto.randomUUID() },
         { csrf },
@@ -240,7 +256,9 @@ export function ProductEditForm({
     setError(null);
     setNotice(null);
     try {
-      const result = await postJson<{ product: { revision: number; status: "draft" | "published" | "archived" } }>(
+      const result = await postJson<{
+        product: { revision: number; status: "draft" | "published" | "archived" };
+      }>(
         `/api/stores/${storeId}/products/${product.id}/archive`,
         { expectedRevision: revision, operationKey: crypto.randomUUID() },
         { csrf },
@@ -257,72 +275,28 @@ export function ProductEditForm({
     }
   }
 
-  function languageFields(language: "ar" | "en") {
-    const isArabic = language === "ar";
-    const nameField = isArabic ? "nameAr" : "nameEn";
-    const descriptionField = isArabic ? "descriptionAr" : "descriptionEn";
-    return (
-      <>
-        <div className="field">
-          <label htmlFor={`product-name-${language}`}>
-            {isArabic ? copy.nameAr : copy.nameEn}
-          </label>
-          <input
-            id={`product-name-${language}`}
-            lang={language}
-            dir={isArabic ? "rtl" : "ltr"}
-            maxLength={80}
-            required
-            onInvalid={(event) => {
-              // Open the translation before the browser focuses the invalid input.
-              const section = event.currentTarget.closest("details");
-              if (section && !section.open) {
-                section.open = true;
-                event.currentTarget.focus();
-              }
-            }}
-            value={isArabic ? nameAr : nameEn}
-            onChange={(event) => {
-              if (isArabic) setNameAr(event.target.value);
-              else setNameEn(event.target.value);
-            }}
-            aria-invalid={fieldError === nameField || undefined}
-            aria-describedby={fieldError === nameField ? `product-name-${language}-error` : undefined}
-          />
-          <FieldError
-            id={`product-name-${language}-error`}
-            message={fieldError === nameField ? inlineFieldError : null}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor={`product-description-${language}`}>
-            {isArabic ? copy.descriptionAr : copy.descriptionEn}
-          </label>
-          <textarea
-            id={`product-description-${language}`}
-            lang={language}
-            dir={isArabic ? "rtl" : "ltr"}
-            rows={3}
-            maxLength={1000}
-            value={isArabic ? descriptionAr : descriptionEn}
-            onChange={(event) => {
-              if (isArabic) setDescriptionAr(event.target.value);
-              else setDescriptionEn(event.target.value);
-            }}
-            aria-invalid={fieldError === descriptionField || undefined}
-            aria-describedby={
-              fieldError === descriptionField ? `product-description-${language}-error` : undefined
-            }
-          />
-          <FieldError
-            id={`product-description-${language}-error`}
-            message={fieldError === descriptionField ? inlineFieldError : null}
-          />
-        </div>
-      </>
-    );
-  }
-
+  const f = common.productForm;
+  const oldContent = (ar: string, en: string) => (
+    <div className="form-note">
+      <p>{f.oldContent}</p>
+      {ar && (
+        <p lang="ar" dir="auto">
+          {ar}
+        </p>
+      )}
+      {en && en !== ar && (
+        <p lang="en" dir="auto">
+          {en}
+        </p>
+      )}
+    </div>
+  );
+  const languageOptions = (
+    <>
+      <option value="ar">{labels.locale.ar}</option>
+      <option value="en">{labels.locale.en}</option>
+    </>
+  );
   return (
     <div className="panel product-edit">
       <div className="section-heading-inline">
@@ -332,7 +306,9 @@ export function ProductEditForm({
         </div>
         <ProductStatusBadge status={status} labels={labels} />
       </div>
-      <p className="muted">{copy.revision}: {revision}</p>
+      <p className="muted">
+        {copy.revision}: {revision}
+      </p>
       <div className={`product-status-summary product-status-summary-${status}`}>
         <strong>{copy.statusTitle}</strong>
         <p>
@@ -351,87 +327,48 @@ export function ProductEditForm({
       </div>
       <form className="form-card form-card-flat" onSubmit={save} noValidate>
         <fieldset disabled={disabled || archived || pending !== null} className="fieldset-reset">
-          <section className="subform" aria-labelledby="product-primary-title">
-            <h3 id="product-primary-title">{common.productForm.primaryTitle}</h3>
-            <p className="form-note">{common.productForm.primaryHint}</p>
-            {languageFields(primaryLocale)}
-          </section>
-
-          <section className="subform" aria-labelledby="product-details-title">
-            <h3 id="product-details-title">{common.productForm.detailsTitle}</h3>
-            <p className="form-note">{common.productForm.detailsHint}</p>
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="product-slug">{copy.slug}</label>
+          <div className="field">
+            {editableName ? (
+              <>
+                <label htmlFor="product-name">{f.name}</label>
                 <input
-                  id="product-slug"
-                  dir="ltr"
-                  maxLength={64}
+                  id="product-name"
+                  dir="auto"
                   required
-                  value={slug}
-                  onChange={(event) => setSlug(event.target.value)}
-                  aria-invalid={fieldError === "slug" || undefined}
-                  aria-describedby={fieldError === "slug" ? "product-slug-error" : undefined}
+                  maxLength={80}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  aria-invalid={fieldError === "name" || undefined}
+                  aria-describedby={fieldError === "name" ? "product-name-error" : undefined}
                 />
                 <FieldError
-                  id="product-slug-error"
-                  message={fieldError === "slug" ? inlineFieldError : null}
+                  id="product-name-error"
+                  message={fieldError === "name" ? inlineFieldError : null}
                 />
-              </div>
-              <div className="field">
-                <label htmlFor="product-category">{copy.category}</label>
-                <select
-                  id="product-category"
-                  value={categoryId}
-                  onChange={(event) => setCategoryId(event.target.value)}
-                  aria-invalid={fieldError === "categoryId" || undefined}
-                  aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
-                >
-                  {categoryOptions.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {locale === "ar" ? category.nameAr : category.nameEn}
-                      {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
-                    </option>
-                  ))}
-                </select>
-                <FieldError
-                  id="product-category-error"
-                  message={fieldError === "categoryId" ? inlineFieldError : null}
-                />
-              </div>
-            </div>
-            {archived || disabled ? null : (
-              <div className="button-row">
-                <button
-                  ref={triggerRef}
-                  className="button button-small button-secondary"
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => dialogRef.current?.showModal()}
-                >
-                  {categoryAction.addCategoryHere}
-                </button>
-                <span role="status">{hasAddedCategory ? categoryAction.categoryAdded : null}</span>
-              </div>
+              </>
+            ) : (
+              oldContent(product.nameAr, product.nameEn)
             )}
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="product-price">{copy.price}</label>
-                <input
-                  id="product-price"
-                  inputMode="decimal"
-                  dir="ltr"
-                  required
-                  value={price}
-                  onChange={(event) => setPrice(event.target.value)}
-                  aria-invalid={fieldError === "priceMinor" || undefined}
-                  aria-describedby={fieldError === "priceMinor" ? "product-price-error" : undefined}
-                />
-                <FieldError
-                  id="product-price-error"
-                  message={fieldError === "priceMinor" ? inlineFieldError : null}
-                />
-              </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="product-price">{copy.price}</label>
+              <input
+                id="product-price"
+                inputMode="decimal"
+                dir="ltr"
+                required
+                value={price}
+                onChange={(event) => setPrice(event.target.value)}
+                aria-invalid={fieldError === "priceMinor" || undefined}
+                aria-describedby={fieldError === "priceMinor" ? "product-price-error" : undefined}
+              />
+              <FieldError
+                id="product-price-error"
+                message={fieldError === "priceMinor" ? inlineFieldError : null}
+              />
+            </div>
+            {trackingEnabled && (
               <div className="field">
                 <label htmlFor="product-stock">{copy.stock}</label>
                 <input
@@ -449,38 +386,133 @@ export function ProductEditForm({
                   message={fieldError === "onHand" ? inlineFieldError : null}
                 />
               </div>
-            </div>
-            {trackingEnabled ? null : (
-              <>
-                <p className="form-notice">{common.productForm.stockUntracked}</p>
-                <p className="form-note">{common.productForm.stockUntrackedHint}</p>
-              </>
             )}
-            <fieldset className="storefront-menu-settings">
-              <legend>{copy.visibilityTitle}</legend>
-              <label className="storefront-menu-option">
-                <input
-                  type="checkbox"
-                  checked={saleEnabled}
-                  onChange={(event) => setSaleEnabled(event.target.checked)}
-                />
-                {copy.saleEnabled}
-              </label>
-            </fieldset>
-          </section>
-
+          </div>
           <details
             className="advanced-options"
-            open={translationOpen || translationHasError}
-            onToggle={(event) => setTranslationOpen(event.currentTarget.open)}
+            key={["description", "slug", "categoryId"].includes(fieldError ?? "") ? "invalid" : "additional"}
+            open={["description", "slug", "categoryId"].includes(fieldError ?? "") || undefined}
           >
-            <summary>{common.productForm.translationTitle}</summary>
+            <summary>{f.detailsTitle}</summary>
             <div className="advanced-options-body">
-              <p className="form-note">{common.productForm.translationHint}</p>
-              {languageFields(secondaryLocale)}
+              <div className="field">
+                {editableDescription ? (
+                  <>
+                    <label htmlFor="product-description">{f.description}</label>
+                    <textarea
+                      id="product-description"
+                      dir="auto"
+                      rows={3}
+                      maxLength={1000}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      aria-invalid={fieldError === "description" || undefined}
+                      aria-describedby={
+                        fieldError === "description" ? "product-description-error" : undefined
+                      }
+                    />
+                    <FieldError
+                      id="product-description-error"
+                      message={fieldError === "description" ? inlineFieldError : null}
+                    />
+                  </>
+                ) : (
+                  oldContent(product.descriptionAr, product.descriptionEn)
+                )}
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="product-slug">{copy.slug}</label>
+                  <input
+                    id="product-slug"
+                    dir="ltr"
+                    maxLength={64}
+                    required
+                    value={slug}
+                    onChange={(event) => setSlug(event.target.value)}
+                    aria-invalid={fieldError === "slug" || undefined}
+                    aria-describedby={fieldError === "slug" ? "product-slug-error" : undefined}
+                  />
+                  <FieldError
+                    id="product-slug-error"
+                    message={fieldError === "slug" ? inlineFieldError : null}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="product-category">{copy.category}</label>
+                  <select
+                    id="product-category"
+                    value={categoryId}
+                    onChange={(event) => setCategoryId(event.target.value)}
+                    aria-invalid={fieldError === "categoryId" || undefined}
+                    aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
+                  >
+                    {categoryOptions.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {locale === "ar" ? category.nameAr : category.nameEn}
+                        {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
+                      </option>
+                    ))}
+                  </select>
+                  <FieldError
+                    id="product-category-error"
+                    message={fieldError === "categoryId" ? inlineFieldError : null}
+                  />
+                </div>
+              </div>
+              {archived || disabled ? null : (
+                <div className="button-row">
+                  <button
+                    ref={triggerRef}
+                    className="button button-small button-secondary"
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={() => dialogRef.current?.showModal()}
+                  >
+                    {categoryAction.addCategoryHere}
+                  </button>
+                  <span role="status">{hasAddedCategory ? categoryAction.categoryAdded : null}</span>
+                </div>
+              )}
+              <fieldset className="storefront-menu-settings">
+                <legend>{copy.visibilityTitle}</legend>
+                <label className="storefront-menu-option">
+                  <input
+                    type="checkbox"
+                    checked={saleEnabled}
+                    onChange={(event) => setSaleEnabled(event.target.checked)}
+                  />
+                  {copy.saleEnabled}
+                </label>
+              </fieldset>
+              <div className="field-row">
+                {editableName && (
+                  <div className="field">
+                    <label htmlFor="product-name-locale">{f.nameLocale}</label>
+                    <select
+                      id="product-name-locale"
+                      value={nameLocale}
+                      onChange={(e) => setNameLocale(e.target.value as "ar" | "en")}
+                    >
+                      {languageOptions}
+                    </select>
+                  </div>
+                )}
+                {editableDescription && description && (
+                  <div className="field">
+                    <label htmlFor="product-description-locale">{f.descriptionLocale}</label>
+                    <select
+                      id="product-description-locale"
+                      value={descriptionLocale}
+                      onChange={(e) => setDescriptionLocale(e.target.value as "ar" | "en")}
+                    >
+                      {languageOptions}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
           </details>
-
           <details
             className="advanced-options"
             open={advancedOpen}
@@ -507,9 +539,20 @@ export function ProductEditForm({
           errors={errors}
           disabled={disabled || archived || pending !== null}
         />
-        <FieldError id="product-gallery-error" message={fieldError === "imageMediaIds" ? inlineFieldError : null} />
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        {notice ? <p className="form-success" role="status">{notice}</p> : null}
+        <FieldError
+          id="product-gallery-error"
+          message={fieldError === "imageMediaIds" ? inlineFieldError : null}
+        />
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="form-success" role="status">
+            {notice}
+          </p>
+        ) : null}
         <div className="inline-action">
           {archived || disabled ? null : (
             <button className="button" type="submit" disabled={pending !== null || gallery.blocked}>
@@ -558,14 +601,14 @@ export function ProductEditForm({
   );
 }
 
-function snapshot(product: Product) {
+function snapshot(product: Product, primaryLocale: "ar" | "en") {
   return {
     categoryId: product.categoryId,
-    nameAr: product.nameAr,
-    nameEn: product.nameEn,
+    name: product.name ?? "",
+    description: product.description ?? "",
+    nameLocale: product.nameLocale ?? primaryLocale,
+    descriptionLocale: product.descriptionLocale ?? product.nameLocale ?? primaryLocale,
     slug: product.slug,
-    descriptionAr: product.descriptionAr,
-    descriptionEn: product.descriptionEn,
     price: (product.priceMinor / 100).toFixed(2),
     stock: String(product.onHand),
     saleEnabled: product.saleEnabled,

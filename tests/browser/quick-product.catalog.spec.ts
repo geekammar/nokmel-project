@@ -1,0 +1,160 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+
+test.skip(!process.env.E2E_DATABASE_URL, "Requires the isolated, seeded catalog database.");
+
+async function openQuickProduct(page: Page) {
+  await page.goto("/ar/login");
+  const token = (await page.context().cookies()).find((c) => c.name === PREAUTH_COOKIE)?.value;
+  if (!token) throw Error("Missing test pre-auth cookie");
+  const result = await page.request.post("/api/auth/login", {
+    headers: { origin: new URL(page.url()).origin, [CSRF_HEADER]: token },
+    data: {
+      email: "merchant-a@example.test",
+      password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
+      locale: "ar",
+    },
+  });
+  expect(result.ok()).toBe(true);
+  await page.goto("/ar/app");
+  const href = await page
+    .locator(".store-card", { hasText: /Store A|متجر أ/ })
+    .getByRole("link", { name: "فتح المتجر" })
+    .getAttribute("href");
+  if (!href) throw Error("Missing synthetic store");
+  await page.goto(href + "/products?new=1");
+}
+
+test("mobile: retry confirmed draft and lost publication without a second product", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openQuickProduct(page);
+  const title = "شاي " + randomUUID().slice(0, 8);
+  await page.getByLabel("اسم المنتج", { exact: true }).fill(title);
+  await page.locator("#new-product-price").fill("15.00");
+  const stock = page.locator("#new-product-stock");
+  if (await stock.count()) await stock.fill("4");
+  await expect(page.locator("#new-product-slug")).toBeHidden();
+  // An English description can belong to an Arabic name, independent of the interface.
+  await page.locator("details").filter({ has: page.locator("#new-product-name-locale") }).locator("summary").click();
+  await page.locator("#new-product-description").fill("Loose black tea");
+  await page.locator("#new-product-name-locale").selectOption("en");
+  await page.locator("#new-product-description-locale").selectOption("en");
+  await page.locator("#new-product-name-locale").selectOption("ar");
+  await expect(page.locator("#new-product-description-locale")).toHaveValue("en");
+  let creates = 0;
+  const ids: string[] = [],
+    keys: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) creates++;
+  });
+  await page.route("**/api/stores/*/products/*/publish", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    const data = (await response.json()) as { product: { id: string } };
+    ids.push(data.product.id);
+    keys.push(route.request().postDataJSON().operationKey);
+    if (ids.length === 1) return route.abort();
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
+  await expect(page.getByText("تم حفظ المنتج. أعد محاولة النشر أو افتح المنتج لمراجعته.")).toBeVisible();
+  // A tab reload must resume the already saved product using the original revision/key.
+  await page.reload();
+  await page.getByRole("button", { name: "إعادة المحاولة" }).click();
+  await expect(page.locator(".badge-published")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(title);
+  await expect(page.locator("#product-description")).toHaveValue("Loose black tea");
+  await expect(page.locator("#product-description-locale")).toHaveValue("en");
+  await expect(page.locator("#product-name-locale")).toHaveValue("ar");
+  expect(creates).toBe(1);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toBe(keys[1]);
+});
+
+for (const failure of ["denied", "quota", "ignored-write"] as const) {
+  test(`no create is posted when durable draft recovery is unavailable: ${failure}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await openQuickProduct(page);
+    await page.locator("#new-product-name").fill("قبل الحفظ");
+    await page.locator("#new-product-price").fill("18");
+    const stock = page.locator("#new-product-stock");
+    if (await stock.count()) await stock.fill("5");
+    // Limit the failure to this feature's checkpoint, not unrelated session/CSRF state.
+    await page.evaluate(mode => {
+      const get = Storage.prototype.getItem, set = Storage.prototype.setItem;
+      Storage.prototype.getItem = function (key) {
+        if (this === sessionStorage && key.endsWith(":recovery") && mode === "denied")
+          throw new DOMException("test only", "SecurityError");
+        return get.call(this, key);
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.endsWith(":recovery")) {
+          if (mode === "quota") throw new DOMException("test only", "QuotaExceededError");
+          if (mode === "ignored-write") return;
+        }
+        return set.call(this, key, value);
+      };
+    }, failure);
+    let creates = 0;
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/products")) creates++;
+    });
+    await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
+    await expect(page.getByText(/تعذّر حفظ تقدّم العملية في هذا التبويب/)).toBeVisible();
+    await expect(page.locator("#new-product-name")).toHaveValue("قبل الحفظ");
+    await expect(page.locator("#new-product-name")).toBeEnabled();
+    expect(creates).toBe(0);
+  });
+}
+
+test("saved draft checkpoint quota failure retains the original key and stops before publication", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openQuickProduct(page);
+  const name = "عطر " + randomUUID().slice(0, 8);
+  await page.locator("#new-product-name").fill(name);
+  await page.locator("#new-product-price").fill("24");
+  const stock = page.locator("#new-product-stock");
+  if (await stock.count()) await stock.fill("5");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key.endsWith(":recovery") && JSON.parse(value).saved)
+        throw new DOMException("test only", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  const creates: string[] = [], ids: string[] = [];
+  let publishes = 0;
+  page.on("request", request => {
+    if (request.method() !== "POST") return;
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/products")) creates.push(request.postDataJSON().operationKey);
+    if (path.endsWith("/publish")) publishes++;
+  });
+  await page.route("**/api/stores/*/products", async route => {
+    const response = await route.fetch();
+    const product = (await response.json()).product;
+    if (product) ids.push(product.id);
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
+  await expect(page.getByText(/تعذّر حفظ تقدّم العملية في هذا التبويب/)).toBeVisible();
+  expect(publishes).toBe(0);
+  const original = await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(k => k.endsWith(":recovery"));
+    return key ? JSON.parse(sessionStorage.getItem(key)!) : null;
+  });
+  expect(original).toMatchObject({ createKey: creates[0], intent: "publish" });
+  expect(original.saved).toBeUndefined();
+  await page.reload(); // Native storage works again; only the original durable identity is available.
+  await page.getByRole("button", { name: "إعادة المحاولة" }).click();
+  await expect(page.locator(".badge-published")).toBeVisible({ timeout: 30_000 });
+  expect(creates).toEqual([original.createKey, original.createKey]);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  expect(publishes).toBe(1);
+});

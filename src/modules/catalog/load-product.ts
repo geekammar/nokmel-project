@@ -1,3 +1,4 @@
+import { productContentRead } from "./product-content-read";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products } from "@/db/schema";
@@ -11,6 +12,10 @@ export type MerchantProduct = {
   categoryNameAr: string;
   categoryNameEn: string;
   slug: string;
+  name: string | null;
+  description: string | null;
+  nameLocale: "ar" | "en" | null;
+  descriptionLocale: "ar" | "en" | null;
   nameAr: string;
   nameEn: string;
   descriptionAr: string;
@@ -45,10 +50,7 @@ export async function loadMerchantProduct(
       categoryNameAr: categories.nameAr,
       categoryNameEn: categories.nameEn,
       slug: products.slug,
-      nameAr: products.nameAr,
-      nameEn: products.nameEn,
-      descriptionAr: products.descriptionAr,
-      descriptionEn: products.descriptionEn,
+      ...productContentRead,
       status: products.status,
       saleEnabled: products.saleEnabled,
       featuredOffer: products.featuredOffer,

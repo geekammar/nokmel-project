@@ -246,6 +246,20 @@
       "when": 1797716115457,
       "tag": "0034_product_original_content_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797716333605,
+      "tag": "0035_accept_canonical_product_writes",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797716362557,
+      "tag": "0036_canonical_order_line_snapshots",
+      "breakpoints": true
     }
   ]
 }

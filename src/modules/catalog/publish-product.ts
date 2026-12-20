@@ -11,6 +11,7 @@ import { publishProductMedia } from "../media";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { assertRevision } from "../stores";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
+import { productCommandFingerprint, verifyProductReplay } from "./product-authoring";
 import { assertProductId } from "./validation";
 
 export async function publishProduct(
@@ -31,11 +32,13 @@ export async function publishProduct(
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.publish:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = productCommandFingerprint([productId, expectedRevision]);
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
+      verifyProductReplay(existing, fingerprint, productId);
       const replayId = typeof existing.productId === "string" ? existing.productId : "";
       const row = await loadMerchantProduct(tx, access.storeId, replayId);
       if (!row) throw new AppError("conflict", 409);
@@ -81,7 +84,7 @@ export async function publishProduct(
       actor!.userId,
       operation,
       operationKey,
-      { productId, revision: published.revision, storeId: access.storeId },
+      { productId, revision: published.revision, storeId: access.storeId, fingerprint },
       now,
     );
     return { ...published, replayed: false };
