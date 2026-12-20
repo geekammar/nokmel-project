@@ -32,9 +32,9 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   await openQuickProduct(page);
   const title = "شاي " + randomUUID().slice(0, 8);
   await page.getByLabel("اسم المنتج", { exact: true }).fill(title);
-  await page.locator("#new-product-price").fill("15.00");
+  await page.locator("#new-product-price").fill("12,50");
   const stock = page.locator("#new-product-stock");
-  if (await stock.count()) await stock.fill("4");
+  if (await stock.count()) await stock.fill("٤");
   await expect(page.locator("#new-product-slug")).toBeHidden();
   // An English description can belong to an Arabic name, independent of the interface.
   await page.locator("details").filter({ has: page.locator("#new-product-name-locale") }).locator("summary").click();
@@ -47,7 +47,11 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   const ids: string[] = [],
     keys: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) creates++;
+    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) {
+      creates++;
+      expect(req.postDataJSON().priceMinor).toBe(1250);
+      if (req.postDataJSON().onHand !== undefined) expect(req.postDataJSON().onHand).toBe(4);
+    }
   });
   await page.route("**/api/stores/*/products/*/publish", async (route) => {
     const response = await route.fetch();

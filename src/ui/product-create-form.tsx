@@ -8,7 +8,7 @@ import type { CatalogCopy } from "@/i18n/catalog";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { parseMoneyInput } from "./money";
+import { parseMoneyInput, parseStockInput } from "./money";
 import {
   ProductCategoryDialog,
   type ProductCategory,
@@ -192,10 +192,10 @@ export function ProductCreateForm({
     let current = attempt;
     if (!current) {
       const priceMinor = parseMoneyInput(draft.price);
-      const onHand = Number(draft.stock);
+      const onHand = parseStockInput(draft.stock);
       if (!draft.name.trim()) return notify("invalid_input", "name");
       if (!priceMinor || priceMinor < 0) return notify("invalid_input", "priceMinor");
-      if (trackingEnabled && (!draft.stock.trim() || !Number.isSafeInteger(onHand) || onHand < 0))
+      if (trackingEnabled && onHand === null)
         return notify("invalid_input", "onHand");
       const button = (event.nativeEvent as SubmitEvent).submitter;
       const intent = explicitQuickIntent(button instanceof HTMLButtonElement ? button.value : null);
@@ -214,7 +214,7 @@ export function ProductCreateForm({
           ...(draft.categoryId && { categoryId: draft.categoryId }),
           ...(draft.slug.trim() && { slug: draft.slug.trim() }),
           priceMinor,
-          ...(trackingEnabled && { onHand }),
+          ...(trackingEnabled && onHand !== null && { onHand }),
           imageMediaIds,
         },
       };
