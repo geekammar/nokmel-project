@@ -6,7 +6,7 @@ import {
   assertProductDescription,
   assertSlug,
 } from "../../src/modules/catalog";
-import { parseMoneyInput } from "../../src/ui/money";
+import { parseMoneyInput, parseStockInput } from "../../src/ui/money";
 
 function expectError(fn: () => unknown, match: Record<string, unknown>) {
   let caught: unknown;
@@ -49,6 +49,16 @@ describe("catalog validation", () => {
     expect(parseMoneyInput("120.5")).toBe(12050);
     expect(parseMoneyInput("120.50")).toBe(12050);
     expect(parseMoneyInput("1,250.25")).toBe(125025);
+    for (const value of ["12,50", "١٢٫٥٠", "۱۲٫۵۰", "١٢.٥", "12,5"]) {
+      expect(parseMoneyInput(value)).toBe(1250);
+    }
+    expect(parseMoneyInput("١٬٢٥٠٫٢٥")).toBe(125025);
+    expect(parseMoneyInput("0,01")).toBe(1);
+    for (const value of ["1,234", "1,2,3", "1,2.34", "12,3456", "1e3", "0x10", "90071992547409.92"]) {
+      expect(parseMoneyInput(value)).toBeNull();
+    }
+    for (const value of ["٥", "۵", "5"]) expect(parseStockInput(value)).toBe(5);
+    for (const value of ["", "-1", "0x10", "1e2", "1.0", "٤٫٥"]) expect(parseStockInput(value)).toBeNull();
     expect(parseMoneyInput("-1")).toBeNull();
     expect(parseMoneyInput("12.345")).toBeNull();
     expect(parseMoneyInput("")).toBeNull();

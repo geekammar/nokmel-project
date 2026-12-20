@@ -13,7 +13,7 @@ import {
   type ProductCategory,
 } from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
-import { parseMoneyInput } from "./money";
+import { parseMoneyInput, parseStockInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
 import { useProductGallery } from "./use-product-gallery";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -156,8 +156,8 @@ export function ProductEditForm({
       return;
     }
     const priceMinor = parseMoneyInput(price);
-    const onHand = Number(stock);
-    if (!priceMinor || (trackingEnabled && (!stock.trim() || !Number.isSafeInteger(onHand) || onHand < 0))) {
+    const onHand = parseStockInput(stock);
+    if (!priceMinor || (trackingEnabled && onHand === null)) {
       setError(null);
       setErrorCode("invalid_input");
       setFieldError(!priceMinor ? "priceMinor" : "onHand");
@@ -177,7 +177,7 @@ export function ProductEditForm({
         ...(editableDescription && { description, descriptionLocale }),
         slug,
         priceMinor,
-        ...(trackingEnabled && { onHand }),
+        ...(trackingEnabled && onHand !== null && { onHand }),
         saleEnabled,
         featuredOffer,
         expectedRevision: revision,

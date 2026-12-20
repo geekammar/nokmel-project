@@ -32,9 +32,9 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   await openQuickProduct(page);
   const title = "شاي " + randomUUID().slice(0, 8);
   await page.getByLabel("اسم المنتج", { exact: true }).fill(title);
-  await page.locator("#new-product-price").fill("15.00");
+  await page.locator("#new-product-price").fill("12,50");
   const stock = page.locator("#new-product-stock");
-  if (await stock.count()) await stock.fill("4");
+  if (await stock.count()) await stock.fill("٤");
   await expect(page.locator("#new-product-slug")).toBeHidden();
   // An English description can belong to an Arabic name, independent of the interface.
   await page.locator("details").filter({ has: page.locator("#new-product-name-locale") }).locator("summary").click();
@@ -47,7 +47,11 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   const ids: string[] = [],
     keys: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) creates++;
+    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) {
+      creates++;
+      expect(req.postDataJSON().priceMinor).toBe(1250);
+      if (req.postDataJSON().onHand !== undefined) expect(req.postDataJSON().onHand).toBe(4);
+    }
   });
   await page.route("**/api/stores/*/products/*/publish", async (route) => {
     const response = await route.fetch();
@@ -73,6 +77,34 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   expect(ids[0]).toBe(ids[1]);
   expect(keys[0]).toBeTruthy();
   expect(keys[0]).toBe(keys[1]);
+});
+
+test("does not replay or publish a mismatched legacy price checkpoint", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openQuickProduct(page);
+  await page.locator("#new-product-name").fill("سعر تجريبي");
+  await page.locator("#new-product-price").fill("12,50");
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).some(key =>
+    key.startsWith("nokmel:quick-product:") && sessionStorage.getItem(key)?.includes("12,50")))).toBeTruthy();
+  await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") &&
+      sessionStorage.getItem(key)?.includes("12,50"))!;
+    sessionStorage.setItem(key + ":recovery", JSON.stringify({
+      intent: "publish", createKey: crypto.randomUUID(), publishKey: crypto.randomUUID(),
+      input: { name: "سعر تجريبي", nameLocale: "ar", description: "", descriptionLocale: "ar", priceMinor: 125000, imageMediaIds: [] },
+    }));
+  });
+  const writes: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && /\/products(?:$|\/)/.test(req.url())) writes.push(req.url()); });
+  await page.reload();
+  await expect(page.getByText(/سعر المحاولة السابقة مختلف/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "إعادة المحاولة" })).toBeDisabled();
+  await page.locator("form.product-create-form, .product-create-actions").last().evaluate(el =>
+    el.closest("form")?.requestSubmit());
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: /راجعت المنتجات/ }).click();
+  await expect(page.locator("#new-product-price")).toHaveValue("12,50");
+  await expect(page.locator("#new-product-price")).toBeEditable();
 });
 
 for (const failure of ["denied", "quota", "ignored-write"] as const) {
