@@ -821,6 +821,10 @@ test.each([
     const t = await tenant(admin, provider, { otherAreaFeeMinor: null });
     await pinStagingFixtureZone(t.storeId, t.zone.id);
     enableStagingAreaSuggestions();
+    // This injected Telegram provider never contacts Telegram; explicitly pin
+    // the protected Staging conversation scope to this test tenant.
+    vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true");
+    vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID", t.storeId);
     vi.stubEnv("CONVERSATIONS_ENABLED", "true");
     vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", t.storeId);
     const from = "500001";

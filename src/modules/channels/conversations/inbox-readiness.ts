@@ -1,3 +1,4 @@
+import { isProtectedRenderStaging, isSyntheticStagingConversation } from "@/shared/staging-conversations";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   channelConnections,
@@ -33,6 +34,7 @@ export type ConversationEndpointStatus =
 
 export type ConversationRouteReadiness = {
   featureEnabled: boolean;
+  dashboardOnly?: true;
   merchantRelayDisabled: boolean;
   storeBotFallbackEnabled: boolean;
   primary: RecipientRoute | "dashboard";
@@ -152,8 +154,9 @@ export async function loadConversationRouteReadiness(
     bindings.find((binding) => route === "store_bot" ? binding.storeBotId !== null : binding.notificationBotId !== null) ??
     null;
 
-  const merchantRelayDisabled = Boolean(policy?.merchantRelayDisabledAt);
-  const storeBotFallbackEnabled = policy?.storeBotFallbackEnabled === true;
+  const transportBlocked = isProtectedRenderStaging();
+  const merchantRelayDisabled = transportBlocked || Boolean(policy?.merchantRelayDisabledAt);
+  const storeBotFallbackEnabled = !transportBlocked && policy?.storeBotFallbackEnabled === true;
   const disabled = !featureEnabled || merchantRelayDisabled || store?.status !== "active";
 
   // One-action consent reuse requires the current owner's confirmed private-chat
@@ -198,7 +201,7 @@ export async function loadConversationRouteReadiness(
 
   const { eligibility, buyer } = await db.transaction(async (tx) => ({
     eligibility: await getRecipientEligibility(recipientReader(tx), storeId),
-    buyer: buyerId ? await buyerTelegramDestination(tx, storeId, buyerId) : null,
+    buyer: buyerId && !transportBlocked ? await buyerTelegramDestination(tx, storeId, buyerId) : null,
   }));
 
   const [delivery] = await db.select({
@@ -210,9 +213,10 @@ export async function loadConversationRouteReadiness(
 
   return {
     featureEnabled,
+    ...(isSyntheticStagingConversation(storeId) ? { dashboardOnly: true as const } : {}),
     merchantRelayDisabled,
     storeBotFallbackEnabled,
-    primary: eligibility.primary,
+    primary: transportBlocked ? "dashboard" : eligibility.primary,
     notificationBot: notification.status === "ready" ? { ...notification, status: eligibility.notificationBot } : notification,
     storeBot: storeResult.status === "ready" ? { ...storeResult, status: eligibility.storeBot } : storeResult,
     buyerReply: { status: buyer ? "ready" : "unavailable" },

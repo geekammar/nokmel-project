@@ -47,6 +47,7 @@ export function StoreSettingsForm({
   labels,
   errors,
   disabled,
+  mediaAvailable = true,
   openAdvanced,
   conversationsEnabled,
 }: {
@@ -59,6 +60,7 @@ export function StoreSettingsForm({
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
   disabled: boolean;
+  mediaAvailable?: boolean;
   openAdvanced: boolean;
   conversationsEnabled: boolean;
 }) {
@@ -219,8 +221,8 @@ export function StoreSettingsForm({
         errors={errors}
         csrf={csrf}
         label={copy.cover}
-        hint={copy.coverHint}
-        disabled={!online || disabled || pending}
+        hint={mediaAvailable ? copy.coverHint : errorMessage(errors, "upload_disabled")}
+        disabled={!online || disabled || pending || !mediaAvailable}
       />
       {coverMediaId ? (
         <button className="button button-secondary" type="button" onClick={() => draft.change("coverMediaId", null)} disabled={disabled || pending}>

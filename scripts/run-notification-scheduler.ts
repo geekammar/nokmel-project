@@ -1,3 +1,4 @@
+import { blocksTelegramDuringStagingSimulation } from "../src/shared/staging-conversations";
 import { createDatabase } from "../src/db/create-database";
 import { expireManualPayments } from "../src/modules/payments";
 import { runNotificationScheduler } from "../src/modules/notifications";
@@ -8,7 +9,7 @@ import {
 } from "../src/modules/channels";
 
 async function main() {
-  if (process.env.NOTIFICATION_SCHEDULER_APPROVED !== "true") {
+  if (blocksTelegramDuringStagingSimulation() || process.env.NOTIFICATION_SCHEDULER_APPROVED !== "true") {
     process.exitCode = 2;
     console.error(
       JSON.stringify({ status: "blocked", reason: "notification_scheduler_not_approved" }),

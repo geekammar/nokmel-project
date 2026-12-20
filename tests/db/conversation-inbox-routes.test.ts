@@ -18,6 +18,7 @@ import {
   type IssuedSession,
 } from "../../src/modules/identity";
 import {
+  appendReply,
   openOrReuseAndAppend,
   type ConversationActor,
 } from "../../src/modules/conversations";
@@ -31,6 +32,11 @@ import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversat
 import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
 import { POST as retryRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/[messageId]/retry/route";
 import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
+import {
+  buyerRelayRoute, createTelegramProvider, deliverTelegramConversationMessage, runTelegramConversationWorker,
+} from "../../src/modules/channels";
+import { POST as pairingRoute } from "../../src/app/api/stores/[storeId]/conversations/telegram-pairing/route";
+import { POST as schedulerRoute } from "../../src/app/api/internal/notifications/scheduler/route";
 import { TelegramProviderError } from "../../src/modules/channels/telegram-provider";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
 import { seedConversationFixture } from "../fixtures/conversations";
@@ -318,6 +324,82 @@ test("C05: dashboard reply reaches the buyer immediately without a merchant bot 
   );
   expect(delivered.status).toBe(200);
   expect((await delivered.json()).messages.at(-1)).toMatchObject({ delivery: { status: "sent" } });
+});
+
+test("protected Staging saves one scoped reply but never sends, requeues or claims Telegram work", async () => {
+  const storeId = f.first.storeId;
+  const { message } = await buyerConversation(f.buyer);
+  const conversationId = message.conversationId;
+  const actor = f.first.actor;
+  const existingRoute = await state.db.transaction(tx => buyerRelayRoute(tx, storeId, f.buyer.buyerId));
+  expect(existingRoute.kind).toBe("relay");
+  const { message: queued } = await appendReply(state.db, {
+    storeId, actor, conversationId, parentId: message.id, text: "Pending legacy fixture reply",
+    source: { kind: "dashboard", operationKey: randomUUID() }, route: existingRoute,
+  });
+  expect(queued.delivery.status).toBe("pending");
+
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true");
+  vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID", storeId);
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", storeId);
+  try {
+    const base = `/api/stores/${storeId}/conversations`;
+    const detailPath = `${base}/${conversationId}`;
+    const params = { params: Promise.resolve({ storeId, conversationId }) };
+    const storeParams = { params: Promise.resolve({ storeId }) };
+    const body = { parentId: message.id, text: "Synthetic dashboard reply", operationKey: randomUUID() };
+
+    const inbox = await inboxRoute(request(base, { auth: firstAuth.cookie }), storeParams);
+    expect(inbox.status).toBe(200);
+    expect(await inbox.json()).toMatchObject({ readiness: { dashboardOnly: true, primary: "dashboard" } });
+
+    const sent = await messageRoute(request(`${detailPath}/messages`, { method: "POST", body, auth: firstAuth.cookie }), params);
+    expect(sent.status).toBe(200);
+    const result = await sent.json();
+    expect(result).toMatchObject({
+      replayed: false, message: { text: body.text, delivery: { status: "failed", failure: "no_route" } },
+    });
+    const replay = await messageRoute(request(`${detailPath}/messages`, { method: "POST", body, auth: firstAuth.cookie }), params);
+    expect(await replay.json()).toMatchObject({ replayed: true, message: { id: result.message.id } });
+
+    const latest = await detailRoute(request(detailPath, { auth: firstAuth.cookie }), params);
+    expect(await latest.json()).toMatchObject({
+      readiness: { dashboardOnly: true, buyerReply: { status: "unavailable" } },
+      messages: expect.arrayContaining([expect.objectContaining({ id: result.message.id, text: body.text })]),
+    });
+
+    const retry = await retryRoute(request(`${detailPath}/messages/${result.message.id}/retry`, {
+      method: "POST", body: { operationKey: randomUUID() }, auth: firstAuth.cookie,
+    }), { params: Promise.resolve({ storeId, conversationId, messageId: result.message.id }) });
+    expect(retry.status).toBe(503);
+    const pairing = await pairingRoute(request(`${base}/telegram-pairing`, {
+      method: "POST", body: { action: "test", route: "store_bot" }, auth: firstAuth.cookie,
+    }), storeParams);
+    expect(pairing.status).toBe(503);
+    expect((await schedulerRoute(request("/api/internal/notifications/scheduler", { method: "POST" }))).status).toBe(503);
+
+    const otherStore = f.second.storeId;
+    const sibling = await inboxRoute(request(`/api/stores/${otherStore}/conversations`, { auth: secondAuth.cookie }), {
+      params: Promise.resolve({ storeId: otherStore }),
+    });
+    expect(sibling.status).toBe(404);
+    expect((await inboxRoute(request(base, { auth: secondAuth.cookie }), storeParams)).status).toBe(403);
+
+    const provider = createTelegramProvider();
+    await deliverTelegramConversationMessage(state.db, provider, storeId, queued.id);
+    await expect(runTelegramConversationWorker(state.db, provider)).resolves.toBeUndefined();
+    const [delivery] = await state.db.select().from(conversationDeliveries)
+      .where(eq(conversationDeliveries.messageId, result.message.id));
+    expect(delivery).toMatchObject({ destination: null, routeStamp: null, status: "failed", failure: "no_route", attempts: 0 });
+    const [old] = await state.db.select().from(conversationDeliveries)
+      .where(eq(conversationDeliveries.messageId, queued.id));
+    expect(old).toMatchObject({ status: "pending", attempts: 0, claimToken: null });
+    expect(state.send).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test("C17: history pages by immutable seq and close/reopen keeps the transcript", async () => {

@@ -78,6 +78,7 @@ export function ConversationInbox({
         ) : null}
       </div>
 
+      {readiness.dashboardOnly ? <p className="form-notice" role="status">{copy.stagingDashboardOnly}</p> : null}
       {readOnly ? (
         <p className="form-notice" role="status">
           <ToneIcon tone="warning" />

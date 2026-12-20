@@ -69,7 +69,7 @@ export default async function ProductEditPage({
       </div>
       <ProductEditForm
         key={product.id}
-        mediaAvailable={mediaUploadsEnabled()}
+        mediaAvailable={mediaUploadsEnabled(storeId)}
         trackingEnabled={salesProcess.inventoryTrackingEnabled}
         primaryLocale={settings.defaultLocale}
         storeId={storeId}
