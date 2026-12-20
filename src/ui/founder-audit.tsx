@@ -7,7 +7,7 @@ export type FounderAuditItemView = {
   occurredAt: string;
   action: FounderAuditAction;
   reason: FounderAuditReason;
-  invitationRole: "owner" | "member" | null;
+  invitationRole: "owner" | "member" | "viewer" | null;
 };
 
 export function FounderAuditList({

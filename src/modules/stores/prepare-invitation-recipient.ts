@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { invitationRecipientProofs, invitations } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
-import { AppError, assertUuid, isSupportedMerchantRole, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "../identity";
+import { AppError, assertUuid, isMerchantWriter, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { createRecipientProof } from "./invitation-recipient-proof";
 import { assertPendingInvitation, invitationStatus, type InvitationStatus } from "./issue-invitation";
@@ -34,7 +34,7 @@ export async function prepareInvitationRecipient(
     if (existing && (existing.invitationId !== invitationId || existing.storeId !== storeId || !row)) {
       throw new AppError("conflict", 409);
     }
-    if (!row || !isSupportedMerchantRole(row.role)) throw new AppError("not_found", 404);
+    if (!row || !isMerchantWriter(row.role)) throw new AppError("not_found", 404);
     const { id, email, role, expiresAt } = row;
     const invitation = { id, email, role, expiresAt, status: invitationStatus(row, now) };
     if (existing) return { invitation, token: null, verificationCode: null, replayed: true };

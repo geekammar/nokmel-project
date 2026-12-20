@@ -8,7 +8,7 @@ import {
   assertUuid,
   generateOpaqueToken,
   hashToken,
-  isSupportedMerchantRole,
+  isMerchantWriter,
   lockAdminSession,
   lockFounder,
   normalizeEmail,
@@ -102,7 +102,7 @@ async function writeInvitation(
       const usedDefault = input.ttlHours === undefined || input.ttlHours === null || input.ttlHours === "";
       const replayTtl = existing.ttlHours === undefined && usedDefault
         ? 72 : ttlHours;
-      if (!stored || !isSupportedMerchantRole(stored.role) || stored.storeId !== storeId
+      if (!stored || !isMerchantWriter(stored.role) || stored.storeId !== storeId
         || stored.expiresAt.getTime() - stored.createdAt.getTime() !== replayTtl * 3_600_000
         || ("previousInvitationId" in intent
           ? existing.previousInvitationId !== intent.previousInvitationId
@@ -131,7 +131,7 @@ async function writeInvitation(
     const { now } = await lockAdminSession(tx, admin, true);
     if (previous) assertPendingInvitation(previous, now);
     const recipient = replacing ? previous : intent;
-    if (!recipient || !isSupportedMerchantRole(recipient.role)) throw new AppError("not_found", 404);
+    if (!recipient || !isMerchantWriter(recipient.role)) throw new AppError("not_found", 404);
     const { email, role } = recipient;
     const [pending] = await tx.select({ id: invitations.id }).from(invitations).where(and(
       eq(invitations.storeId, storeId), eq(invitations.email, email),

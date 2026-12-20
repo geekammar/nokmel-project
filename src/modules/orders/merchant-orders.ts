@@ -15,6 +15,7 @@ import {
   AppError,
   assertUuid,
   requireMerchantWorkspaceAccess,
+  isMerchantWriter,
   type MerchantAccess,
   type Principal,
 } from "../identity";
@@ -197,7 +198,8 @@ export async function getMerchantOrder(
   if (!detail) throw new AppError("not_found", 404);
   return {
     ...detail,
-    canOperate: access.storeStatus === "active",
+    canOperate: access.storeStatus === "active" && isMerchantWriter(access.role),
+    availableCommands: isMerchantWriter(access.role) ? detail.availableCommands : [],
     access: { role: access.role, storeStatus: access.storeStatus },
   };
 }

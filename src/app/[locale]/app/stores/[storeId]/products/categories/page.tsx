@@ -6,6 +6,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listCategories } from "@/modules/catalog";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
+import { isMerchantWriter } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { CategoryManager } from "@/ui/category-manager";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -19,7 +20,7 @@ export default async function MerchantCategoriesPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/products/categories">) {
   const { locale, storeId } = await params;
   const query = await searchParams;
-  const fromProduct = query.from === "product";
+  let fromProduct = query.from === "product";
   if (!isLocale(locale)) notFound();
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
   const categoriesHref = `${productsHref}/categories`;
@@ -32,11 +33,14 @@ export default async function MerchantCategoriesPage({
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
+  let viewer: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   let categories;
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     storeStatus = settings.access.storeStatus;
+    viewer = !isMerchantWriter(settings.access.role);
+    if (viewer) fromProduct = false;
     categories = await listCategories(db, principal, storeId);
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
@@ -47,7 +51,7 @@ export default async function MerchantCategoriesPage({
 
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
-  const readOnly = storeStatus === "suspended";
+  const readOnly = storeStatus === "suspended" || viewer;
 
   return (
     <div className="workspace-stack">

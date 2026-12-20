@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import {
   assertUuid,
+  isMerchantWriter,
   requireMerchantWorkspaceAccess,
   type Principal,
 } from "../identity";
@@ -74,8 +75,8 @@ export type NotificationDeliveryOverview = {
 
 function attemptView(
   attempt: NotificationBotAttempt | null,
-  bot: NotificationBot,
   now: Date,
+  canManageLink: boolean,
 ): NotificationAttemptView | null {
   if (!attempt) return null;
   const pending =
@@ -88,7 +89,7 @@ function attemptView(
     expiresAt: attempt.expiresAt,
     deepLink: null,
     candidate:
-      attempt.candidateTelegramUserId && attempt.candidateChatId
+      canManageLink && attempt.candidateTelegramUserId && attempt.candidateChatId
         ? {
             username: attempt.candidateUsername,
             displayName: attempt.candidateDisplayName,
@@ -124,7 +125,7 @@ export async function getNotificationDeliveryOverview(
   now = new Date(),
 ): Promise<NotificationDeliveryOverview> {
   const storeId = assertUuid(storeIdValue, "storeId");
-  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
 
   const [bot] = await db
     .select()
@@ -203,7 +204,7 @@ export async function getNotificationDeliveryOverview(
           lastTestErrorCode: bot.lastTestErrorCode,
         }
       : null,
-    attempt: bot ? attemptView(attempt, bot, now) : null,
+    attempt: bot ? attemptView(attempt, now, isMerchantWriter(access.role)) : null,
     target: target
       ? { id: target.id, active: target.active, generation: target.generation }
       : null,

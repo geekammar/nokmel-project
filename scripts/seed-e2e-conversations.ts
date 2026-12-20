@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { seedViewerTelegramAttempts } from "../tests/fixtures/viewer-telegram";
 import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtures/founder-mfa";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
@@ -10,6 +11,8 @@ import {
   conversationTelegramBindings,
   conversations,
   notificationBots,
+  memberships,
+  users,
 } from "../src/db/schema";
 import type { Transaction } from "../src/db/types";
 import { encryptChannelSecret } from "../src/modules/channels/secret-box";
@@ -23,6 +26,7 @@ import type {
 import {
   authenticateSession,
   bootstrapFirstAdmin,
+  hashPassword,
 } from "../src/modules/identity";
 import {
   createCategory,
@@ -232,6 +236,22 @@ async function main() {
   }
 
   const inbox = await createStoreWithOwner("Inbox Store", "inbox-a@example.test");
+  // This script refuses non-loopback databases: this viewer never provisions a
+  // real merchant account or uses the Founder invitation path.
+  const [viewer] = await db.insert(users).values({
+    email: "inbox-viewer@example.test", passwordHash: await hashPassword(password),
+  }).returning({ id: users.id });
+  await db.insert(memberships).values({ storeId: inbox.storeId, userId: viewer.id, role: "viewer" });
+  const linking = await createStoreWithOwner("Private Linking Fixture", "linking-owner@example.test");
+  await db.insert(memberships).values({ storeId: linking.storeId, userId: viewer.id, role: "viewer" });
+  await activateStore(linking.storeId);
+  await db.transaction(async (tx) => {
+    const storeBot = await createBot(tx, linking.storeId, linking.ownerUserId, "880010");
+    const notificationBot = await createNotificationBot(tx, linking.storeId, linking.ownerUserId, "880011");
+    await seedViewerTelegramAttempts(tx, {
+      storeId: linking.storeId, connectionId: storeBot.id, botId: notificationBot.id,
+    });
+  });
   const other = await createStoreWithOwner("Other Store", "inbox-b@example.test");
   const readOnly = await createStoreWithOwner("Read-only Store", "inbox-readonly@example.test");
 
