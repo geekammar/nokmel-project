@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { myStoreCopy } from "@/i18n/my-store";
+import { notificationsCopy } from "@/i18n/notifications";
+import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
+import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { conversationInboxHref } from "@/ui/conversation-context";
 import type { DashboardCopy } from "@/i18n/dashboard";
 import type { ActiveHome, DraftHome, SetupStepKey } from "./home-view-model";
@@ -124,6 +128,11 @@ export function DraftSetupSection({
   storeId: string;
 }) {
   const setup = copy.home.setup;
+  const sales = myStoreCopy[locale];
+  const assistant = notificationsCopy[locale];
+  const methods = model.checkout.paymentMethods.map((method) => method === "cod" ? sales.cod : sales.wallet);
+  const paymentDetail = model.checkout.pickupPaymentBlocked ? sales.pickupBlocked
+    : methods.length ? new Intl.ListFormat(locale).format(methods) : sales.noPayment;
   const base = `/${locale}/app/stores/${storeId}`;
   const next = model.next;
   const nextTexts = stepTexts(copy, next.key, model.steps.catalogNeedsCategory, model.steps.botState);
@@ -212,25 +221,39 @@ export function DraftSetupSection({
             </li>
           ))}
           <li>
-            <Link className="home-step home-step-optional" href={`${base}/settings/telegram`}>
+            <Link className="home-step home-step-optional" href={`${base}/settings/telegram?return=merchant#notifications-title`}>
               <span className="home-step-icon" aria-hidden="true">
                 <StepIcon state="pending" />
               </span>
               <span className="home-step-main">
                 <span className="home-step-label">
-                  {setup.notificationBot.label}{" "}
+                  {assistant.assistantLabel}{" "}
                   <span className="home-step-optional-badge">{setup.optional}</span>
                 </span>
                 <span className="home-step-detail">{setup.notificationBot.detail}</span>
                 <span className="home-step-state">
-                  {model.notificationBotSet
-                    ? setup.notificationBot.set
-                    : setup.notificationBot.unset}
+                  {model.assistantState === "unconfigured"
+                    ? assistant.connectionStates.unconfigured
+                    : assistant.states[model.assistantState]}
                 </span>
               </span>
             </Link>
           </li>
         </ol>
+        <details className="merchant-field-group home-checkout-review" open={methods.length === 0}>
+          <summary>{setup.checkoutReview}</summary>
+          <ul className="settings-list">
+            <li>
+              <SettingsNavigationRow href={`${base}/settings/payments`}
+                title={copy.settings.payments.title} description={paymentDetail} />
+            </li>
+            <li>
+              <SettingsNavigationRow href={`${base}/settings/shipping`}
+                title={copy.settings.shipping.title}
+                description={shippingFulfillmentCopy[locale][model.checkout.fulfillment]} />
+            </li>
+          </ul>
+        </details>
         {model.allRequiredDone ? (
           <p className="home-completion" role="status">
             {setup.allRequiredDone} {setup.activationNote}
