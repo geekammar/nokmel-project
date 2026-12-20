@@ -6,6 +6,7 @@ import {
   AppError,
   assertUuid,
   requireMerchantWorkspaceAccess,
+  isMerchantWriter,
   type Principal,
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
@@ -30,6 +31,7 @@ export type SalesProcessSettings = {
 
 export type SalesProcessSettingsView = SalesProcessSettings & {
   storeStatus: "draft" | "active" | "suspended";
+  readOnly: boolean;
   pickupPaymentReady: boolean;
   inventoryReservations: {
     active: number;
@@ -100,6 +102,7 @@ export async function getSalesProcessSettings(
     inventoryTrackingReviewedAt: row.inventoryTrackingReviewedAt,
     settingsRevision: row.settingsRevision,
     storeStatus: access.storeStatus,
+    readOnly: access.storeStatus === "suspended" || !isMerchantWriter(access.role),
     pickupPaymentReady: row.fulfillmentMethod !== "pickup" || walletReady,
     inventoryReservations: {
       active: reservationRows[0]?.active ?? 0,

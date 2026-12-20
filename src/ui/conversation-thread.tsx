@@ -1,5 +1,6 @@
 "use client";
 
+import type { ConversationReadOnlyReason } from "@/shared/conversation-availability";
 import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import { ApiClientError, getJson, postJson } from "./api";
@@ -22,7 +23,7 @@ type HistoryResponse = {
   nextCursor: string | null;
   readiness: RouteReadinessDto;
   readOnly: boolean;
-  readOnlyReason: "draft" | "suspended" | null;
+  readOnlyReason: ConversationReadOnlyReason;
 };
 
 type SendResponse = {
@@ -90,7 +91,7 @@ export function ConversationThread({
   initialNextCursor: string | null;
   initialBuyerRouteReady: boolean;
   readOnly: boolean;
-  readOnlyReason: "draft" | "suspended" | null;
+  readOnlyReason: ConversationReadOnlyReason;
 }) {
   const [conversation, setConversation] = useState(initialConversation);
   const [messages, setMessages] = useState(initialMessages);
@@ -358,7 +359,7 @@ export function ConversationThread({
             </button>
           ) : null}
         </div>
-        {readOnly ? <p className="form-notice">{readOnlyReason === "draft" ? copy.draftReadOnly : copy.detail.readOnly}</p> : null}
+        {readOnly ? <p className="form-notice">{readOnlyReason === "viewer" ? copy.viewerReadOnly : readOnlyReason === "draft" ? copy.draftReadOnly : copy.detail.readOnly}</p> : null}
         <div role="status" className="conversation-history-notice">{historyNotice}</div>
         {historyError ? <StateMessage kind="error">{error.text}</StateMessage> : null}
         <div ref={history} className="conversation-history" role="region"

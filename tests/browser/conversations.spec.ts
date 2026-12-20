@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
+import { viewerTelegramFixture } from "../fixtures/viewer-telegram";
 import { appendReply } from "../../src/modules/conversations";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -705,6 +706,75 @@ test("duplicate dashboard submit is idempotent in the browser", async ({ page })
   await page.reload();
   await page.waitForFunction(() => document.querySelector(".composer"));
   await expect(page.getByText("رسالة تكرار واحدة فقط")).toHaveCount(1);
+});
+
+for (const locale of ["ar", "en"] as const) {
+  test(`active-store viewer remains read only after refreshing messages (${locale})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page, "inbox-viewer@example.test", locale);
+    await openStore(page, stores.inbox[locale], locale);
+    await openConversations(page, locale);
+    const roleNotice = locale === "ar" ? "يمكنك مراجعة الرسائل دون الرد" : "You can review messages but cannot reply";
+    await expect(page.getByText(roleNotice, { exact: false })).toBeVisible();
+    await openFirstMatching(page, locale === "ar" ? "منتج: شاي المزرعة" : "Product: Farm tea");
+    await expect(page.getByText(roleNotice, { exact: false })).toBeVisible();
+    await expect(page.getByLabel(labels[locale].composer)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: labels[locale].close, exact: true })).toHaveCount(0);
+    const refresh = page.getByRole("button", { name: locale === "ar" ? "تحديث المحادثة" : "Refresh conversation", exact: true });
+    const read = page.waitForResponse(res => res.request().method() === "GET"
+      && res.url().includes(`/api/stores/${storeIdOf(page)}/conversations/`));
+    await refresh.click();
+    const response = await read;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ readOnly: true, readOnlyReason: "viewer" });
+    await expect(page.getByLabel(labels[locale].composer)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: labels[locale].close, exact: true })).toHaveCount(0);
+    await expectNoHorizontalScroll(page, 390);
+  });
+}
+
+test("viewer never receives temporary Telegram linking material in JSON or the server-rendered payload", async ({ browser }) => {
+  let settingsPath: string;
+  let channelPath: string;
+  const owner = await browser.newContext();
+  try {
+    const page = await owner.newPage();
+    await login(page, "linking-owner@example.test", "en");
+    await openStore(page, "Private Linking Fixture", "en");
+    const storeId = storeIdOf(page);
+    settingsPath = `/en/app/stores/${storeId}/settings/telegram`;
+    channelPath = `/api/stores/${storeId}/channel`;
+    const [html, channel] = await Promise.all([owner.request.get(settingsPath), owner.request.get(channelPath)]);
+    expect(html.status()).toBe(200);
+    expect(await html.text()).toContain(viewerTelegramFixture.storefront);
+    expect(channel.status()).toBe(200);
+    expect(await channel.text()).toContain(viewerTelegramFixture.storefront);
+  } finally {
+    await owner.close();
+  }
+
+  const viewer = await browser.newContext();
+  try {
+    const page = await viewer.newPage();
+    await login(page, "inbox-viewer@example.test", "en");
+    const [html, channel] = await Promise.all([viewer.request.get(settingsPath), viewer.request.get(channelPath)]);
+    expect(html.status()).toBe(200);
+    expect(channel.status()).toBe(200);
+    const serverPayload = await html.text();
+    const channelRaw = await channel.text();
+    expect(serverPayload).toContain("Your access to this store is read only.");
+    // The raw document includes Next's serialized Server Component props, so
+    // CSS-disabled/hidden controls alone cannot satisfy this assertion.
+    for (const marker of Object.values(viewerTelegramFixture)) {
+      expect(serverPayload).not.toContain(marker);
+      expect(channelRaw).not.toContain(marker);
+    }
+    expect(JSON.parse(channelRaw)).toMatchObject({ status: {
+      attempt: { state: "candidate_recorded", deepLink: null, candidate: null },
+    } });
+  } finally {
+    await viewer.close();
+  }
 });
 
 test("read-only store can review but cannot reply and the server rejects the write", async ({ page }) => {

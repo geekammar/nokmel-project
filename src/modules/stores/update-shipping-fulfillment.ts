@@ -7,6 +7,7 @@ import {
   AppError,
   assertUuid,
   requireMerchantWorkspaceAccess,
+  isMerchantWriter,
   type Principal,
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
@@ -37,6 +38,7 @@ export type ShippingFulfillmentSettingsView = {
   defaultGroupId: string | null;
   settingsRevision: number;
   storeStatus: "draft" | "active" | "suspended";
+  readOnly: boolean;
   wallet: { enabled: boolean; ready: boolean };
 };
 
@@ -160,6 +162,7 @@ export async function getShippingFulfillmentSettings(
     defaultGroupId: pricingMode === "area" ? row.telegramDefaultZoneId : null,
     settingsRevision: row.settingsRevision,
     storeStatus: access.storeStatus,
+    readOnly: access.storeStatus === "suspended" || !isMerchantWriter(access.role),
     wallet: {
       enabled: wallet.enabled,
       ready: wallet.enabled && Boolean(wallet.recipientName && wallet.recipientPhone),

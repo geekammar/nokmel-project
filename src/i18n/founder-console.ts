@@ -350,6 +350,7 @@ const en = {
     roles: {
       owner: "Owner",
       member: "Member",
+      viewer: "Read-only viewer",
     },
     actions: {
       "founder.mfa.enroll": "Founder enrolled authenticator",
@@ -708,6 +709,7 @@ const ar: Copy = {
     roles: {
       owner: "مالك",
       member: "عضو",
+      viewer: "للقراءة فقط",
     },
     actions: {
       "founder.mfa.enroll": "تسجيل مصادقة المؤسس",
