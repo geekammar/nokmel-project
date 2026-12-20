@@ -132,7 +132,17 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
     await expect(page.locator(".order-next strong")).toHaveText(copy.review);
     await expect(page.getByText(copy.unpaid, { exact: false })).toBeVisible();
-    await expect(page.getByText("SYNTHETIC-WALLET-REFERENCE", { exact: true })).toBeVisible();
+    const reference = page.getByText("SYNTHETIC-WALLET-REFERENCE", { exact: true });
+    await expect(reference).toBeVisible();
+    const referenceRow = reference.locator("..");
+    // Latin evidence reads left-to-right but sits against the label's logical start.
+    await expect(reference).toHaveCSS("direction", "ltr");
+    await expect(referenceRow).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+    await expect.poll(() => reference.evaluate((el, rtl) => {
+      const text = el.getBoundingClientRect();
+      const row = el.closest("dd")!.getBoundingClientRect();
+      return Math.abs(rtl ? row.right - text.right : text.left - row.left);
+    }, locale === "ar")).toBeLessThan(2);
     await expect(page.locator(".badge-payment-wallet_verified")).toHaveCount(0);
     await expect(page.getByRole("button", { name: copy.accept, exact: true })).toHaveCount(0);
     await expect(page.getByText(copy.item, { exact: true })).toBeVisible();
@@ -159,7 +169,15 @@ for (const locale of ["ar", "en"] as const) {
         const field = document.querySelector(".payment-review textarea");
         return Boolean(field && Object.keys(field).some((key) => key.startsWith("__reactProps$")));
       });
+      await expect(reason).toHaveAccessibleDescription(locale === "ar" ? /3 أحرف/ : /3 characters/);
+      await reason.fill(" x ");
+      await expect(verify).toBeDisabled();
+      await page.context().setOffline(true);
       await reason.fill("Synthetic wallet match.");
+      await expect(verify).toBeDisabled();
+      await expect(reason).toBeEditable();
+      await page.context().setOffline(false);
+      await expect(reason).toHaveValue("Synthetic wallet match.");
       await expect(verify).toBeEnabled();
       // Simulate a concurrent edit after this operator loaded the review.
       await db.update(orders).set({ revision: order.revision + 1 }).where(eq(orders.id, order.id));

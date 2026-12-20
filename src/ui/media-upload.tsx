@@ -15,6 +15,7 @@ export function MediaUploadField({
   kind,
   currentMediaId,
   onUploaded,
+  onPendingChange,
   copy,
   errors,
   csrf,
@@ -27,6 +28,7 @@ export function MediaUploadField({
   kind: "store_cover" | "product_image";
   currentMediaId: string | null;
   onUploaded: (mediaId: string) => void;
+  onPendingChange?: (pending: boolean) => void;
   copy: CatalogCopy["common"];
   errors: Record<string, string>;
   csrf: string;
@@ -56,6 +58,7 @@ export function MediaUploadField({
       return;
     }
     setPending(true);
+    onPendingChange?.(true);
     try {
       for (const file of files) {
         onUploaded(await uploadMediaFile({ storeId, kind, file, csrf }));
@@ -65,6 +68,7 @@ export function MediaUploadField({
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
       setPending(false);
+      onPendingChange?.(false);
       event.target.value = "";
     }
   }

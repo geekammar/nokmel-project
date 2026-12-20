@@ -93,7 +93,7 @@ const ar: DashboardCopy = {
     readOnly: "المتجر موقوف. يمكنك مراجعة البيانات فقط.",
     setup: {
       nextStepTitle: "الخطوة التالية",
-      stepsTitle: "خطوات الإعداد",
+      stepsTitle: "خطوات الإعداد الأخرى",
       allRequiredDone: "الهوية والكتالوج وبوت المتجر جاهزة. راجع المعاينة واختبر المتجر.",
       activationNote: "تفعيل المتجر للبيع قرار مراجعة مستقل، ولا يتم من هذه القائمة.",
       optional: "اختياري",
@@ -237,7 +237,7 @@ const en: DashboardCopy = {
     readOnly: "The store is suspended. You can review data only.",
     setup: {
       nextStepTitle: "Next step",
-      stepsTitle: "Setup steps",
+      stepsTitle: "Other setup steps",
       allRequiredDone: "The store identity, catalog and store bot are ready. Review the preview and test the store.",
       activationNote: "Activating the store for selling is a separate review decision, not made from this list.",
       optional: "Optional",

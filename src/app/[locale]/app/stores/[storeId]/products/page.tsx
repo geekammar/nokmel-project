@@ -106,26 +106,22 @@ export default async function MerchantProductsPage({
 
       {creating ? null : (
         <section className="panel" aria-labelledby="products-title">
-          <form key={JSON.stringify([search, productStatus ?? ""])} action={productsHref} method="get" role="search" aria-label={copy.products.catalogSearch.label}>
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="catalog-product-search">{copy.products.catalogSearch.label}</label>
-                <input id="catalog-product-search" type="search" name="q" dir="auto" maxLength={80} defaultValue={search} />
-              </div>
-              <div className="field">
-                <label htmlFor="catalog-product-status">{copy.products.catalogSearch.status}</label>
-                <select id="catalog-product-status" name="status" defaultValue={productStatus ?? ""}>
-                  <option value="">{copy.products.catalogSearch.all}</option>
-                  <option value="draft">{copy.labels.productStatus.draft}</option>
-                  <option value="published">{copy.labels.productStatus.published}</option>
-                  <option value="archived">{copy.labels.productStatus.archived}</option>
-                </select>
-              </div>
+          <form className="catalog-search-form" key={JSON.stringify([search, productStatus ?? ""])} action={productsHref} method="get" role="search" aria-label={copy.products.catalogSearch.label}>
+            <div className="field">
+              <label htmlFor="catalog-product-search">{copy.products.catalogSearch.label}</label>
+              <input id="catalog-product-search" type="search" name="q" dir="auto" maxLength={80} defaultValue={search} />
             </div>
-            <div className="button-row">
-              <button className="button button-secondary button-small" type="submit">{copy.products.catalogSearch.apply}</button>
-              {filtered ? <Link className="text-link" href={productsHref}>{copy.products.catalogSearch.reset}</Link> : null}
+            <div className="field">
+              <label htmlFor="catalog-product-status">{copy.products.catalogSearch.status}</label>
+              <select id="catalog-product-status" name="status" defaultValue={productStatus ?? ""}>
+                <option value="">{copy.products.catalogSearch.all}</option>
+                <option value="draft">{copy.labels.productStatus.draft}</option>
+                <option value="published">{copy.labels.productStatus.published}</option>
+                <option value="archived">{copy.labels.productStatus.archived}</option>
+              </select>
             </div>
+            <button className="button button-secondary button-small" type="submit">{copy.products.catalogSearch.apply}</button>
+            {filtered ? <Link className="text-link" href={productsHref}>{copy.products.catalogSearch.reset}</Link> : null}
           </form>
           {filtered && products.items.length === 0 ? (
             <p className="muted">{copy.products.catalogSearch.empty}</p>

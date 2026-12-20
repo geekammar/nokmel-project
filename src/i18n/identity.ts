@@ -108,8 +108,8 @@ export type IdentityCopy = {
     membershipStatus: Record<"active" | "revoked", string>;
     ttl: Record<"24" | "48" | "72" | "168", string>;
   };
-  /** Server error codes plus the client-only `network` (no response received). */
-  errors: Record<ErrorCode | "network", string>;
+  /** Server errors plus distinct client outcomes: not sent offline vs no response. */
+  errors: Record<ErrorCode | "network" | "offline_before_send", string>;
 };
 
 const ar: IdentityCopy = {
@@ -327,6 +327,7 @@ const ar: IdentityCopy = {
     webhook_unauthorized: "طلب تيليجرام غير مصرح.",
     webhook_invalid: "طلب تيليجرام غير صالح.",
     internal: "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+    offline_before_send: "أنت غير متصل. لم يُرسل التغيير. يمكنك إرساله عند عودة الاتصال.",
     network: "تعذّر الاتصال بالخادم. تحقّق من اتصالك بالإنترنت ثم أعد المحاولة؛ ما أدخلته محفوظ في النموذج.",
   },
 };
@@ -546,6 +547,7 @@ const en: IdentityCopy = {
     webhook_unauthorized: "The Telegram request was not authorized.",
     webhook_invalid: "The Telegram request was invalid.",
     internal: "An unexpected error occurred. Try again later.",
+    offline_before_send: "You’re offline. No change was sent. Try again when connected.",
     network: "Couldn't reach the server. Check your internet connection and try again; what you entered is still in the form.",
   },
 };

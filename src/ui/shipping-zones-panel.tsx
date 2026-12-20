@@ -1,5 +1,6 @@
 "use client";
 
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiClientError, postJson } from "./api";
@@ -141,6 +142,7 @@ function ZoneRow({
   locale: "ar" | "en";
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [nameAr, setNameAr] = useState(zone.nameAr);
   const [nameEn, setNameEn] = useState(zone.nameEn);
   const [fee, setFee] = useState(moneyInputValue(zone.feeMinor));
@@ -153,7 +155,7 @@ function ZoneRow({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
+    if (!online || disabled || pending) return;
     const feeMinor = parseMoneyInput(fee);
     if (feeMinor === null) {
       setError(errorMessage(errors, "invalid_input"));
@@ -248,7 +250,7 @@ function ZoneRow({
             {enabled ? labels.enabled : labels.disabled}
           </span>
           {disabled ? null : (
-            <button className="button button-small button-secondary" type="submit" disabled={pending}>
+            <button className="button button-small button-secondary" type="submit" disabled={!online || pending}>
               {pending ? common.saving : copy.saveZone}
             </button>
           )}
@@ -278,6 +280,7 @@ function AddZoneForm({
   locale: "ar" | "en";
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [nameAr, setNameAr] = useState("");
   const [nameEn, setNameEn] = useState("");
   const [fee, setFee] = useState("");
@@ -290,6 +293,7 @@ function AddZoneForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!online || pending) return;
     const feeMinor = parseMoneyInput(fee);
     if (feeMinor === null) {
       setError(errorMessage(errors, "invalid_input"));
@@ -380,7 +384,7 @@ function AddZoneForm({
         </label>
       </div>
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
-      <button className="button button-small" type="submit" disabled={pending}>
+      <button className="button button-small" type="submit" disabled={!online || pending}>
         {pending ? common.adding : copy.add}
       </button>
     </form>

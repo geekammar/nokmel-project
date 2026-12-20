@@ -107,6 +107,17 @@ for (const locale of ["ar", "en"] as const) {
     await filters.getByRole("link", { name: labels.transfers }).click();
     await expect(page).toHaveURL(new RegExp(`${orders}\\?view=transfers$`));
     await expect(rows).toHaveCount(20);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const proofAction = rows.first().getByRole("link", { name: labels.openTransfer, exact: true });
+    await expect.poll(() => proofAction.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const bottomNav = document.querySelector(".store-nav")!.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= bottomNav.top;
+    })).toBe(true);
+    await rows.first().locator("summary").click();
+    await expect(rows.first().locator("details")).toHaveAttribute("open", "");
+    await page.setViewportSize({ width: 360, height: 800 });
     const transferFirst = await refs();
     const pickup = rows.filter({ has: page.getByRole("link", { name: "REVIEW-21", exact: true }) });
     await expect(pickup.locator(".badge-payment-wallet_under_review")).toHaveText(labels.underReview);

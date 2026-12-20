@@ -8,6 +8,7 @@
 }
 
 .item:global(.product-list-item) {
+  position: relative;
   display: grid;
   grid-template-columns: 3.25rem minmax(0, 1fr) auto;
   align-items: center;
@@ -115,16 +116,19 @@ a.name:hover {
   line-height: 1.5;
 }
 
-.action {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
+.name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
 }
 
-.actionLink {
-  min-block-size: 44px;
-  white-space: nowrap;
+.name:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
+
+.editIcon { color: var(--link); pointer-events: none; }
 
 .empty {
   margin: 0;
@@ -132,7 +136,7 @@ a.name:hover {
 
 @media (max-width: 47.99rem) {
   .item:global(.product-list-item) {
-    grid-template-columns: 3rem minmax(0, 1fr);
+    grid-template-columns: 3rem minmax(0, 1fr) auto;
     align-items: start;
   }
 
@@ -142,13 +146,7 @@ a.name:hover {
     block-size: 3rem;
   }
 
-  .action {
-    grid-column: 1 / -1;
-  }
 
-  .actionLink {
-    inline-size: 100%;
-  }
 }
 
 @media (max-width: 22.5rem) {

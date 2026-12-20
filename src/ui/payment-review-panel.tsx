@@ -136,9 +136,9 @@ export function PaymentReviewPanel({
         </div>
         <div>
           <dt>{evidence.kind === "reference" ? copy.reference : copy.screenshot}</dt>
-          <dd dir="auto">
+          <dd>
             {evidence.kind === "reference"
-              ? <bdi>{evidence.referenceText}</bdi>
+              ? <bdi dir="auto">{evidence.referenceText}</bdi>
               : (
                 <a
                   className="text-link"
@@ -171,7 +171,7 @@ export function PaymentReviewPanel({
             </div>
             <div>
               <dt>{copy.reason}</dt>
-              <dd dir="auto">{evidence.review.reason}</dd>
+              <dd><bdi dir="auto">{evidence.review.reason}</bdi></dd>
             </div>
           </>
         ) : null}
@@ -182,6 +182,7 @@ export function PaymentReviewPanel({
             <label htmlFor={`payment-reason-${evidence.evidenceId}`}>{copy.reason}</label>
             <textarea
               id={`payment-reason-${evidence.evidenceId}`}
+              aria-describedby={`payment-reason-hint-${evidence.evidenceId}`}
               rows={3}
               maxLength={300}
               minLength={3}
@@ -191,6 +192,7 @@ export function PaymentReviewPanel({
               disabled={disabled}
               dir="auto"
             />
+            <p className="form-note" id={`payment-reason-hint-${evidence.evidenceId}`}>{copy.reasonHint}</p>
           </div>
           {!evidence.late ? (
             <p className={rejecting ? "form-notice" : "form-note"}>
@@ -202,7 +204,7 @@ export function PaymentReviewPanel({
             <button
               className={`button${rejecting ? " button-secondary" : ""}`}
               type="submit"
-              disabled={disabled || reason.trim().length < 3}
+              disabled={disabled || !gate.online || reason.trim().length < 3}
             >
               {pending ? copy.saving : rejecting ? rejectLabel : verifyLabel}
             </button>

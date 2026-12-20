@@ -402,11 +402,17 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   const status = search.getByLabel("حالة النشر");
   await query.fill(productName);
   await status.selectOption("draft");
+  const filterBox = await status.boundingBox();
+  const submitBox = await search.getByRole("button", { name: "بحث", exact: true }).boundingBox();
+  // AR places the submit control on the left, beside (not touching) the status filter.
+  expect(filterBox!.x - (submitBox!.x + submitBox!.width)).toBeGreaterThanOrEqual(8);
+  expect(Math.abs(filterBox!.y + filterBox!.height - submitBox!.y - submitBox!.height)).toBeLessThan(2);
   await search.getByRole("button", { name: "بحث", exact: true }).click();
   await expect(page).toHaveURL(/status=draft/);
   const results = page.locator(".product-list-item");
   await expect(results).toHaveCount(1);
   await expect(results.first()).toContainText(productName);
+  await expect(results.first().getByRole("link")).toHaveCount(1);
   await expect(results.first()).toContainText(updatedCategoryName);
   await expectNoHorizontalScroll(page, 360);
 

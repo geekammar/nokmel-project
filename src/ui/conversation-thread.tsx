@@ -12,6 +12,8 @@ import type {
   RouteReadinessDto,
 } from "./conversation-types";
 import { errorMessage } from "./error-message";
+import { useMerchantOnline } from "./merchant-online";
+import { useWorkspaceSlot } from "./workspace-drafts";
 import { StateMessage } from "./state-message";
 
 type HistoryResponse = {
@@ -34,6 +36,9 @@ type StatusResponse = {
   version: number;
   conversation: ConversationDto;
 };
+
+type Submission = { text: string; parentId: string; operationKey: string };
+type ReplyDraft = { text: string; replyToId: string | null; attempt: Submission | null };
 
 type Action = "send" | "close" | "reopen" | "older" | "refresh";
 type HistoryPosition = "latest" | { element: Element; offset: number };
@@ -93,20 +98,23 @@ export function ConversationThread({
   const [buyerRouteReady, setBuyerRouteReady] = useState(initialBuyerRouteReady);
   const [availability, setAvailability] = useState({ readOnly: initialReadOnly, readOnlyReason: initialReadOnlyReason });
   const { readOnly, readOnlyReason } = availability;
-  const [draft, setDraft] = useState("");
-  const [replyToId, setReplyToId] = useState<string | null>(null);
+  const slot = useWorkspaceSlot<ReplyDraft>(`reply:${initialConversation.id}`);
+  const [retained] = useState(() => initialReadOnly ? undefined : slot.read());
+  const [draft, setDraft] = useState(retained?.text ?? "");
+  const [replyToId, setReplyToId] = useState<string | null>(retained?.replyToId ?? null);
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<{ action: Action; text: string } | null>(null);
   const [notice, setNotice] = useState<{ kind: "success" | "info" | "warning"; text: string } | null>(null);
   const [historyNotice, setHistoryNotice] = useState("");
   const busy = useRef(false);
-  const submission = useRef<{ text: string; parentId: string; operationKey: string } | null>(null);
+  const submission = useRef<Submission | null>(retained?.attempt ?? null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const history = useRef<HTMLDivElement | null>(null);
   const position = useRef<HistoryPosition | null>("latest");
   const statusButton = useRef<HTMLButtonElement | null>(null);
   const focusStatus = useRef(false);
 
+  const online = useMerchantOnline();
   const closed = conversation.status === "closed";
   const canWrite = !readOnly && !closed;
   const byId = new Map(messages.map((message) => [message.id, message]));
@@ -179,10 +187,16 @@ export function ConversationThread({
     submission.current = null;
   }
 
+  function retain(text: string, target: string | null) {
+    if (text.length) slot.write({ text, replyToId: target, attempt: submission.current });
+    else slot.clear();
+  }
+
   function changeDraft(value: string) {
     if (busy.current) return;
     setDraft(value);
     if (submission.current?.text !== value.trim()) resetSubmission();
+    retain(value, replyToId);
     setError(null);
     setNotice(null);
   }
@@ -191,6 +205,7 @@ export function ConversationThread({
     if (busy.current) return;
     if ((submission.current?.parentId ?? replyToId) !== message.id) resetSubmission();
     setReplyToId(message.id);
+    retain(draft, message.id);
     setError(null);
     setNotice(null);
     textarea.current?.focus();
@@ -198,7 +213,7 @@ export function ConversationThread({
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current || !canWrite) return;
+    if (!navigator.onLine || busy.current || !canWrite) return;
     const text = draft.trim();
     if (!text) {
       setError({ action: "send", text: copy.errors.text_required });
@@ -210,10 +225,13 @@ export function ConversationThread({
     }
     begin("send");
     submission.current ??= { text, parentId, operationKey: crypto.randomUUID() };
+    retain(draft, replyToId);
+    const submittedKey = submission.current.operationKey;
     try {
       const result = await postJson<SendResponse>(`${baseUrl}/messages`, submission.current, { csrf });
       setConversation(result.conversation);
       mergeHistory([result.message], true);
+      if (slot.read()?.attempt?.operationKey === submittedKey) slot.clear();
       setDraft("");
       setReplyToId(null);
       resetSubmission();
@@ -274,7 +292,7 @@ export function ConversationThread({
   }
 
   async function changeStatus(action: "close" | "reopen", fromComposer = false) {
-    if (busy.current || readOnly) return;
+    if (!navigator.onLine || busy.current || readOnly) return;
     begin(action);
     try {
       const result = await postJson<StatusResponse>(`${baseUrl}/status`, {
@@ -302,80 +320,16 @@ export function ConversationThread({
     <div className="conversation-thread" data-conversation-id={conversation.id}>
       <section className="panel thread-panel" aria-labelledby="thread-history-title">
         <div className="conversation-toolbar">
-          <div className="conversation-toolbar-state">
-            <ConversationStateBadge status={conversation.status} copy={copy} />
-            <span className="muted">
-              {copy.detail.lastActivity}:{" "}
-              <time dateTime={conversation.lastActivityAt}>
-                {formatConversationTime(conversation.lastActivityAt, locale)}
-              </time>
-            </span>
-          </div>
-          <div className="conversation-actions">
-            <button
-              className="button button-small button-secondary"
-              type="button"
-              onClick={refresh}
-              aria-disabled={pending !== null}
-              aria-busy={pending === "refresh"}
-            >
-              {pending === "refresh" ? copy.detail.refreshing : copy.detail.refresh}
+          <h2 id="thread-history-title">{copy.detail.historyTitle}</h2>
+          <div className="conversation-toolbar-state"><ConversationStateBadge status={conversation.status} copy={copy} /></div>
+          {canWrite ? (
+            <button className="button button-small button-secondary thread-jump-reply" type="button"
+              onClick={() => textarea.current?.focus()}>
+              {copy.composer.label}
             </button>
-            {!readOnly ? (
-              <button
-                ref={statusButton}
-                className="button button-small button-secondary"
-                type="button"
-                onClick={() => changeStatus(closed ? "reopen" : "close")}
-                aria-disabled={pending !== null}
-                aria-busy={pending === "close" || pending === "reopen"}
-              >
-                {closed
-                  ? pending === "reopen" ? copy.actions.reopening : copy.actions.reopen
-                  : pending === "close" ? copy.actions.closing : copy.actions.close}
-              </button>
-            ) : null}
-          </div>
+          ) : null}
         </div>
-
         {readOnly ? <p className="form-notice">{readOnlyReason === "draft" ? copy.draftReadOnly : copy.detail.readOnly}</p> : null}
-
-        <div className="section-heading-inline thread-heading">
-          <div>
-            <h2 id="thread-history-title">{copy.detail.historyTitle}</h2>
-            <p className="muted">{copy.detail.historyHint}</p>
-          </div>
-          <div className="conversation-actions">
-            {nextCursor || initialNextCursor ? (
-              <button
-                className="button button-small button-secondary"
-                type="button"
-                onClick={loadOlder}
-                aria-disabled={pending !== null || !nextCursor}
-                aria-busy={pending === "older"}
-              >
-                {pending === "older" ? copy.detail.olderLoading : nextCursor ? copy.detail.loadOlder : copy.detail.noOlder}
-              </button>
-            ) : null}
-            <button className="button button-small button-secondary" type="button"
-              onClick={() => {
-                const viewport = history.current;
-                if (viewport) {
-                  viewport.scrollTop = viewport.scrollHeight;
-                  viewport.focus({ preventScroll: true });
-                }
-              }}>
-              {copy.detail.latest}
-            </button>
-            {canWrite ? (
-              <button className="button button-small button-secondary" type="button"
-                onClick={() => textarea.current?.focus()}>
-                {copy.composer.label}
-              </button>
-            ) : null}
-          </div>
-        </div>
-
         <div role="status" className="conversation-history-notice">{historyNotice}</div>
         {historyError ? <StateMessage kind="error">{error.text}</StateMessage> : null}
         <div ref={history} className="conversation-history" role="region"
@@ -445,7 +399,7 @@ export function ConversationThread({
             className="button"
             type="button"
             onClick={() => changeStatus("reopen", true)}
-            aria-disabled={pending !== null}
+            aria-disabled={!online || pending !== null}
             aria-busy={pending === "reopen"}
           >
             {pending === "reopen" ? copy.actions.reopening : copy.actions.reopen}
@@ -457,10 +411,10 @@ export function ConversationThread({
             <label className="composer-label" htmlFor="conversation-reply">{copy.composer.label}</label>
             <span className="form-note" dir="ltr">{draft.length} / 1500</span>
           </div>
-          {replyTarget ? (
+          {replyToId ? (
             <div className="reply-context">
               <span>
-                {copy.composer.replyTo}: <span dir="auto">{truncate(replyTarget.text, 120)}</span>
+                {copy.composer.replyTo}: <span dir="auto">{replyTarget ? truncate(replyTarget.text, 120) : locale === "ar" ? "رسالة أقدم" : "An earlier message"}</span>
               </span>
               <button
                 className="text-link"
@@ -470,6 +424,7 @@ export function ConversationThread({
                   if (busy.current) return;
                   setReplyToId(null);
                   resetSubmission();
+                  retain(draft, null);
                   textarea.current?.focus();
                 }}
                 aria-label={copy.composer.cancelReply}
@@ -498,7 +453,7 @@ export function ConversationThread({
             <button
               className="button"
               type="submit"
-              aria-disabled={pending !== null || draft.trim().length === 0}
+              aria-disabled={!online || pending !== null || draft.trim().length === 0}
               aria-busy={pending === "send"}
             >
               {pending === "send" ? copy.composer.sending : copy.composer.send}
@@ -506,6 +461,57 @@ export function ConversationThread({
           </div>
         </form>
       )}
+      <section className="thread-tools" aria-label={copy.detail.options}>
+        <div className="conversation-actions">
+          {nextCursor || initialNextCursor ? (
+            <button
+              className="button button-small button-secondary"
+              type="button"
+              onClick={loadOlder}
+              aria-disabled={pending !== null || !nextCursor}
+              aria-busy={pending === "older"}
+            >
+              {pending === "older" ? copy.detail.olderLoading : nextCursor ? copy.detail.loadOlder : copy.detail.noOlder}
+            </button>
+          ) : null}
+          <button className="button button-small button-secondary" type="button"
+            onClick={() => {
+              const viewport = history.current;
+              if (viewport) {
+                viewport.scrollTop = viewport.scrollHeight;
+                viewport.focus();
+                viewport.scrollIntoView({ block: "nearest" });
+              }
+            }}>
+            {copy.detail.latest}
+          </button>
+          <button
+            className="button button-small button-secondary"
+            type="button"
+            onClick={refresh}
+            aria-disabled={pending !== null}
+            aria-busy={pending === "refresh"}
+          >
+            {pending === "refresh" ? copy.detail.refreshing : copy.detail.refresh}
+          </button>
+          {!readOnly ? (
+            <button
+              ref={statusButton}
+              className="button button-small button-secondary"
+              type="button"
+              onClick={() => changeStatus(closed ? "reopen" : "close")}
+              aria-disabled={!online || pending !== null}
+              aria-busy={pending === "close" || pending === "reopen"}
+            >
+              {closed
+                ? pending === "reopen" ? copy.actions.reopening : copy.actions.reopen
+                : pending === "close" ? copy.actions.closing : copy.actions.close}
+            </button>
+          ) : null}
+        </div>
+        <p className="form-note">{copy.detail.lastActivity}: <time dateTime={conversation.lastActivityAt}>{formatConversationTime(conversation.lastActivityAt, locale)}</time></p>
+        <p className="form-note">{copy.detail.historyHint}</p>
+      </section>
     </div>
   );
 }

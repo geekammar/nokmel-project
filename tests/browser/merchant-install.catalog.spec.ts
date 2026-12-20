@@ -12,6 +12,9 @@ for (const locale of ["ar", "en"] as const) {
     expect(manifestResponse.headers()["content-type"]).toContain("manifest+json");
     const manifest = await manifestResponse.json();
     expect(manifest).toMatchObject({ id: "/merchant-dashboard", start_url: `/${locale}/app`, scope: `/${locale}/app`, display: "standalone" });
+    expect(manifestResponse.headers()["cache-control"]).toContain("no-store");
+    const shortcut = `/${locale}/app/shortcuts/orders`;
+    expect(manifest.shortcuts).toEqual([{ name: ar ? "الطلبات" : "Orders", url: shortcut }]);
     for (const icon of manifest.icons) {
       const asset = await page.request.get(icon.src);
       expect(asset.ok()).toBeTruthy();
@@ -37,7 +40,7 @@ for (const locale of ["ar", "en"] as const) {
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
     });
     await page.locator(".store-account-menu > summary").click();
-    const help = page.getByRole("button", { name: ar ? "إضافة إلى الشاشة الرئيسية" : "Add to Home Screen" });
+    const help = page.getByRole("button", { name: ar ? "طريقة التثبيت على الهاتف" : "How to install on your phone" });
     const install = page.getByRole("button", { name: ar ? "تثبيت لوحة التاجر" : "Install merchant dashboard" });
     // Capture a native offer after hydration in this deterministic fixture.
     await expect(help.or(install)).toBeVisible();
@@ -74,11 +77,22 @@ for (const locale of ["ar", "en"] as const) {
     page.on("request", (request) => {
       if (request.method() !== "GET" && request.method() !== "HEAD") writes.push(request.url());
     });
+    // Scroll as a merchant would before saving; an offscreen status at the
+    // start of the document is not sufficient for a phone.
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await context.setOffline(true);
     await expect(page.getByRole("status").filter({ hasText: ar ? "أنت غير متصل" : "You’re offline" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: ar ? "أنت غير متصل" : "You’re offline" })).toBeInViewport();
+    expect(await page.evaluate(async () => await caches.keys())).toEqual([]);
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
     await context.setOffline(false);
     await expect(page.getByRole("status").filter({ hasText: ar ? "عاد الاتصال" : "Back online" })).toBeVisible();
     expect(writes).toEqual([]);
+    await page.goto(shortcut);
+    await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[a-f0-9-]+/orders$`));
+    const privatePage = await page.request.get(page.url());
+    expect(privatePage.headers()["cache-control"]).toContain("no-store");
     await page.locator(".store-account-menu > summary").click();
     const dormant = await context.newPage();
     await dormant.goto(page.url());
@@ -91,6 +105,11 @@ for (const locale of ["ar", "en"] as const) {
     await dormant.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(dormant).toHaveURL(new RegExp(`/${locale}/login`));
     await expect(dormant.locator(".store-shell")).toHaveCount(0);
+    const signedOutShortcut = await context.newPage();
+    await signedOutShortcut.goto(shortcut);
+    await expect(signedOutShortcut).toHaveURL(new RegExp(`/${locale}/login\\?next=`));
+    expect(new URL(signedOutShortcut.url()).searchParams.get("next")).toBe(shortcut);
+    await signedOutShortcut.close();
     await dormant.close();
     await page.goBack();
     await expect(page.locator(".store-shell")).toHaveCount(0);

@@ -118,6 +118,34 @@ function csrfFromCookie(cookie: string): string {
   return decodeURIComponent(value.slice("nokmel_csrf=".length));
 }
 
+test("keeps a private reply draft across inbox navigation without sending or browser storage", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await login(page, "inbox-a@example.test", "ar");
+  await openStore(page, stores.inbox.ar, "ar");
+  await openConversations(page, "ar");
+  await openFirstMatching(page, "منتج: شاي المزرعة");
+  const composer = page.getByLabel(labels.ar.composer);
+  const text = "هذه مسودة اختبار لا تُرسل";
+  let sends = 0;
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/messages")) sends++; });
+  const older = page.getByRole("button", { name: labels.ar.loadOlder });
+  await older.click();
+  await expect(page.locator(".message")).toHaveCount(31);
+  await page.locator(".message").first().getByRole("button").click();
+  await expect(page.locator(".reply-context")).toBeVisible();
+  await composer.fill(text);
+  await page.getByRole("link", { name: labels.ar.back }).click();
+  await openFirstMatching(page, "منتج: شاي المزرعة");
+  await expect(composer).toHaveValue(text);
+  await expect(page.locator(".reply-context")).toContainText("رسالة أقدم");
+  await page.locator(".reply-context button").click();
+  await expect(page.locator(".reply-context")).toHaveCount(0);
+  await expect(composer).toHaveValue(text);
+  expect(await page.evaluate(() => JSON.stringify([Object.entries(sessionStorage), Object.entries(localStorage)]))).not.toContain(text);
+  expect(sends).toBe(0);
+  await composer.fill("");
+});
+
 test("captures the light and dark inbox and detail in Arabic and English at mobile and desktop widths", async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   for (const locale of ["ar", "en"] as const) {
@@ -153,6 +181,13 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
       await page.setViewportSize({ width, height });
       await expect(page.locator(".conversation-row")).toHaveCount(5);
       await expect(page.getByTestId("waiting-count")).toHaveText("3");
+      if (width <= 412) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const first = page.locator(".conversation-row").first();
+        await expect.poll(() => first.evaluate(el =>
+          el.getBoundingClientRect().top + 44 <= document.querySelector(".store-nav")!.getBoundingClientRect().top,
+        )).toBe(true);
+      }
       await expectNoHorizontalScroll(page, width);
       await page.screenshot({
         path: testInfo.outputPath(`inbox-${locale}-${width}.png`),
@@ -170,6 +205,16 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
       await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
       await expectNoHorizontalScroll(page, width);
       await expect(nav.getByRole("link", { name: labels[locale].navConversations })).toHaveAttribute("aria-current", "page");
+      if (width <= 412) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const history = page.locator(".conversation-history");
+        await expect.poll(() => history.evaluate(el =>
+          el.getBoundingClientRect().top + 44 <= document.querySelector(".store-nav")!.getBoundingClientRect().top,
+        )).toBe(true);
+        await page.getByRole("button", { name: labels[locale].composer, exact: true }).click();
+        await expect(page.getByRole("textbox", { name: labels[locale].composer })).toBeFocused();
+        await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0); });
+      }
       await expect(page.locator(".delivery-unknown")).toBeVisible();
       await expect(page.locator(".delivery-unknown")).toContainText(
         locale === "ar" ? "نتيجة التسليم غير معروفة" : "Delivery result unknown",
@@ -340,6 +385,15 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await expect(unknown).toContainText("Delivery result unknown");
   await expect(unknown).toContainText("Telegram may have delivered this");
 
+  const composer = page.getByRole("textbox", { name: labels.en.composer });
+  await page.context().setOffline(true);
+  await composer.fill("Draft while offline");
+  await expect(page.getByRole("button", { name: labels.en.send })).toBeDisabled();
+  await expect(page.getByRole("button", { name: labels.en.close })).toBeDisabled();
+  await composer.press("Control+Enter");
+  await expect(composer).toHaveValue("Draft while offline");
+  await page.context().setOffline(false);
+  await expect(page.getByRole("button", { name: labels.en.send })).toBeEnabled();
   await sendReply(page, "en", "A dashboard reply without a merchant bot");
   await expect(page.locator(".message").last()).toContainText("A dashboard reply without a merchant bot");
   await expect(page.locator(".message").last()).toContainText("Sent to Telegram");
@@ -684,4 +738,31 @@ test("a store without a conversation-ready assistant shows the honest destinatio
   await expect(panel.getByText(/Customer conversations currently go to/)).toBeVisible();
   await expect(panel.getByText(/Dashboard only — Assistant: Not configured/)).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
+});
+
+test("a waiting-thread deep link survives signing in and returns to the same filtered inbox", async ({ browser }) => {
+  const source = await browser.newContext();
+  const page = await source.newPage();
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  const inbox = new URL(page.url()).pathname + "/conversations?view=waiting";
+  await page.goto(inbox);
+  const row = page.locator(".conversation-row").first();
+  await expect(row).toBeVisible();
+  await row.click();
+  await expectSettled(page).toHaveURL(/inboxView=waiting$/);
+  const target = new URL(page.url());
+  await source.close();
+
+  const fresh = await browser.newContext();
+  const resume = await fresh.newPage();
+  await resume.goto(target.pathname + target.search);
+  await expectSettled(resume).toHaveURL(/\/en\/login\?next=/);
+  expect(new URL(resume.url()).searchParams.get("next")).toBe(target.pathname + target.search);
+  await resume.getByLabel("Email").fill("inbox-a@example.test");
+  await resume.getByLabel("Password").fill(password);
+  await resume.getByRole("button", { name: "Sign in" }).click();
+  await expectSettled(resume).toHaveURL(target.href);
+  await expect(resume.getByRole("link", { name: labels.en.back })).toHaveAttribute("href", inbox);
+  await fresh.close();
 });

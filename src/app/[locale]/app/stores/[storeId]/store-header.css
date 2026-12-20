@@ -120,7 +120,7 @@
   .store-switcher,
   .store-account-menu { position: static; min-inline-size: 0; }
   .store-switcher { grid-column: 2; grid-row: 1; }
-  .store-account-menu { grid-column: 3; grid-row: 1; }
+  .store-account-menu { position: relative; grid-column: 3; grid-row: 1; }
   .store-switcher-list,
   .store-account-actions {
     position: absolute;
@@ -128,7 +128,7 @@
     max-inline-size: calc(100vw - 2rem);
   }
   .store-account-actions { inline-size: min(16rem, calc(100vw - 2rem)); }
-  [dir="rtl"] :is(.store-switcher-list, .store-account-actions) {
+  [dir="rtl"] .store-switcher-list {
     inset-inline-end: auto;
     inset-inline-start: 0;
   }

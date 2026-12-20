@@ -43,6 +43,7 @@ export type ConversationsCopy = {
     disabledTitle: string;
     disabledDetail: string;
     sortNote: string;
+    dashboardNotices: string;
     recentNote: string;
     filters: string;
     allThreads: string;
@@ -61,6 +62,7 @@ export type ConversationsCopy = {
     context: string;
     status: string;
     lastActivity: string;
+    options: string;
     historyTitle: string;
     historyHint: string;
     noMessages: string;
@@ -178,6 +180,7 @@ const ar: ConversationsCopy = {
     readOnly: "المتجر موقوف. يمكنك مراجعة المحادثات فقط، ولا يمكنك الرد أو تغيير الحالة.",
     disabledTitle: "المحادثات غير مفعّلة لهذا المتجر.",
     disabledDetail: "لم يفتح المشغّل هذه الميزة لهذا المتجر بعد. لا تظهر أي بيانات محادثات هنا.",
+    dashboardNotices: "التنبيهات: داخل اللوحة فقط",
     recentNote: "الأحدث نشاطًا أولًا.",
     filters: "تصفية المحادثات",
     allThreads: "كل المحادثات",
@@ -197,6 +200,7 @@ const ar: ConversationsCopy = {
     context: "السياق",
     status: "حالة المحادثة",
     lastActivity: "آخر نشاط",
+    options: "خيارات المحادثة",
     historyTitle: "سجل المحادثة",
     historyHint: "يُعرض أحدث جزء أولًا، ويمكنك تحميل الرسائل الأقدم دون فقدان الترتيب.",
     noMessages: "لا توجد رسائل في هذه المحادثة.",
@@ -322,6 +326,7 @@ const ar: ConversationsCopy = {
     rate_limited: "تم إرسال رسائل كثيرة خلال دقيقة. انتظر قليلًا ثم أعد المحاولة.",
     store_suspended: "المتجر موقوف، لذلك لا يمكن حفظ رد أو تغيير الحالة.",
     store_inactive: "المتجر غير نشط بعد، ولا يمكن تغيير المحادثة.",
+    offline_before_send: "أنت غير متصل. لم يُرسل التغيير. يمكنك إرساله عند عودة الاتصال.",
     network: "تعذّر الوصول إلى الخادم. بقي نصك محفوظًا في النموذج؛ أعد المحاولة.",
     text_required: "اكتب نص الرد أولًا.",
     csrf_rejected: "انتهت صلاحية الجلسة الأمنية. حدّث الصفحة وسجّل الدخول مرة أخرى.",
@@ -351,6 +356,7 @@ const en: ConversationsCopy = {
     readOnly: "The store is suspended. You can review conversations, but cannot reply or change status.",
     disabledTitle: "Conversations are not enabled for this store.",
     disabledDetail: "The operator has not enabled this feature for this store yet. No conversation data is shown here.",
+    dashboardNotices: "Notifications: dashboard only",
     recentNote: "Most recently active first.",
     filters: "Conversation filters",
     allThreads: "All conversations",
@@ -370,6 +376,7 @@ const en: ConversationsCopy = {
     context: "Context",
     status: "Conversation status",
     lastActivity: "Last activity",
+    options: "Conversation options",
     historyTitle: "Conversation history",
     historyHint: "The newest page loads first. Older messages can be loaded without losing chronological order.",
     noMessages: "This conversation has no messages.",
@@ -495,6 +502,7 @@ const en: ConversationsCopy = {
     rate_limited: "Too many messages in one minute. Wait a moment and try again.",
     store_suspended: "The store is suspended, so replies and status changes cannot be saved.",
     store_inactive: "The store is not active yet, so the conversation cannot be changed.",
+    offline_before_send: "You’re offline. No change was sent. Try again when connected.",
     network: "The server could not be reached. Your draft remains in the form; try again.",
     text_required: "Write a reply first.",
     csrf_rejected: "The security session expired. Refresh and sign in again.",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
@@ -36,6 +37,7 @@ export function CategoryManager({
   disabled: boolean;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [arranging, setArranging] = useState(false);
   const [moving, setMoving] = useState(false);
   const [refreshing, startTransition] = useTransition();
@@ -45,7 +47,7 @@ export function CategoryManager({
   const uncertain = useRef<{ intent: string; key: string } | null>(null);
   async function move(index: number, delta: -1 | 1) {
     const category = categories[index], neighbor = categories[index + delta];
-    if (moveLock.current || refreshing || disabled || !category || !neighbor) return;
+    if (!online || moveLock.current || refreshing || disabled || !category || !neighbor) return;
     const intent = category.id + ":" + neighbor.id + ":" + delta;
     const command = uncertain.current?.intent === intent ? uncertain.current : { intent, key: crypto.randomUUID() };
     uncertain.current = command;
@@ -99,7 +101,7 @@ export function CategoryManager({
                   {([-1, 1] as const).map(delta => {
                     const action = delta === -1 ? copy.earlier : copy.later;
                     return <button key={delta} type="button" className="button button-small button-secondary"
-                      disabled={moving || refreshing || !categories[index + delta]}
+                      disabled={!online || moving || refreshing || !categories[index + delta]}
                       aria-label={action + ": " + localizedCategoryName(category.nameAr, category.nameEn, copy.defaultLocale)}
                       onClick={() => void move(index, delta)}>{action}</button>;
                   })}
@@ -145,6 +147,7 @@ function CategoryRow({
   moves: React.ReactNode;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [current, setCurrent] = useState(category);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
@@ -159,6 +162,7 @@ function CategoryRow({
   }
 
   async function toggle() {
+    if (!online || pending) return;
     setPending(true);
     setError(null);
     setStatus(null);
@@ -200,7 +204,7 @@ function CategoryRow({
               onClick={() => { setStatus(null); setEditing(true); }}>
               {copy.edit}
             </button>
-            <button className="button button-small button-secondary" type="button" onClick={toggle} disabled={pending}>
+            <button className="button button-small button-secondary" type="button" onClick={toggle} disabled={!online || pending}>
               {pending ? common.saving : current.enabled ? copy.disable : copy.enable}
             </button>
           </>
@@ -249,6 +253,7 @@ function CategoryForm({
   compact?: boolean;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const id = useId();
   const [nameAr, setNameAr] = useState(category?.nameAr ?? "");
   const [nameEn, setNameEn] = useState(category?.nameEn ?? "");
@@ -266,7 +271,7 @@ function CategoryForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (!online || pending) return;
     setError(null);
     setFieldError(null);
     if (!nameAr.trim() && !nameEn.trim()) {
@@ -364,7 +369,7 @@ function CategoryForm({
       </label>}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="button-row">
-        <button className="button button-small" type="submit" disabled={pending}>
+        <button className="button button-small" type="submit" disabled={!online || pending}>
           {pending ? category ? common.saving : common.adding : category ? common.save : copy.add}
         </button>
         {onDismiss ? (

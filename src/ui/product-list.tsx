@@ -121,6 +121,7 @@ export function ProductList({
             <div className={styles.main}>
               <Link
                 className={styles.name}
+                aria-label={`${copy.openProduct}: ${name}`}
                 href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
               >
                 {name}
@@ -147,15 +148,11 @@ export function ProductList({
                 )}
               </div>
             </div>
-            <div className={styles.action}>
-              <Link
-                className={`button button-secondary button-small ${styles.actionLink}`}
-                href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
-                aria-label={`${copy.openProduct}: ${name}`}
-              >
-                {copy.openProduct}
-              </Link>
-            </div>
+            <svg className={styles.editIcon} width="18" height="18" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"
+              strokeLinejoin="round" aria-hidden="true">
+              <path d="m14.5 5.5 4 4M4 20l4.5-1 12-12a2.83 2.83 0 0 0-4-4l-12 12L4 20Z" />
+            </svg>
           </li>
         );
       })}

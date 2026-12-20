@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 
@@ -27,7 +28,13 @@ export function LogoutButton({
     setError(null);
     try {
       await postJson("/api/auth/logout", {}, { csrf });
-      router.replace(founder ? `/${locale}/admin/login` : `/${locale}/login`);
+      redactMerchantTabDrafts();
+      if (!founder) {
+        // Dispose this merchant tab’s React state as well as its session.
+        window.location.replace(`/${locale}/login`);
+        return;
+      }
+      router.replace(`/${locale}/admin/login`);
       router.refresh();
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));

@@ -72,28 +72,16 @@ export function ConversationInbox({
         <div>
           <h1>{copy.inbox.title}</h1>
           <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
-          <p className="muted">{copy.inbox.description}</p>
         </div>
-        <div className="inbox-waiting" aria-live="polite">
-          <span className="inbox-waiting-count" data-testid="waiting-count">
-            {waitingForMerchant}
-          </span>
-          <span>{copy.inbox.waitingCount}</span>
-          <span className="form-note">{copy.inbox.waitingHint}</span>
-        </div>
+        {readiness.primary === "dashboard" ? (
+          <a className="text-link inbox-notification-link" href="#conversation-notifications">{copy.inbox.dashboardNotices}</a>
+        ) : null}
       </div>
 
       {readOnly ? (
         <p className="form-notice" role="status">
           <ToneIcon tone="warning" />
           {snapshot.readOnlyReason === "draft" ? copy.draftReadOnly : copy.inbox.readOnly}
-        </p>
-      ) : null}
-
-      {readiness.primary === "dashboard" ? (
-        <p className="form-notice" role="status">
-          <ToneIcon tone="info" />
-          {copy.inbox.noRecipient}
         </p>
       ) : null}
 
@@ -104,16 +92,17 @@ export function ConversationInbox({
         </Link>
         <Link className={`button${waitingOnly ? "" : " button-secondary"}`}
           href={conversationInboxHref(locale, storeId, undefined, true)}
-          aria-current={waitingOnly ? "page" : undefined} prefetch={false}>
+          aria-current={waitingOnly ? "page" : undefined} aria-describedby="inbox-waiting-total" prefetch={false}>
           {copy.inbox.waitingThreads}
+          <span className="conversation-filter-count" data-testid="waiting-count" aria-hidden="true">{waitingForMerchant}</span>
         </Link>
       </nav>
+      <span id="inbox-waiting-total" className="visually-hidden" role="status">{waitingForMerchant} {copy.inbox.waitingCount}</span>
 
       <section className="panel inbox-panel" aria-labelledby="inbox-list-title">
         <div className="section-heading-inline">
           <div>
             <h2 id="inbox-list-title">{copy.inbox.listLabel}</h2>
-            <p className="muted">{waitingOnly ? copy.inbox.recentNote : copy.inbox.sortNote}</p>
           </div>
           <button className="button button-small button-secondary" type="button"
             aria-disabled={refreshState === "loading"}
@@ -185,6 +174,7 @@ export function ConversationInbox({
           </ul>
         )}
 
+        <p className="form-note">{waitingOnly ? copy.inbox.recentNote : copy.inbox.sortNote}</p>
         {nextCursor || cursor ? (
           <nav className="pagination-row" aria-label={copy.inbox.listLabel}>
             {cursor ? (
@@ -205,7 +195,16 @@ export function ConversationInbox({
         ) : null}
       </section>
 
-      <RouteReadinessPanel readiness={readiness} storeId={storeId} locale={locale} copy={copy} showBuyer={false} />
+      {readiness.primary === "dashboard" ? (
+        <p className="form-notice" role="status">
+          <ToneIcon tone="info" />
+          {copy.inbox.noRecipient}
+        </p>
+      ) : null}
+
+      <div id="conversation-notifications" tabIndex={-1}>
+        <RouteReadinessPanel readiness={readiness} storeId={storeId} locale={locale} copy={copy} showBuyer={false} />
+      </div>
     </div>
   );
 }

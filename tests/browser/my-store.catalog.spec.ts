@@ -295,7 +295,6 @@ test("unverified, draft and suspended storefronts never offer customer open or s
     await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
     await expect(page.getByText(copy.shareStore)).toHaveCount(0);
     const help = page.locator("#section-help");
-    await help.locator("summary").click();
     await expect(help.getByRole("link", { name: copy.deliveryHelp })).toHaveCount(0);
     if (status === "suspended") {
       await expect(help).toContainText(copy.suspendedHelp);
@@ -404,12 +403,10 @@ for (const locale of ["ar", "en"] as const) {
     await signIn(page, locale);
     await page.goto(path);
     const help = page.locator("#section-help");
-    const summary = help.locator("summary");
     await page.getByRole("navigation", { name: copy.settingsSections }).getByRole("link", { name: copy.help }).click();
     await expect(page).toHaveURL(`${path}#section-help`);
-    await summary.focus();
-    await page.keyboard.press("Enter");
-    await expect(help).toHaveAttribute("open", "");
+    await expect(help).toBeFocused();
+    await expect(help.getByRole("heading", { name: copy.help })).toBeVisible();
     await expect(help.getByRole("link", { name: copy.activeHelp })).toHaveAttribute("href", path.replace(/\/settings$/, ""));
     const diagnostics = help.getByRole("link", { name: copy.deliveryHelp });
     for (const width of [320, 390, 1280]) {

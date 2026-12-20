@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
+import { deploymentRevision } from "@/shared/deployment-revision";
 import { MerchantPlatform } from "@/ui/merchant-platform";
 
 export default async function MerchantLayout({ children, params }: LayoutProps<"/[locale]/app">) {
@@ -10,7 +11,7 @@ export default async function MerchantLayout({ children, params }: LayoutProps<"
       {/* Send same-origin credentials so the manifest respects protected Staging too. */}
       <link rel="manifest" href={`/${locale}/app/manifest.webmanifest`} crossOrigin="use-credentials" />
       <span hidden data-merchant-appearance-scope />
-      <MerchantPlatform locale={locale}>{children}</MerchantPlatform>
+      <MerchantPlatform locale={locale} revision={deploymentRevision()}>{children}</MerchantPlatform>
     </>
   );
 }

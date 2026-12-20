@@ -97,3 +97,27 @@
   .conversations-workspace .composer { padding: .75rem; }
   .conversations-workspace .composer textarea { font-size: max(1rem, 16px); }
 }
+
+.conversation-filter-count {
+  display: inline-grid; place-items: center; border: 1px solid currentColor;
+  border-radius: 1rem; min-inline-size: 1.45em; padding-inline: .2em;
+  line-height: 1.3; font-variant-numeric: tabular-nums;
+}
+.conversations-workspace .thread-tools { display: grid; gap: .5rem; }
+.conversations-workspace .thread-tools p, .conversations-workspace .conversation-toolbar h2 { margin: 0; }
+.conversations-workspace .conversation-toolbar h2 { font-size: 1.1rem; }
+@media (max-width: 40rem) {
+  .workspace-main.conversations-workspace { gap: .65rem; padding-block-start: 1rem; }
+  .conversations-workspace .section-heading p { margin-block: .2rem 0; }
+  .conversations-workspace .conversation-heading { gap: .3rem; }
+  .conversations-workspace .conversation-commerce { gap: .25rem .65rem; padding: 0; border: 0; background: none; }
+  .conversations-workspace .conversation-commerce .text-link { min-block-size: 44px; align-content: center; }
+  .conversations-workspace nav.top-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .conversations-workspace nav.top-actions .button { min-block-size: 44px; inline-size: auto; padding-inline: .65rem; }
+  .conversations-workspace .thread-panel, .conversations-workspace .inbox-panel { padding: .7rem; gap: .5rem; }
+  .conversations-workspace .conversation-toolbar { justify-content: start; gap: .35rem .65rem; }
+  .conversations-workspace .thread-jump-reply { margin-inline-start: auto; inline-size: auto; }
+  .conversations-workspace .conversation-history { max-block-size: clamp(9rem, 30dvh, 17rem); }
+  .conversations-workspace .conversation-thread { gap: .5rem; }
+}
+.conversations-workspace .inbox-notification-link { display: inline-flex; align-items: center; min-block-size: 44px; font-size: .875rem; }

@@ -1,5 +1,7 @@
 "use client";
 
+import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
+
 import { useState, useSyncExternalStore } from "react";
 import { postJson, readCookie } from "./api";
 import { errorMessage } from "./error-message";
@@ -53,6 +55,7 @@ export function LoginForm({
         { email, password, locale, next: returnTo, ...(entry ? { entry } : {}) },
         { csrf },
       );
+      redactMerchantTabDrafts();
       window.location.assign(result.redirectTo);
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));

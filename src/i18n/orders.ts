@@ -111,6 +111,7 @@ export type OrdersCopy = {
   list: {
     filters: string;
     views: { all: string; attention: string; transfers: string };
+    whyStatus: string;
     transferReviewDetail: string;
     openTransfer: string;
     fulfillmentMethod: { delivery: string; pickup: string };
@@ -249,6 +250,7 @@ const ar: OrdersCopy = {
   list: {
     filters: "تصفية الطلبات",
     views: { all: "كل الطلبات", attention: "يحتاج تدخلك", transfers: "مراجعة التحويلات" },
+    whyStatus: "سبب الحالة",
     openTransfer: "عرض إثبات التحويل",
     transferReviewDetail: "إثباتات أرسلها المشترون. الطلبات التي لم يصل إثباتها بعد لا تظهر هنا.",
     fulfillmentMethod: { delivery: "توصيل", pickup: "استلام من المتجر" },
@@ -443,6 +445,7 @@ const en: OrdersCopy = {
   list: {
     filters: "Order filters",
     views: { all: "All orders", attention: "Attention", transfers: "Transfer Review" },
+    whyStatus: "Why this status?",
     openTransfer: "View transfer proof",
     transferReviewDetail: "Buyers have submitted proof for these orders. Orders still awaiting proof do not appear here.",
     fulfillmentMethod: { delivery: "Delivery", pickup: "Store pickup" },
