@@ -39,10 +39,12 @@ Delivery stores choose exactly one of:
 Free and fixed share the existing storage: a synthetic `flat_rate = true`
 zone pointed to by `stores.telegram_default_zone_id`. That synthetic row is
 never presented to buyers as a geographical group (it is excluded from every
-buyer-facing group listing). A legacy store default pointing at a regular
-group reads as free or fixed according to its existing fee. Reading the page or
-saving unrelated fulfillment settings keeps the same group and fee. Only changing
-the pricing mode or fee replaces that default; the original group is retained.
+buyer-facing group listing). A store default pointing at a regular
+group is shown as area pricing with the selected group, never as a flat rate.
+For these stores the existing buyer checkout still uses that group. The
+merchant may explicitly switch to buyer-selected areas, or switch to a flat
+price. Editing another setting keeps the group pointer and its live fee.
+A missing or disabled default is shown as unavailable, never as free.
 
 Switching modes never deletes groups or the saved Other-area policy. A NULL
 fee always keeps its conservative meaning (no confirmed coverage / shipping

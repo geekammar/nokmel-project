@@ -47,7 +47,8 @@ type Settings = {
   pickupInstructionsEn: string;
   pickupCustomerNameRequirement: Requirement;
   pickupCustomerPhoneRequirement: Requirement;
-  pricingMode: PricingMode;
+  pricingMode: PricingMode | null;
+  defaultGroupId: string | null;
   fixedFeeMinor: number | null;
   otherAreaFeeMinor: number | null;
   settingsRevision: number;
@@ -55,7 +56,7 @@ type Settings = {
 };
 
 type SaveResponse = {
-  settings: Pick<Settings, "settingsRevision" | "pricingMode" | "fixedFeeMinor" | "otherAreaFeeMinor">;
+  settings: Pick<Settings, "settingsRevision" | "pricingMode" | "fixedFeeMinor" | "otherAreaFeeMinor" | "defaultGroupId">;
 };
 
 export function ShippingFulfillmentForm({
@@ -100,7 +101,11 @@ export function ShippingFulfillmentForm({
   const [pickupPhoneRequirement, setPickupPhoneRequirement] = useState<Requirement>(
     settings.pickupCustomerPhoneRequirement,
   );
-  const [pricingMode, setPricingMode] = useState<PricingMode>(settings.pricingMode);
+  const [pricingMode, setPricingMode] = useState<PricingMode | null>(settings.pricingMode);
+  const [defaultGroupId, setDefaultGroupId] = useState(settings.defaultGroupId);
+  const [releaseGroup, setReleaseGroup] = useState(false);
+  const defaultGroup = zones.find(zone => zone.id === defaultGroupId);
+  const buyerChoosesArea = pricingMode === "area" && (defaultGroupId === null || releaseGroup);
   const [fixedFee, setFixedFee] = useState(
     settings.fixedFeeMinor !== null ? moneyInputValue(settings.fixedFeeMinor) : "",
   );
@@ -157,21 +162,23 @@ export function ShippingFulfillmentForm({
       return;
     }
     const otherFee =
-      !pickup && pricingMode === "area" && otherAreaChoice === "fixed"
+      !pickup && buyerChoosesArea && otherAreaChoice === "fixed"
         ? parseMoneyInput(otherAreaFee)
         : null;
     if (
-      !pickup && pricingMode === "area" && otherAreaChoice === "fixed" && otherFee === null
+      !pickup && buyerChoosesArea && otherAreaChoice === "fixed" && otherFee === null
     ) {
       setError(errorMessage(errors, "invalid_input"));
       setFieldError("otherAreaFeeMinor");
       setStatus(null);
       return;
     }
-    const nextOther = otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
+    const nextOther = !buyerChoosesArea ? savedPricing.other
+      : otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
     const pricingChanged = !pickup && (pricingMode !== savedPricing.mode ||
+      (pricingMode === "area" && releaseGroup && defaultGroupId !== null) ||
       (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
-      (pricingMode === "area" && nextOther !== savedPricing.other));
+      (buyerChoosesArea && nextOther !== savedPricing.other));
     setPending(true);
     setError(null);
     setFieldError(null);
@@ -186,6 +193,8 @@ export function ShippingFulfillmentForm({
           pickupCustomerNameRequirement: pickupNameRequirement,
           pickupCustomerPhoneRequirement: pickupPhoneRequirement,
           pricingMode: pricingChanged ? pricingMode : undefined,
+          replaceDefaultGroup: pricingChanged && (defaultGroupId !== null || savedPricing.mode === null) && (pricingMode === "free" || pricingMode === "fixed")
+            ? true : undefined,
           fixedFeeMinor: pricingChanged && pricingMode === "fixed" ? fee : undefined,
           otherAreaPolicy:
             pricingChanged && pricingMode === "area"
@@ -203,6 +212,8 @@ export function ShippingFulfillmentForm({
       const updated = result.settings;
       setSavedPricing({ mode: updated.pricingMode, fixed: updated.fixedFeeMinor, other: updated.otherAreaFeeMinor });
       setPricingMode(updated.pricingMode);
+      setDefaultGroupId(updated.defaultGroupId);
+      setReleaseGroup(false);
       setFixedFee(updated.fixedFeeMinor === null ? "" : moneyInputValue(updated.fixedFeeMinor));
       setOtherAreaChoice(updated.otherAreaFeeMinor === null ? "inquiry" : updated.otherAreaFeeMinor === 0 ? "free" : "fixed");
       setOtherAreaFee(updated.otherAreaFeeMinor !== null && updated.otherAreaFeeMinor > 0
@@ -352,6 +363,7 @@ export function ShippingFulfillmentForm({
         <section className="sales-process-section" aria-labelledby="pricing-title">
           <h2 id="pricing-title">{copy.pricingTitle}</h2>
           <p className="form-note">{copy.pricingHint}</p>
+          {pricingMode === null ? <p className="form-notice" role="status">{copy.invalidRate}</p> : null}
           <fieldset className="sales-process-method" disabled={disabled || pending}>
             <legend className="visually-hidden">{copy.pricingTitle}</legend>
             <label className={`sales-process-option${pricingMode === "free" ? " is-selected" : ""}`}>
@@ -405,13 +417,20 @@ export function ShippingFulfillmentForm({
               />
               <span>
                 <strong>{copy.pricingArea}</strong>
-                <span className="muted">{copy.pricingAreaDetail}</span>
+                <span className="muted">{defaultGroup && !releaseGroup ? <>{copy.currentGroup}: <bdi>{ar ? defaultGroup.nameAr : defaultGroup.nameEn}</bdi></> : copy.pricingAreaDetail}</span>
               </span>
             </label>
           </fieldset>
           <p className="form-note">{copy.pricingPreserveNote}</p>
 
-          {pricingMode === "area" ? (
+          {pricingMode === "area" && defaultGroupId !== null ? (
+            <label className="sales-process-option">
+              <input type="checkbox" checked={releaseGroup} disabled={disabled || pending}
+                onChange={event => setReleaseGroup(event.target.checked)} />
+              <span>{copy.letBuyersChoose}</span>
+            </label>
+          ) : null}
+          {buyerChoosesArea ? (
             <div className="shipping-fulfillment-subsection" role="group" aria-labelledby="other-area-title">
               <h2 id="other-area-title">{copy.otherAreaTitle}</h2>
               <p className="form-note">{copy.otherAreaHint}</p>
