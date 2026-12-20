@@ -315,7 +315,7 @@ for (const locale of ["ar", "en"] as const) {
       const [group] = await db.insert(storeShippingZones)
         .values({ storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2_500 })
         .returning({ id: storeShippingZones.id });
-      await db.update(stores).set({ telegramDefaultZoneId: group.id }).where(eq(stores.id, storeId));
+      await db.update(stores).set({ telegramDefaultZoneId: group.id, otherAreaShippingFeeMinor: 1_500 }).where(eq(stores.id, storeId));
       await signIn(page, locale);
       await page.setViewportSize({ width: 360, height: 800 });
       await page.goto(path);
@@ -334,9 +334,15 @@ for (const locale of ["ar", "en"] as const) {
         await save.click();
         expect((await done).status()).toBe(200);
       }
+      // Abandon an incomplete edit to a now-hidden field; other settings must still save.
+      const release = page.getByRole("checkbox", { name: copy.letBuyersChoose });
+      await release.check();
+      await page.locator("#other-area-fee").fill("");
+      await release.uncheck();
       await saveForm();
       const [unchanged] = await db.select().from(stores).where(eq(stores.id, storeId));
       expect(unchanged.telegramDefaultZoneId).toBe(group.id);
+      expect(unchanged.otherAreaShippingFeeMinor).toBe(1_500);
       await page.reload();
       if (locale === "ar") {
         // Replacing a group by a flat rate at the SAME fee is an explicit choice.

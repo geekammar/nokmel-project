@@ -162,18 +162,19 @@ export function ShippingFulfillmentForm({
       return;
     }
     const otherFee =
-      !pickup && pricingMode === "area" && otherAreaChoice === "fixed"
+      !pickup && buyerChoosesArea && otherAreaChoice === "fixed"
         ? parseMoneyInput(otherAreaFee)
         : null;
     if (
-      !pickup && pricingMode === "area" && otherAreaChoice === "fixed" && otherFee === null
+      !pickup && buyerChoosesArea && otherAreaChoice === "fixed" && otherFee === null
     ) {
       setError(errorMessage(errors, "invalid_input"));
       setFieldError("otherAreaFeeMinor");
       setStatus(null);
       return;
     }
-    const nextOther = otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
+    const nextOther = !buyerChoosesArea ? savedPricing.other
+      : otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
     const pricingChanged = !pickup && (pricingMode !== savedPricing.mode ||
       (pricingMode === "area" && releaseGroup && defaultGroupId !== null) ||
       (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
