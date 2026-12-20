@@ -2,7 +2,7 @@ import { and, asc, desc, eq, lt, sql } from "drizzle-orm";
 import { channelBuyers, conversationDeliveries, conversationMessages, conversations } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { AppError } from "@/modules/identity";
-import { authorize } from "./access";
+import { withAuthorizedRead } from "./access";
 import type { ConversationActor, HistoryCursor, InboxCursor } from "./contracts";
 import { conversationBuyerJoin, conversationFields, messageDeliveryJoin, messageFields, toConversationView, toMessageView } from "./projections";
 import { conversationLimits, id, pageSize } from "./validation";
@@ -17,8 +17,7 @@ function scope(storeId: string, conversationId: string, buyerId: string | null) 
 export function getConversation(db: Database, input: ReadInput) {
   const storeId = id(input.storeId);
   const conversationId = id(input.conversationId);
-  return db.transaction(async (tx) => {
-    const { buyerId } = await authorize(tx, storeId, input.actor, "read");
+  return withAuthorizedRead(db, storeId, input.actor, async (tx, buyerId) => {
     const [row] = await tx.select(conversationFields).from(conversations)
       .innerJoin(channelBuyers, conversationBuyerJoin).where(scope(storeId, conversationId, buyerId));
     if (!row) throw new AppError("not_found", 404);
@@ -30,8 +29,7 @@ export function getConversationMessage(db: Database, input: ReadInput & { messag
   const storeId = id(input.storeId);
   const conversationId = id(input.conversationId);
   const messageId = id(input.messageId);
-  return db.transaction(async (tx) => {
-    const { buyerId } = await authorize(tx, storeId, input.actor, "read");
+  return withAuthorizedRead(db, storeId, input.actor, async (tx, buyerId) => {
     const [row] = await tx.select(messageFields).from(conversationMessages)
       .innerJoin(conversationDeliveries, messageDeliveryJoin)
       .innerJoin(conversations, and(eq(conversations.storeId, conversationMessages.storeId),
@@ -52,8 +50,7 @@ export function listMessages(db: Database, input: ReadInput & { cursor?: History
     || before === undefined || !Number.isSafeInteger(before) || before < 1 || before > 2_147_483_647)) {
     throw new AppError("invalid_input", 400, { field: "cursor" });
   }
-  return db.transaction(async (tx) => {
-    const { buyerId } = await authorize(tx, storeId, input.actor, "read");
+  return withAuthorizedRead(db, storeId, input.actor, async (tx, buyerId) => {
     const [row] = await tx.select({ id: conversations.id }).from(conversations)
       .where(scope(storeId, conversationId, buyerId));
     if (!row) throw new AppError("not_found", 404);
@@ -90,8 +87,7 @@ export function listInbox(db: Database, input: {
       (${priority} = ${cursor.priority} and (${conversations.lastActivityAt}, ${conversations.id})
         < (${activity.toISOString()}::timestamptz, ${cursorId}::uuid)))
   ` : undefined;
-  return db.transaction(async (tx) => {
-    await authorize(tx, storeId, input.actor, "read");
+  return withAuthorizedRead(db, storeId, input.actor, async (tx) => {
     const [count] = await tx.select({ waiting: sql<number>`count(*)::int` }).from(conversations)
       .where(and(eq(conversations.storeId, storeId), eq(conversations.status, "waiting_for_merchant")));
     const rows = await tx.select({ thread: conversationFields, latest: messageFields, priority }).from(conversations)
