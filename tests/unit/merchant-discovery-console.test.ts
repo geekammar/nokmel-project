@@ -69,9 +69,13 @@ test("approved discovery, evidence and commercial enums have localized labels", 
   expect(Object.keys(merchantDiscoveryCopy.en.status.shippingZonesStatus)).toEqual([
     "ready", "missing", "not_applicable",
   ]);
-  expect(Object.keys(merchantDiscoveryCopy.en.status.zoneSelection)).toEqual([
-    "store_default", "buyer_selection", "none",
-  ]);
+  for (const locale of ["ar", "en"] as const) {
+    const zones = merchantDiscoveryCopy[locale].status.zoneSelection;
+    expect(Object.keys(zones)).toEqual([
+      "store_default", "buyer_selection", "unavailable", "none",
+    ]);
+    expect(zones.unavailable).not.toBe(zones.none);
+  }
 });
 
 test("directory filter parsing ignores empty GET form defaults without dropping active filters", () => {
