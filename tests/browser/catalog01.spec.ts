@@ -869,3 +869,90 @@ test("existing product replays only the same committed save, publish and archive
   await lose("archive", "Archive product", "The product is archived and is hidden from the buyer preview.", 5);
   await expect(page.locator(".badge-archived")).toHaveText("Archived");
 });
+
+test("tracked edit replay holds when stock changes independently without changing the product revision", async ({ page }) => {
+  test.setTimeout(120_000);
+  expect(new URL(process.env.E2E_DATABASE_URL!).hostname).toMatch(/^(?:localhost|127\.0\.0\.1|\[::1\])$/u);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, /Store A/, "en");
+  const storeId = storeIdOf(page);
+  const csrf = (await page.context().cookies()).find(cookie => cookie.name === CSRF_COOKIE)?.value;
+  if (!csrf) throw new Error("The synthetic merchant session did not supply CSRF.");
+  const api = `/api/stores/${storeId}/products`;
+  const headers = { origin: new URL(page.url()).origin, [CSRF_HEADER]: csrf };
+
+  for (const action of ["save", "publish"] as const) {
+    const originalName = `Stock divergence ${action}`;
+    const created = await page.request.post(api, {
+      headers, data: { name: originalName, nameLocale: "en", priceMinor: 2000, onHand: 4, operationKey: crypto.randomUUID() },
+    });
+    expect(created.status()).toBe(201);
+    const { product: { id: productId } } = await created.json() as { product: { id: string } };
+    const productPath = `${api}/${productId}`;
+    if (action === "save") {
+      const published = await page.request.post(`${productPath}/publish`, {
+        headers, data: { expectedRevision: 0, operationKey: crypto.randomUUID() },
+      });
+      expect(published.status()).toBe(200);
+    }
+    const expectedRevision = action === "save" ? 2 : 1;
+    await page.goto(`/en/app/stores/${storeId}/products/${productId}`);
+    await waitForHydration(page);
+    const name = page.getByLabel("Product name", { exact: true });
+    const stock = page.getByLabel("On-hand stock", { exact: true });
+    const authoredName = action === "save" ? "Keep this authored change" : originalName;
+    if (action === "save") await name.fill(authoredName);
+    await expect(stock).toHaveValue("4");
+
+    const endpoint = action === "save" ? productPath : `${productPath}/publish`;
+    const matches = (url: URL) => url.pathname === endpoint;
+    const payloads: unknown[] = [];
+    await page.route(matches, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      payloads.push(route.request().postDataJSON());
+      if (payloads.length > 1) return route.continue();
+      const upstream = await route.fetch({ maxRetries: 0 });
+      expect(upstream.status()).toBe(200);
+      expect(await upstream.json()).toMatchObject({
+        product: { id: productId, revision: expectedRevision, onHand: 4, replayed: false },
+      });
+      // Isolated fixture models an independent inventory decrement after
+      // commit, as when an order settles. It does not advance product revision.
+      const [row] = await withE2eDatabase(sql => sql`
+        update inventory as i set on_hand = i.on_hand - 1
+        from product_skus as s
+        where i.store_id = ${storeId} and s.store_id = i.store_id
+          and s.id = i.sku_id and s.product_id = ${productId}
+        returning i.on_hand
+      `);
+      expect(row.on_hand).toBe(3);
+      await route.abort("failed");
+    });
+
+    await page.getByRole("button", { name: action === "save" ? "Save changes" : "Publish product", exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry the same request" });
+    await expect(retry).toBeEnabled();
+    const reply = page.waitForResponse(response =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === endpoint);
+    await retry.click();
+    expect(await (await reply).json()).toMatchObject({
+      product: { id: productId, revision: expectedRevision, onHand: 3, replayed: true },
+    });
+    await expect(page.getByText("We can’t confirm the result from this page.", { exact: false })).toBeVisible();
+    await expect(name).toHaveValue(authoredName);
+    await expect(stock).toHaveValue("4");
+    await expect(stock).toBeDisabled();
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]).toEqual(payloads[0]);
+    const popup = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "Review latest version in a new tab" }).click();
+    const latest = await popup;
+    await expect(latest.getByLabel("On-hand stock", { exact: true })).toHaveValue("3");
+    await latest.close();
+    await page.unroute(matches);
+    expect(payloads).toHaveLength(2);
+  }
+});

@@ -38,6 +38,7 @@ function fieldMessage(
 type EditAttempt = {
   operation: ProductEditOperation;
   snapshot?: ReturnType<typeof snapshot>;
+  cleanPublishOnHand?: number;
 };
 
 type Product = {
@@ -164,10 +165,10 @@ export function ProductEditForm({
     setNotice(null);
     const path = action === "save" ? productApi : `${productApi}/${action}`;
     try {
-      const result = await postJson<{ product: Pick<Product, "id" | "revision" | "status" | "imageMediaIds"> }>(
+      const result = await postJson<{ product: Pick<Product, "id" | "revision" | "status" | "imageMediaIds" | "onHand"> }>(
         path, attempt.operation.payload, { csrf, timeoutMs: 25_000 },
       );
-      const receipt = productEditReceipt(attempt.operation, product.id, result?.product);
+      const receipt = productEditReceipt(attempt.operation, product.id, result?.product, attempt.cleanPublishOnHand);
       if (receipt === "unknown") {
         setRecovery({ kind: "unknown", attempt });
         return;
@@ -254,7 +255,10 @@ export function ProductEditForm({
       setError(copy.saveFirst);
       return;
     }
-    await submitAttempt({ operation: startProductEditOperation(action, revision, crypto.randomUUID()) });
+    await submitAttempt({
+      operation: startProductEditOperation(action, revision, crypto.randomUUID()),
+      cleanPublishOnHand: action === "publish" && trackingEnabled ? parseStockInput(stock) ?? undefined : undefined,
+    });
   }
 
   function retrySameOperation() {

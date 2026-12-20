@@ -30,6 +30,19 @@ describe("existing product operation recovery", () => {
     },
   );
 
+  it("holds tracked save and clean publish on independent stock changes, even at the exact revision", () => {
+    const save = startProductEditOperation("save", 6, "save-key", { onHand: 4 });
+    const publish = startProductEditOperation("publish", 6, "publish-key");
+    const item = { id: "product", revision: 7, status: "published", imageMediaIds: [], onHand: 4 };
+    expect(productEditReceipt(save, "product", item)).toBe("confirmed");
+    expect(productEditReceipt(save, "product", { ...item, onHand: 3 })).toBe("review");
+    expect(productEditReceipt(save, "product", { ...item, onHand: undefined })).toBe("unknown");
+    expect(productEditReceipt(publish, "product", item, 4)).toBe("confirmed");
+    expect(productEditReceipt(publish, "product", { ...item, onHand: 3 }, 4)).toBe("review");
+    expect(productEditReceipt(publish, "product", { ...item, onHand: 3 })).toBe("confirmed");
+    expect(publish.payload).not.toHaveProperty("onHand");
+  });
+
   it.each([
     ["network", false, "unknown"], ["internal", false, "unknown"],
     ["offline_before_send", false, "definite"], ["offline_before_send", true, "unknown"],
