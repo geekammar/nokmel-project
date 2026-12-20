@@ -3,7 +3,7 @@ import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
-import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const png = readFileSync("tests/fixtures/catalog-product.png");
@@ -762,3 +762,110 @@ for (const locale of ["ar", "en"] as const) {
     await expectNoHorizontalScroll(page, ar ? 360 : 412);
   });
 }
+
+test("existing product replays only the same committed save, publish and archive after lost acknowledgments", async ({ page }) => {
+  test.setTimeout(150_000);
+  expect(new URL(process.env.E2E_DATABASE_URL!).hostname).toMatch(/^(?:localhost|127\.0\.0\.1|\[::1\])$/u);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "merchant-a@example.test", "en");
+  await openStore(page, /Store A/, "en");
+  const storeId = storeIdOf(page);
+  const csrf = (await page.context().cookies()).find((cookie) => cookie.name === CSRF_COOKIE)?.value;
+  if (!csrf) throw new Error("The synthetic merchant session did not supply CSRF.");
+  const create = await page.request.post(`/api/stores/${storeId}/products`, {
+    headers: { origin: new URL(page.url()).origin, [CSRF_HEADER]: csrf },
+    data: { name: "Recovery fixture", nameLocale: "en", priceMinor: 2000, onHand: 4, operationKey: crypto.randomUUID() },
+  });
+  expect(create.status()).toBe(201);
+  const { product: { id: productId } } = await create.json() as { product: { id: string } };
+  await page.goto(`/en/app/stores/${storeId}/products/${productId}`);
+  await waitForHydration(page);
+  const path = `/api/stores/${storeId}/products/${productId}`;
+  const name = page.getByLabel("Product name", { exact: true });
+
+  async function lose(operation: "save" | "publish" | "archive", action: string, notice: string, revision: number) {
+    const endpoint = operation === "save" ? path : `${path}/${operation}`;
+    // Scope to this synthetic ID; the first request is actually processed by
+    // the application. Only its acknowledgment to the browser is withheld.
+    const calls: unknown[] = [];
+    const filter = (url: URL) => url.pathname === endpoint;
+    await page.route(filter, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      calls.push(route.request().postDataJSON());
+      if (calls.length > 1) return route.continue();
+      const upstream = await route.fetch({ maxRetries: 0 });
+      expect(upstream.status()).toBe(200);
+      expect(await upstream.json()).toMatchObject({ product: { id: productId, revision, replayed: false } });
+      await route.abort("failed");
+    });
+
+    if (operation === "archive") page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: action, exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry the same request" });
+    await expect(retry).toBeEnabled({ timeout: 30_000 });
+    await expect(name).toHaveValue(operation === "save" ? "Recovery fixture edited" : "Recovery fixture saved elsewhere");
+    await expect(name).toBeDisabled();
+    expect(calls).toHaveLength(1);
+    if (operation === "save") {
+      await page.context().setOffline(true);
+      await expect(retry).toBeDisabled();
+      await reconnectMerchant(page, storeId);
+      await expect(retry).toBeEnabled();
+      expect(calls).toHaveLength(1);
+    }
+    const reply = page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === endpoint);
+    await retry.click();
+    expect(await (await reply).json()).toMatchObject({ product: { revision, replayed: true } });
+    await expect(page.getByText(notice, { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+    await page.unroute(filter);
+
+    const [written] = await withE2eDatabase((sql) =>
+      sql`select revision from products where store_id = ${storeId} and id = ${productId}`);
+    expect(written.revision).toBe(revision);
+  }
+
+  await name.fill("Recovery fixture edited");
+  await lose("save", "Save changes", "Product saved.", 1);
+
+  // A separate authorized write occurs after this request commits. Its
+  // receipt replay must not silently replace or rebase the draft in this tab.
+  const conflictEndpoint = (url: URL) => url.pathname === path;
+  const conflictPayloads: unknown[] = [];
+  await page.route(conflictEndpoint, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const payload = route.request().postDataJSON();
+    conflictPayloads.push(payload);
+    if (conflictPayloads.length > 1) return route.continue();
+    const original = await route.fetch({ maxRetries: 0 });
+    expect(await original.json()).toMatchObject({ product: { revision: 2, replayed: false } });
+    const newer = await route.fetch({ maxRetries: 0, postData: {
+      ...payload, name: "Recovery fixture saved elsewhere", expectedRevision: 2, operationKey: crypto.randomUUID(),
+    } });
+    expect(await newer.json()).toMatchObject({ product: { revision: 3, replayed: false } });
+    await route.abort("failed");
+  });
+  await name.fill("Recovery fixture draft retained");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await page.getByRole("button", { name: "Retry the same request" }).click();
+  await expect(page.getByText("We can’t confirm the result from this page.", { exact: false })).toBeVisible();
+  await expect(name).toHaveValue("Recovery fixture draft retained");
+  await expect(name).toBeDisabled();
+  expect(conflictPayloads).toHaveLength(2);
+  expect(conflictPayloads[1]).toEqual(conflictPayloads[0]);
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "Review latest version in a new tab" }).click();
+  const latest = await popup;
+  await expect(latest.getByLabel("Product name", { exact: true })).toHaveValue("Recovery fixture saved elsewhere");
+  await latest.close();
+  await page.unroute(conflictEndpoint);
+
+  await page.reload();
+  await waitForHydration(page);
+  await expect(name).toHaveValue("Recovery fixture saved elsewhere");
+  await lose("publish", "Publish product", "The product is published and appears in the buyer preview.", 4);
+  await lose("archive", "Archive product", "The product is archived and is hidden from the buyer preview.", 5);
+  await expect(page.locator(".badge-archived")).toHaveText("Archived");
+});

@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { isLocale } from "@/i18n/locale";
+import { isLocale, type Locale } from "@/i18n/locale";
+import { authoredLanguageNote } from "@/shared/product-name-snapshot";
 import { catalogCopy } from "@/i18n/catalog";
 import { getBuyerCatalog } from "@/modules/catalog";
 import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
@@ -62,6 +63,24 @@ export default async function StorePreviewPage({
     }
     throw error;
   }
+}
+
+function PreviewAuthoredText({
+  text,
+  authored,
+  previewLocale,
+}: {
+  text: string;
+  authored?: Locale;
+  previewLocale: Locale;
+}) {
+  const note = authoredLanguageNote(authored, previewLocale);
+  return (
+    <>
+      <bdi lang={authored} dir="auto">{text}</bdi>
+      {note && <>{" "}<bdi lang={previewLocale} dir={previewLocale === "ar" ? "rtl" : "ltr"}>{note}</bdi></>}
+    </>
+  );
 }
 
 function renderPreview({
@@ -179,8 +198,12 @@ function renderPreview({
                   )}
                   <div className="storefront-card-body">
                     <span className="storefront-category">{item.category.name}</span>
-                    <h3>{item.name}</h3>
-                    {item.description ? <p className="muted">{item.description}</p> : null}
+                    <h3><PreviewAuthoredText text={item.name} authored={item.nameLocale} previewLocale={previewLocale} /></h3>
+                    {item.description ? (
+                      <p className="muted">
+                        <PreviewAuthoredText text={item.description} authored={item.descriptionLocale} previewLocale={previewLocale} />
+                      </p>
+                    ) : null}
                     <div className="storefront-price-row">
                       <strong>{formatMoneyMinor(item.priceMinor, previewLocale, settings.currency)}</strong>
                       <span className={`badge ${item.inStock ? "badge-active" : ""}`}>

@@ -14,6 +14,7 @@ import {
   type ProductCategory,
 } from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
+import { productEditFailure, productEditReceipt, startProductEditOperation, type ProductEditOperation } from "./product-edit-operation";
 import { parseMoneyInput, parseStockInput } from "./money";
 import { ProductStatusBadge } from "./product-status";
 import { useProductGallery } from "./use-product-gallery";
@@ -33,6 +34,11 @@ function fieldMessage(
   if (known) return known;
   return code ? (errors[code] ?? errors.invalid_input) : errors.invalid_input;
 }
+
+type EditAttempt = {
+  operation: ProductEditOperation;
+  snapshot?: ReturnType<typeof snapshot>;
+};
 
 type Product = {
   id: string;
@@ -112,6 +118,7 @@ export function ProductEditForm({
   const [status, setStatus] = useState(product.status);
   const [saved, setSaved] = useState(() => snapshot(product, primaryLocale));
   const [pending, setPending] = useState<"save" | "publish" | "archive" | null>(null);
+  const [recovery, setRecovery] = useState<{ kind: "unknown"; attempt: EditAttempt } | { kind: "review" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -146,10 +153,61 @@ export function ProductEditForm({
   const dirty =
     gallery.imageIds.join(",") !== savedImages.join(",") || JSON.stringify(current) !== JSON.stringify(saved);
   const archived = status === "archived";
+  const productApi = `/api/stores/${storeId}/products/${product.id}`;
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
+  async function submitAttempt(attempt: EditAttempt, retrying = false) {
+    const { action } = attempt.operation;
+    setPending(action);
+    setError(null);
+    setErrorCode(null);
+    setFieldError(null);
+    setNotice(null);
+    const path = action === "save" ? productApi : `${productApi}/${action}`;
+    try {
+      const result = await postJson<{ product: Pick<Product, "id" | "revision" | "status" | "imageMediaIds"> }>(
+        path, attempt.operation.payload, { csrf, timeoutMs: 25_000 },
+      );
+      const receipt = productEditReceipt(attempt.operation, product.id, result?.product);
+      if (receipt === "unknown") {
+        setRecovery({ kind: "unknown", attempt });
+        return;
+      }
+      if (receipt === "review") {
+        setRecovery({ kind: "review" });
+        return;
+      }
+      setRecovery(null);
+      setRevision(result.product.revision);
+      setStatus(result.product.status);
+      if (attempt.snapshot) {
+        setSavedImages(result.product.imageMediaIds);
+        setSaved(attempt.snapshot);
+      }
+      setNotice(action === "save" ? copy.saved : action === "publish" ? copy.publishedNotice : copy.archivedNotice);
+      router.refresh();
+    } catch (caught) {
+      const code = caught instanceof Error ? caught.message : "internal";
+      const resolution = productEditFailure(code, retrying);
+      if (resolution === "unknown") {
+        setRecovery({ kind: "unknown", attempt });
+      } else if (resolution === "review") {
+        setRecovery({ kind: "review" });
+        if (code !== "stale_revision" && code !== "conflict") setError(errorMessage(errors, code));
+      } else {
+        const field = action === "save" && caught instanceof ApiClientError ? (caught.field ?? null) : null;
+        setErrorCode(code);
+        setFieldError(field);
+        setError(field ? null : errorMessage(errors, code));
+      }
+    } finally {
+      gallery.endSave();
+      setPending(null);
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || disabled || archived || pending || gallery.blocked) return;
+    if (!online || disabled || archived || pending || recovery || gallery.blocked) return;
     if (editableName && !name.trim()) {
       setFieldError("name");
       setErrorCode("invalid_input");
@@ -167,13 +225,8 @@ export function ProductEditForm({
     }
     const imageMediaIds = gallery.beginSave();
     if (!imageMediaIds) return;
-    setPending("save");
-    setError(null);
-    setErrorCode(null);
-    setFieldError(null);
-    setNotice(null);
-    try {
-      const body: Record<string, unknown> = {
+    await submitAttempt({
+      operation: startProductEditOperation("save", revision, crypto.randomUUID(), {
         categoryId,
         ...(editableName && { name, nameLocale }),
         ...(editableDescription && { description, descriptionLocale }),
@@ -182,100 +235,31 @@ export function ProductEditForm({
         ...(trackingEnabled && onHand !== null && { onHand }),
         saleEnabled,
         featuredOffer,
-        expectedRevision: revision,
-        operationKey: crypto.randomUUID(),
-      };
-      if (imageMediaIds.join(",") !== savedImages.join(",")) body.imageMediaIds = imageMediaIds;
-      const result = await postJson<{ product: { revision: number; imageMediaIds: string[] } }>(
-        `/api/stores/${storeId}/products/${product.id}`,
-        body,
-        { csrf },
-      );
-      setRevision(result.product.revision);
-      setSavedImages(result.product.imageMediaIds);
-      setSaved(current);
-      setNotice(copy.saved);
-      router.refresh();
-    } catch (caught) {
-      const code = caught instanceof Error ? caught.message : "internal";
-      const field = caught instanceof ApiClientError ? (caught.field ?? null) : null;
-      setErrorCode(code);
-      setFieldError(field);
-      setError(field ? null : errorMessage(errors, code));
-    } finally {
-      gallery.endSave();
-      setPending(null);
-    }
+      }, imageMediaIds.join(",") !== savedImages.join(",") ? imageMediaIds : undefined),
+      snapshot: current,
+    });
   }
 
-  function lockSavedGallery() {
-    const imageMediaIds = gallery.beginSave();
-    if (!imageMediaIds) return false;
-    if (imageMediaIds.join(",") === savedImages.join(",")) return true;
-    gallery.endSave();
-    setError(copy.saveFirst);
-    return false;
-  }
-
-  async function publish() {
-    if (!online || pending || gallery.blocked) return;
+  async function changeVisibility(action: "publish" | "archive") {
+    if (!online || pending || recovery || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
       return;
     }
-    if (!lockSavedGallery()) return;
-    setPending("publish");
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await postJson<{
-        product: { revision: number; status: "draft" | "published" | "archived" };
-      }>(
-        `/api/stores/${storeId}/products/${product.id}/publish`,
-        { expectedRevision: revision, operationKey: crypto.randomUUID() },
-        { csrf },
-      );
-      setRevision(result.product.revision);
-      setStatus(result.product.status);
-      setNotice(copy.publishedNotice);
-      router.refresh();
-    } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
+    if (action === "archive" && !window.confirm(copy.confirmArchive)) return;
+    const images = gallery.beginSave();
+    if (!images) return;
+    if (images.join(",") !== savedImages.join(",")) {
       gallery.endSave();
-      setPending(null);
-    }
-  }
-
-  async function archive() {
-    if (!online || pending || gallery.blocked) return;
-    if (disabled || dirty) {
-      setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
+      setError(copy.saveFirst);
       return;
     }
-    if (!window.confirm(copy.confirmArchive)) return;
-    if (!lockSavedGallery()) return;
-    setPending("archive");
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await postJson<{
-        product: { revision: number; status: "draft" | "published" | "archived" };
-      }>(
-        `/api/stores/${storeId}/products/${product.id}/archive`,
-        { expectedRevision: revision, operationKey: crypto.randomUUID() },
-        { csrf },
-      );
-      setRevision(result.product.revision);
-      setStatus(result.product.status);
-      setNotice(copy.archivedNotice);
-      router.refresh();
-    } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
-      gallery.endSave();
-      setPending(null);
-    }
+    await submitAttempt({ operation: startProductEditOperation(action, revision, crypto.randomUUID()) });
+  }
+
+  function retrySameOperation() {
+    if (!online || disabled || pending || recovery?.kind !== "unknown" || !gallery.beginSave()) return;
+    void submitAttempt(recovery.attempt, true);
   }
 
   const f = common.productForm;
@@ -329,7 +313,7 @@ export function ProductEditForm({
         </p>
       </div>
       <form className="form-card form-card-flat" onSubmit={save} noValidate>
-        <fieldset disabled={disabled || archived || pending !== null} className="fieldset-reset">
+        <fieldset disabled={disabled || archived || pending !== null || recovery !== null} className="fieldset-reset">
           <div className="field">
             {editableName ? (
               <>
@@ -541,7 +525,7 @@ export function ProductEditForm({
           gallery={gallery}
           locale={locale}
           errors={errors}
-          disabled={!online || disabled || archived || pending !== null}
+          disabled={!online || disabled || archived || pending !== null || recovery !== null}
         />
         <FieldError
           id="product-gallery-error"
@@ -557,7 +541,26 @@ export function ProductEditForm({
             {notice}
           </p>
         ) : null}
-        <div className="inline-action">
+        {recovery ? (
+          <section className="form-notice" aria-labelledby="product-recovery-title">
+            <p id="product-recovery-title" role="status">
+              {recovery.kind === "unknown" ? copy.operationUnknown : copy.operationReview}
+            </p>
+            <div className="inline-action">
+              {recovery.kind === "unknown" ? (
+                <button className="button" type="button" disabled={!online || disabled || pending !== null}
+                  onClick={retrySameOperation}>
+                  {pending ? common.saving : copy.retryOperation}
+                </button>
+              ) : null}
+              <a className="button button-secondary" href={`/${locale}/app/stores/${storeId}/products/${product.id}`}
+                target="_blank" rel="noopener">
+                {copy.reviewOperation}
+              </a>
+            </div>
+          </section>
+        ) : null}
+        {!recovery ? <div className="inline-action">
           {archived || disabled ? null : (
             <button className="button" type="submit" disabled={!online || pending !== null || gallery.blocked}>
               {pending === "save" ? common.saving : copy.save}
@@ -567,7 +570,7 @@ export function ProductEditForm({
             <button
               className="button button-secondary"
               type="button"
-              onClick={publish}
+              onClick={() => void changeVisibility("publish")}
               disabled={!online || pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
@@ -578,15 +581,15 @@ export function ProductEditForm({
             <button
               className="button button-secondary"
               type="button"
-              onClick={archive}
+              onClick={() => void changeVisibility("archive")}
               disabled={!online || pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
               {pending === "archive" ? copy.archiving : copy.archive}
             </button>
           )}
-        </div>
-        {dirty ? <p className="form-note">{copy.saveFirst}</p> : null}
+        </div> : null}
+        {dirty && !recovery ? <p className="form-note">{copy.saveFirst}</p> : null}
       </form>
       {archived || disabled ? null : (
         <ProductCategoryDialog

@@ -26,6 +26,16 @@ export type SalesProcessCopy = {
   inventoryReviewRecorded: string;
   inventoryReservations: string;
   inventoryManage: string;
+  inventoryStockReview: {
+    open: string;
+    title: string;
+    explanation: string;
+    savedQuantity: string;
+    empty: string;
+    firstPage: string;
+    next: string;
+    close: string;
+  };
   impactTitle: string;
   save: string;
   saving: string;
@@ -60,6 +70,16 @@ const ar: SalesProcessCopy = {
   inventoryReviewRecorded: "آخر مراجعة مسجلة",
   inventoryReservations: "الحجوزات النشطة",
   inventoryManage: "فتح إدارة المخزون",
+  inventoryStockReview: {
+    open: "راجع الأرصدة المحفوظة",
+    title: "الأرصدة المحفوظة",
+    explanation: "هذه الأرصدة ليست الكميات المتاحة للبيع. الطلبات الجديدة لا تخصم منها أثناء إيقاف التتبّع. قارنها بالمخزون الفعلي وراجع الحجوزات النشطة قبل إعادة التفعيل.",
+    savedQuantity: "الرصيد المحفوظ:",
+    empty: "لا توجد منتجات لعرض أرصدتها.",
+    firstPage: "أول صفحة",
+    next: "الأرصدة التالية",
+    close: "إغلاق مراجعة الأرصدة",
+  },
   impactTitle: "ما الذي يتغير بعد الحفظ؟",
   save: "حفظ طريقة البيع",
   saving: "جارٍ الحفظ…",
@@ -94,6 +114,16 @@ const en: SalesProcessCopy = {
   inventoryReviewRecorded: "Last recorded review",
   inventoryReservations: "Active reservations",
   inventoryManage: "Open inventory management",
+  inventoryStockReview: {
+    open: "Review saved stock counts",
+    title: "Saved stock counts",
+    explanation: "These counts are not available-to-sell quantities. New orders do not deduct from them while tracking is off. Compare with your physical stock and review active reservations before re-enabling tracking.",
+    savedQuantity: "Saved count:",
+    empty: "There are no products to review yet.",
+    firstPage: "First page",
+    next: "Next stock counts",
+    close: "Close stock review",
+  },
   impactTitle: "What changes after saving?",
   save: "Save sales process",
   saving: "Saving…",
