@@ -1,6 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { channelBuyers, conversationDeliveries, conversationMessages, conversations } from "@/db/schema";
 import type { ContextRef, ConversationView, DeliveryFailure, DeliveryStatus, MessageView } from "./contracts";
+import { conversationLimits } from "./validation";
 
 export const conversationFields = {
   id: conversations.id,
@@ -32,6 +33,16 @@ export function toConversationView(row: Omit<ConversationView, "contextRef"> & {
   return { ...fields, contextRef: { kind } };
 }
 
+// Match the durable update predicate. Only known failures on customer-bound
+// replies, within their existing budget and deadline, may be requeued.
+export const retryableMerchantDelivery = and(
+  eq(conversationDeliveries.recipientRole, "buyer"),
+  eq(conversationDeliveries.status, "failed"),
+  inArray(conversationDeliveries.failure, ["no_route", "blocked", "route_revoked", "rejected"]),
+  gt(conversationDeliveries.expiresAt, sql`clock_timestamp()`),
+  lt(conversationDeliveries.attempts, conversationLimits.maxDeliveryAttempts),
+);
+
 export const messageFields = {
   id: conversationMessages.id,
   conversationId: conversationMessages.conversationId,
@@ -42,13 +53,14 @@ export const messageFields = {
   createdAt: conversationMessages.createdAt,
   deliveryStatus: conversationDeliveries.status,
   deliveryFailure: conversationDeliveries.failure,
+  deliveryCanRetry: sql<boolean>`coalesce(${retryableMerchantDelivery}, false)`,
 };
 
 export function toMessageView(row: Omit<MessageView, "delivery"> & {
-  deliveryStatus: DeliveryStatus; deliveryFailure: DeliveryFailure | null;
+  deliveryStatus: DeliveryStatus; deliveryFailure: DeliveryFailure | null; deliveryCanRetry: boolean;
 }): MessageView {
-  const { deliveryStatus: status, deliveryFailure: failure, ...message } = row;
-  return { ...message, delivery: { status, failure } };
+  const { deliveryStatus: status, deliveryFailure: failure, deliveryCanRetry, ...message } = row;
+  return { ...message, delivery: { status, failure }, ...(deliveryCanRetry && { canRetryDelivery: true }) };
 }
 
 export const messageDeliveryJoin = and(

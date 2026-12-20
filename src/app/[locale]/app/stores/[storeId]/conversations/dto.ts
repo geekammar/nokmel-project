@@ -26,5 +26,6 @@ export function toMessageDto(message: MessageView): MessageDto {
     parentId: message.parentId,
     createdAt: message.createdAt.toISOString(),
     delivery: message.delivery,
+    ...(message.canRetryDelivery && { canRetryDelivery: true }),
   };
 }

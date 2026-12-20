@@ -382,6 +382,7 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
     has: page.locator(".message-text", { hasText: "نجهّز الطلب صباح الغد" }),
   });
   await expect(unknown.locator(".delivery-unknown")).toBeVisible();
+  await expect(unknown.getByRole("button", { name: "Retry delivery" })).toHaveCount(0);
   await expect(unknown).toContainText("Delivery result unknown");
   await expect(unknown).toContainText("Telegram may have delivered this");
 
@@ -765,4 +766,48 @@ test("a waiting-thread deep link survives signing in and returns to the same fil
   await expectSettled(resume).toHaveURL(target.href);
   await expect(resume.getByRole("link", { name: labels.en.back })).toHaveAttribute("href", inbox);
   await fresh.close();
+});
+
+test("merchant explicitly retries the original rejected delivery without resending the draft or duplicating the reply", async ({ page }) => {
+  test.setTimeout(150_000);
+  expect(new URL(process.env.CONVERSATIONS_E2E_DATABASE_URL!).hostname).toMatch(/^(?:localhost|127\.0\.0\.1|\[::1\])$/u);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  await openConversations(page, "en");
+  await openFirstMatching(page, "General store inquiry");
+  const message = page.locator(".message").filter({ hasText: "من العاشرة صباحًا حتى السادسة مساءً" });
+  const retry = message.getByRole("button", { name: "Retry delivery" });
+  await expectSettled(retry).toBeEnabled();
+  const messageId = await message.getAttribute("data-message-id");
+  const count = await page.locator(".message").count();
+  const composer = page.getByRole("textbox", { name: labels.en.composer });
+  await composer.fill("Private draft that is not part of this retry");
+  const attempts: unknown[] = [];
+  await page.route(`**/messages/${messageId}/retry`, async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length > 1) return route.continue();
+    const upstream = await route.fetch({ maxRetries: 0 });
+    expect(upstream.status()).toBe(200);
+    expect(await upstream.json()).toMatchObject({
+      queued: true, message: { id: messageId, delivery: { status: "sent" } },
+    });
+    await route.abort("failed"); // the scoped delivery committed; only the browser response is missing
+  });
+  expect(attempts).toHaveLength(0);
+  await retry.click();
+  await expectSettled(page.getByText("The retry request wasn’t confirmed.", { exact: false })).toBeVisible();
+  await expect(composer).toHaveValue("Private draft that is not part of this retry");
+  await expect(retry).toBeEnabled();
+  const result = page.waitForResponse(response => response.url().endsWith(`/messages/${messageId}/retry`));
+  await retry.click();
+  expect(await (await result).json()).toMatchObject({
+    queued: false, replayed: true, message: { id: messageId, delivery: { status: "sent" } },
+  });
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(message).toContainText("Sent to Telegram");
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".message")).toHaveCount(count);
+  await expect(composer).toHaveValue("Private draft that is not part of this retry");
 });
