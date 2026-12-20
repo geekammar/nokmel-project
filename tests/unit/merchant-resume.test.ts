@@ -61,3 +61,49 @@ test("verified denial is not delayed by an unavailable health endpoint", async (
     .mockResolvedValueOnce(new Response(null, { status: 403 }));
   await expect(checkMerchantResume(fetch, path, opened, signal)).resolves.toEqual({ revision: null, access: "denied" });
 });
+
+test("reconnect retries a transport failure exactly once with the same scope and deadline", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: opened }))
+    .mockRejectedValueOnce(new TypeError("network unavailable"))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(checkMerchantResume(fetch, path, opened, signal, () => true))
+    .resolves.toEqual({ revision: opened, access: "allowed" });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls[2]).toEqual(fetch.mock.calls[1]);
+});
+
+test.each([401, 403, 503])("reconnect never retries an HTTP %i result", async status => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: opened }))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  await expect(checkMerchantResume(fetch, path, opened, signal, () => true))
+    .resolves.toMatchObject({ access: status === 503 ? "unverified" : "denied" });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("a reconnect retry is abandoned if its scope changes or request is cancelled", async () => {
+  for (const cancelled of [false, true]) {
+    const controller = new AbortController();
+    let current = true;
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ sha: opened }))
+      .mockRejectedValueOnce(new TypeError("network unavailable"));
+    const result = checkMerchantResume(fetch, path, opened, controller.signal, () => current);
+    await Promise.resolve();
+    await Promise.resolve();
+    current = false;
+    if (cancelled) controller.abort();
+    await expect(result).resolves.toMatchObject({ access: "unverified" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }
+});
+
+test("two consecutive transport failures leave access unverified without further retries", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: opened }))
+    .mockRejectedValue(new TypeError("network unavailable"));
+  await expect(checkMerchantResume(fetch, path, opened, signal, () => true))
+    .resolves.toMatchObject({ access: "unverified" });
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

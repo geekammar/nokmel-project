@@ -40,8 +40,24 @@ function accessFor(status: number | null, success: number): Access {
   return "unverified";
 }
 
+/** Chromium can signal online before its transport is ready. One short,
+ * abortable delay keeps the second HEAD inside the original access deadline. */
+async function waitForReconnectTransport(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(finish, 150);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 export async function checkMerchantResume(
   request: typeof fetch, pathname: string, openedRevision: string | null, signal: AbortSignal,
+  canRetryTransport?: () => boolean,
 ): Promise<{ revision: string | null; access: Access }> {
   const scope = merchantScopeFromPath(pathname);
   const query = new URLSearchParams();
@@ -50,7 +66,15 @@ export async function checkMerchantResume(
   if (scope?.threadId) query.set("threadId", scope.threadId);
   const accessPath = "/api/auth/merchant-access" + (scope ? "?" + query.toString() : "");
   const health = readPublicRevision(request, signal);
-  const status = await statusOnly(request, accessPath, signal);
+  let status = await statusOnly(request, accessPath, signal);
+  // A real HTTP response is authoritative even when it does not grant
+  // access. Only lack of a response during reconnect merits another HEAD.
+  if (status === null && !signal.aborted && canRetryTransport?.()) {
+    await waitForReconnectTransport(signal);
+    if (!signal.aborted && canRetryTransport()) {
+      status = await statusOnly(request, accessPath, signal);
+    }
+  }
   if (status === 401 || status === 403) return { revision: null, access: "denied" };
   const revision = await health;
   if (status === 404 && scope && revision && openedRevision && revision !== openedRevision) {

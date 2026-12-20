@@ -228,3 +228,52 @@ test("merchant restore shields an offline or unchecked snapshot, preserving the 
   await expect(form).toHaveCount(0);
   expect(writes).toEqual([]);
 });
+
+test("reconnect retries one failed access HEAD without losing a draft or replaying a write", async ({ page }) => {
+  await page.goto("/en/login");
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/en\/app$/);
+  const store = await page.locator(".store-card").filter({ hasText: "Store A" })
+    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  if (!store || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(store)) throw new Error("Missing synthetic store link");
+  await page.goto(store + "/settings/storefront");
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some(key => key.startsWith("__reactProps$")));
+  const form = page.locator("#store-name-en");
+  await form.fill("Unsaved before a transient reconnect");
+  const navigationOrWrites: string[] = [];
+  page.on("request", request => {
+    if (request.isNavigationRequest() || request.headers().rsc || !["GET", "HEAD"].includes(request.method())) {
+      navigationOrWrites.push(request.url());
+    }
+  });
+
+  const target = (url: URL) => url.pathname === "/api/auth/merchant-access" &&
+    url.searchParams.get("storeId") === store.split("/").at(-1);
+  let attempts = 0;
+  await page.route(target, async route => {
+    expect(route.request().method()).toBe("HEAD");
+    attempts += 1;
+    if (attempts === 1) await route.abort("internetdisconnected");
+    else await route.continue();
+  });
+
+  await page.context().setOffline(true);
+  await expect(page.getByRole("status").filter({ hasText: "You’re offline" })).toBeVisible();
+  await expect(form).toHaveValue("Unsaved before a transient reconnect");
+  const verified = page.waitForResponse(response => target(new URL(response.url())));
+  await page.context().setOffline(false);
+  const [access] = await Promise.all([
+    verified,
+    expect.poll(() => attempts, { message: "one automatic retry after a lost HEAD" }).toBe(2),
+  ]);
+  expect(access.status()).toBe(204);
+  expect(access.request().method()).toBe("HEAD");
+  expect(attempts).toBe(2);
+  await expect(page.getByRole("status").filter({ hasText: "Back online" })).toBeVisible();
+  await expect(form).toBeEditable();
+  await expect(form).toHaveValue("Unsaved before a transient reconnect");
+  expect(navigationOrWrites).toEqual([]);
+});
