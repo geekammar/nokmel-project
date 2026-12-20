@@ -147,7 +147,7 @@ export default async function MerchantSettingsPage({
           {buyerLink ? <a className="button" href={buyerLink}>{copy.openStore}</a> : null}
         </div>
         {buyerLink ? (
-          <details className={styles.share}>
+          <details id="storefront-sharing" tabIndex={-1} className={styles.share}>
             <summary>{copy.shareStore}</summary>
             <StoreLinkPanel link={buyerLink} copy={channelLabels} />
           </details>
@@ -171,6 +171,7 @@ export default async function MerchantSettingsPage({
       ))}
       <section id="section-help" tabIndex={-1} className={`panel ${styles.group}`} aria-labelledby="help-title">
         <h2 id="help-title">{copy.help}</h2>
+        {store.status === "active" ? <p className="form-note">{copy.refundHelp}</p> : null}
         {store.status === "suspended" ? (
           <p className="form-note">{copy.suspendedHelp}</p>
         ) : (

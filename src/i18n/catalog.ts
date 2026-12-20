@@ -26,6 +26,9 @@ export type CatalogCopy = {
       description: string;
       nameLocale: string;
       descriptionLocale: string;
+      contentLocale: string;
+      descriptionLanguageOptions: string;
+      sameAsName: string;
       automaticCategory: string;
       automaticLink: string;
       addPublish: string;
@@ -263,6 +266,9 @@ const ar: CatalogCopy = {
       description: "وصف المنتج",
       nameLocale: "لغة الاسم",
       descriptionLocale: "لغة الوصف",
+      contentLocale: "لغة محتوى المنتج",
+      descriptionLanguageOptions: "الوصف بلغة مختلفة؟",
+      sameAsName: "نفس لغة الاسم",
       automaticCategory: "قسم تلقائي",
       automaticLink: "يُنشأ تلقائيًا",
       addPublish: "إضافة المنتج ونشره",
@@ -511,6 +517,9 @@ const en: CatalogCopy = {
       description: "Product description",
       nameLocale: "Name language",
       descriptionLocale: "Description language",
+      contentLocale: "Product content language",
+      descriptionLanguageOptions: "Description in a different language?",
+      sameAsName: "Same as the name",
       automaticCategory: "Automatic category",
       automaticLink: "Generated automatically",
       addPublish: "Add and publish",
