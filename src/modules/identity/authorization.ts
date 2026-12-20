@@ -2,12 +2,13 @@ import { and, eq } from "drizzle-orm";
 import type { Database, Executor, Transaction } from "@/db/types";
 import { memberships, sessions, stores } from "@/db/schema";
 import { AppError } from "./errors";
+import { isMerchantWriter, isSupportedMerchantRole, type SupportedMerchantRole } from "./merchant-roles";
 import { databaseTime, hasFreshMfa, lockMfaFactor, usableMfaFactor } from "./mfa-state";
 import type { Principal } from "./sessions";
 
 export type MerchantAccess = {
   membershipId: string;
-  role: "owner" | "member";
+  role: SupportedMerchantRole;
   storeId: string;
   storeStatus: "draft" | "active" | "suspended";
 };
@@ -43,6 +44,7 @@ async function loadMerchantAccess(
   db: Executor,
   principal: Pick<Principal, "userId"> | null,
   storeId: string,
+  mode: "read" | "write",
   lock = false,
 ): Promise<MerchantAccess> {
   if (!principal) throw new AppError("forbidden", 403);
@@ -63,6 +65,9 @@ async function loadMerchantAccess(
 
   if (!row) throw new AppError("forbidden", 403);
   if (row.membershipStatus !== "active") throw new AppError("membership_revoked", 403);
+  if (!isSupportedMerchantRole(row.role) || (mode === "write" && !isMerchantWriter(row.role))) {
+    throw new AppError("forbidden", 403);
+  }
 
   return {
     membershipId: row.membershipId,
@@ -79,7 +84,7 @@ export async function requireMerchantAccess(
   mode: "read" | "write",
   options?: { lock: true },
 ): Promise<MerchantAccess> {
-  const access = await loadMerchantAccess(db, principal, storeId, options?.lock);
+  const access = await loadMerchantAccess(db, principal, storeId, mode, options?.lock);
   if (mode === "write" && access.storeStatus === "suspended") {
     throw new AppError("store_suspended", 403);
   }
@@ -95,7 +100,7 @@ export async function requireMerchantWorkspaceAccess(
   storeId: string,
   mode: "read" | "write",
 ): Promise<MerchantAccess> {
-  const access = await loadMerchantAccess(db, principal, storeId);
+  const access = await loadMerchantAccess(db, principal, storeId, mode);
   if (mode === "write" && access.storeStatus === "suspended") {
     throw new AppError("store_suspended", 403);
   }

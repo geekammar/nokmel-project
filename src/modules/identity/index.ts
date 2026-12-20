@@ -1,4 +1,5 @@
 export { AppError, errorCodes, type ErrorCode } from "./errors";
+export { isSupportedMerchantRole, supportedMerchantRoles, type SupportedMerchantRole } from "./merchant-roles";
 export { normalizeEmail, assertPassword, assertBoundedText, assertUuid } from "./validation";
 export { hashPassword, verifyPassword } from "./password";
 export {

@@ -9,6 +9,7 @@ import {
   databaseTime,
   hashPassword,
   hashToken,
+  isSupportedMerchantRole,
   issueSession,
   verifyPassword,
   type IssuedSession,
@@ -67,7 +68,9 @@ export async function acceptInvitation(
         .for("update")
         .limit(1);
 
-      if (!invitation || invitation.email !== recipient.email) throw new AppError("invitation_invalid", 404);
+      if (!invitation || invitation.email !== recipient.email || !isSupportedMerchantRole(invitation.role)) {
+        throw new AppError("invitation_invalid", 404);
+      }
       assertPendingInvitation(invitation, await databaseTime(tx));
       const proof = await checkRecipientProof(tx, invitation, input.verificationCode);
       if (!proof.valid) {

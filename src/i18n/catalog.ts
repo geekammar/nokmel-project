@@ -102,6 +102,7 @@ export type CatalogCopy = {
     addTitle: string;
     add: string;
     addZoneAction: string;
+    createRecovery: { check: string; retry: string; review: string; retryAction: string; verified: string; previousVerified: string; missing: string; storage: string; verifyEntry: string; mismatch: string };
     noZones: string;
     saveZone: string;
     saved: string;
@@ -121,6 +122,7 @@ export type CatalogCopy = {
     translationHint: string;
     customizeLink: string;
     automaticLinkHint: string;
+    createRecovery: { check: string; checking: string; retry: string; uncertain: string; checked: string; reenter: string; mismatch: string; verify: string; current: string; use: string; review: string; storage: string; disabled: string };
     defaultLocale: "ar" | "en";
     add: string;
     noCategories: string;
@@ -367,6 +369,18 @@ const ar: CatalogCopy = {
     addTitle: "مجموعة شحن جديدة",
     add: "إضافة مجموعة",
     addZoneAction: "إضافة مجموعة شحن",
+    createRecovery: {
+      check: "لم يتأكد حفظ المجموعة. تحقّق من آخر نسخة قبل تعديل هذه البيانات أو إعادة الإضافة.",
+      retry: "لم يظهر حفظ لهذه المحاولة بعد. يمكنك إعادة إضافة المجموعة بنفس البيانات.",
+      review: "تعذّر تأكيد حفظ المجموعة بنفس البيانات. افتح المجموعات المحفوظة للمراجعة؛ لم يتأكد حفظ هذه البيانات.",
+      retryAction: "إعادة إضافة نفس المجموعة",
+      verified: "تأكد حفظ مجموعة الشحن برسوم {fee}.",
+      previousVerified: "عُثر على مجموعة محفوظة من المحاولة السابقة برسوم {fee}.",
+      missing: "لم نجد مجموعة محفوظة من المحاولة السابقة. أعد إدخال البيانات الأصلية للتحقق منها قبل إعادة المحاولة.",
+      verifyEntry: "تحقّق من البيانات الأصلية",
+      mismatch: "هذه البيانات لا تطابق المحاولة السابقة. لم نرسل إضافة جديدة.",
+      storage: "تعذّر تجهيز الاستعادة في هذا التبويب. لن تُرسل محاولة جديدة حتى تتاح الاستعادة.",
+    },
     noZones: "لا توجد مجموعات شحن بعد.",
     saveZone: "حفظ المجموعة",
     saved: "تم حفظ مجموعة الشحن.",
@@ -386,6 +400,21 @@ const ar: CatalogCopy = {
     translationHint: "لو ما أضفتش ترجمة، هيظهر اسم القسم نفسه في اللغتين.",
     customizeLink: "تخصيص رابط القسم (اختياري)",
     automaticLinkHint: "اتركه فارغًا لإنشاء الرابط تلقائيًا.",
+    createRecovery: {
+      check: "تحقّق من إضافة القسم",
+      checking: "جارٍ التحقّق…",
+      retry: "أعد محاولة إضافة القسم",
+      uncertain: "لم نتأكد من إضافة القسم. تحقّق قبل إعادة المحاولة.",
+      checked: "القسم لم يظهر بعد. تقدر تعيد نفس المحاولة بدون إنشاء نسخة ثانية.",
+      reenter: "القسم لم يظهر. اكتب نفس بيانات المحاولة الأولى عشان تتحقّق وتكمل من غير تكرار.",
+      mismatch: "البيانات مش مطابقة للمحاولة الأولى. اكتب الاسم والرابط والحالة زي ما كانت.",
+      verify: "تحقّق من البيانات الأصلية",
+      current: "القسم المحفوظ حاليًا:",
+      use: "استخدم القسم المحفوظ",
+      review: "مش ممكن نؤكد نفس المحاولة بأمان. راجع قائمة الأقسام قبل إنشاء قسم مماثل.",
+      storage: "لا يمكن حفظ محاولة آمنة في علامة التبويب دي. اسمح بتخزين الجلسة وحمّل الصفحة من جديد.",
+      disabled: "اتحفظ القسم، لكنه متعطّل ومش هنختاره للمنتج.",
+    },
     defaultLocale: "ar",
     add: "إضافة قسم",
     noCategories: "لا توجد أقسام بعد.",
@@ -632,6 +661,18 @@ const en: CatalogCopy = {
     addTitle: "New shipping group",
     add: "Add group",
     addZoneAction: "Add a shipping group",
+    createRecovery: {
+      check: "The add wasn’t confirmed. Check the saved version before changing or retrying this group.",
+      retry: "No saved group was found for this attempt yet. You can retry the same group.",
+      review: "Couldn’t confirm this group with the original values. Open the saved groups to review. These values weren’t confirmed.",
+      retryAction: "Retry adding the same group",
+      verified: "Shipping group saved with a verified fee of {fee}.",
+      previousVerified: "A saved shipping group from the previous attempt was found with a fee of {fee}.",
+      missing: "No saved group from the previous attempt was found. Re-enter the original values to check them before retrying.",
+      verifyEntry: "Check the original values",
+      mismatch: "These values do not match the previous attempt. No new group was sent.",
+      storage: "Recovery couldn’t be set up in this tab. A new request won’t be sent until recovery is available.",
+    },
     noZones: "No shipping groups yet.",
     saveZone: "Save group",
     saved: "Shipping group saved.",
@@ -651,6 +692,21 @@ const en: CatalogCopy = {
     translationHint: "If you leave the translation blank, shoppers see the same category name in either language.",
     customizeLink: "Customize category link (optional)",
     automaticLinkHint: "Leave blank to create a link automatically.",
+    createRecovery: {
+      check: "Check category creation",
+      checking: "Checking…",
+      retry: "Retry adding the category",
+      uncertain: "We couldn’t confirm the category was added. Check before trying again.",
+      checked: "The category hasn’t appeared yet. You can retry the same attempt without creating a duplicate.",
+      reenter: "The category hasn’t appeared. Enter the original details to check again without creating a duplicate.",
+      mismatch: "These details don’t match the first attempt. Enter the original name, link and status.",
+      verify: "Verify original details",
+      current: "Currently saved category:",
+      use: "Use saved category",
+      review: "We couldn’t confirm this exact attempt safely. Review Categories before creating a similar category.",
+      storage: "This tab can’t retain a safe recovery marker. Allow session storage and reload before adding a category.",
+      disabled: "The category was saved, but it is disabled and won’t be selected for this product.",
+    },
     defaultLocale: "en",
     add: "Add category",
     noCategories: "No categories yet.",

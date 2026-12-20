@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { storeShippingZones } from "@/db/schema";
+import { canonicalShippingZoneCreateValues, type ShippingZoneCreateReceipt, type ShippingZoneCreateValues } from "@/shared/shipping-zone-create";
+import { normalizeDestination, uniqueShippingDestinations } from "@/shared/shipping-destination";
 import {
   AppError,
   assertUuid,
@@ -15,7 +17,6 @@ import {
   assertShippingFeeMinor,
   assertShippingZoneName,
 } from "./validation";
-import { normalizeDestination } from "./destination-normalize";
 
 const ZONE_DESTINATIONS_MAX = 50;
 
@@ -27,16 +28,7 @@ export type ShippingZoneDestination = string;
  * the same key are dropped so the group never self-conflicts.
  */
 export function normalizeZoneDestinations(values: readonly unknown[]): ShippingZoneDestination[] {
-  const seen = new Set<string>();
-  const result: ShippingZoneDestination[] = [];
-  for (const item of values) {
-    const value = assertShippingZoneName(item, "destinations");
-    const key = normalizeDestination(value);
-    if (key.length === 0 || seen.has(key)) continue;
-    seen.add(key);
-    result.push(value);
-  }
-  return result;
+  return uniqueShippingDestinations(values.map(item => assertShippingZoneName(item, "destinations")));
 }
 
 function parseDestinations(value: unknown): string[] | undefined {
@@ -231,6 +223,61 @@ export async function listEnabledShippingZones(
     .orderBy(desc(storeShippingZones.flatRate), asc(storeShippingZones.createdAt), asc(storeShippingZones.id));
 }
 
+
+function zoneCreateFingerprint(zone: ShippingZoneCreateValues): string {
+  return createHash("sha256").update(canonicalShippingZoneCreateValues(zone)).digest("hex");
+}
+
+async function loadBoundCreatedZone(
+  db: Executor,
+  storeId: string,
+  receipt: Record<string, unknown>,
+): Promise<ShippingZone | null> {
+  // Older unbound receipts cannot establish exactly which values committed.
+  if (receipt.storeId !== storeId || receipt.revision !== 0 ||
+      typeof receipt.fingerprint !== "string" || typeof receipt.zoneId !== "string") return null;
+  const zoneId = assertUuid(receipt.zoneId, "zoneId");
+  const [zone] = await db.select({
+    id: storeShippingZones.id,
+    storeId: storeShippingZones.storeId,
+    nameAr: storeShippingZones.nameAr,
+    nameEn: storeShippingZones.nameEn,
+    feeMinor: storeShippingZones.feeMinor,
+    destinations: storeShippingZones.destinations,
+    enabled: storeShippingZones.enabled,
+    revision: storeShippingZones.revision,
+  })
+    .from(storeShippingZones)
+    .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, storeId), eq(storeShippingZones.flatRate, false)))
+    .limit(1);
+  return zone?.revision === receipt.revision && zoneCreateFingerprint(zone) === receipt.fingerprint ? zone : null;
+}
+
+export async function getShippingZoneCreateReceipt(
+  db: Database,
+  actor: Principal | null,
+  storeIdValue: unknown,
+  operationKeyValue: unknown,
+  digest: unknown,
+): Promise<ShippingZoneCreateReceipt> {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const operationKey = assertUuid(operationKeyValue, "operationKey");
+  if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest))) {
+    throw new AppError("invalid_input", 400, { field: "commandDigest" });
+  }
+  const receipt = await findOperation(db, actor!.userId, `store.zone.create:${access.storeId}`, operationKey);
+  if (!receipt) return { status: "missing" };
+  if (digest !== null && receipt.fingerprint !== digest) return { status: "review" };
+  const zone = await loadBoundCreatedZone(db, access.storeId, receipt);
+  // A restored tab has only an opaque key, not the original input. It can
+  // find the live saved version, but cannot confirm any unsent draft values.
+  if (!zone) return { status: "review" };
+  return digest === null
+    ? { status: "previously-saved", id: zone.id, feeMinor: zone.feeMinor, commandDigest: zoneCreateFingerprint(zone) }
+    : { status: "saved", id: zone.id, feeMinor: zone.feeMinor };
+}
+
 export async function createShippingZone(
   db: Database,
   actor: Principal | null,
@@ -250,39 +297,27 @@ export async function createShippingZone(
   const nameAr = assertShippingZoneName(input.nameAr, "nameAr");
   const nameEn = assertShippingZoneName(input.nameEn, "nameEn");
   const feeMinor = assertShippingFeeMinor(input.feeMinor);
-  const destinations = input.destinations === undefined ? undefined : parseDestinations(input.destinations);
+  const destinations = parseDestinations(input.destinations) ?? [];
   const enabled = assertOptionalBoolean(input.enabled, "enabled", true);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.zone.create:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = zoneCreateFingerprint({ nameAr, nameEn, feeMinor, destinations, enabled });
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      const zoneId = typeof existing.zoneId === "string" ? existing.zoneId : "";
-      const [row] = await tx
-        .select({
-          id: storeShippingZones.id,
-          storeId: storeShippingZones.storeId,
-          nameAr: storeShippingZones.nameAr,
-          nameEn: storeShippingZones.nameEn,
-          feeMinor: storeShippingZones.feeMinor,
-          destinations: storeShippingZones.destinations,
-          enabled: storeShippingZones.enabled,
-          revision: storeShippingZones.revision,
-        })
-        .from(storeShippingZones)
-        .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
-        .limit(1);
-      if (!row) throw new AppError("conflict", 409);
+      if (existing.fingerprint !== fingerprint) throw new AppError("conflict", 409);
+      const row = await loadBoundCreatedZone(tx, access.storeId, existing);
+      if (!row) throw new AppError("stale_revision", 409);
       return { ...row, replayed: true };
     }
 
     await lockStoreZones(tx, access.storeId);
     if (enabled) {
       const others = await loadActiveZones(tx, access.storeId);
-      assertNoConflict({ id: "", nameAr, nameEn, destinations: destinations ?? [], enabled }, others);
+      assertNoConflict({ id: "", nameAr, nameEn, destinations, enabled }, others);
     }
 
     const [created] = await tx
@@ -314,7 +349,7 @@ export async function createShippingZone(
       actor!.userId,
       operation,
       operationKey,
-      { zoneId: created.id, storeId: access.storeId },
+      { zoneId: created.id, storeId: access.storeId, revision: created.revision, fingerprint },
       now,
     );
     return { ...created, replayed: false };

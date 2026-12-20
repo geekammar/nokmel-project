@@ -1,0 +1,31 @@
+"use client";
+
+import { useState } from "react";
+import { useMerchantEditSave } from "./merchant-edit-save";
+import { useWorkspaceSlot } from "./workspace-drafts";
+
+/**
+ * Settings drafts survive navigation within the same merchant workspace. Do
+ * not forget an unconfirmed request just because its form was unmounted.
+ * A returning copy needs a fresh authorized tab; never persist or resend it.
+ */
+export function useSettingsEditSave<T extends { id: string; storeId: string; revision: number }>({
+  endpoint, storeId, csrf,
+}: { endpoint: string; storeId: string; csrf: string }) {
+  const slot = useWorkspaceSlot<boolean>(`settings-review:${endpoint}`);
+  const [requiresFreshTab] = useState(() => slot.read() === true);
+  const edit = useMerchantEditSave<T>({ endpoint, storeId, id: storeId, csrf, resultKey: "settings" });
+  type EditBody = Parameters<typeof edit.save>[0];
+  return {
+    ...edit,
+    blocked: (body: EditBody) => requiresFreshTab || edit.blocked(body),
+    recovery: requiresFreshTab ? { kind: "review" } as const : edit.recovery,
+    async save(body: EditBody) {
+      if (requiresFreshTab || edit.blocked(body)) return { kind: "ignored" } as const;
+      slot.write(true);
+      const reply = await edit.save(body);
+      if (reply.kind === "saved" || reply.kind === "error") slot.clear();
+      return reply;
+    },
+  };
+}

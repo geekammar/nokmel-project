@@ -38,6 +38,7 @@ export { getStoreSettings, type StoreSettings } from "./get-store-settings";
 export { getPublicStorefront, type PublicStorefront } from "./get-public-storefront";
 export { updateStoreSettings, type UpdatedStoreSettings } from "./update-store-settings";
 export {
+  getSalesProcessEditStatus,
   getSalesProcessSettings,
   updateSalesProcessSettings,
   type SalesProcessSettings,
@@ -54,6 +55,7 @@ export {
   listShippingZones,
   listEnabledShippingZones,
   createShippingZone,
+  getShippingZoneCreateReceipt,
   getShippingZoneEditStatus,
   updateShippingZone,
   auditShippingZoneConflicts,
@@ -73,3 +75,4 @@ export {
 export { normalizeDestination } from "./destination-normalize";
 
 export { classifyShippingPricing } from "./shipping-pricing";
+export { getEditableSettingsRevision } from "./settings-edit-revision";

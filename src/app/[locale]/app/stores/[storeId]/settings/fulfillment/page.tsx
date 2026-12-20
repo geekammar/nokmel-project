@@ -68,6 +68,7 @@ export default async function MerchantSalesProcessSettingsPage({
         settings={settings}
         csrf={csrf}
         copy={sales}
+        common={catalogCopy[locale].common}
         errors={identity.errors}
         disabled={readOnly}
         fulfillmentLabel={fulfillmentLabel}

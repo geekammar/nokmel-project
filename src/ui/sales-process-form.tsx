@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { postJson } from "./api";
+import { MerchantEditRecovery, useMerchantEditSave } from "./merchant-edit-save";
+import { useMerchantOnline } from "./merchant-online";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
+import type { CatalogCopy } from "@/i18n/catalog";
 import type { SalesProcessCopy } from "@/i18n/sales-process";
 
 type Requirement = "required" | "optional" | "hidden";
@@ -23,8 +25,8 @@ type Settings = {
   };
 };
 
-type SaveResponse = {
-  settings: { settingsRevision: number };
+type SavedSettings = Pick<Settings, "inventoryTrackingEnabled"> & {
+  id: string; storeId: string; revision: number;
 };
 
 export function SalesProcessForm({
@@ -33,6 +35,7 @@ export function SalesProcessForm({
   settings,
   csrf,
   copy,
+  common,
   errors,
   disabled,
   fulfillmentLabel,
@@ -43,6 +46,7 @@ export function SalesProcessForm({
   settings: Settings;
   csrf: string;
   copy: SalesProcessCopy;
+  common: CatalogCopy["common"];
   errors: Record<string, string>;
   disabled: boolean;
   /** Localized current fulfillment method label for the read-only summary. */
@@ -50,6 +54,7 @@ export function SalesProcessForm({
   stockReview?: ReactNode;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [deliveryNameRequirement, setDeliveryNameRequirement] = useState<Requirement>(
     settings.deliveryCustomerNameRequirement,
   );
@@ -61,13 +66,23 @@ export function SalesProcessForm({
   );
   const [inventoryReviewConfirmed, setInventoryReviewConfirmed] = useState(false);
   const [revision, setRevision] = useState(settings.settingsRevision);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [pending, setPending] = useState(false);
+  const [savedTracking, setSavedTracking] = useState(settings.inventoryTrackingEnabled);
+  const mutation = useMerchantEditSave<SavedSettings>({
+    endpoint: `/api/stores/${storeId}/sales-process`, id: storeId, storeId, csrf, resultKey: "settings",
+  });
+  const pending = mutation.pending;
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const enablingInventoryTracking =
-    inventoryTrackingEnabled && !settings.inventoryTrackingEnabled;
+  const enablingInventoryTracking = inventoryTrackingEnabled && !savedTracking;
+  const body = {
+    deliveryCustomerNameRequirement: deliveryNameRequirement,
+    quantitySelectionEnabled,
+    inventoryTrackingEnabled,
+    inventoryReviewConfirmed: enablingInventoryTracking ? inventoryReviewConfirmed : undefined,
+    expectedRevision: revision,
+  };
+  const blocked = mutation.blocked(body);
   const fieldError = (code: string) => errors[code];
 
   function requirementLabel(value: Requirement): string {
@@ -76,39 +91,24 @@ export function SalesProcessForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || pending) return;
+    if (!online || disabled || pending || blocked) return;
     if (enablingInventoryTracking && !inventoryReviewConfirmed) {
       setError(fieldError("inventory_review_required") ?? copy.inventoryReviewRequired);
       setStatus(null);
       return;
     }
-    setPending(true);
     setError(null);
     setStatus(null);
-    try {
-      const result = await postJson<SaveResponse>(
-        `/api/stores/${storeId}/sales-process`,
-        {
-          deliveryCustomerNameRequirement: deliveryNameRequirement,
-          quantitySelectionEnabled,
-          inventoryTrackingEnabled,
-          inventoryReviewConfirmed: enablingInventoryTracking
-            ? inventoryReviewConfirmed
-            : undefined,
-          expectedRevision: revision,
-          operationKey,
-        },
-        { csrf },
-      );
-      setRevision(result.settings.settingsRevision);
-      setOperationKey(crypto.randomUUID());
+    const result = await mutation.save(body);
+    if (result.kind === "saved") {
+      setRevision(result.row.revision);
+      setSavedTracking(result.row.inventoryTrackingEnabled);
       setInventoryReviewConfirmed(false);
       setStatus(copy.saved);
       router.refresh();
-    } catch (caught) {
+    } else if (result.kind === "error") {
+      const caught = result.error;
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -137,7 +137,7 @@ export function SalesProcessForm({
               id="delivery-name-requirement"
               disabled={disabled || pending}
               value={deliveryNameRequirement}
-              onChange={(event) => setDeliveryNameRequirement(event.target.value as Requirement)}
+              onChange={(event) => { setStatus(null); setDeliveryNameRequirement(event.target.value as Requirement); }}
             >
               {(["required", "optional", "hidden"] as const).map((value) => (
                 <option key={value} value={value}>{requirementLabel(value)}</option>
@@ -158,7 +158,7 @@ export function SalesProcessForm({
             type="checkbox"
             checked={quantitySelectionEnabled}
             disabled={disabled || pending}
-            onChange={(event) => setQuantitySelectionEnabled(event.target.checked)}
+            onChange={(event) => { setStatus(null); setQuantitySelectionEnabled(event.target.checked); }}
           />
           {copy.quantityEnabled}
         </label>
@@ -173,6 +173,7 @@ export function SalesProcessForm({
             checked={inventoryTrackingEnabled}
             disabled={disabled || pending}
             onChange={(event) => {
+              setStatus(null);
               setInventoryTrackingEnabled(event.target.checked);
               if (!event.target.checked) setInventoryReviewConfirmed(false);
             }}
@@ -183,7 +184,7 @@ export function SalesProcessForm({
         <p className={inventoryTrackingEnabled ? "form-note" : "form-notice"}>
           {inventoryTrackingEnabled ? copy.inventoryImpactOn : copy.inventoryImpactOff}
         </p>
-        {!settings.inventoryTrackingEnabled ? (
+        {!savedTracking ? (
           <div className="sales-process-impact" role="status">
             <p>{copy.inventoryReviewRequired}</p>
             <p>
@@ -216,18 +217,19 @@ export function SalesProcessForm({
             </p>
           </div>
         ) : null}
-        {!settings.inventoryTrackingEnabled ? stockReview : null}
+        {!savedTracking ? stockReview : null}
       </section>
 
+      <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={common.editRecovery} />
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
       <button
         className="button"
         type="submit"
-        disabled={disabled || pending}
+        disabled={!online || disabled || pending || blocked}
       >
-        {pending ? copy.saving : copy.save}
+        {mutation.label(common, copy.save)}
       </button>
       <p className="form-note">
         {locale === "ar" ? "تُحفظ التغييرات لهذا المتجر فقط." : "Changes are saved for this store only."}

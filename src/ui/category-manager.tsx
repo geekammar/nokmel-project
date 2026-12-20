@@ -7,6 +7,7 @@ import { ApiClientError, postJson } from "./api";
 import { localizedCategoryName } from "@/shared/category-name";
 import { errorMessage } from "./error-message";
 import { MerchantEditRecovery, useMerchantEditSave } from "./merchant-edit-save";
+import { useCategoryCreation } from "./use-category-creation";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Category = {
@@ -237,7 +238,7 @@ type CategoryFormProps = {
 export function AddCategoryForm({ onCreated, ...props }: CategoryFormProps & {
   onCreated?: (category: Category) => void;
 }) {
-  return <CategoryForm {...props} onSaved={onCreated} compact={!!onCreated} />;
+  return <CategoryForm key={props.storeId + ":" + props.csrf} {...props} onSaved={onCreated} compact={!!onCreated} />;
 }
 
 function CategoryForm({
@@ -268,8 +269,7 @@ function CategoryForm({
   });
   const [slug, setSlug] = useState(category?.slug ?? "");
   const [enabled, setEnabled] = useState(category?.enabled ?? true);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [creating, setCreating] = useState(false);
+  const creation = useCategoryCreation({ enabled: !category, storeId, csrf });
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const endpoint = `/api/stores/${storeId}/categories${category ? `/${category.id}` : ""}`;
@@ -278,14 +278,21 @@ function CategoryForm({
   });
   const editBody = { nameAr, nameEn, slug, enabled, expectedRevision: category?.revision ?? 0 };
   const editBlocked = mutation.blocked(editBody);
-  const pending = creating || mutation.pending;
+  const pending = creation.pending || mutation.pending;
+  const checkingCreate = !category && creation.step === "check";
+  const reenteringCreate = !category && (creation.step === "reenter" || creation.step === "mismatch");
+  const createBlocked = !category && ["loading", "storage", "review"].includes(creation.step);
+  const fieldsLocked = pending || (!category && creation.step !== "ready" && !reenteringCreate);
 
   function finishSave(saved: Category) {
     setNameAr("");
     setNameEn("");
     setSlug("");
     setEnabled(true);
-    setOperationKey(crypto.randomUUID());
+    if (!category && compact && !saved.enabled) {
+      setError(copy.createRecovery.disabled);
+      return;
+    }
     if (onSaved) onSaved(saved);
     else router.refresh();
   }
@@ -297,10 +304,10 @@ function CategoryForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || pending || (category && editBlocked)) return;
+    if (!online || pending || createBlocked || (category && editBlocked)) return;
     setError(null);
     setFieldError(null);
-    if (!nameAr.trim() && !nameEn.trim()) {
+    if ((category || creation.step === "ready" || reenteringCreate) && !nameAr.trim() && !nameEn.trim()) {
       setError(errorMessage(errors, "invalid_input"));
       setFieldError("name");
       return;
@@ -312,19 +319,9 @@ function CategoryForm({
       return;
     }
 
-    setCreating(true);
-    try {
-      const result = await postJson<{ category: Category }>(
-        endpoint,
-        { nameAr, nameEn, ...(slug.trim() ? { slug } : {}), enabled, operationKey },
-        { csrf },
-      );
-      finishSave(result.category);
-    } catch (caught) {
-      showError(caught);
-    } finally {
-      setCreating(false);
-    }
+    const result = await creation.run({ nameAr, nameEn, ...(slug.trim() ? { slug } : {}), enabled });
+    if (result.kind === "saved") finishSave(result.category);
+    else if (result.kind === "error") showError(result.error);
   }
 
   function nameInput(locale: "ar" | "en", required: boolean) {
@@ -336,7 +333,7 @@ function CategoryForm({
         <label htmlFor={fieldId}>{copy[field]}</label>
         <input id={fieldId} lang={locale} dir="auto" maxLength={80} required={required}
           value={arabic ? nameAr : nameEn}
-          disabled={!!category && pending}
+          disabled={fieldsLocked}
           onChange={(event) => (arabic ? setNameAr : setNameEn)(event.target.value)}
           aria-invalid={fieldError === field || (required && fieldError === "name") || undefined} />
       </div>
@@ -354,7 +351,7 @@ function CategoryForm({
         aria-describedby={!category ? id + "-link-hint" : undefined}
         placeholder="drinks"
         value={slug}
-        disabled={!!category && pending}
+        disabled={fieldsLocked}
         onChange={(event) => setSlug(event.target.value)}
         aria-invalid={fieldError === "slug" || undefined}
       />
@@ -371,7 +368,7 @@ function CategoryForm({
         <p className="muted">{copy.translationHint}</p>
         <div className="field">
           <label htmlFor={`${id}-language`}>{copy.nameLanguage}</label>
-          <select id={`${id}-language`} value={primaryLocale}
+          <select id={`${id}-language`} value={primaryLocale} disabled={fieldsLocked}
             onChange={(event) => setPrimaryLocale(event.target.value === "ar" ? "ar" : "en")}>
             <option value="ar" lang="ar">العربية</option>
             <option value="en" lang="en">English</option>
@@ -390,16 +387,30 @@ function CategoryForm({
           id={`${id}-enabled`}
           type="checkbox"
           checked={enabled}
-          disabled={!!category && pending}
+          disabled={fieldsLocked}
           onChange={(event) => setEnabled(event.target.checked)}
         />
         {labels.enabled}
       </label>}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <MerchantEditRecovery recovery={mutation.recovery} blocked={editBlocked} copy={common.editRecovery} />
+      {!category && creation.step === "check" ? <p className="form-error" role="alert">{copy.createRecovery.uncertain}</p> : null}
+      {reenteringCreate ? <p className={creation.step === "mismatch" ? "form-error" : "form-note"} role={creation.step === "mismatch" ? "alert" : "status"}>
+        {copy.createRecovery[creation.step === "mismatch" ? "mismatch" : "reenter"]}
+      </p> : null}
+      {!category && creation.step === "confirm" && creation.confirmed ? <p className="form-note" role="status">
+        {copy.createRecovery.current} <bdi>{localizedCategoryName(creation.confirmed.nameAr, creation.confirmed.nameEn, copy.defaultLocale)}</bdi>
+      </p> : null}
+      {!category && creation.step === "review" ? <p className="form-error" role="alert">{copy.createRecovery.review}</p> : null}
+      {!category && creation.step === "retry" ? <p className="form-note" role="status">{copy.createRecovery.checked}</p> : null}
+      {!category && creation.step === "storage" ? <p className="form-error" role="alert">{copy.createRecovery.storage}</p> : null}
       <div className="button-row">
-        <button className="button button-small" type="submit" disabled={!online || pending || (category && editBlocked)}>
-          {category ? mutation.label(common, common.save) : creating ? common.adding : copy.add}
+        <button className="button button-small" type="submit" disabled={!online || pending || createBlocked || (category && editBlocked)}>
+          {category ? mutation.label(common, common.save)
+            : checkingCreate ? copy.createRecovery[pending ? "checking" : "check"]
+            : reenteringCreate ? copy.createRecovery[pending ? "checking" : "verify"]
+            : creation.step === "confirm" ? copy.createRecovery[pending ? "checking" : "use"]
+            : creation.step === "retry" && !pending ? copy.createRecovery.retry : pending ? common.adding : copy.add}
         </button>
         {onDismiss ? (
           <button className="button button-small button-secondary" type="button" disabled={pending}

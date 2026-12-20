@@ -3,7 +3,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
-import { stores, storeShippingZones } from "../../src/db/schema";
+import { operationKeys, stores, storeShippingZones } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -13,7 +13,9 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
+  getEditableSettingsRevision,
   getShippingFulfillmentSettings,
+  getStoreSettings,
   issueInvitation,
   listEnabledShippingZones,
   listShippingZones,
@@ -315,7 +317,7 @@ test("saves are idempotent per operation key and reject stale revisions", async 
   expect(first.replayed).toBe(false);
   const replay = await save(merchant, storeId, {
     pricingMode: "fixed",
-    fixedFeeMinor: 9_000,
+    fixedFeeMinor: 2_000,
     expectedRevision: current.settingsRevision,
     operationKey,
   });
@@ -324,9 +326,67 @@ test("saves are idempotent per operation key and reject stale revisions", async 
 
   await expect(save(merchant, storeId, {
     pricingMode: "fixed",
+    fixedFeeMinor: 9_000,
+    expectedRevision: current.settingsRevision,
+    operationKey,
+  })).rejects.toMatchObject({ code: "conflict" });
+
+  await expect(save(merchant, storeId, {
+    pricingMode: "fixed",
     fixedFeeMinor: 2_000,
     expectedRevision: current.settingsRevision,
   })).rejects.toMatchObject({ code: "stale_revision" });
+});
+
+test("a lost shipping save cannot acknowledge a later settings revision", async () => {
+  const { merchant, storeId } = await setupStore();
+  const { settingsRevision } = await getShippingFulfillmentSettings(db, merchant, storeId);
+  const first = { pricingMode: "fixed", fixedFeeMinor: 2500, operationKey: randomUUID(), expectedRevision: settingsRevision } as const;
+  await expect(save(merchant, storeId, first)).resolves.toMatchObject({
+    replayed: false, settings: { settingsRevision: settingsRevision + 1 },
+  });
+  await expect(getEditableSettingsRevision(db, merchant, storeId)).resolves.toEqual({
+    id: storeId, storeId, revision: settingsRevision + 1,
+  });
+  await save(merchant, storeId, { ...first, fixedFeeMinor: 3000, operationKey: randomUUID(), expectedRevision: settingsRevision + 1 });
+  await expect(save(merchant, storeId, first)).rejects.toMatchObject({ code: "conflict" });
+  expect(await getShippingFulfillmentSettings(db, merchant, storeId)).toMatchObject({
+    fixedFeeMinor: 3000, settingsRevision: settingsRevision + 2,
+  });
+});
+
+test("storefront receipts bind normalized intent and never adopt a later saved version", async () => {
+  const { merchant, storeId, admin } = await setupStore();
+  const other = await setupStore({ admin });
+  const { settings } = await getStoreSettings(db, merchant, storeId);
+  const first = {
+    storeId, nameAr: settings.nameAr, nameEn: "Changed in first tab", greetingAr: settings.greetingAr,
+    greetingEn: settings.greetingEn, supportPhone: settings.supportPhone, defaultLocale: settings.defaultLocale,
+    currency: settings.currency, expectedRevision: settings.settingsRevision, operationKey: randomUUID(),
+  };
+  await expect(updateStoreSettings(db, merchant, first)).resolves.toMatchObject({
+    replayed: false, settingsRevision: first.expectedRevision + 1,
+  });
+  await expect(updateStoreSettings(db, merchant, { ...first, nameEn: "  Changed in first tab  " })).resolves.toMatchObject({
+    replayed: true, settingsRevision: first.expectedRevision + 1,
+  });
+  await expect(updateStoreSettings(db, merchant, { ...first, nameEn: "Other intent" })).rejects.toMatchObject({ code: "conflict" });
+  await expect(updateStoreSettings(db, merchant, { ...first, expectedRevision: first.expectedRevision + 1 }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await expect(getEditableSettingsRevision(db, other.merchant, storeId)).rejects.toMatchObject({ code: "forbidden" });
+  const legacyKey = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchant.userId, operation: `store.settings:${storeId}`, key: legacyKey, result: { storeId },
+  });
+  await expect(updateStoreSettings(db, merchant, { ...first, operationKey: legacyKey }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await updateStoreSettings(db, merchant, {
+    ...first, nameEn: "Changed in other tab", operationKey: randomUUID(), expectedRevision: first.expectedRevision + 1,
+  });
+  await expect(updateStoreSettings(db, merchant, first)).rejects.toMatchObject({ code: "conflict" });
+  expect((await getStoreSettings(db, merchant, storeId)).settings).toMatchObject({
+    nameEn: "Changed in other tab", settingsRevision: first.expectedRevision + 2,
+  });
 });
 
 test.each([0, 2_500])("keep a real default with fee %i on unrelated saves; only change its rate explicitly", async (fee) => {
@@ -535,9 +595,16 @@ test("optional area settings preserve, replace and clear the regular default wit
   });
   expect(replaced).toMatchObject({ replayed: false, settings: { defaultGroupId: giza.id, otherAreaFeeMinor: 750 } });
   const replay = await save(merchant, storeId, {
-    pricingMode: "area", defaultGroupId: null, operationKey, expectedRevision: preserved.settings.settingsRevision,
+    pricingMode: "area", defaultGroupId: giza.id, otherAreaPolicy: { kind: "fixed", feeMinor: 750 },
+    operationKey, expectedRevision: preserved.settings.settingsRevision,
   });
   expect(replay).toMatchObject({ replayed: true, settings: { defaultGroupId: giza.id, otherAreaFeeMinor: 750 } });
+  for (const defaultGroupId of [undefined, null]) {
+    await expect(save(merchant, storeId, {
+      pricingMode: "area", defaultGroupId, otherAreaPolicy: { kind: "fixed", feeMinor: 750 },
+      operationKey, expectedRevision: preserved.settings.settingsRevision,
+    })).rejects.toMatchObject({ code: "conflict" });
+  }
   await expect(save(merchant, storeId, {
     pricingMode: "area", defaultGroupId: null, expectedRevision: preserved.settings.settingsRevision,
   })).rejects.toMatchObject({ code: "stale_revision" });

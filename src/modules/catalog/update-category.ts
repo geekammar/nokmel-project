@@ -45,7 +45,7 @@ export async function updateCategory(
     operationKey: unknown;
     now?: Date;
   },
-): Promise<CategoryResult> {
+): Promise<Omit<CategoryResult, "automaticLink">> {
   const storeId = assertUuid(input.storeId, "storeId");
   const categoryId = assertUuid(input.categoryId, "categoryId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");

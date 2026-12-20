@@ -372,10 +372,22 @@ test("B: the other-area fee setting is validated, idempotent and store-scoped", 
     pickupCustomerNameRequirement: "required",
     pickupCustomerPhoneRequirement: "required",
     pricingMode: "area",
-    otherAreaPolicy: { kind: "fixed", feeMinor: 9_000 },
-    expectedRevision: current.settingsRevision + 1,
+    otherAreaPolicy: { kind: "fixed", feeMinor: 5_000 },
+    expectedRevision: current.settingsRevision,
     operationKey: replayKey,
   });
+  await expect(updateShippingFulfillmentSettings(db, merchant, {
+    storeId,
+    fulfillmentMethod: "delivery",
+    pickupInstructionsAr: "",
+    pickupInstructionsEn: "",
+    pickupCustomerNameRequirement: "required",
+    pickupCustomerPhoneRequirement: "required",
+    pricingMode: "area",
+    otherAreaPolicy: { kind: "fixed", feeMinor: 9_000 },
+    expectedRevision: current.settingsRevision,
+    operationKey: replayKey,
+  })).rejects.toMatchObject({ code: "conflict" });
   expect(applied.replayed).toBe(false);
   expect(applied.settings.otherAreaFeeMinor).toBe(5_000);
   expect(replayed.replayed).toBe(true);

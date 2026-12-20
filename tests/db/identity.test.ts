@@ -11,6 +11,7 @@ import {
   hashPassword,
   hashToken,
   requireMerchantAccess,
+  requireMerchantWorkspaceAccess,
   requirePlatformAdmin,
   revokeSession,
   signIn,
@@ -23,6 +24,8 @@ import {
   issueInvitation,
   listStoresForAdmin,
   listStoresForMerchant,
+  prepareInvitationRecipient,
+  reissueInvitation,
   revokeInvitation,
 } from "../../src/modules/stores";
 import {
@@ -224,6 +227,10 @@ test("merchant authorization enforces role, membership, store state and tenant s
   const principalA = await authenticateSession(db, acceptedA.session.sessionToken);
   const principalB = await authenticateSession(db, acceptedB.session.sessionToken);
 
+  await expect(requireMerchantWorkspaceAccess(db, principalA, storeA.store.id, "write"))
+    .resolves.toMatchObject({ role: "owner", storeStatus: "draft" });
+  await expect(requireMerchantWorkspaceAccess(db, principalB, storeB.store.id, "write"))
+    .resolves.toMatchObject({ role: "member", storeStatus: "draft" });
   await expect(requireMerchantAccess(db, principalA, storeA.store.id, "write")).rejects.toMatchObject({
     code: "store_inactive",
   });
@@ -241,6 +248,30 @@ test("merchant authorization enforces role, membership, store state and tenant s
   ).rejects.toMatchObject({ code: "forbidden" });
 
   await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeA.store.id));
+  await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeB.store.id));
+  await expect(requireMerchantAccess(db, principalB, storeB.store.id, "write"))
+    .resolves.toMatchObject({ role: "member", storeStatus: "active" });
+  // Model a future-reader role without altering the enum, membership data, or
+  // migrations. Only this disposable transaction sees the shadow projection.
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`create temporary view memberships as
+      select id, store_id, user_id, case when role::text = 'member'
+        then 'future_synthetic' else role::text end as role, status, created_at, revoked_at
+      from public.memberships`);
+    try {
+      for (const mode of ["read", "write"] as const) {
+        await expect(requireMerchantAccess(tx, principalB, storeB.store.id, mode, { lock: true }))
+          .rejects.toMatchObject({ code: "forbidden", status: 403 });
+        await expect(requireMerchantWorkspaceAccess(tx, principalB, storeB.store.id, mode))
+          .rejects.toMatchObject({ code: "forbidden", status: 403 });
+      }
+      await expect(listStoresForMerchant(tx, principalB)).resolves.toEqual([]);
+      await expect(listStoresForMerchant(tx, principalA))
+        .resolves.toMatchObject([{ id: storeA.store.id, role: "owner" }]);
+    } finally {
+      await tx.execute(sql`drop view pg_temp.memberships`);
+    }
+  });
   await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeB.store.id));
   expect((await requireMerchantAccess(db, principalA, storeA.store.id, "write")).role).toBe("owner");
   expect((await requireMerchantAccess(db, principalB, storeB.store.id, "read")).storeStatus).toBe(
@@ -268,6 +299,33 @@ test("merchant authorization enforces role, membership, store state and tenant s
 
   const merchantStores = await listStoresForMerchant(db, principalB);
   expect(merchantStores.map((store) => store.id)).toEqual([storeB.store.id]);
+});
+
+test("an unsupported stored invitation cannot be inspected, consumed, renewed or prepared", async () => {
+  const admin = await bootstrapAdmin();
+  const { store } = await createStore(admin);
+  const pending = await invite(admin, store.id, "future-role@example.com", "member");
+
+  await db.transaction(async (tx) => {
+    // Simulate a newer database reader without adding an enum value or changing
+    // persistent data. The real auth and membership writers run against PostgreSQL.
+    await tx.execute(sql`create temporary view invitations as
+      select id, store_id, email, 'future_synthetic'::text as role, token_hash, expires_at,
+        created_by, created_at, accepted_at, accepted_by, revoked_at, revoked_by from public.invitations`);
+    try {
+      await expect(inspectInvitation(tx, pending.token)).rejects.toMatchObject({ code: "invitation_invalid" });
+      await expect(acceptInvitation(tx, { ...pending, password: PASSWORD }))
+        .rejects.toMatchObject({ code: "invitation_invalid" });
+      const target = { storeId: store.id, invitationId: pending.invitation.id, operationKey: randomUUID() };
+      await expect(reissueInvitation(tx, admin, target)).rejects.toMatchObject({ code: "not_found" });
+      await expect(prepareInvitationRecipient(tx, admin, target)).rejects.toMatchObject({ code: "not_found" });
+    } finally {
+      await tx.execute(sql`drop view pg_temp.invitations`);
+    }
+  });
+  expect((await db.select().from(users).where(eq(users.email, "future-role@example.com")))).toHaveLength(0);
+  expect((await db.select().from(invitations).where(eq(invitations.id, pending.invitation.id)))[0])
+    .toMatchObject({ acceptedAt: null, revokedAt: null });
 });
 
 test("disabling an account revokes its sessions before the next request", async () => {

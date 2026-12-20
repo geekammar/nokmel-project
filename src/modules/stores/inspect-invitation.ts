@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { invitations, stores, users } from "@/db/schema";
-import { AppError, assertOpaqueToken, hashToken } from "../identity";
+import { AppError, assertOpaqueToken, hashToken, isSupportedMerchantRole } from "../identity";
 
 export type InvitationInspection = {
   invitationId: string;
@@ -35,7 +35,7 @@ export async function inspectInvitation(
     .where(eq(invitations.tokenHash, hashToken(token)))
     .limit(1);
 
-  if (!row) throw new AppError("invitation_invalid", 404);
+  if (!row || !isSupportedMerchantRole(row.role)) throw new AppError("invitation_invalid", 404);
   if (row.revokedAt) throw new AppError("invitation_revoked", 410);
   if (row.acceptedAt) throw new AppError("invitation_used", 409);
   if (row.expired) throw new AppError("invitation_expired", 410);

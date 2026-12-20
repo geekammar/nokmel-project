@@ -1,8 +1,21 @@
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
-import { merchantRequest } from "@/http/merchant-request";
+import { merchantReadRequest, merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
-import { updateShippingFulfillmentSettings } from "@/modules/stores";
+import { getEditableSettingsRevision, updateShippingFulfillmentSettings } from "@/modules/stores";
+
+export async function GET(
+  request: NextRequest,
+  context: RouteContext<"/api/stores/[storeId]/shipping-fulfillment">,
+) {
+  try {
+    const { storeId } = await context.params;
+    const { db, principal } = await merchantReadRequest(request, storeId);
+    return apiJson({ settings: await getEditableSettingsRevision(db, principal, storeId) });
+  } catch (error) {
+    return apiError(error);
+  }
+}
 
 export async function POST(
   request: NextRequest,
@@ -10,7 +23,7 @@ export async function POST(
 ) {
   try {
     const { storeId } = await context.params;
-    const { db, principal } = await merchantRequest(request, storeId, "write");
+    const { db, principal, access } = await merchantRequest(request, storeId, "write");
     const body = await readJsonObject(request);
     const settings = await updateShippingFulfillmentSettings(db, principal, {
       storeId,
@@ -27,7 +40,10 @@ export async function POST(
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
     });
-    return apiJson(settings);
+    return apiJson({
+      ...settings,
+      settings: { ...settings.settings, id: access.storeId, storeId: access.storeId, revision: settings.settings.settingsRevision },
+    });
   } catch (error) {
     return apiError(error);
   }
