@@ -44,6 +44,7 @@ export type MessageView = {
   parentId: string | null;
   createdAt: Date;
   delivery: DeliveryView;
+  canRetryDelivery?: boolean;
 };
 export type ConversationView = {
   id: string;

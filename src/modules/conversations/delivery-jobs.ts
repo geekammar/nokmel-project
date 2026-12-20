@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { conversationDeliveries as deliveries, conversationMessages, conversations } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { AppError } from "@/modules/identity";
 import type { DeliveryClaim, DeliveryFence, DeliveryOutcome, DeliveryRoute } from "./contracts";
-import { messageDeliveryJoin, messageFields, toMessageView } from "./projections";
+import { messageDeliveryJoin, messageFields, retryableMerchantDelivery, toMessageView } from "./projections";
 import { boundedKey, conversationLimits, databaseNow, id, validateRoute } from "./validation";
 
 const clearLease = { claimToken: null, leaseUntil: null, startedAt: null };
@@ -178,9 +178,7 @@ export async function retryRejectedReply(
     status: "pending", failure: null, destination: input.route.destination, routeStamp: input.route.stamp,
     nextAttemptAt: wallClock,
   }).where(and(eq(deliveries.storeId, id(input.storeId)), eq(deliveries.conversationId, id(input.conversationId)),
-    eq(deliveries.messageId, id(input.messageId)), eq(deliveries.recipientRole, "buyer"),
-    eq(deliveries.status, "failed"), inArray(deliveries.failure, ["no_route", "blocked", "route_revoked", "rejected"]),
-    gt(deliveries.expiresAt, wallClock), lt(deliveries.attempts, maxAttempts)))
+    eq(deliveries.messageId, id(input.messageId)), retryableMerchantDelivery))
     .returning({ id: deliveries.id });
   return Boolean(row);
 }

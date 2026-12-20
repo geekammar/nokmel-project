@@ -77,6 +77,7 @@ export default async function ProductEditPage({
         product={product}
         categories={categories}
         csrf={csrf}
+        currency={settings.currency}
         copy={copy.product}
         common={copy.common}
         categoryCopy={copy.categories}

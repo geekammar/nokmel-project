@@ -1,11 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
 import {
   stores,
+  storeShippingZones,
   type CheckoutQuote,
 } from "@/db/schema";
 import { AppError } from "../identity";
 import { getCheckoutPaymentOptions, type ManualWalletSettings } from "../payments";
+import { classifyShippingPricing } from "../stores";
 import {
   resolveSalesFlowPolicy,
   type SalesFlowPolicy,
@@ -14,6 +17,7 @@ import {
 type SalesFlowSettings = {
   status: "draft" | "active" | "suspended";
   telegramDefaultZoneId: string | null;
+  stagingDefaultZone?: { id: string; enabled: boolean; flatRate: boolean; feeMinor: number } | null;
   fulfillmentMethod: (typeof stores.$inferSelect)["fulfillmentMethod"];
   pickupInstructionsAr: string;
   pickupInstructionsEn: string;
@@ -56,7 +60,24 @@ export async function loadSalesSettings(
     .limit(1);
   const [store] = await (options.lock ? query.for("share") : query);
   if (!store) throw new AppError("not_found", 404);
-  return store;
+  // Undefined preserves the legacy interpretation. A scoped row (or explicit
+  // null when no valid row exists) opts the isolated environment into Option A.
+  if (!isStagingOptionalDeliveryAreaEnabled() || store.fulfillmentMethod === "pickup") return store;
+  if (store.telegramDefaultZoneId === null) return { ...store, stagingDefaultZone: null };
+  const [zone] = await executor
+    .select({
+      id: storeShippingZones.id,
+      enabled: storeShippingZones.enabled,
+      flatRate: storeShippingZones.flatRate,
+      feeMinor: storeShippingZones.feeMinor,
+    })
+    .from(storeShippingZones)
+    .where(and(
+      eq(storeShippingZones.id, store.telegramDefaultZoneId),
+      eq(storeShippingZones.storeId, storeId),
+    ))
+    .limit(1);
+  return { ...store, stagingDefaultZone: zone ?? null };
 }
 
 export function assertOrderIntakeOpen(store: StoreSalesSettings): void {
@@ -75,8 +96,12 @@ export function policyFromSalesSettings(
   methods: Parameters<typeof resolveSalesFlowPolicy>[0]["paymentMethods"],
   wallet: Pick<ManualWalletSettings, "enabled" | "recipientName" | "recipientPhone">,
 ): SalesFlowPolicy {
+  const pricing = store.stagingDefaultZone === undefined
+    ? undefined
+    : classifyShippingPricing(store.telegramDefaultZoneId, store.stagingDefaultZone);
   return resolveSalesFlowPolicy({
     defaultZoneId: store.telegramDefaultZoneId,
+    stagingDeliveryPricing: pricing,
     paymentMethods: methods,
     fulfillmentMethod: store.fulfillmentMethod,
     pickupInstructionsAr: store.pickupInstructionsAr,

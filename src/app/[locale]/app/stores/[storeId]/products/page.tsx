@@ -159,7 +159,9 @@ export default async function MerchantProductsPage({
           locale={locale}
           categories={categories}
           csrf={csrf}
+          currency={settings.settings.currency}
           copy={copy.products}
+          visibilityCopy={copy.product}
           common={copy.common}
           categoryCopy={copy.categories}
           labels={copy.labels}

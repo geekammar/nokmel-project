@@ -11,7 +11,7 @@ import { CART_QUANTITY_MAX, type BuyerOrder } from "../checkout";
 import type { ManualPaymentEvidence } from "@/db/schema";
 import type { TelegramTextEntity, TelegramInlineButton, TelegramKeyboard } from "./telegram-provider";
 import { CART_PAGE_SIZE } from "./notices";
-import type { ChannelView } from "./view-models";
+import type { ChannelCheckoutView, ChannelView } from "./view-models";
 import { renderOrderProgress } from "./order-progress";
 import { channelBotCopy, formatChannelPrice, formatProductPrice, storefrontIcon } from "./copy";
 import { encodeChannelCallback, type ChannelCallback } from "./validation";
@@ -639,7 +639,7 @@ function renderClassicView(
         ...(!hasMethods
           ? ["", view.fulfillmentMethod === "pickup" ? copy.checkoutPickupPaymentUnavailable : copy.noCheckoutPayments]
           : []),
-        ...(hasMethods && view.zoneId ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`] : []),
+        ...(hasMethods && (view.zoneId || view.otherAreaSelected) ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`] : []),
         ...(hasMethods && view.fulfillmentMethod === "pickup"
           ? ["", `${copy.total}: ${formatChannelPrice(view.totalMinor, input.locale)}`]
           : []),
@@ -692,10 +692,12 @@ function renderClassicView(
       push("");
       push(copy.chooseZone);
 
+      const zoneLabel = (zone: ChannelCheckoutView["zones"][number]) =>
+        `${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}${zone.suggested ? ` · ${copy.suggestedZone}` : ""}`;
       let abbreviated = false;
       for (const zone of view.zones) {
         push("");
-        push(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`);
+        push(zoneLabel(zone));
         const total = zone.destinations.length;
         if (total === 0) continue;
         let covers: string | null = null;
@@ -727,7 +729,7 @@ function renderClassicView(
         push(searchHint);
       }
       const keyboard: TelegramKeyboard = view.zones.map((zone) => [
-        button(`${zone.name} — ${formatChannelPrice(zone.feeMinor, input.locale)}`, {
+        button(zoneLabel(zone), {
           action: "zone",
           revision: input.revision,
           id: zone.id,

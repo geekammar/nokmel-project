@@ -278,11 +278,18 @@ export function AttentionSection({
         </span>
         <h2 id="home-calm-title">{attention.calmTitle}</h2>
         <p className="muted">{noOrders ? attention.emptyDetail : attention.calmDetail}</p>
-        {!noOrders ? (
-          <div className="home-empty-actions">
-            <Link className="button button-secondary" href={`${base}/orders`}>
-              {attention.calmAction}
-            </Link>
+        {!noOrders || model.canShareStorefront ? (
+          <div className="top-actions home-empty-actions">
+            {!noOrders ? (
+              <Link className="button button-secondary" href={`${base}/orders`}>
+                {attention.calmAction}
+              </Link>
+            ) : null}
+            {model.canShareStorefront ? (
+              <Link className="button button-secondary" href={`${base}/settings#storefront-sharing`}>
+                {myStoreCopy[locale].shareStore}
+              </Link>
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -320,15 +327,17 @@ export function HomeQuickActions({
   copy,
   canAddProduct,
   showPreview,
+  showHelp,
 }: {
   locale: "ar" | "en";
   storeId: string;
   copy: DashboardCopy;
   canAddProduct: boolean;
   showPreview: boolean;
+  showHelp: boolean;
 }) {
   const base = `/${locale}/app/stores/${storeId}`;
-  if (!canAddProduct && !showPreview) return null;
+  if (!canAddProduct && !showPreview && !showHelp) return null;
   return (
     <section className="home-quick-actions" aria-label={copy.home.quickActions.title}>
       <h2>{copy.home.quickActions.title}</h2>
@@ -338,6 +347,9 @@ export function HomeQuickActions({
         ) : null}
         {showPreview ? (
           <Link className="button button-secondary" href={`${base}/preview`}>{copy.home.quickActions.preview}</Link>
+        ) : null}
+        {showHelp ? (
+          <Link className="button button-secondary" href={`${base}/settings#section-help`}>{myStoreCopy[locale].help}</Link>
         ) : null}
       </div>
     </section>

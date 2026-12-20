@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import {
   AppError,
   assertUuid,
@@ -181,6 +182,8 @@ export async function updateShippingFulfillmentSettings(
     /** New clients only send this for a deliberate switch away from a saved group. */
     replaceDefaultGroup?: unknown;
     otherAreaPolicy?: unknown;
+    /** For area pricing only: omit to preserve, or send null to clear. */
+    defaultGroupId?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
     now?: Date;
@@ -230,6 +233,16 @@ export async function updateShippingFulfillmentSettings(
   if (requestedOtherArea !== undefined && (fulfillmentMethod !== "delivery" || pricingMode !== "area")) {
     throw new AppError("invalid_input", 400, { field: "otherAreaPolicy" });
   }
+  const optionalDefaultEnabled = isStagingOptionalDeliveryAreaEnabled();
+  let requestedDefaultGroupId: string | null | undefined;
+  if (input.defaultGroupId !== undefined) {
+    if (!optionalDefaultEnabled || fulfillmentMethod !== "delivery" || pricingMode !== "area") {
+      throw new AppError("invalid_input", 400, { field: "defaultGroupId" });
+    }
+    requestedDefaultGroupId = input.defaultGroupId === null
+      ? null
+      : assertUuid(input.defaultGroupId, "defaultGroupId");
+  }
   const expectedRevision = assertRevision(input.expectedRevision);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.shipping-fulfillment:${access.storeId}`;
@@ -272,7 +285,23 @@ export async function updateShippingFulfillmentSettings(
     let selectedZoneId = current[0].telegramDefaultZoneId;
     if (fulfillmentMethod === "delivery" && pricingMode !== undefined) {
       if (pricingMode === "area") {
-        // Keep every saved group and fee; only release the store default.
+        if (requestedDefaultGroupId) {
+          // Serialize against edits to this group without acquiring the zone
+          // conflict advisory lock. Zone writers do not lock the store row.
+          const [group] = await tx
+            .select({ id: storeShippingZones.id })
+            .from(storeShippingZones)
+            .where(and(
+              eq(storeShippingZones.id, requestedDefaultGroupId),
+              eq(storeShippingZones.storeId, storeId),
+              eq(storeShippingZones.enabled, true),
+              eq(storeShippingZones.flatRate, false),
+            ))
+            .for("share")
+            .limit(1);
+          if (!group) throw new AppError("invalid_input", 400, { field: "defaultGroupId" });
+        }
+        // Retain regular groups and their fees; disable only the synthetic rate.
         await tx
           .update(storeShippingZones)
           .set({ enabled: false, updatedAt: now })
@@ -281,13 +310,20 @@ export async function updateShippingFulfillmentSettings(
             eq(storeShippingZones.flatRate, true),
             eq(storeShippingZones.enabled, true),
           ));
-        selectedZoneId = null;
+        if (optionalDefaultEnabled && requestedDefaultGroupId === undefined) {
+          const saved = await loadDefaultZone(tx, storeId, selectedZoneId);
+          // No explicit edit: retain a regular pointer, including a disabled
+          // one that needs explicit repair; never retain a synthetic flat rate.
+          if (saved?.flatRate) selectedZoneId = null;
+        } else {
+          selectedZoneId = requestedDefaultGroupId ?? null;
+        }
       } else {
         const feeMinor = pricingMode === "free" ? 0 : (fixedFeeMinor ?? 0);
         // Full-form clients may resend the same fee on an unrelated save.
         // Do not replace a real delivery group with a synthetic rate in that case.
         const defaultZone = await loadDefaultZone(tx, storeId, selectedZoneId);
-        if (input.replaceDefaultGroup || !defaultZone || defaultZone.flatRate || defaultZone.feeMinor !== feeMinor) {
+        if (optionalDefaultEnabled || input.replaceDefaultGroup || !defaultZone || defaultZone.flatRate || defaultZone.feeMinor !== feeMinor) {
           const names = pricingMode === "free" ? FREE_FLAT_RATE_NAMES : FIXED_FLAT_RATE_NAMES;
           const [zone] = await tx
             .insert(storeShippingZones)

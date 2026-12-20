@@ -26,6 +26,9 @@ export type CatalogCopy = {
       description: string;
       nameLocale: string;
       descriptionLocale: string;
+      contentLocale: string;
+      descriptionLanguageOptions: string;
+      sameAsName: string;
       automaticCategory: string;
       automaticLink: string;
       addPublish: string;
@@ -205,6 +208,10 @@ export type CatalogCopy = {
     publishHint: string;
     archivedHint: string;
     saveFirst: string;
+    operationUnknown: string;
+    operationReview: string;
+    retryOperation: string;
+    reviewOperation: string;
     statusTitle: string;
     draftVisibility: string;
     publishedVisibility: string;
@@ -263,6 +270,9 @@ const ar: CatalogCopy = {
       description: "وصف المنتج",
       nameLocale: "لغة الاسم",
       descriptionLocale: "لغة الوصف",
+      contentLocale: "لغة محتوى المنتج",
+      descriptionLanguageOptions: "الوصف بلغة مختلفة؟",
+      sameAsName: "نفس لغة الاسم",
       automaticCategory: "قسم تلقائي",
       automaticLink: "يُنشأ تلقائيًا",
       addPublish: "إضافة المنتج ونشره",
@@ -453,6 +463,10 @@ const ar: CatalogCopy = {
     publishHint: "لا يمكن نشر منتج داخل قسم معطل.",
     archivedHint: "يمكنك إعادة نشر المنتج المؤرشف، لكن لا يمكن تعديل بياناته قبل ذلك.",
     saveFirst: "احفظ التعديلات أولًا قبل النشر أو الأرشفة.",
+    operationUnknown: "لم يصل تأكيد العملية. يمكنك إعادة نفس الطلب دون تكرار التغيير، أو مراجعة النسخة الحالية من المنتج.",
+    operationReview: "لا يمكن تأكيد النتيجة من هذه الصفحة. افتح أحدث نسخة من المنتج وقارنها بتعديلاتك المحفوظة هنا قبل أي تغيير جديد.",
+    retryOperation: "إعادة نفس الطلب",
+    reviewOperation: "مراجعة أحدث نسخة في تبويب جديد",
     statusTitle: "حالة المنتج",
     draftVisibility: "مسودة: تظهر لك فقط في لوحة التاجر، ولا تظهر للعميل في المعاينة حتى تنشرها.",
     publishedVisibility: "منشور: يظهر الآن في معاينة المتجر. يراه العميل في قناة البيع بعد تفعيل المتجر وربط القناة.",
@@ -511,6 +525,9 @@ const en: CatalogCopy = {
       description: "Product description",
       nameLocale: "Name language",
       descriptionLocale: "Description language",
+      contentLocale: "Product content language",
+      descriptionLanguageOptions: "Description in a different language?",
+      sameAsName: "Same as the name",
       automaticCategory: "Automatic category",
       automaticLink: "Generated automatically",
       addPublish: "Add and publish",
@@ -701,6 +718,10 @@ const en: CatalogCopy = {
     publishHint: "A product in a disabled category cannot be published.",
     archivedHint: "You can publish an archived product again, but you cannot edit it before that.",
     saveFirst: "Save your changes before publishing or archiving.",
+    operationUnknown: "We didn’t receive confirmation. You can retry the same request without repeating the change, or review the current product.",
+    operationReview: "We can’t confirm the result from this page. Open the latest product and compare it with the changes still shown here before making a new change.",
+    retryOperation: "Retry the same request",
+    reviewOperation: "Review latest version in a new tab",
     statusTitle: "Product status",
     draftVisibility: "Draft: only you can see it in the merchant dashboard. It does not appear in the buyer preview until you publish it.",
     publishedVisibility: "Published: it now appears in the store preview. Customers see it in the sales channel after the store is active and a channel is connected.",

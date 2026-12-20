@@ -191,6 +191,7 @@ const en = {
     zoneSelection: {
       store_default: "Store default",
       buyer_selection: "Buyer selection",
+      unavailable: "Saved delivery area unavailable",
       none: "None",
     },
     complexity: {
@@ -984,6 +985,7 @@ const ar: Copy = {
     zoneSelection: {
       store_default: "منطقة افتراضية للمتجر",
       buyer_selection: "اختيار المشتري",
+      unavailable: "منطقة التوصيل المحفوظة غير متاحة",
       none: "لا يوجد",
     },
     complexity: {

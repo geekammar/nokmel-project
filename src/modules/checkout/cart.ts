@@ -31,6 +31,7 @@ import {
 } from "./validation";
 import {
   decideCheckout,
+  isDeliveryZoneAllowed,
   isPaymentMethodAvailable,
   resolveSalesFlowPolicy,
   type SalesFlowPolicy,
@@ -499,7 +500,7 @@ export async function setCartZoneTx(
     throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
   }
   const [zone] = await tx
-    .select({ id: storeShippingZones.id, enabled: storeShippingZones.enabled })
+    .select({ id: storeShippingZones.id, enabled: storeShippingZones.enabled, flatRate: storeShippingZones.flatRate })
     .from(storeShippingZones)
     .where(
       and(
@@ -508,7 +509,9 @@ export async function setCartZoneTx(
       ),
     )
     .limit(1);
-  if (!zone || !zone.enabled) throw new AppError("zone_unavailable", 409);
+  if (!zone?.enabled || (policy.delivery.stagingAreaRules && !isDeliveryZoneAllowed(policy, zone))) {
+    throw new AppError("zone_unavailable", 409);
+  }
   const cart = await ensureOpenCartTx(tx, actor, now);
   if (cart.zoneId === zoneId) return;
   await tx
@@ -545,6 +548,9 @@ export async function setCartOtherAreaTx(
   const now = input.now ?? new Date();
   const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
   if (policy.delivery.mode !== "shipping") {
+    throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
+  }
+  if (policy.delivery.stagingAreaRules && policy.delivery.zoneSelection !== "buyer_selection") {
     throw new AppError("checkout_field_unavailable", 409, { field: "zoneId" });
   }
   if (policy.delivery.otherArea.feeMinor === null) {

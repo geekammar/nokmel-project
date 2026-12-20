@@ -100,6 +100,9 @@ export type ConversationsCopy = {
     failed: string;
     unknown: string;
     unknownHint: string;
+    retryAction: string;
+    retryUnavailable: string;
+    retryUnconfirmed: string;
     toMerchant: string;
     toBuyer: string;
     failure: Record<DeliveryFailure, string>;
@@ -242,6 +245,9 @@ const ar: ConversationsCopy = {
     failed: "لم تُسلَّم",
     unknown: "نتيجة التسليم غير معروفة",
     unknownHint: "قد يكون تيليجرام قد سلّم الرسالة رغم عدم وصول تأكيد. راجع المحادثة قبل إعادة الإرسال يدويًا.",
+    retryAction: "إعادة محاولة التسليم",
+    retryUnavailable: "لا يمكن إعادة محاولة تسليم هذا الرد الآن. حدّث المحادثة وراجع حالة التسليم.",
+    retryUnconfirmed: "لم يصل تأكيد طلب إعادة المحاولة. حدّث المحادثة أولًا؛ إعادة هذا الطلب لا تنشئ ردًا جديدًا.",
     toMerchant: "إلى التاجر",
     toBuyer: "إلى العميل",
     failure: {
@@ -418,6 +424,9 @@ const en: ConversationsCopy = {
     failed: "Not delivered",
     unknown: "Delivery result unknown",
     unknownHint: "Telegram may have delivered this even though no confirmation arrived. Review before manually resending.",
+    retryAction: "Retry delivery",
+    retryUnavailable: "This reply cannot be retried now. Refresh the conversation to check its delivery.",
+    retryUnconfirmed: "The retry request wasn’t confirmed. Refresh this conversation first; repeating the same request won’t create a new reply.",
     toMerchant: "To merchant",
     toBuyer: "To customer",
     failure: {

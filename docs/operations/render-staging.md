@@ -120,3 +120,27 @@ only, may cold-start, may be suspended at usage limits, and has no persistent
 filesystem. The future Production service must use a separately reviewed plan,
 environment variables, database and secrets, with automatic deploy disabled
 and explicit owner approval for each exact release SHA.
+
+### Isolated optional delivery areas
+
+The reviewed optional delivery-area rollout is disabled by default. Only
+`NOKMEL_DEPLOYMENT_ENV=staging` plus
+`NOKMEL_STAGING_ACCESS_ENABLED=true` and
+`NOKMEL_STAGING_OPTIONAL_DELIVERY_AREA=true` activates it. Keep the last flag
+unset in Production. No migration, old-row rewrite, or automatic provider
+action is part of this rollout. Verify the target and rollback revision
+before changing the flag; it never opens Telegram or scheduler ingress.
+
+In this mode a valid saved regular group is a suggestion. It is not a fixed
+fee, and the buyer can select a different group or Other. A synthetic
+flat-rate row alone skips the chooser. A pending quote is honored only when
+it still matches the current cart and allowed policy and amounts; changed
+quotes must show a new review before placing an order. Confirmed order
+snapshots are not changed.
+
+The previous reader treats any saved regular pointer as mandatory. Do not
+mix readers against the same data or toggle back under buyer traffic: stop
+affected checkout first, then use a compatible release or perform a
+separately reviewed rollback. Existing order operations stay separate.
+Provider-backed buyer acceptance requires a separately approved isolated
+setup; the prelaunch application's integration deny remains in effect.

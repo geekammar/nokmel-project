@@ -23,13 +23,13 @@ import {
   acceptInvitation,
   createDraftStore,
   createShippingZone,
-  getStoreSettings,
   issueInvitation,
+  updateShippingZone,
   updateStoreSettings,
 } from "../../src/modules/stores";
 import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import { updateManualWalletSettings } from "../../src/modules/payments";
-import { getBuyerCart } from "../../src/modules/checkout";
+import { getBuyerCart, prepareCheckoutQuote } from "../../src/modules/checkout";
 import {
   confirmTelegramBotLink,
   handleTelegramWebhook,
@@ -396,8 +396,7 @@ async function clickButton(
   return webhook(t.connectionId, t.secret, callbackQuery({ updateId: nextUpdateId(), from, messageId, data: button.callbackData }), provider);
 }
 
-/** Drives a buyer to the zone step and returns the active message id. */
-async function reachZoneStep(t: { connectionId: string; secret: string }, provider: FixtureProvider, productId: string, from = "500001") {
+async function enterCheckout(t: { connectionId: string; secret: string }, provider: FixtureProvider, from: string) {
   expect(await sendText(t, provider, from, "/start")).toBe("processed");
   expect(await sendText(t, provider, from, "/browse")).toBe("processed");
   let active = (await sessionOf(t.connectionId, from)).session.activeMessageId!;
@@ -408,9 +407,14 @@ async function reachZoneStep(t: { connectionId: string; secret: string }, provid
   expect(await clickButton(t, provider, from, active, (text) => text.startsWith("Continue to cart ("))).toBe("processed");
   active = (await sessionOf(t.connectionId, from)).session.activeMessageId!;
   expect(await clickButton(t, provider, from, active, (text) => text === "Continue to checkout")).toBe("processed");
-  const session = await sessionOf(t.connectionId, from);
-  expect(session.session.checkoutStep).toBe("zone");
-  return session.session.activeMessageId!;
+  return sessionOf(t.connectionId, from);
+}
+
+/** Drives a buyer to the zone step and returns the active message id. */
+async function reachZoneStep(t: { connectionId: string; secret: string }, provider: FixtureProvider, _productId: string, from = "500001") {
+  const { session } = await enterCheckout(t, provider, from);
+  expect(session.checkoutStep).toBe("zone");
+  return session.activeMessageId!;
 }
 
 test("B1 flow: Other with a configured fee completes the authoritative checkout quote and order", async () => {
@@ -771,3 +775,271 @@ test("R01: a changed Other-area fee invalidates the review and a fresh confirmat
   const [order] = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
   expect(order).toMatchObject({ otherAreaSelected: true, zoneId: null, shippingFeeMinor: 4_500, totalMinor: 17_000 });
 });
+
+function enableStagingAreaSuggestions(deployment = "staging") {
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", deployment);
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_OPTIONAL_DELIVERY_AREA", "true");
+}
+
+async function pinStagingFixtureZone(storeId: string, zoneId: string) {
+  // Historical store pointer is seeded directly; no migration or real store.
+  await db.update(stores).set({ telegramDefaultZoneId: zoneId }).where(eq(stores.id, storeId));
+}
+
+async function fillDeliveryDetails(
+  t: { connectionId: string; secret: string },
+  provider: FixtureProvider,
+  from: string,
+) {
+  for (const value of ["12 Nile Street, Cairo", "Buyer One", "+201000000001"]) {
+    expect(await sendText(t, provider, from, value)).toBe("processed");
+  }
+}
+
+function readConfirmPayload(provider: FixtureProvider, messageId: number) {
+  const callbackData = provider.message(messageId)?.keyboard?.flat()
+    .find((button) => button.text.includes("Confirm order"))?.callbackData;
+  if (!callbackData) throw new Error("Expected a checkout confirmation callback.");
+  return callbackData;
+}
+
+test("staging default-area rollout preserves and deduplicates an unchanged legacy quote", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  await pinStagingFixtureZone(t.storeId, t.zone.id);
+  const from = "500001";
+
+  // Even with both approvals set, an explicitly non-Staging runtime uses the
+  // historical forced price instead of exposing the new selector.
+  enableStagingAreaSuggestions("production");
+  const initial = await enterCheckout(t, provider, from);
+  let { session } = initial;
+  expect(session.checkoutStep).toBe("address");
+  expect((await getBuyerCart(db, { storeId: t.storeId, buyerId: initial.buyer.id })).cart?.zoneId).toBe(t.zone.id);
+  await fillDeliveryDetails(t, provider, from);
+  ({ session } = await sessionOf(t.connectionId, from));
+  const originalId = session.activeMessageId!;
+  const confirmation = readConfirmPayload(provider, originalId);
+  const [existing] = await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.id, session.checkoutQuoteId!));
+  expect(existing).toMatchObject({ status: "pending", zoneId: t.zone.id, shippingFeeMinor: 2_500, totalMinor: 15_000 });
+  expect(provider.message(originalId)?.keyboard?.flat()
+    .some((button) => button.text.includes("Change zone") || button.text.includes("My area is not listed"))).toBe(false);
+
+  enableStagingAreaSuggestions();
+  for (let retry = 0; retry < 2; retry += 1) {
+    expect(await webhook(t.connectionId, t.secret, callbackQuery({
+      updateId: nextUpdateId(), from, messageId: originalId, data: confirmation,
+    }), provider)).toBe("processed");
+  }
+  const placed = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(placed).toHaveLength(1);
+  expect(placed[0]).toMatchObject({ buyerId: initial.buyer.id, zoneId: t.zone.id, shippingFeeMinor: 2_500, totalMinor: 15_000 });
+});
+
+test("staging suggested group is editable; selected area and rate changes get a fresh review before one order", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  const alternate = await createShippingZone(db, t.merchant, {
+    storeId: t.storeId, nameAr: "الجيزة", nameEn: "Giza",
+    feeMinor: 5_000, enabled: true, operationKey: randomUUID(),
+    now: new Date("2025-01-01T00:00:00Z"), // Would sort first without the suggestion.
+  });
+  await pinStagingFixtureZone(t.storeId, t.zone.id);
+  enableStagingAreaSuggestions();
+  const from = "500001";
+
+  const initialMessage = await reachZoneStep(t, provider, t.product.id, from);
+  const initial = await sessionOf(t.connectionId, from);
+  let { session } = initial;
+  const actor = { storeId: t.storeId, buyerId: initial.buyer.id };
+  expect((await getBuyerCart(db, actor)).cart).toMatchObject({ zoneId: null, otherAreaSelected: false });
+  const areaButtons = provider.message(initialMessage)?.keyboard?.flat().map((button) => button.text) ?? [];
+  expect(areaButtons.findIndex((text) => text.includes("Cairo"))).toBe(0);
+  expect(areaButtons.some((text) => text.includes("Giza") && text.includes("50 EGP"))).toBe(true);
+  expect(areaButtons.some((text) => text.includes("My area is not listed") && text.includes("40 EGP"))).toBe(true);
+
+  expect(await clickButton(t, provider, from, initialMessage, (text) => text.includes("Cairo"))).toBe("processed");
+  await fillDeliveryDetails(t, provider, from);
+  ({ session } = await sessionOf(t.connectionId, from));
+  const originalMessage = session.activeMessageId!;
+  const originalConfirm = readConfirmPayload(provider, originalMessage);
+  const originalQuoteId = session.checkoutQuoteId!;
+  expect(provider.message(originalMessage)?.text).toContain("150 EGP");
+  expect(await clickButton(t, provider, from, originalMessage, (text) => text === "Change zone")).toBe("processed");
+  ({ session } = await sessionOf(t.connectionId, from));
+  expect(session.checkoutStep).toBe("zone");
+  expect(await sendText(t, provider, from, "/simple")).toBe("processed");
+  ({ session } = await sessionOf(t.connectionId, from));
+  expect(session).toMatchObject({ checkoutStep: "zone", simpleView: true });
+  expect(await clickButton(t, provider, from, session.activeMessageId!, (text) => text.includes("Giza"))).toBe("processed");
+  expect(await sendText(t, provider, from, "22 Giza Street")).toBe("processed");
+  ({ session } = await sessionOf(t.connectionId, from));
+  const alternateMessage = session.activeMessageId!;
+  const alternateQuoteId = session.checkoutQuoteId!;
+  expect(provider.message(alternateMessage)?.text).toContain("175 EGP");
+  expect((await getBuyerCart(db, actor)).cart?.zoneId).toBe(alternate.id);
+  const [originalQuote] = await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.id, originalQuoteId));
+  expect(originalQuote).toMatchObject({ status: "superseded", zoneId: t.zone.id, shippingFeeMinor: 2_500 });
+
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: originalMessage, data: originalConfirm,
+  }), provider)).toBe("processed");
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+
+  ({ session } = await sessionOf(t.connectionId, from));
+  const currentAlternateMessage = session.activeMessageId!;
+  const alternateConfirm = readConfirmPayload(provider, currentAlternateMessage);
+  await updateShippingZone(db, t.merchant, {
+    storeId: t.storeId, zoneId: alternate.id, nameAr: alternate.nameAr,
+    nameEn: alternate.nameEn, feeMinor: 6_000, enabled: true,
+    expectedRevision: alternate.revision, operationKey: randomUUID(),
+  });
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: currentAlternateMessage, data: alternateConfirm,
+  }), provider)).toBe("processed");
+  ({ session } = await sessionOf(t.connectionId, from));
+  const freshMessage = session.activeMessageId!;
+  expect(session.checkoutStep).toBe("review");
+  expect(session.checkoutQuoteId).not.toBe(alternateQuoteId);
+  const fresh = provider.message(freshMessage)!;
+  expect(fresh.text).toContain("Review your order before confirming");
+  expect(fresh.text).toContain("Giza");
+  expect(fresh.text).toContain("60 EGP");
+  expect(fresh.text).toContain("185 EGP");
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+
+  const confirm = readConfirmPayload(provider, freshMessage);
+  for (let retry = 0; retry < 2; retry += 1) {
+    expect(await webhook(t.connectionId, t.secret, callbackQuery({
+      updateId: nextUpdateId(), from, messageId: freshMessage, data: confirm,
+    }), provider)).toBe("processed");
+  }
+  const placed = await db.select().from(orders).where(eq(orders.storeId, t.storeId));
+  expect(placed).toHaveLength(1);
+  expect(placed[0]).toMatchObject({ zoneId: alternate.id, shippingFeeMinor: 6_000, totalMinor: 18_500 });
+});
+
+test("staging keeps Other payable in by-area even with a zero-fee suggested group", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  await updateShippingZone(db, t.merchant, {
+    storeId: t.storeId, zoneId: t.zone.id, nameAr: t.zone.nameAr,
+    nameEn: t.zone.nameEn, feeMinor: 0, enabled: true,
+    expectedRevision: t.zone.revision, operationKey: randomUUID(),
+  });
+  await pinStagingFixtureZone(t.storeId, t.zone.id);
+  enableStagingAreaSuggestions();
+  const from = "500001";
+
+  await reachZoneStep(t, provider, t.product.id, from);
+  expect(await sendText(t, provider, from, "/lang")).toBe("processed");
+  expect(await sendText(t, provider, from, "/checkout")).toBe("processed");
+  const ar = (await sessionOf(t.connectionId, from)).session;
+  expect(ar).toMatchObject({ locale: "ar", checkoutStep: "zone" });
+  const buttons = provider.message(ar.activeMessageId!)?.keyboard?.flat() ?? [];
+  expect(buttons.some((button) => button.text.includes("القاهرة"))).toBe(true);
+  const other = buttons.find((button) => button.text.includes("منطقتي غير مدرجة"));
+  expect(other?.callbackData).toMatch(/^zo:/);
+  expect(await clickButton(t, provider, from, ar.activeMessageId!, (text) => text.includes("منطقتي غير مدرجة"))).toBe("processed");
+  await fillDeliveryDetails(t, provider, from);
+  const { session } = await sessionOf(t.connectionId, from);
+  const [quote] = await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.id, session.checkoutQuoteId!));
+  expect(quote).toMatchObject({ zoneId: null, otherAreaSelected: true, shippingFeeMinor: 4_000, totalMinor: 16_500 });
+});
+
+test("staging keeps real flat pricing mandatory and rejects a disabled configured group", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const t = await tenant(admin, provider, { otherAreaFeeMinor: 4_000 });
+  await switchPricingMode(db, t.merchant, t.storeId, "fixed", { fixedFeeMinor: 3_000 });
+  enableStagingAreaSuggestions();
+  const from = "500001";
+
+  const initial = await enterCheckout(t, provider, from);
+  let { session } = initial;
+  const actor = { storeId: t.storeId, buyerId: initial.buyer.id };
+  expect(session.checkoutStep).toBe("address");
+  expect((await getBuyerCart(db, actor)).cart?.zoneId).not.toBe(t.zone.id);
+  await fillDeliveryDetails(t, provider, from);
+  ({ session } = await sessionOf(t.connectionId, from));
+  const review = provider.message(session.activeMessageId!)!;
+  expect(review.text).toContain("155 EGP");
+  expect(review.keyboard?.flat().some((button) => button.text.includes("Change zone"))).toBe(false);
+
+  // Conflicting imported configuration must not silently quote the old flat
+  // rate, the invalid group rate, free shipping, or Other.
+  await updateShippingZone(db, t.merchant, {
+    storeId: t.storeId, zoneId: t.zone.id, nameAr: t.zone.nameAr,
+    nameEn: t.zone.nameEn, feeMinor: t.zone.feeMinor, enabled: false,
+    expectedRevision: t.zone.revision, operationKey: randomUUID(),
+  });
+  await pinStagingFixtureZone(t.storeId, t.zone.id);
+  await expect(prepareCheckoutQuote(db, actor)).rejects.toMatchObject({ code: "zone_unavailable" });
+  expect(await webhook(t.connectionId, t.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: session.activeMessageId!,
+    data: readConfirmPayload(provider, session.activeMessageId!),
+  }), provider)).toBe("processed");
+  expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+});
+
+test.each(["disabled group", "removed Other fee"] as const)(
+  "staging payment redraw never presents a payable total for a %s",
+  async (change) => {
+    const admin = await adminPrincipal();
+    const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+    const t = await tenant(admin, provider, { otherAreaFeeMinor: 0 });
+    const alternate = await createShippingZone(db, t.merchant, {
+      storeId: t.storeId, nameAr: "الجيزة", nameEn: "Giza",
+      feeMinor: 5_000, enabled: true, operationKey: randomUUID(),
+    });
+    await updateManualWalletSettings(db, t.merchant, {
+      storeId: t.storeId,
+      enabled: true,
+      recipientName: "Nokmel Wallet",
+      recipientPhone: "01000000000",
+      instructionsAr: "حوّل المبلغ ثم أرسل الإثبات هنا.",
+      instructionsEn: "Send the amount, then submit proof here.",
+      expiryHours: 24,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    });
+    await pinStagingFixtureZone(t.storeId, t.zone.id);
+    enableStagingAreaSuggestions();
+    const from = "500002";
+    const initialMessage = await reachZoneStep(t, provider, t.product.id, from);
+    const byGroup = change === "disabled group";
+    expect(await clickButton(t, provider, from, initialMessage,
+      (text) => text.includes(byGroup ? "Giza" : "My area is not listed"))).toBe("processed");
+    await fillDeliveryDetails(t, provider, from);
+    const before = (await sessionOf(t.connectionId, from)).session;
+    expect(before.checkoutStep).toBe("payment");
+    const total = byGroup ? "175 EGP" : "125 EGP";
+    expect(provider.message(before.activeMessageId!)?.text).toContain(total);
+
+    if (byGroup) {
+      await updateShippingZone(db, t.merchant, {
+        storeId: t.storeId, zoneId: alternate.id, enabled: false,
+        nameAr: alternate.nameAr, nameEn: alternate.nameEn, feeMinor: alternate.feeMinor,
+        expectedRevision: alternate.revision, operationKey: randomUUID(),
+      });
+    } else {
+      await switchPricingMode(db, t.merchant, t.storeId, "area", {
+        otherAreaPolicy: { kind: "inquiry" },
+      });
+    }
+
+    expect(await sendText(t, provider, from, "/simple")).toBe("processed");
+    const after = (await sessionOf(t.connectionId, from)).session;
+    expect(after).toMatchObject({ checkoutStep: "payment", simpleView: true, checkoutQuoteId: null });
+    const payment = provider.message(after.activeMessageId!);
+    expect(payment?.text).not.toContain("Total:");
+    expect(payment?.text).not.toContain("125 EGP");
+    expect(payment?.keyboard?.flat().some((button) => button.text.toLowerCase().includes("cash on delivery"))).toBe(true);
+    expect(await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.storeId, t.storeId))).toHaveLength(0);
+    expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+  },
+);

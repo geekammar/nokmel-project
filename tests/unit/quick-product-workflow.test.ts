@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { decodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "../../src/ui/quick-product-workflow";
+import { decodeQuickAttempt, encodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "../../src/ui/quick-product-workflow";
 
 const initial: QuickAttempt = {
   intent: "publish",
@@ -83,4 +83,32 @@ it("rejects broken recovery records and only replays the application field allow
   expect(decodeQuickAttempt(JSON.stringify({...valid,saved:{id:"../other",revision:0}}))).toBeNull();
   expect(decodeQuickAttempt(JSON.stringify({...valid, input:{...valid.input,imageMediaIds:["not-an-id"]}}))).toBeNull();
   expect(decodeQuickAttempt(JSON.stringify({...valid,publishKey:valid.createKey}))).toBeNull();
+});
+
+it("retains explicit commercial options and does not invent fields on an older recovery record", async () => {
+  const old = {
+    ...initial,
+    createKey: "11111111-1111-4111-8111-111111111111",
+    publishKey: "22222222-2222-4222-8222-222222222222",
+  };
+  expect(encodeQuickAttempt(old)).toBe(old);
+  const oldRecovered = decodeQuickAttempt(JSON.stringify(old));
+  expect(oldRecovered).toEqual(old);
+  const selected = { ...old, input: { ...old.input, saleEnabled: false, featuredOffer: true } };
+  const envelope = encodeQuickAttempt(selected);
+  expect(envelope).toEqual({ version: 2, attempt: selected });
+  expect(envelope).not.toHaveProperty("input");
+  const recovered = decodeQuickAttempt(JSON.stringify(envelope));
+  expect(recovered).toEqual(selected);
+  expect(decodeQuickAttempt(JSON.stringify({ ...selected, input: { ...selected.input, saleEnabled: "false" } }))).toBeNull();
+  expect(decodeQuickAttempt(JSON.stringify({ ...selected, input: { ...selected.input, featuredOffer: null } }))).toBeNull();
+  const create = vi.fn(async () => ({ ...created, saleEnabled: false, featuredOffer: true }));
+  const publish = vi.fn();
+  await finishQuickProduct(recovered!, create, publish, vi.fn());
+  expect(create).toHaveBeenCalledExactlyOnceWith({ ...selected.input, operationKey: selected.createKey });
+  expect(publish).toHaveBeenCalledExactlyOnceWith(created.id, created.revision, selected.publishKey);
+  const unsafePublish = vi.fn();
+  expect(await finishQuickProduct(recovered!, async () => ({ ...created, saleEnabled: true, featuredOffer: false }),
+    unsafePublish, vi.fn())).toBe(created.id);
+  expect(unsafePublish).not.toHaveBeenCalled();
 });

@@ -58,6 +58,7 @@ export type ActiveHome = {
   kind: "active";
   storeName: string;
   orderIntakePaused: boolean;
+  canShareStorefront: boolean;
   /** null when zero — the card is hidden, never a zero panel. */
   attentionOrdersCount: number | null;
   attentionTransfersCount: number | null;
@@ -165,12 +166,19 @@ export async function loadHomeViewModel(
   const needsAttention = needsOrderAction || attentionConversationsCount > 0;
   // Only when quiet, distinguish a store with no order history from one with
   // existing orders. This bounded read is for existence, never a total.
-  const hasOrders = needsOrderAction ||
-    (await listMerchantOrders(db, principal, storeId, { limit: 1 })).items.length > 0;
+  const [hasOrders, canShareStorefront] = await Promise.all([
+    needsOrderAction || listMerchantOrders(db, principal, storeId, { limit: 1 }).then(list => list.items.length > 0),
+    // This branch is active-only and uses the same authorized, verified
+    // buyerLink as My Store. Don't prompt sharing during paused intake.
+    !needsAttention && sales.status === "active" && sales.orderIntakeEnabled
+      ? getTelegramChannelStatus(db, principal, storeId).then(channel => Boolean(channel.connection?.buyerLink))
+      : false,
+  ]);
   return {
     kind: "active",
     storeName,
     orderIntakePaused: sales.status === "active" && !sales.orderIntakeEnabled,
+    canShareStorefront,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
     attentionConversationsCount: attentionConversationsCount > 0 ? attentionConversationsCount : null,

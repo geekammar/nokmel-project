@@ -26,6 +26,8 @@ export async function POST(
       descriptionEn: body.descriptionEn,
       priceMinor: body.priceMinor,
       onHand: body.onHand,
+      saleEnabled: body.saleEnabled,
+      featuredOffer: body.featuredOffer,
       imageMediaId: body.imageMediaId,
       imageMediaIds: body.imageMediaIds,
       operationKey: body.operationKey,

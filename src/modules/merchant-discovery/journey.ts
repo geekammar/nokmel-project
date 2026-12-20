@@ -7,7 +7,7 @@ import {
   invitations, memberships, orders, stores, storeShippingZones, users,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
-import { loadCheckoutPolicy, walletIsReady } from "@/modules/checkout";
+import { loadCheckoutPolicy, walletIsReady, type SalesFlowPolicy } from "@/modules/checkout";
 import { founderRead, readSupportLiteTx, type SupportLite } from "@/modules/founder-read-projections";
 import { AppError, assertUuid } from "@/modules/identity";
 import type { InvitationStatus } from "@/modules/stores";
@@ -71,7 +71,7 @@ export type DiscoveryStoreReadiness = {
   fulfillment: {
     method: "delivery" | "pickup";
     deliveryMode: "shipping" | "pickup";
-    zoneSelection: "store_default" | "buyer_selection" | "none";
+    zoneSelection: SalesFlowPolicy["delivery"]["zoneSelection"];
     hasEnabledShippingZone: boolean | null;
     shippingZonesStatus: "ready" | "missing" | "not_applicable";
     ready: boolean;
@@ -367,7 +367,9 @@ async function loadStoreJourneyFacts(tx: Transaction, profileId: string, storeId
   const usableMethods = policy.payments.availableMethods.filter((method) => method === "cod" || walletReady);
 
   let hasEnabledShippingZone: boolean | null = null;
-  if (policy.delivery.mode === "shipping") {
+  if (policy.delivery.zoneSelection === "unavailable") {
+    hasEnabledShippingZone = false;
+  } else if (policy.delivery.mode === "shipping") {
     const zoneFilter = policy.delivery.zoneSelection === "store_default" && policy.delivery.defaultZoneId
       ? and(
         eq(storeShippingZones.storeId, storeId),

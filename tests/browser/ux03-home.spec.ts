@@ -668,9 +668,11 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
       if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(page, item.store!, locale);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-      const preview = page.locator(".top-actions > .button-secondary");
+      const preview = page.locator(".home-quick-actions a[href$='/preview']");
       for (const viewport of viewports) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        // Store navigation can leave the pointer over Preview after reflow; capture its idle theme.
+        await page.mouse.move(0, 0);
         await expectNoHorizontalScroll(page, viewport.width);
         await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
         await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
