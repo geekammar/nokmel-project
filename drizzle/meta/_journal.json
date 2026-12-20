@@ -260,6 +260,13 @@
       "when": 1797716362557,
       "tag": "0036_canonical_order_line_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797725538225,
+      "tag": "0037_category_display_order",
+      "breakpoints": true
     }
   ]
 }

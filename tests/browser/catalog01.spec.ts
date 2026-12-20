@@ -678,3 +678,32 @@ test("merchant can save a category in one language and later add a translation o
   await expect(category.getByText(categoryName, { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page, 390);
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`category order can be changed by keyboard and survives reload (${locale})`, async ({ page }) => {
+    const ar = locale === "ar";
+    await page.setViewportSize({ width: ar ? 360 : 412, height: 840 });
+    await login(page, "merchant-h@example.test", locale);
+    await openStore(page, /Store H|متجر ح/, locale);
+    await page.goto(`/${locale}/app/stores/${storeIdOf(page)}/products/categories`);
+    await waitForHydration(page);
+    const stamp = Date.now();
+    const names = [`First ${stamp}`, `Second ${stamp}`];
+    for (const [index, name] of names.entries()) {
+      await page.getByLabel(ar ? "اسم القسم بالعربية" : "Category name in English").fill(name);
+      await page.getByLabel(ar ? "رابط القسم" : "Category link").fill(`move-${locale}-${stamp}-${index}`);
+      await page.getByRole("button", { name: ar ? "إضافة قسم" : "Add category", exact: true }).click();
+      await expect(page.locator(".entity-list").getByText(name, { exact: true })).toBeVisible();
+    }
+    const labels = page.locator(".entity-list li .entity-title").filter({ hasText: String(stamp) });
+    await expect(labels).toHaveText(names);
+    await page.getByRole("button", { name: ar ? "ترتيب الأقسام" : "Reorder categories" }).click();
+    const move = page.getByRole("button", { name: (ar ? "نقل لأعلى: " : "Move up: ") + names[1], exact: true });
+    await move.focus();
+    await move.press("Enter");
+    await expect(labels).toHaveText([...names].reverse());
+    await page.reload();
+    await expect(labels).toHaveText([...names].reverse());
+    await expectNoHorizontalScroll(page, ar ? 360 : 412);
+  });
+}

@@ -38,7 +38,7 @@ export async function listBuyerCategories(
     )
     .where(and(eq(categories.storeId, storeId), eq(categories.enabled, true)))
     .groupBy(categories.id, categories.slug, categories.nameAr, categories.nameEn)
-    .orderBy(asc(categories.createdAt), asc(categories.id))
+    .orderBy(asc(categories.displayPosition), asc(categories.createdAt), asc(categories.id))
     .limit(limit)
     .offset(input.offset ?? 0);
   return rows.map((row) => ({

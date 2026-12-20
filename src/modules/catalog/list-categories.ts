@@ -34,6 +34,6 @@ export async function listCategories(
     })
     .from(categories)
     .where(eq(categories.storeId, storeId))
-    .orderBy(asc(categories.createdAt), asc(categories.id))
+    .orderBy(asc(categories.displayPosition), asc(categories.createdAt), asc(categories.id))
     .limit(100);
 }

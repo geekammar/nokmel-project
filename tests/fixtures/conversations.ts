@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
-  categories, channelBuyers, channelConnections, memberships,
+  channelBuyers, channelConnections, memberships,
   notificationBots, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
@@ -57,9 +57,11 @@ export async function seedConversationFixture(db: Database) {
     const first = await seedStore("81101", 2);
     const second = await seedStore("81102", 1);
     const [buyer, otherBuyer] = first.buyers;
-    const [category] = await tx.insert(categories).values({
-      storeId: first.storeId, nameAr: "فئة", nameEn: "Fixture", slug: "fixture",
-    }).returning();
+    // As with products below, historical migration tests cannot insert future columns.
+    const [category] = await tx.execute<{ id: string }>(sql`
+      insert into categories (store_id, name_ar, name_en, slug)
+      values (${first.storeId}, 'فئة', 'Fixture', 'fixture') returning id
+    `);
     // Also runs at pre-0034 cut points: never project or insert future columns.
     const [product] = await tx.execute<{ id: string }>(sql`
       insert into products (store_id, category_id, name_ar, name_en, created_by, status, slug)

@@ -239,7 +239,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(37);
+    expect(Number(before[0].count)).toBe(38);
   } finally {
     await firstConnection.close();
   }
@@ -251,7 +251,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(37);
+    expect(Number(after[0].count)).toBe(38);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -343,6 +343,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
+            and not (table_name = 'categories' and column_name = 'display_position')
             and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
             and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
@@ -821,7 +822,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 37 });
+      expect(ledger).toEqual({ count: 38 });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
@@ -1625,4 +1626,29 @@ test("0036 keeps real bilingual order/quote history and amounts unchanged; incom
   } finally {
     await rm(legacy, { recursive: true });
   }
+});
+
+test("0037 adds only nullable category positions, preserves every existing row, and leaves old writers valid", async () => {
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-category-order-"));
+  try {
+    await copyLegacyMigrations(legacy, 36);
+    const database = await createDisposableDatabase("category_order_upgrade", legacy);
+    const { db, close } = openDatabase(database.url);
+    try {
+      const fixture = await seedConversationFixture(db);
+      const snapshot = () => db.execute(sql`
+        select to_jsonb(c) - 'display_position' as category, p.category_id, o.id as order_id, o.total_minor
+        from categories c join products p on p.category_id = c.id
+        join orders o on o.store_id = c.store_id where o.id = ${fixture.order.id}`);
+      const before = await snapshot();
+      expect(before).toHaveLength(1);
+      await migrateDatabase(database.url, migrations);
+      expect(await snapshot()).toEqual(before);
+      expect(await db.execute(sql`select display_position from categories where store_id = ${fixture.first.storeId}`))
+        .toEqual([{ display_position: null }]);
+      expect(await db.execute(sql`insert into categories (store_id, slug, name_ar, name_en)
+        values (${fixture.first.storeId}, 'old-writer', 'تراث', 'Heritage') returning display_position`))
+        .toEqual([{ display_position: null }]);
+    } finally { await close(); await database.drop(); }
+  } finally { await rm(legacy, { recursive: true }); }
 });
