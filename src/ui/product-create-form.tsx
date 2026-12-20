@@ -16,6 +16,7 @@ import {
   useProductCategoryDialog,
 } from "./product-category-dialog";
 import { ProductGalleryField } from "./product-gallery-field";
+import { changeProductContentLanguage, hasSeparateDescriptionLanguage } from "./product-content-language";
 import { type ContentLocale, decodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "./quick-product-workflow";
 import { StateMessage } from "./state-message";
 import { useProductGallery } from "./use-product-gallery";
@@ -72,7 +73,7 @@ function readDraft(key: string, language: ContentLocale): Draft | null {
 function hasContent(draft: Draft) {
   return !!(draft.name || draft.description || draft.price || draft.slug || draft.categoryId || draft.stock);
 }
-const advancedFields = ["categoryId", "slug", "description", "nameLocale", "descriptionLocale"];
+const advancedFields = ["categoryId", "slug", "description", "descriptionLocale"];
 
 export function ProductCreateForm({
   storeId,
@@ -80,6 +81,7 @@ export function ProductCreateForm({
   locale,
   categories,
   csrf,
+  currency,
   copy,
   common,
   categoryCopy,
@@ -95,6 +97,7 @@ export function ProductCreateForm({
   locale: ContentLocale;
   categories: ProductCategory[];
   csrf: string;
+  currency: "EGP";
   copy: CatalogCopy["products"];
   common: CatalogCopy["common"];
   categoryCopy: CatalogCopy["categories"];
@@ -119,8 +122,30 @@ export function ProductCreateForm({
   const lock = useRef(false);
   const [error, setError] = useState<{ code: string; field?: string } | null>(null);
   const details = useRef<HTMLDetailsElement>(null);
+  const descriptionLanguageOptions = useRef<HTMLDetailsElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const gallery = useProductGallery([], storeId, csrf, mediaAvailable, draftImagesKey);
+  const separateDescriptionLanguage = hasSeparateDescriptionLanguage(draft);
+  useEffect(() => {
+    if (separateDescriptionLanguage && descriptionLanguageOptions.current) {
+      descriptionLanguageOptions.current.open = true;
+    }
+  }, [separateDescriptionLanguage]);
+
+  function setContentLanguage(next: ContentLocale) {
+    setDraft(previous => ({ ...previous, ...changeProductContentLanguage(previous, next) }));
+    setRestored(false);
+    if (error?.field === "nameLocale" || error?.field === "descriptionLocale") setError(null);
+  }
+  function setDescriptionLanguage(next: ContentLocale | "") {
+    setDraft(previous => ({ ...previous, descriptionLocale: next || previous.nameLocale }));
+    setRestored(false);
+    if (error?.field === "descriptionLocale") setError(null);
+    if (!next && descriptionLanguageOptions.current) {
+      descriptionLanguageOptions.current.open = false;
+      descriptionLanguageOptions.current.querySelector("summary")?.focus();
+    }
+  }
   const set = (key: keyof Draft, value: string) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setRestored(false);
@@ -167,10 +192,13 @@ export function ProductCreateForm({
   function notify(code: string, field?: string) {
     setError({ code, field });
     if (field && advancedFields.includes(field) && details.current) details.current.open = true;
+    if (field === "descriptionLocale" && descriptionLanguageOptions.current) {
+      descriptionLanguageOptions.current.open = true;
+    }
     if (field)
       form.current
         ?.querySelector<HTMLElement>(
-          `[data-field="${["name", "description", "priceMinor", "onHand", ...advancedFields].includes(field) ? field : ""}"]`,
+          `[data-field="${["name", "nameLocale", "priceMinor", "onHand", ...advancedFields].includes(field) ? field : ""}"]`,
         )
         ?.focus();
   }
@@ -304,6 +332,8 @@ export function ProductCreateForm({
     }
   }
   const readonly = disabled || busy || !!attempt || corruptRecovery || !ready;
+  const currencyName = new Intl.DisplayNames(locale, { type: "currency" }).of(currency);
+  const otherContentLanguage = draft.nameLocale === "ar" ? "en" : "ar";
   const languageOptions = (
     <>
       <option value="ar">{labels.locale.ar}</option>
@@ -327,9 +357,20 @@ export function ProductCreateForm({
             />
             {fieldError("name", "new-product-name")}
           </div>
+          <div className="field">
+            <label htmlFor="new-product-name-locale">{separateDescriptionLanguage ? f.nameLocale : f.contentLocale}</label>
+            <select
+              {...props("nameLocale", "new-product-name-locale")}
+              value={draft.nameLocale}
+              onChange={(e) => setContentLanguage(e.target.value as ContentLocale)}
+            >
+              {languageOptions}
+            </select>
+            {fieldError("nameLocale", "new-product-name-locale")}
+          </div>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="new-product-price">{copy.price}</label>
+              <label htmlFor="new-product-price">{copy.price} (<bdi>{currencyName}</bdi>)</label>
               <input
                 {...props("priceMinor", "new-product-price")}
                 dir="ltr"
@@ -373,6 +414,27 @@ export function ProductCreateForm({
                 onChange={(e) => set("description", e.target.value)}
               />
               {fieldError("description", "new-product-description")}
+              {draft.description.trim() && (
+                <details id="new-product-description-language" className="advanced-options" ref={descriptionLanguageOptions}>
+                  <summary>
+                    {separateDescriptionLanguage
+                      ? `${f.descriptionLocale}: ${labels.locale[draft.descriptionLocale]}`
+                      : f.descriptionLanguageOptions}
+                  </summary>
+                  <div className="field advanced-options-body">
+                    <label htmlFor="new-product-description-locale">{f.descriptionLocale}</label>
+                    <select
+                      {...props("descriptionLocale", "new-product-description-locale")}
+                      value={separateDescriptionLanguage ? draft.descriptionLocale : ""}
+                      onChange={(e) => setDescriptionLanguage(e.target.value as ContentLocale | "")}
+                    >
+                      <option value="">{f.sameAsName}</option>
+                      <option value={otherContentLanguage}>{labels.locale[otherContentLanguage]}</option>
+                    </select>
+                    {fieldError("descriptionLocale", "new-product-description-locale")}
+                  </div>
+                </details>
+              )}
             </div>
             <div className="field-row">
               <div className="field">
@@ -425,41 +487,17 @@ export function ProductCreateForm({
                 </Link>
               </div>
             )}
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="new-product-name-locale">{f.nameLocale}</label>
-                <select
-                  id="new-product-name-locale"
-                  value={draft.nameLocale}
-                  onChange={(e) => set("nameLocale", e.target.value)}
-                >
-                  {languageOptions}
-                </select>
-              </div>
-              {draft.description && (
-                <div className="field">
-                  <label htmlFor="new-product-description-locale">{f.descriptionLocale}</label>
-                  <select
-                    id="new-product-description-locale"
-                    value={draft.descriptionLocale}
-                    onChange={(e) => set("descriptionLocale", e.target.value)}
-                  >
-                    {languageOptions}
-                  </select>
-                </div>
-              )}
-            </div>
           </fieldset>
         </details>
         {error &&
           (!error.field ||
-            !["name", "priceMinor", "onHand", "categoryId", "slug", "description", "imageMediaIds"].includes(
+            !["name", "nameLocale", "priceMinor", "onHand", "categoryId", "slug", "description", "descriptionLocale", "imageMediaIds"].includes(
               error.field,
             )) && <StateMessage kind="error">{error.code === "recovery_storage" ? f.recoveryStorage : errorMessage(errors, error.code)}</StateMessage>}
         {attempt && !busy && (
           <StateMessage kind={mismatchedPrice ? "warning" : "info"}>
             {mismatchedPrice ? (locale === "ar" ? "سعر المحاولة السابقة مختلف عن إدخالك. لن نكرر الحفظ أو النشر. راجع المنتج أولًا." : "The previous attempt used a different price. We won’t retry or publish it. Review the product first.") : attempt.saved ? f.publishRecovery : f.saveRecovery}
-            {" "}{copy.price}: <bdi>{formatMoneyMinor(attempt.input.priceMinor, locale, "EGP")}</bdi>
+            {" "}{copy.price}: <bdi>{formatMoneyMinor(attempt.input.priceMinor, locale, currency)}</bdi>
             {mismatchedPrice && <> · {locale === "ar" ? "إدخالك" : "Your input"}: <bdi>{draft.price}</bdi></>}
           </StateMessage>
         )}

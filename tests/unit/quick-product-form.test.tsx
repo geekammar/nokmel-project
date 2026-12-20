@@ -12,9 +12,11 @@ const props = (locale: "ar"|"en", trackingEnabled: boolean) => {
 const legacy = {id:"p",categoryId:"c",nameAr:"شاي",nameEn:"Tea",descriptionAr:"اختبار",descriptionEn:"Test",slug:"tea",priceMinor:1500,onHand:0,saleEnabled:true,featuredOffer:false,imageMediaId:null,imageMediaIds:[],status:"draft" as const,revision:0};
 test.each(["ar","en"] as const)("minimal %s form: one authored name, two distinct actions, empty category allowed",locale=>{
   const c=catalogCopy[locale];
-  const html=renderToStaticMarkup(<ProductCreateForm {...props(locale,false)} copy={c.products}/>);
+  const html=renderToStaticMarkup(<ProductCreateForm {...props(locale,false)} currency="EGP" copy={c.products}/>);
   expect(html).toContain('id="new-product-name"');
   expect(html).not.toMatch(/id="new-product-name-(ar|en)"/);
+  expect(html).toContain(c.common.productForm.contentLocale);
+  expect(html).not.toContain('id="new-product-description-locale"');
   expect(html).not.toContain('id="new-product-stock"');
   expect(html).toContain(c.common.productForm.addPublish);
   expect(html).toContain(c.common.productForm.saveDraft);
@@ -23,7 +25,7 @@ test.each(["ar","en"] as const)("minimal %s form: one authored name, two distinc
   expect(html.indexOf('id="new-product-slug"')).toBeGreaterThan(html.indexOf(c.common.productForm.detailsTitle));
 });
 test("tracked stock remains exposed",()=>{
-  const html=renderToStaticMarkup(<ProductCreateForm {...props("en",true)} copy={catalogCopy.en.products}/>);
+  const html=renderToStaticMarkup(<ProductCreateForm {...props("en",true)} currency="EGP" copy={catalogCopy.en.products}/>);
   expect(html).toContain('id="new-product-stock"');
 });
 test("unreconciled legacy names and descriptions remain readable, not silently editable",()=>{
