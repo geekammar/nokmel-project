@@ -20,6 +20,7 @@ type HistoryResponse = {
   nextCursor: string | null;
   readiness: RouteReadinessDto;
   readOnly: boolean;
+  readOnlyReason: "draft" | "suspended" | null;
 };
 
 type SendResponse = {
@@ -73,6 +74,7 @@ export function ConversationThread({
   initialNextCursor,
   initialBuyerRouteReady,
   readOnly: initialReadOnly,
+  readOnlyReason: initialReadOnlyReason,
 }: {
   locale: "ar" | "en";
   storeId: string;
@@ -83,12 +85,14 @@ export function ConversationThread({
   initialNextCursor: string | null;
   initialBuyerRouteReady: boolean;
   readOnly: boolean;
+  readOnlyReason: "draft" | "suspended" | null;
 }) {
   const [conversation, setConversation] = useState(initialConversation);
   const [messages, setMessages] = useState(initialMessages);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [buyerRouteReady, setBuyerRouteReady] = useState(initialBuyerRouteReady);
-  const [readOnly, setReadOnly] = useState(initialReadOnly);
+  const [availability, setAvailability] = useState({ readOnly: initialReadOnly, readOnlyReason: initialReadOnlyReason });
+  const { readOnly, readOnlyReason } = availability;
   const [draft, setDraft] = useState("");
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
@@ -232,7 +236,7 @@ export function ConversationThread({
       setConversation(page.conversation);
       setNextCursor(page.nextCursor);
       setBuyerRouteReady(page.readiness.buyerReply.status === "ready");
-      setReadOnly(page.readOnly);
+      setAvailability({ readOnly: page.readOnly, readOnlyReason: page.readOnlyReason });
       setHistoryNotice(copy.detail.olderLoaded);
     } catch (caught) {
       fail("older", caught);
@@ -260,7 +264,7 @@ export function ConversationThread({
       mergeHistory(refreshed, true);
       setNextCursor(older.nextCursor);
       setBuyerRouteReady(page.readiness.buyerReply.status === "ready");
-      setReadOnly(page.readOnly);
+      setAvailability({ readOnly: page.readOnly, readOnlyReason: page.readOnlyReason });
       setHistoryNotice(copy.detail.historyUpdated);
     } catch (caught) {
       fail("refresh", caught);
@@ -334,7 +338,7 @@ export function ConversationThread({
           </div>
         </div>
 
-        {readOnly ? <p className="form-notice">{copy.detail.readOnly}</p> : null}
+        {readOnly ? <p className="form-notice">{readOnlyReason === "draft" ? copy.draftReadOnly : copy.detail.readOnly}</p> : null}
 
         <div className="section-heading-inline thread-heading">
           <div>

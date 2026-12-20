@@ -3,6 +3,15 @@
   overflow-wrap: anywhere;
 }
 
+.summaryTotal { margin: 0; }
+.summaryTotal strong { font-variant-numeric: tabular-nums; }
+.history > summary {
+  min-block-size: 44px;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .detailsGrid,
 .facts,
 .reviewPayment {
