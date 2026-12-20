@@ -37,13 +37,14 @@ export default async function MerchantTelegramSettingsPage({
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const { return: returnSection } = await searchParams;
-  // The managed-bot return links still target these section ids; the query
-  // carries the section through the login redirect when there is no session.
+  // Allow only known channel sections to survive a sign-in redirect.
   const sectionAnchor = returnSection === "storefront"
     ? "channel-title"
     : returnSection === "merchant"
       ? "notifications-title"
-      : null;
+      : returnSection === "delivery-status"
+        ? "notification-delivery-status"
+        : null;
   const destination = sectionAnchor
     ? `/${locale}/app/stores/${storeId}/settings/telegram?return=${returnSection}`
     : `/${locale}/app/stores/${storeId}/settings/telegram`;
@@ -124,6 +125,7 @@ export default async function MerchantTelegramSettingsPage({
         storeId={storeId}
         locale={locale}
         initialOverview={notifications}
+        showDeliveryDetails={sectionAnchor === "notification-delivery-status"}
         csrf={csrf}
         copy={notificationsCopy[locale]}
         errors={identity.errors}

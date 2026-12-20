@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, memberships, stores, storeShippingZones, users } from "../../src/db/schema";
+import { channelConnections, memberships, notificationBots, stores, storeShippingZones, users } from "../../src/db/schema";
 import { channelCopy } from "../../src/i18n/channel";
 import { dashboardCopy } from "../../src/i18n/dashboard";
 import { myStoreCopy } from "../../src/i18n/my-store";
+import { notificationsCopy } from "../../src/i18n/notifications";
 import { paymentsCopy } from "../../src/i18n/payments";
 import { salesProcessCopy } from "../../src/i18n/sales-process";
 import { shippingFulfillmentCopy } from "../../src/i18n/shipping-fulfillment";
@@ -18,7 +19,9 @@ const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery sta
 
 test.skip(!databaseUrl, "E2E_DATABASE_URL is required for My store browser tests.");
 
-async function fixtureStore(status: "draft" | "active" | "suspended", bot?: "verified" | "unverified") {
+async function fixtureStore(
+  status: "draft" | "active" | "suspended", bot?: "verified" | "unverified", withNotifications = false,
+) {
   if (!databaseUrl) throw new Error("E2E database is required.");
   const { db, close } = createDatabase(databaseUrl);
   try {
@@ -40,6 +43,14 @@ async function fixtureStore(status: "draft" | "active" | "suspended", bot?: "ver
           botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
           webhookSecretCiphertext: "fixture", webhookUrl: "https://example.test/webhook",
           linkedByUserId: owner.id,
+        });
+      }
+      if (withNotifications) {
+        await tx.insert(notificationBots).values({
+          storeId, status: "active", createdByUserId: owner.id, botUsername, providerBotId,
+          activatedAt: new Date(), providerVerifiedAt: new Date(),
+          botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+          webhookSecretCiphertext: "fixture", webhookUrl: "https://example.test/notifications",
         });
       }
       return { storeId, buyerLink: `https://t.me/${botUsername}` };
@@ -283,6 +294,17 @@ test("unverified, draft and suspended storefronts never offer customer open or s
     await expect(page.getByText(notice)).toBeVisible();
     await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
     await expect(page.getByText(copy.shareStore)).toHaveCount(0);
+    const help = page.locator("#section-help");
+    await help.locator("summary").click();
+    await expect(help.getByRole("link", { name: copy.deliveryHelp })).toHaveCount(0);
+    if (status === "suspended") {
+      await expect(help).toContainText(copy.suspendedHelp);
+      await expect(help.getByRole("link")).toHaveCount(0);
+    } else if (status === "draft") {
+      await expect(help.getByRole("link", { name: copy.setupHelp })).toHaveAttribute(
+        "href", `/en/app/stores/${storeId}#home-setup-title`,
+      );
+    }
     if (bot === "unverified") {
       await expect(page.getByRole("link", {
         name: `${copy.storeBot} ${copy.connectionNeedsAttention}`,
@@ -366,5 +388,42 @@ for (const locale of ["ar", "en"] as const) {
     } finally {
       await close();
     }
+  });
+}
+
+for (const locale of ["ar", "en"] as const) {
+  test(`Help opens existing alert delivery history for a linked assistant: ${locale}`, async ({ page }, info) => {
+    test.setTimeout(90_000);
+    const { storeId } = await fixtureStore("active", undefined, true);
+    const path = `/${locale}/app/stores/${storeId}/settings`;
+    const copy = myStoreCopy[locale];
+    const appearance = locale === "ar" ? "dark" : "light";
+    await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
+      key: appearanceStorageKey, value: appearance,
+    });
+    await signIn(page, locale);
+    await page.goto(path);
+    const help = page.locator("#section-help");
+    const summary = help.locator("summary");
+    await page.getByRole("navigation", { name: copy.settingsSections }).getByRole("link", { name: copy.help }).click();
+    await expect(page).toHaveURL(`${path}#section-help`);
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(help).toHaveAttribute("open", "");
+    await expect(help.getByRole("link", { name: copy.activeHelp })).toHaveAttribute("href", path.replace(/\/settings$/, ""));
+    const diagnostics = help.getByRole("link", { name: copy.deliveryHelp });
+    for (const width of [320, 390, 1280]) {
+      await checkWidth(page, width);
+      await expect(diagnostics).toBeVisible();
+      if (process.env.MXF_CAPTURE === "1") await help.screenshot({ path: info.outputPath(`help-${locale}-${width}.png`) });
+    }
+    const target = `${path}/telegram?return=delivery-status#notification-delivery-status`;
+    await expect(diagnostics).toHaveAttribute("href", target);
+    await diagnostics.click();
+    await expect(page).toHaveURL(target, { timeout: 20_000 });
+    const delivery = page.getByRole("heading", { name: notificationsCopy[locale].deliveryTitle });
+    await expect(delivery).toBeVisible();
+    await expect(page.locator(".notification-details")).toHaveAttribute("open", "");
+    await expect(page.getByRole("heading", { name: notificationsCopy[locale].eventsTitle })).toBeVisible();
   });
 }

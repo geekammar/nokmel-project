@@ -40,7 +40,8 @@
   padding-block: 0.5rem;
 }
 
-.share summary:focus-visible {
+.share summary:focus-visible,
+.help summary:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
@@ -74,4 +75,15 @@
 
 .group {
   scroll-margin-block-start: 1rem;
+}
+
+.help summary {
+  min-block-size: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+.help summary h2 {
+  display: inline;
+  margin: 0;
 }
