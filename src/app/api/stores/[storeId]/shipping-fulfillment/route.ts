@@ -23,6 +23,7 @@ export async function POST(
       fixedFeeMinor: body.fixedFeeMinor,
       replaceDefaultGroup: body.replaceDefaultGroup,
       otherAreaPolicy: body.otherAreaPolicy,
+      defaultGroupId: body.defaultGroupId,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
     });

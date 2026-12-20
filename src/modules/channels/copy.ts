@@ -52,6 +52,7 @@ export type ChannelBotCopy = {
   enterAddress: string;
   enterAddressInZone: (zone: string) => string;
   chooseZone: string;
+  suggestedZone: string;
   zoneCovers: (destinations: string) => string;
   zoneMoreDestinations: (count: number) => string;
   searchShippingZones: string;
@@ -181,6 +182,7 @@ const ar: ChannelBotCopy = {
   enterAddress: "اكتب عنوان التوصيل بالتفصيل:\nالمحافظة، المدينة أو المركز، المنطقة، الشارع، رقم المبنى أو المنزل، وأقرب علامة مميزة إن وجدت.",
   enterAddressInZone: (zone) => `اكتب عنوان التوصيل داخل ${zone} بالتفصيل:\nالمحافظة، المدينة أو المركز، المنطقة، الشارع، رقم المبنى أو المنزل، وأقرب علامة مميزة إن وجدت.`,
   chooseZone: "📍 اختر منطقة التوصيل",
+  suggestedZone: "مقترحة",
   zoneCovers: (destinations) => `تشمل: ${destinations}.`,
   zoneMoreDestinations: (count) => `+${count} أخرى`,
   searchShippingZones: "اكتب اسم المحافظة أو المدينة لتضييق النتائج.",
@@ -312,6 +314,7 @@ const en: ChannelBotCopy = {
   enterAddress: "Write the complete delivery address:\nGovernorate, city or district, area, street, building or house number, and the nearest landmark if any.",
   enterAddressInZone: (zone) => `Write the complete delivery address in ${zone}:\nGovernorate, city or district, area, street, building or house number, and the nearest landmark if any.`,
   chooseZone: "📍 Choose a delivery area",
+  suggestedZone: "Suggested",
   zoneCovers: (destinations) => `Includes: ${destinations}.`,
   zoneMoreDestinations: (count) => `+${count} more`,
   searchShippingZones: "Type the governorate or city to narrow the list.",
