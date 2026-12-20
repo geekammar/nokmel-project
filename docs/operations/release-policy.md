@@ -181,3 +181,35 @@ channel buyer updates, approve live integrations, or authorize Production.
 Rollback application code only; the previous version still has the known
 restricted-role write limitation. Keep the additive helper until no callers
 remain; no destructive rollback is needed.
+
+### 0040: verified buyer locks and storefront profile sync
+
+Apply separately after exact reviewed 0039. This migration only adds two private
+functions; it rewrites no rows and does not enable any provider. The 0039
+operator and its hashes are unchanged and deliberately do not apply 0040.
+Before allowing a newer writer, independently verify the exact ledger, trusted
+function owner, fixed search path and reviewed scoped SQL. Verify the trusted
+definer can SELECT and lock stores/connections and SELECT, INSERT, UPDATE and
+lock channel_buyers (normally by verified ownership), independently of runtime
+rights. Inspect explicit,
+effective and default ACLs; no PUBLIC access or inherited grant, no schema
+CREATE or grant option for the runtime. Retain the existing private schema
+USAGE. With the reviewed environment-specific role substituted, grant only:
+
+```sql
+GRANT EXECUTE ON FUNCTION nokmel_private.lock_channel_buyer(uuid, uuid) TO <runtime_role>;
+GRANT EXECUTE ON FUNCTION nokmel_private.sync_channel_buyer(
+  uuid, uuid, text, text, text, text, public.store_locale, timestamptz, timestamptz
+) TO <runtime_role>;
+```
+
+Do not grant table-level or column-level UPDATE on memberships or channel_buyers.
+The trusted owner locks an exact store/buyer row. The sync additionally fences
+the active store, storefront connection, provider bot and the activation observed
+by verified ingress; on conflict only username, display name and last-seen time
+change. Keep webhook authentication, exact chat proof, route stamps, provider
+transport fencing and sale/session invariants applied by the app. If the row
+no longer matches, fail closed. Exercise the scoped receipt and reply paths
+with restricted roles and fixture providers before any separately approved
+isolated live test. Protected synthetic staging remains no-egress, and nothing
+here authorizes real Telegram, applying a live migration, or Production rollout.

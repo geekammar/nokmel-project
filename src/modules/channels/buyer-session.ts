@@ -1,50 +1,40 @@
-import { and, eq } from "drizzle-orm";
-import type { Executor } from "@/db/types";
+import { and, eq, sql } from "drizzle-orm";
+import type { Executor, Transaction } from "@/db/types";
 import {
-  channelBuyers,
   channelBuyerSessions,
   type ChannelBuyer,
   type ChannelBuyerSession,
   type ChannelConnection,
 } from "@/db/schema";
+import { AppError } from "../identity";
 import type { PublicStorefront } from "../stores";
 import type { TelegramSender } from "./telegram-update";
 
+export type BuyerProfile = Pick<ChannelBuyer, "id" | "connectionId" | "username">;
+
 export type BuyerWithSession = {
-  buyer: ChannelBuyer;
+  buyer: BuyerProfile;
   session: ChannelBuyerSession;
 };
 
 export async function resolveBuyerSession(
-  executor: Executor,
+  executor: Transaction,
   connection: ChannelConnection,
   storefront: PublicStorefront,
   sender: TelegramSender,
   now: Date,
 ): Promise<BuyerWithSession> {
   if (!connection.providerBotId) throw new Error("Buyer sessions require a verified bot.");
-  const [buyer] = await executor
-    .insert(channelBuyers)
-    .values({
-      storeId: connection.storeId,
-      connectionId: connection.id,
-      providerBotId: connection.providerBotId,
-      providerUserId: sender.id,
-      username: sender.username,
-      displayName: sender.displayName,
-      locale: storefront.defaultLocale,
-      createdAt: now,
-      lastSeenAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [channelBuyers.connectionId, channelBuyers.providerBotId, channelBuyers.providerUserId],
-      set: {
-        username: sender.username,
-        displayName: sender.displayName,
-        lastSeenAt: now,
-      },
-    })
-    .returning();
+  const [buyer] = await executor.execute<BuyerProfile>(sql`
+    SELECT id, connection_id AS "connectionId", username
+    FROM nokmel_private.sync_channel_buyer(
+      ${connection.storeId}::uuid, ${connection.id}::uuid, ${connection.providerBotId}::text,
+      ${sender.id}::text, ${sender.username}::text, ${sender.displayName}::text,
+      ${storefront.defaultLocale}::public.store_locale, ${now.toISOString()}::timestamptz,
+      ${connection.activatedAt?.toISOString() ?? null}::timestamptz
+    )
+  `);
+  if (!buyer) throw new AppError("forbidden", 403);
 
   const [session] = await executor
     .insert(channelBuyerSessions)

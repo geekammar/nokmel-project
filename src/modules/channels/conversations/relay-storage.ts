@@ -1,9 +1,10 @@
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import {
-  channelBuyers, channelConnections, conversationTelegramBindings as bindings,
+  channelConnections, conversationTelegramBindings as bindings,
   conversationTelegramPolicies as policies, notificationBots, stores,
 } from "@/db/schema";
 import type { Transaction } from "@/db/types";
+import { lockChannelBuyer } from "@/db/channel-buyer-lock";
 import { conversationsEnabled, type DeliveryRoute, type RelayRoute } from "@/modules/conversations";
 import { activeManagedOwner } from "../managed-bot-binding";
 import { isUuid } from "../validation";
@@ -85,11 +86,9 @@ export async function buyerTelegramDestination(tx: Transaction, storeId: string,
   const rows = await loadRelayBots(tx, storeId);
   const bot = rows?.storeBot && activeStoreBot(rows.storeBot);
   if (!bot) return null;
-  const [buyer] = await tx.select().from(channelBuyers).where(and(
-    eq(channelBuyers.storeId, storeId), eq(channelBuyers.id, buyerId), eq(channelBuyers.connectionId, bot.botId),
-    eq(channelBuyers.providerBotId, bot.providerBotId),
-  )).for("share");
-  if (!buyer || !/^[1-9]\d{0,19}$/.test(buyer.providerUserId)) return null;
+  const buyer = await lockChannelBuyer(tx, storeId, buyerId);
+  if (!buyer || buyer.connectionId !== bot.botId || buyer.providerBotId !== bot.providerBotId
+    || !/^[1-9]\d{0,19}$/.test(buyer.providerUserId)) return null;
   return { ...bot, telegramChatId: buyer.providerUserId, ciphertext: rows.storeBot.botTokenCiphertext,
     buyer, locale: buyer.locale, bindingId: null };
 }

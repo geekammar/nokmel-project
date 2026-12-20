@@ -1045,7 +1045,7 @@ export async function routeText(
   input: {
     storeId: string;
     updateId: number;
-    buyer: ChannelBuyer;
+    buyer: Pick<ChannelBuyer, "id" | "connectionId" | "username">;
     session: ChannelBuyerSession;
     text: string;
     now: Date;

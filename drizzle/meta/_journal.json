@@ -281,6 +281,13 @@
       "when": 1797787400000,
       "tag": "0039_scoped_membership_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797792010000,
+      "tag": "0040_scoped_channel_buyers",
+      "breakpoints": true
     }
   ]
 }

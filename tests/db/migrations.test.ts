@@ -42,7 +42,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 39, tag: "0039_scoped_membership_lock" } as const;
+const latestMigration = { idx: 40, tag: "0040_scoped_channel_buyers" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -110,7 +110,7 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
   const viewerAndLocks = journal.entries.slice(38);
-  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock"]);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers"]);
   const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
     hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
     createdAt: String(when),
