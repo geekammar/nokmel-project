@@ -1,3 +1,4 @@
+import { reconnectMerchant } from "./fixtures/merchant-offline";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -703,7 +704,7 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   await ordersContext.close();
 });
 
-test("WEB-01: an offline save keeps the input and offers a network-specific retry", async ({ page }) => {
+test("WEB-01: offline editing preserves inputs and waits for an explicit connected save", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-e@example.test", "ar");
   await openStore(page, "Store E", "ar");
@@ -713,18 +714,30 @@ test("WEB-01: an offline save keeps the input and offers a network-specific retr
 
   const greeting = page.getByLabel("ترحيب المتجر بالعربية");
   const original = await greeting.inputValue();
-  await greeting.fill(`${original} `);
-  await greeting.fill(original);
+  const save = page.getByRole("button", { name: "حفظ الإعدادات" });
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === `/api/stores/${storeId}/settings`) {
+      writes.push(request.url());
+    }
+  });
   await page.context().setOffline(true);
-  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
-  await expect(page.getByText(/تعذّر الاتصال بالخادم/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "أنت غير متصل" })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const edited = `${original}!`;
+  await greeting.fill(edited);
+  await expect(greeting).toHaveValue(edited);
   await expect(page.getByText("حدث خطأ غير متوقع. أعد المحاولة لاحقًا.")).toHaveCount(0);
-  await expect(greeting).toHaveValue(original);
   await expect(page.getByLabel("هاتف الدعم")).toHaveValue("+201000000008");
+  expect(writes).toHaveLength(0);
 
-  await page.context().setOffline(false);
-  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await reconnectMerchant(page, storeId);
+  await expect(save).toBeEnabled();
+  await expect(greeting).toHaveValue(edited);
+  expect(writes).toHaveLength(0);
+  await save.click();
   await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+  expect(writes).toHaveLength(1);
 });
 
 test("WEB-01: unknown and other merchants' stores share one localized 404 with a safe way back", async ({ browser }) => {

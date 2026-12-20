@@ -1,3 +1,4 @@
+import { reconnectMerchant } from "./fixtures/merchant-offline";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -195,7 +196,23 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
   await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
 
-  // Reauthentication returns to focused creation and keeps the session draft.
+  // Editing after a same-session restore dismisses the notice.
+  const name = page.getByLabel("اسم المنتج", { exact: true });
+  const draftName = "شاي كتالوج";
+  const restoredNotice = page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.");
+  await name.fill(draftName + " ");
+  await expect(restoredNotice).toHaveCount(0);
+  await name.fill(draftName);
+
+  // A same-session reload preserves the inputs.
+  await page.reload();
+  await waitForHydration(page);
+  await expect(restoredNotice).toBeVisible();
+  await expect(name).toHaveValue(draftName);
+  await expectNoHorizontalScroll(page, 390);
+
+  // Reauthentication returns to this form, but starts a new security
+  // session. Old tab data must not restore, even for the same merchant.
   const draftDestination = `/ar/app/stores/${storeId}/products?new=1`;
   await page.context().clearCookies();
   await page.goto(draftDestination);
@@ -204,20 +221,17 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await page.getByLabel("كلمة المرور").fill(password);
   await page.getByRole("button", { name: "تسجيل الدخول" }).click();
   await expect(page).toHaveURL(draftDestination);
-  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي كتالوج");
+  await expect(page.getByRole("button", { name: "حفظ كمسودة" })).toBeEnabled();
+  await expect(restoredNotice).toHaveCount(0);
+  for (const id of ["new-product-name", "new-product-price", "new-product-stock"]) {
+    await expect(page.locator(`#${id}`)).toHaveValue("");
+  }
+  expect(await page.evaluate(key => sessionStorage.getItem(key), draftKey!)).toBeNull();
 
-  // Editing after the restore dismisses the restore notice instead of leaving
-  // it as a permanent banner.
-  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي كتالوج ");
-  await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toHaveCount(0);
-  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي كتالوج");
-
-  // Reload keeps the same non-sensitive draft and values.
-  await page.reload();
-  await waitForHydration(page);
-  await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة. أكمل الإدخال.")).toBeVisible();
-  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي كتالوج");
-  await expectNoHorizontalScroll(page, 390);
+  // A fresh draft remains usable after reauthentication.
+  await name.fill(draftName);
+  await page.locator("#new-product-price").fill("45.00");
+  await page.locator("#new-product-stock").fill("7");
 
   // Create the draft and confirm its buyer visibility is explained.
   await page.getByRole("button", { name: "حفظ كمسودة" }).click();
@@ -229,7 +243,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await expect(page.locator(".product-status-summary")).toContainText("مسودة: تظهر لك فقط في لوحة التاجر");
   await expect(page.locator(".product-status-summary").getByRole("link", { name: "عرض في معاينة المتجر" })).toBeVisible();
 
-  const productName = "شاي كتالوج";
+  const productName = draftName;
   await page.goto(`/ar/app/stores/${storeId}/preview?lang=ar`);
   await expect(page.getByRole("heading", { level: 3, name: productName })).toHaveCount(0);
   await expect(page.getByText("لا توجد منتجات منشورة بعد.")).toBeVisible();
@@ -279,36 +293,56 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await gallery.getByRole("button", { name: "Retry upload" }).click();
   await expect(page.locator(".media-preview")).toBeVisible();
 
-  // Saving while offline keeps the new value and explains the failure; the
-  // retry succeeds after reconnecting.
-  await page.getByLabel("Product name", { exact: true }).fill("Catalog editor tea offline");
+  // Known offline is not a failed server write: saving is disabled, while
+  // inputs remain editable. Resume must never submit either edit for the user.
+  const productPath = new URL(page.url()).pathname.replace("/en/app", "/api");
+  const productWrites: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === productPath) {
+      productWrites.push(request.url());
+    }
+  });
+  const save = page.getByRole("button", { name: "Save changes" });
+  const name = page.getByLabel("Product name", { exact: true });
+  const offline = page.getByRole("status").filter({ hasText: "You’re offline" });
   await page.context().setOffline(true);
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".form-error")).toContainText("Couldn't reach the server");
-  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Catalog editor tea offline");
-  await page.context().setOffline(false);
-  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(offline).toBeVisible();
+  await expect(save).toBeDisabled();
+  await name.fill("Catalog editor tea offline");
+  await expect(name).toHaveValue("Catalog editor tea offline");
+  await expect(page.locator(".form-error")).toHaveCount(0);
+  expect(productWrites).toHaveLength(0);
+  await reconnectMerchant(page, storeId);
+  await expect(save).toBeEnabled();
+  expect(productWrites).toHaveLength(0);
+  await save.click();
   await expect(page.getByText("Product saved.")).toBeVisible();
+  expect(productWrites).toHaveLength(1);
 
-  // Publish, then edit the published product through another failed save.
+  // Publish, then check that the next edit stays unsent when disconnected and
+  // preserves both the public listing state and private inputs when saved.
   await page.getByRole("button", { name: "Publish product" }).click();
   await expect(page.locator(".badge-published")).toHaveText("Published");
   await expect(page.locator(".product-status-summary")).toContainText("Published: it now appears in the store preview");
   await expect(page.locator(".product-status-summary-published")).toBeVisible();
 
-  await page.getByLabel("Product name", { exact: true }).fill("شاي محرر كتالوج محدّث");
+  await name.fill("شاي محرر كتالوج محدّث");
   await openProductDetails(page, "edit");
   await page.locator("#product-name-locale").selectOption("ar");
-  await page.locator("#product-description").fill("Updated after publishing.");
   await page.locator("#product-description-locale").selectOption("en");
   await page.context().setOffline(true);
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.locator(".form-error")).toContainText("Couldn't reach the server");
-  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("شاي محرر كتالوج محدّث");
+  await expect(offline).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.locator("#product-description").fill("Updated after publishing.");
+  await expect(name).toHaveValue("شاي محرر كتالوج محدّث");
   await expect(page.locator("#product-description")).toHaveValue("Updated after publishing.");
-  await page.context().setOffline(false);
-  await page.getByRole("button", { name: "Save changes" }).click();
+  expect(productWrites).toHaveLength(1);
+  await reconnectMerchant(page, storeId);
+  await expect(save).toBeEnabled();
+  expect(productWrites).toHaveLength(1);
+  await save.click();
   await expect(page.getByText("Product saved.")).toBeVisible();
+  expect(productWrites).toHaveLength(2);
   await expect(page.locator(".badge-published")).toHaveText("Published");
 
   // The published edit reaches the buyer projection and the localized price.
