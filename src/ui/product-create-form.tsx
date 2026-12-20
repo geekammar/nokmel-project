@@ -49,10 +49,12 @@ function readStored<T>(key: string): T | null {
 }
 function writeStored(key: string, value: unknown) {
   try {
-    if (value === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(value));
+    const serialized = value === null ? null : JSON.stringify(value);
+    if (serialized === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, serialized);
+    return sessionStorage.getItem(key) === serialized;
   } catch {
-    /* Storage is optional. In-memory retries still work. */
+    return false;
   }
 }
 function readDraft(key: string, language: ContentLocale): Draft | null {
@@ -153,8 +155,9 @@ export function ProductCreateForm({
     if (ready) writeStored(draftKey, hasContent(draft) ? draft : null);
   }, [ready, draft, draftKey]);
   function checkpoint(next: QuickAttempt | null) {
+    if (!writeStored(recoveryKey, next)) return false;
     setAttempt(next);
-    writeStored(recoveryKey, next);
+    return true;
   }
   function notify(code: string, field?: string) {
     setError({ code, field });
@@ -216,7 +219,26 @@ export function ProductCreateForm({
           imageMediaIds,
         },
       };
-      checkpoint(current);
+      // Do not overwrite an earlier attempt that initial hydration could not read.
+      try {
+        const stored = sessionStorage.getItem(recoveryKey);
+        if (stored !== null) {
+          gallery.endSave();
+          const recovered = decodeQuickAttempt(stored);
+          if (recovered) setAttempt(recovered);
+          else setCorruptRecovery(true);
+          return;
+        }
+      } catch {
+        gallery.endSave();
+        return notify("recovery_storage");
+      }
+    }
+    // Without a verified persistent key, a reload after an uncertain response
+    // could produce a second product. This also covers restored retries.
+    if (!checkpoint(current)) {
+      gallery.endSave();
+      return notify("recovery_storage");
     }
     lock.current = true;
     setBusy(true);
@@ -247,7 +269,12 @@ export function ProductCreateForm({
         },
         (value) => {
           latest = value;
-          checkpoint(value);
+          // Keep the original durable create key if the larger saved checkpoint
+          // exceeds the quota. Stop before publish; the same draft can be resumed.
+          if (!checkpoint(value)) {
+            setAttempt(value);
+            throw new ApiClientError("recovery_storage");
+          }
         },
       );
       writeStored(draftKey, null);
@@ -264,8 +291,8 @@ export function ProductCreateForm({
         "media_invalid",
         "upload_disabled",
       ].includes(e.code);
-      if (!latest.saved && knownRejection) checkpoint(null);
-      notify(e.code, !latest.saved && knownRejection ? e.field : undefined);
+      if (!latest.saved && knownRejection && !checkpoint(null)) notify("recovery_storage");
+      else notify(e.code, !latest.saved && knownRejection ? e.field : undefined);
       gallery.endSave();
       lock.current = false;
       setBusy(false);
@@ -424,7 +451,7 @@ export function ProductCreateForm({
           (!error.field ||
             !["name", "priceMinor", "onHand", "categoryId", "slug", "description", "imageMediaIds"].includes(
               error.field,
-            )) && <StateMessage kind="error">{errorMessage(errors, error.code)}</StateMessage>}
+            )) && <StateMessage kind="error">{error.code === "recovery_storage" ? f.recoveryStorage : errorMessage(errors, error.code)}</StateMessage>}
         {attempt && !busy && (
           <StateMessage kind="info">{attempt.saved ? f.publishRecovery : f.saveRecovery}</StateMessage>
         )}
@@ -432,7 +459,10 @@ export function ProductCreateForm({
           <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>
           <div className="button-row">
             <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>{copy.backToProducts}</Link>
-            <button type="button" className="button button-secondary" onClick={() => { writeStored(recoveryKey,null);setCorruptRecovery(false); }}>{f.reviewedRecovery}</button>
+            <button type="button" className="button button-secondary" onClick={() => {
+              if (writeStored(recoveryKey, null)) setCorruptRecovery(false);
+              else notify("recovery_storage");
+            }}>{f.reviewedRecovery}</button>
           </div>
         </div>}
         <div className="button-row product-create-actions">
