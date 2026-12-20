@@ -10,6 +10,10 @@ import {
   users,
 } from "../../../src/db/schema";
 
+// Keep high-volume settings scenarios separate from the legacy Store D
+// merchant; browser runs share a database and the chooser shows the newest 50.
+export const SETTINGS_FIXTURE_OWNER_EMAIL = "merchant-settings-fixture@example.test";
+
 type OrderFixture = Pick<typeof orders.$inferInsert,
   "paymentMethod" | "paymentStatus" | "fulfillmentMethod" | "customerName"
 > & { orderNumber: string };
