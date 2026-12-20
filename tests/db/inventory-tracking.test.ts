@@ -411,27 +411,36 @@ test("defaults to tracking and requires an explicit stock review to re-enable", 
   expect(enabled.settings.inventoryTrackingReviewedAt).toBeInstanceOf(Date);
 });
 
-test("replays a settings save with the same operation key without another revision", async () => {
+test("replays only the exact sales-process save without another revision", async () => {
   const setup = await setupStore();
   const current = await getSalesProcessSettings(db, setup.merchant, setup.storeId);
-  const operationKey = randomUUID();
-  const first = await updateSalesProcessSettings(db, setup.merchant, {
+  const command = {
     storeId: setup.storeId,
+    deliveryCustomerNameRequirement: "optional",
     quantitySelectionEnabled: current.quantitySelectionEnabled,
     inventoryTrackingEnabled: false,
     expectedRevision: current.settingsRevision,
-    operationKey,
-  });
-  const replay = await updateSalesProcessSettings(db, setup.merchant, {
-    storeId: setup.storeId,
-    quantitySelectionEnabled: current.quantitySelectionEnabled,
-    inventoryTrackingEnabled: false,
-    expectedRevision: current.settingsRevision + 1,
-    operationKey,
-  });
+    operationKey: randomUUID(),
+  };
+  const first = await updateSalesProcessSettings(db, setup.merchant, command);
+  const replay = await updateSalesProcessSettings(db, setup.merchant, command);
   expect(first.replayed).toBe(false);
   expect(replay.replayed).toBe(true);
   expect(replay.settings.settingsRevision).toBe(first.settings.settingsRevision);
+  for (const mismatch of [
+    { expectedRevision: first.settings.settingsRevision },
+    { deliveryCustomerNameRequirement: "hidden" },
+    { quantitySelectionEnabled: !command.quantitySelectionEnabled },
+    { inventoryTrackingEnabled: true },
+    { inventoryReviewConfirmed: true },
+  ]) {
+    await expect(updateSalesProcessSettings(db, setup.merchant, { ...command, ...mismatch }))
+      .rejects.toMatchObject({ code: "conflict", status: 409 });
+  }
+  expect((await getSalesProcessSettings(db, setup.merchant, setup.storeId))).toMatchObject({
+    settingsRevision: current.settingsRevision + 1, inventoryTrackingEnabled: false,
+    deliveryCustomerNameRequirement: "optional", quantitySelectionEnabled: command.quantitySelectionEnabled,
+  });
 });
 
 test("accepts a legacy sales settings payload without changing stock tracking", async () => {

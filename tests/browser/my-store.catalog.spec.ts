@@ -13,12 +13,12 @@ import { notificationsCopy } from "../../src/i18n/notifications";
 import { paymentsCopy } from "../../src/i18n/payments";
 import { salesProcessCopy } from "../../src/i18n/sales-process";
 import { shippingFulfillmentCopy } from "../../src/i18n/shipping-fulfillment";
-import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
-import { createOrderStore } from "./fixtures/merchant-order-store";
+import { createOrderStore, SETTINGS_FIXTURE_OWNER_EMAIL } from "./fixtures/merchant-order-store";
 
 const databaseUrl = process.env.E2E_DATABASE_URL;
-const email = "merchant-d@example.test";
+const email = SETTINGS_FIXTURE_OWNER_EMAIL;
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
 test.skip(!databaseUrl, "E2E_DATABASE_URL is required for My store browser tests.");
@@ -516,5 +516,84 @@ for (const locale of ["ar", "en"] as const) {
     await expect(delivery).toBeVisible();
     await expect(page.locator(".notification-details")).toHaveAttribute("open", "");
     await expect(page.getByRole("heading", { name: notificationsCopy[locale].eventsTitle })).toBeVisible();
+  });
+}
+
+
+for (const newer of [false, true]) {
+  test(`R05 Sales Process retains the draft after lost acknowledgement (newer save: ${newer})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const { storeId } = await fixtureStore("active");
+    const sales = salesProcessCopy.en;
+    const path = `/en/app/stores/${storeId}/settings/fulfillment`;
+    const endpoint = `/api/stores/${storeId}/sales-process`;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, "en");
+    await page.goto(path);
+    await page.waitForFunction(() => {
+      const form = document.querySelector(".sales-process-form");
+      return Boolean(form && Object.keys(form).some(key => key.startsWith("__reactProps$")));
+    });
+    const tracking = page.getByLabel(sales.inventoryEnabled);
+    const quantity = page.getByLabel(sales.quantityEnabled);
+    const originalQuantity = await quantity.isChecked();
+    await expect(tracking).toBeChecked();
+    await tracking.uncheck();
+
+    const sequence: string[] = [];
+    const payloads: Record<string, unknown>[] = [];
+    await page.route(`**${endpoint}`, async route => {
+      const method = route.request().method();
+      sequence.push(method);
+      if (method === "POST") payloads.push(route.request().postDataJSON());
+      const response = await route.fetch({ maxRetries: 0 });
+      expect(response.status()).toBe(200);
+      const data = await response.json();
+      if (method === "GET") {
+        expect(response.headers()["cache-control"]).toBe("no-store");
+        expect(data.settings).toEqual({ id: storeId, storeId, revision: newer ? 2 : 1 });
+      } else {
+        expect(data).toMatchObject({ replayed: payloads.length > 1, settings: { inventoryTrackingEnabled: false, revision: 1 } });
+      }
+      if (method === "POST" && payloads.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+
+    await page.getByRole("button", { name: sales.save, exact: true }).click();
+    const check = page.getByRole("button", { name: "Check saved version", exact: true });
+    await expect(check).toBeEnabled();
+    await quantity.setChecked(!originalQuantity);
+    await expect(check).toBeDisabled();
+    expect(sequence).toEqual(["POST"]);
+    await quantity.setChecked(originalQuantity);
+
+    if (newer) {
+      const csrf = (await page.context().cookies()).find(cookie => cookie.name === CSRF_COOKIE)?.value;
+      if (!csrf) throw new Error("Missing Sales Process CSRF cookie.");
+      const result = await page.request.post(endpoint, {
+        headers: { origin: new URL(page.url()).origin, [CSRF_HEADER]: csrf },
+        data: {
+          deliveryCustomerNameRequirement: "hidden", quantitySelectionEnabled: !originalQuantity,
+          inventoryTrackingEnabled: false, expectedRevision: 1, operationKey: randomUUID(),
+        },
+      });
+      expect(result.status()).toBe(200);
+    }
+
+    await check.click();
+    await expect.poll(() => sequence).toEqual(["POST", "GET"]);
+    if (newer) {
+      await expect(page.getByText("Review the latest saved version", { exact: false })).toBeVisible();
+      await expect(page.getByRole("button", { name: sales.save, exact: true })).toBeDisabled();
+      await expect(page.getByText(sales.saved, { exact: true })).toHaveCount(0);
+      expect(await quantity.isChecked()).toBe(originalQuantity);
+      await expect(tracking).not.toBeChecked();
+    } else {
+      await expect(page.getByText(sales.saved, { exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Retry save", exact: true }).click();
+      await expect(page.getByText(sales.saved, { exact: true })).toBeVisible();
+      expect(sequence).toEqual(["POST", "GET", "POST"]);
+      expect(payloads[1]).toEqual(payloads[0]);
+    }
   });
 }

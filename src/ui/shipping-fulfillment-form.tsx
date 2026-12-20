@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { ApiClientError, postJson } from "./api";
+import { ApiClientError } from "./api";
+import { MerchantEditRecovery } from "./merchant-edit-save";
+import { useSettingsEditSave } from "./settings-edit-save";
 import { errorMessage } from "./error-message";
 import { moneyInputValue, parseMoneyInput } from "./money";
 import { useSettingsDraft } from "./workspace-drafts";
@@ -63,9 +65,19 @@ type Settings = {
   wallet: { enabled: boolean; ready: boolean };
 };
 
-type SaveResponse = {
-  settings: Pick<Settings, "settingsRevision" | "pricingMode" | "fixedFeeMinor" | "otherAreaFeeMinor" | "defaultGroupId">;
-};
+type SavedSettings = Settings & { id: string; storeId: string; revision: number };
+
+function settingsDraftValues(settings: Settings) {
+  return {
+    fulfillmentMethod: settings.fulfillmentMethod, pickupInstructionsAr: settings.pickupInstructionsAr,
+    pickupInstructionsEn: settings.pickupInstructionsEn, pickupNameRequirement: settings.pickupCustomerNameRequirement,
+    pickupPhoneRequirement: settings.pickupCustomerPhoneRequirement, pricingMode: settings.pricingMode,
+    defaultGroupId: settings.defaultGroupId, releaseGroup: false,
+    fixedFee: settings.fixedFeeMinor === null ? "" : moneyInputValue(settings.fixedFeeMinor),
+    otherAreaChoice: (settings.otherAreaFeeMinor === null ? "inquiry" : settings.otherAreaFeeMinor === 0 ? "free" : "fixed") as OtherAreaChoice,
+    otherAreaFee: settings.otherAreaFeeMinor !== null && settings.otherAreaFeeMinor > 0 ? moneyInputValue(settings.otherAreaFeeMinor) : "",
+  };
+}
 
 export function ShippingFulfillmentForm({
   locale,
@@ -101,25 +113,20 @@ export function ShippingFulfillmentForm({
   const router = useRouter();
   const online = useMerchantOnline();
   const ar = locale === "ar";
-  const initial = {
-    fulfillmentMethod: settings.fulfillmentMethod, pickupInstructionsAr: settings.pickupInstructionsAr,
-    pickupInstructionsEn: settings.pickupInstructionsEn, pickupNameRequirement: settings.pickupCustomerNameRequirement,
-    pickupPhoneRequirement: settings.pickupCustomerPhoneRequirement, pricingMode: settings.pricingMode,
-    defaultGroupId: settings.defaultGroupId, releaseGroup: false,
-    fixedFee: settings.fixedFeeMinor === null ? "" : moneyInputValue(settings.fixedFeeMinor),
-    otherAreaChoice: (settings.otherAreaFeeMinor === null ? "inquiry" : settings.otherAreaFeeMinor === 0 ? "free" : "fixed") as OtherAreaChoice,
-    otherAreaFee: settings.otherAreaFeeMinor !== null && settings.otherAreaFeeMinor > 0 ? moneyInputValue(settings.otherAreaFeeMinor) : "",
-  };
+  const initial = settingsDraftValues(settings);
   const draft = useSettingsDraft("shipping", initial, settings.settingsRevision);
   const { fulfillmentMethod, pickupInstructionsAr, pickupInstructionsEn, pickupNameRequirement,
     pickupPhoneRequirement, pricingMode, defaultGroupId, releaseGroup, fixedFee, otherAreaChoice, otherAreaFee } = draft.values;
-  const { revision, operationKey } = draft;
+  const { revision } = draft;
   const defaultGroup = zones.find(zone => zone.id === defaultGroupId);
   const availableGroups = zones.filter(zone => zone.enabled);
   const buyerChoosesArea = pricingMode === "area" && (optionalDefaultEnabled || defaultGroupId === null || releaseGroup);
   const savedPricing = { mode: draft.base.pricingMode, fixed: parseMoneyInput(draft.base.fixedFee),
     other: draft.base.otherAreaChoice === "free" ? 0 : draft.base.otherAreaChoice === "inquiry" ? null : parseMoneyInput(draft.base.otherAreaFee) };
-  const [pending, setPending] = useState(false);
+  const mutation = useSettingsEditSave<SavedSettings>({
+    endpoint: `/api/stores/${storeId}/shipping-fulfillment`, storeId, csrf,
+  });
+  const pending = mutation.pending;
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -127,6 +134,33 @@ export function ShippingFulfillmentForm({
   const pickup = fulfillmentMethod === "pickup";
   // pickupPaymentBlocked describes the saved method, which may still be delivery.
   const pickupPaymentBlocked = pickup && !settings.wallet.ready;
+  const fee = !pickup && pricingMode === "fixed" ? parseMoneyInput(fixedFee) : null;
+  const otherFee = !pickup && buyerChoosesArea && otherAreaChoice === "fixed" ? parseMoneyInput(otherAreaFee) : null;
+  const nextOther = !buyerChoosesArea ? savedPricing.other
+    : otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
+  const defaultGroupChanged = optionalDefaultEnabled && !pickup && pricingMode === "area" &&
+    (defaultGroupId !== draft.base.defaultGroupId || savedPricing.mode === null);
+  const pricingChanged = !pickup && (pricingMode !== savedPricing.mode || defaultGroupChanged ||
+    (pricingMode === "area" && releaseGroup && defaultGroupId !== null) ||
+    (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
+    (buyerChoosesArea && nextOther !== savedPricing.other));
+  const body = {
+    fulfillmentMethod, pickupInstructionsAr, pickupInstructionsEn,
+    pickupCustomerNameRequirement: pickupNameRequirement,
+    pickupCustomerPhoneRequirement: pickupPhoneRequirement,
+    pricingMode: pricingChanged ? pricingMode : undefined,
+    replaceDefaultGroup: pricingChanged && (defaultGroupId !== null || savedPricing.mode === null) && (pricingMode === "free" || pricingMode === "fixed")
+      ? true : undefined,
+    defaultGroupId: defaultGroupChanged ? defaultGroupId : undefined,
+    fixedFeeMinor: pricingChanged && pricingMode === "fixed" ? fee : undefined,
+    otherAreaPolicy: pricingChanged && pricingMode === "area"
+      ? otherAreaChoice === "free" ? { kind: "free" }
+        : otherAreaChoice === "fixed" ? { kind: "fixed", feeMinor: otherFee }
+          : { kind: "inquiry" }
+      : undefined,
+    expectedRevision: revision,
+  };
+  const blocked = mutation.blocked(body);
 
   // API validation arrives while the fields are disabled during submit.
   // Focus after re-enabling; repeated local validation is focused in invalid().
@@ -152,79 +186,34 @@ export function ShippingFulfillmentForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || disabled || pending || pickupPaymentBlocked) return;
+    if (!online || disabled || pending || blocked) return;
+    // A previously sent pickup write can still be checked even if a later
+    // wallet change now blocks new pickup settings.
+    if (!mutation.recovery && pickupPaymentBlocked) return;
     if (pickup && (!pickupInstructionsAr.trim() || !pickupInstructionsEn.trim())) {
       invalid(pickupInstructionsAr.trim() ? "pickupInstructionsEn" : "pickupInstructionsAr", copy.instructionsError);
       return;
     }
-    const fee = !pickup && pricingMode === "fixed" ? parseMoneyInput(fixedFee) : null;
     if (!pickup && pricingMode === "fixed" && (fee === null || fee === 0)) {
       invalid("fixedFeeMinor", copy.fixedFeeHint);
       return;
     }
-    const otherFee =
-      !pickup && buyerChoosesArea && otherAreaChoice === "fixed"
-        ? parseMoneyInput(otherAreaFee)
-        : null;
-    if (
-      !pickup && buyerChoosesArea && otherAreaChoice === "fixed" && otherFee === null
-    ) {
+    if (!pickup && buyerChoosesArea && otherAreaChoice === "fixed" && otherFee === null) {
       invalid("otherAreaFeeMinor", ar ? "أدخل رسومًا صحيحة بالجنيه، مثل ١٢٫٥٠." : "Enter a valid fee in EGP, for example 12.50.");
       return;
     }
-    const nextOther = !buyerChoosesArea ? savedPricing.other
-      : otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
-    const defaultGroupChanged = optionalDefaultEnabled && !pickup && pricingMode === "area" &&
-      (defaultGroupId !== draft.base.defaultGroupId || savedPricing.mode === null);
-    const pricingChanged = !pickup && (pricingMode !== savedPricing.mode || defaultGroupChanged ||
-      (pricingMode === "area" && releaseGroup && defaultGroupId !== null) ||
-      (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
-      (buyerChoosesArea && nextOther !== savedPricing.other));
-    setPending(true);
     setError(null);
     setFieldError(null);
     setStatus(null);
-    try {
-      const result = await postJson<SaveResponse>(
-        `/api/stores/${storeId}/shipping-fulfillment`,
-        {
-          fulfillmentMethod,
-          pickupInstructionsAr,
-          pickupInstructionsEn,
-          pickupCustomerNameRequirement: pickupNameRequirement,
-          pickupCustomerPhoneRequirement: pickupPhoneRequirement,
-          pricingMode: pricingChanged ? pricingMode : undefined,
-          replaceDefaultGroup: pricingChanged && (defaultGroupId !== null || savedPricing.mode === null) && (pricingMode === "free" || pricingMode === "fixed")
-            ? true : undefined,
-          defaultGroupId: defaultGroupChanged ? defaultGroupId : undefined,
-          fixedFeeMinor: pricingChanged && pricingMode === "fixed" ? fee : undefined,
-          otherAreaPolicy:
-            pricingChanged && pricingMode === "area"
-              ? otherAreaChoice === "free"
-                ? { kind: "free" }
-                : otherAreaChoice === "fixed"
-                  ? { kind: "fixed", feeMinor: otherFee }
-                  : { kind: "inquiry" }
-              : undefined,
-          expectedRevision: revision,
-          operationKey,
-        },
-        { csrf },
-      );
-      const updated = result.settings;
-      draft.accept({ ...draft.values, pricingMode: updated.pricingMode, defaultGroupId: updated.defaultGroupId, releaseGroup: false,
-        fixedFee: updated.fixedFeeMinor === null ? "" : moneyInputValue(updated.fixedFeeMinor),
-        otherAreaChoice: updated.otherAreaFeeMinor === null ? "inquiry" : updated.otherAreaFeeMinor === 0 ? "free" : "fixed",
-        otherAreaFee: updated.otherAreaFeeMinor !== null && updated.otherAreaFeeMinor > 0 ? moneyInputValue(updated.otherAreaFeeMinor) : "",
-      }, updated.settingsRevision);
+    const result = await mutation.save(body);
+    if (result.kind === "saved") {
+      draft.accept(settingsDraftValues(result.row), result.row.revision);
       setStatus(copy.saved);
       router.refresh();
-    } catch (caught) {
-      if (caught instanceof ApiClientError && caught.code === "stale_revision") router.refresh();
-      if (
-        caught instanceof ApiClientError &&
-        (caught.field === "pickupInstructionsAr" || caught.field === "pickupInstructionsEn")
-      ) {
+    } else if (result.kind === "error") {
+      const caught = result.error;
+      if (caught instanceof ApiClientError &&
+          (caught.field === "pickupInstructionsAr" || caught.field === "pickupInstructionsEn")) {
         invalid(caught.field, copy.instructionsError);
       } else {
         const message = errorMessage(errors, caught instanceof Error ? caught.message : "internal");
@@ -232,8 +221,6 @@ export function ShippingFulfillmentForm({
         else setError(message);
         setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
       }
-    } finally {
-      setPending(false);
     }
   }
 
@@ -528,17 +515,18 @@ export function ShippingFulfillmentForm({
         </section>
       )}
 
-      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
+      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending || mutation.recovery !== null} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
       {error && (!fieldError || !fieldIds[fieldError]) ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
       {pickupPaymentBlocked ? <p className="form-notice">{copy.fixPayment}</p> : null}
+      <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={zoneCommon.editRecovery} />
       <button
         className="button"
         type="submit"
-        disabled={!online || disabled || pending || pickupPaymentBlocked}
+        disabled={!online || disabled || pending || blocked || (pickupPaymentBlocked && !mutation.recovery)}
       >
-        {pending ? copy.saving : copy.save}
+        {mutation.label(zoneCommon, copy.save)}
       </button>
       <p className="form-note">{ar ? "تُحفظ التغييرات لهذا المتجر فقط." : "Changes are saved for this store only."}</p>
     </form>

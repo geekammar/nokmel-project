@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
@@ -247,15 +248,23 @@ export async function updateShippingFulfillmentSettings(
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.shipping-fulfillment:${access.storeId}`;
   const now = input.now ?? new Date();
+  // Omission preserves the current pointer, while explicit null clears it.
+  const defaultGroupIntent = requestedDefaultGroupId === undefined ? ["keep"] : ["set", requestedDefaultGroupId];
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    expectedRevision, fulfillmentMethod, pickupInstructionsAr, pickupInstructionsEn,
+    pickupCustomerNameRequirement, pickupCustomerPhoneRequirement, pricingMode, fixedFeeMinor,
+    input.replaceDefaultGroup === true, requestedOtherArea, optionalDefaultEnabled, defaultGroupIntent,
+  ])).digest("hex");
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      return {
-        settings: await getShippingFulfillmentSettings(tx, actor, storeId),
-        replayed: true,
-      };
+      if (existing.storeId !== access.storeId || existing.fingerprint !== fingerprint ||
+          existing.settingsRevision !== expectedRevision + 1) throw new AppError("conflict", 409);
+      const settings = await getShippingFulfillmentSettings(tx, actor, storeId);
+      if (settings.settingsRevision !== expectedRevision + 1) throw new AppError("conflict", 409);
+      return { settings, replayed: true };
     }
     const current = await tx
       .select({
@@ -382,6 +391,7 @@ export async function updateShippingFulfillmentSettings(
         fixedFeeMinor,
         otherAreaFeeMinor,
         settingsRevision: current[0].settingsRevision + 1,
+        fingerprint,
       },
       now,
     );

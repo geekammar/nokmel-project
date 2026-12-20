@@ -1,12 +1,15 @@
+import { SETTINGS_FIXTURE_OWNER_EMAIL } from "../tests/browser/fixtures/merchant-order-store";
 import { randomUUID } from "node:crypto";
 import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtures/founder-mfa";
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
+import { users } from "../src/db/schema";
 import { createDatabase } from "../src/db/create-database";
 import type { Database } from "../src/db/types";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
+  hashPassword,
   type Principal,
 } from "../src/modules/identity";
 import {
@@ -79,6 +82,11 @@ async function main() {
 
   const adminUser = await bootstrapFirstAdmin(db, { email: "admin@example.test", password });
   const { principal: admin } = await seedVerifiedFounder(db, adminUser);
+  // The settings specs create their own stores for this loopback-only test account.
+  await db.insert(users).values({
+    email: SETTINGS_FIXTURE_OWNER_EMAIL,
+    passwordHash: await hashPassword(password),
+  });
 
   const storeA = await createDraftStore(db, admin, { name: "Store A", operationKey: randomUUID() });
   const storeB = await createDraftStore(db, admin, { name: "Store B", operationKey: randomUUID() });

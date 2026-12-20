@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { isStorefrontMenuEntry, isStorefrontOrder } from "@/shared/storefront-menu";
 import { eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { stores } from "@/db/schema";
-import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
+import { storefrontLabelKeys, type StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
 import {
   AppError,
   assertUuid,
@@ -112,11 +113,23 @@ export async function updateStoreSettings(
   const cover = parseCover(input.coverMediaId);
   const operation = `store.settings:${access.storeId}`;
   const now = input.now ?? new Date();
+  const hiddenStorefrontEntries = entries === undefined ? undefined : [...new Set(entries)];
+  // Order-insensitive labels are normalized in semantic-key order. Omitting
+  // overrides still differs from explicitly clearing them.
+  const labelIntent = storefrontLabelOverrides === undefined ? null : (["ar", "en"] as const)
+    .map(locale => storefrontLabelKeys.map(key => storefrontLabelOverrides[locale]?.[key] ?? null));
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    expectedRevision, nameAr, nameEn, greetingAr, greetingEn, supportPhone, inquiryRecipient,
+    hiddenStorefrontEntries, storefrontOrder, labelIntent, categoryLayout, telegramStorefrontMode,
+    defaultLocale, currency, cover,
+  ])).digest("hex");
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
+      if (existing.storeId !== access.storeId || existing.fingerprint !== fingerprint ||
+          existing.settingsRevision !== expectedRevision + 1) throw new AppError("conflict", 409);
       const [row] = await tx
         .select({
           id: stores.id,
@@ -139,7 +152,7 @@ export async function updateStoreSettings(
         .from(stores)
         .where(eq(stores.id, access.storeId))
         .limit(1);
-      if (!row) throw new AppError("conflict", 409);
+      if (!row || row.settingsRevision !== expectedRevision + 1) throw new AppError("conflict", 409);
       return { ...row, replayed: true };
     }
 
@@ -181,7 +194,7 @@ export async function updateStoreSettings(
         storefrontLabelOverrides,
         categoryLayout,
         telegramStorefrontMode,
-        hiddenStorefrontEntries: entries === undefined ? undefined : [...new Set(entries)],
+        hiddenStorefrontEntries,
         defaultLocale,
         currency,
         coverMediaId,
@@ -213,7 +226,7 @@ export async function updateStoreSettings(
       actor!.userId,
       operation,
       operationKey,
-      { storeId: updated.id, settingsRevision: updated.settingsRevision },
+      { storeId: updated.id, settingsRevision: updated.settingsRevision, fingerprint },
       now,
     );
 

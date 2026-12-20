@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import { eq } from "drizzle-orm";
-import { stores } from "../../src/db/schema";
+import { operationKeys, stores } from "../../src/db/schema";
 import { bootstrapFirstAdmin } from "../../src/modules/identity";
 import {
   CSRF_COOKIE,
@@ -16,7 +16,7 @@ import { POST as createStoreRoute } from "../../src/app/api/admin/stores/route";
 import { POST as inviteRoute } from "../../src/app/api/admin/stores/[storeId]/invitations/route";
 import { POST as acceptRoute } from "../../src/app/api/invitations/accept/route";
 import { POST as settingsRoute } from "../../src/app/api/stores/[storeId]/settings/route";
-import { POST as salesProcessRoute } from "../../src/app/api/stores/[storeId]/sales-process/route";
+import { GET as salesProcessRead, POST as salesProcessRoute } from "../../src/app/api/stores/[storeId]/sales-process/route";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -210,4 +210,62 @@ test("R04: the sales-process route rejects stale fulfillment fields without part
     { params: Promise.resolve({ storeId }) },
   );
   expect(current.status).toBe(200);
+});
+
+
+test("R05 sales process read-back is private and only bound receipts report a save", async () => {
+  const admin = await createAdmin();
+  const storeId = await createStore(admin, "Scoped sales process fixture");
+  const otherStoreId = await createStore(admin, "Another sales process fixture");
+  const owner = await merchantFor(admin, storeId, "sales-owner@example.com");
+  const other = await merchantFor(admin, otherStoreId, "sales-other@example.com");
+  const endpoint = `/api/stores/${storeId}/sales-process`;
+  const context = { params: Promise.resolve({ storeId }) };
+  async function read(auth?: AuthCookies) {
+    const req = new NextRequest(`${ORIGIN}${endpoint}`);
+    if (auth) req.cookies.set(SESSION_COOKIE, auth.session);
+    return salesProcessRead(req, context);
+  }
+  for (const auth of [undefined, other]) {
+    const rejected = await read(auth);
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers.get("Cache-Control")).toBe("no-store");
+    expect(await rejected.json()).not.toHaveProperty("settings");
+  }
+  const before = await read(owner);
+  expect(before.status).toBe(200);
+  expect(before.headers.get("Cache-Control")).toBe("no-store");
+  expect(await before.json()).toEqual({ settings: { id: storeId, storeId, revision: 0 } });
+
+  const command = { ...salesProcessBody(), inventoryTrackingEnabled: false };
+  function save() {
+    return salesProcessRoute(request(endpoint, command, { auth: owner, csrf: owner.csrf }), context);
+  }
+  expect((await salesProcessRoute(request(endpoint, command, { auth: owner }), context)).status).toBe(403);
+  expect(await (await save()).json()).toMatchObject({
+    replayed: false, settings: { id: storeId, storeId, revision: 1, inventoryTrackingEnabled: false },
+  });
+  expect(await (await read(owner)).json()).toEqual({ settings: { id: storeId, storeId, revision: 1 } });
+
+  // Simulate a pre-binding receipt; there is no safe basis to confirm its payload.
+  await state.db.update(operationKeys).set({ result: { storeId, settingsRevision: 1 } })
+    .where(eq(operationKeys.key, command.operationKey));
+  const unbound = await save();
+  expect(unbound.status).toBe(409);
+  expect(await unbound.json()).toMatchObject({ error: { code: "conflict" } });
+  const [row] = await state.db.select().from(stores).where(eq(stores.id, storeId));
+  // The before/after recovery reads above use a legitimate setup-stage merchant.
+  expect(row).toMatchObject({
+    status: "draft", settingsRevision: 1, inventoryTrackingEnabled: false, fulfillmentMethod: "delivery",
+  });
+
+  // Keep the same session and revision: suspension alone must prevent a
+  // mounted form from treating this read as permission to retry a write.
+  await state.db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+  const suspended = await read(owner);
+  expect(suspended.status).toBe(403);
+  expect(suspended.headers.get("Cache-Control")).toBe("no-store");
+  expect(await suspended.json()).toEqual({ error: { code: "store_suspended" } });
+  const [unchanged] = await state.db.select().from(stores).where(eq(stores.id, storeId));
+  expect(unchanged).toMatchObject({ status: "suspended", settingsRevision: 1, inventoryTrackingEnabled: false });
 });

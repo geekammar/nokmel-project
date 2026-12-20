@@ -16,6 +16,7 @@ import {
   getBuyerCatalog,
   getBuyerCategory,
   getCategoryEditStatus,
+  getCategoryCreationReceipt,
   listBuyerCategories,
   listCategories,
   moveCategory,
@@ -896,6 +897,51 @@ test("category edit status is scoped and legacy edits cannot confirm an unbound 
 
   await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeA));
   await expect(getCategoryEditStatus(db, merchantA, storeA, categoryA.id)).rejects.toMatchObject({ code: "store_suspended" });
+});
+
+test("category creation receipt lookup is strictly actor/store-scoped, and missing reads never register an operation", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryB } = await twoTenants();
+  const operationKey = randomUUID();
+  const command = { storeId: storeA, nameEn: "Synthetic receipt category", operationKey };
+  const operation = "catalog.category.create:" + storeA;
+  const count = () => db.select({ key: operationKeys.key }).from(operationKeys).where(eq(operationKeys.operation, operation));
+  const before = await count();
+  expect(await getCategoryCreationReceipt(db, merchantA, storeA, operationKey)).toBeNull();
+  expect(await count()).toEqual(before);
+  const created = await createCategory(db, merchantA, command);
+  const receipt = await getCategoryCreationReceipt(db, merchantA, storeA, operationKey);
+  expect(receipt).toEqual({ ...created, automaticLink: true, replayed: true });
+  await expect(createCategory(db, merchantA, { ...command, slug: created.slug })).rejects.toMatchObject({ code: "conflict" });
+  await expect(getCategoryCreationReceipt(db, merchantA, storeA, operationKey, "0".repeat(64))).rejects.toMatchObject({ code: "conflict" });
+  await expect(getCategoryCreationReceipt(db, merchantB, storeA, operationKey)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(getCategoryCreationReceipt(db, merchantA, storeB, operationKey)).rejects.toMatchObject({ code: "forbidden" });
+  expect(await getCategoryCreationReceipt(db, merchantA, storeA, randomUUID())).toBeNull();
+  expect((await count()).length).toBe(before.length + 1);
+  await expect(createCategory(db, merchantA, { ...command, nameEn: "Different intent" })).rejects.toMatchObject({ code: "conflict" });
+
+  const invalid = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchantA.userId, key: invalid, operation,
+    result: { categoryId: categoryB.id, storeId: storeA },
+  });
+  await expect(getCategoryCreationReceipt(db, merchantA, storeA, invalid)).rejects.toMatchObject({ code: "conflict" });
+
+  const legacy = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchantA.userId, key: legacy, operation,
+    result: { categoryId: created.id, storeId: storeA },
+  });
+  await expect(getCategoryCreationReceipt(db, merchantA, storeA, legacy)).rejects.toMatchObject({ code: "conflict" });
+  await expect(createCategory(db, merchantA, { ...command, slug: created.slug, operationKey: legacy }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await updateCategory(db, merchantA, {
+    storeId: storeA, categoryId: created.id, nameEn: "Renamed later",
+    slug: created.slug, enabled: true, expectedRevision: 0, operationKey: randomUUID(),
+  });
+  await expect(getCategoryCreationReceipt(db, merchantA, storeA, operationKey)).rejects.toMatchObject({ code: "conflict" });
+  await expect(createCategory(db, merchantA, command)).rejects.toMatchObject({ code: "conflict" });
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeA));
+  await expect(getCategoryCreationReceipt(db, merchantA, storeA, operationKey)).rejects.toMatchObject({ code: "store_suspended" });
 });
 
 test("category links are generated for single-language names; explicit links, rename and retries stay stable", async () => {

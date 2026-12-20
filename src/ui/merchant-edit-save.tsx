@@ -8,6 +8,7 @@ import { ApiClientError, getJson, postJson } from "./api";
 const EDIT_WRITE_TIMEOUT_MS = 15_000;
 const EDIT_READ_TIMEOUT_MS = 10_000;
 
+type EditResultKey = "category" | "zone" | "settings";
 type EditPayload = { expectedRevision: number };
 type EditRow = { id: string; storeId: string; revision: number };
 type EditRecovery = { kind: "uncertain"; intent: string; checked: boolean } | { kind: "review" };
@@ -52,7 +53,7 @@ export function useMerchantEditSave<T extends EditRow>({
   id: string;
   storeId: string;
   csrf: string;
-  resultKey: "category" | "zone";
+  resultKey: EditResultKey;
 }) {
   const inFlight = useRef(false);
   const mustReview = useRef(false);
@@ -80,7 +81,7 @@ export function useMerchantEditSave<T extends EditRow>({
       // An uncertain outcome must first be checked with a fresh read. A
       // separate click can then submit the original command, never a rebase.
       if (previouslyUncertain && !current.checked) {
-        const latest = await getJson<Partial<Record<"category" | "zone", EditRow>>>(endpoint, {
+        const latest = await getJson<Partial<Record<EditResultKey, EditRow>>>(endpoint, {
           timeoutMs: EDIT_READ_TIMEOUT_MS,
         });
         if (!isEligibleEditRead(latest?.[resultKey], id, storeId, body.expectedRevision)) {
@@ -94,7 +95,7 @@ export function useMerchantEditSave<T extends EditRow>({
         return { kind: "ignored" };
       }
 
-      const result = await postJson<Partial<Record<"category" | "zone", T>>>(
+      const result = await postJson<Partial<Record<EditResultKey, T>>>(
         endpoint, { ...body, operationKey: current.operationKey }, { csrf, timeoutMs: EDIT_WRITE_TIMEOUT_MS },
       );
       command.current = null;

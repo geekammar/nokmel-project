@@ -5,7 +5,9 @@ import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-label
 import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ApiClientError, postJson } from "./api";
+import { ApiClientError } from "./api";
+import { MerchantEditRecovery } from "./merchant-edit-save";
+import { useSettingsEditSave } from "./settings-edit-save";
 import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
 import { useSettingsDraft } from "./workspace-drafts";
@@ -33,13 +35,7 @@ type Settings = {
   status: "draft" | "active" | "suspended";
 };
 
-type SaveResponse = {
-  settings: {
-    settingsRevision: number;
-    coverMediaId: string | null;
-    storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
-  };
-};
+type SavedSettings = Settings & { storeId: string; revision: number };
 
 export function StoreSettingsForm({
   locale,
@@ -80,7 +76,7 @@ export function StoreSettingsForm({
   const draft = useSettingsDraft("storefront", initial, settings.settingsRevision);
   const { nameAr, nameEn, greetingAr, greetingEn, inquiryRecipient, hiddenEntries, order, labelOverrides,
     categoryLayout, telegramStorefrontMode, supportPhone, defaultLocale, coverMediaId } = draft.values;
-  const { revision, operationKey } = draft;
+  const { revision } = draft;
   const ar = locale === "ar";
   const labelIndex = ar ? 0 : 1;
 
@@ -92,7 +88,15 @@ export function StoreSettingsForm({
     draft.change("order", next);
   }
 
-  const [pending, setPending] = useState(false);
+  const mutation = useSettingsEditSave<SavedSettings>({ endpoint: `/api/stores/${storeId}/settings`, storeId, csrf });
+  const pending = mutation.pending;
+  const body = {
+    nameAr, nameEn, greetingAr, greetingEn, supportPhone, inquiryRecipient,
+    hiddenStorefrontEntries: hiddenEntries, storefrontOrder: order, storefrontLabelOverrides: labelOverrides,
+    categoryLayout, telegramStorefrontMode, defaultLocale, currency: "EGP", coverMediaId,
+    expectedRevision: revision,
+  };
+  const blocked = mutation.blocked(body);
   const [coverPending, setCoverPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -100,44 +104,27 @@ export function StoreSettingsForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || disabled || pending || coverPending) return;
-    setPending(true);
+    if (!online || disabled || pending || coverPending || blocked) return;
     setError(null);
     setFieldError(null);
     setStatus(null);
-    try {
-      const result = await postJson<SaveResponse>(
-        `/api/stores/${storeId}/settings`,
-        {
-          nameAr,
-          nameEn,
-          greetingAr,
-          greetingEn,
-          supportPhone,
-          inquiryRecipient,
-          hiddenStorefrontEntries: hiddenEntries,
-          storefrontOrder: order,
-          storefrontLabelOverrides: labelOverrides,
-          categoryLayout,
-          telegramStorefrontMode,
-          defaultLocale,
-          currency: "EGP",
-          coverMediaId,
-          expectedRevision: revision,
-          operationKey,
-        },
-        { csrf },
-      );
-      draft.accept({ ...draft.values, coverMediaId: result.settings.coverMediaId,
-        labelOverrides: result.settings.storefrontLabelOverrides }, result.settings.settingsRevision);
+    const result = await mutation.save(body);
+    if (result.kind === "saved") {
+      const saved = result.row;
+      draft.accept({
+        nameAr: saved.nameAr, nameEn: saved.nameEn, greetingAr: saved.greetingAr, greetingEn: saved.greetingEn,
+        inquiryRecipient: saved.inquiryRecipient, hiddenEntries: saved.hiddenStorefrontEntries,
+        order: isStorefrontOrder(saved.storefrontOrder) ? saved.storefrontOrder : [...defaultStorefrontOrder],
+        labelOverrides: saved.storefrontLabelOverrides, categoryLayout: saved.categoryLayout,
+        telegramStorefrontMode: saved.telegramStorefrontMode, supportPhone: saved.supportPhone,
+        defaultLocale: saved.defaultLocale, coverMediaId: saved.coverMediaId,
+      }, saved.revision);
       setStatus(copy.saved);
       router.refresh();
-    } catch (caught) {
-      if (caught instanceof ApiClientError && caught.code === "stale_revision") router.refresh();
+    } else if (result.kind === "error") {
+      const caught = result.error;
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
-    } finally {
-      setPending(false);
     }
   }
 
@@ -348,11 +335,12 @@ export function StoreSettingsForm({
         </div>
       </details>
 
-      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending || coverPending} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
+      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending || coverPending || mutation.recovery !== null} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
-      <button className="button" type="submit" disabled={!online || disabled || pending || coverPending}>
-        {pending ? common.saving : copy.save}
+      <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={common.editRecovery} />
+      <button className="button" type="submit" disabled={!online || disabled || pending || coverPending || blocked}>
+        {mutation.label(common, copy.save)}
       </button>
       <p className="form-note">{copy.previewNote}</p>
       {settings.status === "draft" ? <p className="form-notice">{copy.draftNotice}</p> : null}

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -14,6 +14,7 @@ import {
   auditShippingZoneConflicts,
   createDraftStore,
   createShippingZone,
+  getShippingZoneCreateReceipt,
   getShippingZoneEditStatus,
   issueInvitation,
   listShippingZones,
@@ -27,6 +28,11 @@ import {
   type DisposableDatabase,
 } from "./support";
 import { switchPricingMode } from "./shipping-settings";
+import { canonicalShippingZoneCreateValues, type ShippingZoneCreateValues } from "../../src/shared/shipping-zone-create";
+
+function commandDigest(values: ShippingZoneCreateValues) {
+  return createHash("sha256").update(canonicalShippingZoneCreateValues(values)).digest("hex");
+}
 
 const PASSWORD = "correct horse battery staple";
 
@@ -568,4 +574,73 @@ test("shipping zone edit status exposes only the revision of an editable same-st
   await expect(getShippingZoneEditStatus(db, merchant, foreign.storeId, other.id)).rejects.toMatchObject({ code: "forbidden" });
   await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
   await expect(getShippingZoneEditStatus(db, merchant, storeId, zone.id)).rejects.toMatchObject({ code: "store_suspended" });
+});
+
+test("shipping group create reads only the actor's bound receipt and cannot replay amended values", async () => {
+  const { admin, merchant, storeId } = await setupStore();
+  const colleague = await merchantFor(admin, storeId, `colleague-${randomUUID()}@example.com`);
+  const foreign = await setupStore({ admin });
+  const command = {
+    storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2500, destinations: ["Cairo"],
+    enabled: true, operationKey: randomUUID(),
+  };
+  const digest = commandDigest(command);
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, digest)).toEqual({ status: "missing" });
+  const zone = await createShippingZone(db, merchant, command);
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, digest))
+    .toEqual({ status: "saved", id: zone.id, feeMinor: 2500 });
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, null))
+    .toEqual({ status: "previously-saved", id: zone.id, feeMinor: 2500, commandDigest: digest });
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey,
+    commandDigest({ ...command, destinations: ["Different destination"] }))).toEqual({ status: "review" });
+  await expect(getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, "a".repeat(65)))
+    .rejects.toMatchObject({ code: "invalid_input", field: "commandDigest" });
+  expect(await getShippingZoneCreateReceipt(db, colleague, storeId, command.operationKey, digest)).toEqual({ status: "missing" });
+  await expect(getShippingZoneCreateReceipt(db, foreign.merchant, storeId, command.operationKey, digest))
+    .rejects.toMatchObject({ code: "forbidden" });
+  await expect(getShippingZoneCreateReceipt(db, merchant, storeId, "a".repeat(100), digest))
+    .rejects.toMatchObject({ code: "invalid_input", field: "operationKey" });
+
+  expect(await createShippingZone(db, merchant, { ...command, nameEn: " Cairo ", destinations: ["Cairo", "Cairo"] }))
+    .toMatchObject({ id: zone.id, feeMinor: 2500, revision: 0, replayed: true });
+  for (const amended of [{ feeMinor: 4000 }, { destinations: [] }, { nameEn: "Giza" }, { enabled: false }]) {
+    await expect(createShippingZone(db, merchant, { ...command, ...amended })).rejects.toMatchObject({ code: "conflict" });
+  }
+  expect(await listShippingZones(db, merchant, storeId)).toEqual([
+    expect.objectContaining({ id: zone.id, feeMinor: 2500, revision: 0 }),
+  ]);
+
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+  await expect(getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, digest))
+    .rejects.toMatchObject({ code: "store_suspended" });
+});
+
+test("legacy receipts and newer groups require review rather than a false create acknowledgment", async () => {
+  const { merchant, storeId } = await setupStore();
+  const command = {
+    storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 2500, enabled: true, operationKey: randomUUID(),
+  };
+  const digest = commandDigest({ ...command, destinations: [] });
+  const zone = await createShippingZone(db, merchant, command);
+  // Omitted and empty destinations are the same persisted intent.
+  expect(await createShippingZone(db, merchant, { ...command, destinations: [] }))
+    .toMatchObject({ id: zone.id, feeMinor: 2500, revision: 0, replayed: true });
+
+  const legacyKey = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchant.userId, operation: "store.zone.create:" + storeId, key: legacyKey,
+    result: { zoneId: zone.id, storeId },
+  });
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, legacyKey, digest)).toEqual({ status: "review" });
+  await expect(createShippingZone(db, merchant, { ...command, operationKey: legacyKey }))
+    .rejects.toMatchObject({ code: "conflict" });
+
+  await updateShippingZone(db, merchant, {
+    ...command, zoneId: zone.id, feeMinor: 4000, expectedRevision: 0, operationKey: randomUUID(),
+  });
+  expect(await getShippingZoneCreateReceipt(db, merchant, storeId, command.operationKey, digest)).toEqual({ status: "review" });
+  await expect(createShippingZone(db, merchant, command)).rejects.toMatchObject({ code: "stale_revision" });
+  expect(await listShippingZones(db, merchant, storeId)).toEqual([
+    expect.objectContaining({ id: zone.id, feeMinor: 4000, revision: 1 }),
+  ]);
 });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { inventoryReservations, stores } from "@/db/schema";
@@ -59,6 +60,12 @@ async function loadRow(executor: Executor, storeId: string) {
     .limit(1);
   if (!row) throw new AppError("not_found", 404);
   return row;
+}
+
+export async function getSalesProcessEditStatus(db: Executor, actor: Principal | null, storeId: string) {
+  const access = await requireMerchantWorkspaceAccess(db, actor, assertUuid(storeId, "storeId"), "write");
+  const row = await loadRow(db, access.storeId);
+  return { id: access.storeId, storeId: access.storeId, revision: row.settingsRevision };
 }
 
 export async function getSalesProcessSettings(
@@ -142,12 +149,18 @@ export async function updateSalesProcessSettings(
   const expectedRevision = assertRevision(input.expectedRevision);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.sales-process:${access.storeId}`;
+  const fingerprint = createHash("sha256").update(JSON.stringify([
+    expectedRevision, deliveryCustomerNameRequirement, quantitySelectionEnabled,
+    requestedInventoryTracking, input.inventoryReviewConfirmed,
+  ])).digest("hex");
   const now = input.now ?? new Date();
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
+      if (existing.storeId !== access.storeId || existing.settingsRevision !== expectedRevision + 1 ||
+          existing.fingerprint !== fingerprint) throw new AppError("conflict", 409);
       return {
         settings: await getSalesProcessSettings(tx, actor, storeId),
         replayed: true,
@@ -193,7 +206,8 @@ export async function updateSalesProcessSettings(
       operation,
       operationKey,
       {
-        storeId,
+        storeId: access.storeId,
+        fingerprint,
         deliveryCustomerNameRequirement:
           deliveryCustomerNameRequirement ?? current[0].deliveryCustomerNameRequirement,
         inventoryTrackingEnabled,

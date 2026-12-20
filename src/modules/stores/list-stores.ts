@@ -1,7 +1,7 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { memberships, stores } from "@/db/schema";
-import { AppError, requirePlatformAdmin, type Principal } from "../identity";
+import { AppError, requirePlatformAdmin, supportedMerchantRoles, type Principal, type SupportedMerchantRole } from "../identity";
 import {
   decodeStoreCursor,
   encodeStoreCursor,
@@ -64,7 +64,7 @@ export type MerchantStoreListItem = {
   nameAr: string;
   nameEn: string;
   status: "draft" | "active" | "suspended";
-  role: "owner" | "member";
+  role: SupportedMerchantRole;
 };
 
 export async function listStoresForMerchant(
@@ -83,7 +83,10 @@ export async function listStoresForMerchant(
     })
     .from(memberships)
     .innerJoin(stores, eq(stores.id, memberships.storeId))
-    .where(and(eq(memberships.userId, actor.userId), eq(memberships.status, "active")))
+    .where(and(
+      eq(memberships.userId, actor.userId), eq(memberships.status, "active"),
+      inArray(memberships.role, [...supportedMerchantRoles]),
+    ))
     .orderBy(desc(stores.createdAt))
     .limit(50);
 }

@@ -43,12 +43,13 @@ async function parseResponse<T>(response: Response): Promise<T> {
 
 export async function getJson<T>(
   url: string,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; headers?: Readonly<Record<string, string>> } = {},
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {
       method: "GET",
+      headers: options.headers,
       credentials: "same-origin",
       cache: "no-store",
       signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
