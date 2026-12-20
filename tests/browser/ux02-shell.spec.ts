@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { merchantReadCopy } from "../../src/i18n/merchant-read";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -120,6 +121,32 @@ test("the shell shows store identity and four named destinations with aria-curre
   await page.setViewportSize({ width: 320, height: 700 });
   await expectNoHorizontalScroll(page, 320);
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`navigation announces the pending read until the destination is ready in ${locale}`, async ({ page }) => {
+    await login(page, "merchant-a@example.test", locale);
+    await openStore(page, "Store A", locale);
+    const name = navNames[locale].orders;
+    const destination = page.locator(".store-nav").getByRole("link", { name, exact: true });
+    const target = `/${locale}/app/stores/${storeIdOf(page)}/orders`;
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === target, async route => {
+      await hold;
+      await route.continue();
+    });
+    try {
+      await destination.click({ noWaitAfter: true });
+      await expect(destination.getByRole("status")).toHaveText(merchantReadCopy[locale].loading);
+      await expect(destination).not.toHaveAttribute("aria-current", "page");
+    } finally {
+      release();
+    }
+    await expect(destination).toHaveAttribute("aria-current", "page");
+    await expect(destination.getByRole("status")).toHaveCount(0);
+    await expect(destination).toHaveText(name);
+  });
+}
 
 test("the settings index lists familiar links and does not render the forms at once", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
