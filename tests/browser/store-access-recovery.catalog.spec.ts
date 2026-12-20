@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { eq } from "drizzle-orm";
+import { createDatabase } from "../../src/db/create-database";
 import { memberships } from "../../src/db/schema";
 import { dashboardCopy } from "../../src/i18n/dashboard";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
-import { catalogDatabase, createOrderStore } from "./fixtures/merchant-order-store";
+import { createOrderStore } from "./fixtures/merchant-order-store";
 
 test.skip(!process.env.E2E_DATABASE_URL, "Requires isolated catalog fixtures.");
 
@@ -27,7 +28,9 @@ for (const locale of ["en", "ar"] as const) {
     await page.goto(workspace);
     await expect(page.locator(".store-nav")).toBeVisible();
 
-    const { db, close } = catalogDatabase();
+    const url = process.env.E2E_DATABASE_URL;
+    if (!url) throw new Error("E2E_DATABASE_URL is required.");
+    const { db, close } = createDatabase(url);
     try {
       await db.update(memberships).set({ status: "revoked", revokedAt: new Date() })
         .where(eq(memberships.storeId, removed));
