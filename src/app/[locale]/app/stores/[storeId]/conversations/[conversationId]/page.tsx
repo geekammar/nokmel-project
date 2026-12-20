@@ -1,3 +1,4 @@
+import { conversationAvailability } from "@/shared/conversation-availability";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -99,7 +100,7 @@ export default async function MerchantConversationPage({
 
   const csrf = await pageCsrfToken(locale);
   const context = conversationContextLabel(conversation.context, copy, locale);
-  const readOnly = storeStatus === "suspended";
+  const availability = conversationAvailability(storeStatus);
   const initialConversation = toConversationDto(conversation);
   const buyerName = conversationBuyerLabel(initialConversation, copy);
   const initialMessages = history.messages.map(toMessageDto);
@@ -150,7 +151,7 @@ export default async function MerchantConversationPage({
         initialMessages={initialMessages}
         initialNextCursor={initialNextCursor}
         initialBuyerRouteReady={readiness.buyerReply.status === "ready"}
-        readOnly={readOnly}
+        {...availability}
       />
 
       <details className="conversation-route-details">

@@ -21,6 +21,7 @@ type InboxSnapshot = {
   nextCursor: string | null;
   waitingForMerchant: number;
   readOnly: boolean;
+  readOnlyReason: "draft" | "suspended" | null;
   readiness: RouteReadinessDto;
 };
 
@@ -85,7 +86,7 @@ export function ConversationInbox({
       {readOnly ? (
         <p className="form-notice" role="status">
           <ToneIcon tone="warning" />
-          {copy.inbox.readOnly}
+          {snapshot.readOnlyReason === "draft" ? copy.draftReadOnly : copy.inbox.readOnly}
         </p>
       ) : null}
 

@@ -128,6 +128,8 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.getByText(copy.shipping, { exact: true })).toHaveCount(0);
     const amount = new Intl.NumberFormat(copy.currency, { style: "currency", currency: "EGP" }).format(100);
     await expect(page.getByText(copy.expected, { exact: true }).locator("..").locator("dd")).toHaveText(amount);
+    await expect(page.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) })
+      .locator("strong bdi")).toHaveText(amount);
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -202,7 +204,16 @@ for (const locale of ["ar", "en"] as const) {
       await expect(page.locator(".badge-order-collected")).toBeVisible();
       await expect(page.locator(".badge-payment-wallet_verified")).toHaveText(copy.wallet);
       await expect(page.getByRole("button", { name: copy.collect, exact: true })).toHaveCount(0);
-      await expect(page.locator(".order-audit li")).toHaveCount(4);
+      const history = page.locator("details").filter({ has: page.locator(".order-audit") });
+      const summary = history.locator("summary");
+      await expect(summary).toHaveText(locale === "ar" ? "سجل الطلب" : "Order history");
+      await expect(history.locator("li")).toHaveCount(4);
+      await expect(history.locator("li").first()).toBeHidden();
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await expect(history.locator("li").first()).toBeVisible();
+      await page.keyboard.press("Space");
+      await expect(history.locator("li").first()).toBeHidden();
     } finally {
       await close();
     }
