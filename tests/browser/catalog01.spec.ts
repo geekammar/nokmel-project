@@ -505,6 +505,7 @@ test("Catalog back links restore only same-store search, status and pagination",
     await expect(page).toHaveURL(/status=draft/);
     await expect(page.locator(".product-list-item")).toHaveCount(20);
     await page.locator("a[rel=next]").click();
+    await expect(page).toHaveURL(url => url.pathname === listPath && url.searchParams.has("productCursor"));
     const currentUrl = new URL(page.url());
     const cursor = currentUrl.searchParams.get("productCursor");
     expect(cursor).toBeTruthy();
@@ -516,8 +517,8 @@ test("Catalog back links restore only same-store search, status and pagination",
     await expect(rows.first()).toContainText(term + " 1");
 
     await rows.first().getByRole("link").click();
+    await expect(page).toHaveURL(url => url.pathname.startsWith(listPath + "/") && url.search === currentUrl.search);
     const editor = new URL(page.url());
-    expect(editor.search).toBe(currentUrl.search);
     await page.reload();
     const back = page.locator("a.workspace-back");
     await expect(back).toHaveAttribute("href", destination);
