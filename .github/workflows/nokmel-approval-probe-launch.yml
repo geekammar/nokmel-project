@@ -38,7 +38,7 @@ jobs:
           fi
 
           body=$(jq -cn --arg sha "$GITHUB_SHA" \
-            '{ref:"main", inputs:{expected_sha:$sha}, return_run_details:true}')
+            '{ref:"main", inputs:{expected_sha:$sha}}')
           response=$(
             printf 'Authorization: Bearer %s\n' "$REQUEST_TOKEN" |
               curl -q --silent --show-error --fail --proto '=https' \
