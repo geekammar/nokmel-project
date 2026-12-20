@@ -1,5 +1,6 @@
 "use client";
 
+import { localizedCategoryName } from "@/shared/category-name";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -378,7 +379,7 @@ export function ProductCreateForm({
                   <option value="">{f.automaticCategory}</option>
                   {options.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {locale === "ar" ? c.nameAr : c.nameEn}
+                      {localizedCategoryName(c.nameAr, c.nameEn, locale)}
                       {!c.enabled && ` (${labels.disabled})`}
                     </option>
                   ))}

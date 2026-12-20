@@ -10,6 +10,7 @@ import { paymentsCopy } from "@/i18n/payments";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
+import { OrderDecisionRecovery } from "@/ui/order-decision-recovery";
 import { OrderActions } from "@/ui/order-actions";
 import { OrderStatusFacts } from "@/ui/order-status";
 import { PaymentReviewPanel } from "@/ui/payment-review-panel";
@@ -150,6 +151,12 @@ export default async function MerchantOrderPage({
 
   return (
     <div className={`workspace-main order-detail-main ${styles.workspace}`}>
+    <OrderDecisionRecovery
+      key={order.id}
+      decisionState={JSON.stringify([order.revision, order.canOperate, commands, reviewNext, lateNext, deadlinePassed])}
+      readStamp={crypto.randomUUID()}
+      copy={detail}
+    >
       <header className="section-heading workspace-heading store-heading">
         <div>
           <Link className="text-link" href={backHref}>
@@ -314,6 +321,7 @@ export default async function MerchantOrderPage({
           </ol>
         )}
       </details>
+    </OrderDecisionRecovery>
     </div>
   );
 }

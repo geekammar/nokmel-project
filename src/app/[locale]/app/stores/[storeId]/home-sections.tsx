@@ -86,7 +86,6 @@ function CalmIcon() {
 function stepTexts(
   copy: DashboardCopy,
   key: SetupStepKey,
-  catalogNeedsCategory: boolean,
   botState: "connected" | "needs-attention" | "linking" | "unlinked",
 ): { label: string; detail: string; action: string } {
   const setup = copy.home.setup;
@@ -94,17 +93,7 @@ function stepTexts(
     case "identity":
       return setup.identity;
     case "catalog":
-      return catalogNeedsCategory
-        ? {
-            label: setup.catalog.label,
-            detail: setup.catalog.detailNoCategory,
-            action: setup.catalog.actionAddCategory,
-          }
-        : {
-            label: setup.catalog.label,
-            detail: setup.catalog.detailHasCategory,
-            action: setup.catalog.actionAddProduct,
-          };
+      return setup.catalog;
     case "storefrontBot":
       return {
         ...setup.storefrontBot,
@@ -135,8 +124,8 @@ export function DraftSetupSection({
     : methods.length ? new Intl.ListFormat(locale).format(methods) : sales.noPayment;
   const base = `/${locale}/app/stores/${storeId}`;
   const next = model.next;
-  const nextTexts = stepTexts(copy, next.key, model.steps.catalogNeedsCategory, model.steps.botState);
-  const botTexts = stepTexts(copy, "storefrontBot", model.steps.catalogNeedsCategory, model.steps.botState);
+  const nextTexts = stepTexts(copy, next.key, model.steps.botState);
+  const botTexts = stepTexts(copy, "storefrontBot", model.steps.botState);
 
   const rows: {
     key: SetupStepKey;
@@ -160,9 +149,7 @@ export function DraftSetupSection({
       current: next.key === "catalog",
       href: model.steps.catalogHref,
       label: setup.catalog.label,
-      detail: model.steps.catalogNeedsCategory
-        ? setup.catalog.detailNoCategory
-        : setup.catalog.detailHasCategory,
+      detail: setup.catalog.detail,
     },
     {
       key: "storefrontBot",

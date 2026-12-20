@@ -9,7 +9,8 @@ import {
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { isUniqueViolation } from "@/shared/postgres-errors";
-import { assertCatalogName, assertSlug } from "./validation";
+import { assertSlug } from "./validation";
+import { assertCategoryReplay, categoryCommandFingerprint, optionalCategoryName, requireCategoryName } from "./category-authoring";
 import { assertRevision } from "../stores";
 import type { CategoryResult } from "./create-category";
 
@@ -20,8 +21,8 @@ export async function updateCategory(
     storeId: unknown;
     categoryId: unknown;
     slug: unknown;
-    nameAr: unknown;
-    nameEn: unknown;
+    nameAr?: unknown;
+    nameEn?: unknown;
     enabled: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
@@ -32,8 +33,8 @@ export async function updateCategory(
   const categoryId = assertUuid(input.categoryId, "categoryId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
   const slug = assertSlug(input.slug);
-  const nameAr = assertCatalogName(input.nameAr, "nameAr");
-  const nameEn = assertCatalogName(input.nameEn, "nameEn");
+  const nameAr = optionalCategoryName(input.nameAr, "nameAr");
+  const nameEn = optionalCategoryName(input.nameEn, "nameEn");
   if (typeof input.enabled !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "enabled" });
   }
@@ -42,12 +43,14 @@ export async function updateCategory(
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.category.update:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = categoryCommandFingerprint([categoryId, expectedRevision, slug, nameAr, nameEn, enabled]);
 
   try {
     return await db.transaction(async (tx) => {
       await lockOperation(tx, actor!.userId, operation, operationKey);
       const existing = await findOperation(tx, actor!.userId, operation, operationKey);
       if (existing) {
+        assertCategoryReplay(existing, fingerprint, categoryId);
         const [row] = await tx
           .select({
             id: categories.id,
@@ -66,13 +69,14 @@ export async function updateCategory(
       }
 
       const [current] = await tx
-        .select({ revision: categories.revision })
+        .select({ revision: categories.revision, nameAr: categories.nameAr, nameEn: categories.nameEn })
         .from(categories)
         .where(and(eq(categories.id, categoryId), eq(categories.storeId, access.storeId)))
         .for("update")
         .limit(1);
       if (!current) throw new AppError("not_found", 404);
       if (current.revision !== expectedRevision) throw new AppError("stale_revision", 409);
+      requireCategoryName(nameAr ?? current.nameAr, nameEn ?? current.nameEn);
 
       const [updated] = await tx
         .update(categories)
@@ -100,7 +104,7 @@ export async function updateCategory(
         actor!.userId,
         operation,
         operationKey,
-        { categoryId: updated.id, revision: updated.revision, storeId: access.storeId },
+        { categoryId: updated.id, revision: updated.revision, storeId: access.storeId, fingerprint },
         now,
       );
       return { ...updated, replayed: false };

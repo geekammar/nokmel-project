@@ -227,6 +227,7 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .entity-list { list-style: none; margin: 0; padding: 0; }
 .entity-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding-block: .85rem; border-block-start: 1px solid var(--border); }
 .entity-list li:first-child { border-block-start: 0; }
+.category-edit-form { flex: 1 1 100%; min-width: 0; }
 .entity-title { display: block; font-weight: 600; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 a.entity-title:hover { text-decoration: underline; }
 .entity-list .muted { display: block; font-size: .875rem; margin-block-start: .2rem; }

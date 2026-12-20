@@ -1,3 +1,4 @@
+import { localizedCategoryName } from "@/shared/category-name";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, products } from "@/db/schema";
@@ -37,13 +38,13 @@ export async function listBuyerCategories(
     )
     .where(and(eq(categories.storeId, storeId), eq(categories.enabled, true)))
     .groupBy(categories.id, categories.slug, categories.nameAr, categories.nameEn)
-    .orderBy(asc(categories.createdAt), asc(categories.id))
+    .orderBy(asc(categories.displayPosition), asc(categories.createdAt), asc(categories.id))
     .limit(limit)
     .offset(input.offset ?? 0);
   return rows.map((row) => ({
     id: row.id,
     slug: row.slug,
-    name: input.locale === "ar" ? row.nameAr : row.nameEn,
+    name: localizedCategoryName(row.nameAr, row.nameEn, input.locale),
     productCount: row.productCount,
   }));
 }

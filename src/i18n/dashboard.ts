@@ -27,7 +27,7 @@ export type DashboardCopy = {
       optional: string;
       done: string;
       identity: { label: string; detail: string; action: string };
-      catalog: { label: string; detailNoCategory: string; detailHasCategory: string; actionAddCategory: string; actionAddProduct: string };
+      catalog: { label: string; detail: string; action: string };
       storefrontBot: {
         label: string;
         detail: string;
@@ -104,11 +104,9 @@ const ar: DashboardCopy = {
         action: "أكمل هوية المتجر",
       },
       catalog: {
-        label: "قسم ومنتج منشور",
-        detailNoCategory: "أنشئ قسمًا أولًا، ثم أضف منتجًا وانشره ليظهر في المعاينة.",
-        detailHasCategory: "انشر منتجًا ضمن قسم مفعّل ليظهر في المعاينة.",
-        actionAddCategory: "إضافة قسم",
-        actionAddProduct: "فتح المنتجات",
+        label: "أول منتج منشور",
+        detail: "أضف منتجًا وانشره ليظهر في معاينة المتجر. لا تحتاج إلى إنشاء قسم أولًا.",
+        action: "إضافة منتج",
       },
       storefrontBot: {
         label: "بوت المتجر",
@@ -250,11 +248,9 @@ const en: DashboardCopy = {
         action: "Complete store identity",
       },
       catalog: {
-        label: "Category and published product",
-        detailNoCategory: "Create a category first, then add a product and publish it to appear in the preview.",
-        detailHasCategory: "Publish a product in an enabled category so it appears in the preview.",
-        actionAddCategory: "Add category",
-        actionAddProduct: "Open products",
+        label: "First published product",
+        detail: "Add and publish a product to show it in the store preview. You do not need to create a category first.",
+        action: "Add product",
       },
       storefrontBot: {
         label: "Store bot",

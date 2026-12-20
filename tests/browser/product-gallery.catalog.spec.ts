@@ -163,6 +163,7 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
 test("desktop edit replaces in place, reorders, removes the primary and rejects cross-store media", async ({ page, browser }, info) => {
   const store = await signIn(page, "a");
   await page.goto(`${store}/products`);
+  await page.getByRole("link", { name: "Add product", exact: true }).click();
   await fillProduct(page, `gallery-desktop-${randomUUID().slice(0, 8)}`);
   await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);

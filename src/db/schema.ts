@@ -830,6 +830,8 @@ export const categories = pgTable(
     nameAr: text("name_ar").notNull(),
     nameEn: text("name_en").notNull(),
     enabled: boolean("enabled").notNull().default(true),
+    // NULL preserves the original (created_at, id) display order until a merchant moves a category.
+    displayPosition: integer("display_position"),
     revision: integer("revision").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

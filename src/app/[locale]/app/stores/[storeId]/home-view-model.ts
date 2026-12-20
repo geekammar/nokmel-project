@@ -1,5 +1,5 @@
 import type { Database } from "@/db/types";
-import { getBuyerCatalog, listCategories } from "@/modules/catalog";
+import { getBuyerCatalog } from "@/modules/catalog";
 import { getMerchantAssistantOverview, getTelegramChannelStatus, type MerchantAssistantState } from "@/modules/channels";
 import { loadCheckoutPolicy } from "@/modules/checkout";
 import type { Principal } from "@/modules/identity";
@@ -24,10 +24,8 @@ export type DraftHome = {
     botDone: boolean;
     /** Same source and mapping as the Telegram settings page. */
     botState: StorefrontBotState;
-    /** `products/categories` when no category exists, else `products`. */
+    /** Quick authoring until a buyer-visible product exists; then the product list. */
     catalogHref: string;
-    /** true when no category exists yet — the catalog step starts with one. */
-    catalogNeedsCategory: boolean;
   };
   assistantState: MerchantAssistantState;
   checkout: {
@@ -111,8 +109,7 @@ export async function loadHomeViewModel(
   }
 
   if (access.storeStatus === "draft") {
-    const [categories, catalog, channel, assistant, checkout] = await Promise.all([
-      listCategories(db, principal, storeId),
+    const [catalog, channel, assistant, checkout] = await Promise.all([
       // Same authorized flow as Preview: settings access above establishes scope,
       // then the catalog checks whether there is something a buyer can see.
       getBuyerCatalog(db, storeId, { locale, limit: 1 }),
@@ -125,16 +122,12 @@ export async function loadHomeViewModel(
     const botState = storefrontBotState(channel.connection);
     const botDone = botState === "connected";
     const base = `/${locale}/app/stores/${storeId}`;
+    const productsHref = `${base}/products`;
+    const catalogHref = catalogDone ? productsHref : `${productsHref}?new=1`;
     const next = !identityDone
       ? { key: "identity" as const, href: `${base}/settings/storefront` }
       : !catalogDone
-        ? {
-            key: "catalog" as const,
-            href:
-              categories.length === 0
-                ? `${base}/products/categories`
-                : `${base}/products`,
-          }
+        ? { key: "catalog" as const, href: catalogHref }
         : !botDone
           ? { key: "storefrontBot" as const, href: `${base}/settings/telegram` }
           : { key: "preview" as const, href: `${base}/preview` };
@@ -147,11 +140,7 @@ export async function loadHomeViewModel(
         catalogDone,
         botDone,
         botState,
-        catalogHref:
-          categories.length === 0
-            ? `${base}/products/categories`
-            : `${base}/products`,
-        catalogNeedsCategory: categories.length === 0,
+        catalogHref,
       },
       assistantState: assistant.readiness.state,
       checkout: {

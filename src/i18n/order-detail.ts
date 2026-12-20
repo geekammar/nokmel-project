@@ -2,6 +2,15 @@ import type { Locale } from "./locale";
 
 export const orderDetailCopy = {
   en: {
+    unknownTitle: "The result hasn’t been confirmed.",
+    checkBeforeDecision: "The request may have reached the server. Check this order before doing anything else.",
+    checkDecision: "Check order status",
+    unchangedDecision: "The recorded order has not changed.",
+    sameDecisionOnly: "You can check again or retry only the original request. Its reason and reference stay the same.",
+    retryOriginal: "Retry the same request",
+    latestDecision: "The order has changed.",
+    inspectDecision: "Read the current status and order history. Do not repeat the earlier request.",
+    continueDecision: "Continue with the updated order",
     customer: "Customer details",
     fulfillment: "Fulfillment details",
     payment: "Payment details",
@@ -38,6 +47,15 @@ export const orderDetailCopy = {
     codCollected: "Confirm COD collected",
   },
   ar: {
+    unknownTitle: "لم تتأكد نتيجة العملية بعد.",
+    checkBeforeDecision: "ربما وصل الطلب إلى الخادم. تحقّق من حالة الطلب قبل أي إجراء آخر.",
+    checkDecision: "تحقّق من حالة الطلب",
+    unchangedDecision: "لم تتغير حالة الطلب المسجلة.",
+    sameDecisionOnly: "يمكنك التحقق مرة أخرى أو إعادة نفس العملية فقط، بنفس السبب والمرجع.",
+    retryOriginal: "أعد نفس العملية",
+    latestDecision: "تغيّرت حالة الطلب.",
+    inspectDecision: "راجع الحالة الحالية وسجل الطلب. لا تُعد العملية السابقة.",
+    continueDecision: "متابعة بالطلب المحدّث",
     customer: "بيانات العميل",
     fulfillment: "تفاصيل التنفيذ",
     payment: "تفاصيل الدفع",

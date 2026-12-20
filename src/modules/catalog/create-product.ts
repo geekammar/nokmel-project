@@ -13,7 +13,8 @@ import { findOperation, lockOperation, recordOperation } from "../operations";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
 import { assertPriceMinor, assertSlug } from "./validation";
 import { parseProductContent, productCommandFingerprint, verifyProductReplay, type ProductContentInput } from "./product-authoring";
-import { resolveProductCategory, suggestProductSlug } from "./quick-product-defaults";
+import { resolveProductCategory } from "./quick-product-defaults";
+import { suggestCatalogSlug } from "./suggest-catalog-slug";
 
 export async function createProduct(
   db: Database,
@@ -73,7 +74,7 @@ export async function createProduct(
 
     let product: { id: string } | undefined;
     for (let attempt = 0; attempt < 4 && !product; attempt++) {
-      const slug = chosenSlug ?? suggestProductSlug(content.values.name!, attempt > 0);
+      const slug = chosenSlug ?? suggestCatalogSlug(content.values.name!, attempt > 0, "product");
       [product] = await tx.insert(products).values({
         storeId: access.storeId, categoryId: resolvedCategoryId, slug,
         ...content.values, status: "draft", revision: 0, createdBy: actor!.userId,

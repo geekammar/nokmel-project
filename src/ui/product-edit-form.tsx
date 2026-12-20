@@ -1,5 +1,6 @@
 "use client";
 
+import { localizedCategoryName } from "@/shared/category-name";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -431,8 +432,9 @@ export function ProductEditForm({
                     value={slug}
                     onChange={(event) => setSlug(event.target.value)}
                     aria-invalid={fieldError === "slug" || undefined}
-                    aria-describedby={fieldError === "slug" ? "product-slug-error" : undefined}
+                    aria-describedby={fieldError === "slug" ? "product-link-hint product-slug-error" : "product-link-hint"}
                   />
+                  <p id="product-link-hint" className="muted">{copy.linkChangeHint}</p>
                   <FieldError
                     id="product-slug-error"
                     message={fieldError === "slug" ? inlineFieldError : null}
@@ -449,7 +451,7 @@ export function ProductEditForm({
                   >
                     {categoryOptions.map((category) => (
                       <option key={category.id} value={category.id}>
-                        {locale === "ar" ? category.nameAr : category.nameEn}
+                        {localizedCategoryName(category.nameAr, category.nameEn, locale)}
                         {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
                       </option>
                     ))}
