@@ -187,6 +187,7 @@ test("draft Home opens first-product authoring without an existing category in A
     await expect(name).toBeEditable();
     await name.fill("First fixture product");
     await page.getByLabel("Price").fill("45.00");
+    await page.getByLabel("On-hand stock").fill("4");
     await page.getByRole("button", { name: "Add and publish" }).click();
     await expect(page).toHaveURL(new RegExp(`${enBase}/products/[0-9a-f-]+$`));
     await expect(page.getByRole("heading", { level: 1, name: "First fixture product" })).toBeVisible();
