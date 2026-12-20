@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { moneyInputValue, parseMoneyInput } from "./money";
@@ -38,6 +38,11 @@ type ZoneConflict = {
   otherZoneId: string;
   otherZoneNameAr: string;
   otherZoneNameEn: string;
+};
+
+const fieldIds: Record<string, string> = {
+  pickupInstructionsAr: "pickup-instructions-ar", pickupInstructionsEn: "pickup-instructions-en",
+  fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
 };
 
 function interpolate(template: string, values: Record<string, string>): string {
@@ -120,10 +125,13 @@ export function ShippingFulfillmentForm({
   // pickupPaymentBlocked describes the saved method, which may still be delivery.
   const pickupPaymentBlocked = pickup && !settings.wallet.ready;
 
-  const fieldIds: Record<string, string> = {
-    pickupInstructionsAr: "pickup-instructions-ar", pickupInstructionsEn: "pickup-instructions-en",
-    fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
-  };
+  // API validation arrives while the fields are disabled during submit.
+  // Focus after re-enabling; repeated local validation is focused in invalid().
+  useEffect(() => {
+    if (!pending && fieldError && fieldIds[fieldError]) {
+      document.getElementById(fieldIds[fieldError])?.focus();
+    }
+  }, [pending, fieldError]);
   function invalid(field: string, message: string) {
     setStatus(null);
     setError(message);

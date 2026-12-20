@@ -53,10 +53,11 @@ test("an account boundary erases private product snapshots but preserves safe re
     [namespace, "private catalog text"], [namespace + ":images", "private image references"],
     [namespace + ":recovery", "original pending product and operation data"], ["unrelated", "keep"],
   ]);
-  const storage = {
+  const storage: Storage = {
+    clear() { data.clear(); }, getItem: (k: string) => data.get(k) ?? null,
     get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null,
-    removeItem: (k: string) => data.delete(k), setItem: (k: string, v: string) => data.set(k, v),
-  } as Storage;
+    removeItem(k: string) { data.delete(k); }, setItem(k: string, v: string) { data.set(k, v); },
+  };
   redactMerchantTabDrafts(storage);
   expect([...data.entries()]).toEqual([[namespace + ":recovery", reviewedProductsRequired], ["unrelated", "keep"]]);
   expect(decodeQuickAttempt(reviewedProductsRequired)).toBeNull();
