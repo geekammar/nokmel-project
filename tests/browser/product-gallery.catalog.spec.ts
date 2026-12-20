@@ -56,7 +56,7 @@ async function captureGallery(gallery: Locator, info: TestInfo, name: string) {
 test("mobile create reserves slot order, recovers partial uploads and fences keyboard and rapid saves", async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const store = await signIn(page, "a");
-  await page.goto(`${store}/products`);
+  await page.goto(`${store}/products?new=1`);
   await fillProduct(page, `gallery-mobile-${randomUUID().slice(0, 8)}`);
   const gallery = galleryFor(page);
   const picker = gallery.locator('input[multiple]');
@@ -163,6 +163,7 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
 test("desktop edit replaces in place, reorders, removes the primary and rejects cross-store media", async ({ page, browser }, info) => {
   const store = await signIn(page, "a");
   await page.goto(`${store}/products`);
+  await page.getByRole("link", { name: "Add product", exact: true }).click();
   await fillProduct(page, `gallery-desktop-${randomUUID().slice(0, 8)}`);
   await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);

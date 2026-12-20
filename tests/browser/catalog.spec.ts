@@ -63,6 +63,11 @@ test("merchant saves and publishes a product on a phone without losing invalid i
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 1, name: "Products" })).toBeVisible();
 
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveCount(0);
+  const add = page.getByRole("link", { name: "Add product", exact: true });
+  await expect(add).toHaveCount(1);
+  await add.click();
+  await expect(page.getByRole("heading", { level: 1, name: "Add product" })).toBeVisible();
   await page.getByLabel("Product name", { exact: true }).fill("Store A Tea");
   await openProductDetails(page);
   await page.getByLabel("Product link").fill("a-tea");
