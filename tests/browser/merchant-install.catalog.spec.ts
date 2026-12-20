@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test.skip(!process.env.E2E_DATABASE_URL, "Uses only the disposable catalog fixture.");
 for (const locale of ["ar", "en"] as const) {
-  test(`${locale}: merchant install identity, account action and network recovery`, async ({ page, context }) => {
+  test(`${locale}: merchant install identity, account action and network recovery`, async ({ page, context }, testInfo) => {
+    test.slow();
     const ar = locale === "ar";
     await page.setViewportSize({ width: 360, height: 640 });
     const manifestPath = `/${locale}/app/manifest.webmanifest`;
@@ -31,6 +32,10 @@ for (const locale of ["ar", "en"] as const) {
     await expect(link).toHaveAttribute("crossorigin", "use-credentials");
     await page.locator(".store-card").filter({ hasText: ar ? "متجر أ" : "Store A" })
       .getByRole("link", { name: ar ? "فتح المتجر" : "Open store" }).click();
+    await page.waitForFunction(() => {
+      const item = document.querySelector(".store-account-menu");
+      return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
+    });
     await page.locator(".store-account-menu > summary").click();
     const help = page.getByRole("button", { name: ar ? "إضافة إلى الشاشة الرئيسية" : "Add to Home Screen" });
     const install = page.getByRole("button", { name: ar ? "تثبيت لوحة التاجر" : "Install merchant dashboard" });
@@ -46,6 +51,21 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator("body")).toHaveAttribute("data-test-prompt-count", "1");
     await help.click();
     await expect(help).toHaveAttribute("aria-expanded", "true");
+    for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        const panel = page.locator(".store-account-actions");
+        await expect(panel).toBeVisible();
+        const bounds = await panel.boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+        expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height + 1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: testInfo.outputPath(`account-${locale}-${theme}-${width}.png`) });
+      }
+    }
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
     await expect(help.or(install)).toHaveCount(0);
     await page.locator(".store-account-menu > summary").click();
@@ -60,9 +80,18 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.getByRole("status").filter({ hasText: ar ? "عاد الاتصال" : "Back online" })).toBeVisible();
     expect(writes).toEqual([]);
     await page.locator(".store-account-menu > summary").click();
+    const dormant = await context.newPage();
+    await dormant.goto(page.url());
+    await expect(dormant.locator(".store-shell")).toBeVisible();
     await page.getByRole("button", { name: ar ? "تسجيل الخروج" : "Sign out" }).click();
     await expect(page).toHaveURL(new RegExp(`/${locale}/login`));
     await expect(page.locator(".store-shell")).toHaveCount(0);
+    // A tab left open before logout must recheck on return, not show old merchant data.
+    await dormant.bringToFront();
+    await dormant.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(dormant).toHaveURL(new RegExp(`/${locale}/login`));
+    await expect(dormant.locator(".store-shell")).toHaveCount(0);
+    await dormant.close();
     await page.goBack();
     await expect(page.locator(".store-shell")).toHaveCount(0);
   });
