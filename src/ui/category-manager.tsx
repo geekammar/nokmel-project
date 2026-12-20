@@ -278,7 +278,7 @@ function CategoryForm({
     try {
       const result = await postJson<{ category: Category }>(
         `/api/stores/${storeId}/categories${category ? `/${category.id}` : ""}`,
-        { nameAr, nameEn, slug, enabled, operationKey,
+        { nameAr, nameEn, ...(category || slug.trim() ? { slug } : {}), enabled, operationKey,
           ...(category ? { expectedRevision: category.revision } : {}) },
         { csrf },
       );
@@ -312,6 +312,24 @@ function CategoryForm({
     );
   }
 
+  const linkField = (
+    <div className="field">
+      <label htmlFor={`${id}-slug`}>{copy.slug}</label>
+      <input
+        id={`${id}-slug`}
+        dir="ltr"
+        maxLength={64}
+        required={!!category}
+        aria-describedby={!category ? id + "-link-hint" : undefined}
+        placeholder="drinks"
+        value={slug}
+        onChange={(event) => setSlug(event.target.value)}
+        aria-invalid={fieldError === "slug" || undefined}
+      />
+      {!category && <p id={id + "-link-hint"} className="muted">{copy.automaticLinkHint}</p>}
+    </div>
+  );
+
   return (
     <form className={category ? "subform category-edit-form" : "subform"} onSubmit={submit} noValidate aria-busy={pending}>
       {compact ? null : <h3>{category ? copy.editTitle : copy.addTitle}</h3>}
@@ -329,19 +347,12 @@ function CategoryForm({
         </div>
         {nameInput(primaryLocale === "ar" ? "en" : "ar", false)}
       </details>
-      <div className="field">
-        <label htmlFor={`${id}-slug`}>{copy.slug}</label>
-        <input
-          id={`${id}-slug`}
-          dir="ltr"
-          maxLength={64}
-          required
-          placeholder="drinks"
-          value={slug}
-          onChange={(event) => setSlug(event.target.value)}
-          aria-invalid={fieldError === "slug" || undefined}
-        />
-      </div>
+      {compact && !category ? (
+        <details open={fieldError === "slug" || undefined} className="subform">
+          <summary>{copy.customizeLink}</summary>
+          {linkField}
+        </details>
+      ) : linkField}
       {compact ? null : <label className="check-field" htmlFor={`${id}-enabled`}>
         <input
           id={`${id}-enabled`}

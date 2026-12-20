@@ -432,8 +432,9 @@ export function ProductEditForm({
                     value={slug}
                     onChange={(event) => setSlug(event.target.value)}
                     aria-invalid={fieldError === "slug" || undefined}
-                    aria-describedby={fieldError === "slug" ? "product-slug-error" : undefined}
+                    aria-describedby={fieldError === "slug" ? "product-link-hint product-slug-error" : "product-link-hint"}
                   />
+                  <p id="product-link-hint" className="muted">{copy.linkChangeHint}</p>
                   <FieldError
                     id="product-slug-error"
                     message={fieldError === "slug" ? inlineFieldError : null}

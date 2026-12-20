@@ -834,6 +834,24 @@ test("categories permit one name and fall back without losing independently writ
   expect(await getBuyerCategory(db, storeA, { locale: "ar", categoryId: category.id })).toMatchObject({ name: "Coffee" });
 });
 
+test("category links are generated for single-language names; explicit links, rename and retries stay stable", async () => {
+  const { storeA: storeId, merchantA: merchant } = await twoTenants();
+  const input = { storeId, nameAr: "عطور", operationKey: randomUUID() };
+  const arabic = await createCategory(db, merchant, input);
+  expect(arabic.slug).toMatch(/^category-[a-f0-9]{32}$/);
+  expect(await createCategory(db, merchant, input)).toMatchObject({ id: arabic.id, slug: arabic.slug, replayed: true });
+  const a = await createCategory(db, merchant, { storeId, nameEn: "Perfume", operationKey: randomUUID() });
+  const b = await createCategory(db, merchant, { storeId, nameEn: "Perfume", operationKey: randomUUID() });
+  expect(a.slug).toBe("perfume");
+  expect(b.slug).toMatch(/^perfume-[a-f0-9]{32}$/);
+  await expect(createCategory(db, merchant, { storeId, nameEn: "Other", slug: a.slug, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "slug_taken" });
+  await expect(createCategory(db, merchant, { storeId, nameEn: "Other", slug: "bad/link", operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "invalid_input", field: "slug" });
+  expect(await updateCategory(db, merchant, { storeId, categoryId: arabic.id, nameAr: "عطور جديدة",
+    slug: arabic.slug, enabled: true, expectedRevision: 0, operationKey: randomUUID() })).toMatchObject({ id: arabic.id, slug: arabic.slug });
+});
+
 test("moving a category orders both lists, preserving IDs, default order and store boundaries", async () => {
   const { storeA, storeB, merchantA, merchantB, categoryA, categoryB } = await twoTenants();
   const add = (slug: string) => createCategory(db, merchantA, {
