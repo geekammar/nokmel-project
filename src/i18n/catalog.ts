@@ -34,6 +34,7 @@ export type CatalogCopy = {
       saveRecovery: string;
       retry: string;
       recoveryDamaged: string;
+      recoveryStorage: string;
       reviewedRecovery: string;
       oldContent: string;
       detailsTitle: string;
@@ -114,6 +115,8 @@ export type CatalogCopy = {
     nameLanguage: string;
     translationOptional: string;
     translationHint: string;
+    customizeLink: string;
+    automaticLinkHint: string;
     defaultLocale: "ar" | "en";
     add: string;
     noCategories: string;
@@ -175,6 +178,7 @@ export type CatalogCopy = {
     nameAr: string;
     nameEn: string;
     slug: string;
+    linkChangeHint: string;
     descriptionAr: string;
     descriptionEn: string;
     category: string;
@@ -261,6 +265,7 @@ const ar: CatalogCopy = {
       publishRecovery: "تم حفظ المنتج. أعد محاولة النشر أو افتح المنتج لمراجعته.",
       saveRecovery: "لم نتأكد من نتيجة الحفظ. أعد المحاولة للتحقق من نفس المنتج دون إنشاء نسخة ثانية.",
       retry: "إعادة المحاولة",
+      recoveryStorage: "تعذّر حفظ تقدّم العملية في هذا التبويب. اسمح للموقع بتخزين البيانات أو وفّر مساحة، ثم أعد المحاولة من هنا.",
       recoveryDamaged: "تعذّر استرجاع نتيجة المحاولة السابقة. راجع قائمة المنتجات قبل بدء محاولة جديدة.",
       reviewedRecovery: "راجعت المنتجات، ابدأ محاولة جديدة",
       oldContent: "المحتوى السابق محفوظ للقراءة حتى تتم مراجعته. يمكنك تعديل السعر وباقي الإعدادات.",
@@ -353,6 +358,8 @@ const ar: CatalogCopy = {
     nameLanguage: "لغة اسم القسم",
     translationOptional: "الترجمة (اختيارية)",
     translationHint: "لو ما أضفتش ترجمة، هيظهر اسم القسم نفسه في اللغتين.",
+    customizeLink: "تخصيص رابط القسم (اختياري)",
+    automaticLinkHint: "اتركه فارغًا لإنشاء الرابط تلقائيًا.",
     defaultLocale: "ar",
     add: "إضافة قسم",
     noCategories: "لا توجد أقسام بعد.",
@@ -414,6 +421,7 @@ const ar: CatalogCopy = {
     nameAr: "اسم المنتج بالعربية",
     nameEn: "اسم المنتج بالإنجليزية",
     slug: "رابط المنتج",
+    linkChangeHint: "تغيير اسم المنتج لا يغيّر رابطه. عدّل هذا الحقل فقط إذا أردت استبدال الرابط الحالي عند الحفظ.",
     descriptionAr: "الوصف بالعربية",
     descriptionEn: "الوصف بالإنجليزية",
     category: "القسم",
@@ -500,6 +508,7 @@ const en: CatalogCopy = {
       publishRecovery: "Your product was saved. Retry publication or open the product to review it.",
       saveRecovery: "The save hasn’t been confirmed. Retry to check the same product without creating another.",
       retry: "Retry",
+      recoveryStorage: "This tab could not save your progress. Allow site storage or free up space, then retry here.",
       recoveryDamaged: "The last save could not be recovered. Check your products before starting another attempt.",
       reviewedRecovery: "I checked my products; start a new attempt",
       oldContent: "Previous content is read-only until reviewed. You can still change prices and other settings.",
@@ -592,6 +601,8 @@ const en: CatalogCopy = {
     nameLanguage: "Category name language",
     translationOptional: "Translation (optional)",
     translationHint: "If you leave the translation blank, shoppers see the same category name in either language.",
+    customizeLink: "Customize category link (optional)",
+    automaticLinkHint: "Leave blank to create a link automatically.",
     defaultLocale: "en",
     add: "Add category",
     noCategories: "No categories yet.",
@@ -653,6 +664,7 @@ const en: CatalogCopy = {
     nameAr: "Product name in Arabic",
     nameEn: "Product name in English",
     slug: "Product link",
+    linkChangeHint: "Renaming this product keeps its link. Edit this field only if you want to replace the current link when you save.",
     descriptionAr: "Description in Arabic",
     descriptionEn: "Description in English",
     category: "Category",

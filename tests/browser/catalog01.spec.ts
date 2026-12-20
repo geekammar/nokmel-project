@@ -351,7 +351,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(dialog.getByRole("alert")).toBeVisible();
   await dialog.getByLabel("اسم القسم بالعربية").fill(categoryName);
   await expect(dialog.getByLabel("اسم القسم بالإنجليزية")).toBeHidden();
-  await dialog.getByLabel("رابط القسم").fill(`wp-b-gifts-${suffix}`);
+  await expect(dialog.getByLabel("رابط القسم")).toBeHidden();
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
 
   await expect(dialog).toBeHidden();
@@ -376,6 +376,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await dialog.getByLabel("اسم القسم بالعربية").fill(updatedCategoryName);
   await dialog.getByText("الترجمة (اختيارية)", { exact: true }).click();
   await dialog.getByLabel("اسم القسم بالإنجليزية").fill(`Scented candles ${suffix}`);
+  await dialog.getByText("تخصيص رابط القسم (اختياري)", { exact: true }).click();
   await dialog.getByLabel("رابط القسم").fill(`wp-b-edit-${suffix}`);
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
   await expect(dialog).toBeHidden();

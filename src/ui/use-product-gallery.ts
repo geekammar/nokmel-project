@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES, PRODUCT_IMAGE_LIMIT } from "@/shared/media";
 import { uploadMediaFile } from "./media-upload";
 
@@ -13,7 +13,7 @@ function storedIds(slots: Slot[]) {
   return slots.flatMap(({ mediaId }) => mediaId ? [mediaId] : []);
 }
 
-export function useProductGallery(initialIds: string[], storeId: string, csrf: string, available: boolean) {
+export function useProductGallery(initialIds: string[], storeId: string, csrf: string, available: boolean, draftImagesKey?: string) {
   const [slots, setSlots] = useState<Slot[]>(() => initialIds.map((mediaId) => ({ key: mediaId, mediaId })));
   const current = useRef(slots);
   const saving = useRef(false);
@@ -21,7 +21,32 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
   const canUpload = available && !serverDisabled;
   const blocked = slots.some(({ transfer }) => transfer !== undefined);
 
+  // Edits use the server's gallery. New-product drafts retain only confirmed media
+  // IDs for this account/store and tab, never files, bytes, or upload credentials.
+  useEffect(() => {
+    function restore() {
+      if (!draftImagesKey || current.current.length) return;
+      try {
+        const ids: unknown = JSON.parse(sessionStorage.getItem(draftImagesKey) ?? "[]");
+        if (!Array.isArray(ids) || !ids.length || ids.length > PRODUCT_IMAGE_LIMIT ||
+            new Set(ids).size !== ids.length ||
+            !ids.every(id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) return;
+        const recovered = ids.map(mediaId => ({ key: mediaId, mediaId }));
+        current.current = recovered;
+        setSlots(recovered);
+      } catch { /* Optional tab storage. */ }
+    }
+    restore();
+  }, [draftImagesKey]);
+
   function commit(next: Slot[]) {
+    if (draftImagesKey) {
+      const ids = storedIds(next);
+      try {
+        if (ids.length) sessionStorage.setItem(draftImagesKey, JSON.stringify(ids));
+        else sessionStorage.removeItem(draftImagesKey);
+      } catch { /* The current tab still has the uploaded images in memory. */ }
+    }
     current.current = next;
     setSlots(next);
   }

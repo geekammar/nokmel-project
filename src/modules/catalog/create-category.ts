@@ -8,7 +8,7 @@ import {
   type Principal,
 } from "../identity";
 import { findOperation, lockOperation, recordOperation } from "../operations";
-import { isUniqueViolation } from "@/shared/postgres-errors";
+import { suggestCatalogSlug } from "./suggest-catalog-slug";
 import { assertSlug } from "./validation";
 import { assertCategoryReplay, categoryCommandFingerprint, optionalCategoryName, requireCategoryName } from "./category-authoring";
 
@@ -28,7 +28,7 @@ export async function createCategory(
   actor: Principal | null,
   input: {
     storeId: unknown;
-    slug: unknown;
+    slug?: unknown;
     nameAr?: unknown;
     nameEn?: unknown;
     enabled?: unknown;
@@ -38,7 +38,7 @@ export async function createCategory(
 ): Promise<CategoryResult> {
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
-  const slug = assertSlug(input.slug);
+  const slug = input.slug === undefined ? null : assertSlug(input.slug);
   const nameAr = optionalCategoryName(input.nameAr, "nameAr") ?? "";
   const nameEn = optionalCategoryName(input.nameEn, "nameEn") ?? "";
   requireCategoryName(nameAr, nameEn);
@@ -51,43 +51,15 @@ export async function createCategory(
   const now = input.now ?? new Date();
   const fingerprint = categoryCommandFingerprint([slug, nameAr, nameEn, enabled]);
 
-  try {
-    return await db.transaction(async (tx) => {
-      await lockOperation(tx, actor!.userId, operation, operationKey);
-      const existing = await findOperation(tx, actor!.userId, operation, operationKey);
-      if (existing) {
-        assertCategoryReplay(existing, fingerprint);
-        const categoryId = typeof existing.categoryId === "string" ? existing.categoryId : "";
-        const [row] = await tx
-          .select({
-            id: categories.id,
-            storeId: categories.storeId,
-            slug: categories.slug,
-            nameAr: categories.nameAr,
-            nameEn: categories.nameEn,
-            enabled: categories.enabled,
-            revision: categories.revision,
-          })
-          .from(categories)
-          .where(and(eq(categories.id, categoryId), eq(categories.storeId, access.storeId)))
-          .limit(1);
-        if (!row) throw new AppError("conflict", 409);
-        return { ...row, replayed: true };
-      }
-
-      const [created] = await tx
-        .insert(categories)
-        .values({
-          storeId: access.storeId,
-          slug,
-          nameAr,
-          nameEn,
-          enabled,
-          revision: 0,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning({
+  return db.transaction(async (tx) => {
+    await lockOperation(tx, actor!.userId, operation, operationKey);
+    const existing = await findOperation(tx, actor!.userId, operation, operationKey);
+    if (existing) {
+      if (slug === null && existing.fingerprint === undefined) throw new AppError("conflict", 409);
+      assertCategoryReplay(existing, fingerprint);
+      const categoryId = typeof existing.categoryId === "string" ? existing.categoryId : "";
+      const [row] = await tx
+        .select({
           id: categories.id,
           storeId: categories.storeId,
           slug: categories.slug,
@@ -95,20 +67,35 @@ export async function createCategory(
           nameEn: categories.nameEn,
           enabled: categories.enabled,
           revision: categories.revision,
-        });
+        })
+        .from(categories)
+        .where(and(eq(categories.id, categoryId), eq(categories.storeId, access.storeId)))
+        .limit(1);
+      if (!row) throw new AppError("conflict", 409);
+      return { ...row, replayed: true };
+    }
 
-      await recordOperation(
-        tx,
-        actor!.userId,
-        operation,
-        operationKey,
-        { categoryId: created.id, storeId: access.storeId, fingerprint },
-        now,
-      );
-      return { ...created, replayed: false };
-    });
-  } catch (error) {
-    if (isUniqueViolation(error)) throw new AppError("slug_taken", 409, { field: "slug" });
-    throw error;
-  }
+    let created: Omit<CategoryResult, "replayed"> | undefined;
+    for (let attempt = 0; attempt < 4 && !created; attempt++) {
+      [created] = await tx.insert(categories).values({
+        storeId, slug: slug ?? suggestCatalogSlug(nameEn || nameAr, attempt > 0, "category"),
+        nameAr, nameEn, enabled, revision: 0, createdAt: now, updatedAt: now,
+      }).onConflictDoNothing({ target: [categories.storeId, categories.slug] }).returning({
+        id: categories.id, storeId: categories.storeId, slug: categories.slug,
+        nameAr: categories.nameAr, nameEn: categories.nameEn, enabled: categories.enabled, revision: categories.revision,
+      });
+      if (!created && slug !== null) throw new AppError("slug_taken", 409, { field: "slug" });
+    }
+    if (!created) throw new AppError("conflict", 409);
+
+    await recordOperation(
+      tx,
+      actor!.userId,
+      operation,
+      operationKey,
+      { categoryId: created.id, storeId: access.storeId, fingerprint },
+      now,
+    );
+    return { ...created, replayed: false };
+  });
 }
