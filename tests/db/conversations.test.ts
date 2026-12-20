@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import * as schema from "../../src/db/schema";
+import { loadHomeViewModel } from "../../src/app/[locale]/app/stores/[storeId]/home-view-model";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   conversationDeliveries, conversationMessages, conversationTelegramBindings, conversationTelegramChallenges,
   conversationTelegramMessages, conversationTelegramPrompts, conversations, memberships, products, stores, users,
 } from "../../src/db/schema";
 import type { Database, Transaction } from "../../src/db/types";
 import {
-  appendReply, claimDelivery, completeDelivery, conversationLimits, getConversation, listInbox,
+  appendReply, claimDelivery, completeDelivery, conversationLimits, getConversation, getConversationMessage, listInbox,
   listMessages, openOrReuseAndAppend, setConversationStatus, startDelivery,
   type ContextRef, type DeliveryRoute,
 } from "../../src/modules/conversations";
@@ -52,6 +56,50 @@ function sellerReply(parent: { id: string; conversationId: string }, route = con
 function lifecycle(conversationId: string, expectedVersion: number, action: "close" | "reopen") {
   return { storeId: f.first.storeId, actor: f.first.actor, conversationId, expectedVersion, action };
 }
+
+test("pilot-enabled Home and dashboard conversation reads work with SELECT-only membership access", async () => {
+  const { message } = await openOrReuseAndAppend(db, inquiry());
+  const { storeId, actor } = f.first;
+  const scoped = { storeId, actor, conversationId: message.conversationId };
+  const role = sql.identifier(`conversation_read_${randomUUID().replaceAll("-", "")}`);
+  const client = postgres(disposable.url, { max: 1, prepare: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role}`);
+  try {
+    await db.execute(sql`grant usage on schema public to ${role}`);
+    // Disposable fixture: like staging, users/stores can be locked, but
+    // memberships has SELECT only. No hosted grants are changed.
+    await db.execute(sql`grant select on all tables in schema public to ${role}`);
+    await db.execute(sql`grant update (updated_at) on users to ${role}`);
+    await db.execute(sql`grant update (updated_at) on stores to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+    const [grants] = await runtime.execute(sql`select
+      has_table_privilege(current_user, 'memberships', 'SELECT') as can_read,
+      has_any_column_privilege(current_user, 'memberships', 'UPDATE') as can_update`);
+    expect(grants).toMatchObject({ can_read: true, can_update: false });
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+    vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+    vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true");
+    vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID", storeId);
+    vi.stubEnv("CONVERSATIONS_ENABLED", "true");
+    vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", storeId);
+    await expect(loadHomeViewModel(runtime, actor.principal, storeId, "ar"))
+      .resolves.toMatchObject({ kind: "active", attentionConversationsCount: 1 });
+    await expect(listInbox(runtime, scoped)).resolves.toMatchObject({ waitingForMerchant: 1 });
+    await expect(getConversation(runtime, scoped)).resolves.toMatchObject({ id: message.conversationId });
+    await expect(getConversationMessage(runtime, { ...scoped, messageId: message.id })).resolves.toEqual(message);
+    await expect(listMessages(runtime, scoped)).resolves.toMatchObject({ messages: [message] });
+    await expect(listInbox(runtime, { storeId, actor: f.second.actor })).rejects.toMatchObject({ code: "forbidden" });
+    await db.update(memberships).set({ status: "revoked" })
+      .where(and(eq(memberships.storeId, storeId), eq(memberships.userId, actor.principal.userId)));
+    await expect(listInbox(runtime, scoped)).rejects.toMatchObject({ code: "membership_revoked" });
+  } finally {
+    vi.unstubAllEnvs();
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
+});
 
 test("C05/C18: inbox survives absent merchant routes; blocked buyer delivery is visible", async () => {
   const { message } = await openOrReuseAndAppend(db, inquiry());
