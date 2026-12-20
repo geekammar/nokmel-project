@@ -7,6 +7,7 @@ export type CatalogCopy = {
     save: string;
     saving: string;
     saved: string;
+    editRecovery: { check: string; checking: string; checked: string; retry: string; uncertain: string; review: string; abandoned: string; openLatest: string };
     add: string;
     adding: string;
     cancel: string;
@@ -251,6 +252,16 @@ const ar: CatalogCopy = {
     save: "حفظ",
     saving: "جارٍ الحفظ…",
     saved: "تم الحفظ.",
+    editRecovery: {
+      check: "تحقّق من آخر نسخة",
+      checking: "جارٍ التحقّق…",
+      checked: "يمكنك الآن إعادة محاولة حفظ نفس التعديلات. لن نكتب فوق أي تغيير أحدث.",
+      retry: "إعادة محاولة الحفظ",
+      uncertain: "لم يتأكد الحفظ. تحقّق من آخر نسخة قبل إعادة المحاولة.",
+      review: "لا يمكن حفظ هذه المسودة بأمان قبل مراجعة آخر نسخة. تعديلاتك باقية هنا للمقارنة.",
+      abandoned: "أُغلقت المسودة. افتح آخر نسخة محفوظة قبل تعديل القسم من جديد.",
+      openLatest: "افتح النسخة المحفوظة في تبويب جديد",
+    },
     add: "إضافة",
     adding: "جارٍ الإضافة…",
     cancel: "إلغاء",
@@ -506,6 +517,16 @@ const en: CatalogCopy = {
     save: "Save",
     saving: "Saving…",
     saved: "Saved.",
+    editRecovery: {
+      check: "Check saved version",
+      checking: "Checking…",
+      checked: "You can now retry the same changes. A newer change won’t be overwritten.",
+      retry: "Retry save",
+      uncertain: "The save wasn’t confirmed. Check the saved version before retrying.",
+      review: "Review the latest saved version before saving. Your edits are still here to compare.",
+      abandoned: "Draft closed. Open the saved version before editing this category again.",
+      openLatest: "Open saved version in a new tab",
+    },
     add: "Add",
     adding: "Adding…",
     cancel: "Cancel",

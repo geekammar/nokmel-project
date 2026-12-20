@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import type { Database } from "../../src/db/types";
-import { storeShippingZones } from "../../src/db/schema";
+import { operationKeys, stores, storeShippingZones } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -13,6 +14,7 @@ import {
   auditShippingZoneConflicts,
   createDraftStore,
   createShippingZone,
+  getShippingZoneEditStatus,
   issueInvitation,
   listShippingZones,
   updateShippingZone,
@@ -512,4 +514,58 @@ test("R02: conflict detection covers groups beyond the first fifty rows", async 
   const zones = await listShippingZones(db, merchant, storeId);
   expect(zones.length).toBeGreaterThan(50);
   expect(zones.some((zone) => zone.id === fiftyFirst.id)).toBe(true);
+});
+
+test("a zone edit receipt binds the exact normalized command and never overwrites a later edit", async () => {
+  const { merchant, storeId } = await setupStore();
+  const base = { storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 3000, enabled: true };
+  const zone = await createShippingZone(db, merchant, { ...base, operationKey: randomUUID() });
+  const other = await createShippingZone(db, merchant, {
+    ...base, nameAr: "القناة", nameEn: "Canal", operationKey: randomUUID(),
+  });
+  const command = {
+    ...base, zoneId: zone.id, expectedRevision: 0, operationKey: randomUUID(),
+    feeMinor: 3500, destinations: ["Cairo"],
+  };
+  expect(await updateShippingZone(db, merchant, command)).toMatchObject({ id: zone.id, revision: 1, replayed: false });
+  expect(await updateShippingZone(db, merchant, { ...command, nameEn: " Cairo ", destinations: ["Cairo", "Cairo"] }))
+    .toMatchObject({ id: zone.id, revision: 1, replayed: true });
+  await expect(updateShippingZone(db, merchant, { ...command, zoneId: other.id }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await expect(updateShippingZone(db, merchant, { ...command, feeMinor: 4500 }))
+    .rejects.toMatchObject({ code: "conflict" });
+  await expect(updateShippingZone(db, merchant, { ...command, destinations: [] }))
+    .rejects.toMatchObject({ code: "conflict" });
+  const legacyKey = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchant.userId, operation: "store.zone.update:" + storeId, key: legacyKey,
+    result: { zoneId: zone.id, storeId, revision: 1 },
+  });
+  await expect(updateShippingZone(db, merchant, { ...command, operationKey: legacyKey }))
+    .rejects.toMatchObject({ code: "conflict" });
+
+  await updateShippingZone(db, merchant, { ...command, expectedRevision: 1, operationKey: randomUUID(), feeMinor: 3800 });
+  expect(await updateShippingZone(db, merchant, command))
+    .toMatchObject({ id: zone.id, revision: 2, feeMinor: 3800, replayed: true });
+  expect(await listShippingZones(db, merchant, storeId)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: zone.id, revision: 2, feeMinor: 3800 }),
+    expect.objectContaining({ id: other.id, revision: 0, feeMinor: 3000 }),
+  ]));
+});
+
+test("shipping zone edit status exposes only the revision of an editable same-store group", async () => {
+  const { admin, merchant, storeId } = await setupStore();
+  const foreign = await setupStore({ admin });
+  const base = { nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 3000, enabled: false };
+  const zone = await createShippingZone(db, merchant, { ...base, storeId, operationKey: randomUUID() });
+  const other = await createShippingZone(db, foreign.merchant, {
+    ...base, storeId: foreign.storeId, operationKey: randomUUID(),
+  });
+  expect(await getShippingZoneEditStatus(db, merchant, storeId, zone.id))
+    .toEqual({ id: zone.id, storeId, revision: 0 });
+  await expect(getShippingZoneEditStatus(db, merchant, storeId, other.id)).rejects.toMatchObject({ code: "not_found" });
+  await expect(getShippingZoneEditStatus(db, merchant, storeId, randomUUID())).rejects.toMatchObject({ code: "not_found" });
+  await expect(getShippingZoneEditStatus(db, merchant, foreign.storeId, other.id)).rejects.toMatchObject({ code: "forbidden" });
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+  await expect(getShippingZoneEditStatus(db, merchant, storeId, zone.id)).rejects.toMatchObject({ code: "store_suspended" });
 });
