@@ -110,6 +110,14 @@ export type CatalogCopy = {
     nameEn: string;
     slug: string;
     addTitle: string;
+    editTitle: string;
+    edit: string;
+    nameLanguage: string;
+    translationOptional: string;
+    translationHint: string;
+    customizeLink: string;
+    automaticLinkHint: string;
+    defaultLocale: "ar" | "en";
     add: string;
     noCategories: string;
     enable: string;
@@ -170,6 +178,7 @@ export type CatalogCopy = {
     nameAr: string;
     nameEn: string;
     slug: string;
+    linkChangeHint: string;
     descriptionAr: string;
     descriptionEn: string;
     category: string;
@@ -344,6 +353,14 @@ const ar: CatalogCopy = {
     nameEn: "اسم القسم بالإنجليزية",
     slug: "رابط القسم",
     addTitle: "قسم جديد",
+    editTitle: "تعديل القسم",
+    edit: "تعديل",
+    nameLanguage: "لغة اسم القسم",
+    translationOptional: "الترجمة (اختيارية)",
+    translationHint: "لو ما أضفتش ترجمة، هيظهر اسم القسم نفسه في اللغتين.",
+    customizeLink: "تخصيص رابط القسم (اختياري)",
+    automaticLinkHint: "اتركه فارغًا لإنشاء الرابط تلقائيًا.",
+    defaultLocale: "ar",
     add: "إضافة قسم",
     noCategories: "لا توجد أقسام بعد.",
     enable: "تفعيل",
@@ -404,6 +421,7 @@ const ar: CatalogCopy = {
     nameAr: "اسم المنتج بالعربية",
     nameEn: "اسم المنتج بالإنجليزية",
     slug: "رابط المنتج",
+    linkChangeHint: "تغيير اسم المنتج لا يغيّر رابطه. عدّل هذا الحقل فقط إذا أردت استبدال الرابط الحالي عند الحفظ.",
     descriptionAr: "الوصف بالعربية",
     descriptionEn: "الوصف بالإنجليزية",
     category: "القسم",
@@ -578,6 +596,14 @@ const en: CatalogCopy = {
     nameEn: "Category name in English",
     slug: "Category link",
     addTitle: "New category",
+    editTitle: "Edit category",
+    edit: "Edit",
+    nameLanguage: "Category name language",
+    translationOptional: "Translation (optional)",
+    translationHint: "If you leave the translation blank, shoppers see the same category name in either language.",
+    customizeLink: "Customize category link (optional)",
+    automaticLinkHint: "Leave blank to create a link automatically.",
+    defaultLocale: "en",
     add: "Add category",
     noCategories: "No categories yet.",
     enable: "Enable",
@@ -638,6 +664,7 @@ const en: CatalogCopy = {
     nameAr: "Product name in Arabic",
     nameEn: "Product name in English",
     slug: "Product link",
+    linkChangeHint: "Renaming this product keeps its link. Edit this field only if you want to replace the current link when you save.",
     descriptionAr: "Description in Arabic",
     descriptionEn: "Description in English",
     category: "Category",

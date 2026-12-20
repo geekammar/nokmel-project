@@ -1,3 +1,4 @@
+import { localizedCategoryName } from "@/shared/category-name";
 import { productContentRead } from "./product-content-read";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/db/types";
@@ -79,7 +80,7 @@ export async function getBuyerProduct(
     category: {
       id: row.categoryId,
       slug: row.categorySlug,
-      name: input.locale === "ar" ? row.categoryNameAr : row.categoryNameEn,
+      name: localizedCategoryName(row.categoryNameAr, row.categoryNameEn, input.locale),
     },
     priceMinor: row.priceMinor,
     inStock: row.saleEnabled && (!row.inventoryTrackingEnabled || row.onHand > 0),
