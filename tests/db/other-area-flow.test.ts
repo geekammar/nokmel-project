@@ -103,6 +103,7 @@ type FixtureMessage = {
 
 class FixtureProvider implements TelegramProvider {
   readonly state: { messages: Map<number, FixtureMessage>; nextMessageId: number };
+  readonly callbackAnswers: (string | undefined)[] = [];
   private readonly bots: Map<string, TelegramBotIdentity>;
 
   constructor(bots: Map<string, TelegramBotIdentity>) {
@@ -175,7 +176,9 @@ class FixtureProvider implements TelegramProvider {
     message.deleted = true;
   }
 
-  async answerCallbackQuery(): Promise<void> {}
+  async answerCallbackQuery(input: { text?: string }): Promise<void> {
+    this.callbackAnswers.push(input.text);
+  }
 }
 
 async function adminPrincipal(): Promise<Principal> {
@@ -804,9 +807,15 @@ function readConfirmPayload(provider: FixtureProvider, messageId: number) {
   return callbackData;
 }
 
-test.each(["changed fee before opening", "changed mode before sending", "unchanged inquiry"] as const)(
-  "staging shipping inquiry follows the latest area policy: %s",
-  async (scenario) => {
+test.each([
+  ["changed fee before opening", "en"],
+  ["changed fee before opening", "ar"],
+  ["changed mode before sending", "en"],
+  ["changed mode before sending", "ar"],
+  ["unchanged inquiry", "en"],
+] as const)(
+  "staging shipping inquiry follows the latest area policy: %s (%s)",
+  async (scenario, locale) => {
     const admin = await adminPrincipal();
     const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
     const t = await tenant(admin, provider, { otherAreaFeeMinor: null });
@@ -815,8 +824,17 @@ test.each(["changed fee before opening", "changed mode before sending", "unchang
     vi.stubEnv("CONVERSATIONS_ENABLED", "true");
     vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", t.storeId);
     const from = "500001";
-    const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
-    const isOther = (text: string) => text.includes("My area is not listed");
+    let zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+    if (locale === "ar") {
+      expect(await sendText(t, provider, from, "/lang")).toBe("processed");
+      expect(await sendText(t, provider, from, "/checkout")).toBe("processed");
+      const { session } = await sessionOf(t.connectionId, from);
+      expect(session).toMatchObject({ locale: "ar", checkoutStep: "zone" });
+      zoneMessage = session.activeMessageId!;
+    }
+    const isOther = (text: string) => text.includes(locale === "ar" ? "منطقتي غير مدرجة" : "My area is not listed");
+    const recoveryCopy = locale === "ar" ? "تغيّر السعر أو الشحن أو الطلب. راجع السلة ثم أعد الطلب."
+      : "The price, shipping or order changed. Review your cart and order again.";
     expect(provider.message(zoneMessage)?.keyboard?.flat().find(button => isOther(button.text))?.callbackData)
       .toMatch(/^cv:e:shipping:\d+$/);
 
@@ -827,12 +845,16 @@ test.each(["changed fee before opening", "changed mode before sending", "unchang
     expect(await clickButton(t, provider, from, zoneMessage, isOther)).toBe("processed");
     if (scenario === "changed fee before opening") {
       expect(provider.state.nextMessageId).toBe(beforePrompt);
+      expect(provider.callbackAnswers.at(-1)).toBe(recoveryCopy);
     } else {
-      expect(provider.message(beforePrompt)?.text).toContain("No order will be placed");
+      expect(provider.message(beforePrompt)?.text).toContain(locale === "ar" ? "لن يتم إنشاء طلب" : "No order will be placed");
       if (scenario === "changed mode before sending") {
         await switchPricingMode(db, t.merchant, t.storeId, "fixed", { fixedFeeMinor: 3_500 });
       }
       expect(await sendText(t, provider, from, "15 Corniche Road, Alexandria")).toBe("processed");
+      if (scenario === "changed mode before sending") {
+        expect(provider.message(provider.state.nextMessageId - 1)?.text).toBe(`💬 ${recoveryCopy}`);
+      }
     }
 
     const threads = await db.select().from(conversations).where(eq(conversations.storeId, t.storeId));

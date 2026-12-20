@@ -15,6 +15,7 @@ import { resolveStorefrontLabels, storefrontLabelOr } from "@/shared/storefront-
 import { getBuyerOrder, loadCheckoutPolicy } from "@/modules/checkout";
 import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import { getBuyerProduct } from "@/modules/catalog";
+import { channelBotCopy } from "../copy";
 import { decryptChannelSecret } from "../secret-box";
 import { sendTelegramDelivery, TelegramProviderError, type TelegramProvider, type TelegramKeyboard } from "../telegram-provider";
 import { isCommand, type TelegramUpdate } from "../telegram-update";
@@ -169,7 +170,7 @@ async function assertStagingShippingInquiryAvailable(tx: Transaction, storeId: s
   if (!isStagingOptionalDeliveryAreaEnabled()) return;
   const { policy } = await loadCheckoutPolicy(tx, storeId);
   if (policy.delivery.zoneSelection !== "buyer_selection" || policy.delivery.otherArea.feeMinor !== null) {
-    throw new AppError("conflict", 409);
+    throw new AppError("checkout_stale", 409);
   }
 }
 
@@ -482,9 +483,13 @@ export async function interceptConversationUpdate(
     return "processed";
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
-    const copy = relayCopy[locale ?? await rejectionLocale(db, bot, chatId)];
-    const text = error.status === 409 && prompt ? (prompt.context ? copy.expired : copy.expiredReply)
-      : error.status === 409 && !callback ? copy.closed
+    const replyLocale = locale ?? await rejectionLocale(db, bot, chatId);
+    const copy = relayCopy[replyLocale];
+    const staleShippingInquiry = error.code === "checkout_stale" && isStagingOptionalDeliveryAreaEnabled() &&
+      (prompt?.context?.kind === "shipping" || data.startsWith("cv:e:shipping:"));
+    const text = staleShippingInquiry ? channelBotCopy[replyLocale].checkoutStale
+      : error.status === 409 && prompt ? (prompt.context ? copy.expired : copy.expiredReply)
+        : error.status === 409 && !callback ? copy.closed
         : error.status >= 500 || error.status === 429 || error.status === 400 ? copy.saveFailed : copy.invalid;
     await respond(callback ? text : `${conversationTitlePrefix}${text}`);
     return "processed";
