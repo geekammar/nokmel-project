@@ -73,7 +73,7 @@ export function StoreHeader({
   return (
     <header className="store-header">
       <StoreHeaderMenuBehavior />
-      <Link className="store-header-brand" href={`/${locale}/app`}>
+      <Link className="store-header-brand" href={`/${locale}/app`} aria-label={copy.brand}>
         <span className="store-header-mark" aria-hidden="true">
           <img
             className="store-header-mark-light"

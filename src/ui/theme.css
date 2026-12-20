@@ -770,7 +770,15 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
 }
 .catalog-search-form .field:first-child, .catalog-search-form > .text-link { grid-column: 1 / -1; }
 .catalog-search-form > .text-link { justify-self: start; min-block-size: 44px; align-content: center; }
-.catalog-search-form > .button { min-block-size: 44px; }
+@media (max-width: 47.99rem) {
+  .catalog-page-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch; inline-size: 100%;
+  }
+  .catalog-page-actions .button { min-inline-size: 0; text-align: center; }
+  .catalog-search-form { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .catalog-search-form :is(select, button[type="submit"]) { min-block-size: max(44px, 3rem); }
+}
 @media (min-width: 48rem) {
   .catalog-search-form { grid-template-columns: minmax(0, 2fr) minmax(8rem, 1fr) auto; }
   .catalog-search-form .field:first-child { grid-column: auto; }

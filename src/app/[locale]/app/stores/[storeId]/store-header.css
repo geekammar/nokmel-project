@@ -115,7 +115,7 @@
     grid-template-columns: minmax(0, 1fr) max-content max-content;
     column-gap: .5rem;
   }
-  .store-header-brand { justify-self: start; }
+  .store-header-brand { justify-self: start; min-inline-size: 44px; max-inline-size: 100%; }
   .store-header-context { grid-column: 1 / -1; grid-row: 2; }
   .store-switcher,
   .store-account-menu { position: static; min-inline-size: 0; }
@@ -135,4 +135,13 @@
   .store-switcher summary,
   .store-account-menu summary { white-space: nowrap; }
   .store-header-context { max-inline-size: 100%; }
+}
+
+@media (max-width: 24rem) {
+  [lang="en"] .store-header-brand { gap: .3125rem; }
+}
+
+/* At the smallest English widths, the full switcher and account labels take priority. */
+@media (max-width: 21rem) {
+  [lang="en"] .store-header-wordmark { display: none; }
 }

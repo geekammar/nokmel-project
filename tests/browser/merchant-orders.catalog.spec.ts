@@ -45,7 +45,89 @@ const copy = {
   },
 };
 
+async function expectMobileHeaderContained(page: Page, locale: "ar" | "en", width: number) {
+  const ar = locale === "ar";
+  const header = page.locator(".store-header");
+  const home = header.getByRole("link", { name: ar ? "نكمل" : "Nokmel", exact: true });
+  const switcher = header.locator(".store-switcher > summary");
+  const account = header.locator(".store-account-menu > summary");
+  await expect(home).toHaveAttribute("href", `/${locale}/app`);
+  await expect(switcher).toHaveText(ar ? "تبديل المتجر" : "Switch store");
+  await expect(account).toHaveText(ar ? "الحساب" : "Account");
+
+  const [brandBox, switchBox, accountBox] = await Promise.all(
+    [home, switcher, account].map(control => control.boundingBox()),
+  );
+  const bounds = [brandBox!, switchBox!, accountBox!].sort((a, b) => a.x - b.x);
+  for (const [index, box] of bounds.entries()) {
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    if (index > 0) expect(box.x - bounds[index - 1].x - bounds[index - 1].width).toBeGreaterThanOrEqual(7);
+  }
+  const wordmark = home.locator(".store-header-wordmark");
+  if (!ar && width === 320) {
+    await expect(wordmark).toBeHidden();
+  } else {
+    await expect(wordmark).toBeVisible();
+    expect(await wordmark.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const box = (await wordmark.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(brandBox!.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(brandBox!.x + brandBox!.width + 0.5);
+  }
+}
+
 for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: mobile order views and catalog controls stay aligned and reachable`, async ({ page }) => {
+    const storeId = await createOrderStore("active", []);
+    const base = `/${locale}/app/stores/${storeId}`;
+    await signIn(page, locale, "d", `${base}/orders`);
+    const filters = page.getByRole("navigation", { name: copy[locale].filters });
+    const links = filters.getByRole("link");
+    await expect(links).toHaveCount(3);
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectMobileHeaderContained(page, locale, width);
+      const rects = await links.evaluateAll((items) => items.map(item => {
+        const { top, height, width } = item.getBoundingClientRect();
+        return { top, height, width };
+      }));
+      for (const rect of rects) {
+        expect(Math.abs(rect.top - rects[0].top)).toBeLessThan(1);
+        expect(Math.abs(rect.height - rects[0].height)).toBeLessThan(1);
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        expect(rect.width).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await page.getByRole("link", { name: locale === "ar" ? "عرض المنتجات" : "View products", exact: true }).click();
+    await expect(page).toHaveURL(`${base}/products`);
+    const add = page.getByRole("link", { name: locale === "ar" ? "إضافة منتج" : "Add product", exact: true });
+    const categories = page.getByRole("link", { name: locale === "ar" ? "الأقسام" : "Categories", exact: true });
+    await expect(add).toHaveAttribute("href", `${base}/products?new=1`);
+    await expect(categories).toHaveAttribute("href", `${base}/products/categories`);
+    const form = page.getByRole("search");
+    const submit = form.getByRole("button", { name: locale === "ar" ? "بحث" : "Search", exact: true });
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectMobileHeaderContained(page, locale, width);
+      const [primary, secondary, status, search] = await Promise.all(
+        [add, categories, form.getByRole("combobox"), submit].map(control => control.boundingBox()),
+      );
+      for (const [first, second] of [[primary!, secondary!], [status!, search!]]) {
+        expect(Math.abs(first.y - second.y)).toBeLessThan(1);
+        expect(Math.abs(first.height - second.height)).toBeLessThan(1);
+        expect(Math.min(first.height, second.height)).toBeGreaterThanOrEqual(44);
+        const gap = locale === "ar" ? first.x - second.x - second.width : second.x - first.x - first.width;
+        expect(gap).toBeGreaterThanOrEqual(8);
+      }
+      // The submit action is not reduced to its short translated label.
+      expect(search!.width).toBeGreaterThanOrEqual(status!.width / 2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+  });
+
   test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page, context }) => {
     test.setTimeout(60_000);
     const labels = copy[locale];

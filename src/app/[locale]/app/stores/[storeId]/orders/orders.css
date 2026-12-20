@@ -4,8 +4,8 @@
 .orders-workspace .order-row-more p { margin-block: 0 .5rem; }
 @media (max-width: 40rem) {
   .orders-workspace { gap: .65rem; padding-block-start: 1rem; }
-  .orders-workspace > nav.top-actions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: .3rem; }
-  .orders-workspace > nav .button { min-inline-size: 0; min-block-size: 44px; padding-inline: .25rem; text-align: center; }
+  .orders-workspace > nav.top-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: .375rem; }
+  .orders-workspace > nav .button { min-inline-size: 0; min-block-size: 44px; padding: .4rem .25rem; text-align: center; overflow-wrap: anywhere; }
   .orders-workspace > .panel { padding: .7rem; gap: .6rem; }
   .orders-workspace .order-card { display: grid; gap: .4rem; padding: .65rem; }
   .orders-workspace .order-card-side { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
