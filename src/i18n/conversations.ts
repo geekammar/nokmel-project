@@ -22,6 +22,7 @@ type EndpointStatus =
   | "unavailable";
 
 export type ConversationsCopy = {
+  draftReadOnly: string;
   inbox: {
     title: string;
     description: string;
@@ -157,6 +158,7 @@ export type ConversationsCopy = {
 };
 
 const ar: ConversationsCopy = {
+  draftReadOnly: "متجرك قيد الإعداد. يمكنك قراءة المحادثات الآن، والرد عليها بعد تفعيل المتجر.",
   inbox: {
     title: "المحادثات",
     description: "أسئلة العملاء وردودك في مكان واحد. تظهر المحادثات التي تنتظر ردك أولًا.",
@@ -329,6 +331,7 @@ const ar: ConversationsCopy = {
 };
 
 const en: ConversationsCopy = {
+  draftReadOnly: "Your store is being set up. You can read conversations now and reply once the store is active.",
   inbox: {
     title: "Conversations",
     description: "Customer questions and your replies in one place. Threads waiting for you come first.",
