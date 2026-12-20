@@ -57,6 +57,7 @@ beforeEach(async () => {
   fixture = await seedConversationFixture(db);
   vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
   vi.stubEnv("CONVERSATIONS_ENABLED", "true");
+  vi.stubEnv("APP_ORIGIN", undefined);
   vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", [fixture.first.storeId, fixture.second.storeId].join(","));
   seq = 30_000;
   sent = [];
@@ -226,7 +227,9 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
   expect((await db.select().from(conversations)).map((thread) => thread.contextKind).sort())
     .toEqual(["cart", "order", "product", "store"]);
   const deletions = vi.mocked(provider.deleteMessage).mock.calls.length;
+  vi.stubEnv("APP_ORIGIN", "https://nokmel.example");
   await drain();
+  const threads = await db.select().from(conversations);
   const productAlert = record(tokenFor(first, true), "Fixture product", merchantId);
   expect(productAlert.text).toContain("Product question");
   expect(productAlert.text).toContain("🏷️");
@@ -234,8 +237,16 @@ test("C01/C02/C12/C19/C20: all contextual entries preserve Simple View and order
     { text: "↩ Reply to customer", callbackData: "cv:r", style: "success" },
     { text: "View conversation", callbackData: "cv:h" },
     { text: "View product", url: `https://t.me/store_fixture_0_bot?start=p_${product.id}` },
+    { text: "Open in merchant dashboard", url: `https://nokmel.example/en/app/stores/${first.storeId}/conversations/${threads.find((thread) => thread.storeId === first.storeId && thread.contextKind === "product")!.id}` },
   ]);
-  expect(record(tokenFor(second, false), "سؤال عام", merchantId).text).toContain("استفسار جديد من عميل");
+  const arabicAlert = record(tokenFor(second, false), "سؤال عام", merchantId);
+  expect(arabicAlert.text).toContain("استفسار جديد من عميل");
+  expect(arabicAlert.keyboard?.flat()).toContainEqual({
+    text: "فتح في لوحة التاجر",
+    url: `https://nokmel.example/ar/app/stores/${second.storeId}/conversations/${threads.find((thread) => thread.storeId === second.storeId && thread.contextKind === "store")!.id}`,
+  });
+  expect(sent.filter((item) => item.chatId !== merchantId)
+    .every((item) => !item.keyboard?.flat().some((button) => button.url?.startsWith("https://nokmel.example")))).toBe(true);
   expect((await session(buyer.id)).simpleView).toBe(true);
   expect(await db.select().from(orders)).toEqual([
     expect.objectContaining({ id: order.id, orderNumber: "1042" }),
