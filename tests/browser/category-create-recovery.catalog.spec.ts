@@ -4,6 +4,7 @@ import { CATEGORY_CREATE_EXPECTED_HEADER, CATEGORY_CREATE_RECEIPT_HEADER, CATEGO
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 
 test.skip(!process.env.E2E_DATABASE_URL, "Catalog test fixtures are required.");
+test.use({ trace: "retain-on-failure" });
 
 async function enterStore(page: Page, locale: "en" | "ar") {
   test.setTimeout(90_000);
@@ -165,18 +166,33 @@ test("R05 reload with no receipt requires manually re-entering the original; onl
     }
     if (request.method() === "POST") {
       expect(request.postDataJSON()).toEqual({ nameAr: "", nameEn: original, enabled: true, operationKey: originalKey });
-    } else {
-      expect(request.headers()[CATEGORY_CREATE_RECEIPT_HEADER]).toBe(originalKey);
+      return route.continue();
     }
-    return route.continue();
+    expect(request.method()).toBe("GET");
+    expect(request.headers()[CATEGORY_CREATE_RECEIPT_HEADER]).toBe(originalKey);
+    // The lost write is the only fault injected here. Observe an actual
+    // same-scope, no-store receipt read rather than infer it from a UI timeout.
+    const response = await route.fetch({ maxRetries: 0 });
+    await route.fulfill({ response });
   });
   await name.fill(original);
   await add.click();
   await expect(check).toBeEnabled();
   await page.reload({ waitUntil: "domcontentloaded" });
-  await check.click();
-  await expect(page.getByText(/Enter the original details/)).toBeVisible();
+  // The server render never emits Check: its enabled state follows restoration
+  // of the opaque marker by the hydrated editor in this fresh document.
   await expect(name).toHaveValue("");
+  await expect(check).toBeEnabled();
+  expect(methods).toEqual(["POST"]);
+  const [receipt] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === "GET" &&
+      new URL(response.url()).pathname === endpoint),
+    check.click(),
+  ]);
+  expect(receipt.status()).toBe(200);
+  expect(receipt.headers()["cache-control"]).toBe("no-store");
+  expect(await receipt.json()).toEqual({ category: null });
+  await expect(page.getByText(/Enter the original details/)).toBeVisible();
   await expect(add).toHaveCount(0);
   await name.fill("Wrong category");
   const verify = page.getByRole("button", { name: "Verify original details" });

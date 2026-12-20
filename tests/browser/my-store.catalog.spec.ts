@@ -15,10 +15,10 @@ import { salesProcessCopy } from "../../src/i18n/sales-process";
 import { shippingFulfillmentCopy } from "../../src/i18n/shipping-fulfillment";
 import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
-import { createOrderStore } from "./fixtures/merchant-order-store";
+import { createOrderStore, SETTINGS_FIXTURE_OWNER_EMAIL } from "./fixtures/merchant-order-store";
 
 const databaseUrl = process.env.E2E_DATABASE_URL;
-const email = "merchant-d@example.test";
+const email = SETTINGS_FIXTURE_OWNER_EMAIL;
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
 test.skip(!databaseUrl, "E2E_DATABASE_URL is required for My store browser tests.");

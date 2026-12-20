@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
-import { createOrderStore } from "./fixtures/merchant-order-store";
+import { createOrderStore, SETTINGS_FIXTURE_OWNER_EMAIL } from "./fixtures/merchant-order-store";
 
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for settings edit recovery.");
 
@@ -32,7 +32,7 @@ const variants = [
 
 for (const variant of variants) {
   test(`R05 ${variant.page} confirms only the original intent and never adopts a later revision`, async ({ page }) => {
-    const storeId = await createOrderStore("active", []);
+    const storeId = await createOrderStore("active", [], SETTINGS_FIXTURE_OWNER_EMAIL);
     const settingsPath = `/en/app/stores/${storeId}/settings/${variant.page}`;
     const endpoint = `/api/stores/${storeId}/${variant.endpoint}`;
     await page.goto("/en/login");
@@ -42,7 +42,7 @@ for (const variant of variants) {
     expect((await page.request.post("/api/auth/login", {
       headers: { origin, [CSRF_HEADER]: preauth! },
       data: {
-        email: "merchant-d@example.test",
+        email: SETTINGS_FIXTURE_OWNER_EMAIL,
         password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
         locale: "en",
       },
