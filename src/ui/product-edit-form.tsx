@@ -1,6 +1,7 @@
 "use client";
 
 import { localizedCategoryName } from "@/shared/category-name";
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -89,6 +90,7 @@ export function ProductEditForm({
   primaryLocale: "ar" | "en";
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const [categoryId, setCategoryId] = useState(product.categoryId);
   const editableName = product.name != null && product.nameLocale != null;
   const editableDescription =
@@ -147,7 +149,7 @@ export function ProductEditForm({
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || archived || pending || gallery.blocked) return;
+    if (!online || disabled || archived || pending || gallery.blocked) return;
     if (editableName && !name.trim()) {
       setFieldError("name");
       setErrorCode("invalid_input");
@@ -216,7 +218,7 @@ export function ProductEditForm({
   }
 
   async function publish() {
-    if (pending || gallery.blocked) return;
+    if (!online || pending || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
       return;
@@ -246,7 +248,7 @@ export function ProductEditForm({
   }
 
   async function archive() {
-    if (pending || gallery.blocked) return;
+    if (!online || pending || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
       return;
@@ -539,7 +541,7 @@ export function ProductEditForm({
           gallery={gallery}
           locale={locale}
           errors={errors}
-          disabled={disabled || archived || pending !== null}
+          disabled={!online || disabled || archived || pending !== null}
         />
         <FieldError
           id="product-gallery-error"
@@ -557,7 +559,7 @@ export function ProductEditForm({
         ) : null}
         <div className="inline-action">
           {archived || disabled ? null : (
-            <button className="button" type="submit" disabled={pending !== null || gallery.blocked}>
+            <button className="button" type="submit" disabled={!online || pending !== null || gallery.blocked}>
               {pending === "save" ? common.saving : copy.save}
             </button>
           )}
@@ -566,7 +568,7 @@ export function ProductEditForm({
               className="button button-secondary"
               type="button"
               onClick={publish}
-              disabled={pending !== null || dirty || gallery.blocked}
+              disabled={!online || pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
               {pending === "publish" ? copy.publishing : copy.publish}
@@ -577,7 +579,7 @@ export function ProductEditForm({
               className="button button-secondary"
               type="button"
               onClick={archive}
-              disabled={pending !== null || dirty || gallery.blocked}
+              disabled={!online || pending !== null || dirty || gallery.blocked}
               title={dirty ? copy.saveFirst : undefined}
             >
               {pending === "archive" ? copy.archiving : copy.archive}

@@ -19,6 +19,8 @@ import { requireUserPage } from "../../../../_lib/page-session";
 
 import { orderListLocation, orderViews, parseOrderView, type OrderView } from "./navigation";
 
+import "./orders.css";
+
 export const dynamic = "force-dynamic";
 
 export default async function MerchantOrdersPage({
@@ -36,12 +38,10 @@ export default async function MerchantOrdersPage({
   const principal = await requireUserPage(locale, returnTo);
   const db = database();
 
-  let storeName: string;
   let storeStatus: "draft" | "active" | "suspended";
   let orders: MerchantOrderList;
   try {
-    const { settings, access } = await getStoreSettings(db, principal, storeId);
-    storeName = (locale === "ar" ? settings.nameAr : settings.nameEn) || settings.name;
+    const { access } = await getStoreSettings(db, principal, storeId);
     storeStatus = access.storeStatus;
     orders = activeView === "transfers"
       ? await listOrdersNeedingTransferReview(db, principal, storeId, { cursor: orderCursor })
@@ -77,11 +77,10 @@ export default async function MerchantOrdersPage({
   });
 
   return (
-    <div className="workspace-main">
+    <div className="workspace-main orders-workspace">
       <div className="section-heading workspace-heading store-heading">
         <div>
           <h1>{copy.common.title}</h1>
-          <p className="muted"><bdi>{storeName}</bdi> · {copy.common.description}</p>
         </div>
       </div>
 
@@ -103,7 +102,6 @@ export default async function MerchantOrdersPage({
       {/* Keep the existing attention anchor when rendering the unified list. */}
       <section className="panel" aria-labelledby="attention-title">
         <h2 id="attention-title">{firstPageWithoutOrders ? copy.common.empty : titles[activeView]}</h2>
-        {activeView === "transfers" ? <p className="muted">{copy.list.transferReviewDetail}</p> : null}
         {firstPageWithoutOrders ? (
           <div className="orders-empty">
             <p className="muted">{copy.common.emptyDetail}</p>
@@ -128,6 +126,7 @@ export default async function MerchantOrdersPage({
             ))}
           </ul>
         )}
+        {activeView === "transfers" ? <p className="form-note">{copy.list.transferReviewDetail}</p> : null}
         {orderCursor || orders.nextCursor ? (
           <div className="top-actions pagination-row">
             {orderCursor ? (
@@ -178,6 +177,20 @@ function OrderRow({
           <time dateTime={order.createdAt.toISOString()}>{placedAt}</time> ·{" "}
           {copy.list.fulfillmentMethod[order.fulfillmentMethod]}
         </p>
+        {!transferQueue ? (
+          <p className="order-next">
+            <strong>{copy.common.nextStep}:</strong>{" "}
+            {order.nextAction.action ? copy.next.actions[order.nextAction.action] : copy.next.none}
+          </p>
+        ) : null}
+      </div>
+      <div className="order-card-side">
+        <bdi className="order-total">{formatMoneyMinor(order.totalMinor, locale, order.currency)}</bdi>
+        <Link className="button button-secondary" href={transferQueue ? `${detailHref}#order-payment` : detailHref}>
+          {transferQueue ? copy.list.openTransfer : copy.common.openOrder}
+        </Link>
+      </div>
+      <div className="order-card-facts">
         <OrderStatusFacts
           needsAttention={order.needsAttention}
           hasNextAction={order.nextAction.action !== null}
@@ -186,17 +199,10 @@ function OrderRow({
           paymentStatus={order.paymentStatus}
           copy={copy}
         />
-        <p className="order-next">
-          <strong>{copy.common.nextStep}:</strong>{" "}
-          {order.nextAction.action ? copy.next.actions[order.nextAction.action] : copy.next.none}{" "}
-          <span className="muted">{copy.next.reasons[order.nextAction.reason]}</span>
-        </p>
-      </div>
-      <div className="order-card-side">
-        <bdi className="order-total">{formatMoneyMinor(order.totalMinor, locale, order.currency)}</bdi>
-        <Link className="button button-secondary" href={transferQueue ? `${detailHref}#order-payment` : detailHref}>
-          {transferQueue ? copy.list.openTransfer : copy.common.openOrder}
-        </Link>
+        <details className="order-row-more">
+          <summary>{copy.list.whyStatus}</summary>
+          <p className="form-note">{copy.next.reasons[order.nextAction.reason]}</p>
+        </details>
       </div>
     </li>
   );

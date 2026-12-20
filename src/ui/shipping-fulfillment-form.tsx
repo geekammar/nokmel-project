@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { moneyInputValue, parseMoneyInput } from "./money";
+import { useSettingsDraft } from "./workspace-drafts";
+import { FieldError } from "./field-error";
 import { StateMessage } from "./state-message";
 import { ShippingZonesPanel } from "./shipping-zones-panel";
 import type { ShippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
@@ -35,6 +38,11 @@ type ZoneConflict = {
   otherZoneId: string;
   otherZoneNameAr: string;
   otherZoneNameEn: string;
+};
+
+const fieldIds: Record<string, string> = {
+  pickupInstructionsAr: "pickup-instructions-ar", pickupInstructionsEn: "pickup-instructions-en",
+  fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
 };
 
 function interpolate(template: string, values: Record<string, string>): string {
@@ -89,44 +97,25 @@ export function ShippingFulfillmentForm({
   conversationsEnabled: boolean;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const ar = locale === "ar";
-  const [fulfillmentMethod, setFulfillmentMethod] = useState<FulfillmentMethod>(
-    settings.fulfillmentMethod,
-  );
-  const [pickupInstructionsAr, setPickupInstructionsAr] = useState(settings.pickupInstructionsAr);
-  const [pickupInstructionsEn, setPickupInstructionsEn] = useState(settings.pickupInstructionsEn);
-  const [pickupNameRequirement, setPickupNameRequirement] = useState<Requirement>(
-    settings.pickupCustomerNameRequirement,
-  );
-  const [pickupPhoneRequirement, setPickupPhoneRequirement] = useState<Requirement>(
-    settings.pickupCustomerPhoneRequirement,
-  );
-  const [pricingMode, setPricingMode] = useState<PricingMode | null>(settings.pricingMode);
-  const [defaultGroupId, setDefaultGroupId] = useState(settings.defaultGroupId);
-  const [releaseGroup, setReleaseGroup] = useState(false);
+  const initial = {
+    fulfillmentMethod: settings.fulfillmentMethod, pickupInstructionsAr: settings.pickupInstructionsAr,
+    pickupInstructionsEn: settings.pickupInstructionsEn, pickupNameRequirement: settings.pickupCustomerNameRequirement,
+    pickupPhoneRequirement: settings.pickupCustomerPhoneRequirement, pricingMode: settings.pricingMode,
+    defaultGroupId: settings.defaultGroupId, releaseGroup: false,
+    fixedFee: settings.fixedFeeMinor === null ? "" : moneyInputValue(settings.fixedFeeMinor),
+    otherAreaChoice: (settings.otherAreaFeeMinor === null ? "inquiry" : settings.otherAreaFeeMinor === 0 ? "free" : "fixed") as OtherAreaChoice,
+    otherAreaFee: settings.otherAreaFeeMinor !== null && settings.otherAreaFeeMinor > 0 ? moneyInputValue(settings.otherAreaFeeMinor) : "",
+  };
+  const draft = useSettingsDraft("shipping", initial, settings.settingsRevision);
+  const { fulfillmentMethod, pickupInstructionsAr, pickupInstructionsEn, pickupNameRequirement,
+    pickupPhoneRequirement, pricingMode, defaultGroupId, releaseGroup, fixedFee, otherAreaChoice, otherAreaFee } = draft.values;
+  const { revision, operationKey } = draft;
   const defaultGroup = zones.find(zone => zone.id === defaultGroupId);
   const buyerChoosesArea = pricingMode === "area" && (defaultGroupId === null || releaseGroup);
-  const [fixedFee, setFixedFee] = useState(
-    settings.fixedFeeMinor !== null ? moneyInputValue(settings.fixedFeeMinor) : "",
-  );
-  // Initialize strictly from the stored policy. New stores are created with
-  // an explicit zero; a historical NULL always remains visible as inquiry.
-  const [otherAreaChoice, setOtherAreaChoice] = useState<OtherAreaChoice>(
-    settings.otherAreaFeeMinor === null ? "inquiry"
-      : settings.otherAreaFeeMinor === 0 ? "free" : "fixed",
-  );
-  const [otherAreaFee, setOtherAreaFee] = useState(
-    settings.otherAreaFeeMinor !== null && settings.otherAreaFeeMinor > 0
-      ? moneyInputValue(settings.otherAreaFeeMinor) : "",
-  );
-  // Compare against the values the merchant saw, not a later server refresh.
-  const [savedPricing, setSavedPricing] = useState({
-    mode: settings.pricingMode,
-    fixed: settings.fixedFeeMinor,
-    other: settings.otherAreaFeeMinor,
-  });
-  const [revision, setRevision] = useState(settings.settingsRevision);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
+  const savedPricing = { mode: draft.base.pricingMode, fixed: parseMoneyInput(draft.base.fixedFee),
+    other: draft.base.otherAreaChoice === "free" ? 0 : draft.base.otherAreaChoice === "inquiry" ? null : parseMoneyInput(draft.base.otherAreaFee) };
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -136,29 +125,38 @@ export function ShippingFulfillmentForm({
   // pickupPaymentBlocked describes the saved method, which may still be delivery.
   const pickupPaymentBlocked = pickup && !settings.wallet.ready;
 
+  // API validation arrives while the fields are disabled during submit.
+  // Focus after re-enabling; repeated local validation is focused in invalid().
+  useEffect(() => {
+    if (!pending && fieldError && fieldIds[fieldError]) {
+      document.getElementById(fieldIds[fieldError])?.focus();
+    }
+  }, [pending, fieldError]);
+  function invalid(field: string, message: string) {
+    setStatus(null);
+    setError(message);
+    setFieldError(field);
+    document.getElementById(fieldIds[field])?.focus();
+  }
   function requirementLabel(value: Requirement): string {
     return value === "required" ? copy.required : value === "optional" ? copy.optional : copy.hidden;
   }
 
   function pricingOption(mode: PricingMode) {
-    setPricingMode(mode);
+    draft.change("pricingMode", mode);
     setFieldError(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || pending || pickupPaymentBlocked) return;
+    if (!online || disabled || pending || pickupPaymentBlocked) return;
     if (pickup && (!pickupInstructionsAr.trim() || !pickupInstructionsEn.trim())) {
-      setError(copy.instructionsError);
-      setFieldError(pickupInstructionsAr.trim() ? "pickupInstructionsEn" : "pickupInstructionsAr");
-      setStatus(null);
+      invalid(pickupInstructionsAr.trim() ? "pickupInstructionsEn" : "pickupInstructionsAr", copy.instructionsError);
       return;
     }
     const fee = !pickup && pricingMode === "fixed" ? parseMoneyInput(fixedFee) : null;
     if (!pickup && pricingMode === "fixed" && (fee === null || fee === 0)) {
-      setError(copy.fixedFeeHint);
-      setFieldError("fixedFeeMinor");
-      setStatus(null);
+      invalid("fixedFeeMinor", copy.fixedFeeHint);
       return;
     }
     const otherFee =
@@ -168,9 +166,7 @@ export function ShippingFulfillmentForm({
     if (
       !pickup && buyerChoosesArea && otherAreaChoice === "fixed" && otherFee === null
     ) {
-      setError(errorMessage(errors, "invalid_input"));
-      setFieldError("otherAreaFeeMinor");
-      setStatus(null);
+      invalid("otherAreaFeeMinor", ar ? "أدخل رسومًا صحيحة بالجنيه، مثل ١٢٫٥٠." : "Enter a valid fee in EGP, for example 12.50.");
       return;
     }
     const nextOther = !buyerChoosesArea ? savedPricing.other
@@ -210,27 +206,24 @@ export function ShippingFulfillmentForm({
         { csrf },
       );
       const updated = result.settings;
-      setSavedPricing({ mode: updated.pricingMode, fixed: updated.fixedFeeMinor, other: updated.otherAreaFeeMinor });
-      setPricingMode(updated.pricingMode);
-      setDefaultGroupId(updated.defaultGroupId);
-      setReleaseGroup(false);
-      setFixedFee(updated.fixedFeeMinor === null ? "" : moneyInputValue(updated.fixedFeeMinor));
-      setOtherAreaChoice(updated.otherAreaFeeMinor === null ? "inquiry" : updated.otherAreaFeeMinor === 0 ? "free" : "fixed");
-      setOtherAreaFee(updated.otherAreaFeeMinor !== null && updated.otherAreaFeeMinor > 0
-        ? moneyInputValue(updated.otherAreaFeeMinor) : "");
-      setRevision(updated.settingsRevision);
-      setOperationKey(crypto.randomUUID());
+      draft.accept({ ...draft.values, pricingMode: updated.pricingMode, defaultGroupId: updated.defaultGroupId, releaseGroup: false,
+        fixedFee: updated.fixedFeeMinor === null ? "" : moneyInputValue(updated.fixedFeeMinor),
+        otherAreaChoice: updated.otherAreaFeeMinor === null ? "inquiry" : updated.otherAreaFeeMinor === 0 ? "free" : "fixed",
+        otherAreaFee: updated.otherAreaFeeMinor !== null && updated.otherAreaFeeMinor > 0 ? moneyInputValue(updated.otherAreaFeeMinor) : "",
+      }, updated.settingsRevision);
       setStatus(copy.saved);
       router.refresh();
     } catch (caught) {
+      if (caught instanceof ApiClientError && caught.code === "stale_revision") router.refresh();
       if (
         caught instanceof ApiClientError &&
         (caught.field === "pickupInstructionsAr" || caught.field === "pickupInstructionsEn")
       ) {
-        setError(copy.instructionsError);
-        setFieldError(caught.field);
+        invalid(caught.field, copy.instructionsError);
       } else {
-        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+        const message = errorMessage(errors, caught instanceof Error ? caught.message : "internal");
+        if (caught instanceof ApiClientError && caught.field && fieldIds[caught.field]) invalid(caught.field, message);
+        else setError(message);
         setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
       }
     } finally {
@@ -252,7 +245,7 @@ export function ShippingFulfillmentForm({
             name="fulfillment-method"
             value="delivery"
             checked={fulfillmentMethod === "delivery"}
-            onChange={() => setFulfillmentMethod("delivery")}
+            onChange={() => draft.change("fulfillmentMethod", "delivery")}
           />
           <span>
             <strong>{copy.delivery}</strong>
@@ -265,7 +258,7 @@ export function ShippingFulfillmentForm({
             name="fulfillment-method"
             value="pickup"
             checked={fulfillmentMethod === "pickup"}
-            onChange={() => setFulfillmentMethod("pickup")}
+            onChange={() => draft.change("fulfillmentMethod", "pickup")}
           />
           <span>
             <strong>{copy.pickup}</strong>
@@ -290,9 +283,11 @@ export function ShippingFulfillmentForm({
                 required
                 disabled={disabled || pending}
                 value={pickupInstructionsAr}
-                onChange={(event) => setPickupInstructionsAr(event.target.value)}
+                onChange={(event) => draft.change("pickupInstructionsAr", event.target.value)}
                 aria-invalid={fieldError === "pickupInstructionsAr" || undefined}
+                aria-describedby={fieldError === "pickupInstructionsAr" ? "pickup-instructions-ar-error" : undefined}
               />
+              <FieldError id="pickup-instructions-ar-error" message={fieldError === "pickupInstructionsAr" ? error : null} />
             </div>
             <div className="field">
               <label htmlFor="pickup-instructions-en">{copy.pickupInstructionsEn}</label>
@@ -305,9 +300,11 @@ export function ShippingFulfillmentForm({
                 required
                 disabled={disabled || pending}
                 value={pickupInstructionsEn}
-                onChange={(event) => setPickupInstructionsEn(event.target.value)}
+                onChange={(event) => draft.change("pickupInstructionsEn", event.target.value)}
                 aria-invalid={fieldError === "pickupInstructionsEn" || undefined}
+                aria-describedby={fieldError === "pickupInstructionsEn" ? "pickup-instructions-en-error" : undefined}
               />
+              <FieldError id="pickup-instructions-en-error" message={fieldError === "pickupInstructionsEn" ? error : null} />
             </div>
           </div>
 
@@ -320,7 +317,7 @@ export function ShippingFulfillmentForm({
                 id="pickup-name-requirement"
                 disabled={disabled || pending}
                 value={pickupNameRequirement}
-                onChange={(event) => setPickupNameRequirement(event.target.value as Requirement)}
+                onChange={(event) => draft.change("pickupNameRequirement", event.target.value as Requirement)}
               >
                 {(["required", "optional", "hidden"] as const).map((value) => (
                   <option key={value} value={value}>{requirementLabel(value)}</option>
@@ -333,7 +330,7 @@ export function ShippingFulfillmentForm({
                 id="pickup-phone-requirement"
                 disabled={disabled || pending}
                 value={pickupPhoneRequirement}
-                onChange={(event) => setPickupPhoneRequirement(event.target.value as Requirement)}
+                onChange={(event) => draft.change("pickupPhoneRequirement", event.target.value as Requirement)}
               >
                 {(["required", "optional", "hidden"] as const).map((value) => (
                   <option key={value} value={value}>{requirementLabel(value)}</option>
@@ -401,9 +398,11 @@ export function ShippingFulfillmentForm({
                   dir="ltr"
                   disabled={disabled || pending}
                   value={fixedFee}
-                  onChange={(event) => setFixedFee(event.target.value)}
+                  onChange={(event) => draft.change("fixedFee", event.target.value)}
                   aria-invalid={fieldError === "fixedFeeMinor" || undefined}
+                  aria-describedby={fieldError === "fixedFeeMinor" ? "fixed-fee-error" : undefined}
                 />
+                <FieldError id="fixed-fee-error" message={fieldError === "fixedFeeMinor" ? error : null} />
                 <p className="form-note">{copy.fixedFeeHint}</p>
               </div>
             ) : null}
@@ -426,7 +425,7 @@ export function ShippingFulfillmentForm({
           {pricingMode === "area" && defaultGroupId !== null ? (
             <label className="sales-process-option">
               <input type="checkbox" checked={releaseGroup} disabled={disabled || pending}
-                onChange={event => setReleaseGroup(event.target.checked)} />
+                onChange={event => draft.change("releaseGroup", event.target.checked)} />
               <span>{copy.letBuyersChoose}</span>
             </label>
           ) : null}
@@ -442,7 +441,7 @@ export function ShippingFulfillmentForm({
                     name="other-area-policy"
                     value="free"
                     checked={otherAreaChoice === "free"}
-                    onChange={() => setOtherAreaChoice("free")}
+                    onChange={() => draft.change("otherAreaChoice", "free")}
                   />
                   <span>
                     <strong>{copy.otherAreaFree}</strong>
@@ -455,7 +454,7 @@ export function ShippingFulfillmentForm({
                     name="other-area-policy"
                     value="fixed"
                     checked={otherAreaChoice === "fixed"}
-                    onChange={() => setOtherAreaChoice("fixed")}
+                    onChange={() => draft.change("otherAreaChoice", "fixed")}
                   />
                   <span>
                     <strong>{copy.otherAreaFixed}</strong>
@@ -471,9 +470,11 @@ export function ShippingFulfillmentForm({
                       dir="ltr"
                       disabled={disabled || pending}
                       value={otherAreaFee}
-                      onChange={(event) => setOtherAreaFee(event.target.value)}
+                      onChange={(event) => draft.change("otherAreaFee", event.target.value)}
                       aria-invalid={fieldError === "otherAreaFeeMinor" || undefined}
+                      aria-describedby={fieldError === "otherAreaFeeMinor" ? "other-area-fee-error" : undefined}
                     />
+                    <FieldError id="other-area-fee-error" message={fieldError === "otherAreaFeeMinor" ? error : null} />
                   </div>
                 ) : null}
                 <label className={`sales-process-option${otherAreaChoice === "inquiry" ? " is-selected" : ""}`}>
@@ -482,7 +483,7 @@ export function ShippingFulfillmentForm({
                     name="other-area-policy"
                     value="inquiry"
                     checked={otherAreaChoice === "inquiry"}
-                    onChange={() => setOtherAreaChoice("inquiry")}
+                    onChange={() => draft.change("otherAreaChoice", "inquiry")}
                   />
                   <span>
                     <strong>{copy.otherAreaInquiry}</strong>
@@ -498,14 +499,15 @@ export function ShippingFulfillmentForm({
         </section>
       )}
 
-      {error ? <StateMessage kind="error">{error}</StateMessage> : null}
+      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
+      {error && (!fieldError || !fieldIds[fieldError]) ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
       {pickupPaymentBlocked ? <p className="form-notice">{copy.fixPayment}</p> : null}
       <button
         className="button"
         type="submit"
-        disabled={disabled || pending || pickupPaymentBlocked}
+        disabled={!online || disabled || pending || pickupPaymentBlocked}
       >
         {pending ? copy.saving : copy.save}
       </button>

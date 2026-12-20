@@ -96,10 +96,11 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(nextCard).toContainText("هوية المتجر");
   await expect(nextCard).toContainText("أكمل هوية المتجر");
 
-  // The four step details plus the optional bot row; nothing is done yet.
+  // The promoted step is not repeated among the three other steps and optional bot.
   const steps = page.locator(".home-step");
-  await expect(steps).toHaveCount(5);
-  await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toBeVisible();
+  await expect(steps).toHaveCount(4);
+  await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toHaveCount(0);
+  await expect(nextCard).toHaveAttribute("aria-current", "step");
   await expect(page.locator(".home-step", { hasText: "أول منتج منشور" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
@@ -175,7 +176,7 @@ test("draft Home opens first-product authoring without an existing category in A
       await expect(next).toContainText(title);
       await expect(next).toContainText(action);
       await expect(next).toHaveAttribute("href", `${base}/products?new=1`);
-      await expect(page.locator(".home-step-current")).toHaveAttribute("href", `${base}/products?new=1`);
+      await expect(page.locator(".home-step-list").locator(`a[href="${base}/products?new=1"]`)).toHaveCount(0);
       await expect(page.locator(".home-quick-actions").getByRole("link", { name: action })).toHaveCount(0);
       await next.click();
       await expect(page).toHaveURL(`${base}/products?new=1`);
@@ -534,6 +535,9 @@ test("store header menus retain access with a long localized store name", async 
       await expect(accountMenu).toBeVisible();
       const accountRect = await readRect(page, ".store-account-actions");
       expectInsideViewport(accountRect, 360, 800);
+      const accountTrigger = await readRect(page, ".store-account-menu summary");
+      const edge = locale === "ar" ? "left" : "right";
+      expect(Math.abs(accountRect[edge] - accountTrigger[edge])).toBeLessThan(2);
       geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "account", rect: accountRect });
       if (colorScheme === "light") {
         await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });

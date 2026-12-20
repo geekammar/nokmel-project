@@ -12,6 +12,9 @@ for (const locale of ["ar", "en"] as const) {
     expect(manifestResponse.headers()["content-type"]).toContain("manifest+json");
     const manifest = await manifestResponse.json();
     expect(manifest).toMatchObject({ id: "/merchant-dashboard", start_url: `/${locale}/app`, scope: `/${locale}/app`, display: "standalone" });
+    expect(manifestResponse.headers()["cache-control"]).toContain("no-store");
+    const shortcut = `/${locale}/app/shortcuts/orders`;
+    expect(manifest.shortcuts).toEqual([{ name: ar ? "الطلبات" : "Orders", url: shortcut }]);
     for (const icon of manifest.icons) {
       const asset = await page.request.get(icon.src);
       expect(asset.ok()).toBeTruthy();
@@ -37,7 +40,7 @@ for (const locale of ["ar", "en"] as const) {
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
     });
     await page.locator(".store-account-menu > summary").click();
-    const help = page.getByRole("button", { name: ar ? "إضافة إلى الشاشة الرئيسية" : "Add to Home Screen" });
+    const help = page.getByRole("button", { name: ar ? "طريقة التثبيت على الهاتف" : "How to install on your phone" });
     const install = page.getByRole("button", { name: ar ? "تثبيت لوحة التاجر" : "Install merchant dashboard" });
     // Capture a native offer after hydration in this deterministic fixture.
     await expect(help.or(install)).toBeVisible();
@@ -74,11 +77,22 @@ for (const locale of ["ar", "en"] as const) {
     page.on("request", (request) => {
       if (request.method() !== "GET" && request.method() !== "HEAD") writes.push(request.url());
     });
+    // Scroll as a merchant would before saving; an offscreen status at the
+    // start of the document is not sufficient for a phone.
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await context.setOffline(true);
     await expect(page.getByRole("status").filter({ hasText: ar ? "أنت غير متصل" : "You’re offline" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: ar ? "أنت غير متصل" : "You’re offline" })).toBeInViewport();
+    expect(await page.evaluate(async () => await caches.keys())).toEqual([]);
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
     await context.setOffline(false);
     await expect(page.getByRole("status").filter({ hasText: ar ? "عاد الاتصال" : "Back online" })).toBeVisible();
     expect(writes).toEqual([]);
+    await page.goto(shortcut);
+    await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[a-f0-9-]+/orders$`));
+    const privatePage = await page.request.get(page.url());
+    expect(privatePage.headers()["cache-control"]).toContain("no-store");
     await page.locator(".store-account-menu > summary").click();
     const dormant = await context.newPage();
     await dormant.goto(page.url());
@@ -91,8 +105,55 @@ for (const locale of ["ar", "en"] as const) {
     await dormant.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(dormant).toHaveURL(new RegExp(`/${locale}/login`));
     await expect(dormant.locator(".store-shell")).toHaveCount(0);
+    const signedOutShortcut = await context.newPage();
+    const access = await signedOutShortcut.request.head("/api/auth/merchant-access");
+    expect(access.status()).toBe(403);
+    expect(access.headers()["cache-control"]).toContain("no-store");
+    await signedOutShortcut.goto(shortcut);
+    await expect(signedOutShortcut).toHaveURL(new RegExp(`/${locale}/login\\?next=`));
+    expect(new URL(signedOutShortcut.url()).searchParams.get("next")).toBe(shortcut);
+    await signedOutShortcut.close();
     await dormant.close();
     await page.goBack();
     await expect(page.locator(".store-shell")).toHaveCount(0);
   });
 }
+
+test("a failed resume recheck masks the workspace without losing unsaved input, then recovers", async ({ page }) => {
+  test.slow();
+  await page.goto("/en/login");
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/en\/app$/);
+  const href = await page.locator(".store-card").filter({ hasText: "Store A" })
+    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  if (!href || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(href)) throw new Error("Missing synthetic store link");
+  await page.goto(href + "/settings/storefront");
+  const form = page.locator("#store-name-en");
+  await expect(form).toBeEditable();
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some(key => key.startsWith("__reactProps$")));
+  await form.fill("Unsaved name for private tab");
+  const filter = /\/api\/auth\/merchant-access\?storeId=/;
+  await page.route(filter, route => route.fulfill({ status: 503 }));
+  const otherRequests: string[] = [];
+  page.on("request", request => {
+    if (request.isNavigationRequest() || request.headers().rsc || !["GET", "HEAD"].includes(request.method())) {
+      otherRequests.push(request.url());
+    }
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const retry = page.getByRole("button", {name: "Try again", exact: true});
+  await expect(retry).toBeVisible();
+  await expect(form).toBeHidden();
+  await page.unroute(filter);
+  const recheck = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  await retry.click();
+  const response = await recheck;
+  expect(response.status()).toBe(204);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  await expect(form).toBeVisible();
+  await expect(form).toHaveValue("Unsaved name for private tab");
+  expect(otherRequests).toEqual([]);
+});

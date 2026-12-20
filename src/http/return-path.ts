@@ -10,8 +10,8 @@ const ORDER_LIST_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f
 const ORDER_LIST_QUERY_PATTERN = /^\?(?:view=(?:attention|transfers)(?:&orderCursor=[\w-]{1,256})?|orderCursor=[\w-]{1,256})$/;
 const CATALOG_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/products(?:\/categories)?$/i;
 const CONVERSATION_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/conversations(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i;
-const INBOX_QUERY_PATTERN = /^\?cursor=[\w-]+$/;
-const THREAD_QUERY_PATTERN = /^\?(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inboxCursor=[\w-]+)$/;
+const INBOX_QUERY_PATTERN = /^\?(?:view=waiting(?:&cursor=[\w-]+)?|cursor=[\w-]+)$/;
+const THREAD_QUERY_PATTERN = /^\?(?:(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inboxCursor=[\w-]+)(?:&inboxView=waiting)?|inboxView=waiting)$/;
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
 // Matches assertUuid (src/modules/identity/validation.ts) and founder audit query validation.
 const UUID_SEGMENT = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";

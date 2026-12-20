@@ -415,8 +415,12 @@ a.entity-title:hover { text-decoration: underline; }
 .storefront-label-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .storefront-label-heading h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
 .storefront-label-list { display: grid; gap: .75rem; }
-.storefront-label-row { display: grid; gap: .6rem; padding: .75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--page); }
-.storefront-label-row-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+.storefront-label-row { padding-inline: .75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--page); }
+.storefront-label-row > summary { min-block-size: 44px; padding-block: .6rem; cursor: pointer; font-weight: 600; }
+.storefront-label-row > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.storefront-label-row > summary small { color: var(--muted); font-weight: 400; }
+.storefront-label-row[open] { padding-block-end: .75rem; }
+.storefront-label-row-heading { margin-block-end: .6rem; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem; }
 .storefront-label-row-heading p { margin-block-start: .25rem; }
 .storefront-label-fields { display: grid; gap: .75rem; }
 .storefront-label-default { color: var(--muted); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -581,11 +585,11 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
    delivery details. Native details/summary keeps the disclosure keyboard and
    touch friendly (min 44px target). */
 .advanced-options, .notification-details { border: 1px solid var(--border); border-radius: 10px; padding: 0; background: var(--page); }
-.advanced-options summary, .notification-details summary { display: flex; align-items: center; min-block-size: 44px; padding: 0.6rem 1rem; cursor: pointer; font-weight: 600; color: var(--text); list-style: none; border-radius: 10px; }
-.advanced-options summary::-webkit-details-marker, .notification-details summary::-webkit-details-marker { display: none; }
-.advanced-options summary:focus-visible, .notification-details summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.advanced-options > summary, .notification-details summary { display: flex; align-items: center; min-block-size: 44px; padding: 0.6rem 1rem; cursor: pointer; font-weight: 600; color: var(--text); list-style: none; border-radius: 10px; }
+.advanced-options > summary::-webkit-details-marker, .notification-details summary::-webkit-details-marker { display: none; }
+.advanced-options > summary:focus-visible, .notification-details summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .advanced-options[open], .notification-details[open] { padding: 0 1rem 1rem; }
-.advanced-options[open] summary, .notification-details[open] summary { padding-inline: 0; }
+.advanced-options[open] > summary, .notification-details[open] summary { padding-inline: 0; }
 .advanced-options-body { display: grid; gap: 1rem; margin: 0; }
 
 /* Wallet activation summary rows. */
@@ -760,13 +764,26 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   .store-main { padding-block-start: 1rem; }
 }
 
+.catalog-search-form {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end;
+  gap: .5rem .75rem; margin-block-end: 1rem;
+}
+.catalog-search-form .field:first-child, .catalog-search-form > .text-link { grid-column: 1 / -1; }
+.catalog-search-form > .text-link { justify-self: start; min-block-size: 44px; align-content: center; }
+.catalog-search-form > .button { min-block-size: 44px; }
+@media (min-width: 48rem) {
+  .catalog-search-form { grid-template-columns: minmax(0, 2fr) minmax(8rem, 1fr) auto; }
+  .catalog-search-form .field:first-child { grid-column: auto; }
+}
+
 .workspace-back {
   display: inline-flex; align-items: center; gap: .5rem;
   min-block-size: 44px; justify-self: start;
 }
 .workspace-back::before {
   content: ""; inline-size: .45rem; block-size: .45rem;
-  border-block-end: 1.5px solid currentColor; border-inline-start: 1.5px solid currentColor;
+  /* Physical edges: direction is mirrored once, by rotation below. */
+  border-bottom: 1.5px solid currentColor; border-left: 1.5px solid currentColor;
   transform: rotate(45deg);
 }
 [dir="rtl"] .workspace-back::before { transform: rotate(225deg); }

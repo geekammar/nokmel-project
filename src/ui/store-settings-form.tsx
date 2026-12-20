@@ -1,12 +1,14 @@
 "use client";
 
-import { defaultStorefrontOrder, isStorefrontOrder, storefrontMenuLabels, type CategoryLayout, type StorefrontAction } from "@/shared/storefront-menu";
+import { defaultStorefrontOrder, isStorefrontOrder, storefrontMenuLabels, type CategoryLayout } from "@/shared/storefront-menu";
 import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { MediaUploadField } from "./media-upload";
+import { useSettingsDraft } from "./workspace-drafts";
 import { StateMessage } from "./state-message";
 import { StorefrontLabelsEditor } from "./storefront-labels-editor";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -65,45 +67,40 @@ export function StoreSettingsForm({
   conversationsEnabled: boolean;
 }) {
   const router = useRouter();
-  const [nameAr, setNameAr] = useState(settings.nameAr);
-  const [nameEn, setNameEn] = useState(settings.nameEn);
-  const [greetingAr, setGreetingAr] = useState(settings.greetingAr);
-  const [greetingEn, setGreetingEn] = useState(settings.greetingEn);
-  const [inquiryRecipient, setInquiryRecipient] = useState(settings.inquiryRecipient);
-  const [hiddenEntries, setHiddenEntries] = useState(settings.hiddenStorefrontEntries);
-  const [order, setOrder] = useState<StorefrontAction[]>(() =>
-    isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder]);
-  const [labelOverrides, setLabelOverrides] = useState<StorefrontLabelOverridesByLocale>(
-    settings.storefrontLabelOverrides,
-  );
-  const [categoryLayout, setCategoryLayout] = useState(settings.categoryLayout);
-  const [telegramStorefrontMode, setTelegramStorefrontMode] = useState(settings.telegramStorefrontMode);
+  const online = useMerchantOnline();
+  const initial = {
+    nameAr: settings.nameAr, nameEn: settings.nameEn,
+    greetingAr: settings.greetingAr, greetingEn: settings.greetingEn,
+    inquiryRecipient: settings.inquiryRecipient, hiddenEntries: settings.hiddenStorefrontEntries,
+    order: isStorefrontOrder(settings.storefrontOrder) ? settings.storefrontOrder : [...defaultStorefrontOrder],
+    labelOverrides: settings.storefrontLabelOverrides, categoryLayout: settings.categoryLayout,
+    telegramStorefrontMode: settings.telegramStorefrontMode, supportPhone: settings.supportPhone,
+    defaultLocale: settings.defaultLocale, coverMediaId: settings.coverMediaId,
+  };
+  const draft = useSettingsDraft("storefront", initial, settings.settingsRevision);
+  const { nameAr, nameEn, greetingAr, greetingEn, inquiryRecipient, hiddenEntries, order, labelOverrides,
+    categoryLayout, telegramStorefrontMode, supportPhone, defaultLocale, coverMediaId } = draft.values;
+  const { revision, operationKey } = draft;
   const ar = locale === "ar";
   const labelIndex = ar ? 0 : 1;
 
   function moveAction(index: number, offset: number) {
-    setOrder((previous) => {
-      const next = [...previous];
-      const target = index + offset;
-      if (target < 0 || target >= next.length) return previous;
-      [next[target], next[index]] = [next[index], next[target]];
-      return next;
-    });
+    const next = [...order];
+    const target = index + offset;
+    if (target < 0 || target >= next.length) return;
+    [next[target], next[index]] = [next[index], next[target]];
+    draft.change("order", next);
   }
 
-  const [supportPhone, setSupportPhone] = useState(settings.supportPhone);
-  const [defaultLocale, setDefaultLocale] = useState<"ar" | "en">(settings.defaultLocale);
-  const [coverMediaId, setCoverMediaId] = useState<string | null>(settings.coverMediaId);
-  const [revision, setRevision] = useState(settings.settingsRevision);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const [pending, setPending] = useState(false);
+  const [coverPending, setCoverPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || pending) return;
+    if (!online || disabled || pending || coverPending) return;
     setPending(true);
     setError(null);
     setFieldError(null);
@@ -131,13 +128,12 @@ export function StoreSettingsForm({
         },
         { csrf },
       );
-      setRevision(result.settings.settingsRevision);
-      setCoverMediaId(result.settings.coverMediaId);
-      setLabelOverrides(result.settings.storefrontLabelOverrides);
-      setOperationKey(crypto.randomUUID());
+      draft.accept({ ...draft.values, coverMediaId: result.settings.coverMediaId,
+        labelOverrides: result.settings.storefrontLabelOverrides }, result.settings.settingsRevision);
       setStatus(copy.saved);
       router.refresh();
     } catch (caught) {
+      if (caught instanceof ApiClientError && caught.code === "stale_revision") router.refresh();
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
     } finally {
@@ -159,8 +155,8 @@ export function StoreSettingsForm({
             maxLength={80}
             required
             value={nameAr}
-            readOnly={disabled}
-            onChange={(event) => setNameAr(event.target.value)}
+            readOnly={disabled || pending}
+            onChange={(event) => draft.change("nameAr", event.target.value)}
             aria-invalid={fieldError === "nameAr" || undefined}
           />
         </div>
@@ -173,8 +169,8 @@ export function StoreSettingsForm({
             maxLength={80}
             required
             value={nameEn}
-            readOnly={disabled}
-            onChange={(event) => setNameEn(event.target.value)}
+            readOnly={disabled || pending}
+            onChange={(event) => draft.change("nameEn", event.target.value)}
             aria-invalid={fieldError === "nameEn" || undefined}
           />
         </div>
@@ -190,8 +186,8 @@ export function StoreSettingsForm({
             rows={3}
             required
             value={greetingAr}
-            readOnly={disabled}
-            onChange={(event) => setGreetingAr(event.target.value)}
+            readOnly={disabled || pending}
+            onChange={(event) => draft.change("greetingAr", event.target.value)}
             aria-invalid={fieldError === "greetingAr" || undefined}
           />
         </div>
@@ -205,8 +201,8 @@ export function StoreSettingsForm({
             rows={3}
             required
             value={greetingEn}
-            readOnly={disabled}
-            onChange={(event) => setGreetingEn(event.target.value)}
+            readOnly={disabled || pending}
+            onChange={(event) => draft.change("greetingEn", event.target.value)}
             aria-invalid={fieldError === "greetingEn" || undefined}
           />
         </div>
@@ -221,8 +217,8 @@ export function StoreSettingsForm({
           maxLength={20}
           required
           value={supportPhone}
-          readOnly={disabled}
-          onChange={(event) => setSupportPhone(event.target.value)}
+          readOnly={disabled || pending}
+          onChange={(event) => draft.change("supportPhone", event.target.value)}
           aria-invalid={fieldError === "supportPhone" || undefined}
         />
       </div>
@@ -230,16 +226,17 @@ export function StoreSettingsForm({
         storeId={storeId}
         kind="store_cover"
         currentMediaId={coverMediaId}
-        onUploaded={setCoverMediaId}
+        onPendingChange={setCoverPending}
+        onUploaded={(value) => draft.change("coverMediaId", value)}
         copy={common}
         errors={errors}
         csrf={csrf}
         label={copy.cover}
         hint={copy.coverHint}
-        disabled={disabled || pending}
+        disabled={!online || disabled || pending}
       />
       {coverMediaId ? (
-        <button className="button button-secondary" type="button" onClick={() => setCoverMediaId(null)} disabled={disabled || pending}>
+        <button className="button button-secondary" type="button" onClick={() => draft.change("coverMediaId", null)} disabled={disabled || pending}>
           {common.remove}
         </button>
       ) : null}
@@ -255,7 +252,7 @@ export function StoreSettingsForm({
                 id="store-locale"
                 disabled={disabled || pending}
                 value={defaultLocale}
-                onChange={(event) => setDefaultLocale(event.target.value as "ar" | "en")}
+                onChange={(event) => draft.change("defaultLocale", event.target.value as "ar" | "en")}
               >
                 <option value="ar">{labels.locale.ar}</option>
                 <option value="en">{labels.locale.en}</option>
@@ -282,7 +279,7 @@ export function StoreSettingsForm({
                     <input type="checkbox" checked={required || !hiddenEntries.includes(entry)}
                       disabled={required} onChange={(event) => {
                         const visible = event.target.checked;
-                        setHiddenEntries((previous) => visible ? previous.filter((item) => item !== entry) : [...previous, entry]);
+                        draft.change("hiddenEntries", visible ? hiddenEntries.filter((item) => item !== entry) : [...hiddenEntries, entry]);
                       }} />
                     {label}
                   </label>
@@ -300,7 +297,7 @@ export function StoreSettingsForm({
             <div className="field">
               <label htmlFor="telegram-categories">{ar ? "طريقة عرض الأقسام" : "Category layout"}</label>
               <select id="telegram-categories" value={categoryLayout}
-                onChange={(event) => setCategoryLayout(event.target.value === "expanded" ? "expanded" : "grouped")}>
+                onChange={(event) => draft.change("categoryLayout", event.target.value === "expanded" ? "expanded" : "grouped")}>
                 <option value="grouped">{ar ? "داخل زر الأقسام" : "Group under Categories"}</option>
                 <option value="expanded">{ar ? "عرض الأقسام مباشرة" : "List on home"}</option>
               </select>
@@ -309,7 +306,7 @@ export function StoreSettingsForm({
           <StorefrontLabelsEditor
             locale={locale}
             value={labelOverrides}
-            onChange={setLabelOverrides}
+            onChange={(value) => draft.change("labelOverrides", value)}
             order={order}
             hiddenEntries={hiddenEntries}
             disabled={disabled || pending}
@@ -319,7 +316,7 @@ export function StoreSettingsForm({
             <label htmlFor="telegram-display">{ar ? "طريقة العرض في Telegram" : "Telegram display mode"}</label>
             <select id="telegram-display" value={telegramStorefrontMode}
               disabled={disabled || pending} aria-describedby="telegram-display-hint"
-              onChange={(event) => setTelegramStorefrontMode(event.target.value === "smart" ? "smart" : "classic")}>
+              onChange={(event) => draft.change("telegramStorefrontMode", event.target.value === "smart" ? "smart" : "classic")}>
               <option value="classic">{ar ? "كلاسيكي" : "Classic"}</option>
               <option value="smart">{ar ? "ذكي" : "Smart"}</option>
             </select>
@@ -334,7 +331,7 @@ export function StoreSettingsForm({
           <div className="field">
             <label htmlFor="inquiry-recipient">{locale === "ar" ? "مستلم استفسارات المنتجات (إشعار قديم أحادي الاتجاه)" : "Product inquiry recipient (legacy one-way alert)"}</label>
             <select id="inquiry-recipient" value={inquiryRecipient} disabled={disabled || pending}
-              onChange={(event) => setInquiryRecipient(event.target.value === "notification" ? "notification" : "storefront")}>
+              onChange={(event) => draft.change("inquiryRecipient", event.target.value === "notification" ? "notification" : "storefront")}>
               <option value="storefront">{locale === "ar" ? "الحساب المرتبط ببوت المتجر" : "Account linked to the storefront bot"}</option>
               <option value="notification">{locale === "ar" ? "الحساب المرتبط ببوت الإشعارات" : "Account linked to the notification bot"}</option>
             </select>
@@ -351,9 +348,10 @@ export function StoreSettingsForm({
         </div>
       </details>
 
+      {draft.dirty ? <p className="form-note">{ar ? "تعديلات غير محفوظة. تظل هنا أثناء تنقلك داخل المتجر." : "Unsaved changes stay here while you browse this store."} · <button className="text-link" type="button" disabled={pending || coverPending} onClick={() => { draft.accept(initial, settings.settingsRevision); setError(null); setStatus(null); }}>{ar ? "تجاهل التعديلات" : "Discard changes"}</button></p> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
-      <button className="button" type="submit" disabled={disabled || pending}>
+      <button className="button" type="submit" disabled={!online || disabled || pending || coverPending}>
         {pending ? common.saving : copy.save}
       </button>
       <p className="form-note">{copy.previewNote}</p>

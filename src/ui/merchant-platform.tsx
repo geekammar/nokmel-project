@@ -2,10 +2,13 @@
 
 import {
   createContext, useContext, useEffect, useId, useRef, useState,
-  type ReactNode, useSyncExternalStore,
+  type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
-import { readCookie } from "./api";
+import styles from "./merchant-platform.module.css";
+import { useMerchantOnline } from "./merchant-online";
+import { checkMerchantResume } from "./merchant-resume";
+import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
+import { hasPendingStoreWrite, readCookie } from "./api";
 import { CSRF_COOKIE } from "@/shared/cookies";
 import type { Locale } from "@/i18n/locale";
 
@@ -14,20 +17,30 @@ type InstallMode = "unavailable" | "manual" | "ios" | "native" | "installed";
 const Install = createContext<{ mode: InstallMode; prompt(): Promise<void> } | null>(null);
 const labels = {
   ar: {
-    install: "تثبيت لوحة التاجر", help: "إضافة إلى الشاشة الرئيسية",
-    manual: "افتح قائمة المتصفح واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» إذا كان الخيار متاحًا. يمكنك الاستمرار في المتصفح.",
-    ios: "في Safari، اضغط «مشاركة»، ثم «إضافة إلى الشاشة الرئيسية».",
+    install: "تثبيت لوحة التاجر", help: "طريقة التثبيت على الهاتف",
+    manual: "افتح قائمة المتصفح واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» إذا كان الخيار متاحًا. لو فتحت اللوحة من تيليجرام ولم تجد الخيار، افتح الرابط في متصفح هاتفك. التثبيت اختياري.",
+    ios: "افتح الرابط في Safari، ثم اضغط «مشاركة» واختر «إضافة إلى الشاشة الرئيسية» إن كان الخيار متاحًا.",
     offline: "أنت غير متصل. انتظر عودة الاتصال قبل الحفظ أو الإرسال.",
     restored: "عاد الاتصال. راجع حالة أي عملية لم تتأكد نتيجتها قبل تكرارها.",
+    update: "يتوفر إصدار آخر من اللوحة. أكمل عملك واحفظه قبل إعادة الفتح.",
+    reopen: "إعادة فتح اللوحة", confirmReopen: "إعادة فتح اللوحة الآن؟ ستفقد أي تعديلات لم تحفظها.",
+    waiting: "انتظر حتى تعرف نتيجة الحفظ أو الإرسال قبل إعادة فتح اللوحة.",
     dismiss: "إغلاق",
+    unverified: "تعذّر التأكد من إمكانية الوصول للمتجر. تعديلاتك ما زالت موجودة في هذا التبويب.",
+    retry: "حاول مرة أخرى",
   },
   en: {
-    install: "Install merchant dashboard", help: "Add to Home Screen",
-    manual: "In your browser menu, choose Install app or Add to Home Screen if available. You can keep using the browser.",
-    ios: "In Safari, tap Share, then Add to Home Screen.",
+    install: "Install merchant dashboard", help: "How to install on your phone",
+    manual: "In your browser menu, choose Install app or Add to Home Screen if available. If you opened the dashboard in Telegram and don’t see the option, open the link in your phone’s browser. Installing is optional.",
+    ios: "Open the link in Safari, tap Share, then choose Add to Home Screen if available.",
     offline: "You’re offline. Wait for a connection before saving or sending.",
     restored: "Back online. Check the status of any unconfirmed action before trying it again.",
+    update: "The dashboard version has changed. Finish and save your work before reopening it.",
+    reopen: "Reopen dashboard", confirmReopen: "Reopen now? Changes you haven’t saved will be lost.",
+    waiting: "Wait for the current save or send to finish before reopening the dashboard.",
     dismiss: "Dismiss",
+    unverified: "Couldn’t verify access. Your changes are still in this tab.",
+    retry: "Try again",
   },
 } as const;
 
@@ -43,21 +56,18 @@ function fallbackMode(): InstallMode {
   return isAppleMobile() ? "ios" : "manual";
 }
 
-function subscribeOnline(listener: () => void) {
-  window.addEventListener("online", listener);
-  window.addEventListener("offline", listener);
-  return () => {
-    window.removeEventListener("online", listener);
-    window.removeEventListener("offline", listener);
-  };
-}
-
-export function MerchantPlatform({ locale, children }: { locale: Locale; children: ReactNode }) {
-  const router = useRouter();
+export function MerchantPlatform({ locale, revision, children }: { locale: Locale; revision: string | null; children: ReactNode }) {
+  const retryAccess = useRef<() => void>(() => {});
   const prompt = useRef<InstallEvent | null>(null);
   const [mode, setMode] = useState<InstallMode>("unavailable");
-  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+  const online = useMerchantOnline();
+  // An RSC refresh after a rollout must not discard in-progress work. Offer a
+  // fresh document only on explicit user action; the same check covers rollback.
+  const [openedRevision] = useState(revision);
+  const [serverRevision, setServerRevision] = useState<string | null>(null);
+  const updateAvailable = !!openedRevision && (serverRevision ?? revision) !== openedRevision;
   const [reconnected, setReconnected] = useState(false);
+  const [accessUnverified, setAccessUnverified] = useState(false);
   const copy = labels[locale];
 
   useEffect(() => {
@@ -85,33 +95,75 @@ export function MerchantPlatform({ locale, children }: { locale: Locale; childre
 
   useEffect(() => {
     const initialCsrf = readCookie(CSRF_COOKIE);
-    const resume = () => {
-      // Mutation outcomes are reconciled by the existing server writers. Never
-      // queue/replay a form here or reload its inputs for a normal reconnect.
-      if (initialCsrf !== readCookie(CSRF_COOKIE)) window.location.reload();
-      else if (navigator.onLine) router.refresh();
+    let active = true;
+    let current: AbortController | null = null;
+    const reauthorizeDocument = () => {
+      redactMerchantTabDrafts();
+      document.documentElement.style.visibility = "hidden";
+      window.location.reload();
     };
-    const reconnect = () => { setReconnected(true); resume(); };
-    const visible = () => { if (document.visibilityState === "visible") resume(); };
+    const resume = async () => {
+      if (initialCsrf !== readCookie(CSRF_COOKIE)) {
+        reauthorizeDocument();
+        return;
+      }
+      if (!navigator.onLine || current) return;
+      const request = new AbortController();
+      current = request;
+      const path = window.location.pathname;
+      const timeout = window.setTimeout(() => request.abort(), 5000);
+      try {
+        // Even after a matching health check, a rollout may replace the
+        // server between requests. Never use a lifecycle RSC refresh here.
+        const result = await checkMerchantResume(fetch, path, openedRevision, request.signal);
+        if (!active) return;
+        if (initialCsrf !== readCookie(CSRF_COOKIE)) {
+          reauthorizeDocument();
+          return;
+        }
+        if (window.location.pathname !== path) return;
+        if (result.revision) setServerRevision(result.revision);
+        if (result.access === "denied") {
+          reauthorizeDocument();
+          return;
+        }
+        // Keep the mounted draft private and retryable when no authoritative
+        // answer arrives. Already-open offline input remains usable.
+        if (navigator.onLine) setAccessUnverified(result.access !== "allowed");
+      } finally {
+        window.clearTimeout(timeout);
+        request.abort();
+        current = null;
+      }
+    };
+    retryAccess.current = () => { void resume(); };
+    const reconnect = () => { setReconnected(true); void resume(); };
+    const visible = () => { if (document.visibilityState === "visible") void resume(); };
     const hideSnapshot = (event: PageTransitionEvent) => {
       if (event.persisted) document.documentElement.style.visibility = "hidden";
     };
     const restore = (event: PageTransitionEvent) => {
       // History restored a whole private document, not React state; require a
       // new authorized request before displaying that snapshot again.
-      if (event.persisted) window.location.reload();
+      if (event.persisted) {
+        if (initialCsrf !== readCookie(CSRF_COOKIE)) redactMerchantTabDrafts();
+        window.location.reload();
+      }
     };
     window.addEventListener("online", reconnect);
     window.addEventListener("pagehide", hideSnapshot);
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", visible);
     return () => {
+      active = false;
+      current?.abort();
+      retryAccess.current = () => {};
       window.removeEventListener("online", reconnect);
       window.removeEventListener("pagehide", hideSnapshot);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [router]);
+  }, [openedRevision]);
 
   async function askToInstall() {
     const event = prompt.current;
@@ -123,12 +175,22 @@ export function MerchantPlatform({ locale, children }: { locale: Locale; childre
   }
 
   return <Install.Provider value={{ mode, prompt: askToInstall }}>
-    {!online || reconnected ? <aside className="panel" role="status">
-      {!online ? copy.offline : <>{copy.restored}{" "}
+    {!online || reconnected || updateAvailable ? <aside className={styles.notice} role="status" aria-live="polite">
+      {!online ? copy.offline : updateAvailable ? <>{copy.update}{" "}
+        <button type="button" className="button button-secondary" onClick={() => {
+          if (hasPendingStoreWrite()) { window.alert(copy.waiting); return; }
+          if (window.confirm(copy.confirmReopen)) window.location.reload();
+        }}>{copy.reopen}</button>
+      </> : <>{copy.restored}{" "}
         <button type="button" className="button button-secondary" onClick={() => setReconnected(false)}>{copy.dismiss}</button>
       </>}
     </aside> : null}
-    {children}
+    {accessUnverified ? <section className={styles.access} role="status">
+      <p>{copy.unverified}</p>
+      <button type="button" className="button button-secondary" disabled={!online}
+        onClick={() => retryAccess.current()}>{copy.retry}</button>
+    </section> : null}
+    <div className={accessUnverified ? undefined : styles.workspace} hidden={accessUnverified}>{children}</div>
   </Install.Provider>;
 }
 

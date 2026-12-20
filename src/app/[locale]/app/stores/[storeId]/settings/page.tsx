@@ -169,8 +169,8 @@ export default async function MerchantSettingsPage({
           </ul>
         </section>
       ))}
-      <details id="section-help" className={`panel ${styles.help}`}>
-        <summary><h2>{copy.help}</h2></summary>
+      <section id="section-help" tabIndex={-1} className={`panel ${styles.group}`} aria-labelledby="help-title">
+        <h2 id="help-title">{copy.help}</h2>
         {store.status === "suspended" ? (
           <p className="form-note">{copy.suspendedHelp}</p>
         ) : (
@@ -191,7 +191,7 @@ export default async function MerchantSettingsPage({
             ) : null}
           </ul>
         )}
-      </details>
+      </section>
     </div>
   );
 }

@@ -56,6 +56,7 @@ export type PaymentsCopy = {
     reviewedAt: string;
     reviewer: string;
     reason: string;
+    reasonHint: string;
     decision: string;
     verify: string;
     reject: string;
@@ -129,6 +130,7 @@ const ar: PaymentsCopy = {
     reviewedAt: "وقت المراجعة",
     reviewer: "المراجع",
     reason: "سبب القرار",
+    reasonHint: "اكتب سببًا من 3 أحرف على الأقل لتأكيد القرار.",
     decision: "القرار",
     verify: "اعتماد التحويل",
     reject: "رفض التحويل",
@@ -220,6 +222,7 @@ const en: PaymentsCopy = {
     reviewedAt: "Reviewed",
     reviewer: "Reviewer",
     reason: "Decision reason",
+    reasonHint: "Enter at least 3 characters to confirm your decision.",
     decision: "Decision",
     verify: "Verify transfer",
     reject: "Reject transfer",

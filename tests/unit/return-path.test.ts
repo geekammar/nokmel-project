@@ -97,7 +97,13 @@ test("preserves the conversation pagination context after login", () => {
   const inbox = "/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/conversations";
   const thread = inbox + "/7a0bc9d0-2c6e-4d5a-8f2b-222222222222";
   for (const path of [
+    inbox + "?view=waiting",
+    inbox + "?view=waiting&cursor=abc-_123",
     inbox + "?cursor=abc-_123",
+    thread + "?inboxView=waiting",
+    thread + "?cursor=abc&inboxView=waiting",
+    thread + "?inboxCursor=abc&inboxView=waiting",
+    thread + "?cursor=abc&inboxCursor=def&inboxView=waiting",
     thread + "?cursor=abc-_123",
     thread + "?inboxCursor=def",
     thread + "?cursor=abc-_123&inboxCursor=def",
@@ -105,6 +111,10 @@ test("preserves the conversation pagination context after login", () => {
     expect(assertReturnPath(path, "en")).toBe(path);
     expect(assertReturnPath(path, "ar")).toBeNull();
   }
+  for (const invalid of [
+    inbox + "?view=all", inbox + "?inboxView=waiting", inbox + "?view=waiting&view=waiting",
+    thread + "?view=waiting", thread + "?inboxView=other", thread + "?inboxView=waiting&next=bad",
+  ]) expect(assertReturnPath(invalid, "en")).toBeNull();
   expect(assertReturnPath(inbox + "?inboxCursor=def", "en")).toBeNull();
   expect(assertReturnPath(thread + "?cursor=def&cursor=abc", "en")).toBeNull();
   expect(assertReturnPath(thread + "?cursor=abc&view=attention", "en")).toBeNull();

@@ -171,25 +171,29 @@ export function DraftSetupSection({
 
   return (
     <div className="home-stack">
-      <Link className="home-card home-card-next" href={next.href}>
+      <Link className="home-card home-card-next" href={next.href} aria-current="step">
         <span className="home-card-kicker">{setup.nextStepTitle}</span>
         <span className="home-card-title">{nextTexts.label}</span>
         <span className="home-card-detail">{nextTexts.detail}</span>
+        {next.key === "storefrontBot" ? (
+          <span className={`home-step-state home-step-bot-${model.steps.botState}`}>
+            {setup.botState[model.steps.botState]}
+          </span>
+        ) : null}
         <span className="home-card-action">{nextTexts.action}</span>
       </Link>
 
       <section className="panel" aria-labelledby="home-setup-title">
         <h2 id="home-setup-title">{setup.stepsTitle}</h2>
         <ol className="home-step-list">
-          {rows.map((row) => (
+          {rows.filter((row) => !row.current).map((row) => (
             <li key={row.key}>
               <Link
-                className={`home-step home-step-${row.done ? "done" : row.current ? "current" : "pending"}`}
+                className={`home-step home-step-${row.done ? "done" : "pending"}`}
                 href={row.href}
-                aria-current={row.current ? "step" : undefined}
               >
                 <span className="home-step-icon" aria-hidden="true">
-                  <StepIcon state={row.done ? "done" : row.current ? "current" : "pending"} />
+                  <StepIcon state={row.done ? "done" : "pending"} />
                 </span>
                 <span className="home-step-main">
                   <span className="home-step-label">{row.label}</span>

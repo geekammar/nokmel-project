@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   resolveStorefrontLabels,
   storefrontLabelKeys,
@@ -18,6 +18,7 @@ const editorCopy = {
     sectionTitle: "تخصيص مسميات واجهة المتجر",
     sectionHint: "اكتب المسميات التي يراها العميل. اترك الحقل فارغًا أو استخدم زر الاستعادة ليعود النص الافتراضي لـ نكمل. الحفظ لا يغيّر السلة أو الطلبات.",
     optional: "اختياري",
+    customized: "مخصّص",
     arabic: "العربية",
     english: "English",
     defaultLabel: "الافتراضي",
@@ -79,6 +80,7 @@ const editorCopy = {
     sectionTitle: "Storefront label customization",
     sectionHint: "Write the labels buyers see. Leave a field empty or use reset to inherit Nokmel's default. Saving never changes carts or orders.",
     optional: "Optional",
+    customized: "Customized",
     arabic: "العربية",
     english: "English",
     defaultLabel: "Default",
@@ -312,6 +314,17 @@ export function StorefrontLabelsEditor({
   const [previewLocale, setPreviewLocale] = useState<StorefrontLabelLocale>(locale);
   const [surface, setSurface] = useState<PreviewSurface>("home");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const container = useRef<HTMLElement>(null);
+  // A validation response may concern a row the merchant has since collapsed.
+  useEffect(() => {
+    if (!errorField?.startsWith("storefrontLabelOverrides")) return;
+    const invalid = container.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    if (!invalid) return;
+    for (let node = invalid.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+    invalid.focus();
+  }, [errorField]);
   const labels = useMemo(() => resolveStorefrontLabels(value, previewLocale), [value, previewLocale]);
   const hasAnyOverride = Object.values(value).some((labelsByLocale) =>
     labelsByLocale && Object.keys(labelsByLocale).length > 0);
@@ -323,7 +336,7 @@ export function StorefrontLabelsEditor({
   }
 
   return (
-    <section className="storefront-label-editor" aria-labelledby="storefront-labels-title">
+    <section ref={container} className="storefront-label-editor" aria-labelledby="storefront-labels-title">
       <div className="storefront-label-heading">
         <div>
           <h3 id="storefront-labels-title">{copy.sectionTitle}</h3>
@@ -338,12 +351,12 @@ export function StorefrontLabelsEditor({
           const arValue = value.ar?.[key] ?? "";
           const enValue = value.en?.[key] ?? "";
           return (
-            <div className="storefront-label-row" key={key}>
+            <details className="storefront-label-row" key={key}>
+              <summary>
+                {copy.labelNames[key]}{arValue || enValue ? <small> · {copy.customized}</small> : null}
+              </summary>
               <div className="storefront-label-row-heading">
-                <div>
-                  <strong>{copy.labelNames[key]}</strong>
-                  <p className="form-note">{copy.labelHints[key]}</p>
-                </div>
+                <p className="form-note">{copy.labelHints[key]}</p>
                 <button
                   className="button button-secondary button-compact"
                   type="button"
@@ -392,7 +405,7 @@ export function StorefrontLabelsEditor({
               {fieldErrorFor(errorField, "ar", key) || fieldErrorFor(errorField, "en", key) ? (
                 <p className="form-error" role="alert">{copy.fieldError}</p>
               ) : null}
-            </div>
+            </details>
           );
         })}
       </div>

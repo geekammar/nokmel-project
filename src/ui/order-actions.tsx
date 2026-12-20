@@ -176,12 +176,12 @@ export function OrderActions({
               />
             </div>
           </div>
-          <button className="button" type="submit" disabled={disabled}>
+          <button className="button" type="submit" disabled={disabled || !gate.online}>
             {pending === "ship" ? actions.saving : action === "retry_delivery" ? actions.retryDelivery : actions.shipNow}
           </button>
         </form>
       ) : primary ? (
-        <button className="button" type="button" disabled={disabled} onClick={() => void run(primary)}>
+        <button className="button" type="button" disabled={disabled || !gate.online} onClick={() => void run(primary)}>
           {pending === primary
             ? actions.saving
             : primary === "collect"
@@ -229,7 +229,7 @@ export function OrderActions({
               <button
                 className="button button-small button-secondary"
                 type="submit"
-                disabled={disabled || (extra.required && !extraValue.trim())}
+                disabled={disabled || !gate.online || (extra.required && !extraValue.trim())}
               >
                 {pending === extraCommand ? actions.saving : extra.submit}
               </button>

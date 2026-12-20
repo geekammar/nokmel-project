@@ -59,11 +59,30 @@ export async function getJson<T>(
   return parseResponse<T>(response);
 }
 
+// Memory only. Used by the voluntary release-reopen action, never for retries.
+let pendingStoreWrites = 0;
+export function hasPendingStoreWrite(): boolean { return pendingStoreWrites > 0; }
+
 export async function postJson<T>(
   url: string,
   body: unknown,
   options: { csrf?: string; timeoutMs?: number } = {},
 ): Promise<T> {
+  // A known-offline attempt is different from losing a response after sending.
+  // Block merchant writes before fetch; never queue or replay them on reconnect.
+  if (url.startsWith("/api/stores/") && typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new ApiClientError("offline_before_send");
+  }
+  const storeWrite = url.startsWith("/api/stores/");
+  if (storeWrite) pendingStoreWrites += 1;
+  try {
+    return await sendJson<T>(url, body, options);
+  } finally {
+    if (storeWrite) pendingStoreWrites -= 1;
+  }
+}
+
+async function sendJson<T>(url: string, body: unknown, options: { csrf?: string; timeoutMs?: number }): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (options.csrf) headers["x-nokmel-csrf"] = options.csrf;
   let response: Response;

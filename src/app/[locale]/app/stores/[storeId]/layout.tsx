@@ -10,6 +10,7 @@ import { conversationsEnabled } from "@/modules/conversations";
 import { isStoreRouteUnavailable } from "../../../_lib/store-route-unavailable";
 import { getStoreSettings, listStoresForMerchant } from "@/modules/stores";
 import { CSRF_COOKIE } from "@/shared/cookies";
+import { WorkspaceDrafts } from "@/ui/workspace-drafts";
 import { RouteFocus } from "@/ui/route-focus";
 import { StoreHeader } from "@/ui/store-header";
 import { StoreNav } from "@/ui/store-nav";
@@ -82,7 +83,7 @@ export default async function StoreWorkspaceLayout({
           showConversations={conversationsEnabled(storeId)}
         />
         <main id="store-main" className="store-main" tabIndex={-1}>
-          {children}
+          <WorkspaceDrafts key={`${principal?.userId ?? "guest"}:${storeId}`}>{children}</WorkspaceDrafts>
         </main>
       </div>
     </div>

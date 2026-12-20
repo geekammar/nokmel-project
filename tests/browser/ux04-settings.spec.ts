@@ -1,3 +1,4 @@
+import { reconnectMerchant } from "./fixtures/merchant-offline";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -86,6 +87,63 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
     (node) => getComputedStyle(node).fontWeight,
   );
   expect(Number(weight)).toBe(600);
+});
+
+test("mobile merchant can leave and return to unsaved settings, then discard them", async ({ page }) => {
+  test.setTimeout(120_000); // Two full settings round trips, plus an intercepted cover upload.
+  await page.setViewportSize({ width: 360, height: 640 });
+  await login(page, "merchant-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  const base = `/en/app/stores/${storeIdOf(page)}`;
+  await page.goto(base + "/settings/storefront");
+  await waitForHydration(page);
+  const name = page.locator("#store-name-en");
+  const savedName = await name.inputValue();
+  let releaseCover!: () => void;
+  const hold = new Promise<void>(resolve => { releaseCover = resolve; });
+  await page.route("**/api/stores/*/media", async route => {
+    await hold;
+    await route.fulfill({ json: { media: { id: "11111111-1111-4111-8111-111111111111", visibility: "private" } } });
+  });
+  const started = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/media"));
+  await page.locator('input[type="file"]').setInputFiles("tests/fixtures/catalog-cover.png");
+  await started;
+  await name.fill("Unsaved test merchant name");
+  releaseCover();
+  await expect(page.locator("img.media-preview")).toHaveAttribute("src", /11111111-1111-4111-8111-111111111111$/);
+  await expect(name).toHaveValue("Unsaved test merchant name");
+  await page.locator(`a[href="${base}/preview"]`).first().click();
+  await expect(page).toHaveURL(base + "/preview");
+  await page.goBack();
+  await expect(name).toHaveValue("Unsaved test merchant name");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(name).toHaveValue(savedName);
+
+  await page.goto(base + "/settings/shipping");
+  await waitForHydration(page);
+  await page.getByRole("radio", { name: /Store pickup/ }).check();
+  const instructions = page.locator("#pickup-instructions-en");
+  await instructions.fill("Pick up after 3");
+  await page.locator(".store-nav a").first().click();
+  await expect(page).not.toHaveURL(base + "/settings/shipping");
+  await page.goBack();
+  await expect(instructions).toHaveValue("Pick up after 3");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await page.getByRole("radio", { name: /Delivery/ }).check();
+  await page.getByRole("radio", { name: /^Fixed shipping fee/ }).check();
+  const fee = page.locator("#fixed-fee");
+  await page.context().setOffline(true);
+  await expect(page.getByRole("button", { name: "Save shipping & fulfillment" })).toBeDisabled();
+  await expect(fee).toBeEditable();
+  await fee.fill("١٢٫٥٠");
+  await page.context().setOffline(false);
+  await expect(page.getByRole("button", { name: "Save shipping & fulfillment" })).toBeEnabled();
+  await expect(fee).toHaveValue("١٢٫٥٠");
+  await fee.fill("1.2.3");
+  await page.getByRole("button", { name: "Save shipping & fulfillment" }).click();
+  await expect(fee).toBeFocused();
+  await expect(fee).toHaveAttribute("aria-describedby", "fixed-fee-error");
+  await expect(page.locator("#fixed-fee-error")).toBeVisible();
 });
 
 test("shipping & fulfillment explains delivery and pickup and fits a mobile viewport", async ({ page }) => {
@@ -294,10 +352,10 @@ test("storefront shows identity first with language and Telegram buttons under a
   // Advanced options are collapsed by default and contain the alternate
   // language and the Telegram buttons.
   const advanced = page.locator(".advanced-options");
-  await expect(advanced.locator("summary")).toHaveText("خيارات متقدمة");
+  await expect(advanced.locator(":scope > summary")).toHaveText("خيارات متقدمة");
   await expect(page.locator("#store-locale")).not.toBeVisible();
   await expect(page.getByText("أزرار الرئيسية في Telegram")).not.toBeVisible();
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   await expect(page.locator("#store-locale")).toBeVisible();
   await expect(page.getByText("أزرار الرئيسية في Telegram")).toBeVisible();
   await expect(page.locator("#inquiry-recipient")).toBeVisible();
@@ -371,6 +429,11 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await expect(editor.getByRole("heading", { name: "Storefront label customization" })).toBeVisible();
   const cartRow = editor.locator(".storefront-label-row", { hasText: "Cart term" });
   const checkoutRow = editor.locator(".storefront-label-row", { hasText: "Start checkout button" });
+  await expect(editor.locator(".storefront-label-row")).toHaveCount(10);
+  await expect(editor.getByRole("textbox")).toHaveCount(0);
+  await cartRow.locator("summary").click();
+  await expect(editor.getByRole("textbox")).toHaveCount(2);
+  await checkoutRow.locator("summary").click();
   await expect(cartRow.getByText("Default: Cart", { exact: false })).toBeVisible();
   await cartRow.getByLabel("English").fill("Bag");
   await cartRow.getByLabel("العربية").fill("الحقيبة");
@@ -392,6 +455,8 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await page.reload();
   await waitForHydration(page);
   await page.locator(".advanced-options > summary").click();
+  await cartRow.locator("summary").click();
+  await checkoutRow.locator("summary").click();
   await expect(cartRow.getByLabel("English")).toHaveValue("Bag");
   await expect(cartRow.getByLabel("العربية")).toHaveValue("الحقيبة");
   await expect(checkoutRow.getByLabel("English")).toHaveValue("Start order");
@@ -404,6 +469,8 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await page.reload();
   await waitForHydration(page);
   await page.locator(".advanced-options > summary").click();
+  await cartRow.locator("summary").click();
+  await checkoutRow.locator("summary").click();
   await expect(cartRow.getByLabel("English")).toHaveValue("");
 
   page.once("dialog", (dialog) => dialog.accept());
@@ -413,6 +480,8 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await page.reload();
   await waitForHydration(page);
   await page.locator(".advanced-options > summary").click();
+  await cartRow.locator("summary").click();
+  await checkoutRow.locator("summary").click();
   await expect(cartRow.getByLabel("English")).toHaveValue("");
   await expect(checkoutRow.getByLabel("English")).toHaveValue("");
   await expectNoHorizontalScroll(page, 360);
@@ -576,7 +645,7 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   await shippingPage.screenshot({ path: "docs/evidence/ux04/shipping-ar-360.png", fullPage: true });
   await shippingPage.goto(`/ar/app/stores/${shippingStoreId}/settings/storefront`);
   await waitForHydration(shippingPage);
-  await shippingPage.locator(".advanced-options summary").click();
+  await shippingPage.locator(".advanced-options > summary").click();
   for (const width of [360, 768, 1280]) {
     await shippingPage.setViewportSize({ width, height: 800 });
     await expectNoHorizontalScroll(shippingPage, width);
@@ -635,7 +704,7 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   await ordersContext.close();
 });
 
-test("WEB-01: an offline save keeps the input and offers a network-specific retry", async ({ page }) => {
+test("WEB-01: offline editing preserves inputs and waits for an explicit connected save", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-e@example.test", "ar");
   await openStore(page, "Store E", "ar");
@@ -645,18 +714,30 @@ test("WEB-01: an offline save keeps the input and offers a network-specific retr
 
   const greeting = page.getByLabel("ترحيب المتجر بالعربية");
   const original = await greeting.inputValue();
-  await greeting.fill(`${original} `);
-  await greeting.fill(original);
+  const save = page.getByRole("button", { name: "حفظ الإعدادات" });
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === `/api/stores/${storeId}/settings`) {
+      writes.push(request.url());
+    }
+  });
   await page.context().setOffline(true);
-  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
-  await expect(page.getByText(/تعذّر الاتصال بالخادم/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "أنت غير متصل" })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const edited = `${original}!`;
+  await greeting.fill(edited);
+  await expect(greeting).toHaveValue(edited);
   await expect(page.getByText("حدث خطأ غير متوقع. أعد المحاولة لاحقًا.")).toHaveCount(0);
-  await expect(greeting).toHaveValue(original);
   await expect(page.getByLabel("هاتف الدعم")).toHaveValue("+201000000008");
+  expect(writes).toHaveLength(0);
 
-  await page.context().setOffline(false);
-  await page.getByRole("button", { name: "حفظ الإعدادات" }).click();
+  await reconnectMerchant(page, storeId);
+  await expect(save).toBeEnabled();
+  await expect(greeting).toHaveValue(edited);
+  expect(writes).toHaveLength(0);
+  await save.click();
   await expect(page.getByText("تم حفظ إعدادات المتجر.")).toBeVisible();
+  expect(writes).toHaveLength(1);
 });
 
 test("WEB-01: unknown and other merchants' stores share one localized 404 with a safe way back", async ({ browser }) => {

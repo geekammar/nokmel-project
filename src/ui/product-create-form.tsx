@@ -2,6 +2,7 @@
 
 import { localizedCategoryName } from "@/shared/category-name";
 import Link from "next/link";
+import { useMerchantOnline } from "./merchant-online";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -105,6 +106,7 @@ export function ProductCreateForm({
   primaryLocale: ContentLocale;
 }) {
   const router = useRouter();
+  const online = useMerchantOnline();
   const draftKey = `nokmel:quick-product:${userId}:${storeId}`;
   const recoveryKey = draftKey + ":recovery";
   const draftImagesKey = draftKey + ":images";
@@ -192,7 +194,7 @@ export function ProductCreateForm({
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || disabled || corruptRecovery || mismatchedPrice || lock.current) return;
+    if (!online || !ready || disabled || corruptRecovery || mismatchedPrice || lock.current) return;
     let current = attempt;
     if (!current) {
       const priceMinor = parseMoneyInput(draft.price);
@@ -355,7 +357,7 @@ export function ProductCreateForm({
             )}
           </div>
         </fieldset>
-        <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={readonly} />
+        <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={!online || readonly} />
         {fieldError("imageMediaIds", "new-product-gallery")}
         <details className="advanced-options" ref={details}>
           <summary>{f.detailsTitle}</summary>
@@ -474,7 +476,7 @@ export function ProductCreateForm({
         <div className="button-row product-create-actions">
           {attempt && !busy ? (
             <>
-              <button className="button" type="submit" disabled={disabled || !ready || mismatchedPrice}>
+              <button className="button" type="submit" disabled={!online || disabled || !ready || mismatchedPrice}>
                 {f.retry}
               </button>
               {attempt.saved && (
@@ -493,14 +495,14 @@ export function ProductCreateForm({
             </>
           ) : (
             <>
-              <button className="button" type="submit" value="publish" disabled={readonly || gallery.blocked}>
+              <button className="button" type="submit" value="publish" disabled={!online || readonly || gallery.blocked}>
                 {busy && attempt?.intent === "publish" ? common.saving : f.addPublish}
               </button>
               <button
                 className="button button-secondary"
                 type="submit"
                 value="draft"
-                disabled={readonly || gallery.blocked}
+                disabled={!online || readonly || gallery.blocked}
               >
                 {busy && attempt?.intent === "draft" ? common.saving : f.saveDraft}
               </button>
