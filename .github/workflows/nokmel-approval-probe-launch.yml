@@ -1,0 +1,62 @@
+name: One-time approval probe launcher
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/nokmel-approval-probe-launch.yml']
+
+permissions: {}
+
+jobs:
+  dispatch-probe:
+    # Configure and independently verify the empty, protected probe Environment
+    # before merging this file. Never dispatch this workflow manually.
+    if: >-
+      github.repository_id == '1476948305' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.event.before == '8494226390e169a1e092137acc0366f1a053a5da' &&
+      !github.event.forced &&
+      !github.event.deleted &&
+      github.run_attempt == '1' &&
+      github.workflow_ref == 'geekammar/nokmel-project/.github/workflows/nokmel-approval-probe-launch.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch only the secret-free proof
+        shell: bash
+        env:
+          REQUEST_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${RUNNER_DEBUG:-}" || ! "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ || -z "$REQUEST_TOKEN" ]]; then
+            printf '%s\n' 'Probe launcher precondition failed.' >&2
+            exit 1
+          fi
+
+          body=$(jq -cn --arg sha "$GITHUB_SHA" \
+            '{ref:"main", inputs:{expected_sha:$sha}}')
+          response=$(
+            printf 'Authorization: Bearer %s\n' "$REQUEST_TOKEN" |
+              curl -q --silent --show-error --fail --proto '=https' \
+                --connect-timeout 5 --max-time 20 --request POST \
+                --write-out '\n%{http_code}' \
+                --header @- \
+                --header 'Accept: application/vnd.github+json' \
+                --header 'Content-Type: application/json' \
+                --header 'X-GitHub-Api-Version: 2026-03-10' \
+                --data-binary "$body" \
+                'https://api.github.com/repos/geekammar/nokmel-project/actions/workflows/nokmel-approval-probe.yml/dispatches'
+          ) || { printf '%s\n' 'Probe dispatch did not return a successful response. Do not retry.' >&2; exit 1; }
+          unset REQUEST_TOKEN
+          [[ "${response##*$'\n'}" == '200' ]] \
+            || { printf '%s\n' 'Probe dispatch did not return HTTP 200. Verify without retrying.' >&2; exit 1; }
+          response=${response%$'\n'*}
+
+          probe_run_id=$(jq -er '.workflow_run_id | select(type == "number" and . > 0 and . == floor)' <<<"$response" 2>/dev/null) \
+            || { printf '%s\n' 'Probe dispatch outcome uncertain. Verify without retrying.' >&2; exit 1; }
+          [[ "$probe_run_id" =~ ^[0-9]+$ ]] || exit 1
+          printf 'Probe run: https://github.com/geekammar/nokmel-project/actions/runs/%s\n' "$probe_run_id"
