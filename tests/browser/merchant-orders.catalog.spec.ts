@@ -71,6 +71,7 @@ async function expectMobileHeaderContained(page: Page, locale: "ar" | "en", widt
     await expect(wordmark).toBeHidden();
   } else {
     await expect(wordmark).toBeVisible();
+    expect(await wordmark.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     const box = (await wordmark.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(brandBox!.x);
     expect(box.x + box.width).toBeLessThanOrEqual(brandBox!.x + brandBox!.width + 0.5);
