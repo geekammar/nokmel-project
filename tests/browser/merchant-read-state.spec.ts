@@ -11,7 +11,7 @@ for (const locale of ["ar", "en"] as const) {
     const origin = new URL(baseURL!).origin;
     const path = `/${locale}/app/stores/${store}/orders`;
     await context.addCookies([{
-      name: "__Host-nokmel_session", value: "synthetic-read-test", url: origin, secure: true, httpOnly: true,
+      name: "__Host-nokmel_session", value: "synthetic-read-test", domain: new URL(origin).hostname, path: "/", secure: true, httpOnly: true,
     }]);
     const writes: string[] = [];
     page.on("request", req => {
@@ -22,7 +22,7 @@ for (const locale of ["ar", "en"] as const) {
     await page.goto(path);
     const copy = merchantReadCopy[locale];
     await expect(page.getByRole("heading", { name: copy.title })).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveText(copy.error);
+    await expect(page.getByRole("region", { name: copy.title }).getByRole("alert")).toHaveText(copy.error);
     await expect(page.locator("body")).not.toContainText("DATABASE_URL");
     // Remove only the fake identity. A real retry must re-read the route and
     // obey its normal sign-in redirect instead of inventing successful data.
