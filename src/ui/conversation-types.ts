@@ -40,6 +40,7 @@ export type MessageDto = {
   parentId: string | null;
   createdAt: string;
   delivery: { status: DeliveryStatus; failure: DeliveryFailure | null };
+  canRetryDelivery?: boolean;
 };
 
 export type EndpointStatus =

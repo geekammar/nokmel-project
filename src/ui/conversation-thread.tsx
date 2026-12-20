@@ -40,7 +40,7 @@ type StatusResponse = {
 type Submission = { text: string; parentId: string; operationKey: string };
 type ReplyDraft = { text: string; replyToId: string | null; attempt: Submission | null };
 
-type Action = "send" | "close" | "reopen" | "older" | "refresh";
+type Action = "send" | "retryDelivery" | "close" | "reopen" | "older" | "refresh";
 type HistoryPosition = "latest" | { element: Element; offset: number };
 
 function truncate(value: string, limit: number): string {
@@ -108,6 +108,7 @@ export function ConversationThread({
   const [historyNotice, setHistoryNotice] = useState("");
   const busy = useRef(false);
   const submission = useRef<Submission | null>(retained?.attempt ?? null);
+  const retryRequests = useRef(new Map<string, string>());
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const history = useRef<HTMLDivElement | null>(null);
   const position = useRef<HistoryPosition | null>("latest");
@@ -245,6 +246,34 @@ export function ConversationThread({
     }
   }
 
+  async function retryDelivery(message: MessageDto) {
+    if (!navigator.onLine || busy.current || !canWrite || !buyerRouteReady ||
+        !message.canRetryDelivery || message.senderRole !== "merchant" || message.delivery.status !== "failed") return;
+    const operationKey = retryRequests.current.get(message.id) ?? crypto.randomUUID();
+    retryRequests.current.set(message.id, operationKey);
+    begin("retryDelivery");
+    try {
+      const result = await postJson<{ message: MessageDto; queued: boolean; replayed: boolean }>(
+        `${baseUrl}/messages/${message.id}/retry`, { operationKey }, { csrf, timeoutMs: 25_000 },
+      );
+      retryRequests.current.delete(message.id);
+      mergeHistory([result.message]);
+      setNotice(!result.queued && !result.replayed && result.message.delivery.status === "failed"
+        ? { kind: "warning", text: copy.delivery.retryUnavailable }
+        : replyNotice(result.message, copy));
+    } catch (caught) {
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      if (code === "network" || code === "internal" || code === "offline_before_send") {
+        setError({ action: "retryDelivery", text: copy.delivery.retryUnconfirmed });
+      } else {
+        retryRequests.current.delete(message.id);
+        fail("retryDelivery", caught);
+      }
+    } finally {
+      finish();
+    }
+  }
+
   async function loadOlder() {
     if (!nextCursor || busy.current) return;
     begin("older");
@@ -365,6 +394,13 @@ export function ConversationThread({
                         recipientRole={message.senderRole === "buyer" ? "merchant" : "buyer"}
                         copy={copy}
                       />
+                      {canWrite && buyerRouteReady && message.senderRole === "merchant" &&
+                        message.delivery.status === "failed" && message.canRetryDelivery ? (
+                        <button className="text-link message-reply" type="button" disabled={!online || pending !== null}
+                          onClick={() => void retryDelivery(message)}>
+                          {copy.delivery.retryAction}
+                        </button>
+                      ) : null}
                       {canWrite ? (
                         <button
                           className="text-link message-reply"

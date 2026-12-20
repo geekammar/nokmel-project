@@ -382,6 +382,7 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
     has: page.locator(".message-text", { hasText: "نجهّز الطلب صباح الغد" }),
   });
   await expect(unknown.locator(".delivery-unknown")).toBeVisible();
+  await expect(unknown.getByRole("button", { name: "Retry delivery" })).toHaveCount(0);
   await expect(unknown).toContainText("Delivery result unknown");
   await expect(unknown).toContainText("Telegram may have delivered this");
 
@@ -443,6 +444,107 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await expect(page.locator(".conversation-toolbar-state")).toContainText("Needs reply");
   await expect(page.locator(".message-text").last()).toHaveText("Inbound fixture reopened the conversation");
   await expect(page.getByLabel(labels.en.composer)).toBeVisible();
+});
+
+test("R08: the Conversations shortcut stays private and resolves only eligible stores", async ({ page, browser }) => {
+  test.setTimeout(150_000);
+  const databaseUrl = process.env.CONVERSATIONS_E2E_DATABASE_URL!;
+  expect(new URL(databaseUrl).hostname).toMatch(/^(?:localhost|127\.0\.0\.1|\[::1\])$/u);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shortcut = "/ar/app/shortcuts/conversations";
+  const arabic = "/ar/app/manifest.webmanifest";
+  const english = "/en/app/manifest.webmanifest";
+  const arOrders = [{ name: "الطلبات", url: "/ar/app/shortcuts/orders" }];
+  expect((await (await page.request.get(arabic)).json()).shortcuts).toEqual(arOrders);
+
+  // Opening a previously installed shortcut signed out must keep only the
+  // generic destination, not the old account or its store in the login URL.
+  await page.goto(shortcut);
+  await expectSettled(page).toHaveURL(/\/ar\/login\?next=/);
+  expect([...new URL(page.url()).searchParams]).toEqual([["next", shortcut]]);
+  await page.getByLabel(labels.ar.email).fill("inbox-a@example.test");
+  await page.getByLabel(labels.ar.password).fill(password);
+  await page.getByRole("button", { name: labels.ar.signIn }).click();
+  await expectSettled(page).toHaveURL(/\/ar\/app\/stores\/[a-f0-9-]+\/conversations$/);
+  const first = storeIdOf(page);
+  await expect(page.getByRole("heading", { name: "المحادثات", level: 1 })).toBeVisible();
+
+  for (const [path, expected] of [
+    [arabic, [...arOrders, { name: "المحادثات", url: shortcut }]],
+    [english, [
+      { name: "Orders", url: "/en/app/shortcuts/orders" },
+      { name: "Conversations", url: "/en/app/shortcuts/conversations" },
+    ]],
+  ] as const) {
+    const manifest = await page.request.get(path);
+    expect(manifest.ok()).toBe(true);
+    expect(manifest.headers()["cache-control"]).toContain("private, no-store");
+    expect(manifest.headers().vary?.toLowerCase()).toContain("cookie");
+    expect((await manifest.json()).shortcuts).toEqual(expected);
+  }
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const otherPage = await other.newPage();
+    await login(otherPage, "inbox-b@example.test", "en");
+    await openStore(otherPage, stores.other.en, "en");
+    const otherStore = storeIdOf(otherPage);
+    expect(otherStore).not.toBe(first);
+    await otherPage.goto(`/en/app/shortcuts/conversations?storeId=${first}`);
+    await expectSettled(otherPage).toHaveURL(`/en/app/stores/${otherStore}/conversations`);
+    expect((await otherPage.request.get(`/api/stores/${first}/conversations`)).status()).toBe(403);
+  } finally {
+    await other.close();
+  }
+
+  // Change only the disposable fixture. Simulate retaining the shortcut after
+  // access changes, while still having a store that is outside the pilot.
+  const connection = createDatabase(databaseUrl);
+  let outside: string | undefined;
+  try {
+    outside = await connection.db.transaction(async (tx) => {
+      const [revoked] = await tx.execute<{ user_id: string }>(sql`
+        update memberships set status = 'revoked', revoked_at = now()
+        where store_id = ${first} and status = 'active'
+          and user_id = (select id from users where email = 'inbox-a@example.test')
+        returning user_id
+      `);
+      if (!revoked) throw new Error("Expected an active synthetic membership.");
+      const [store] = await tx.execute<{ id: string }>(sql`
+        with fixture as (
+          insert into stores (name, status, created_by)
+          values ('Outside shortcut pilot fixture', 'active', ${revoked.user_id})
+          returning id, created_by
+        )
+        insert into memberships (store_id, user_id, role)
+        select id, created_by, 'owner' from fixture returning store_id as id
+      `);
+      return store.id;
+    });
+    expect((await (await page.request.get(arabic)).json()).shortcuts).toEqual(arOrders);
+    await page.goto(shortcut);
+    await expectSettled(page).toHaveURL("/ar/app");
+    await expect(page.locator(".store-card")).toHaveCount(1);
+    await expect(page.locator(".store-card")).toContainText("Outside shortcut pilot fixture");
+    await page.goto(`/ar/app/stores/${outside}/conversations`);
+    await expect(page.getByRole("heading", { name: "المحادثات غير مفعّلة لهذا المتجر." })).toBeVisible();
+    expect((await page.request.get(`/api/stores/${outside}/conversations`)).status()).toBe(404);
+  } finally {
+    try {
+      if (outside) {
+        await connection.db.transaction(async (tx) => {
+          await tx.execute(sql`delete from stores where id = ${outside} and name = 'Outside shortcut pilot fixture'`);
+          await tx.execute(sql`
+            update memberships set status = 'active', revoked_at = null
+            where store_id = ${first}
+              and user_id = (select id from users where email = 'inbox-a@example.test')
+          `);
+        });
+      }
+    } finally {
+      await connection.close();
+    }
+  }
 });
 
 test("mobile inbox can focus on waiting threads and keeps the filter after refresh and back", async ({ page }) => {
@@ -765,4 +867,48 @@ test("a waiting-thread deep link survives signing in and returns to the same fil
   await expectSettled(resume).toHaveURL(target.href);
   await expect(resume.getByRole("link", { name: labels.en.back })).toHaveAttribute("href", inbox);
   await fresh.close();
+});
+
+test("merchant explicitly retries the original rejected delivery without resending the draft or duplicating the reply", async ({ page }) => {
+  test.setTimeout(150_000);
+  expect(new URL(process.env.CONVERSATIONS_E2E_DATABASE_URL!).hostname).toMatch(/^(?:localhost|127\.0\.0\.1|\[::1\])$/u);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "inbox-a@example.test", "en");
+  await openStore(page, stores.inbox.en, "en");
+  await openConversations(page, "en");
+  await openFirstMatching(page, "General store inquiry");
+  const message = page.locator(".message").filter({ hasText: "من العاشرة صباحًا حتى السادسة مساءً" });
+  const retry = message.getByRole("button", { name: "Retry delivery" });
+  await expectSettled(retry).toBeEnabled();
+  const messageId = await message.getAttribute("data-message-id");
+  const count = await page.locator(".message").count();
+  const composer = page.getByRole("textbox", { name: labels.en.composer });
+  await composer.fill("Private draft that is not part of this retry");
+  const attempts: unknown[] = [];
+  await page.route(`**/messages/${messageId}/retry`, async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length > 1) return route.continue();
+    const upstream = await route.fetch({ maxRetries: 0 });
+    expect(upstream.status()).toBe(200);
+    expect(await upstream.json()).toMatchObject({
+      queued: true, message: { id: messageId, delivery: { status: "sent" } },
+    });
+    await route.abort("failed"); // the scoped delivery committed; only the browser response is missing
+  });
+  expect(attempts).toHaveLength(0);
+  await retry.click();
+  await expectSettled(page.getByText("The retry request wasn’t confirmed.", { exact: false })).toBeVisible();
+  await expect(composer).toHaveValue("Private draft that is not part of this retry");
+  await expect(retry).toBeEnabled();
+  const result = page.waitForResponse(response => response.url().endsWith(`/messages/${messageId}/retry`));
+  await retry.click();
+  expect(await (await result).json()).toMatchObject({
+    queued: false, replayed: true, message: { id: messageId, delivery: { status: "sent" } },
+  });
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(message).toContainText("Sent to Telegram");
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".message")).toHaveCount(count);
+  await expect(composer).toHaveValue("Private draft that is not part of this retry");
 });
