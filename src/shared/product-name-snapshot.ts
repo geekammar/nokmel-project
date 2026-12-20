@@ -30,9 +30,14 @@ export function quoteNameSnapshot(source: NameSource, fallback?: NameSource): Pr
   return fallback ? snapshotProductName(fallback) : null;
 }
 
+export function authoredLanguageNote(authored: Locale | null | undefined, locale: Locale): string {
+  if (!authored || authored === locale) return "";
+  return locale === "ar" ? "(بالإنجليزية)" : "(Arabic)";
+}
+
 export function displayAuthoredText(value: string, authored: Locale | null | undefined, locale: Locale): string {
-  if (!value || !authored || authored === locale) return value;
-  return locale === "ar" ? `${value} (بالإنجليزية)` : `${value} (Arabic)`;
+  const note = authoredLanguageNote(authored, locale);
+  return value && note ? `${value} ${note}` : value;
 }
 
 export function displaySnapshotName(source: NameSource, locale: Locale): string {

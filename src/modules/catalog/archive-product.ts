@@ -36,8 +36,12 @@ export async function archiveProduct(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      const replayId = typeof existing.productId === "string" ? existing.productId : "";
-      const row = await loadMerchantProduct(tx, access.storeId, replayId);
+      // The stored revision is the result of exactly one increment. Bind even
+      // legacy archive receipts to the same product and submitted revision.
+      if (existing.productId !== productId || existing.revision !== expectedRevision + 1) {
+        throw new AppError("conflict", 409);
+      }
+      const row = await loadMerchantProduct(tx, access.storeId, productId);
       if (!row) throw new AppError("conflict", 409);
       return { ...row, replayed: true };
     }

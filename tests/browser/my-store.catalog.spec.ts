@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, memberships, notificationBots, stores, storeShippingZones, users } from "../../src/db/schema";
+import {
+  categories, channelConnections, inventory, memberships, notificationBots, products,
+  productSkus, stores, storeShippingZones, users,
+} from "../../src/db/schema";
 import { channelCopy } from "../../src/i18n/channel";
 import { dashboardCopy } from "../../src/i18n/dashboard";
 import { myStoreCopy } from "../../src/i18n/my-store";
@@ -12,6 +15,7 @@ import { salesProcessCopy } from "../../src/i18n/sales-process";
 import { shippingFulfillmentCopy } from "../../src/i18n/shipping-fulfillment";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { appearanceStorageKey } from "../../src/ui/appearance-preference";
+import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const databaseUrl = process.env.E2E_DATABASE_URL;
 const email = "merchant-d@example.test";
@@ -232,6 +236,92 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByRole("link", { name: /^Payments/ })).toContainText(copy.pickupBlocked);
   await expect(page.getByRole("link", { name: /Shipping & fulfillment/ })).toBeVisible();
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: read-only saved stock review is paginated and store-scoped while tracking is off`, async ({ page }) => {
+    test.setTimeout(75_000);
+    const { storeId } = await fixtureStore("active");
+    const otherStore = await createOrderStore("active", [], "merchant-e@example.test");
+    const { db, close } = createDatabase(databaseUrl!);
+    try {
+      await db.transaction(async (tx) => {
+        await tx.update(stores).set({ inventoryTrackingEnabled: false })
+          .where(eq(stores.id, storeId));
+        const [store] = await tx.select({ createdBy: stores.createdBy }).from(stores).where(eq(stores.id, storeId));
+        const [category] = await tx.insert(categories).values({
+          storeId, slug: "saved-stock-fixture", nameAr: "قسم تجريبي", nameEn: "Fixture category",
+        }).returning();
+        const seeds = Array.from({ length: 21 }, (_, i) => ({
+          id: randomUUID(), skuId: randomUUID(), n: i + 1,
+        }));
+        await tx.insert(products).values(seeds.map(({ id, n }) => ({
+          id, storeId, categoryId: category.id, createdBy: store.createdBy,
+          slug: `stock-review-${n}`,
+          nameAr: `منتج تجريبي ${n}`, nameEn: `Stock fixture ${n}`,
+          updatedAt: new Date(Date.UTC(2026, 0, n)),
+        })));
+        await tx.insert(productSkus).values(seeds.map(({ id, skuId, n }) => ({
+          id: skuId, storeId, productId: id, priceMinor: 100, code: `STOCK-${n}`,
+        })));
+        await tx.insert(inventory).values(seeds.map(({ skuId, n }) => ({ skuId, storeId, onHand: n })));
+      });
+      await db.update(stores).set({ inventoryTrackingEnabled: false }).where(eq(stores.id, otherStore));
+
+      const path = `/${locale}/app/stores/${storeId}/settings/fulfillment`;
+      const sales = salesProcessCopy[locale];
+      const copy = sales.inventoryStockReview;
+      const ar = locale === "ar";
+      const productName = (n: number) => ar ? `منتج تجريبي ${n}` : `Stock fixture ${n}`;
+      const number = new Intl.NumberFormat(ar ? "ar-EG" : "en-EG");
+      await page.setViewportSize({ width: 360, height: 640 });
+      await signIn(page, locale);
+      const posts: string[] = [];
+      page.on("request", request => { if (request.method() === "POST") posts.push(new URL(request.url()).pathname); });
+      await page.goto(path);
+      const review = page.getByRole("region", { name: copy.title });
+      await expect(review).toHaveCount(0);
+      const quantity = page.getByLabel(sales.quantityEnabled);
+      await page.waitForFunction(() => {
+        const root = document.querySelector(".sales-process-form");
+        return Boolean(root && Object.keys(root).some(key => key.startsWith("__reactProps$")));
+      });
+      const wasChecked = await quantity.isChecked();
+      await quantity.setChecked(!wasChecked);
+
+      await page.getByRole("link", { name: copy.open }).click();
+      await expect(review.getByText(copy.explanation)).toBeVisible();
+      await expect(review.locator("dt")).toHaveCount(20);
+      await expect(review.getByText(productName(21), { exact: true }).locator("../..").locator("dd"))
+        .toContainText(`${copy.savedQuantity} ${number.format(21)}`);
+      await expect(review.getByText(productName(1), { exact: true })).toHaveCount(0);
+      await expect(review.getByRole("textbox")).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+      expect(await quantity.isChecked()).toBe(!wasChecked);
+
+      await review.getByRole("link", { name: copy.next }).click();
+      await expect(review.locator("dt")).toHaveCount(1);
+      await expect(review.getByText(productName(1), { exact: true })).toBeVisible();
+      expect(await quantity.isChecked()).toBe(!wasChecked);
+      await review.getByRole("link", { name: copy.close }).click();
+      await expect(review).toHaveCount(0);
+      expect(await quantity.isChecked()).toBe(!wasChecked);
+      expect(posts).toEqual([]);
+
+      await page.goto(`${path}?stockReview=1&stockReviewCursor=invalid`);
+      await expect(page).toHaveURL(new RegExp(`${path}\\?stockReview=1#inventory-review$`));
+      await expect(review.locator("dt")).toHaveCount(20);
+      const foreign = `/${locale}/app/stores/${otherStore}/settings/fulfillment?stockReview=1`;
+      expect((await page.goto(foreign))?.status()).toBe(404);
+      await expect(review).toHaveCount(0);
+      await db.update(stores).set({ inventoryTrackingEnabled: true }).where(eq(stores.id, storeId));
+      await page.goto(`${path}?stockReview=1`);
+      await expect(review).toHaveCount(0);
+      await expect(page.getByRole("link", { name: copy.open })).toHaveCount(0);
+    } finally {
+      await close();
+    }
+  });
+}
 
 test("R01: a legacy NULL Other-area policy stays an inquiry across pricing transitions and reloads", async ({ page }) => {
   test.setTimeout(90_000);

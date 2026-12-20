@@ -503,6 +503,19 @@ test("write retries replay the same product rows", async () => {
   });
   expect(publishReplay.replayed).toBe(true);
   expect(publishReplay.revision).toBe(published.revision);
+
+  const archiveInput = {
+    storeId: storeA, productId: first.id, expectedRevision: published.revision, operationKey: randomUUID(),
+  };
+  const archived = await archiveProduct(db, merchantA, archiveInput);
+  expect(await archiveProduct(db, merchantA, archiveInput))
+    .toMatchObject({ id: archived.id, status: "archived", revision: archived.revision, replayed: true });
+  await expect(archiveProduct(db, merchantA, { ...archiveInput, expectedRevision: archived.revision }))
+    .rejects.toMatchObject({ code: "conflict" });
+  const other = await productFor(merchantA, storeA, categoryA.id);
+  await expect(archiveProduct(db, merchantA, { ...archiveInput, productId: other.id }))
+    .rejects.toMatchObject({ code: "conflict" });
+  expect((await getMerchantProduct(db, merchantA, storeA, other.id)).product.status).toBe("draft");
 });
 
 test("inventory on_hand uses canonical stock locks", async () => {
