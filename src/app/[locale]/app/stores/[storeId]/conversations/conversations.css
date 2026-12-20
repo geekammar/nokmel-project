@@ -25,6 +25,13 @@
   border-inline-start-color: var(--warning);
 }
 
+.conversations-workspace .conversation-buyer-identity { overflow-wrap: anywhere; }
+.conversations-workspace .conversation-buyer-ref {
+  color: var(--muted);
+  font-size: .875em;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .conversations-workspace .conversation-buyer { font-size: 1.05rem; }
 .conversations-workspace .conversation-row .delivery-badge,
 .conversations-workspace .conversation-thread .delivery-badge {

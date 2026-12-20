@@ -5,6 +5,7 @@ import Link, { useLinkStatus } from "next/link";
 import { useRef, useState } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import type { ConversationDto, MessageDto, RouteReadinessDto } from "./conversation-types";
+import { ConversationBuyerIdentity } from "./conversation-buyer-identity";
 import { getJson } from "./api";
 import { RouteReadinessPanel } from "./conversation-readiness";
 import { StateMessage } from "./state-message";
@@ -143,7 +144,7 @@ export function ConversationInbox({
                   >
                     <span className="conversation-row-main">
                       <span className="conversation-row-heading">
-                        <bdi className="conversation-buyer">{buyer}</bdi>
+                        <span className="conversation-buyer"><ConversationBuyerIdentity buyer={conversation} copy={copy} /></span>
                         <ConversationStateBadge status={conversation.status} copy={copy} />
                       </span>
                       <bdi className="conversation-context">

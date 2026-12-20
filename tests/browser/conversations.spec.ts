@@ -255,6 +255,10 @@ test("AR mobile: ordering, history position, keyboard reply and safe retry after
   const rows = page.locator(".conversation-row");
   await expect(rows).toHaveCount(5);
   await expect(rows.nth(0)).toContainText("Sara");
+  const rowRef = rows.nth(0).locator(".conversation-buyer-ref");
+  await expect(rowRef).toHaveAttribute("dir", "ltr");
+  await expect(rowRef).toHaveText(/^#[0-9a-f]{8}$/);
+  const buyerRef = (await rowRef.textContent())!;
   await expect(rows.nth(0)).toContainText("منتج: شاي المزرعة");
   await expect(rows.nth(0)).toContainText("تحتاج إلى رد");
   await expect(rows.nth(1)).toContainText("Omar");
@@ -267,6 +271,10 @@ test("AR mobile: ordering, history position, keyboard reply and safe retry after
   await expectNoHorizontalScroll(page, 360);
 
   await openFirstMatching(page, "منتج: شاي المزرعة");
+  const header = page.getByTestId("conversation-detail").getByRole("heading", { level: 1 });
+  await expect(header).toContainText("Sara");
+  await expect(header.locator(".conversation-buyer-ref")).toHaveAttribute("dir", "ltr");
+  await expect(header.locator(".conversation-buyer-ref")).toHaveText(buyerRef);
   await expect(page.getByRole("link", { name: "عرض المنتج" }))
     .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeIdOf(page)}/products/[0-9a-f-]+$`));
   await expect(page.locator(".message")).toHaveCount(25);

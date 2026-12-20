@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
+import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
@@ -69,6 +70,7 @@ export default async function MerchantPaymentsSettingsPage({
         settings={cashOnDelivery}
         walletEnabled={wallet.enabled}
         csrf={csrf}
+        common={catalogCopy[locale].common}
         copy={payments.cod}
         errors={identity.errors}
         disabled={readOnly || pickup}
@@ -78,6 +80,7 @@ export default async function MerchantPaymentsSettingsPage({
         storeId={storeId}
         settings={wallet}
         csrf={csrf}
+        common={catalogCopy[locale].common}
         copy={payments.wallet}
         errors={identity.errors}
         disabled={readOnly}

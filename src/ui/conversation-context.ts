@@ -2,8 +2,10 @@ import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import type { ConversationContext, ConversationDto } from "@/ui/conversation-types";
 
-export function conversationBuyerLabel(conversation: ConversationDto, copy: ConversationsCopy) {
-  return conversation.buyerDisplayName?.trim() || `${copy.detail.buyer} #${conversation.buyerId.slice(0, 8)}`;
+export type ConversationBuyer = Pick<ConversationDto, "buyerDisplayName" | "buyerId">;
+
+export function conversationBuyerLabel(conversation: ConversationBuyer, copy: ConversationsCopy) {
+  return conversation.buyerDisplayName?.trim() || copy.detail.buyer;
 }
 
 export { conversationInboxHref, conversationInboxQuery } from "@/shared/conversation-path";

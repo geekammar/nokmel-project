@@ -7,7 +7,7 @@ import {ProductEditForm} from "../../src/ui/product-edit-form";
 vi.mock("next/navigation", () => ({useRouter: () => ({push: vi.fn(),refresh: vi.fn()})}));
 const props = (locale: "ar"|"en", trackingEnabled: boolean) => {
   const c=catalogCopy[locale];
-  return {storeId:"store",userId:"owner",locale,trackingEnabled,primaryLocale:"ar" as const, disabled:false, mediaAvailable:false, csrf:"synthetic",categories:[],errors:{}, labels:c.labels,common:c.common,categoryCopy:c.categories};
+  return {listContext:{search:""},storeId:"store",userId:"owner",locale,trackingEnabled,primaryLocale:"ar" as const, disabled:false, mediaAvailable:false, csrf:"synthetic",categories:[],errors:{}, labels:c.labels,common:c.common,categoryCopy:c.categories};
 };
 const legacy = {id:"p",categoryId:"c",nameAr:"شاي",nameEn:"Tea",descriptionAr:"اختبار",descriptionEn:"Test",slug:"tea",priceMinor:1500,onHand:0,saleEnabled:true,featuredOffer:false,imageMediaId:null,imageMediaIds:[],status:"draft" as const,revision:0};
 test.each(["ar","en"] as const)("minimal %s form: one authored name, two distinct actions, empty category allowed",locale=>{

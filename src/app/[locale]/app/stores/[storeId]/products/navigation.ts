@@ -1,12 +1,9 @@
-import { decodeCatalogCursor, type MerchantProductListItem } from "@/modules/catalog";
+import { decodeCatalogCursor } from "@/modules/catalog";
 import { AppError } from "@/modules/identity";
+import type { CatalogListContext } from "@/shared/catalog-list-location";
+export { catalogListLocation } from "@/shared/catalog-list-location";
 
 type SearchParams = Record<string, string | string[] | undefined>;
-type CatalogListContext = {
-  search: string;
-  status?: MerchantProductListItem["status"];
-  cursor?: string;
-};
 
 export function parseCatalogListContext({ q, status, productCursor }: SearchParams): CatalogListContext {
   const search = typeof q === "string" ? q.trim().slice(0, 80) : "";
@@ -22,13 +19,4 @@ export function parseCatalogListContext({ q, status, productCursor }: SearchPara
     }
   }
   return context;
-}
-
-/** Only the catalog controls travel; each caller constructs its own same-store route. */
-export function catalogListLocation(path: string, { search, status, cursor }: CatalogListContext): string {
-  const query = new URLSearchParams();
-  if (search) query.set("q", search);
-  if (status) query.set("status", status);
-  if (cursor) query.set("productCursor", cursor);
-  return query.size ? `${path}?${query}` : path;
 }

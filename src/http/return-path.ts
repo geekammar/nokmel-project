@@ -8,7 +8,6 @@ const PREVIEW_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f-]+\/preview$/i;
 const PREVIEW_QUERY_PATTERN = /^\?lang=(ar|en)$/;
 const ORDER_LIST_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/orders$/i;
 const ORDER_LIST_QUERY_PATTERN = /^\?(?:view=(?:attention|transfers)(?:&orderCursor=[\w-]{1,256})?|orderCursor=[\w-]{1,256})$/;
-const CATALOG_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/products(?:\/categories)?$/i;
 const CONVERSATION_PATH_PATTERN = /^\/(ar|en)\/app\/stores\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/conversations(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i;
 const INBOX_QUERY_PATTERN = /^\?(?:view=waiting(?:&cursor=[\w-]+)?|cursor=[\w-]+)$/;
 const THREAD_QUERY_PATTERN = /^\?(?:(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inboxCursor=[\w-]+)(?:&inboxView=waiting)?|inboxView=waiting)$/;
@@ -78,9 +77,9 @@ function validStoreListQuery(search: string): boolean {
   return key === "cursor" && validStoreCursor(value);
 }
 
-function validCatalogContextQuery(search: string): boolean {
+function validCatalogContextQuery({ pathname, search }: URL): boolean {
   const entries = [...new URLSearchParams(search)];
-  if (!entries.length || entries.length > 3) return false;
+  if (!entries.length || entries.length > 4) return false;
   const seen = new Set<string>();
   for (const [key, value] of entries) {
     if (seen.has(key)) return false;
@@ -89,6 +88,10 @@ function validCatalogContextQuery(search: string): boolean {
       if (!value.trim() || value.length > 80 || CONTROL_OR_SURROGATE.test(value)) return false;
     } else if (key === "status") {
       if (value !== "draft" && value !== "published" && value !== "archived") return false;
+    } else if (key === "new") {
+      if (value !== "1" || !pathname.endsWith("/products")) return false;
+    } else if (key === "from") {
+      if (value !== "product" || !pathname.endsWith("/products/categories")) return false;
     } else if (key === "productCursor") {
       // Catalog and store lookups share the same timestamp + UUID cursor shape.
       if (!validStoreCursor(value)) return false;
@@ -321,9 +324,7 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
     && PREVIEW_QUERY_PATTERN.test(url.search);
   const orderView = ORDER_LIST_PATH_PATTERN.test(url.pathname)
     && ORDER_LIST_QUERY_PATTERN.test(url.search);
-  const catalogJourney = CATALOG_PATH_PATTERN.test(url.pathname)
-    && url.search === (url.pathname.endsWith("/categories") ? "?from=product" : "?new=1");
-  const catalogContext = CATALOG_CONTEXT_PATH.test(url.pathname) && validCatalogContextQuery(url.search);
+  const catalogContext = CATALOG_CONTEXT_PATH.test(url.pathname) && validCatalogContextQuery(url);
   // The normal 512-character limit still applies to every other destination.
   // Only a normalized Catalog context URL can use the encoding allowance.
   if (value.length > MERCHANT_RETURN_PATH_MAX) {
@@ -336,7 +337,7 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
     && (url.pathname.endsWith("/conversations") ? INBOX_QUERY_PATTERN : THREAD_QUERY_PATTERN).test(url.search);
   if (
     url.search && !RETURN_QUERY_PATTERN.test(url.search)
-    && !deliveryStatus && !previewLanguage && !orderView && !catalogJourney && !catalogContext && !conversationPage
+    && !deliveryStatus && !previewLanguage && !orderView && !catalogContext && !conversationPage
   ) {
     return null;
   }
