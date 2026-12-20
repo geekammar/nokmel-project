@@ -6,7 +6,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { conversationsEnabled } from "@/modules/conversations";
 import { getStoreSettings } from "@/modules/stores";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
@@ -30,7 +30,7 @@ export default async function MerchantStorefrontSettingsPage({
   try {
     settings = (await getStoreSettings(db, principal, storeId)).settings;
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

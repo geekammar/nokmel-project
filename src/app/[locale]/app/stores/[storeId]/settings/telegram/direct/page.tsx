@@ -13,7 +13,7 @@ import {
   managedBotsEnabled,
   type ManagedBotPurpose,
 } from "@/modules/channels";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../../_lib/store-route-unavailable";
 import {
   directCreationDisplayName,
   directCreationEnabled,
@@ -57,7 +57,7 @@ export default async function DirectBotCreationPage({
   try {
     settings = await getStoreSettings(db, principal, storeId);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

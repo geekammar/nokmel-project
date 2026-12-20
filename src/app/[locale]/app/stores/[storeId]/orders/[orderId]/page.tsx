@@ -6,7 +6,7 @@ import { isLocale, type Locale } from "@/i18n/locale";
 import { orderDetailCopy } from "@/i18n/order-detail";
 import { ordersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
 import { OrderActions } from "@/ui/order-actions";
@@ -37,7 +37,7 @@ export default async function MerchantOrderPage({
   try {
     order = await getMerchantOrder(database(), principal, storeId, orderId);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

@@ -8,6 +8,7 @@ import { loadConversationRouteReadiness } from "@/modules/channels";
 import { getMerchantProduct } from "@/modules/catalog";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
 import { conversationBuyerLabel, conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
@@ -57,7 +58,7 @@ export default async function MerchantConversationPage({
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;
@@ -91,7 +92,7 @@ export default async function MerchantConversationPage({
       loadConversationRouteReadiness(db, storeId, conversation.buyerId),
     ]);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;
@@ -117,6 +118,7 @@ export default async function MerchantConversationPage({
       }
     }
   } catch (error) {
+    if (error instanceof AppError && error.code === "membership_revoked") notFound();
     if (!(error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code))) throw error;
   }
 

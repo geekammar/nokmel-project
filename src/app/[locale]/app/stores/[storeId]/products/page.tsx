@@ -9,7 +9,7 @@ import {
   listMerchantProducts,
   type MerchantProductListItem,
 } from "@/modules/catalog";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { ProductCreateForm } from "@/ui/product-create-form";
@@ -60,7 +60,7 @@ export default async function MerchantProductsPage({
           }),
     ]);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;
