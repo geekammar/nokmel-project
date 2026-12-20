@@ -8,7 +8,7 @@ import type { CatalogCopy } from "@/i18n/catalog";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { parseMoneyInput, parseStockInput } from "./money";
+import { formatMoneyMinor, parseMoneyInput, parseStockInput } from "./money";
 import {
   ProductCategoryDialog,
   type ProductCategory,
@@ -153,6 +153,10 @@ export function ProductCreateForm({
   useEffect(() => {
     if (ready) writeStored(draftKey, hasContent(draft) ? draft : null);
   }, [ready, draft, draftKey]);
+  // Old versions stripped commas before checkpointing. An uncertain create
+  // may already exist: never replay a different price or rewrite its key.
+  const mismatchedPrice = Boolean(attempt && draft.price.trim() &&
+    parseMoneyInput(draft.price) !== attempt.input.priceMinor);
   function checkpoint(next: QuickAttempt | null) {
     if (!writeStored(recoveryKey, next)) return false;
     setAttempt(next);
@@ -188,7 +192,7 @@ export function ProductCreateForm({
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || disabled || corruptRecovery || lock.current) return;
+    if (!ready || disabled || corruptRecovery || mismatchedPrice || lock.current) return;
     let current = attempt;
     if (!current) {
       const priceMinor = parseMoneyInput(draft.price);
@@ -451,14 +455,18 @@ export function ProductCreateForm({
               error.field,
             )) && <StateMessage kind="error">{error.code === "recovery_storage" ? f.recoveryStorage : errorMessage(errors, error.code)}</StateMessage>}
         {attempt && !busy && (
-          <StateMessage kind="info">{attempt.saved ? f.publishRecovery : f.saveRecovery}</StateMessage>
+          <StateMessage kind={mismatchedPrice ? "warning" : "info"}>
+            {mismatchedPrice ? (locale === "ar" ? "سعر المحاولة السابقة مختلف عن إدخالك. لن نكرر الحفظ أو النشر. راجع المنتج أولًا." : "The previous attempt used a different price. We won’t retry or publish it. Review the product first.") : attempt.saved ? f.publishRecovery : f.saveRecovery}
+            {" "}{copy.price}: <bdi>{formatMoneyMinor(attempt.input.priceMinor, locale, "EGP")}</bdi>
+            {mismatchedPrice && <> · {locale === "ar" ? "إدخالك" : "Your input"}: <bdi>{draft.price}</bdi></>}
+          </StateMessage>
         )}
-        {corruptRecovery && <div>
-          <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>
+        {(corruptRecovery || mismatchedPrice) && <div>
+          {corruptRecovery && <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>}
           <div className="button-row">
             <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>{copy.backToProducts}</Link>
             <button type="button" className="button button-secondary" onClick={() => {
-              if (writeStored(recoveryKey, null)) setCorruptRecovery(false);
+              if (writeStored(recoveryKey, null)) { setCorruptRecovery(false); setAttempt(null); }
               else notify("recovery_storage");
             }}>{f.reviewedRecovery}</button>
           </div>
@@ -466,7 +474,7 @@ export function ProductCreateForm({
         <div className="button-row product-create-actions">
           {attempt && !busy ? (
             <>
-              <button className="button" type="submit" disabled={disabled || !ready}>
+              <button className="button" type="submit" disabled={disabled || !ready || mismatchedPrice}>
                 {f.retry}
               </button>
               {attempt.saved && (

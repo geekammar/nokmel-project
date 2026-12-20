@@ -79,6 +79,34 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   expect(keys[0]).toBe(keys[1]);
 });
 
+test("does not replay or publish a mismatched legacy price checkpoint", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openQuickProduct(page);
+  await page.locator("#new-product-name").fill("سعر تجريبي");
+  await page.locator("#new-product-price").fill("12,50");
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).some(key =>
+    key.startsWith("nokmel:quick-product:") && sessionStorage.getItem(key)?.includes("12,50")))).toBeTruthy();
+  await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") &&
+      sessionStorage.getItem(key)?.includes("12,50"))!;
+    sessionStorage.setItem(key + ":recovery", JSON.stringify({
+      intent: "publish", createKey: crypto.randomUUID(), publishKey: crypto.randomUUID(),
+      input: { name: "سعر تجريبي", nameLocale: "ar", description: "", descriptionLocale: "ar", priceMinor: 125000, imageMediaIds: [] },
+    }));
+  });
+  const writes: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && /\/products(?:$|\/)/.test(req.url())) writes.push(req.url()); });
+  await page.reload();
+  await expect(page.getByText(/سعر المحاولة السابقة مختلف/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "إعادة المحاولة" })).toBeDisabled();
+  await page.locator("form.product-create-form, .product-create-actions").last().evaluate(el =>
+    el.closest("form")?.requestSubmit());
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: /راجعت المنتجات/ }).click();
+  await expect(page.locator("#new-product-price")).toHaveValue("12,50");
+  await expect(page.locator("#new-product-price")).toBeEditable();
+});
+
 for (const failure of ["denied", "quota", "ignored-write"] as const) {
   test(`no create is posted when durable draft recovery is unavailable: ${failure}`, async ({ page }) => {
     test.setTimeout(90_000);
