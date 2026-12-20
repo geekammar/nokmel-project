@@ -11,5 +11,20 @@
   overflow-wrap: anywhere;
 }
 .notice button { min-block-size: 44px; margin-inline-start: .375rem; }
-.access { padding: 1rem; text-align: center; }
+.access {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 30;
+  padding: calc(1rem + env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) 1rem max(1rem, env(safe-area-inset-left, 0px));
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+}
 .workspace { display: contents; }
+
+/* Keep layout and scroll position while hiding and making the DOM inert. */
+.workspace[data-merchant-resume-hold],
+.workspace[data-merchant-resume-hold] :where(*) {
+  visibility: hidden !important;
+}

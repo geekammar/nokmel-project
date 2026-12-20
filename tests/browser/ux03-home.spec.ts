@@ -282,6 +282,60 @@ test("a working store shows real attention counts that match the filtered lists"
   await expectNoHorizontalScroll(page, 360);
 });
 
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: a paused active store shows one notice and still allows existing orders`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const storeId = await createOrderStore("active", [{
+      orderNumber: "EXISTING-WHILE-PAUSED",
+      paymentMethod: "cod",
+      paymentStatus: "cod_pending",
+      fulfillmentMethod: "delivery",
+      customerName: "Synthetic buyer",
+    }]);
+    const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+    try {
+      const ar = locale === "ar";
+      const noticeText = ar
+        ? "استقبال الطلبات الجديدة متوقف مؤقتًا. يمكنك متابعة الطلبات الحالية."
+        : "New orders are paused. You can still manage existing orders.";
+      const base = `/${locale}/app/stores/${storeId}`;
+      await page.setViewportSize({ width: 360, height: 640 });
+      await login(page, "merchant-d@example.test", locale);
+      const notice = page.getByRole("status").filter({ hasText: noticeText });
+      await page.goto(base);
+      await expect(notice).toHaveCount(0);
+
+      await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, storeId));
+      await page.reload();
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toBeVisible();
+      await expect(page.locator(".store-heading .badge-active")).toBeVisible();
+      await expectNoHorizontalScroll(page, 360);
+      await page.getByRole("link", { name: ar ? /راجع الطلبات/ : /Review orders/ }).click();
+      await page.getByRole("link", { name: "EXISTING-WHILE-PAUSED", exact: true }).click();
+      await waitForHydration(page);
+      const accept = page.getByRole("button", { name: ar ? "اقبل الطلب" : "Accept the order", exact: true });
+      await expect(accept).toBeEnabled();
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith("/commands")),
+        accept.click(),
+      ]);
+      expect(response.status()).toBe(200);
+      await expect(page.locator(".badge-order-accepted")).toBeVisible();
+
+      await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+      await page.goto(base);
+      await expect(notice).toHaveCount(0);
+      await expect(page.getByText(ar
+        ? "المتجر موقوف. يمكنك مراجعة البيانات فقط."
+        : "The store is suspended. You can review data only.", { exact: true })).toBeVisible();
+    } finally {
+      await close();
+    }
+  });
+}
+
 test("a draft store mid-setup shows the store bot as the next step", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 360, height: 800 });

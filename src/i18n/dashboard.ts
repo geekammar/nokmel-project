@@ -19,6 +19,7 @@ export type DashboardCopy = {
     title: string;
     description: string;
     readOnly: string;
+    orderIntakePaused: string;
     setup: {
       nextStepTitle: string;
       stepsTitle: string;
@@ -91,6 +92,7 @@ const ar: DashboardCopy = {
     title: "الرئيسية",
     description: "إدارة المتجر وقنوات البيع من هذه المساحة.",
     readOnly: "المتجر موقوف. يمكنك مراجعة البيانات فقط.",
+    orderIntakePaused: "استقبال الطلبات الجديدة متوقف مؤقتًا. يمكنك متابعة الطلبات الحالية.",
     setup: {
       nextStepTitle: "الخطوة التالية",
       stepsTitle: "خطوات الإعداد الأخرى",
@@ -235,6 +237,7 @@ const en: DashboardCopy = {
     title: "Home",
     description: "Manage the store and its sales channels from this workspace.",
     readOnly: "The store is suspended. You can review data only.",
+    orderIntakePaused: "New orders are paused. You can still manage existing orders.",
     setup: {
       nextStepTitle: "Next step",
       stepsTitle: "Other setup steps",

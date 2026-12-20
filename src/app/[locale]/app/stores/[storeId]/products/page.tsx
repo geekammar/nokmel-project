@@ -15,6 +15,7 @@ import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { ProductCreateForm } from "@/ui/product-create-form";
 import { ProductList } from "@/ui/product-list";
 import { pageCsrfToken, requireUserPage } from "../../../../_lib/page-session";
+import { catalogListLocation, parseCatalogListContext } from "./navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -29,15 +30,16 @@ export default async function MerchantProductsPage({
 }: PageProps<"/[locale]/app/stores/[storeId]/products">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const { productCursor, new: newProduct, q, status } = await searchParams;
-  const search = typeof q === "string" ? q.trim().slice(0, 80) : "";
-  const productStatus = status === "draft" || status === "published" || status === "archived"
-    ? status
-    : undefined;
+  const query = await searchParams;
+  const listContext = parseCatalogListContext(query);
+  const { search, status: productStatus, cursor } = listContext;
   const filtered = Boolean(search || productStatus);
-  const creating = newProduct === "1";
+  const creating = query.new === "1";
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
-  const principal = await requireUserPage(locale, creating ? `${productsHref}?new=1` : productsHref);
+  const principal = await requireUserPage(
+    locale,
+    creating ? `${productsHref}?new=1` : catalogListLocation(productsHref, listContext),
+  );
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
@@ -54,7 +56,7 @@ export default async function MerchantProductsPage({
         ? Promise.resolve(emptyProductPage)
         : listMerchantProducts(db, principal, storeId, {
             limit: 20,
-            cursor: productCursor,
+            cursor,
             search,
             status: productStatus,
           }),
@@ -69,11 +71,7 @@ export default async function MerchantProductsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const readOnly = settings.access.storeStatus === "suspended";
-  const categoriesHref = `${productsHref}/categories`;
-  const nextPage = new URLSearchParams();
-  if (search) nextPage.set("q", search);
-  if (productStatus) nextPage.set("status", productStatus);
-  if (products.nextCursor) nextPage.set("productCursor", products.nextCursor);
+  const categoriesHref = catalogListLocation(`${productsHref}/categories`, listContext);
 
   return (
     <div className="workspace-stack">
@@ -128,7 +126,7 @@ export default async function MerchantProductsPage({
           ) : (
             <ProductList
               locale={locale}
-              storeId={storeId}
+              productHref={(id) => catalogListLocation(`${productsHref}/${id}`, listContext)}
               products={products.items}
               copy={copy.products}
               labels={copy.labels}
@@ -141,7 +139,7 @@ export default async function MerchantProductsPage({
               <Link
                 className="text-link"
                 rel="next"
-                href={`${productsHref}?${nextPage.toString()}`}
+                href={catalogListLocation(productsHref, { ...listContext, cursor: products.nextCursor })}
               >
                 {copy.common.next}
               </Link>
