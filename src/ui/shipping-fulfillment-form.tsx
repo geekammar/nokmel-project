@@ -42,7 +42,7 @@ type ZoneConflict = {
 
 const fieldIds: Record<string, string> = {
   pickupInstructionsAr: "pickup-instructions-ar", pickupInstructionsEn: "pickup-instructions-en",
-  fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
+  defaultGroupId: "default-group", fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
 };
 
 function interpolate(template: string, values: Record<string, string>): string {
@@ -81,6 +81,7 @@ export function ShippingFulfillmentForm({
   errors,
   disabled,
   conversationsEnabled,
+  optionalDefaultEnabled,
 }: {
   locale: "ar" | "en";
   storeId: string;
@@ -95,6 +96,7 @@ export function ShippingFulfillmentForm({
   errors: Record<string, string>;
   disabled: boolean;
   conversationsEnabled: boolean;
+  optionalDefaultEnabled: boolean;
 }) {
   const router = useRouter();
   const online = useMerchantOnline();
@@ -113,7 +115,8 @@ export function ShippingFulfillmentForm({
     pickupPhoneRequirement, pricingMode, defaultGroupId, releaseGroup, fixedFee, otherAreaChoice, otherAreaFee } = draft.values;
   const { revision, operationKey } = draft;
   const defaultGroup = zones.find(zone => zone.id === defaultGroupId);
-  const buyerChoosesArea = pricingMode === "area" && (defaultGroupId === null || releaseGroup);
+  const availableGroups = zones.filter(zone => zone.enabled);
+  const buyerChoosesArea = pricingMode === "area" && (optionalDefaultEnabled || defaultGroupId === null || releaseGroup);
   const savedPricing = { mode: draft.base.pricingMode, fixed: parseMoneyInput(draft.base.fixedFee),
     other: draft.base.otherAreaChoice === "free" ? 0 : draft.base.otherAreaChoice === "inquiry" ? null : parseMoneyInput(draft.base.otherAreaFee) };
   const [pending, setPending] = useState(false);
@@ -171,7 +174,9 @@ export function ShippingFulfillmentForm({
     }
     const nextOther = !buyerChoosesArea ? savedPricing.other
       : otherAreaChoice === "free" ? 0 : otherAreaChoice === "inquiry" ? null : otherFee;
-    const pricingChanged = !pickup && (pricingMode !== savedPricing.mode ||
+    const defaultGroupChanged = optionalDefaultEnabled && !pickup && pricingMode === "area" &&
+      (defaultGroupId !== draft.base.defaultGroupId || savedPricing.mode === null);
+    const pricingChanged = !pickup && (pricingMode !== savedPricing.mode || defaultGroupChanged ||
       (pricingMode === "area" && releaseGroup && defaultGroupId !== null) ||
       (pricingMode === "fixed" && fee !== savedPricing.fixed) ||
       (buyerChoosesArea && nextOther !== savedPricing.other));
@@ -191,6 +196,7 @@ export function ShippingFulfillmentForm({
           pricingMode: pricingChanged ? pricingMode : undefined,
           replaceDefaultGroup: pricingChanged && (defaultGroupId !== null || savedPricing.mode === null) && (pricingMode === "free" || pricingMode === "fixed")
             ? true : undefined,
+          defaultGroupId: defaultGroupChanged ? defaultGroupId : undefined,
           fixedFeeMinor: pricingChanged && pricingMode === "fixed" ? fee : undefined,
           otherAreaPolicy:
             pricingChanged && pricingMode === "area"
@@ -416,18 +422,41 @@ export function ShippingFulfillmentForm({
               />
               <span>
                 <strong>{copy.pricingArea}</strong>
-                <span className="muted">{defaultGroup && !releaseGroup ? <>{copy.currentGroup}: <bdi>{ar ? defaultGroup.nameAr : defaultGroup.nameEn}</bdi></> : copy.pricingAreaDetail}</span>
+                <span className="muted">{!optionalDefaultEnabled && defaultGroup && !releaseGroup ? <>{copy.currentGroup}: <bdi>{ar ? defaultGroup.nameAr : defaultGroup.nameEn}</bdi></> : copy.pricingAreaDetail}</span>
               </span>
             </label>
           </fieldset>
           <p className="form-note">{copy.pricingPreserveNote}</p>
 
-          {pricingMode === "area" && defaultGroupId !== null ? (
+          {!optionalDefaultEnabled && pricingMode === "area" && defaultGroupId !== null ? (
             <label className="sales-process-option">
               <input type="checkbox" checked={releaseGroup} disabled={disabled || pending}
                 onChange={event => draft.change("releaseGroup", event.target.checked)} />
               <span>{copy.letBuyersChoose}</span>
             </label>
+          ) : null}
+          {optionalDefaultEnabled && pricingMode === "area" ? (
+            <div className="field">
+              <label htmlFor="default-group">{copy.optionalDefaultGroup}</label>
+              <select
+                id="default-group"
+                value={defaultGroupId ?? ""}
+                aria-describedby={fieldError === "defaultGroupId" ? "default-group-hint default-group-error" : "default-group-hint"}
+                aria-invalid={fieldError === "defaultGroupId" || undefined}
+                disabled={disabled || pending}
+                onChange={event => draft.change("defaultGroupId", event.target.value || null)}
+              >
+                <option value="">{copy.noDefaultGroup}</option>
+                {defaultGroupId && !availableGroups.some(zone => zone.id === defaultGroupId) ? (
+                  <option value={defaultGroupId} disabled>{copy.invalidRate}</option>
+                ) : null}
+                {availableGroups.map(zone => (
+                  <option key={zone.id} value={zone.id}>{ar ? zone.nameAr : zone.nameEn}</option>
+                ))}
+              </select>
+              <FieldError id="default-group-error" message={fieldError === "defaultGroupId" ? error : null} />
+              <p id="default-group-hint" className="form-note">{copy.optionalDefaultHint}</p>
+            </div>
           ) : null}
           {buyerChoosesArea ? (
             <div className="shipping-fulfillment-subsection" role="group" aria-labelledby="other-area-title">

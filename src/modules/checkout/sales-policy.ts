@@ -27,8 +27,11 @@ export type SalesFlowPolicy = {
   };
   delivery: {
     mode: "shipping" | "pickup";
-    zoneSelection: "store_default" | "buyer_selection" | "none";
+    zoneSelection: "store_default" | "buyer_selection" | "unavailable" | "none";
+    /** Mandatory rate only. An optional suggestion never supplies a cart zone. */
     defaultZoneId: string | null;
+    suggestedZoneId: string | null;
+    stagingAreaRules: boolean;
     address: CheckoutRequirement;
     zone: CheckoutRequirement;
     /**
@@ -104,6 +107,8 @@ export type CheckoutDecision = {
  */
 export function resolveSalesFlowPolicy(input: {
   defaultZoneId: string | null;
+  /** Undefined is the legacy interpretation; null is a broken saved default. */
+  stagingDeliveryPricing?: "area" | "free" | "fixed" | null;
   paymentMethods: readonly PaymentMethodValue[];
   fulfillmentMethod?: CheckoutFulfillmentMethod;
   pickupInstructionsAr?: string;
@@ -130,6 +135,10 @@ export function resolveSalesFlowPolicy(input: {
   const methods = fulfillmentMethod === "pickup"
     ? input.paymentMethods.filter((method) => method === "manual_wallet" && walletReady)
     : input.paymentMethods;
+  const stagingAreaRules = input.stagingDeliveryPricing !== undefined;
+  const unavailable = input.stagingDeliveryPricing === null;
+  const suggestArea = input.stagingDeliveryPricing === "area";
+  const defaultZoneId = suggestArea || unavailable ? null : input.defaultZoneId;
   return {
     version: SALES_FLOW_POLICY_VERSION,
     fulfillment: {
@@ -142,14 +151,18 @@ export function resolveSalesFlowPolicy(input: {
           mode: "pickup",
           zoneSelection: "none",
           defaultZoneId: null,
+          suggestedZoneId: null,
+          stagingAreaRules: false,
           address: "hidden",
           zone: "hidden",
           otherArea: { feeMinor: null },
         }
       : {
           mode: "shipping",
-          zoneSelection: input.defaultZoneId ? "store_default" : "buyer_selection",
-          defaultZoneId: input.defaultZoneId,
+          zoneSelection: unavailable ? "unavailable" : defaultZoneId ? "store_default" : "buyer_selection",
+          defaultZoneId,
+          suggestedZoneId: suggestArea ? input.defaultZoneId : null,
+          stagingAreaRules,
           address: "required",
           zone: "required",
           otherArea: { feeMinor: input.otherAreaShippingFeeMinor ?? null },
@@ -357,14 +370,15 @@ export function decideCheckout(
 
 export function isDeliveryZoneAllowed(
   policy: SalesFlowPolicy,
-  zone: { id: string; enabled: boolean } | null,
+  zone: { id: string; enabled: boolean; flatRate?: boolean } | null,
 ): boolean {
-  if (policy.delivery.mode !== "shipping") return false;
-  if (!zone || !zone.enabled) return false;
-  return (
-    policy.delivery.zoneSelection === "buyer_selection" ||
-    zone.id === policy.delivery.defaultZoneId
-  );
+  if (policy.delivery.mode !== "shipping" || !zone?.enabled) return false;
+  if (policy.delivery.zoneSelection === "buyer_selection") {
+    return !policy.delivery.stagingAreaRules || zone.flatRate === false;
+  }
+  return policy.delivery.zoneSelection === "store_default" &&
+    zone.id === policy.delivery.defaultZoneId &&
+    (!policy.delivery.stagingAreaRules || zone.flatRate === true);
 }
 
 export function quantityLimitExceeded(
@@ -418,6 +432,9 @@ export function assertCheckoutCanQuote(
   cart: CartCheckoutFields,
   policy: SalesFlowPolicy,
 ) {
+  if (policy.delivery.zoneSelection === "unavailable") {
+    throw new AppError("zone_unavailable", 409);
+  }
   const fields = effectiveCheckoutFields(cart, policy);
   if (isMissingField(fields.customerName, policy.customer.name)) {
     throw incompleteCheckout("customerName");
@@ -496,6 +513,7 @@ export function isQuoteCurrent(
   if (!quoteFieldsMatchPolicy(quote, policy)) return false;
   if (!isPaymentMethodAvailable(policy, quote.paymentMethod)) return false;
   if (policy.delivery.mode === "shipping") {
+    if (policy.delivery.zoneSelection === "unavailable") return false;
     if (policy.delivery.zoneSelection === "store_default" &&
         quote.zoneId !== policy.delivery.defaultZoneId) {
       return false;

@@ -1,4 +1,5 @@
 import { displaySnapshotName, quoteNameSnapshot } from "@/shared/product-name-snapshot";
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
 import type { ChannelBuyerSession } from "@/db/schema";
 import { resolveStorefrontLabels, storefrontLabelRegistry } from "@/shared/storefront-labels";
@@ -19,6 +20,7 @@ import {
   effectiveCheckoutFields,
   isDeliveryZoneAllowed,
   isQuoteCurrent,
+  loadCheckoutPolicy,
   nextCheckoutStep,
   pickupWalletMatchesQuote,
   policyFromSalesSettings,
@@ -51,6 +53,15 @@ function cartItems(cart: BuyerCart, locale: "ar" | "en") {
     quantity: item.quantity,
     lineTotalMinor: item.lineTotalMinor,
   }));
+}
+
+async function checkoutViewPolicy(executor: Executor, storefront: PublicStorefront) {
+  if (isStagingOptionalDeliveryAreaEnabled()) {
+    const { store, policy, wallet } = await loadCheckoutPolicy(executor, storefront.id);
+    return { policy, wallet, orderIntakeRevision: store.orderIntakeEnabled ? store.orderIntakeRevision : null };
+  }
+  const { methods, wallet } = await getCheckoutPaymentOptions(executor, storefront.id);
+  return { policy: policyFromSalesSettings(storefront, methods, wallet), wallet, orderIntakeRevision: undefined };
 }
 
 export async function loadChannelView(
@@ -140,15 +151,17 @@ export async function loadChannelView(
 
   if (session.view === "cart") {
     const cart = await getBuyerCart(executor, actor);
-    const { methods, wallet } = await getCheckoutPaymentOptions(executor, storefront.id);
-    const policy = policyFromSalesSettings(storefront, methods, wallet);
+    const { policy } = await checkoutViewPolicy(executor, storefront);
     const pickup = policy.fulfillment.method === "pickup";
-    const zoneId = pickup ? null : storefront.telegramDefaultZoneId ?? cart.cart?.zoneId;
+    const buyerChoosesArea = policy.delivery.zoneSelection === "buyer_selection";
+    const zoneId = pickup ? null : policy.delivery.defaultZoneId ?? cart.cart?.zoneId;
     const [availability, zones] = await Promise.all([
       getCartStockAvailability(executor, storefront.id, cart.items, {
         trackingEnabled: policy.inventory.trackingEnabled,
       }),
-      zoneId && cart.items.length ? listEnabledShippingZones(executor, storefront.id, { includeFlatRate: !!storefront.telegramDefaultZoneId }) : [],
+      zoneId && cart.items.length
+        ? listEnabledShippingZones(executor, storefront.id, { includeFlatRate: policy.delivery.zoneSelection === "store_default" })
+        : [],
     ]);
     const excess = quantityLimitExceeded(cart.items, policy);
     return {
@@ -178,7 +191,9 @@ export async function loadChannelView(
         paymentUnavailable: pickup && policy.payments.availableMethods.length === 0,
         shippingFeeMinor: pickup
           ? 0
-          : zones.find(({ id }) => id === zoneId)?.feeMinor ?? null,
+          : policy.delivery.stagingAreaRules && buyerChoosesArea && cart.cart?.otherAreaSelected
+            ? policy.delivery.otherArea.feeMinor
+            : zones.find((zone) => zone.id === zoneId && isDeliveryZoneAllowed(policy, zone))?.feeMinor ?? null,
         subtotalMinor: cart.subtotalMinor,
         currency: "EGP",
       },
@@ -188,9 +203,9 @@ export async function loadChannelView(
 
   if (session.view === "checkout") {
     const cart = await getBuyerCart(executor, actor);
-    const { methods, wallet } = await getCheckoutPaymentOptions(executor, storefront.id);
-    const policy = policyFromSalesSettings(storefront, methods, wallet);
+    const { policy, wallet, orderIntakeRevision } = await checkoutViewPolicy(executor, storefront);
     const pickup = policy.fulfillment.method === "pickup";
+    const buyerChoosesArea = policy.delivery.zoneSelection === "buyer_selection";
     const loadedQuote =
       session.checkoutStep === "review" && session.checkoutQuoteId
         ? await getQuoteForBuyer(executor, actor, session.checkoutQuoteId)
@@ -204,15 +219,22 @@ export async function loadChannelView(
     const quote =
       loadedQuote?.status === "pending" &&
       loadedQuote.cartRevision === cart.cart?.revision &&
+      (orderIntakeRevision === undefined || loadedQuote.orderIntakeRevision === orderIntakeRevision) &&
       isQuoteCurrent(loadedQuote, policy) &&
       pickupWalletMatchesQuote(loadedQuote, wallet) &&
       (pickup || loadedQuote.otherAreaSelected === true || isDeliveryZoneAllowed(policy, quotedZone ?? null))
         ? loadedQuote
         : null;
     const selectedZone = zones.find(
-      (zone) => zone.id === (quote?.zoneId ?? cart.cart?.zoneId),
+      (zone) => zone.id === (quote?.zoneId ?? cart.cart?.zoneId) &&
+        (!policy.delivery.stagingAreaRules || isDeliveryZoneAllowed(policy, zone)),
     );
-    const shippingFeeMinor = quote?.shippingFeeMinor ?? selectedZone?.feeMinor ?? 0;
+    const otherAreaSelected = policy.delivery.stagingAreaRules &&
+      buyerChoosesArea &&
+      policy.delivery.otherArea.feeMinor !== null &&
+      (quote?.otherAreaSelected ?? cart.cart?.otherAreaSelected) === true;
+    const shippingFeeMinor = quote?.shippingFeeMinor ?? selectedZone?.feeMinor ??
+      (otherAreaSelected ? policy.delivery.otherArea.feeMinor : null) ?? 0;
     const lines = quote ? quoteLines(quote) : [];
     const step =
       pickup && policy.payments.availableMethods.length === 0
@@ -221,7 +243,15 @@ export async function loadChannelView(
           (cart.cart ? nextCheckoutStep(cart.cart, policy, { shippingZoneFirst: true }) : "review");
     const paymentMethod = quote?.paymentMethod ?? cart.cart?.paymentMethod ?? null;
     const zoneQuery = step === "zone" ? session.checkoutZoneQuery : null;
-    const visibleZones = pickup ? [] : matchShippingZones(zones, zoneQuery);
+    const suggestedZoneId = policy.delivery.suggestedZoneId;
+    const selectableZones = policy.delivery.stagingAreaRules
+      ? zones.filter((zone) => isDeliveryZoneAllowed(policy, zone))
+      : zones;
+    const matchedZones = pickup ? [] : matchShippingZones(selectableZones, zoneQuery);
+    // Highlight the suggestion once at the top without overwriting a buyer
+    // selection or injecting an unrelated result into a destination search.
+    const suggestion = !zoneQuery && matchedZones.find((zone) => zone.id === suggestedZoneId);
+    const visibleZones = suggestion ? [suggestion, ...matchedZones.filter((zone) => zone !== suggestion)] : matchedZones;
     const fields = cart.cart
       ? effectiveCheckoutFields(cart.cart, policy)
       : { customerName: null, customerPhone: null, addressText: null, zoneId: null };
@@ -246,7 +276,11 @@ export async function loadChannelView(
         customerNameRequirement: policy.customer.name,
         customerPhoneRequirement: policy.customer.phone,
         addressText: quote?.addressText ?? fields.addressText,
-        zoneId: quote?.zoneId ?? fields.zoneId,
+        // A draft can retain an old zone while the buyer is on the payment
+        // step. A redraw must not present the subtotal as a payable total.
+        zoneId: policy.delivery.stagingAreaRules
+          ? (quote ? quote.zoneId : selectedZone?.id ?? null)
+          : quote?.zoneId ?? fields.zoneId,
         zoneName: quote
           ? session.locale === "ar"
             ? quote.zoneNameAr
@@ -259,16 +293,18 @@ export async function loadChannelView(
         paymentMethod,
         paymentMethods: [...policy.payments.availableMethods],
         quantityLimitExceeded: quantityLimitExceeded(cart.items, policy) !== null,
-        hideZoneChooser: !pickup && storefront.telegramDefaultZoneId !== null,
+        hideZoneChooser: !pickup && !buyerChoosesArea,
+        otherAreaSelected,
         zoneSearch: zoneQuery !== null,
         zoneSearchTruncated: visibleZones.length > SHIPPING_ZONE_BUTTON_LIMIT,
         zones: visibleZones.slice(0, SHIPPING_ZONE_BUTTON_LIMIT).map((zone) => ({
           id: zone.id,
           name: session.locale === "ar" ? zone.nameAr : zone.nameEn,
           feeMinor: zone.feeMinor,
+          suggested: zone.id === suggestedZoneId,
           destinations: zone.destinations,
         })),
-        otherAreaAvailable: !pickup && storefront.telegramDefaultZoneId === null,
+        otherAreaAvailable: buyerChoosesArea,
         otherAreaFeeMinor: policy.delivery.otherArea.feeMinor,
         quote: quote
           ? {
