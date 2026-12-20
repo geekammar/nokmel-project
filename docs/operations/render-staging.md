@@ -91,10 +91,10 @@ The adapter writes only to the existing Staging database; it does not enable an
 object-storage account, Telegram delivery, or any provider. Use a tiny synthetic
 PNG/JPEG/WebP only. Ordinary per-file validation and six product gallery slots
 remain unchanged; Staging additionally caps the approved store at 32 uploaded
-assets or 10 MB total, whichever comes first, including unattached uploads. Remove the scope or turn
-approval off to stop further writes without deleting saved images. Existing
-image access controls and the separate Production deployment policy remain
-unchanged. A retained synthetic scope or Staging access marker with a
+assets or 10 MB total, whichever comes first, including unattached uploads.
+To stop uploads, use the [staged disable steps](#roll-back-a-synthetic-opt-in-before-reverting-the-build).
+Existing image access controls and the separate Production deployment policy
+remain unchanged. A retained synthetic scope or Staging access marker with a
 missing or conflicting deployment label denies uploads instead of falling back
 to the legacy adapter.
 
@@ -166,10 +166,35 @@ While simulation is configured, scheduler and physical Telegram transport are
 blocked even if retained synthetic configuration conflicts with the deployment
 or protection setting. The app labels the fixture as a Staging test. Use the
 [operator-only fixture runbook](render-staging-synthetic-fixtures.md) to prepare
-data without sending anything. To stop, turn the synthetic switch off and
-remove its allowlist and fixture ID; no schema migration, new service or
-external side effect is required. Actual device-side Telegram
-delivery needs a separately approved, independently isolated pilot.
+data without sending anything. To stop simulation, use the
+[staged disable steps](#roll-back-a-synthetic-opt-in-before-reverting-the-build).
+No schema migration, new service or external side effect is required.
+Actual device-side Telegram delivery needs a separately approved,
+independently isolated pilot.
+
+### Roll back a synthetic opt-in before reverting the build
+
+Older builds may not enforce the synthetic store scope. While the reviewed
+enforcing build is still running, first switch off the older-compatible gates:
+
+1. Set `MEDIA_STAGING_APPROVED=false` and `CONVERSATIONS_ENABLED=false`. Clear
+   `MEDIA_UPLOAD_MODE`, `NOKMEL_STAGING_MEDIA_STORE_ID`, and the entire
+   `CONVERSATIONS_PILOT_STORE_IDS` allowlist. Keep `TELEGRAM_LINKING_APPROVED`,
+   `TELEGRAM_MANAGED_BOTS_ENABLED`, `TELEGRAM_DIRECT_CREATION_ENABLED`,
+   `TELEGRAM_NOTIFICATION_BOT_APPROVED`, and `NOTIFICATION_SCHEDULER_APPROVED`
+   off. Keep provider credentials absent and leave the canonical-host and
+   HTTPS/Basic protections in place.
+2. Verify those settings on the enforcing build. Only after the older-compatible
+   gates are off, clear `NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS` and
+   `NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID`. Using the authenticated
+   synthetic fixture and harmless denial probes, confirm conversation writes,
+   media uploads, and Telegram/scheduler dispatch remain unavailable. Do not
+   send a provider message to prove the deny; confirm integration routes stay
+   blocked and no new outbound work is queued or claimed.
+3. Revert to the approved older build only after the denial checks pass.
+   Confirm its exact health revision, verify the same denials again, and
+   stop/escalate if any gate is open. Keep fixture rows and media for evidence;
+   rollback never deletes test history. Do not change Production.
 
 ### Isolated optional delivery areas
 

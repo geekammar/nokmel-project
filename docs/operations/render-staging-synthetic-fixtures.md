@@ -69,3 +69,9 @@ in-app replies/close/reopen use the approved dashboard-only behavior; no pending
 buyer intents or outbound delivery attempts are allowed. This setup does not
 validate physical Android or Telegram end-to-end delivery, managed bot linking,
 or real payment providers. Those require separate approved environments/tests.
+
+If removing either opt-in before a build rollback, use the
+[staged disable and rollback sequence](render-staging.md#roll-back-a-synthetic-opt-in-before-reverting-the-build).
+Never leave the legacy feature approvals or conversation allowlist enabled on
+an older build. Verify the no-write and no-egress denials on both revisions;
+leave existing fixture history and media in place.
