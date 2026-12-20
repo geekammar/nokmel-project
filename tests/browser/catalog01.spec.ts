@@ -331,7 +331,11 @@ test("CATALOG-01: upload and offline failures keep inputs, then published edits 
   await name.fill("شاي محرر كتالوج محدّث");
   await openProductDetails(page, "edit");
   await page.locator("#product-name-locale").selectOption("ar");
-  await page.locator("#product-description-locale").selectOption("en");
+  const descriptionLanguage = page.locator("#product-description-locale");
+  await expect(descriptionLanguage).toBeHidden();
+  await page.locator("#product-description-language").getByText("Description in a different language?", { exact: true }).click();
+  await expect(descriptionLanguage).toBeVisible();
+  await descriptionLanguage.selectOption("en");
   await page.context().setOffline(true);
   await expect(offline).toBeVisible();
   await expect(save).toBeDisabled();
