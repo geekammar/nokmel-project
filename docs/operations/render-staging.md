@@ -64,8 +64,9 @@ The gate also returns 404 for every `/api/channels/**` and
 `/api/internal/notifications/**` route during Staging, even with valid Basic
 credentials. Configure Telegram approval flags, payment-related integration
 flags, media staging, scheduler approval, and conversation pilots explicitly
-off; do not attach any live provider credentials. Do not use real customer
-data or credentials and do not publish the URL for unrestricted testing.
+off by default. Only the separately approved synthetic-only exceptions below
+may be enabled. Do not attach live provider credentials, use real customer
+data, or publish the URL for unrestricted testing.
 
 This application-level policy is the owner's narrow prelaunch exception to
 the prior mandatory external QA perimeter requirement. It does not apply to
@@ -74,6 +75,28 @@ ingress remain untouched. Do not claim that the Basic gate or host/header
 checks prevent direct-origin access. Before commercial launch, conduct a new
 security review and decide on production-grade access controls, secret
 rotation, monitoring, and externally reachable integration design.
+
+### Synthetic store media upload acceptance
+
+Leave media disabled unless the owner asks to test uploads for the one approved
+synthetic store. On the protected Staging service only, keep
+`NOKMEL_DEPLOYMENT_ENV=staging` and `NOKMEL_STAGING_ACCESS_ENABLED=true`,
+then configure `MEDIA_UPLOAD_MODE=database-staging`,
+`MEDIA_STAGING_APPROVED=true`, and `NOKMEL_STAGING_MEDIA_STORE_ID` as the
+single approved synthetic store UUID. Do not use lists or wildcard values.
+Check the Staging health revision, Basic gate, merchant session, and store
+identity before uploading, and test denial in another synthetic scope.
+
+The adapter writes only to the existing Staging database; it does not enable an
+object-storage account, Telegram delivery, or any provider. Use a tiny synthetic
+PNG/JPEG/WebP only. Ordinary per-file validation and six product gallery slots
+remain unchanged; Staging additionally caps the approved store at 32 uploaded
+assets or 10 MB total, whichever comes first, including unattached uploads. Remove the scope or turn
+approval off to stop further writes without deleting saved images. Existing
+image access controls and the separate Production deployment policy remain
+unchanged. A retained synthetic scope or Staging access marker with a
+missing or conflicting deployment label denies uploads instead of falling back
+to the legacy adapter.
 
 ## Render service contract
 
@@ -102,7 +125,7 @@ separate Neon Staging pooled connection, never Production credentials/data.
 Keep `DATABASE_MIGRATION_URL` out of the web service; reviewed migrations are
 separate operations. Explicitly set Telegram linking, managed bots, notification
 scheduler, payment/external integrations, conversation pilots, and media staging
-off. Set `BUILD_SHA` only if Render does not supply `RENDER_GIT_COMMIT`; health
+off by default. Set `BUILD_SHA` only if Render does not supply `RENDER_GIT_COMMIT`; health
 prefers Render's value and emits only a validated 40-character SHA.
 
 Render's current official Free plan documentation says Free web services are
@@ -120,6 +143,33 @@ only, may cold-start, may be suspended at usage limits, and has no persistent
 filesystem. The future Production service must use a separately reviewed plan,
 environment variables, database and secrets, with automatic deploy disabled
 and explicit owner approval for each exact release SHA.
+
+### Opt-in synthetic conversations, dashboard only
+
+This optional mode requires the normal protected Render Staging gate, review of
+the exact release, and explicit operator approval for the independently verified
+synthetic fixture. It is not live Telegram acceptance. Set
+`NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS=true` and
+`NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID` to the single designated fixture
+UUID. The existing `CONVERSATIONS_ENABLED=true` and
+`CONVERSATIONS_PILOT_STORE_IDS` must agree with that exactly. A wildcard,
+duplicate, extra store, or incomplete/mismatched configuration enables nothing.
+Never copy live or Production bots, identities, orders, bindings or credentials.
+The fixture must have no usable Telegram credential, active route, or pending
+deliveries before enabling. Keep payment/provider approval, cron and webhook
+controls off, and leave the existing Basic/host gate unchanged.
+
+Inbox, transcript, replies and open/close use the existing authorized merchant
+paths. Replies persist only in the dashboard and show no delivery route;
+nothing is simulated as sent. Link/pair and retry are disabled for the fixture.
+While simulation is configured, scheduler and physical Telegram transport are
+blocked even if retained synthetic configuration conflicts with the deployment
+or protection setting. The app labels the fixture as a Staging test. Use the
+[operator-only fixture runbook](render-staging-synthetic-fixtures.md) to prepare
+data without sending anything. To stop, turn the synthetic switch off and
+remove its allowlist and fixture ID; no schema migration, new service or
+external side effect is required. Actual device-side Telegram
+delivery needs a separately approved, independently isolated pilot.
 
 ### Isolated optional delivery areas
 

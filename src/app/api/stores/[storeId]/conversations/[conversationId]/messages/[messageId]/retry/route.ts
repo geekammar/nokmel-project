@@ -1,3 +1,4 @@
+import { isSyntheticStagingConversation } from "@/shared/staging-conversations";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
@@ -16,6 +17,7 @@ export async function POST(
     const { storeId, conversationId, messageId } = await context.params;
     const { db, principal } = await merchantRequest(request, storeId, "write");
     if (!conversationsEnabled(storeId)) throw new AppError("not_found", 404);
+    if (isSyntheticStagingConversation(storeId)) throw new AppError("linking_disabled", 503);
     const body = await readJsonObject(request, 2_048);
     const actor = { kind: "dashboard" as const, principal };
     const result = await retryDashboardReply(db, {

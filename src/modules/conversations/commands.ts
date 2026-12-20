@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { conversationDeliveries, conversationMessages, conversationMessageSources, conversations } from "@/db/schema";
-import type { Database, Transaction } from "@/db/types";
+import type { Database, Executor, Transaction } from "@/db/types";
 import { AppError } from "@/modules/identity";
 import { findOperation, lockOperation, recordOperation } from "@/modules/operations";
 import { authorize } from "./access";
@@ -92,7 +92,7 @@ async function resolveThread(tx: Transaction, storeId: string, actor: Authorized
   return created;
 }
 
-async function append(db: Database, input: AppendInput, target: Target): Promise<AppendResult> {
+async function append(db: Executor, input: AppendInput, target: Target): Promise<AppendResult> {
   const storeId = id(input.storeId);
   const text = messageText(input.text);
   if (input.route?.kind !== "unavailable") validateRoute(input.route);
@@ -180,7 +180,7 @@ async function append(db: Database, input: AppendInput, target: Target): Promise
   });
 }
 
-export function openOrReuseAndAppend(db: Database, input: OpenInput) {
+export function openOrReuseAndAppend(db: Executor, input: OpenInput) {
   return append(db, input, { context: contextRef(input.context) });
 }
 

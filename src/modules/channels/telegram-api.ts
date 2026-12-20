@@ -1,3 +1,4 @@
+import { blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
 import {
   TelegramProviderError,
   type TelegramManagerProvider,
@@ -12,6 +13,12 @@ const API_ORIGIN = "https://api.telegram.org";
 const RESPONSE_MAX_BYTES = 64 * 1_024;
 const FILE_MAX_BYTES = 4_000_000;
 const REQUEST_TIMEOUT_MS = 8_000;
+
+// Keep the physical transport disabled even when a synthetic Staging fixture has an
+// accidentally live credential, or a new call site omits a feature guard.
+function requireTelegramNetwork(): void {
+  if (blocksTelegramDuringStagingSimulation()) throw new TelegramProviderError("provider_unavailable");
+}
 
 type TelegramResponse = {
   ok?: unknown;
@@ -87,6 +94,7 @@ async function call(
   photo?: Blob | Blob[],
   classifyDelivery = false,
 ): Promise<unknown> {
+  requireTelegramNetwork();
   let form: FormData | undefined;
   if (photo) {
     form = new FormData();
@@ -367,6 +375,7 @@ export function createTelegramProvider(): TelegramProvider {
       ) {
         throw new TelegramProviderError("provider_rejected");
       }
+      requireTelegramNetwork();
       let response: Response;
       try {
         response = await fetch(`${API_ORIGIN}/file/bot${input.token}/${filePath}`, {

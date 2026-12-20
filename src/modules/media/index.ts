@@ -4,6 +4,7 @@ export {
   assertMediaUpload,
   detectContentType,
   mediaUploadsEnabled,
+  usesStagingMediaPolicy,
 } from "./validation";
 export { uploadMedia, type UploadedMedia } from "./upload-media";
 export { readMediaForViewer, type ReadableMedia } from "./read-media";

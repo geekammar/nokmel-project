@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
-import { categories, inventory, mediaAssets, operationKeys, products, stores } from "../../src/db/schema";
+import { categories, inventory, mediaAssets, mediaBlobs, memberships, operationKeys, products, stores } from "../../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -85,6 +85,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await truncateIdentityTables(db);
 });
+afterEach(() => vi.unstubAllEnvs());
 
 async function adminPrincipal() {
   const user = await bootstrapFirstAdmin(db, { email: "admin@example.com", password: PASSWORD });
@@ -372,6 +373,74 @@ test("stale revisions and invalid price, slug and stock are rejected", async () 
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "stale_revision" });
+});
+
+function optInSyntheticMedia(storeId: string) {
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", storeId);
+}
+
+test("protected Staging media only writes for the opted-in store and retains private access", async () => {
+  const { storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const image = { kind: "product_image", contentType: "image/png", filename: "synthetic.png", dataBase64: PNG };
+  optInSyntheticMedia(storeA);
+
+  const saved = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "upload_disabled" });
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "forbidden" });
+  await db.insert(memberships).values({
+    storeId: storeA, userId: merchantB.userId, role: "member", status: "revoked", revokedAt: new Date(),
+  });
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "membership_revoked" });
+  expect((await db.select().from(mediaAssets)).map(row => row.storeId)).toEqual([storeA]);
+  expect((await db.select().from(mediaBlobs)).map(row => row.storeId)).toEqual([storeA]);
+  expect((await readMediaForViewer(db, merchantA, saved.id)).bytes.equals(Buffer.from(PNG, "base64"))).toBe(true);
+  await expect(readMediaForViewer(db, null, saved.id)).rejects.toMatchObject({ code: "forbidden" });
+});
+
+test("protected Staging media quota counts unattached assets and serializes concurrent distinct keys", async () => {
+  const { storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const image = { kind: "store_cover" as const, contentType: "image/png", filename: "synthetic.png", dataBase64: PNG };
+  optInSyntheticMedia(storeA);
+  const old = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
+  await db.insert(mediaAssets).values(Array.from({ length: 30 }, (_, index) => ({
+    storeId: storeA, ownerUserId: merchantA.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: 1, originalName: `synthetic-orphan-${index}.png`,
+  })));
+  const a = { ...image, storeId: storeA, operationKey: randomUUID() };
+  const b = { ...image, storeId: storeA, operationKey: randomUUID() };
+  const results = await Promise.allSettled([uploadMedia(db, merchantA, a), uploadMedia(db, merchantA, b)]);
+  const success = results.findIndex(result => result.status === "fulfilled");
+  const rejected = results.find(result => result.status === "rejected");
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(rejected).toMatchObject({ reason: { code: "media_quota_reached" } });
+  expect(await uploadMedia(db, merchantA, [a, b][success])).toMatchObject({ replayed: true, storeId: storeA });
+  expect(await db.select().from(mediaAssets).where(eq(mediaAssets.storeId, storeA))).toHaveLength(32);
+  expect(await db.select().from(mediaBlobs).where(eq(mediaBlobs.storeId, storeA))).toHaveLength(2);
+  expect(await readMediaForViewer(db, merchantA, old.id)).toMatchObject({ id: old.id });
+
+  // Verify the independent byte ceiling using only synthetic metadata (no big blobs).
+  optInSyntheticMedia(storeB);
+  await db.insert(mediaAssets).values(Array.from({ length: 5 }, (_, index) => ({
+    storeId: storeB, ownerUserId: merchantB.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: index === 4 ? 1_999_950 : 2_000_000,
+    originalName: `synthetic-byte-budget-${index}.png`,
+  })));
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "media_quota_reached" });
+  expect(await db.select().from(mediaBlobs).where(eq(mediaBlobs.storeId, storeB))).toHaveLength(0);
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", undefined);
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "upload_disabled" });
+  expect(await db.select().from(mediaBlobs).where(eq(mediaBlobs.storeId, storeB))).toHaveLength(0);
+  vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", undefined);
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", undefined);
+  expect(await uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .toMatchObject({ storeId: storeB, replayed: false });
 });
 
 test("product media is private before publish, public after publish and private after archive", async () => {

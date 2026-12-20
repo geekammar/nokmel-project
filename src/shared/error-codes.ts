@@ -36,6 +36,7 @@ export const errorCodes = [
   "product_archived",
   "media_invalid",
   "upload_disabled",
+  "media_quota_reached",
   "channel_already_connected",
   "channel_link_expired",
   "channel_link_pending",
