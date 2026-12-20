@@ -11,11 +11,18 @@ async function signIn(page: Page, locale: "ar" | "en", merchant: "d" | "e", dest
     await page.goto(`/${locale}/login`);
   }
   const ar = locale === "ar";
+  const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
+  // The form enables submit only once React can record the controlled input values.
+  await expect(submit).toBeEnabled();
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(`merchant-${merchant}@example.test`);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(
     process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
   );
-  await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
+  const [login] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/auth/login"),
+    submit.click(),
+  ]);
+  expect(login.status()).toBe(200);
   await expect(page).toHaveURL(destination ?? `/${locale}/app`);
 }
 
