@@ -86,7 +86,7 @@ export default async function MerchantProductsPage({
             {creating ? copy.products.createDescription : copy.products.description}
           </p>
         </div>
-        <div className="top-actions">
+        <div className={creating || readOnly ? "top-actions" : "top-actions catalog-page-actions"}>
           {creating ? (
             <Link className="text-link workspace-back" href={productsHref}>
               {copy.products.backToProducts}
@@ -97,7 +97,7 @@ export default async function MerchantProductsPage({
             </Link>
           )}
           {!creating && (
-            <Link className="text-link" href={categoriesHref}>
+            <Link className="button button-secondary" href={categoriesHref}>
               {copy.categories.title}
             </Link>
           )}
@@ -120,7 +120,7 @@ export default async function MerchantProductsPage({
                 <option value="archived">{copy.labels.productStatus.archived}</option>
               </select>
             </div>
-            <button className="button button-secondary button-small" type="submit">{copy.products.catalogSearch.apply}</button>
+            <button className="button button-secondary" type="submit">{copy.products.catalogSearch.apply}</button>
             {filtered ? <Link className="text-link" href={productsHref}>{copy.products.catalogSearch.reset}</Link> : null}
           </form>
           {filtered && products.items.length === 0 ? (
