@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, useTransition, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 
@@ -21,6 +21,9 @@ export function OrderDecisionRecovery({ decisionState, readStamp, copy, children
   decisionState: string; readStamp: string; copy: OrderDetailCopy; children: ReactNode;
 }) {
   const router = useRouter();
+  // Decisions may sit below the fold. Mounting the notice must bring the
+  // recovery explanation into view without stealing focus on subsequent checks.
+  const focusOutcome = useCallback((node: HTMLElement | null) => node?.focus(), []);
   const [checking, startTransition] = useTransition();
   const hold = useRef<Uncertain | null>(null);
   const busy = useRef(false);
@@ -43,7 +46,7 @@ export function OrderDecisionRecovery({ decisionState, readStamp, copy, children
   return (
     <Context.Provider value={gate}>
       {held ? (
-        <section className="panel" aria-label={copy.unknownTitle} data-testid="order-outcome">
+        <section ref={focusOutcome} tabIndex={-1} className="panel" aria-label={copy.unknownTitle} data-testid="order-outcome">
           <strong role="alert">{changed ? copy.latestDecision : checked ? copy.unchangedDecision : copy.unknownTitle}</strong>
           <p>{changed ? copy.inspectDecision : checked ? copy.sameDecisionOnly : copy.checkBeforeDecision}</p>
           {changed ? (

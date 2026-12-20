@@ -34,6 +34,7 @@ async function signIn(page: Page, locale: "ar" | "en", merchant = "d") {
 }
 
 async function captureUncertainOrder(page: Page, info: TestInfo, locale: string) {
+  await expect(page.getByTestId("order-outcome")).toBeFocused();
   for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     for (const colorScheme of ["light", "dark"] as const) {
