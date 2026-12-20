@@ -11,9 +11,10 @@ import { findOperation, lockOperation, recordOperation } from "../operations";
 import { getManualWalletSettingsForCheckout } from "../payments";
 import { assertRevision, assertShippingFeeMinor } from "./validation";
 
-export const PICKUP_INSTRUCTIONS_MAX_LENGTH = 500;
+import { classifyShippingPricing, type ShippingPricingMode } from "./shipping-pricing";
 
-export type ShippingPricingMode = "free" | "fixed" | "area";
+export const PICKUP_INSTRUCTIONS_MAX_LENGTH = 500;
+export type { ShippingPricingMode } from "./shipping-pricing";
 export type OtherAreaPolicy =
   | { kind: "free" }
   | { kind: "fixed"; feeMinor: number }
@@ -25,12 +26,13 @@ export type ShippingFulfillmentSettingsView = {
   pickupInstructionsEn: string;
   pickupCustomerNameRequirement: "required" | "optional" | "hidden";
   pickupCustomerPhoneRequirement: "required" | "optional" | "hidden";
-  /** An existing default displays as free or fixed according to its fee. */
-  pricingMode: ShippingPricingMode;
+  /** Null means the configured rate is unavailable, not zero. */
+  pricingMode: ShippingPricingMode | null;
   fixedFeeMinor: number | null;
   otherAreaFeeMinor: number | null;
   /** True when the store default zone is an older non-flat-rate group. */
   legacyDefaultZone: boolean;
+  defaultGroupId: string | null;
   settingsRevision: number;
   storeStatus: "draft" | "active" | "suspended";
   wallet: { enabled: boolean; ready: boolean };
@@ -120,10 +122,10 @@ async function loadDefaultZone(
   executor: Executor,
   storeId: string,
   zoneId: string | null,
-): Promise<{ feeMinor: number; flatRate: boolean } | null> {
+) {
   if (!zoneId) return null;
   const [zone] = await executor
-    .select({ feeMinor: storeShippingZones.feeMinor, flatRate: storeShippingZones.flatRate })
+    .select({ id: storeShippingZones.id, enabled: storeShippingZones.enabled, feeMinor: storeShippingZones.feeMinor, flatRate: storeShippingZones.flatRate })
     .from(storeShippingZones)
     .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, storeId)))
     .limit(1);
@@ -142,11 +144,7 @@ export async function getShippingFulfillmentSettings(
     getManualWalletSettingsForCheckout(db, storeId),
     loadDefaultZone(db, storeId, row.telegramDefaultZoneId),
   ]);
-  const defaultFee = defaultZone?.feeMinor ?? null;
-  const pricingMode: ShippingPricingMode =
-    row.telegramDefaultZoneId === null ? "area"
-      : defaultFee !== null && defaultFee === 0 ? "free"
-        : "fixed";
+  const pricingMode = classifyShippingPricing(row.telegramDefaultZoneId, defaultZone);
   return {
     fulfillmentMethod: row.fulfillmentMethod,
     pickupInstructionsAr: row.pickupInstructionsAr,
@@ -154,9 +152,10 @@ export async function getShippingFulfillmentSettings(
     pickupCustomerNameRequirement: row.pickupCustomerNameRequirement,
     pickupCustomerPhoneRequirement: row.pickupCustomerPhoneRequirement,
     pricingMode,
-    fixedFeeMinor: row.telegramDefaultZoneId !== null ? defaultFee : null,
+    fixedFeeMinor: pricingMode === "free" || pricingMode === "fixed" ? defaultZone!.feeMinor : null,
     otherAreaFeeMinor: row.otherAreaShippingFeeMinor,
     legacyDefaultZone: defaultZone !== null && !defaultZone.flatRate,
+    defaultGroupId: pricingMode === "area" ? row.telegramDefaultZoneId : null,
     settingsRevision: row.settingsRevision,
     storeStatus: access.storeStatus,
     wallet: {
@@ -179,6 +178,8 @@ export async function updateShippingFulfillmentSettings(
     /** Omit the price fields to retain the store’s existing delivery rates. */
     pricingMode?: unknown;
     fixedFeeMinor?: unknown;
+    /** New clients only send this for a deliberate switch away from a saved group. */
+    replaceDefaultGroup?: unknown;
     otherAreaPolicy?: unknown;
     expectedRevision: unknown;
     operationKey: unknown;
@@ -212,6 +213,10 @@ export async function updateShippingFulfillmentSettings(
   const pricingMode = input.pricingMode === undefined ? undefined : parsePricingMode(input.pricingMode);
   if (pricingMode === undefined && input.fixedFeeMinor !== undefined) {
     throw new AppError("invalid_input", 400, { field: "pricingMode" });
+  }
+  if (input.replaceDefaultGroup !== undefined && (input.replaceDefaultGroup !== true ||
+      fulfillmentMethod !== "delivery" || (pricingMode !== "free" && pricingMode !== "fixed"))) {
+    throw new AppError("invalid_input", 400, { field: "replaceDefaultGroup" });
   }
   let fixedFeeMinor: number | null = null;
   if (fulfillmentMethod === "delivery" && pricingMode === "fixed") {
@@ -282,7 +287,7 @@ export async function updateShippingFulfillmentSettings(
         // Full-form clients may resend the same fee on an unrelated save.
         // Do not replace a real delivery group with a synthetic rate in that case.
         const defaultZone = await loadDefaultZone(tx, storeId, selectedZoneId);
-        if (!defaultZone || defaultZone.flatRate || defaultZone.feeMinor !== feeMinor) {
+        if (input.replaceDefaultGroup || !defaultZone || defaultZone.flatRate || defaultZone.feeMinor !== feeMinor) {
           const names = pricingMode === "free" ? FREE_FLAT_RATE_NAMES : FIXED_FLAT_RATE_NAMES;
           const [zone] = await tx
             .insert(storeShippingZones)
