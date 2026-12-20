@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../../src/db/types";
 import { stores, storeShippingZones } from "../../src/db/schema";
 import {
@@ -45,6 +45,8 @@ afterAll(async () => {
   await close();
   await disposable.drop();
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 beforeEach(async () => {
   await truncateIdentityTables(db);
@@ -115,6 +117,7 @@ async function save(
     fixedFeeMinor: input.fixedFeeMinor,
     replaceDefaultGroup: input.replaceDefaultGroup,
     otherAreaPolicy: input.otherAreaPolicy,
+    defaultGroupId: input.defaultGroupId,
     expectedRevision: input.expectedRevision ?? current.settingsRevision,
     operationKey: input.operationKey ?? randomUUID(),
   });
@@ -506,4 +509,75 @@ test("the flat-rate zone stays the store default while hidden from buyer groups"
   expect(buyerGroups).toHaveLength(0);
   const merchantGroups = await listShippingZones(db, merchant, storeId);
   expect(merchantGroups).toHaveLength(0);
+});
+
+function enableOptionalDefaults() {
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_OPTIONAL_DELIVERY_AREA", "true");
+}
+
+test("optional area settings preserve, replace and clear the regular default without changing fees or groups", async () => {
+  enableOptionalDefaults();
+  const { merchant, storeId } = await setupStore();
+  const cairo = await createShippingZone(db, merchant, {
+    storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 0, enabled: true, operationKey: randomUUID(),
+  });
+  const giza = await createShippingZone(db, merchant, {
+    storeId, nameAr: "الجيزة", nameEn: "Giza", feeMinor: 1200, enabled: true, operationKey: randomUUID(),
+  });
+  await db.update(stores).set({ telegramDefaultZoneId: cairo.id, otherAreaShippingFeeMinor: null }).where(eq(stores.id, storeId));
+  const preserved = await save(merchant, storeId, { pricingMode: "area" });
+  expect(preserved.settings).toMatchObject({ pricingMode: "area", fixedFeeMinor: null, defaultGroupId: cairo.id, otherAreaFeeMinor: null });
+  const operationKey = randomUUID();
+  const replaced = await save(merchant, storeId, {
+    pricingMode: "area", defaultGroupId: giza.id, otherAreaPolicy: { kind: "fixed", feeMinor: 750 }, operationKey,
+  });
+  expect(replaced).toMatchObject({ replayed: false, settings: { defaultGroupId: giza.id, otherAreaFeeMinor: 750 } });
+  const replay = await save(merchant, storeId, {
+    pricingMode: "area", defaultGroupId: null, operationKey, expectedRevision: preserved.settings.settingsRevision,
+  });
+  expect(replay).toMatchObject({ replayed: true, settings: { defaultGroupId: giza.id, otherAreaFeeMinor: 750 } });
+  await expect(save(merchant, storeId, {
+    pricingMode: "area", defaultGroupId: null, expectedRevision: preserved.settings.settingsRevision,
+  })).rejects.toMatchObject({ code: "stale_revision" });
+  const cleared = await save(merchant, storeId, { pricingMode: "area", defaultGroupId: null });
+  expect(cleared.settings).toMatchObject({ pricingMode: "area", defaultGroupId: null, otherAreaFeeMinor: 750 });
+  const groups = await listShippingZones(db, merchant, storeId);
+  expect(groups).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: cairo.id, enabled: true, feeMinor: 0 }),
+    expect.objectContaining({ id: giza.id, enabled: true, feeMinor: 1200 }),
+  ]));
+
+  // Intentionally selecting genuine flat pricing must not preserve a regular
+  // pointer on a same-fee save in the staged behavior.
+  await save(merchant, storeId, { pricingMode: "area", defaultGroupId: cairo.id });
+  const flat = await save(merchant, storeId, { pricingMode: "free" });
+  expect(flat.settings).toMatchObject({ pricingMode: "free", defaultGroupId: null, fixedFeeMinor: 0, otherAreaFeeMinor: 750 });
+  const back = await save(merchant, storeId, { pricingMode: "area" });
+  expect(back.settings).toMatchObject({ pricingMode: "area", defaultGroupId: null, otherAreaFeeMinor: 750 });
+});
+
+test("optional area settings reject synthetic, disabled, foreign and non-staging choices without altering settings", async () => {
+  enableOptionalDefaults();
+  const { admin, merchant, storeId } = await setupStore();
+  const foreignStore = await setupStore({ admin });
+  const disabled = await createShippingZone(db, merchant, {
+    storeId, nameAr: "أخرى", nameEn: "Elsewhere", feeMinor: 100, enabled: false, operationKey: randomUUID(),
+  });
+  const foreign = await createShippingZone(db, foreignStore.merchant, {
+    storeId: foreignStore.storeId, nameAr: "القاهرة", nameEn: "Cairo", feeMinor: 100, enabled: true, operationKey: randomUUID(),
+  });
+  const [before] = await db.select().from(stores).where(eq(stores.id, storeId));
+  for (const groupId of [before!.telegramDefaultZoneId, disabled.id, foreign.id, randomUUID(), "not-a-uuid"]) {
+    await expect(save(merchant, storeId, { pricingMode: "area", defaultGroupId: groupId }))
+      .rejects.toMatchObject({ code: "invalid_input", field: "defaultGroupId" });
+  }
+  await expect(save(merchant, storeId, { pricingMode: "free", defaultGroupId: null }))
+    .rejects.toMatchObject({ code: "invalid_input", field: "defaultGroupId" });
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+  await expect(save(merchant, storeId, { pricingMode: "area", defaultGroupId: null }))
+    .rejects.toMatchObject({ code: "invalid_input", field: "defaultGroupId" });
+  const [after] = await db.select().from(stores).where(eq(stores.id, storeId));
+  expect(after).toEqual(before);
 });

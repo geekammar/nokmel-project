@@ -1,5 +1,5 @@
 export type * from "./contracts";
-export { appendReply, ConversationReplacedError, openOrReuseAndAppend, setConversationStatus } from "./commands";
+export { appendReply, ConversationReplacedError, openOrReuseAndAppend, retryDashboardReply, setConversationStatus } from "./commands";
 export { getConversation, getConversationMessage, listInbox, listMessages } from "./queries";
 export { claimDelivery, completeDelivery, listStoresWithDueDeliveries, retryRejectedReply, startDelivery } from "./delivery-jobs";
 export { conversationLimits } from "./validation";

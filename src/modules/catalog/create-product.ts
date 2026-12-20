@@ -10,6 +10,7 @@ import {
 import { assertOnHand } from "../inventory";
 import { parseProductImageIds, replaceProductMedia } from "../media";
 import { findOperation, lockOperation, recordOperation } from "../operations";
+import { assertOptionalBoolean } from "../stores";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
 import { assertPriceMinor, assertSlug } from "./validation";
 import { parseProductContent, productCommandFingerprint, verifyProductReplay, type ProductContentInput } from "./product-authoring";
@@ -25,6 +26,8 @@ export async function createProduct(
     slug?: unknown;
     priceMinor: unknown;
     onHand?: unknown;
+    saleEnabled?: unknown;
+    featuredOffer?: unknown;
     imageMediaId?: unknown;
     imageMediaIds?: unknown;
     operationKey: unknown;
@@ -42,18 +45,28 @@ export async function createProduct(
   const priceMinor = assertPriceMinor(input.priceMinor);
   const quantity = input.onHand === undefined ? null : assertOnHand(input.onHand);
   const imageMediaIds = parseProductImageIds(input.imageMediaIds, input.imageMediaId);
+  const saleEnabled = assertOptionalBoolean(input.saleEnabled, "saleEnabled", true);
+  const featuredOffer = assertOptionalBoolean(input.featuredOffer, "featuredOffer", false);
+  const hasNonDefaultCommercialOptions = !saleEnabled || featuredOffer;
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.create:${access.storeId}`;
   const now = input.now ?? new Date();
-  const fingerprint = productCommandFingerprint([categoryId, chosenSlug, content.values, priceMinor, quantity, imageMediaIds]);
+  // The default variant keeps the original fingerprint byte-for-byte. This
+  // lets a saved request from an older app recover the existing receipt.
+  const fingerprint = productCommandFingerprint([
+    categoryId, chosenSlug, content.values, priceMinor, quantity, imageMediaIds,
+    ...(hasNonDefaultCommercialOptions ? [{ saleEnabled, featuredOffer }] : []),
+  ]);
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      // A receipt from the old bilingual endpoint has no command fingerprint and
-      // cannot represent a canonical create. Don't return a different legacy draft.
-      if (!content.legacy && !existing.fingerprint) throw new AppError("conflict", 409);
+      // Older receipts do not prove canonical content or newly requested
+      // commercial options. Only preserve default bilingual replay compatibility.
+      if ((!content.legacy || hasNonDefaultCommercialOptions) && !existing.fingerprint) {
+        throw new AppError("conflict", 409);
+      }
       verifyProductReplay(existing, fingerprint);
       const productId = typeof existing.productId === "string" ? existing.productId : "";
       const row = await loadMerchantProduct(tx, access.storeId, productId);
@@ -77,7 +90,7 @@ export async function createProduct(
       const slug = chosenSlug ?? suggestCatalogSlug(content.values.name!, attempt > 0, "product");
       [product] = await tx.insert(products).values({
         storeId: access.storeId, categoryId: resolvedCategoryId, slug,
-        ...content.values, status: "draft", revision: 0, createdBy: actor!.userId,
+        ...content.values, saleEnabled, featuredOffer, status: "draft", revision: 0, createdBy: actor!.userId,
         createdAt: now, updatedAt: now,
       }).onConflictDoNothing({ target: [products.storeId, products.slug] }).returning({ id: products.id });
       if (!product && chosenSlug !== null) throw new AppError("slug_taken", 409, { field: "slug" });

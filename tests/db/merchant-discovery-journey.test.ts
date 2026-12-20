@@ -392,6 +392,21 @@ test("ACT-02: separates >50 invitation history, latest invitation status, active
   expect(disabledDefaultZone.readiness?.fulfillment).toMatchObject({
     zoneSelection: "store_default", hasEnabledShippingZone: false, shippingZonesStatus: "missing", ready: false,
   });
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_OPTIONAL_DELIVERY_AREA", "true");
+  try {
+    const brokenStagingDefault = await getDiscoveryJourney(db, founder.sessionToken, profileId);
+    // Another enabled group exists, but the misconfigured default fails closed.
+    expect(brokenStagingDefault.readiness).toMatchObject({
+      fulfillment: {
+        zoneSelection: "unavailable", hasEnabledShippingZone: false, shippingZonesStatus: "missing", ready: false,
+      },
+      overallReady: false,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
   await db.update(storeShippingZones).set({ enabled: true }).where(eq(storeShippingZones.id, flatZone.id));
   const enabledDefaultZone = await getDiscoveryJourney(db, founder.sessionToken, profileId);
   expect(enabledDefaultZone.readiness?.fulfillment).toMatchObject({

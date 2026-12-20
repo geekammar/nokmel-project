@@ -262,6 +262,7 @@ export async function confirmCheckoutTx(
         nameEn: storeShippingZones.nameEn,
         feeMinor: storeShippingZones.feeMinor,
         enabled: storeShippingZones.enabled,
+        flatRate: storeShippingZones.flatRate,
       })
       .from(storeShippingZones)
       .where(

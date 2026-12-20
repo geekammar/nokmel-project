@@ -9,6 +9,7 @@ import {
   conversationTelegramMessages,
   conversations,
   notificationBots,
+  operationKeys,
   stores,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
@@ -28,7 +29,9 @@ import {
 import { GET as inboxRoute } from "../../src/app/api/stores/[storeId]/conversations/route";
 import { GET as detailRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/route";
 import { POST as messageRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/route";
+import { POST as retryRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/messages/[messageId]/retry/route";
 import { POST as statusRoute } from "../../src/app/api/stores/[storeId]/conversations/[conversationId]/status/route";
+import { TelegramProviderError } from "../../src/modules/channels/telegram-provider";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
 import { seedConversationFixture } from "../fixtures/conversations";
 import {
@@ -462,4 +465,95 @@ test("C22: dashboard text stays plain, bounded, and escapes nothing at the API b
   );
   expect(tooLong.status).toBe(400);
   expect((await tooLong.json()).error.code).toBe("invalid_input");
+});
+
+test("dashboard retries only the original failed reply once per explicit request and keeps the prior audit", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  const storeId = f.first.storeId;
+  const conversationId = message.conversationId;
+  const replyPath = `/api/stores/${storeId}/conversations/${conversationId}/messages`;
+  state.send.mockRejectedValueOnce(new TelegramProviderError("provider_rejected"))
+    .mockRejectedValueOnce(new TelegramProviderError("bot_blocked"));
+  const sent = await messageRoute(request(replyPath, { method: "POST", auth: firstAuth.cookie, body: {
+    parentId: message.id, text: "Keep the original reply", operationKey: randomUUID(),
+  } }), { params: Promise.resolve({ storeId, conversationId }) });
+  expect(sent.status).toBe(200);
+  const original = (await sent.json()).message;
+  expect(original).toMatchObject({ canRetryDelivery: true, delivery: { status: "failed", failure: "rejected" } });
+  const [before] = await state.db.select().from(conversationDeliveries)
+    .where(eq(conversationDeliveries.messageId, original.id));
+  const key = randomUUID();
+  const retry = (operationKey = key, messageId = original.id) => retryRoute(
+    request(`${replyPath}/${messageId}/retry`, { method: "POST", auth: firstAuth.cookie, body: { operationKey } }),
+    { params: Promise.resolve({ storeId, conversationId, messageId }) },
+  );
+
+  const first = await retry();
+  expect(first.status).toBe(200);
+  expect(await first.json()).toMatchObject({
+    queued: true, replayed: false, message: { id: original.id, delivery: { status: "failed", failure: "blocked" } },
+  });
+  const replay = await retry();
+  expect(await replay.json()).toMatchObject({
+    queued: false, replayed: true, message: { id: original.id, delivery: { status: "failed", failure: "blocked" } },
+  });
+  expect(state.send).toHaveBeenCalledTimes(2);
+  expect((await retry(key, message.id)).status).toBe(409);
+  const next = await retry(randomUUID());
+  expect(await next.json()).toMatchObject({
+    queued: true, replayed: false, message: { id: original.id, parentId: message.id, delivery: { status: "sent" } },
+  });
+  expect(state.send).toHaveBeenCalledTimes(3);
+  const [after] = await state.db.select().from(conversationDeliveries)
+    .where(eq(conversationDeliveries.messageId, original.id));
+  expect(after).toMatchObject({ id: before.id, expiresAt: before.expiresAt, attempts: 3, status: "sent" });
+  expect(await state.db.select().from(conversationMessages).where(eq(conversationMessages.conversationId, conversationId)))
+    .toHaveLength(2);
+  const operation = await state.db.select().from(operationKeys).where(eq(operationKeys.key, key));
+  expect(operation[0].result).toMatchObject({
+    conversationId, messageId: original.id, previousAttempts: 1, previousFailure: "rejected",
+  });
+});
+
+test("dashboard delivery retry is inert for uncertain, expired and exhausted delivery and rejects unauthorized writes", async () => {
+  const { message } = await buyerConversation(f.buyer);
+  const storeId = f.first.storeId;
+  const conversationId = message.conversationId;
+  const replyPath = `/api/stores/${storeId}/conversations/${conversationId}/messages`;
+  state.send.mockRejectedValueOnce(new TelegramProviderError("ambiguous"));
+  const sent = await messageRoute(request(replyPath, { method: "POST", auth: firstAuth.cookie, body: {
+    parentId: message.id, text: "Unknown delivery", operationKey: randomUUID(),
+  } }), { params: Promise.resolve({ storeId, conversationId }) });
+  const original = (await sent.json()).message;
+  const retry = (options: { auth?: typeof firstAuth.cookie; csrf?: string | null; messageId?: string } = {}) => {
+    const messageId = options.messageId ?? original.id;
+    return retryRoute(request(`${replyPath}/${messageId}/retry`, {
+      method: "POST", auth: options.auth ?? firstAuth.cookie, csrf: options.csrf, body: { operationKey: randomUUID() },
+    }), { params: Promise.resolve({ storeId, conversationId, messageId }) });
+  };
+  expect((await retry({ csrf: null })).status).toBe(403);
+  expect((await retry({ auth: secondAuth.cookie })).status).toBe(403);
+  expect((await retry({ messageId: message.id })).status).toBe(404);
+  expect(await (await retry()).json()).toMatchObject({
+    queued: false, message: { delivery: { status: "unknown", failure: "ambiguous" } },
+  });
+  const where = eq(conversationDeliveries.messageId, original.id);
+  await state.db.update(conversationDeliveries).set({ status: "failed", failure: "rejected", expiresAt: new Date(0) }).where(where);
+  const expired = await (await retry()).json();
+  expect(expired.queued).toBe(false);
+  expect(expired.message.canRetryDelivery).toBeUndefined();
+  await state.db.update(conversationDeliveries).set({ attempts: 5, expiresAt: new Date(Date.now() + 60_000) }).where(where);
+  const exhausted = await (await retry()).json();
+  expect(exhausted.queued).toBe(false);
+  expect(exhausted.message.canRetryDelivery).toBeUndefined();
+  await state.db.update(conversationDeliveries).set({ attempts: 1 }).where(where);
+  await state.db.update(stores).set({ status: "draft" }).where(eq(stores.id, storeId));
+  expect((await retry()).status).toBe(409);
+  await state.db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+  expect((await retry()).status).toBe(403);
+  await state.db.update(stores).set({ status: "active" }).where(eq(stores.id, storeId));
+  await state.db.update(conversations).set({ status: "closed", closedAt: new Date() })
+    .where(eq(conversations.id, conversationId));
+  expect((await retry()).status).toBe(409);
+  expect(state.send).toHaveBeenCalledTimes(1);
 });

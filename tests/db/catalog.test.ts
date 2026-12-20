@@ -503,6 +503,19 @@ test("write retries replay the same product rows", async () => {
   });
   expect(publishReplay.replayed).toBe(true);
   expect(publishReplay.revision).toBe(published.revision);
+
+  const archiveInput = {
+    storeId: storeA, productId: first.id, expectedRevision: published.revision, operationKey: randomUUID(),
+  };
+  const archived = await archiveProduct(db, merchantA, archiveInput);
+  expect(await archiveProduct(db, merchantA, archiveInput))
+    .toMatchObject({ id: archived.id, status: "archived", revision: archived.revision, replayed: true });
+  await expect(archiveProduct(db, merchantA, { ...archiveInput, expectedRevision: archived.revision }))
+    .rejects.toMatchObject({ code: "conflict" });
+  const other = await productFor(merchantA, storeA, categoryA.id);
+  await expect(archiveProduct(db, merchantA, { ...archiveInput, productId: other.id }))
+    .rejects.toMatchObject({ code: "conflict" });
+  expect((await getMerchantProduct(db, merchantA, storeA, other.id)).product.status).toBe("draft");
 });
 
 test("inventory on_hand uses canonical stock locks", async () => {
@@ -735,6 +748,29 @@ test("quick add uses one original, a transactional default, stable unique URLs a
   const [changed] = await db.select().from(products).where(eq(products.id, first.id));
   expect(changed).toMatchObject({ name: "شاي", nameLocale: "ar", nameAr: null, nameEn: null,
     description: "Original", descriptionLocale: "en" });
+});
+
+test("pre-fingerprint bilingual create receipts only replay the original commercial defaults", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const command = {
+    storeId: storeA, categoryId: categoryA.id, slug: "legacy-default-sale",
+    nameAr: "شاي", nameEn: "Tea", descriptionAr: "", descriptionEn: "",
+    priceMinor: 1250, onHand: 4, operationKey: randomUUID(),
+  };
+  const product = await createProduct(db, merchantA, command);
+  await db.update(operationKeys).set({ result: { storeId: storeA, productId: product.id } })
+    .where(eq(operationKeys.key, command.operationKey));
+  for (const defaults of [{}, { saleEnabled: true, featuredOffer: false }]) {
+    await expect(createProduct(db, merchantA, { ...command, ...defaults }))
+      .resolves.toMatchObject({ id: product.id, replayed: true, saleEnabled: true, featuredOffer: false });
+  }
+  for (const options of [{ saleEnabled: false }, { featuredOffer: true }, { saleEnabled: false, featuredOffer: true }]) {
+    await expect(createProduct(db, merchantA, { ...command, ...options }))
+      .rejects.toMatchObject({ code: "conflict" });
+  }
+  const rows = await db.select({ id: products.id, revision: products.revision, saleEnabled: products.saleEnabled, featuredOffer: products.featuredOffer })
+    .from(products).where(eq(products.storeId, storeA));
+  expect(rows).toEqual([{ id: product.id, revision: 0, saleEnabled: true, featuredOffer: false }]);
 });
 
 test("quick writes respect tracked stock and do not resolve or overwrite historical bilingual products", async () => {

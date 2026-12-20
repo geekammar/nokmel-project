@@ -82,6 +82,7 @@ export default async function StoreHomePage({
         copy={dashboard}
         canAddProduct={model.kind === "active" || (model.kind === "draft" && model.steps.catalogDone)}
         showPreview={model.kind !== "draft" || model.next.key !== "preview"}
+        showHelp={readOnly}
       />
     </div>
   );

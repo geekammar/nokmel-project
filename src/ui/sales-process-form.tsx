@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { ApiClientError, postJson } from "./api";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
 import type { SalesProcessCopy } from "@/i18n/sales-process";
@@ -36,6 +36,7 @@ export function SalesProcessForm({
   errors,
   disabled,
   fulfillmentLabel,
+  stockReview,
 }: {
   locale: "ar" | "en";
   storeId: string;
@@ -46,6 +47,7 @@ export function SalesProcessForm({
   disabled: boolean;
   /** Localized current fulfillment method label for the read-only summary. */
   fulfillmentLabel: string;
+  stockReview?: ReactNode;
 }) {
   const router = useRouter();
   const [deliveryNameRequirement, setDeliveryNameRequirement] = useState<Requirement>(
@@ -214,6 +216,7 @@ export function SalesProcessForm({
             </p>
           </div>
         ) : null}
+        {!settings.inventoryTrackingEnabled ? stockReview : null}
       </section>
 
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}

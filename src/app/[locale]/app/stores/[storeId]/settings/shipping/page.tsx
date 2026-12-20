@@ -5,6 +5,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import { conversationsEnabled } from "@/modules/conversations";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import {
@@ -64,6 +65,7 @@ export default async function MerchantShippingFulfillmentSettingsPage({
         errors={identityCopy[locale].errors}
         disabled={readOnly}
         conversationsEnabled={conversationsEnabled(storeId)}
+        optionalDefaultEnabled={isStagingOptionalDeliveryAreaEnabled()}
       />
     </div>
   );

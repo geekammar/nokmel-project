@@ -2,10 +2,12 @@ import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { conversationDeliveries, conversationMessages, conversationMessageSources, conversations } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { AppError } from "@/modules/identity";
+import { findOperation, lockOperation, recordOperation } from "@/modules/operations";
 import { authorize } from "./access";
 import { snapshot } from "./context";
-import type { AppendInput, AppendResult, ContextRef, ConversationActor, OpenInput, ReplyInput } from "./contracts";
-import { messageDeliveryJoin, messageFields, toMessageView } from "./projections";
+import type { AppendInput, AppendResult, ContextRef, ConversationActor, DeliveryRoute, OpenInput, ReplyInput } from "./contracts";
+import { messageDeliveryJoin, messageFields, retryableMerchantDelivery, toMessageView } from "./projections";
+import { retryRejectedReply } from "./delivery-jobs";
 import { boundedKey, contextRef, conversationLimits, databaseNow, digest, id, lockKey, messageText, validateRoute } from "./validation";
 
 type Target = { context: ContextRef } | { conversationId: string; parentId: string };
@@ -169,7 +171,10 @@ async function append(db: Database, input: AppendInput, target: Target): Promise
       status: actor.role === "buyer" ? "waiting_for_merchant" : "waiting_for_buyer",
       closedAt: null, version: thread.version + 1, lastSeq: seq, lastActivityAt: now,
     }).where(threadScope(storeId, thread.id, actor.buyerId));
-    const view = { ...message, delivery };
+    const view = {
+      ...message, delivery,
+      ...(actor.role === "merchant" && delivery.failure === "no_route" && { canRetryDelivery: true }),
+    };
     await input.afterAppend?.(tx, view);
     return { message: view, replayed: false };
   });
@@ -181,6 +186,55 @@ export function openOrReuseAndAppend(db: Database, input: OpenInput) {
 
 export function appendReply(db: Database, input: ReplyInput) {
   return append(db, input, { conversationId: id(input.conversationId), parentId: id(input.parentId) });
+}
+
+/** An explicit dashboard request retries the original delivery, not the message. */
+export function retryDashboardReply(db: Database, input: {
+  storeId: string;
+  actor: Extract<ConversationActor, { kind: "dashboard" }>;
+  conversationId: string;
+  messageId: string;
+  operationKey: string;
+  resolveRoute: (tx: Transaction, buyerId: string) => Promise<DeliveryRoute>;
+}) {
+  const storeId = id(input.storeId);
+  const conversationId = id(input.conversationId);
+  const messageId = id(input.messageId);
+  const key = id(input.operationKey);
+  const operation = `conversation.retry:${storeId}`;
+  return db.transaction(async (tx) => {
+    const { actorId } = await authorize(tx, storeId, input.actor, "write");
+    await lockOperation(tx, actorId, operation, key);
+    const previous = await findOperation(tx, actorId, operation, key);
+    if (previous) {
+      if (previous.messageId !== messageId || previous.conversationId !== conversationId) {
+        throw new AppError("conflict", 409);
+      }
+      return { queued: false, replayed: true };
+    }
+
+    const thread = await lockThread(tx, storeId, conversationId, null);
+    if (thread.status === "closed") throw new AppError("conflict", 409);
+    const [message] = await tx.select({ senderRole: conversationMessages.senderRole }).from(conversationMessages)
+      .where(and(eq(conversationMessages.storeId, storeId), eq(conversationMessages.conversationId, conversationId),
+        eq(conversationMessages.id, messageId)));
+    if (!message || message.senderRole !== "merchant") throw new AppError("not_found", 404);
+
+    // Resolve only this thread's buyer through the existing verified route.
+    // Lock route authorization before the delivery row, like the worker.
+    const route = await input.resolveRoute(tx, thread.buyerId);
+    if (route.kind !== "relay") return { queued: false, replayed: false };
+    const [before] = await tx.select({ attempts: conversationDeliveries.attempts, failure: conversationDeliveries.failure })
+      .from(conversationDeliveries).where(and(eq(conversationDeliveries.storeId, storeId),
+        eq(conversationDeliveries.conversationId, conversationId), eq(conversationDeliveries.messageId, messageId),
+        retryableMerchantDelivery)).for("update");
+    if (!before || !await retryRejectedReply(tx, { storeId, conversationId, messageId, route })) {
+      return { queued: false, replayed: false };
+    }
+    await recordOperation(tx, actorId, operation, key, { conversationId, messageId, previousFailure: before.failure,
+      previousAttempts: before.attempts });
+    return { queued: true, replayed: false };
+  });
 }
 
 export async function setConversationStatus(db: Database, input: {

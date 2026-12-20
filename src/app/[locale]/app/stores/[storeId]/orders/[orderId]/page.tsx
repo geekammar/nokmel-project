@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale, type Locale } from "@/i18n/locale";
+import { myStoreCopy } from "@/i18n/my-store";
 import { orderDetailCopy } from "@/i18n/order-detail";
 import { ordersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
@@ -192,6 +193,13 @@ export default async function MerchantOrderPage({
           <ul className={`form-notice ${styles.blockers}`}>
             {blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
           </ul>
+        ) : null}
+        {reason === "refund_due" ? (
+          <div className="top-actions">
+            <Link className="button button-secondary" href={`/${locale}/app/stores/${storeId}/settings#section-help`}>
+              {myStoreCopy[locale].help}
+            </Link>
+          </div>
         ) : null}
         {reviewNext ? paymentSection : null}
         {order.canOperate ? (

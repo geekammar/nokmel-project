@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { operationKeys, stores } from "../../src/db/schema";
+import { getBuyerCatalog } from "../../src/modules/catalog";
+import { parseProductContent, productCommandFingerprint } from "../../src/modules/catalog/product-authoring";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -215,4 +219,69 @@ test("canonical merchant route creates a draft, edits it, then publishes with it
   expect(await result.json()).toMatchObject({ product: { id: product.id, status: "published", revision: 2 } });
   const wrong = await createProductRoute(request(path, draft, { auth }), route);
   expect(wrong.status).toBe(403);
+});
+
+test("quick create keeps historical default receipts and independently saves visibility, publishing and Offers", async () => {
+  const admin = await createAdmin();
+  const storeId = await createStore(admin, "Offers fixture");
+  const auth = await merchantFor(admin, storeId, "offers-owner@example.test");
+  const path = `/api/stores/${storeId}/products`;
+  const post = (url: string, body: unknown) => request(url, body, { auth, csrf: auth.csrf });
+  const route = { params: Promise.resolve({ storeId }) };
+  const original = {
+    name: "Default fixture", nameLocale: "en", description: "", descriptionLocale: "en",
+    priceMinor: 12345, onHand: 3, imageMediaIds: [], operationKey: randomUUID(),
+  };
+  const originalDraft = await createProductRoute(post(path, original), route);
+  expect(originalDraft.status).toBe(201);
+  const defaultProduct = (await originalDraft.json()).product;
+  expect(defaultProduct).toMatchObject({ status: "draft", saleEnabled: true, featuredOffer: false });
+  const [receipt] = await state.db.select().from(operationKeys).where(eq(operationKeys.key, original.operationKey));
+  // Independently build the old six-field fingerprint, before visibility existed.
+  expect(receipt.result.fingerprint).toBe(productCommandFingerprint([
+    null, null, parseProductContent(original, "create").values, original.priceMinor, original.onHand, [],
+  ]));
+  const oldReplay = await createProductRoute(post(path, original), route);
+  const explicitDefaults = await createProductRoute(post(path, { ...original, saleEnabled: true, featuredOffer: false }), route);
+  for (const replay of [oldReplay, explicitDefaults]) {
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).product).toMatchObject({ id: defaultProduct.id, revision: 0, replayed: true });
+  }
+  expect((await createProductRoute(post(path, { ...original, featuredOffer: true }), route)).status).toBe(409);
+
+  async function createOptions(name: string, saleEnabled: boolean) {
+    const command = { ...original, name, operationKey: randomUUID(), saleEnabled, featuredOffer: true };
+    const response = await createProductRoute(post(path, command), route);
+    expect(response.status).toBe(201);
+    const draft = (await response.json()).product;
+    expect(draft).toMatchObject({ status: "draft", revision: 0, saleEnabled, featuredOffer: true, priceMinor: original.priceMinor });
+    const replay = await createProductRoute(post(path, command), route);
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).product).toMatchObject({ id: draft.id, revision: 0, replayed: true });
+    expect((await createProductRoute(post(path, { ...command, saleEnabled: !saleEnabled }), route)).status).toBe(409);
+    return draft.id as string;
+  }
+  const featured = await createOptions("Featured perfume", true);
+  const paused = await createOptions("Paused perfume", false);
+  const invalid = await createProductRoute(post(path, { ...original, operationKey: randomUUID(), featuredOffer: "true" }), route);
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toMatchObject({ error: { field: "featuredOffer" } });
+
+  await state.db.update(stores).set({ status: "active" }).where(eq(stores.id, storeId));
+  const offers = () => getBuyerCatalog(state.db, storeId, { locale: "en", offersOnly: true });
+  expect((await offers()).items).toEqual([]);
+  for (const [productId, saleEnabled] of [[featured, true], [paused, false]] as const) {
+    const publish = { expectedRevision: 0, operationKey: randomUUID() };
+    const detailRoute = { params: Promise.resolve({ storeId, productId }) };
+    const publishPath = `${path}/${productId}/publish`;
+    const first = await publishProductRoute(post(publishPath, publish), detailRoute);
+    expect(first.status).toBe(200);
+    expect((await first.json()).product).toMatchObject({ id: productId, revision: 1, status: "published", saleEnabled, featuredOffer: true });
+    const replay = await publishProductRoute(post(publishPath, publish), detailRoute);
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).product).toMatchObject({ id: productId, revision: 1, replayed: true });
+  }
+  expect((await offers()).items).toMatchObject([{ id: featured, priceMinor: original.priceMinor }]);
+  const ordinary = await getBuyerCatalog(state.db, storeId, { locale: "en" });
+  expect(ordinary.items.find(({ id }) => id === paused)).toMatchObject({ saleEnabled: false, priceMinor: original.priceMinor });
 });

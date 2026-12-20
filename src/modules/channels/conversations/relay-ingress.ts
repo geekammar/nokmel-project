@@ -12,8 +12,10 @@ import {
 } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
 import { resolveStorefrontLabels, storefrontLabelOr } from "@/shared/storefront-labels";
-import { getBuyerOrder } from "@/modules/checkout";
+import { getBuyerOrder, loadCheckoutPolicy } from "@/modules/checkout";
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import { getBuyerProduct } from "@/modules/catalog";
+import { channelBotCopy } from "../copy";
 import { decryptChannelSecret } from "../secret-box";
 import { sendTelegramDelivery, TelegramProviderError, type TelegramProvider, type TelegramKeyboard } from "../telegram-provider";
 import { isCommand, type TelegramUpdate } from "../telegram-update";
@@ -161,6 +163,17 @@ async function rejectionLocale(db: Database, bot: ActiveBot, chatId: string): Pr
   return row?.buyerLocale ?? row?.storeLocale ?? "ar";
 }
 
+// An old checkout card or an already-open address prompt can outlive a
+// Staging pricing edit. Only area selection with an inquiry-only Other
+// option may open or commit a shipping conversation from checkout.
+async function assertStagingShippingInquiryAvailable(tx: Transaction, storeId: string) {
+  if (!isStagingOptionalDeliveryAreaEnabled()) return;
+  const { policy } = await loadCheckoutPolicy(tx, storeId);
+  if (policy.delivery.zoneSelection !== "buyer_selection" || policy.delivery.otherArea.feeMinor !== null) {
+    throw new AppError("checkout_stale", 409);
+  }
+}
+
 async function entryTarget(
   tx: Transaction, storeId: string, buyerId: string, messageId: number, data: string,
 ): Promise<{ target: PromptTarget; label?: string }> {
@@ -182,6 +195,7 @@ async function entryTarget(
       // The "Other / my area is not listed" delivery-zone selection. The cart
       // stays untouched; this opens an explicit shipping inquiry, never an order.
       if (session.view !== "checkout" || session.checkoutStep !== "zone") throw badReply();
+      await assertStagingShippingInquiryAvailable(tx, storeId);
       return { target: { context: { kind: "shipping" } } };
     case "order": {
       if (session.view !== "orders" || !session.lastOrderId) throw badReply();
@@ -444,6 +458,7 @@ export async function interceptConversationUpdate(
       source: { kind: "channel" as const, endpoint: endpointNamespace(bot), updateKey: String(update.updateId),
         messageKey: `${chatId}:${message.messageId}` },
       afterAppend: async (tx: Transaction, canonical: MessageView) => {
+        if (prompt?.context?.kind === "shipping") await assertStagingShippingInquiryAvailable(tx, storeId);
         if (prompt) await consumeRelayPrompt(tx, bot, prompt, Boolean(native));
         else if (native) {
           retired = await retirePrompts(tx, relayPromptScope(bot, chatId),
@@ -468,9 +483,13 @@ export async function interceptConversationUpdate(
     return "processed";
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
-    const copy = relayCopy[locale ?? await rejectionLocale(db, bot, chatId)];
-    const text = error.status === 409 && prompt ? (prompt.context ? copy.expired : copy.expiredReply)
-      : error.status === 409 && !callback ? copy.closed
+    const replyLocale = locale ?? await rejectionLocale(db, bot, chatId);
+    const copy = relayCopy[replyLocale];
+    const staleShippingInquiry = error.code === "checkout_stale" && isStagingOptionalDeliveryAreaEnabled() &&
+      (prompt?.context?.kind === "shipping" || data.startsWith("cv:e:shipping:"));
+    const text = staleShippingInquiry ? channelBotCopy[replyLocale].checkoutStale
+      : error.status === 409 && prompt ? (prompt.context ? copy.expired : copy.expiredReply)
+        : error.status === 409 && !callback ? copy.closed
         : error.status >= 500 || error.status === 429 || error.status === 400 ? copy.saveFailed : copy.invalid;
     await respond(callback ? text : `${conversationTitlePrefix}${text}`);
     return "processed";

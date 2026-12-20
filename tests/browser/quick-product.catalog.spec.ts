@@ -4,8 +4,8 @@ import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 
 test.skip(!process.env.E2E_DATABASE_URL, "Requires the isolated, seeded catalog database.");
 
-async function openQuickProduct(page: Page) {
-  await page.goto("/ar/login");
+async function openQuickProduct(page: Page, locale: "ar" | "en" = "ar") {
+  await page.goto(`/${locale}/login`);
   const token = (await page.context().cookies()).find((c) => c.name === PREAUTH_COOKIE)?.value;
   if (!token) throw Error("Missing test pre-auth cookie");
   const result = await page.request.post("/api/auth/login", {
@@ -13,17 +13,82 @@ async function openQuickProduct(page: Page) {
     data: {
       email: "merchant-a@example.test",
       password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple",
-      locale: "ar",
+      locale,
     },
   });
   expect(result.ok()).toBe(true);
-  await page.goto("/ar/app");
+  await page.goto(`/${locale}/app`);
   const href = await page
     .locator(".store-card", { hasText: /Store A|متجر أ/ })
-    .getByRole("link", { name: "فتح المتجر" })
+    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" })
     .getAttribute("href");
   if (!href) throw Error("Missing synthetic store");
   await page.goto(href + "/products?new=1");
+}
+
+for (const locale of ["ar", "en"] as const) {
+  test(`mobile: one product content language or a deliberate description override (${locale})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const ar = locale === "ar";
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openQuickProduct(page, locale);
+    const name = ar ? `Jasmine ${randomUUID().slice(0, 8)}` : `عطر ${randomUUID().slice(0, 8)}`;
+    const description = "A light amber blend";
+    const title = page.locator("#new-product-name");
+    const language = page.locator("#new-product-name-locale");
+    const price = page.locator("#new-product-price");
+    const text = page.locator("#new-product-description");
+    const advanced = page.locator("details").filter({ has: text }).locator(":scope > summary");
+    const override = page.locator("#new-product-description-locale");
+    const changeDescription = page.locator("#new-product-description-language > summary");
+    const currency = new Intl.DisplayNames(locale, { type: "currency" }).of("EGP");
+    await expect(language).toHaveAccessibleName(ar ? "لغة محتوى المنتج" : "Product content language");
+    await expect(price).toHaveAccessibleName(new RegExp(`^${ar ? "السعر" : "Price"} \\(\\s*${currency}\\s*\\)$`));
+    await expect(changeDescription).toHaveCount(0);
+    await title.fill(name);
+    await price.fill("19.25");
+    if (await page.locator("#new-product-stock").count()) await page.locator("#new-product-stock").fill("4");
+
+    await advanced.click();
+    await text.fill(description);
+    await expect(override).toBeHidden();
+    await language.selectOption(ar ? "en" : "ar");
+    if (!ar) {
+      await changeDescription.click();
+      await override.selectOption("en");
+      await expect(language).toHaveAccessibleName("Name language");
+      await expect(changeDescription).toContainText("English");
+      await override.selectOption("");
+      await expect(changeDescription).toBeFocused();
+      await expect(override).toBeHidden();
+      await expect(language).toHaveAccessibleName("Product content language");
+      await changeDescription.click();
+      await override.selectOption("en");
+    }
+
+    // Normal tab recovery preserves the merchant's selections without
+    // changing either original string or re-deriving locales from the UI.
+    await page.reload();
+    await expect(title).toHaveValue(name);
+    await expect(language).toHaveValue(ar ? "en" : "ar");
+    await advanced.click();
+    await expect(text).toHaveValue(description);
+    if (!ar) {
+      await expect(override).toBeVisible();
+      await expect(override).toHaveValue("en");
+    }
+
+    const [request] = await Promise.all([
+      page.waitForRequest(req => req.method() === "POST" && /\/api\/stores\/[^/]+\/products$/.test(new URL(req.url()).pathname)),
+      page.getByRole("button", { name: ar ? "حفظ كمسودة" : "Save as draft", exact: true }).click(),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({
+      name, description, nameLocale: ar ? "en" : "ar", descriptionLocale: "en", priceMinor: 1925,
+    });
+    await expect(page.locator(".badge-draft")).toBeVisible();
+    await expect(page.locator("#product-name-locale")).toHaveValue(ar ? "en" : "ar");
+    await expect(page.locator("#product-description-locale")).toHaveValue("en");
+  });
 }
 
 test("mobile: retry confirmed draft and lost publication without a second product", async ({ page }) => {
@@ -37,19 +102,25 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   if (await stock.count()) await stock.fill("٤");
   await expect(page.locator("#new-product-slug")).toBeHidden();
   // An English description can belong to an Arabic name, independent of the interface.
-  await page.locator("details").filter({ has: page.locator("#new-product-name-locale") }).locator("summary").click();
+  await page.locator("details").filter({ has: page.locator("#new-product-description") }).locator(":scope > summary").click();
   await page.locator("#new-product-description").fill("Loose black tea");
-  await page.locator("#new-product-name-locale").selectOption("en");
-  await page.locator("#new-product-description-locale").selectOption("en");
   await page.locator("#new-product-name-locale").selectOption("ar");
+  await page.locator("#new-product-description-language > summary").click();
+  await page.locator("#new-product-description-locale").selectOption("en");
   await expect(page.locator("#new-product-description-locale")).toHaveValue("en");
+  const sale = page.getByRole("checkbox", { name: "متاح للبيع", exact: true });
+  const featured = page.getByRole("checkbox", { name: "أبرز المنتج في العروض", exact: true });
+  await expect(sale).toBeChecked();
+  await expect(featured).not.toBeChecked();
+  await sale.uncheck();
+  await featured.check();
   let creates = 0;
   const ids: string[] = [],
     keys: string[] = [];
   page.on("request", (req) => {
     if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/products")) {
       creates++;
-      expect(req.postDataJSON().priceMinor).toBe(1250);
+      expect(req.postDataJSON()).toMatchObject({ priceMinor: 1250, saleEnabled: false, featuredOffer: true });
       if (req.postDataJSON().onHand !== undefined) expect(req.postDataJSON().onHand).toBe(4);
     }
   });
@@ -65,7 +136,18 @@ test("mobile: retry confirmed draft and lost publication without a second produc
   await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
   await expect(page.getByText("تم حفظ المنتج. أعد محاولة النشر أو افتح المنتج لمراجعته.")).toBeVisible();
   // A tab reload must resume the already saved product using the original revision/key.
+  const saved = await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find((entry) => entry.startsWith("nokmel:quick-product:") && entry.endsWith(":recovery"));
+    return key ? JSON.parse(sessionStorage.getItem(key) ?? "null") : null;
+  });
+  expect(saved).toMatchObject({
+    version: 2,
+    attempt: { input: { saleEnabled: false, featuredOffer: true }, saved: { id: ids[0], revision: 0 } },
+  });
   await page.reload();
+  await page.locator("details").filter({ has: page.locator("#new-product-description") }).locator(":scope > summary").click();
+  await expect(sale).not.toBeChecked();
+  await expect(featured).toBeChecked();
   await page.getByRole("button", { name: "إعادة المحاولة" }).click();
   await expect(page.locator(".badge-published")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(title);

@@ -1,3 +1,4 @@
+import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
 import {
   channelInquiries,
@@ -390,6 +391,14 @@ function checkoutFailure(error: unknown, session: ChannelBuyerSession): RouteRes
   return null;
 }
 
+async function canChooseDeliveryArea(executor: Executor, storeId: string): Promise<boolean> {
+  if (!isStagingOptionalDeliveryAreaEnabled()) {
+    return !(await getPublicStorefront(executor, storeId)).telegramDefaultZoneId;
+  }
+  const { policy } = await loadCheckoutPolicy(executor, storeId);
+  return policy.delivery.zoneSelection === "buyer_selection";
+}
+
 async function reviewResult(
   executor: Executor,
   session: ChannelBuyerSession,
@@ -404,8 +413,11 @@ async function reviewResult(
     };
   } catch (error) {
     if (error instanceof AppError && error.code === "zone_unavailable") {
-      const settings = await getPublicStorefront(executor, actor.storeId);
-      return { patch: settings.telegramDefaultZoneId ? cartPatch(session) : checkoutPatch(session, "zone", null), notice: "checkout_unavailable" };
+      const canChoose = await canChooseDeliveryArea(executor, actor.storeId);
+      return {
+        patch: canChoose ? checkoutPatch(session, "zone", null) : cartPatch(session),
+        notice: "checkout_unavailable",
+      };
     }
     const failure = checkoutFailure(error, session);
     if (failure) return failure;
@@ -421,6 +433,9 @@ async function advanceCheckout(
 ): Promise<RouteResult> {
   const { store, policy } = await loadCheckoutPolicy(executor, actor.storeId);
   if (!store.orderIntakeEnabled) return { patch: cartPatch(session), notice: "store_orders_paused" };
+  if (policy.delivery.zoneSelection === "unavailable") {
+    return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  }
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
   if (cart.items.some((item) => !item.saleEnabled || !item.categoryEnabled || item.productStatus !== "published")) {
@@ -902,7 +917,7 @@ export async function routeCallback(
         (callback.field === "name" && policy.customer.name === "hidden") ||
         (callback.field === "phone" && policy.customer.phone === "hidden") ||
         (callback.field === "payment" && policy.payments.availableMethods.length < 2) ||
-        (callback.field === "zone" && policy.delivery.defaultZoneId)
+        (callback.field === "zone" && policy.delivery.zoneSelection !== "buyer_selection")
       ) {
         return advanceCheckout(executor, session, actor, now);
       }
@@ -951,7 +966,7 @@ export async function routeCallback(
       if (session.view !== "checkout" || session.checkoutStep !== "zone") {
         return { patch: {}, notice: "stale_menu" };
       }
-      if ((await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+      if (!(await canChooseDeliveryArea(executor, input.storeId))) {
         return advanceCheckout(executor, session, actor, now);
       }
       try {
@@ -967,7 +982,7 @@ export async function routeCallback(
       if (session.view !== "checkout" || session.checkoutStep !== "zone") {
         return { patch: {}, notice: "stale_menu" };
       }
-      if ((await getPublicStorefront(executor, input.storeId)).telegramDefaultZoneId) {
+      if (!(await canChooseDeliveryArea(executor, input.storeId))) {
         return advanceCheckout(executor, session, actor, now);
       }
       try {
@@ -985,6 +1000,9 @@ export async function routeCallback(
       // address is requested and nothing payable is created.
       if (session.view !== "checkout" || session.checkoutStep !== "zone") {
         return { patch: {}, notice: "stale_menu" };
+      }
+      if (isStagingOptionalDeliveryAreaEnabled() && !(await canChooseDeliveryArea(executor, input.storeId))) {
+        return advanceCheckout(executor, session, actor, now);
       }
       return {
         patch: checkoutPatch(session, "zone", null),
@@ -1182,8 +1200,8 @@ export async function routeText(
     }
     const step = session.checkoutStep;
     if (step === "zone") {
-      const storefront = await getPublicStorefront(executor, actor.storeId);
-      const result = storefront.telegramDefaultZoneId
+      const canChoose = await canChooseDeliveryArea(executor, actor.storeId);
+      const result = !canChoose
         ? await advanceCheckout(executor, session, actor, input.now)
         : {
             patch: { ...checkoutPatch(session, "zone", null), checkoutZoneQuery: text.trim().slice(0, 80) },
