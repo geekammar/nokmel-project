@@ -5,7 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listCategories } from "@/modules/catalog";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getStoreSettings } from "@/modules/stores";
 import { CategoryManager } from "@/ui/category-manager";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -37,7 +37,7 @@ export default async function MerchantCategoriesPage({
     storeStatus = settings.access.storeStatus;
     categories = await listCategories(db, principal, storeId);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

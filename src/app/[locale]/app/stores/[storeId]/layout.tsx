@@ -7,7 +7,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { conversationsEnabled } from "@/modules/conversations";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../_lib/store-route-unavailable";
 import { getStoreSettings, listStoresForMerchant } from "@/modules/stores";
 import { CSRF_COOKIE } from "@/shared/cookies";
 import { RouteFocus } from "@/ui/route-focus";
@@ -40,10 +40,7 @@ export default async function StoreWorkspaceLayout({
       storeStatus = result.access.storeStatus;
       stores = await listStoresForMerchant(database(), principal);
     } catch (error) {
-      if (
-        error instanceof AppError &&
-        ["forbidden", "not_found", "invalid_input"].includes(error.code)
-      ) {
+      if (isStoreRouteUnavailable(error)) {
         notFound();
       }
       throw error;

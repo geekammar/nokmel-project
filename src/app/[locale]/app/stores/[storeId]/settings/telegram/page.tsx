@@ -17,7 +17,7 @@ import {
 import { conversationsEnabled } from "@/modules/conversations";
 import { ConversationPairing } from "@/ui/conversation-pairing";
 import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
@@ -73,7 +73,7 @@ export default async function MerchantTelegramSettingsPage({
       conversationReadiness,
     });
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

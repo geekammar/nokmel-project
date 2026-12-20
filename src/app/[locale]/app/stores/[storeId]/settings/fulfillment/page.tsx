@@ -5,7 +5,7 @@ import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { salesProcessCopy } from "@/i18n/sales-process";
 import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getSalesProcessSettings } from "@/modules/stores";
 import { SalesProcessForm } from "@/ui/sales-process-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -26,7 +26,7 @@ export default async function MerchantSalesProcessSettingsPage({
   try {
     settings = await getSalesProcessSettings(db, principal, storeId);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

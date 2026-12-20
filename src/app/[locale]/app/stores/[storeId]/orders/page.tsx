@@ -5,6 +5,7 @@ import { isLocale } from "@/i18n/locale";
 import { ordersCopy, type OrdersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
 import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import {
   listMerchantOrders,
   listOrdersNeedingTransferReview,
@@ -52,10 +53,7 @@ export default async function MerchantOrdersPage({
     if (orderCursor && error instanceof AppError && error.code === "invalid_input" && error.field === "cursor") {
       redirect(viewHref(activeView));
     }
-    if (
-      error instanceof AppError &&
-      ["forbidden", "not_found", "invalid_input"].includes(error.code)
-    ) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

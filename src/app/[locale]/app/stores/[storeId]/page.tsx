@@ -3,7 +3,7 @@ import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../_lib/store-route-unavailable";
 import { requireUserPage } from "../../../_lib/page-session";
 import { AttentionSection, DraftSetupSection, HomeQuickActions } from "./home-sections";
 import { loadHomeViewModel } from "./home-view-model";
@@ -39,7 +39,7 @@ export default async function StoreHomePage({
   try {
     model = await loadHomeViewModel(database(), principal, storeId, locale);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

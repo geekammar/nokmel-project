@@ -7,6 +7,7 @@ import { isLocale } from "@/i18n/locale";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { getStoreSettings } from "@/modules/stores";
 import { ConversationInbox } from "@/ui/conversation-inbox";
 import { conversationInboxHref } from "@/ui/conversation-context";
@@ -40,7 +41,7 @@ export default async function MerchantConversationsPage({
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;
@@ -77,7 +78,7 @@ export default async function MerchantConversationsPage({
     if (cursorValue && error instanceof AppError && error.code === "invalid_input" && error.field === "cursor") {
       redirect(conversationInboxHref(locale, storeId, undefined, waitingOnly));
     }
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

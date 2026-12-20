@@ -6,7 +6,7 @@ import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { paymentsCopy } from "@/i18n/payments";
 import { walletIsReady } from "@/modules/checkout";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getStoreSettings } from "@/modules/stores";
 import { getManualWalletSettings } from "@/modules/payments";
 import { CashOnDeliverySettingsPanel } from "@/ui/cash-on-delivery-settings-panel";
@@ -38,7 +38,7 @@ export default async function MerchantPaymentsSettingsPage({
     };
     wallet = await getManualWalletSettings(db, principal, storeId);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

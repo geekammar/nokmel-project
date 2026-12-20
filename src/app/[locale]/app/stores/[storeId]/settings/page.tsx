@@ -9,7 +9,7 @@ import { myStoreCopy } from "@/i18n/my-store";
 import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
 import { getNotificationBotStatus, getTelegramChannelStatus } from "@/modules/channels";
 import { loadCheckoutPolicy } from "@/modules/checkout";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { classifyShippingPricing, getStoreSettings, listEnabledShippingZones } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { StoreLinkPanel } from "@/ui/store-link-panel";
@@ -42,7 +42,7 @@ export default async function MerchantSettingsPage({
       listEnabledShippingZones(db, storeId, { includeFlatRate: true }),
     ]);
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;

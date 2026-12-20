@@ -5,7 +5,7 @@ import { database } from "@/db/client";
 import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { getBuyerCatalog } from "@/modules/catalog";
-import { AppError } from "@/modules/identity";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { getStoreSettings, listEnabledShippingZones, type StoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { requireUserPage } from "../../../../_lib/page-session";
@@ -57,7 +57,7 @@ export default async function StorePreviewPage({
     }
     return renderPreview({ locale, storeId, settings, zones, catalog, previewLocale });
   } catch (error) {
-    if (error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code)) {
+    if (isStoreRouteUnavailable(error)) {
       notFound();
     }
     throw error;
