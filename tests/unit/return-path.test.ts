@@ -99,6 +99,37 @@ test("keeps only bounded catalog filters on same-locale catalog destinations", (
   expect(assertReturnPath(`${products}/not-a-product${query}`, "ar")).toBeNull();
 });
 
+test("preserves long localized Catalog context without widening unrelated return URLs", () => {
+  const uuid = "7a0bc9d0-2c6e-4d5a-8f2b-111111111111";
+  const store = `/ar/app/stores/${uuid}`;
+  const products = `${store}/products`;
+  const cursor = Buffer.from(JSON.stringify({ createdAt: "2026-01-10T12:20:00.000Z", id: uuid })).toString("base64url");
+  const q = "ع".repeat(80);
+  const context = (search: string, productCursor = cursor) =>
+    new URLSearchParams({ q: search, status: "published", productCursor }).toString();
+  for (const path of [products, `${products}/categories`, `${products}/${uuid}`]) {
+    for (const search of [q, "香".repeat(80)]) {
+      const location = `${path}?${context(search)}`;
+      expect(location.length).toBeGreaterThan(512);
+      expect(assertReturnPath(location, "ar")).toBe(location);
+      expect(assertReturnPath(location, "en")).toBeNull();
+    }
+  }
+  const validArabic = context(q);
+  for (const destination of [
+    `${store}/orders?${validArabic}`,
+    `/ar/app/${"a".repeat(512)}`,
+    `${products}?${context(q + "ع")}`,
+    `${products}?${context(" " + q.slice(1))}`,
+    `${products}?${context(q, "not-a-cursor")}`,
+    `${products}?${validArabic.replace("%D8", "%d8")}`,
+    `${products}?${validArabic}&other=1`,
+    `${products}?${validArabic}&q=${"x".repeat(1200)}`,
+  ]) {
+    expect(assertReturnPath(destination, "ar")).toBeNull();
+  }
+});
+
 test("preserves focused creation and category return only on their catalog routes", () => {
   const products = "/ar/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/products";
   const create = products + "?new=1";
