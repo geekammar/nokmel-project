@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,8 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
+const latestMigration = { idx: 38, tag: "0038_merchant_viewer_role" } as const;
+const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
 test("0031 upgrades exact 0030 without backfill or changing Founder and commerce rows", async () => {
@@ -102,6 +104,15 @@ async function copyLegacyMigrations(legacy: string, through: number) {
 }
 
 test("0038 adds a viewer without rewriting memberships and the new reader still works on 0037", async () => {
+  const journal: { entries: { idx: number; tag: string; when: number }[] } =
+    JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8"));
+  expect(journal.entries).toHaveLength(fullMigrationCount);
+  const latest = journal.entries.at(-1)!;
+  expect(latest).toMatchObject(latestMigration);
+  const hash = createHash("sha256")
+    .update(await readFile(join(migrations, `${latestMigration.tag}.sql`), "utf8"))
+    .digest("hex");
+
   const legacy = await mkdtemp(join(tmpdir(), "nokmel-viewer-upgrade-"));
   try {
     await copyLegacyMigrations(legacy, 37);
@@ -124,8 +135,14 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
       await expect(requireMerchantWorkspaceAccess(db, member, fixture.second.storeId, "write"))
         .resolves.toMatchObject({ role: "member" });
 
+      const ledger = () => db.execute<{ hash: string; createdAt: string }>(sql`
+        select hash, created_at::text as "createdAt" from drizzle.__drizzle_migrations order by id
+      `);
+      const priorLedger = await ledger();
+      expect(priorLedger).toHaveLength(latestMigration.idx);
       const before = await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`);
       await migrateDatabase(database.url, migrations);
+      expect(await ledger()).toEqual([...priorLedger, { hash, createdAt: String(latest.when) }]);
       expect(await roles()).toEqual(["owner", "member", "viewer"]);
       expect(await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`)).toEqual(before);
       expect(await listStoresForMerchant(db, member)).toMatchObject([{ id: fixture.second.storeId, role: "member" }]);
@@ -286,7 +303,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const before = await firstConnection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(before[0].count)).toBe(38);
+    expect(Number(before[0].count)).toBe(fullMigrationCount);
   } finally {
     await firstConnection.close();
   }
@@ -298,7 +315,7 @@ test("migrations create the identity schema once on a clean database", async () 
     const after = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from drizzle.__drizzle_migrations`,
     );
-    expect(Number(after[0].count)).toBe(38);
+    expect(Number(after[0].count)).toBe(fullMigrationCount);
     const rows = await connection.db.execute<{ count: number }>(
       sql`select count(*)::int as count from users`,
     );
@@ -869,7 +886,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
       await migrateDatabase(database.url, legacy);
       expect(await legacyRows()).toEqual(before);
       const [ledger] = await db.execute(sql`select count(*)::int from drizzle.__drizzle_migrations`);
-      expect(ledger).toEqual({ count: 38 });
+      expect(ledger).toEqual({ count: fullMigrationCount });
       const [updated] = await db.execute(sql`
         update stores set name = 'Legacy writer' where id = ${fixture.first.storeId}
         returning name, delivery_customer_name_requirement
