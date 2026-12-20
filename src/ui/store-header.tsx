@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { StoreLocaleSwitch } from "./store-locale-switch";
 import { AppearanceSettings } from "./appearance-settings";
+import { MerchantInstallAction } from "./merchant-platform";
 import { LogoutButton } from "./logout-button";
 import { StoreHeaderMenuBehavior } from "./store-header-menu-behavior";
 
@@ -65,6 +66,7 @@ export function StoreHeader({
         </>
       ) : null}
       {csrf ? <AppearanceSettings locale={locale} /> : null}
+      {csrf ? <MerchantInstallAction locale={locale} /> : null}
       <StoreLocaleSwitch lang={other} label={copy.language} />
     </>
   );
