@@ -1,26 +1,11 @@
-import { and, eq, gt, isNull, ne } from "drizzle-orm";
-import { managedBotAttempts, memberships, stores, users } from "@/db/schema";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { managedBotAttempts } from "@/db/schema";
 import type { Executor, Transaction } from "@/db/types";
-import { AppError } from "../identity";
+import { AppError, hasLockedActiveOwner } from "../identity";
 import type { ManagedBotPurpose } from "./managed-bot-config";
 
 export async function activeManagedOwner(db: Executor, storeId: string, userId: string) {
-  const [owner] = await db
-    .select({ id: memberships.id })
-    .from(memberships)
-    .innerJoin(stores, eq(stores.id, memberships.storeId))
-    .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(
-      eq(memberships.storeId, storeId),
-      eq(memberships.userId, userId),
-      eq(memberships.role, "owner"),
-      eq(memberships.status, "active"),
-      eq(users.status, "active"),
-      ne(stores.status, "suspended"),
-    ))
-    .for("share")
-    .limit(1);
-  return Boolean(owner);
+  return hasLockedActiveOwner(db, storeId, userId);
 }
 
 export async function lockManagedBinding(

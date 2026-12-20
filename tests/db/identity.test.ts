@@ -251,13 +251,11 @@ test("merchant authorization enforces role, membership, store state and tenant s
   await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeB.store.id));
   await expect(requireMerchantAccess(db, principalB, storeB.store.id, "write"))
     .resolves.toMatchObject({ role: "member", storeStatus: "active" });
-  // Model a future-reader role without altering the enum, membership data, or
-  // migrations. Only this disposable transaction sees the shadow projection.
+  // The privileged lock intentionally resolves public.memberships, not a
+  // search_path shadow. Rename the real label inside this disposable test
+  // transaction so both the locked and regular readers observe an unknown role.
   await db.transaction(async (tx) => {
-    await tx.execute(sql`create temporary view memberships as
-      select id, store_id, user_id, case when role::text = 'member'
-        then 'future_synthetic' else role::text end as role, status, created_at, revoked_at
-      from public.memberships`);
+    await tx.execute(sql`alter type public.membership_role rename value 'member' to 'future_synthetic'`);
     try {
       for (const mode of ["read", "write"] as const) {
         await expect(requireMerchantAccess(tx, principalB, storeB.store.id, mode, { lock: true }))
@@ -269,7 +267,7 @@ test("merchant authorization enforces role, membership, store state and tenant s
       await expect(listStoresForMerchant(tx, principalA))
         .resolves.toMatchObject([{ id: storeA.store.id, role: "owner" }]);
     } finally {
-      await tx.execute(sql`drop view pg_temp.memberships`);
+      await tx.execute(sql`alter type public.membership_role rename value 'future_synthetic' to 'member'`);
     }
   });
   await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeB.store.id));
