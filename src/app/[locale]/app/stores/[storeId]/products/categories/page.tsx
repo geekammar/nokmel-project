@@ -23,11 +23,11 @@ export default async function MerchantCategoriesPage({
   if (!isLocale(locale)) notFound();
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
   const categoriesHref = `${productsHref}/categories`;
-  const draftHref = `${productsHref}?new=1`;
   const listContext = parseCatalogListContext(query);
+  const draftHref = catalogListLocation(productsHref, listContext, "create");
   const principal = await requireUserPage(
     locale,
-    fromProduct ? `${categoriesHref}?from=product` : catalogListLocation(categoriesHref, listContext),
+    catalogListLocation(categoriesHref, listContext, fromProduct ? "draft-categories" : undefined),
   );
   const csrf = await pageCsrfToken(locale);
   const db = database();

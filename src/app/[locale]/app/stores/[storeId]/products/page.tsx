@@ -36,10 +36,9 @@ export default async function MerchantProductsPage({
   const filtered = Boolean(search || productStatus);
   const creating = query.new === "1";
   const productsHref = `/${locale}/app/stores/${storeId}/products`;
-  const principal = await requireUserPage(
-    locale,
-    creating ? `${productsHref}?new=1` : catalogListLocation(productsHref, listContext),
-  );
+  const listHref = catalogListLocation(productsHref, listContext);
+  const createHref = catalogListLocation(productsHref, listContext, "create");
+  const principal = await requireUserPage(locale, creating ? createHref : listHref);
   const csrf = await pageCsrfToken(locale);
   const db = database();
 
@@ -86,11 +85,11 @@ export default async function MerchantProductsPage({
         </div>
         <div className={creating || readOnly ? "top-actions" : "top-actions catalog-page-actions"}>
           {creating ? (
-            <Link className="text-link workspace-back" href={productsHref}>
+            <Link className="text-link workspace-back" href={listHref}>
               {copy.products.backToProducts}
             </Link>
           ) : readOnly ? null : (
-            <Link className="button" href={`${productsHref}?new=1`}>
+            <Link className="button" href={createHref}>
               {copy.products.createTitle}
             </Link>
           )}
@@ -151,6 +150,7 @@ export default async function MerchantProductsPage({
       {creating && (
         <ProductCreateForm
           key={`${principal.userId}:${storeId}`}
+          listContext={listContext}
           userId={principal.userId}
           mediaAvailable={mediaUploadsEnabled(storeId)}
           trackingEnabled={salesProcess.inventoryTrackingEnabled}

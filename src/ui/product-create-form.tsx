@@ -1,5 +1,6 @@
 "use client";
 
+import { catalogListLocation, type CatalogListContext } from "@/shared/catalog-list-location";
 import { localizedCategoryName } from "@/shared/category-name";
 import Link from "next/link";
 import { useMerchantOnline } from "./merchant-online";
@@ -83,6 +84,7 @@ function hasContent(draft: Draft) {
 const advancedFields = ["categoryId", "slug", "description", "descriptionLocale"];
 
 export function ProductCreateForm({
+  listContext,
   storeId,
   userId,
   locale,
@@ -100,6 +102,7 @@ export function ProductCreateForm({
   trackingEnabled,
   primaryLocale,
 }: {
+  listContext: CatalogListContext;
   storeId: string;
   userId: string;
   locale: ContentLocale;
@@ -118,6 +121,7 @@ export function ProductCreateForm({
   primaryLocale: ContentLocale;
 }) {
   const router = useRouter();
+  const productsPath = `/${locale}/app/stores/${storeId}/products`;
   const online = useMerchantOnline();
   const draftKey = `nokmel:quick-product:${userId}:${storeId}`;
   const recoveryKey = draftKey + ":recovery";
@@ -326,7 +330,7 @@ export function ProductCreateForm({
       writeStored(draftKey, null);
       writeStored(draftImagesKey, null);
       writeStored(recoveryKey, null);
-      router.push(`/${locale}/app/stores/${storeId}/products/${encodeURIComponent(id)}`);
+      router.push(catalogListLocation(`${productsPath}/${encodeURIComponent(id)}`, listContext));
     } catch (caught) {
       const e = caught instanceof ApiClientError ? caught : new ApiClientError("internal");
       // If the create result was uncertain, keep the same payload and keys until resolved.
@@ -508,7 +512,7 @@ export function ProductCreateForm({
                 <span role="status">{hasAddedCategory && copy.categoryAdded}</span>
                 <Link
                   className="text-link"
-                  href={`/${locale}/app/stores/${storeId}/products/categories?from=product`}
+                  href={catalogListLocation(`${productsPath}/categories`, listContext, "draft-categories")}
                 >
                   {copy.addCategoryAndContinue}
                 </Link>
@@ -531,7 +535,7 @@ export function ProductCreateForm({
         {(corruptRecovery || mismatchedPrice) && <div>
           {corruptRecovery && <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>}
           <div className="button-row">
-            <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>{copy.backToProducts}</Link>
+            <Link className="text-link" href={catalogListLocation(productsPath, listContext)}>{copy.backToProducts}</Link>
             <button type="button" className="button button-secondary" onClick={() => {
               if (writeStored(recoveryKey, null)) { setCorruptRecovery(false); setAttempt(null); }
               else notify("recovery_storage");
@@ -547,7 +551,7 @@ export function ProductCreateForm({
               {attempt.saved && (
                 <Link
                   className="text-link"
-                  href={`/${locale}/app/stores/${storeId}/products/${encodeURIComponent(attempt.saved.id)}`}
+                  href={catalogListLocation(`${productsPath}/${encodeURIComponent(attempt.saved.id)}`, listContext)}
                   onClick={() => {
                     writeStored(recoveryKey, null);
                     writeStored(draftKey, null);
