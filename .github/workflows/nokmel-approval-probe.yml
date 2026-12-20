@@ -1,0 +1,43 @@
+name: Secret-free deployment approval proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        required: true
+        type: string
+        description: Exact Git SHA from the one-time launcher
+
+permissions: {}
+
+jobs:
+  proof:
+    if: >-
+      github.repository_id == '1476948305' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.run_attempt == '1' &&
+      github.actor == 'github-actions[bot]' &&
+      github.actor_id == '41898282' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.sha == inputs.expected_sha &&
+      github.workflow_ref == 'geekammar/nokmel-project/.github/workflows/nokmel-approval-probe.yml@refs/heads/main'
+    environment: nokmel-staging-approval-probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Record the probe identity after the Environment job starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_ACTOR" != 'github-actions[bot]' ||
+                "$GITHUB_ACTOR_ID" != '41898282' ||
+                "$GITHUB_TRIGGERING_ACTOR" != 'github-actions[bot]' ||
+                ! "$GITHUB_RUN_ID" =~ ^[0-9]+$ ||
+                ! "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            printf '%s\n' 'Probe identity did not match.' >&2
+            exit 1
+          fi
+          printf 'Environment job started: actor=%s actor_id=%s triggering_actor=%s run=%s sha=%s\n' \
+            "$GITHUB_ACTOR" "$GITHUB_ACTOR_ID" "$GITHUB_TRIGGERING_ACTOR" "$GITHUB_RUN_ID" "$GITHUB_SHA"
