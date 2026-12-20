@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ApiClientError, postJson } from "./api";
+import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
 import type { SalesProcessCopy } from "@/i18n/sales-process";

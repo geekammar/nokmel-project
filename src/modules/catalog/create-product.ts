@@ -47,6 +47,7 @@ export async function createProduct(
   const imageMediaIds = parseProductImageIds(input.imageMediaIds, input.imageMediaId);
   const saleEnabled = assertOptionalBoolean(input.saleEnabled, "saleEnabled", true);
   const featuredOffer = assertOptionalBoolean(input.featuredOffer, "featuredOffer", false);
+  const hasNonDefaultCommercialOptions = !saleEnabled || featuredOffer;
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.create:${access.storeId}`;
   const now = input.now ?? new Date();
@@ -54,16 +55,18 @@ export async function createProduct(
   // lets a saved request from an older app recover the existing receipt.
   const fingerprint = productCommandFingerprint([
     categoryId, chosenSlug, content.values, priceMinor, quantity, imageMediaIds,
-    ...(!saleEnabled || featuredOffer ? [{ saleEnabled, featuredOffer }] : []),
+    ...(hasNonDefaultCommercialOptions ? [{ saleEnabled, featuredOffer }] : []),
   ]);
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
-      // A receipt from the old bilingual endpoint has no command fingerprint and
-      // cannot represent a canonical create. Don't return a different legacy draft.
-      if (!content.legacy && !existing.fingerprint) throw new AppError("conflict", 409);
+      // Older receipts do not prove canonical content or newly requested
+      // commercial options. Only preserve default bilingual replay compatibility.
+      if ((!content.legacy || hasNonDefaultCommercialOptions) && !existing.fingerprint) {
+        throw new AppError("conflict", 409);
+      }
       verifyProductReplay(existing, fingerprint);
       const productId = typeof existing.productId === "string" ? existing.productId : "";
       const row = await loadMerchantProduct(tx, access.storeId, productId);

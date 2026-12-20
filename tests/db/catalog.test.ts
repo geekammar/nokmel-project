@@ -750,6 +750,29 @@ test("quick add uses one original, a transactional default, stable unique URLs a
     description: "Original", descriptionLocale: "en" });
 });
 
+test("pre-fingerprint bilingual create receipts only replay the original commercial defaults", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const command = {
+    storeId: storeA, categoryId: categoryA.id, slug: "legacy-default-sale",
+    nameAr: "شاي", nameEn: "Tea", descriptionAr: "", descriptionEn: "",
+    priceMinor: 1250, onHand: 4, operationKey: randomUUID(),
+  };
+  const product = await createProduct(db, merchantA, command);
+  await db.update(operationKeys).set({ result: { storeId: storeA, productId: product.id } })
+    .where(eq(operationKeys.key, command.operationKey));
+  for (const defaults of [{}, { saleEnabled: true, featuredOffer: false }]) {
+    await expect(createProduct(db, merchantA, { ...command, ...defaults }))
+      .resolves.toMatchObject({ id: product.id, replayed: true, saleEnabled: true, featuredOffer: false });
+  }
+  for (const options of [{ saleEnabled: false }, { featuredOffer: true }, { saleEnabled: false, featuredOffer: true }]) {
+    await expect(createProduct(db, merchantA, { ...command, ...options }))
+      .rejects.toMatchObject({ code: "conflict" });
+  }
+  const rows = await db.select({ id: products.id, revision: products.revision, saleEnabled: products.saleEnabled, featuredOffer: products.featuredOffer })
+    .from(products).where(eq(products.storeId, storeA));
+  expect(rows).toEqual([{ id: product.id, revision: 0, saleEnabled: true, featuredOffer: false }]);
+});
+
 test("quick writes respect tracked stock and do not resolve or overwrite historical bilingual products", async () => {
   const { storeA, merchantA, categoryA } = await twoTenants();
   const basic = { storeId: storeA, name: "جديد", nameLocale: "ar", priceMinor: 1000, operationKey: randomUUID() };

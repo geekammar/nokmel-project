@@ -804,6 +804,49 @@ function readConfirmPayload(provider: FixtureProvider, messageId: number) {
   return callbackData;
 }
 
+test.each(["changed fee before opening", "changed mode before sending", "unchanged inquiry"] as const)(
+  "staging shipping inquiry follows the latest area policy: %s",
+  async (scenario) => {
+    const admin = await adminPrincipal();
+    const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+    const t = await tenant(admin, provider, { otherAreaFeeMinor: null });
+    await pinStagingFixtureZone(t.storeId, t.zone.id);
+    enableStagingAreaSuggestions();
+    vi.stubEnv("CONVERSATIONS_ENABLED", "true");
+    vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", t.storeId);
+    const from = "500001";
+    const zoneMessage = await reachZoneStep(t, provider, t.product.id, from);
+    const isOther = (text: string) => text.includes("My area is not listed");
+    expect(provider.message(zoneMessage)?.keyboard?.flat().find(button => isOther(button.text))?.callbackData)
+      .toMatch(/^cv:e:shipping:\d+$/);
+
+    const beforePrompt = provider.state.nextMessageId;
+    if (scenario === "changed fee before opening") {
+      await switchPricingMode(db, t.merchant, t.storeId, "area", { otherAreaPolicy: { kind: "free" } });
+    }
+    expect(await clickButton(t, provider, from, zoneMessage, isOther)).toBe("processed");
+    if (scenario === "changed fee before opening") {
+      expect(provider.state.nextMessageId).toBe(beforePrompt);
+    } else {
+      expect(provider.message(beforePrompt)?.text).toContain("No order will be placed");
+      if (scenario === "changed mode before sending") {
+        await switchPricingMode(db, t.merchant, t.storeId, "fixed", { fixedFeeMinor: 3_500 });
+      }
+      expect(await sendText(t, provider, from, "15 Corniche Road, Alexandria")).toBe("processed");
+    }
+
+    const threads = await db.select().from(conversations).where(eq(conversations.storeId, t.storeId));
+    if (scenario === "unchanged inquiry") {
+      expect(threads).toHaveLength(1);
+      expect(threads[0]).toMatchObject({ contextKind: "shipping", contextId: null });
+    } else {
+      expect(threads).toHaveLength(0);
+    }
+    expect(await db.select().from(orders).where(eq(orders.storeId, t.storeId))).toHaveLength(0);
+    expect(await db.select().from(checkoutQuotes).where(eq(checkoutQuotes.storeId, t.storeId))).toHaveLength(0);
+  },
+);
+
 test("staging default-area rollout preserves and deduplicates an unchanged legacy quote", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
