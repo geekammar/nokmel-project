@@ -70,3 +70,5 @@ export {
   type ShippingFulfillmentSettingsView,
 } from "./update-shipping-fulfillment";
 export { normalizeDestination } from "./destination-normalize";
+
+export { classifyShippingPricing } from "./shipping-pricing";

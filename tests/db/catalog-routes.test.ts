@@ -10,6 +10,9 @@ import {
   PREAUTH_COOKIE,
   SESSION_COOKIE,
 } from "../../src/shared/cookies";
+import { POST as createProductRoute } from "../../src/app/api/stores/[storeId]/products/route";
+import { POST as editProductRoute } from "../../src/app/api/stores/[storeId]/products/[productId]/route";
+import { POST as publishProductRoute } from "../../src/app/api/stores/[storeId]/products/[productId]/publish/route";
 import { POST as createStoreRoute } from "../../src/app/api/admin/stores/route";
 import { POST as inviteRoute } from "../../src/app/api/admin/stores/[storeId]/invitations/route";
 import { POST as acceptRoute } from "../../src/app/api/invitations/accept/route";
@@ -185,4 +188,31 @@ test("merchant catalog routes enforce origin, CSRF, store scope and validation",
     { params: Promise.resolve({ storeId: storeB }) },
   );
   expect(foreignCategory.status).toBe(403);
+});
+
+test("canonical merchant route creates a draft, edits it, then publishes with its own revision and retry key", async () => {
+  const admin = await createAdmin();
+  const storeId = await createStore(admin, "Store");
+  const auth = await merchantFor(admin, storeId, "owner@example.com");
+  const path = `/api/stores/${storeId}/products`;
+  const post = (url: string, body: unknown) => request(url, body, { auth, csrf: auth.csrf });
+  const draft = { name: "اختبار", nameLocale: "ar", description: "", descriptionLocale: "ar",
+    priceMinor: 42500, onHand: 3, imageMediaIds: [], operationKey: randomUUID() };
+  const route = { params: Promise.resolve({ storeId }) };
+  const first = await createProductRoute(post(path, draft), route);
+  expect(first.status).toBe(201);
+  const { product } = await first.json();
+  expect(product).toMatchObject({ status: "draft", revision: 0, replayed: false });
+  expect((await createProductRoute(post(path, draft), route)).status).toBe(200);
+  const detail = { params: Promise.resolve({ storeId, productId: product.id }) };
+  const itemPath = `${path}/${product.id}`;
+  const edit = { ...draft, slug: product.slug, categoryId: product.categoryId, name: "أسود",
+    operationKey: randomUUID(), expectedRevision: 0 };
+  expect((await editProductRoute(post(itemPath, edit), detail)).status).toBe(200);
+  const publish = { expectedRevision: 1, operationKey: randomUUID() };
+  const result = await publishProductRoute(post(`${itemPath}/publish`, publish), detail);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ product: { id: product.id, status: "published", revision: 2 } });
+  const wrong = await createProductRoute(request(path, draft, { auth }), route);
+  expect(wrong.status).toBe(403);
 });

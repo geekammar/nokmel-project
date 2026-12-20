@@ -1,3 +1,4 @@
+import { snapshotProductName, type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
@@ -39,8 +40,7 @@ import { loadCheckoutPolicy } from "./policy";
 export type CartItemView = {
   skuId: string;
   productId: string;
-  productNameAr: string;
-  productNameEn: string;
+  productName: ProductNameSnapshot;
   skuCode: string;
   unitPriceMinor: number;
   addedUnitPriceMinor: number | null;
@@ -129,8 +129,10 @@ export async function loadCartItems(
   const rows = await executor
     .select({
       skuId: checkoutCartItems.skuId,
-      productNameAr: products.nameAr,
-      productNameEn: products.nameEn,
+      name: products.name,
+      nameLocale: products.nameLocale,
+      nameAr: products.nameAr,
+      nameEn: products.nameEn,
       skuCode: productSkus.code,
       unitPriceMinor: productSkus.priceMinor,
       quantity: checkoutCartItems.quantity,
@@ -167,8 +169,7 @@ export async function loadCartItems(
   return rows.map((row) => ({
     skuId: row.skuId,
     productId: row.actualProductId,
-    productNameAr: row.productNameAr,
-    productNameEn: row.productNameEn,
+    productName: snapshotProductName(row),
     skuCode: row.skuCode,
     unitPriceMinor: row.unitPriceMinor,
     addedUnitPriceMinor: row.addedUnitPriceMinor,

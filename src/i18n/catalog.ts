@@ -22,18 +22,30 @@ export type CatalogCopy = {
     next: string;
     previous: string;
     productForm: {
-      primaryTitle: string;
-      primaryHint: string;
-      translationTitle: string;
-      translationHint: string;
+      name: string;
+      description: string;
+      nameLocale: string;
+      descriptionLocale: string;
+      automaticCategory: string;
+      automaticLink: string;
+      addPublish: string;
+      saveDraft: string;
+      publishRecovery: string;
+      saveRecovery: string;
+      retry: string;
+      recoveryDamaged: string;
+      recoveryStorage: string;
+      reviewedRecovery: string;
+      oldContent: string;
       detailsTitle: string;
-      detailsHint: string;
       advancedTitle: string;
       advancedHint: string;
       stockUntracked: string;
       stockUntrackedHint: string;
     };
     fieldErrors: {
+      name: string;
+      description: string;
       nameAr: string;
       nameEn: string;
       slug: string;
@@ -233,18 +245,30 @@ const ar: CatalogCopy = {
     next: "التالي",
     previous: "السابق",
     productForm: {
-      primaryTitle: "بيانات اللغة الأساسية",
-      primaryHint: "هذه هي لغة المتجر الأساسية. تظهر بياناتها أولًا في المحرر.",
-      translationTitle: "الترجمة إلى اللغة الأخرى",
-      translationHint: "أكمل الترجمة ليظهر المنتج باللغة الأخرى. الاسم مطلوب في اللغتين، والوصف اختياري.",
-      detailsTitle: "إعدادات المنتج",
-      detailsHint: "القسم والرابط والسعر والكمية وحالة البيع.",
+      name: "اسم المنتج",
+      description: "وصف المنتج",
+      nameLocale: "لغة الاسم",
+      descriptionLocale: "لغة الوصف",
+      automaticCategory: "قسم تلقائي",
+      automaticLink: "يُنشأ تلقائيًا",
+      addPublish: "إضافة المنتج ونشره",
+      saveDraft: "حفظ كمسودة",
+      publishRecovery: "تم حفظ المنتج. أعد محاولة النشر أو افتح المنتج لمراجعته.",
+      saveRecovery: "لم نتأكد من نتيجة الحفظ. أعد المحاولة للتحقق من نفس المنتج دون إنشاء نسخة ثانية.",
+      retry: "إعادة المحاولة",
+      recoveryStorage: "تعذّر حفظ تقدّم العملية في هذا التبويب. اسمح للموقع بتخزين البيانات أو وفّر مساحة، ثم أعد المحاولة من هنا.",
+      recoveryDamaged: "تعذّر استرجاع نتيجة المحاولة السابقة. راجع قائمة المنتجات قبل بدء محاولة جديدة.",
+      reviewedRecovery: "راجعت المنتجات، ابدأ محاولة جديدة",
+      oldContent: "المحتوى السابق محفوظ للقراءة حتى تتم مراجعته. يمكنك تعديل السعر وباقي الإعدادات.",
+      detailsTitle: "تفاصيل إضافية",
       advancedTitle: "خيارات متقدمة",
       advancedHint: "خيارات عرض إضافية لا تغيّر السعر أو توفر المنتج للبيع.",
       stockUntracked: "المخزون غير متتبّع لهذا المتجر.",
       stockUntrackedHint: "تتبّع المخزون معطّل؛ الكمية لا تحدد توفر المنتج للبيع. تبقى حالة النشر والبيع والقسم هي الفاصل.",
     },
     fieldErrors: {
+      name: "أدخل اسمًا للمنتج من 1 إلى 80 حرفًا.",
+      description: "الوصف لا يتجاوز 1000 حرف.",
       nameAr: "أدخل اسم المنتج بالعربية من 1 إلى 80 حرفًا.",
       nameEn: "أدخل اسم المنتج بالإنجليزية من 1 إلى 80 حرفًا.",
       slug: "استخدم حروفًا إنجليزية صغيرة وأرقامًا وشرطات، مثل classic-tea.",
@@ -332,9 +356,9 @@ const ar: CatalogCopy = {
   },
   products: {
     title: "المنتجات",
-    description: "كل منتج له صنف افتراضي واحد ومخزون واحد. أنشئ مسودة ثم راجعها وانشرها.",
+    description: "ابحث عن منتج أو أضف منتجًا جديدًا.",
     createTitle: "إضافة منتج",
-    createDescription: "أنشئ مسودة المنتج ثم أضف الصور والسعر. يمكنك حفظ المسودة ونشرها لاحقًا.",
+    createDescription: "أدخل الاسم والسعر. أضف صورة لو تحب، ثم انشر أو احفظ كمسودة.",
     backToProducts: "العودة إلى المنتجات",
     empty: "لا توجد منتجات بعد.",
     noImage: "لا توجد صورة",
@@ -455,18 +479,30 @@ const en: CatalogCopy = {
     next: "Next",
     previous: "Previous",
     productForm: {
-      primaryTitle: "Primary language details",
-      primaryHint: "This is the store's primary language. Its details appear first in the editor.",
-      translationTitle: "Translation into the other language",
-      translationHint: "Complete the translation so the product appears in the other language. The name is required in both languages; descriptions are optional.",
-      detailsTitle: "Product settings",
-      detailsHint: "Category, link, price, quantity and sale status.",
+      name: "Product name",
+      description: "Product description",
+      nameLocale: "Name language",
+      descriptionLocale: "Description language",
+      automaticCategory: "Automatic category",
+      automaticLink: "Generated automatically",
+      addPublish: "Add and publish",
+      saveDraft: "Save as draft",
+      publishRecovery: "Your product was saved. Retry publication or open the product to review it.",
+      saveRecovery: "The save hasn’t been confirmed. Retry to check the same product without creating another.",
+      retry: "Retry",
+      recoveryStorage: "This tab could not save your progress. Allow site storage or free up space, then retry here.",
+      recoveryDamaged: "The last save could not be recovered. Check your products before starting another attempt.",
+      reviewedRecovery: "I checked my products; start a new attempt",
+      oldContent: "Previous content is read-only until reviewed. You can still change prices and other settings.",
+      detailsTitle: "Additional details",
       advancedTitle: "Advanced options",
       advancedHint: "Extra display options. They do not change the price or whether the product is available for sale.",
       stockUntracked: "Inventory is not tracked for this store.",
       stockUntrackedHint: "Inventory tracking is off; quantity does not determine whether the product is available to buy. Publication, sale and category state still apply.",
     },
     fieldErrors: {
+      name: "Enter a product name (1–80 characters).",
+      description: "Use at most 1,000 characters for the description.",
       nameAr: "Enter the Arabic product name (1–80 characters).",
       nameEn: "Enter the English product name (1–80 characters).",
       slug: "Use lowercase English letters, numbers and hyphens, like classic-tea.",
@@ -554,9 +590,9 @@ const en: CatalogCopy = {
   },
   products: {
     title: "Products",
-    description: "Each product has one default SKU and one stock row. Create a draft, review it, then publish.",
+    description: "Find a product or add a new one.",
     createTitle: "Add product",
-    createDescription: "Create the product draft, then add images and pricing. You can save it and publish later.",
+    createDescription: "Enter a name and price. Add a photo if you like, then publish or save a draft.",
     backToProducts: "Back to products",
     empty: "No products yet.",
     noImage: "No image",

@@ -1,3 +1,4 @@
+import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -417,7 +418,7 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await expectNoHorizontalScroll(page, 360);
 });
 
-test("products without a category offer add-category next to the action and keep a non-sensitive draft", async ({ page }) => {
+test("products support automatic or merchant-managed categories and keep a non-sensitive draft", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-c@example.test", "ar");
@@ -427,25 +428,28 @@ test("products without a category offer add-category next to the action and keep
   await page.goto(`/ar/app/stores/${storeId}/products`);
   await waitForHydration(page);
 
-  // No dead end: the add-category link sits next to the disabled create action.
-  const actions = page.locator(".product-create-actions");
-  await expect(actions.getByRole("link", { name: "إضافة قسم" })).toBeVisible();
-  await expect(actions.getByRole("button", { name: "إنشاء مسودة" })).toBeDisabled();
+  // A missing category never blocks creation; specifying one is optional.
+  await expect(page.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeEnabled();
+  await openProductDetails(page);
+  await expect(page.locator("#new-product-category")).toHaveValue("");
   await expectNoHorizontalScroll(page, 360);
 
   // A draft with only stock entered survives a reload.
   await page.getByLabel("المخزون المتاح").fill("7");
+  const draftKey = await page.waitForFunction((id) =>
+    Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") && key.endsWith(`:${id}`)), storeId,
+  ).then(handle => handle.jsonValue());
   await page.reload();
   await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
 
   // Type the draft, leave to add the category, come back.
-  await page.getByLabel("اسم المنتج بالعربية").fill("شاي متجر ج");
-  await page.getByLabel("اسم المنتج بالإنجليزية").fill("Store C Tea");
-  await page.getByLabel("رابط المنتج").fill("store-c-tea");
+  await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي متجر ج");
+  await openProductDetails(page);
+  await page.locator("#new-product-slug").fill("store-c-tea");
   await page.getByLabel("السعر").fill("45.00");
   await page.getByLabel("المخزون المتاح").fill("7");
 
-  await actions.getByRole("link", { name: "إضافة قسم" }).click();
+  await page.locator('a[href$="/products/categories?from=product"]').click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
   await waitForHydration(page);
   await page.getByLabel("اسم القسم بالعربية").fill("مشروبات");
@@ -460,18 +464,18 @@ test("products without a category offer add-category next to the action and keep
 
   // The non-sensitive draft was restored.
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة.")).toBeVisible();
-  await expect(page.getByLabel("اسم المنتج بالعربية")).toHaveValue("شاي متجر ج");
-  await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveValue("Store C Tea");
+  await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي متجر ج");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
   await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
 
   // Create the product; the draft is cleared afterwards.
-  await page.getByRole("button", { name: "إنشاء مسودة" }).click();
+  await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`));
   await expect(page.locator("main .badge-draft")).toBeVisible();
-  const remaining = await page.evaluate((id) =>
-    window.sessionStorage.getItem(`nokmel:product-draft:${id}`), storeId,
-  );
+  const remaining = await page.evaluate((key) => {
+    if (!key) throw new Error("Missing merchant-scoped draft");
+    return sessionStorage.getItem(key);
+  }, draftKey);
   expect(remaining).toBeNull();
 
   // The products list shows price, stock and publish status.
@@ -591,7 +595,8 @@ test("captures ux04 screens at RTL/LTR, 320-1280 and dark", async ({ browser }) 
   const productsStoreId = storeIdOf(productsPage);
   await productsPage.goto(`/ar/app/stores/${productsStoreId}/products`);
   await waitForHydration(productsPage);
-  await expect(productsPage.locator(".product-create-actions").getByRole("link", { name: "إضافة قسم" })).toBeVisible();
+  await expect(productsPage.getByRole("button", { name: "إضافة المنتج ونشره" })).toBeEnabled();
+  await expect(productsPage.getByRole("button", { name: "حفظ كمسودة" })).toBeEnabled();
   await productsPage.screenshot({ path: "docs/evidence/ux04/products-no-category-ar-360.png", fullPage: true });
   await productsContext.close();
 

@@ -1,3 +1,4 @@
+import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import type { ContextSnapshot, SenderRole } from "@/modules/conversations";
 import { boldTitle, screenTitle, semanticSeparator } from "../message-format";
 import type { TelegramKeyboard } from "../telegram-provider";
@@ -75,7 +76,7 @@ export function contextLabel(context: ContextSnapshot, locale: RelayLocale) {
     case "store": return copy.store;
     case "cart": return `${copy.cart} (${context.itemCount})`;
     case "shipping": return `${copy.shipping} · ${copy.cart} (${context.itemCount})`;
-    case "product": return locale === "ar" ? context.nameAr : context.nameEn;
+    case "product": return displaySnapshotName(context, locale);
     case "order": return `${copy.order} ${context.number}`;
   }
 }

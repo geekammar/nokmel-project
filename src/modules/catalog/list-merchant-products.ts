@@ -1,3 +1,4 @@
+import { productContentRead } from "./product-content-read";
 import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { categories, inventory, mediaAssets, productSkus, products } from "@/db/schema";
@@ -48,8 +49,8 @@ export async function listMerchantProducts(
     .select({
       id: products.id,
       slug: products.slug,
-      nameAr: products.nameAr,
-      nameEn: products.nameEn,
+      nameAr: productContentRead.nameAr,
+      nameEn: productContentRead.nameEn,
       status: products.status,
       revision: products.revision,
       categoryNameAr: categories.nameAr,
@@ -87,7 +88,7 @@ export async function listMerchantProducts(
       and(
         eq(products.storeId, storeId),
         input.status ? eq(products.status, input.status) : undefined,
-        pattern ? or(ilike(products.nameAr, pattern), ilike(products.nameEn, pattern), ilike(products.slug, pattern)) : undefined,
+        pattern ? or(ilike(productContentRead.nameAr, pattern), ilike(productContentRead.nameEn, pattern), ilike(products.slug, pattern)) : undefined,
         cursor
           ? or(
               lt(products.updatedAt, cursor.createdAt),

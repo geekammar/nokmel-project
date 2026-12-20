@@ -22,13 +22,13 @@ export function assertSlug(value: unknown, field = "slug"): string {
   return slug;
 }
 
-export function assertCatalogName(value: unknown, field: "nameAr" | "nameEn"): string {
+export function assertCatalogName(value: unknown, field: "name" | "nameAr" | "nameEn"): string {
   return assertBoundedText(value, field, 1, 80);
 }
 
 export function assertProductDescription(
   value: unknown,
-  field: "descriptionAr" | "descriptionEn",
+  field: "description" | "descriptionAr" | "descriptionEn",
 ): string {
   if (value === undefined || value === null) return "";
   if (typeof value !== "string") throw new AppError("invalid_input", 400, { field });

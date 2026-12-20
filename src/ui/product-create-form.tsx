@@ -2,126 +2,79 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { CatalogCopy } from "@/i18n/catalog";
 import { ApiClientError, postJson } from "./api";
-import { ProductCategoryDialog, useProductCategoryDialog, type ProductCategory } from "./product-category-dialog";
 import { errorMessage } from "./error-message";
 import { FieldError } from "./field-error";
-import { ProductGalleryField } from "./product-gallery-field";
 import { parseMoneyInput } from "./money";
+import {
+  ProductCategoryDialog,
+  type ProductCategory,
+  useProductCategoryDialog,
+} from "./product-category-dialog";
+import { ProductGalleryField } from "./product-gallery-field";
+import { type ContentLocale, decodeQuickAttempt, explicitQuickIntent, finishQuickProduct, type QuickAttempt } from "./quick-product-workflow";
 import { StateMessage } from "./state-message";
 import { useProductGallery } from "./use-product-gallery";
-import type { CatalogCopy } from "@/i18n/catalog";
 
 type Draft = {
-  categoryId: string;
-  nameAr: string;
-  nameEn: string;
+  name: string;
+  description: string;
   slug: string;
-  descriptionAr: string;
-  descriptionEn: string;
+  categoryId: string;
+  nameLocale: ContentLocale;
+  descriptionLocale: ContentLocale;
   price: string;
   stock: string;
 };
-
-function draftKey(storeId: string): string {
-  return `nokmel:product-draft:${storeId}`;
+function blankDraft(language: ContentLocale): Draft {
+  return {
+    name: "",
+    description: "",
+    slug: "",
+    categoryId: "",
+    price: "",
+    stock: "",
+    nameLocale: language,
+    descriptionLocale: language,
+  };
 }
-
-function readDraft(storeId: string): Draft | null {
+function readStored<T>(key: string): T | null {
   try {
-    const raw = window.sessionStorage.getItem(draftKey(storeId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<Draft>;
-    if (typeof parsed !== "object" || parsed === null) return null;
-    return {
-      categoryId: typeof parsed.categoryId === "string" ? parsed.categoryId : "",
-      nameAr: typeof parsed.nameAr === "string" ? parsed.nameAr : "",
-      nameEn: typeof parsed.nameEn === "string" ? parsed.nameEn : "",
-      slug: typeof parsed.slug === "string" ? parsed.slug : "",
-      descriptionAr: typeof parsed.descriptionAr === "string" ? parsed.descriptionAr : "",
-      descriptionEn: typeof parsed.descriptionEn === "string" ? parsed.descriptionEn : "",
-      price: typeof parsed.price === "string" ? parsed.price : "",
-      stock: typeof parsed.stock === "string" ? parsed.stock : "0",
-    };
+    return JSON.parse(sessionStorage.getItem(key) ?? "null") as T | null;
   } catch {
     return null;
   }
 }
-
-function writeDraft(storeId: string, draft: Draft) {
+function writeStored(key: string, value: unknown) {
   try {
-    // Non-sensitive fields only: names, link, descriptions, price and stock.
-    // No media upload state, tokens or personal data are stored.
-    window.sessionStorage.setItem(draftKey(storeId), JSON.stringify(draft));
+    const serialized = value === null ? null : JSON.stringify(value);
+    if (serialized === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, serialized);
+    return sessionStorage.getItem(key) === serialized;
   } catch {
-    // Draft persistence is best-effort; saving the product still works.
+    return false;
   }
 }
-
-function clearDraft(storeId: string) {
-  try {
-    window.sessionStorage.removeItem(draftKey(storeId));
-  } catch {
-    // Best-effort cleanup.
-  }
+function readDraft(key: string, language: ContentLocale): Draft | null {
+  const stored = readStored<Partial<Draft>>(key);
+  if (!stored || typeof stored !== "object") return null;
+  const draft = blankDraft(language);
+  for (const key of ["name", "description", "slug", "categoryId", "price", "stock"] as const)
+    if (typeof stored[key] === "string") draft[key] = stored[key];
+  for (const key of ["nameLocale", "descriptionLocale"] as const)
+    if (stored[key] === "ar" || stored[key] === "en") draft[key] = stored[key];
+  return hasContent(draft) ? draft : null;
 }
-
-// Applying the restored draft through a helper keeps the restore effect free
-// of direct setState calls (react-hooks/set-state-in-effect).
-function applyDraftToForm(
-  draft: Draft | null,
-  restored: boolean,
-  setters: {
-    setCategoryId: (value: string) => void;
-    setNameAr: (value: string) => void;
-    setNameEn: (value: string) => void;
-    setSlug: (value: string) => void;
-    setDescriptionAr: (value: string) => void;
-    setDescriptionEn: (value: string) => void;
-    setPrice: (value: string) => void;
-    setStock: (value: string) => void;
-    setDraftRestored: (value: boolean) => void;
-    setDraftReady: (value: boolean) => void;
-  },
-) {
-  setters.setDraftReady(true);
-  if (!draft || !restored) return;
-  setters.setCategoryId(draft.categoryId);
-  setters.setNameAr(draft.nameAr);
-  setters.setNameEn(draft.nameEn);
-  setters.setSlug(draft.slug);
-  setters.setDescriptionAr(draft.descriptionAr);
-  setters.setDescriptionEn(draft.descriptionEn);
-  setters.setPrice(draft.price);
-  setters.setStock(draft.stock);
-  setters.setDraftRestored(true);
+function hasContent(draft: Draft) {
+  return !!(draft.name || draft.description || draft.price || draft.slug || draft.categoryId || draft.stock);
 }
-
-function draftHasContent(draft: Draft): boolean {
-  return [
-    draft.nameAr, draft.nameEn, draft.slug, draft.descriptionAr,
-    draft.descriptionEn, draft.price,
-  ].some((value) => value.length > 0) || draft.stock !== "0";
-}
-
-function fieldMessage(
-  errors: Record<string, string>,
-  copy: CatalogCopy["common"]["fieldErrors"],
-  code: string | null,
-  field: string | null,
-): string | null {
-  if (!field) return null;
-  if (code === "slug_taken" || code === "media_invalid" || code === "upload_disabled") {
-    return code ? errors[code] : null;
-  }
-  const known = copy[field as keyof typeof copy];
-  if (known) return known;
-  return code ? errors[code] ?? errors.invalid_input : errors.invalid_input;
-}
+const advancedFields = ["categoryId", "slug", "description", "nameLocale", "descriptionLocale"];
 
 export function ProductCreateForm({
   storeId,
+  userId,
   locale,
   categories,
   csrf,
@@ -137,7 +90,8 @@ export function ProductCreateForm({
   showHeading = true,
 }: {
   storeId: string;
-  locale: "ar" | "en";
+  userId: string;
+  locale: ContentLocale;
   categories: ProductCategory[];
   csrf: string;
   copy: CatalogCopy["products"];
@@ -148,402 +102,407 @@ export function ProductCreateForm({
   disabled: boolean;
   mediaAvailable: boolean;
   trackingEnabled: boolean;
-  primaryLocale: "ar" | "en";
+  primaryLocale: ContentLocale;
   showHeading?: boolean;
 }) {
   const router = useRouter();
-  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
-  const [nameAr, setNameAr] = useState("");
-  const [nameEn, setNameEn] = useState("");
-  const [slug, setSlug] = useState("");
-  const [descriptionAr, setDescriptionAr] = useState("");
-  const [descriptionEn, setDescriptionEn] = useState("");
-  const [price, setPrice] = useState("");
-  const [stock, setStock] = useState("0");
-  const gallery = useProductGallery([], storeId, csrf, mediaAvailable);
-  const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [fieldError, setFieldError] = useState<string | null>(null);
-  const [draftRestored, setDraftRestored] = useState(false);
-  const [draftReady, setDraftReady] = useState(false);
-  const { dialogRef, triggerRef, options: categoryOptions, hasAddedCategory, addCategory } = useProductCategoryDialog(categories, (id) => {
-    setCategoryId(id);
-    if (fieldError === "categoryId") {
-      setFieldError(null);
-      setErrorCode(null);
+  const draftKey = `nokmel:quick-product:${userId}:${storeId}`;
+  const recoveryKey = draftKey + ":recovery";
+  const draftImagesKey = draftKey + ":images";
+  const [draft, setDraft] = useState(() => blankDraft(primaryLocale));
+  const [ready, setReady] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [attempt, setAttempt] = useState<QuickAttempt | null>(null);
+  const [corruptRecovery, setCorruptRecovery] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const [error, setError] = useState<{ code: string; field?: string } | null>(null);
+  const details = useRef<HTMLDetailsElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const gallery = useProductGallery([], storeId, csrf, mediaAvailable, draftImagesKey);
+  const set = (key: keyof Draft, value: string) => {
+    setDraft((previous) => ({ ...previous, [key]: value }));
+    setRestored(false);
+    if (
+      error?.field === key ||
+      (key === "price" && error?.field === "priceMinor") ||
+      (key === "stock" && error?.field === "onHand")
+    )
+      setError(null);
+  };
+  const { dialogRef, triggerRef, options, hasAddedCategory, addCategory } = useProductCategoryDialog(
+    categories,
+    (id) => set("categoryId", id),
+  );
+  const f = common.productForm;
+  useEffect(() => {
+    function hydrate() {
+      const previous = readDraft(draftKey, primaryLocale);
+      let recovery: string | null = null;
+      try { recovery = sessionStorage.getItem(recoveryKey); } catch { /* No browser storage. */ }
+      const pending = recovery === null ? null : decodeQuickAttempt(recovery);
+      setCorruptRecovery(recovery !== null && pending === null);
+      if (previous) {
+        setDraft(previous);
+        setRestored(true);
+      }
+      if (pending) setAttempt(pending);
+      setReady(true);
     }
-  });
-  const secondaryLocale = primaryLocale === "ar" ? "en" : "ar";
-  // The translation section starts open because both names are required; the
-  // merchant can collapse the optional descriptions once the translation is set.
-  const [translationOpen, setTranslationOpen] = useState(true);
-  const selectedCategory = categoryOptions.find((category) => category.id === categoryId)?.id
-    ?? categoryOptions[0]?.id
-    ?? "";
-
-  const noCategory = categoryOptions.length === 0;
-  const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
-  const secondaryNameField = secondaryLocale === "ar" ? "nameAr" : "nameEn";
-  const secondaryDescriptionField = secondaryLocale === "ar" ? "descriptionAr" : "descriptionEn";
-  const translationHasError =
-    fieldError === secondaryNameField || fieldError === secondaryDescriptionField;
-  const showDraftRestored = draftRestored && draftHasContent({
-    categoryId: selectedCategory,
-    nameAr,
-    nameEn,
-    slug,
-    descriptionAr,
-    descriptionEn,
-    price,
-    stock,
-  });
-
-  // Restore the non-sensitive draft after hydration so the merchant can leave
-  // to add a category and come back to finish the product.
+    hydrate();
+  }, [draftKey, recoveryKey, primaryLocale]);
   useEffect(() => {
-    const draft = readDraft(storeId);
-    applyDraftToForm(draft, draft !== null && draftHasContent(draft), {
-      setCategoryId,
-      setNameAr,
-      setNameEn,
-      setSlug,
-      setDescriptionAr,
-      setDescriptionEn,
-      setPrice,
-      setStock,
-      setDraftRestored,
-      setDraftReady,
-    });
-  }, [storeId]);
-
-  useEffect(() => {
-    if (!draftReady) return;
-    const draft = {
-      categoryId: selectedCategory,
-      nameAr,
-      nameEn,
-      slug,
-      descriptionAr,
-      descriptionEn,
-      price,
-      stock,
+    if (ready) writeStored(draftKey, hasContent(draft) ? draft : null);
+  }, [ready, draft, draftKey]);
+  function checkpoint(next: QuickAttempt | null) {
+    if (!writeStored(recoveryKey, next)) return false;
+    setAttempt(next);
+    return true;
+  }
+  function notify(code: string, field?: string) {
+    setError({ code, field });
+    if (field && advancedFields.includes(field) && details.current) details.current.open = true;
+    if (field)
+      form.current
+        ?.querySelector<HTMLElement>(
+          `[data-field="${["name", "description", "priceMinor", "onHand", ...advancedFields].includes(field) ? field : ""}"]`,
+        )
+        ?.focus();
+  }
+  function errorFor(field: string) {
+    if (error?.field !== field) return null;
+    const explicit = ["slug_taken", "media_invalid", "upload_disabled"].includes(error.code);
+    return explicit
+      ? errorMessage(errors, error.code)
+      : (common.fieldErrors[field as keyof typeof common.fieldErrors] ?? errorMessage(errors, error.code));
+  }
+  function props(field: string, id: string) {
+    return {
+      id,
+      "data-field": field,
+      "aria-invalid": error?.field === field || undefined,
+      "aria-describedby": error?.field === field ? id + "-error" : undefined,
     };
-    if (draftHasContent(draft)) writeDraft(storeId, draft);
-    else clearDraft(storeId);
-  }, [storeId, draftReady, selectedCategory, nameAr, nameEn, slug, descriptionAr, descriptionEn, price, stock]);
-
+  }
+  function fieldError(field: string, id: string) {
+    return <FieldError id={id + "-error"} message={errorFor(field)} />;
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || noCategory || pending || gallery.blocked) return;
-    const translatedName = secondaryLocale === "ar" ? nameAr : nameEn;
-    if (!translatedName.trim()) {
-      setError(null);
-      setErrorCode("invalid_input");
-      setFieldError(secondaryNameField);
-      const input = event.currentTarget.querySelector<HTMLInputElement>(
-        `#new-product-name-${secondaryLocale}`,
-      );
-      const section = input?.closest("details");
-      if (section) section.open = true;
-      input?.focus();
-      return;
-    }
-    const priceMinor = parseMoneyInput(price);
-    const onHand = Number(stock);
-    if (priceMinor === null || !Number.isInteger(onHand) || onHand < 0) {
-      setError(null);
-      setErrorCode("invalid_input");
-      setFieldError(priceMinor === null ? "priceMinor" : "onHand");
-      return;
-    }
-    const imageMediaIds = gallery.beginSave();
-    if (!imageMediaIds) return;
-    setPending(true);
-    setError(null);
-    setErrorCode(null);
-    setFieldError(null);
-    try {
-      const result = await postJson<{ product: { id: string } }>(
-        `/api/stores/${storeId}/products`,
-        {
-          categoryId: selectedCategory,
-          nameAr,
-          nameEn,
-          slug,
-          descriptionAr,
-          descriptionEn,
+    if (!ready || disabled || corruptRecovery || lock.current) return;
+    let current = attempt;
+    if (!current) {
+      const priceMinor = parseMoneyInput(draft.price);
+      const onHand = Number(draft.stock);
+      if (!draft.name.trim()) return notify("invalid_input", "name");
+      if (!priceMinor || priceMinor < 0) return notify("invalid_input", "priceMinor");
+      if (trackingEnabled && (!draft.stock.trim() || !Number.isSafeInteger(onHand) || onHand < 0))
+        return notify("invalid_input", "onHand");
+      const button = (event.nativeEvent as SubmitEvent).submitter;
+      const intent = explicitQuickIntent(button instanceof HTMLButtonElement ? button.value : null);
+      if (!intent) return;
+      const imageMediaIds = gallery.beginSave();
+      if (!imageMediaIds) return;
+      current = {
+        intent,
+        createKey: crypto.randomUUID(),
+        publishKey: crypto.randomUUID(),
+        input: {
+          name: draft.name,
+          nameLocale: draft.nameLocale,
+          description: draft.description,
+          descriptionLocale: draft.descriptionLocale,
+          ...(draft.categoryId && { categoryId: draft.categoryId }),
+          ...(draft.slug.trim() && { slug: draft.slug.trim() }),
           priceMinor,
-          onHand,
+          ...(trackingEnabled && { onHand }),
           imageMediaIds,
-          operationKey,
         },
-        { csrf },
-      );
-      clearDraft(storeId);
-      setOperationKey(crypto.randomUUID());
-      router.push(`/${locale}/app/stores/${storeId}/products/${result.product.id}`);
-    } catch (caught) {
-      const code = caught instanceof Error ? caught.message : "internal";
-      const field = caught instanceof ApiClientError ? caught.field ?? null : null;
-      setErrorCode(code);
-      setFieldError(field);
-      setError(field ? null : errorMessage(errors, code));
+      };
+      // Do not overwrite an earlier attempt that initial hydration could not read.
+      try {
+        const stored = sessionStorage.getItem(recoveryKey);
+        if (stored !== null) {
+          gallery.endSave();
+          const recovered = decodeQuickAttempt(stored);
+          if (recovered) setAttempt(recovered);
+          else setCorruptRecovery(true);
+          return;
+        }
+      } catch {
+        gallery.endSave();
+        return notify("recovery_storage");
+      }
+    }
+    // Without a verified persistent key, a reload after an uncertain response
+    // could produce a second product. This also covers restored retries.
+    if (!checkpoint(current)) {
       gallery.endSave();
-      setPending(false);
+      return notify("recovery_storage");
+    }
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    let latest = current;
+    try {
+      const endpoint = `/api/stores/${storeId}/products`;
+      const id = await finishQuickProduct(
+        current,
+        async (input) => {
+          const result = await postJson<{
+            product: {
+              id: string;
+              revision: number;
+              status: "draft" | "published" | "archived";
+              replayed?: boolean;
+            };
+            replayed?: boolean;
+          }>(endpoint, input, { csrf, timeoutMs: 30_000 });
+          return { ...result.product, replayed: result.replayed ?? result.product.replayed };
+        },
+        async (id, expectedRevision, operationKey) => {
+          await postJson(
+            `${endpoint}/${encodeURIComponent(id)}/publish`,
+            { expectedRevision, operationKey },
+            { csrf, timeoutMs: 30_000 },
+          );
+        },
+        (value) => {
+          latest = value;
+          // Keep the original durable create key if the larger saved checkpoint
+          // exceeds the quota. Stop before publish; the same draft can be resumed.
+          if (!checkpoint(value)) {
+            setAttempt(value);
+            throw new ApiClientError("recovery_storage");
+          }
+        },
+      );
+      writeStored(draftKey, null);
+      writeStored(draftImagesKey, null);
+      writeStored(recoveryKey, null);
+      router.push(`/${locale}/app/stores/${storeId}/products/${encodeURIComponent(id)}`);
+    } catch (caught) {
+      const e = caught instanceof ApiClientError ? caught : new ApiClientError("internal");
+      // If the create result was uncertain, keep the same payload and keys until resolved.
+      const knownRejection = [
+        "invalid_input",
+        "slug_taken",
+        "forbidden",
+        "media_invalid",
+        "upload_disabled",
+      ].includes(e.code);
+      if (!latest.saved && knownRejection && !checkpoint(null)) notify("recovery_storage");
+      else notify(e.code, !latest.saved && knownRejection ? e.field : undefined);
+      gallery.endSave();
+      lock.current = false;
+      setBusy(false);
     }
   }
-
-  function languageFields(language: "ar" | "en") {
-    const isArabic = language === "ar";
-    const nameField = isArabic ? "nameAr" : "nameEn";
-    const descriptionField = isArabic ? "descriptionAr" : "descriptionEn";
-    return (
-      <>
-        <div className="field">
-          <label htmlFor={`new-product-name-${language}`}>
-            {isArabic ? copy.nameAr : copy.nameEn}
-          </label>
-          <input
-            id={`new-product-name-${language}`}
-            lang={language}
-            dir={isArabic ? "rtl" : "ltr"}
-            maxLength={80}
-            required
-            onInvalid={(event) => {
-              // Open the translation before the browser focuses the invalid input.
-              const section = event.currentTarget.closest("details");
-              if (section && !section.open) {
-                section.open = true;
-                event.currentTarget.focus();
-              }
-            }}
-            value={isArabic ? nameAr : nameEn}
-            onChange={(event) => {
-              if (isArabic) setNameAr(event.target.value);
-              else setNameEn(event.target.value);
-            }}
-            aria-invalid={fieldError === nameField || undefined}
-            aria-describedby={
-              fieldError === nameField ? `new-product-name-${language}-error` : undefined
-            }
-          />
-          <FieldError
-            id={`new-product-name-${language}-error`}
-            message={fieldError === nameField ? inlineFieldError : null}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor={`new-product-description-${language}`}>
-            {isArabic ? copy.descriptionAr : copy.descriptionEn}
-          </label>
-          <textarea
-            id={`new-product-description-${language}`}
-            lang={language}
-            dir={isArabic ? "rtl" : "ltr"}
-            rows={3}
-            maxLength={1000}
-            value={isArabic ? descriptionAr : descriptionEn}
-            onChange={(event) => {
-              if (isArabic) setDescriptionAr(event.target.value);
-              else setDescriptionEn(event.target.value);
-            }}
-            aria-invalid={fieldError === descriptionField || undefined}
-            aria-describedby={
-              fieldError === descriptionField
-                ? `new-product-description-${language}-error`
-                : undefined
-            }
-          />
-          <FieldError
-            id={`new-product-description-${language}-error`}
-            message={fieldError === descriptionField ? inlineFieldError : null}
-          />
-        </div>
-      </>
-    );
-  }
-
+  const readonly = disabled || busy || !!attempt || corruptRecovery || !ready;
+  const languageOptions = (
+    <>
+      <option value="ar">{labels.locale.ar}</option>
+      <option value="en">{labels.locale.en}</option>
+    </>
+  );
   return (
     <section className="panel" aria-label={copy.createTitle}>
-      {showHeading ? <h2 id="new-product-title">{copy.createTitle}</h2> : null}
-      {noCategory ? (
-        <div className="next-step-callout" role="note">
-          <span className="next-step-kicker">{copy.nextStepTitle}</span>
-          <strong>{copy.noCategoryTitle}</strong>
-          <p className="muted">{copy.noCategoryHint}</p>
-        </div>
-      ) : null}
-      {showDraftRestored ? <StateMessage kind="info">{copy.draftRestored}</StateMessage> : null}
-      <form
-        className="form-card form-card-flat"
-        onSubmit={submit}
-        onChange={() => {
-          if (draftRestored) setDraftRestored(false);
-        }}
-        noValidate
-      >
-        <fieldset disabled={disabled || pending} className="fieldset-reset">
-          <section className="subform" aria-labelledby="new-product-primary-title">
-          <h3 id="new-product-primary-title">{common.productForm.primaryTitle}</h3>
-          <p className="form-note">{common.productForm.primaryHint}</p>
-          {languageFields(primaryLocale)}
-        </section>
-
-        <section className="subform" aria-labelledby="new-product-details-title">
-          <h3 id="new-product-details-title">{common.productForm.detailsTitle}</h3>
-          <p className="form-note">{common.productForm.detailsHint}</p>
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor="new-product-slug">{copy.slug}</label>
-              <input
-                id="new-product-slug"
-                dir="ltr"
-                maxLength={64}
-                required
-                placeholder="classic-tea"
-                value={slug}
-                onChange={(event) => {
-                  setSlug(event.target.value);
-                }}
-                aria-invalid={fieldError === "slug" || undefined}
-                aria-describedby={fieldError === "slug" ? "new-product-slug-error" : undefined}
-              />
-              <FieldError
-                id="new-product-slug-error"
-                message={fieldError === "slug" ? inlineFieldError : null}
-              />
-            </div>
-            {noCategory ? (
-              <div className="field">
-                <span className="field-label">{copy.category}</span>
-                <p className="form-note">{copy.noCategory}</p>
-              </div>
-            ) : (
-              <div className="field">
-                <label htmlFor="new-product-category">{copy.category}</label>
-                <select
-                  id="new-product-category"
-                  value={selectedCategory}
-                  onChange={(event) => {
-                    setCategoryId(event.target.value);
-                  }}
-                  aria-invalid={fieldError === "categoryId" || undefined}
-                  aria-describedby={fieldError === "categoryId" ? "new-product-category-error" : undefined}
-                >
-                  {categoryOptions.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {locale === "ar" ? category.nameAr : category.nameEn}
-                      {category.enabled ? "" : " (disabled)"}
-                    </option>
-                  ))}
-                </select>
-                <FieldError
-                  id="new-product-category-error"
-                  message={fieldError === "categoryId" ? inlineFieldError : null}
-                />
-              </div>
-            )}
+      {showHeading && <h2 id="new-product-title">{copy.createTitle}</h2>}
+      {restored && !attempt && <StateMessage kind="info">{copy.draftRestored}</StateMessage>}
+      <form className="form-card form-card-flat" ref={form} onSubmit={submit} noValidate>
+        <fieldset className="fieldset-reset" disabled={readonly}>
+          <div className="field">
+            <label htmlFor="new-product-name">{f.name}</label>
+            <input
+              {...props("name", "new-product-name")}
+              dir="auto"
+              required
+              maxLength={80}
+              value={draft.name}
+              onChange={(e) => set("name", e.target.value)}
+            />
+            {fieldError("name", "new-product-name")}
           </div>
-          {disabled ? null : (
-            <div className="button-row">
-              <button
-                ref={triggerRef}
-                className={noCategory ? "button button-small" : "button button-small button-secondary"}
-                type="button"
-                aria-haspopup="dialog"
-                onClick={() => dialogRef.current?.showModal()}
-              >
-                {copy.addCategoryHere}
-              </button>
-              <span role="status">{hasAddedCategory ? copy.categoryAdded : null}</span>
-            </div>
-          )}
           <div className="field-row">
             <div className="field">
               <label htmlFor="new-product-price">{copy.price}</label>
               <input
-                id="new-product-price"
-                inputMode="decimal"
+                {...props("priceMinor", "new-product-price")}
                 dir="ltr"
+                inputMode="decimal"
                 required
                 placeholder="120.00"
-                value={price}
-                onChange={(event) => {
-                  setPrice(event.target.value);
-                }}
-                aria-invalid={fieldError === "priceMinor" || undefined}
-                aria-describedby={fieldError === "priceMinor" ? "new-product-price-error" : undefined}
+                value={draft.price}
+                onChange={(e) => set("price", e.target.value)}
               />
-              <FieldError
-                id="new-product-price-error"
-                message={fieldError === "priceMinor" ? inlineFieldError : null}
-              />
+              {fieldError("priceMinor", "new-product-price")}
             </div>
-            <div className="field">
-              <label htmlFor="new-product-stock">{copy.stock}</label>
-              <input
-                id="new-product-stock"
-                inputMode="numeric"
-                dir="ltr"
-                required
-                value={stock}
-                onChange={(event) => {
-                  setStock(event.target.value);
-                }}
-                aria-invalid={fieldError === "onHand" || undefined}
-                aria-describedby={fieldError === "onHand" ? "new-product-stock-error" : undefined}
-              />
-              <FieldError
-                id="new-product-stock-error"
-                message={fieldError === "onHand" ? inlineFieldError : null}
-              />
-            </div>
+            {trackingEnabled && (
+              <div className="field">
+                <label htmlFor="new-product-stock">{copy.stock}</label>
+                <input
+                  {...props("onHand", "new-product-stock")}
+                  dir="ltr"
+                  inputMode="numeric"
+                  required
+                  value={draft.stock}
+                  onChange={(e) => set("stock", e.target.value)}
+                />
+                {fieldError("onHand", "new-product-stock")}
+              </div>
+            )}
           </div>
-          {trackingEnabled ? null : (
+        </fieldset>
+        <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={readonly} />
+        {fieldError("imageMediaIds", "new-product-gallery")}
+        <details className="advanced-options" ref={details}>
+          <summary>{f.detailsTitle}</summary>
+          <fieldset className="advanced-options-body fieldset-reset" disabled={readonly}>
+            <div className="field">
+              <label htmlFor="new-product-description">{f.description}</label>
+              <textarea
+                {...props("description", "new-product-description")}
+                dir="auto"
+                rows={3}
+                maxLength={1000}
+                value={draft.description}
+                onChange={(e) => set("description", e.target.value)}
+              />
+              {fieldError("description", "new-product-description")}
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="new-product-category">{copy.category}</label>
+                <select
+                  {...props("categoryId", "new-product-category")}
+                  value={draft.categoryId}
+                  onChange={(e) => set("categoryId", e.target.value)}
+                >
+                  <option value="">{f.automaticCategory}</option>
+                  {options.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {locale === "ar" ? c.nameAr : c.nameEn}
+                      {!c.enabled && ` (${labels.disabled})`}
+                    </option>
+                  ))}
+                </select>
+                {fieldError("categoryId", "new-product-category")}
+              </div>
+              <div className="field">
+                <label htmlFor="new-product-slug">{copy.slug}</label>
+                <input
+                  {...props("slug", "new-product-slug")}
+                  dir="ltr"
+                  maxLength={64}
+                  placeholder={f.automaticLink}
+                  value={draft.slug}
+                  onChange={(e) => set("slug", e.target.value)}
+                />
+                {fieldError("slug", "new-product-slug")}
+              </div>
+            </div>
+            {!disabled && (
+              <div className="button-row">
+                <button
+                  ref={triggerRef}
+                  type="button"
+                  className="button button-secondary button-small"
+                  aria-haspopup="dialog"
+                  onClick={() => dialogRef.current?.showModal()}
+                >
+                  {copy.addCategoryHere}
+                </button>
+                <span role="status">{hasAddedCategory && copy.categoryAdded}</span>
+                <Link
+                  className="text-link"
+                  href={`/${locale}/app/stores/${storeId}/products/categories?from=product`}
+                >
+                  {copy.addCategoryAndContinue}
+                </Link>
+              </div>
+            )}
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="new-product-name-locale">{f.nameLocale}</label>
+                <select
+                  id="new-product-name-locale"
+                  value={draft.nameLocale}
+                  onChange={(e) => set("nameLocale", e.target.value)}
+                >
+                  {languageOptions}
+                </select>
+              </div>
+              {draft.description && (
+                <div className="field">
+                  <label htmlFor="new-product-description-locale">{f.descriptionLocale}</label>
+                  <select
+                    id="new-product-description-locale"
+                    value={draft.descriptionLocale}
+                    onChange={(e) => set("descriptionLocale", e.target.value)}
+                  >
+                    {languageOptions}
+                  </select>
+                </div>
+              )}
+            </div>
+          </fieldset>
+        </details>
+        {error &&
+          (!error.field ||
+            !["name", "priceMinor", "onHand", "categoryId", "slug", "description", "imageMediaIds"].includes(
+              error.field,
+            )) && <StateMessage kind="error">{error.code === "recovery_storage" ? f.recoveryStorage : errorMessage(errors, error.code)}</StateMessage>}
+        {attempt && !busy && (
+          <StateMessage kind="info">{attempt.saved ? f.publishRecovery : f.saveRecovery}</StateMessage>
+        )}
+        {corruptRecovery && <div>
+          <StateMessage kind="error">{f.recoveryDamaged}</StateMessage>
+          <div className="button-row">
+            <Link className="text-link" href={`/${locale}/app/stores/${storeId}/products`}>{copy.backToProducts}</Link>
+            <button type="button" className="button button-secondary" onClick={() => {
+              if (writeStored(recoveryKey, null)) setCorruptRecovery(false);
+              else notify("recovery_storage");
+            }}>{f.reviewedRecovery}</button>
+          </div>
+        </div>}
+        <div className="button-row product-create-actions">
+          {attempt && !busy ? (
             <>
-              <p className="form-notice">{common.productForm.stockUntracked}</p>
-              <p className="form-note">{common.productForm.stockUntrackedHint}</p>
+              <button className="button" type="submit" disabled={disabled || !ready}>
+                {f.retry}
+              </button>
+              {attempt.saved && (
+                <Link
+                  className="text-link"
+                  href={`/${locale}/app/stores/${storeId}/products/${encodeURIComponent(attempt.saved.id)}`}
+                  onClick={() => {
+                    writeStored(recoveryKey, null);
+                    writeStored(draftKey, null);
+                    writeStored(draftImagesKey, null);
+                  }}
+                >
+                  {copy.openProduct}
+                </Link>
+              )}
+            </>
+          ) : (
+            <>
+              <button className="button" type="submit" value="publish" disabled={readonly || gallery.blocked}>
+                {busy && attempt?.intent === "publish" ? common.saving : f.addPublish}
+              </button>
+              <button
+                className="button button-secondary"
+                type="submit"
+                value="draft"
+                disabled={readonly || gallery.blocked}
+              >
+                {busy && attempt?.intent === "draft" ? common.saving : f.saveDraft}
+              </button>
             </>
           )}
-          </section>
-
-        <details
-          className="advanced-options"
-          open={translationOpen || translationHasError}
-          onToggle={(event) => setTranslationOpen(event.currentTarget.open)}
-        >
-          <summary>{common.productForm.translationTitle}</summary>
-          <div className="advanced-options-body">
-            <p className="form-note">{common.productForm.translationHint}</p>
-            {languageFields(secondaryLocale)}
-          </div>
-        </details>
-        </fieldset>
-
-        <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={disabled || pending} />
-        {fieldError === "imageMediaIds" ? <StateMessage kind="error">{inlineFieldError}</StateMessage> : null}
-        {error ? <StateMessage kind="error">{error}</StateMessage> : null}
-        {noCategory ? (
-          <div className="product-create-actions">
-            <Link
-              className="text-link"
-              href={`/${locale}/app/stores/${storeId}/products/categories?from=product`}
-            >
-              {copy.addCategoryAndContinue}
-            </Link>
-            <button className="button button-secondary" type="submit" disabled>
-              {copy.create}
-            </button>
-          </div>
-        ) : (
-          <button className="button" type="submit" disabled={disabled || pending || gallery.blocked}>
-            {pending ? copy.creating : copy.create}
-          </button>
-        )}
+        </div>
       </form>
-      {disabled ? null : (
+      {!readonly && (
         <ProductCategoryDialog
           dialogRef={dialogRef}
           triggerRef={triggerRef}

@@ -1,3 +1,4 @@
+import { productContentRead } from "./product-content-read";
 import { and, desc, eq, ilike, lt, or } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { categories, inventory, productSkus, products, stores } from "@/db/schema";
@@ -17,6 +18,8 @@ export type BuyerCatalogItem = {
   slug: string;
   name: string;
   description: string;
+  nameLocale?: "ar" | "en";
+  descriptionLocale?: "ar" | "en";
   category: { id: string; slug: string; name: string };
   priceMinor: number;
   inStock: boolean;
@@ -44,10 +47,7 @@ function buyerCatalogRows(db: Executor) {
     id: products.id,
     skuId: productSkus.id,
     slug: products.slug,
-    nameAr: products.nameAr,
-    nameEn: products.nameEn,
-    descriptionAr: products.descriptionAr,
-    descriptionEn: products.descriptionEn,
+    ...productContentRead,
     categoryId: categories.id,
     categorySlug: categories.slug,
     categoryNameAr: categories.nameAr,
@@ -116,10 +116,10 @@ export async function getBuyerCatalog(
         categoryId ? eq(products.categoryId, categoryId) : undefined,
         pattern
           ? or(
-              ilike(products.nameAr, pattern),
-              ilike(products.nameEn, pattern),
-              ilike(products.descriptionAr, pattern),
-              ilike(products.descriptionEn, pattern),
+              ilike(productContentRead.nameAr, pattern),
+              ilike(productContentRead.nameEn, pattern),
+              ilike(productContentRead.descriptionAr, pattern),
+              ilike(productContentRead.descriptionEn, pattern),
             )
           : undefined,
         cursor
@@ -146,6 +146,8 @@ export async function getBuyerCatalog(
     slug: row.slug,
     name: input.locale === "ar" ? row.nameAr : row.nameEn,
     description: input.locale === "ar" ? row.descriptionAr : row.descriptionEn,
+    ...(row.nameLocale ? { nameLocale: row.nameLocale } : {}),
+    ...(row.descriptionLocale ? { descriptionLocale: row.descriptionLocale } : {}),
     category: {
       id: row.categoryId,
       slug: row.categorySlug,

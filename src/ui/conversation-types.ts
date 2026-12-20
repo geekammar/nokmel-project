@@ -1,3 +1,4 @@
+import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 export type ConversationStatus = "waiting_for_merchant" | "waiting_for_buyer" | "closed";
 export type SenderRole = "buyer" | "merchant";
 export type DeliveryStatus = "pending" | "claimed" | "sent" | "failed" | "unknown";
@@ -14,7 +15,7 @@ export type ConversationContext =
   | { kind: "store" }
   | { kind: "cart"; itemCount: number }
   | { kind: "shipping"; itemCount: number }
-  | { kind: "product"; nameAr: string; nameEn: string }
+  | (ProductNameSnapshot & { kind: "product" })
   | { kind: "order"; number: string };
 
 export type ConversationDto = {

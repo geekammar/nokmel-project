@@ -1,3 +1,4 @@
+import { openProductDetails } from "./fixtures/product-details";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
@@ -35,11 +36,12 @@ async function waitForForm(page: Page, selector: string) {
 }
 
 async function fillProduct(page: Page, slug: string) {
-  await waitForForm(page, "#new-product-name-ar");
-  await page.getByLabel("Product name in Arabic").fill("منتج المعرض");
-  await page.getByLabel("Product name in English").fill("Gallery fixture");
+  await waitForForm(page, "#new-product-name");
+  await page.getByLabel("Product name", { exact: true }).fill("Gallery fixture");
+  await openProductDetails(page);
   await page.getByLabel("Product link").fill(slug);
   await page.getByLabel("Price").fill("22.50");
+  await page.locator("#new-product-stock").fill("3");
 }
 
 async function captureGallery(gallery: Locator, info: TestInfo, name: string) {
@@ -58,7 +60,7 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   await fillProduct(page, `gallery-mobile-${randomUUID().slice(0, 8)}`);
   const gallery = galleryFor(page);
   const picker = gallery.locator('input[multiple]');
-  const create = page.getByRole("button", { name: "Create draft" });
+  const create = page.getByRole("button", { name: "Save as draft" });
   await expect(gallery.getByText("0 / 6")).toBeVisible();
   await picker.setInputFiles(Array.from({ length: 7 }, (_, index) => file(`over-${index}.png`)));
   await expect(gallery.getByRole("alert")).toContainText("available slots");
@@ -68,7 +70,9 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   const uploaded = new Map<string, string>();
   let lostResponseKey: string | undefined;
   let retryReplayed = false;
+  let uploadRequests = 0;
   await page.route(uploadPath, async (route) => {
+    uploadRequests++;
     const { filename, operationKey } = route.request().postDataJSON();
     if (filename === "first.png") await releaseFirst.promise;
     const response = await route.fetch();
@@ -94,7 +98,7 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
     await expect(gallery.getByRole("button", { name: "Product image 3, Upload failed" })).toBeVisible();
     await expect(gallery.getByRole("button", { name: "Product image 4, Upload failed" })).toBeVisible();
     await expect(create).toBeDisabled();
-    const name = page.getByLabel("Product name in English");
+    const name = page.getByLabel("Product name", { exact: true });
     await name.fill("Gallery edited during upload");
     await name.press("Enter");
     await create.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit());
@@ -115,14 +119,23 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   await expect(create).toBeEnabled();
   const original = ["first.png", "second.png", "retry.png"].map((name) => uploaded.get(name));
   expect(await order(page)).toEqual(original);
-  await expect(page.getByLabel("Product name in English")).toHaveValue("Gallery edited during upload");
+  // A return to an unsaved draft restores confirmed upload IDs and order, not the files.
+  const beforeReloadUploads = uploadRequests;
+  await page.reload();
+  await waitForForm(page, "#new-product-name");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Gallery edited during upload");
+  await expect(thumbnails(page)).toHaveCount(3);
+  expect(await order(page)).toEqual(original);
+  expect(uploadRequests).toBe(beforeReloadUploads);
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Gallery edited during upload");
   await create.evaluate((button: HTMLButtonElement) => {
     const form = button.form!;
-    form.requestSubmit();
-    form.requestSubmit();
+    form.requestSubmit(button);
+    form.requestSubmit(button);
   });
   await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
   expect(createRequests).toBe(1);
+  await expect(page.locator(".badge-draft")).toHaveText("Draft");
   const productPath = new URL(page.url()).pathname;
   await page.reload();
   await expect(thumbnails(page)).toHaveCount(3);
@@ -130,7 +143,7 @@ test("mobile create reserves slot order, recovers partial uploads and fences key
   await expect(gallery.getByRole("button", { name: "Product image 1, Primary" })).toBeVisible();
 
   await page.goto(productPath.replace(/^\/en\//, "/ar/"));
-  await waitForForm(page, "#product-name-ar");
+  await waitForForm(page, "#product-name");
   const rtl = page.getByRole("region", { name: "صور المنتج" });
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
@@ -151,12 +164,12 @@ test("desktop edit replaces in place, reorders, removes the primary and rejects 
   const store = await signIn(page, "a");
   await page.goto(`${store}/products`);
   await fillProduct(page, `gallery-desktop-${randomUUID().slice(0, 8)}`);
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
   const productPath = new URL(page.url()).pathname;
   const gallery = galleryFor(page);
   const save = page.getByRole("button", { name: "Save changes" });
-  await waitForForm(page, "#product-name-ar");
+  await waitForForm(page, "#product-name");
   await expect(gallery.getByText("0 / 6")).toBeVisible();
   await gallery.locator('input[multiple]').setInputFiles(file("single.png"));
   await expect(gallery.getByRole("button", { name: "Product image 1, Primary" })).toBeVisible();
@@ -165,7 +178,7 @@ test("desktop edit replaces in place, reorders, removes the primary and rejects 
   const [single] = await order(page);
   await page.reload();
   await expect(thumbnails(page)).toHaveCount(1);
-  await waitForForm(page, "#product-name-ar");
+  await waitForForm(page, "#product-name");
   expect(await order(page)).toEqual([single]);
 
   await gallery.locator('input[multiple]').setInputFiles([file("b.png", cover), file("c.png")]);
@@ -201,8 +214,8 @@ test("desktop edit replaces in place, reorders, removes the primary and rejects 
     await expect(gallery.getByRole("progressbar", { name: "Uploading" })).toBeVisible();
     await expect(gallery.getByRole("img", { name: "Product image 2" })).toHaveAttribute("src", b!);
     await expect(save).toBeDisabled();
-    await page.getByLabel("Product name in English").fill("Gallery replacement fixture");
-    await page.getByLabel("Product name in English").press("Enter");
+    await page.getByLabel("Product name", { exact: true }).fill("Gallery replacement fixture");
+    await page.getByLabel("Product name", { exact: true }).press("Enter");
     await save.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit());
     await expect(page.getByText("Product saved.")).toHaveCount(0);
   } finally {
@@ -228,9 +241,9 @@ test("desktop edit replaces in place, reorders, removes the primary and rejects 
   expect(saveRequests).toBe(1);
   await page.reload();
   await expect(thumbnails(page)).toHaveCount(2);
-  await waitForForm(page, "#product-name-ar");
+  await waitForForm(page, "#product-name");
   expect(await order(page)).toEqual([replacement, a]);
-  await expect(page.getByLabel("Product name in English")).toHaveValue("Gallery replacement fixture");
+  await expect(page.getByLabel("Product name", { exact: true })).toHaveValue("Gallery replacement fixture");
   await gallery.getByRole("button", { name: "Product image 1, Primary" }).click();
   await captureGallery(gallery, info, "desktop-en-gallery");
 

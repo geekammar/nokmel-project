@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { categories, productSkus, products } from "@/db/schema";
+import { categories, productSkus, products, stores } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -13,10 +13,9 @@ import { findOperation, lockOperation, recordOperation } from "../operations";
 import { assertRevision } from "../stores";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { loadMerchantProduct, type MerchantProduct } from "./load-product";
+import { parseProductContent, productCommandFingerprint, verifyProductReplay, type ProductContentInput } from "./product-authoring";
 import {
-  assertCatalogName,
   assertPriceMinor,
-  assertProductDescription,
   assertProductId,
   assertSlug,
 } from "./validation";
@@ -24,17 +23,13 @@ import {
 export async function updateProduct(
   db: Database,
   actor: Principal | null,
-  input: {
+  input: ProductContentInput & {
     storeId: unknown;
     productId: unknown;
     categoryId: unknown;
     slug: unknown;
-    nameAr: unknown;
-    nameEn: unknown;
-    descriptionAr?: unknown;
-    descriptionEn?: unknown;
     priceMinor: unknown;
-    onHand: unknown;
+    onHand?: unknown;
     saleEnabled?: unknown;
     featuredOffer?: unknown;
     imageMediaId?: unknown;
@@ -49,12 +44,12 @@ export async function updateProduct(
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
   const categoryId = assertUuid(input.categoryId, "categoryId");
   const slug = assertSlug(input.slug);
-  const nameAr = assertCatalogName(input.nameAr, "nameAr");
-  const nameEn = assertCatalogName(input.nameEn, "nameEn");
-  const descriptionAr = assertProductDescription(input.descriptionAr, "descriptionAr");
-  const descriptionEn = assertProductDescription(input.descriptionEn, "descriptionEn");
+  const content = parseProductContent(input, "update");
+  if (!content.legacy && typeof input.priceMinor !== "number") throw new AppError("invalid_input", 400, { field: "priceMinor" });
+  if (!content.legacy && input.onHand !== undefined && typeof input.onHand !== "number")
+    throw new AppError("invalid_input", 400, { field: "onHand" });
   const priceMinor = assertPriceMinor(input.priceMinor);
-  const onHand = assertOnHand(input.onHand);
+  const onHand = input.onHand === undefined ? null : assertOnHand(input.onHand);
   const { saleEnabled, featuredOffer } = input;
   if (saleEnabled !== undefined && typeof saleEnabled !== "boolean") {
     throw new AppError("invalid_input", 400, { field: "saleEnabled" });
@@ -67,22 +62,37 @@ export async function updateProduct(
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `catalog.product.update:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = productCommandFingerprint([productId, expectedRevision, categoryId, slug, content.values,
+    priceMinor, onHand, saleEnabled, featuredOffer, imageMediaIds]);
 
   try {
     return await db.transaction(async (tx) => {
       await lockOperation(tx, actor!.userId, operation, operationKey);
       const existing = await findOperation(tx, actor!.userId, operation, operationKey);
       if (existing) {
+        verifyProductReplay(existing, fingerprint, productId);
         const replayId = typeof existing.productId === "string" ? existing.productId : "";
         const row = await loadMerchantProduct(tx, access.storeId, replayId);
         if (!row) throw new AppError("conflict", 409);
         return { ...row, replayed: true };
       }
 
+      const [store] = await tx.select({ tracking: stores.inventoryTrackingEnabled }).from(stores)
+        .where(eq(stores.id, access.storeId)).for("share");
+      if (!store) throw new AppError("not_found", 404);
+      if (onHand === null && (content.legacy || store.tracking))
+        throw new AppError("invalid_input", 400, { field: "onHand" });
+      if (!content.legacy && !store.tracking && onHand !== null)
+        throw new AppError("invalid_input", 400, { field: "onHand" });
+
       const [current] = await tx
         .select({
           revision: products.revision,
           status: products.status,
+          name: products.name,
+          description: products.description,
+          descriptionAr: products.descriptionAr,
+          descriptionEn: products.descriptionEn,
           skuId: productSkus.id,
         })
         .from(products)
@@ -97,6 +107,15 @@ export async function updateProduct(
       if (current.revision !== expectedRevision) throw new AppError("stale_revision", 409);
       if (current.status === "archived") throw new AppError("product_archived", 409);
 
+      // Do not choose or overwrite the historic language during normal merchant edits.
+      // Commerce-only edits carry no text fields and work on both representations.
+      if ((content.legacy && (current.name !== null || current.description !== null)) ||
+          (!content.legacy && content.values.name !== undefined && current.name === null) ||
+          (!content.legacy && content.values.description !== undefined && current.description === null &&
+            (current.name === null || Boolean(current.descriptionAr) || Boolean(current.descriptionEn)))) {
+        throw new AppError("conflict", 409);
+      }
+
       const [category] = await tx
         .select({ id: categories.id })
         .from(categories)
@@ -109,10 +128,7 @@ export async function updateProduct(
         .set({
           categoryId,
           slug,
-          nameAr,
-          nameEn,
-          descriptionAr,
-          descriptionEn,
+          ...content.values,
           saleEnabled,
           featuredOffer,
           revision: current.revision + 1,
@@ -127,7 +143,7 @@ export async function updateProduct(
           and(eq(productSkus.id, current.skuId), eq(productSkus.storeId, access.storeId)),
         );
 
-      await setOnHand(tx, {
+      if (onHand !== null) await setOnHand(tx, {
         storeId: access.storeId,
         skuId: current.skuId,
         onHand,
@@ -152,7 +168,7 @@ export async function updateProduct(
         actor!.userId,
         operation,
         operationKey,
-        { productId, revision: updated.revision, storeId: access.storeId },
+        { productId, revision: updated.revision, storeId: access.storeId, fingerprint },
         now,
       );
       return { ...updated, replayed: false };
