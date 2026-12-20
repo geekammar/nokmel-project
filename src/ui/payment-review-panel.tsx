@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
+import { useOrderDecisionGate } from "./order-decision-recovery";
 import { postJson } from "./api";
 import { errorMessage } from "./error-message";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
@@ -50,6 +51,7 @@ export function PaymentReviewPanel({
   inventoryTracking: boolean;
 }) {
   const router = useRouter();
+  const gate = useOrderDecisionGate();
   const keys = useRef<Record<string, string>>({});
   const submission = useRef({ busy: false, blockedVersion: -1 });
   const [blockedVersion, setBlockedVersion] = useState(-1);
@@ -68,7 +70,7 @@ export function PaymentReviewPanel({
     const submittedReason = reason.trim();
     if (!canReview || evidence.review || submittedReason.length < 3 ||
         (decision === "rejected" && !canReject) ||
-        submission.current.busy || submission.current.blockedVersion === expectedVersion) return;
+        submission.current.busy || submission.current.blockedVersion === expectedVersion || !gate.begin()) return;
     submission.current.busy = true;
     setPending(decision);
     setError(null);
@@ -85,7 +87,7 @@ export function PaymentReviewPanel({
           expectedVersion,
           operationKey: keys.current[key],
         },
-        { csrf },
+        { csrf, timeoutMs: 25_000 },
       );
       blockVersion();
       keys.current = {};
@@ -94,6 +96,10 @@ export function PaymentReviewPanel({
       router.refresh();
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "internal";
+      if (code === "network" || code === "internal") {
+        gate.uncertain(() => { void review(decision); });
+        return;
+      }
       setError(errorMessage(errors, code));
       if (["stale_revision", "payment_already_reviewed", "payment_expired", "payment_not_reviewable"].includes(code)) {
         blockVersion();
@@ -103,6 +109,7 @@ export function PaymentReviewPanel({
         router.refresh();
       }
     } finally {
+      gate.finish();
       submission.current.busy = false;
       setPending(null);
     }
@@ -113,7 +120,7 @@ export function PaymentReviewPanel({
     void review(rejecting ? "rejected" : "verified");
   }
 
-  const disabled = pending !== null || blockedVersion === expectedVersion;
+  const disabled = gate.locked || pending !== null || blockedVersion === expectedVersion;
   const verifyLabel = evidence.late ? detail.verifyLate : copy.verify;
   const rejectLabel = evidence.late ? detail.rejectLate : detail.reject;
   return (
