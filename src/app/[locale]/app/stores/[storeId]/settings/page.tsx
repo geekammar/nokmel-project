@@ -132,6 +132,7 @@ export default async function MerchantSettingsPage({
         {groups.map(({ id, title }) => (
           <a key={id} className="button button-secondary" href={`#section-${id}`}>{title}</a>
         ))}
+        <a className="button button-secondary" href="#section-help">{copy.help}</a>
       </nav>
       <section className={`panel ${styles.identity}`} aria-labelledby="store-identity-title">
         <div className={styles.identityHeading}>
@@ -168,6 +169,29 @@ export default async function MerchantSettingsPage({
           </ul>
         </section>
       ))}
+      <details id="section-help" className={`panel ${styles.help}`}>
+        <summary><h2>{copy.help}</h2></summary>
+        {store.status === "suspended" ? (
+          <p className="form-note">{copy.suspendedHelp}</p>
+        ) : (
+          <ul className="settings-list">
+            <li>
+              <SettingsNavigationRow
+                href={store.status === "draft" ? `${storeHref}#home-setup-title` : storeHref}
+                title={store.status === "draft" ? copy.setupHelp : copy.activeHelp}
+              />
+            </li>
+            {notificationBot === "active" ? (
+              <li>
+                <SettingsNavigationRow
+                  href={`${settingsHref}/telegram?return=delivery-status#notification-delivery-status`}
+                  title={copy.deliveryHelp}
+                />
+              </li>
+            ) : null}
+          </ul>
+        )}
+      </details>
     </div>
   );
 }

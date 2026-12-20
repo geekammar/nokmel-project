@@ -151,6 +151,7 @@ export function NotificationBotPanel({
   storeId,
   locale,
   initialOverview,
+  showDeliveryDetails = false,
   csrf,
   copy,
   errors,
@@ -162,6 +163,7 @@ export function NotificationBotPanel({
   storeId: string;
   locale: "ar" | "en";
   initialOverview: Overview;
+  showDeliveryDetails?: boolean;
   csrf: string;
   copy: NotificationsCopy;
   errors: Record<string, string>;
@@ -879,7 +881,7 @@ export function NotificationBotPanel({
       {notice ? <StateMessage kind="success">{notice}</StateMessage> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
 
-      <details className="notification-details">
+      <details className="notification-details" open={showDeliveryDetails || undefined}>
         <summary>{copy.detailsTitle}</summary>
         <p className="form-note">{copy.dashboardNote}</p>
       {bot && bot.status !== "revoked" ? (
@@ -947,7 +949,7 @@ export function NotificationBotPanel({
 
 
         <div className="notification-delivery">
-          <h3>{copy.deliveryTitle}</h3>
+          <h3 id="notification-delivery-status">{copy.deliveryTitle}</h3>
           <p className="muted">{copy.deliveryDescription}</p>
           <dl className="notification-counts">
             {(["pending", "processing", "sent", "unknown", "failed", "superseded", "abandoned"] as const).map(

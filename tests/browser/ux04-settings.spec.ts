@@ -726,7 +726,8 @@ test("WEB-01: Telegram opens with the store bot and a labelled link state", asyn
 
   await page.goto(`/ar/app/stores/${storeId}/settings`);
   const sections = page.getByRole("navigation", { name: "أقسام الإعدادات" });
-  await expect(sections.getByRole("link")).toHaveCount(3);
+  await expect(sections.getByRole("link")).toHaveCount(4);
+  await expect(sections.getByRole("link", { name: "المساعدة والدعم" })).toHaveAttribute("href", "#section-help");
   const group = sections.getByRole("link", { name: "الاتصال والتواصل", exact: true });
   await group.click();
   await expect(page).toHaveURL(/#section-channels-and-communication$/);
