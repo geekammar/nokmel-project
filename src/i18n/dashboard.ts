@@ -37,7 +37,8 @@ export type DashboardCopy = {
       };
       botState: { connected: string; "needs-attention": string; linking: string; unlinked: string };
       preview: { label: string; detail: string; action: string };
-      notificationBot: { label: string; detail: string; set: string; unset: string };
+      checkoutReview: string;
+      notificationBot: { detail: string };
     };
     attention: {
       title: string;
@@ -137,11 +138,9 @@ const ar: DashboardCopy = {
         detail: "راجع شكل المتجر كما سيراه المشتري.",
         action: "افتح المعاينة",
       },
+      checkoutReview: "راجع خيارات الدفع والتسليم",
       notificationBot: {
-        label: "بوت الإشعارات",
         detail: "إشعارات تيليجرام لك عند ورود طلب أو تحويل.",
-        set: "مربوط",
-        unset: "غير مربوط",
       },
     },
     attention: {
@@ -285,11 +284,9 @@ const en: DashboardCopy = {
         detail: "Review the store as buyers will see it.",
         action: "Open the preview",
       },
+      checkoutReview: "Review payment and fulfillment",
       notificationBot: {
-        label: "Notification bot",
         detail: "Telegram alerts for you when an order or transfer arrives.",
-        set: "Linked",
-        unset: "Not linked",
       },
     },
     attention: {

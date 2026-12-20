@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, stores } from "../../src/db/schema";
+import { channelConnections, notificationBots, stores } from "../../src/db/schema";
 import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -103,13 +103,19 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(page.locator(".home-step", { hasText: "قسم ومنتج منشور" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
   await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "بوت الإشعارات" })).toContainText("اختياري");
+  await expect(page.locator(".home-step", { hasText: "مساعد متجرك" })).toContainText("اختياري");
   await expect(page.getByText("مكتملة")).toHaveCount(0);
   // WEB-01: the next step's action appears once, on the next-step card only.
   await expect(page.getByText("أكمل هوية المتجر")).toHaveCount(1);
   await expect(page.locator(".home-step-action")).toHaveCount(0);
   // The storefront bot step reports the Telegram page's connection state.
   await expect(page.locator(".home-step-bot-unlinked")).toHaveText("غير مربوط");
+
+  const review = page.locator(".home-checkout-review");
+  await expect(review).not.toHaveAttribute("open", "");
+  await review.locator("summary").click();
+  await expect(review.locator('a[href$="/payments"]')).toContainText("الدفع عند الاستلام");
+  await expect(review.locator('a[href$="/shipping"]')).toContainText("التوصيل");
 
   // No attention section and no count badges for a draft store (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
@@ -160,6 +166,41 @@ test("a completed setup step advances the home after a reload", async ({ page })
   await expect(page.locator(".home-card-next")).toContainText("قسم ومنتج منشور");
   await expect(page.locator(".home-card-next")).toContainText("إضافة قسم");
   await expect(page.getByText("مكتملة")).toHaveCount(1);
+});
+
+test("draft checkout and optional assistant reflect persisted settings without changing activation", async ({ page }) => {
+  const storeId = await createOrderStore("draft", []);
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    const [store] = await db.update(stores).set({
+      fulfillmentMethod: "pickup", pickupInstructionsAr: "الاستلام من المتجر", pickupInstructionsEn: "Collect in store",
+    })
+      .where(eq(stores.id, storeId)).returning({ owner: stores.createdBy });
+    await db.insert(notificationBots).values({
+      storeId, createdByUserId: store.owner, status: "revoked",
+      botTokenCiphertext: "fixture", webhookSecretHash: "fixture", webhookSecretCiphertext: "fixture",
+      webhookUrl: "https://example.test/fixture",
+    });
+    await login(page, "merchant-d@example.test", "ar");
+    for (const locale of ["ar", "en"] as const) {
+      const ar = locale === "ar";
+      const base = `/${locale}/app/stores/${storeId}`;
+      await page.goto(base);
+      await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/settings/storefront`);
+      const review = page.locator(".home-checkout-review");
+      await expect(review).toHaveAttribute("open", "");
+      const payments = review.locator('a[href$="/payments"]');
+      await expect(payments).toContainText(ar ? "الاستلام من المتجر غير متاح" : "Pickup is blocked");
+      await expect(review.locator('a[href$="/shipping"]')).toContainText(ar ? "الاستلام من المتجر" : "Store pickup");
+      await expect(page.locator(".home-step-optional")).toContainText(ar ? "مفصول" : "Disconnected");
+      await expect(page.locator(".home-step-optional")).toHaveAttribute("href",
+        `${base}/settings/telegram?return=merchant#notifications-title`);
+      await payments.click();
+      await expect(page).toHaveURL(`${base}/settings/payments`);
+    }
+  } finally {
+    await close();
+  }
 });
 
 test("a working store shows real attention counts that match the filtered lists", async ({ page }) => {
@@ -274,6 +315,12 @@ test("an active store with nothing to do shows the nearest action instead of zer
 
   await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
   await expect(page.locator(".store-header")).toContainText("متجر هـ");
+  const review = page.locator(".home-checkout-review");
+  await expect(review).not.toHaveAttribute("open", "");
+  await review.locator("summary").click();
+  await expect(review.locator('a[href$="/payments"]')).toContainText("الدفع عند الاستلام");
+  await expect(review.locator('a[href$="/shipping"]')).toContainText("التوصيل");
+
   // No attention section and no count badges (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
