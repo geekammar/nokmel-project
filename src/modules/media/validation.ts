@@ -72,9 +72,28 @@ export function detectContentType(bytes: Buffer): MediaContentType | null {
   return null;
 }
 
-export function mediaUploadsEnabled(): boolean {
-  return (
-    process.env.MEDIA_UPLOAD_MODE === "database-staging" &&
-    process.env.MEDIA_STAGING_APPROVED === "true"
-  );
+const storeUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
+export function usesStagingMediaPolicy(): boolean {
+  return process.env.NOKMEL_DEPLOYMENT_ENV === "staging" ||
+    process.env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
+    Boolean(process.env.NOKMEL_STAGING_MEDIA_STORE_ID);
+}
+
+export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-staging" | null {
+  if (process.env.MEDIA_UPLOAD_MODE !== "database-staging" || process.env.MEDIA_STAGING_APPROVED !== "true") {
+    return null;
+  }
+  if (!usesStagingMediaPolicy()) return "legacy";
+
+  const optedIn = process.env.NOKMEL_STAGING_MEDIA_STORE_ID;
+  return process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
+    process.env.NOKMEL_STAGING_ACCESS_ENABLED === "true" &&
+    typeof optedIn === "string" && storeUuid.test(optedIn) &&
+    typeof storeId === "string" && storeId.toLowerCase() === optedIn.toLowerCase()
+    ? "protected-staging" : null;
+}
+
+export function mediaUploadsEnabled(storeId?: string): boolean {
+  return mediaUploadPolicy(storeId) !== null;
 }

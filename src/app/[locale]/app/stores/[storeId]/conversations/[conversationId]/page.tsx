@@ -145,6 +145,7 @@ export default async function MerchantConversationPage({
         </div>
       </div>
 
+      {readiness.dashboardOnly ? <p className="form-notice" role="status">{copy.stagingDashboardOnly}</p> : null}
       <ConversationThread
         key={conversation.id}
         locale={locale}

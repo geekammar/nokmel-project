@@ -155,7 +155,7 @@ export default async function MerchantProductsPage({
         <ProductCreateForm
           key={`${principal.userId}:${storeId}`}
           userId={principal.userId}
-          mediaAvailable={mediaUploadsEnabled()}
+          mediaAvailable={mediaUploadsEnabled(storeId)}
           trackingEnabled={salesProcess.inventoryTrackingEnabled}
           primaryLocale={settings.settings.defaultLocale}
           storeId={storeId}

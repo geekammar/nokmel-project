@@ -1,3 +1,4 @@
+import { blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
 import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { database } from "@/db/client";
@@ -25,7 +26,7 @@ function secretMatches(header: string | null, expected: string): boolean {
 
 async function run(request: NextRequest) {
   try {
-    if (process.env.NOTIFICATION_SCHEDULER_APPROVED !== "true") {
+    if (blocksTelegramDuringStagingSimulation() || process.env.NOTIFICATION_SCHEDULER_APPROVED !== "true") {
       throw new AppError("notification_scheduler_disabled", 503);
     }
     const secret = process.env.CRON_SECRET;

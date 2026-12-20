@@ -1,3 +1,4 @@
+import { isSyntheticStagingConversation } from "@/shared/staging-conversations";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
@@ -19,7 +20,9 @@ export async function POST(
     const body = await readJsonObject(request, 8_192);
     const actor = { kind: "dashboard" as const, principal };
     const conversation = await getConversation(db, { storeId, actor, conversationId });
-    const route = await db.transaction((tx) => buyerRelayRoute(tx, storeId, conversation.buyerId));
+    const dashboardOnly = isSyntheticStagingConversation(storeId);
+    const route = dashboardOnly ? { kind: "unavailable" as const }
+      : await db.transaction((tx) => buyerRelayRoute(tx, storeId, conversation.buyerId));
     const result = await appendReply(db, {
       storeId,
       actor,
@@ -33,7 +36,7 @@ export async function POST(
       route,
     });
     let message = result.message;
-    if (message.delivery.status === "pending") {
+    if (!dashboardOnly && message.delivery.status === "pending") {
       await deliverTelegramConversationMessage(db, createTelegramProvider(), storeId, message.id);
       message = await getConversationMessage(db, { storeId, actor, conversationId, messageId: message.id });
     }

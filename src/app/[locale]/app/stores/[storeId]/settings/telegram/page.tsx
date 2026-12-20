@@ -1,3 +1,4 @@
+import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -65,7 +66,7 @@ export default async function MerchantTelegramSettingsPage({
     storeStatus = settings.access.storeStatus;
     viewer = !isMerchantWriter(settings.access.role);
     const conversationsApplicable =
-      isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
+      !isProtectedRenderStaging() && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
     const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
       getTelegramChannelStatus(db, principal, storeId),
       conversationsApplicable ? loadConversationRouteReadiness(db, storeId, undefined, principal.userId) : Promise.resolve(null),

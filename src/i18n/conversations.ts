@@ -23,6 +23,7 @@ type EndpointStatus =
 
 export type ConversationsCopy = {
   draftReadOnly: string;
+  stagingDashboardOnly: string;
   viewerReadOnly: string;
   inbox: {
     title: string;
@@ -164,6 +165,7 @@ export type ConversationsCopy = {
 };
 
 const ar: ConversationsCopy = {
+  stagingDashboardOnly: "بيئة اختبار. الردود تُحفظ هنا فقط ولا تُرسل عبر تيليجرام.",
   viewerReadOnly: "صلاحيتك للقراءة فقط. يمكنك مراجعة الرسائل دون الرد أو تغيير حالتها.",
   draftReadOnly: "متجرك قيد الإعداد. يمكنك قراءة المحادثات الآن، والرد عليها بعد تفعيل المتجر.",
   inbox: {
@@ -344,6 +346,7 @@ const ar: ConversationsCopy = {
 };
 
 const en: ConversationsCopy = {
+  stagingDashboardOnly: "Staging test. Replies are saved here only and are not sent on Telegram.",
   viewerReadOnly: "Your access is read only. You can review messages but cannot reply or change their status.",
   draftReadOnly: "Your store is being set up. You can read conversations now and reply once the store is active.",
   inbox: {

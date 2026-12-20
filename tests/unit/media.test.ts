@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   assertMediaUpload,
   detectContentType,
   mediaUploadsEnabled,
 } from "../../src/modules/media";
 import { assertProductImageDimensions } from "../../src/modules/media/product-image-dimensions";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -97,6 +99,44 @@ describe("media contracts", () => {
     process.env.MEDIA_STAGING_APPROVED = "true";
     process.env.MEDIA_UPLOAD_MODE = "live";
     expect(mediaUploadsEnabled()).toBe(false);
+  });
+
+  test("protected Staging allows exactly the configured synthetic store and requires every approval", () => {
+    const target = "12345678-abcd-4000-8000-123456789abc";
+    const other = "12345678-abcd-4000-8000-123456789abd";
+    vi.stubEnv("MEDIA_UPLOAD_MODE", "database-staging");
+    vi.stubEnv("MEDIA_STAGING_APPROVED", "true");
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+    vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+    for (const invalid of [undefined, "", "*", "all", `${target},${other}`, ` ${target}`]) {
+      vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", invalid);
+      expect(mediaUploadsEnabled(target)).toBe(false);
+      expect(mediaUploadsEnabled(other)).toBe(false);
+    }
+    vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", target.toUpperCase());
+    expect(mediaUploadsEnabled(target)).toBe(true);
+    expect(mediaUploadsEnabled(other)).toBe(false);
+    expect(mediaUploadsEnabled()).toBe(false);
+    vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "false");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+    vi.stubEnv("MEDIA_STAGING_APPROVED", "false");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("MEDIA_STAGING_APPROVED", "true");
+    vi.stubEnv("MEDIA_UPLOAD_MODE", "live");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("MEDIA_UPLOAD_MODE", "database-staging");
+    for (const unrelatedDeployment of [undefined, "production", "stagin"]) {
+      vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", unrelatedDeployment);
+      expect(mediaUploadsEnabled(target)).toBe(false);
+      expect(mediaUploadsEnabled(other)).toBe(false);
+    }
+    vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "false");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", undefined);
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+    // Ordinary legacy mode is unchanged when no scoped setting remains.
+    expect(mediaUploadsEnabled(other)).toBe(true);
   });
 
   test("product uploads read dimensions from all supported image headers", () => {
