@@ -188,7 +188,7 @@ export default async function MerchantOrderPage({
           <strong>{actionLabel}</strong>
           {actionReason ? <span className="muted">{actionReason}</span> : null}
         </p>
-        {!order.canOperate ? <p className="form-notice">{notices.readOnly}</p> : null}
+        {!order.canOperate && order.access.role !== "viewer" ? <p className="form-notice">{notices.readOnly}</p> : null}
         {blockers.length > 0 ? (
           <ul className={`form-notice ${styles.blockers}`}>
             {blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}

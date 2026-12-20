@@ -6,6 +6,7 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
+import { isMerchantWriter } from "@/modules/identity";
 import { conversationsEnabled } from "@/modules/conversations";
 import { isStoreRouteUnavailable } from "../../../_lib/store-route-unavailable";
 import { getStoreSettings, listStoresForMerchant } from "@/modules/stores";
@@ -29,6 +30,7 @@ export default async function StoreWorkspaceLayout({
   // their return path. Without a session the header simply shows no store data.
   const principal = await optionalPageSession();
 
+  let viewer = false;
   let storeName: string | null = null;
   let storeStatus: "draft" | "active" | "suspended" | null = null;
   let stores: Awaited<ReturnType<typeof listStoresForMerchant>> = [];
@@ -39,6 +41,7 @@ export default async function StoreWorkspaceLayout({
         ? result.settings.nameAr || result.settings.name
         : result.settings.nameEn || result.settings.name;
       storeStatus = result.access.storeStatus;
+      viewer = !isMerchantWriter(result.access.role);
       stores = await listStoresForMerchant(database(), principal);
     } catch (error) {
       if (isStoreRouteUnavailable(error)) {
@@ -83,6 +86,7 @@ export default async function StoreWorkspaceLayout({
           showConversations={conversationsEnabled(storeId)}
         />
         <main id="store-main" className="store-main" tabIndex={-1}>
+          {viewer ? <p className="form-notice" role="status">{identity.app.viewerNotice}</p> : null}
           <WorkspaceDrafts key={`${principal?.userId ?? "guest"}:${storeId}`}>{children}</WorkspaceDrafts>
         </main>
       </div>

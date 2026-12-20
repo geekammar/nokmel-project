@@ -7,6 +7,7 @@ import { identityCopy } from "@/i18n/identity";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { mediaUploadsEnabled } from "@/modules/media";
+import { isMerchantWriter } from "@/modules/identity";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { ProductEditForm } from "@/ui/product-edit-form";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
@@ -84,7 +85,7 @@ export default async function ProductEditPage({
         categoryAction={copy.products}
         labels={copy.labels}
         errors={identity.errors}
-        disabled={access.storeStatus === "suspended"}
+        disabled={access.storeStatus === "suspended" || !isMerchantWriter(access.role)}
       />
     </div>
   );

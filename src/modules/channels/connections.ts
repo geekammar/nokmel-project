@@ -9,6 +9,7 @@ import {
 import {
   AppError,
   assertUuid,
+  isMerchantWriter,
   requireMerchantWorkspaceAccess,
   type Principal,
 } from "../identity";
@@ -111,10 +112,12 @@ function attemptStatus(
   attempt: ChannelLinkAttempt,
   connection: ChannelConnection,
   now: Date,
+  canManageLink: boolean,
 ): NonNullable<TelegramChannelStatus["attempt"]> {
   const state: ChannelAttemptState = effectiveAttemptState(attempt, now);
   let deepLink: string | null = null;
   if (
+    canManageLink &&
     (state === "awaiting_telegram" || state === "candidate_recorded") &&
     attempt.secretCiphertext &&
     connection.botUsername
@@ -126,7 +129,7 @@ function attemptStatus(
     }
   }
   const candidate =
-    attempt.candidateTelegramUserId && attempt.candidateChatId
+    canManageLink && attempt.candidateTelegramUserId && attempt.candidateChatId
       ? {
           telegramUserId: attempt.candidateTelegramUserId,
           username: attempt.candidateUsername,
@@ -149,7 +152,7 @@ export async function getTelegramChannelStatus(
   now = new Date(),
 ): Promise<TelegramChannelStatus> {
   const storeId = assertUuid(storeIdValue, "storeId");
-  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
   const [connection] = await db
     .select()
     .from(channelConnections)
@@ -176,7 +179,7 @@ export async function getTelegramChannelStatus(
       linkedTelegramUsername: connection.linkedTelegramUsername,
       buyerLink: buyerStoreLink(connection),
     },
-    attempt: attempt ? attemptStatus(attempt, connection, now) : null,
+    attempt: attempt ? attemptStatus(attempt, connection, now, isMerchantWriter(access.role)) : null,
   };
 }
 

@@ -1,3 +1,4 @@
+import { isMerchantWriter } from "@/modules/identity";
 import type { Database } from "@/db/types";
 import { getBuyerCatalog } from "@/modules/catalog";
 import { getMerchantAssistantOverview, getTelegramChannelStatus, type MerchantAssistantState } from "@/modules/channels";
@@ -72,7 +73,7 @@ export type SuspendedHome = {
   storeName: string;
 };
 
-export type HomeViewModel = DraftHome | ActiveHome | SuspendedHome;
+export type HomeViewModel = (DraftHome | ActiveHome | SuspendedHome) & { canWrite: boolean };
 
 function identityComplete(settings: {
   nameAr: string;
@@ -102,12 +103,13 @@ export async function loadHomeViewModel(
   locale: "ar" | "en",
 ): Promise<HomeViewModel> {
   const { settings, access } = await getStoreSettings(db, principal, storeId);
+  const canWrite = isMerchantWriter(access.role);
   const storeName = locale === "ar"
     ? settings.nameAr || settings.name
     : settings.nameEn || settings.name;
 
   if (access.storeStatus === "suspended") {
-    return { kind: "suspended", storeName };
+    return { kind: "suspended", storeName, canWrite: false };
   }
 
   if (access.storeStatus === "draft") {
@@ -136,6 +138,7 @@ export async function loadHomeViewModel(
     return {
       kind: "draft",
       storeName,
+      canWrite,
       next,
       steps: {
         identityDone,
@@ -177,6 +180,7 @@ export async function loadHomeViewModel(
   return {
     kind: "active",
     storeName,
+    canWrite,
     orderIntakePaused: sales.status === "active" && !sales.orderIntakeEnabled,
     canShareStorefront,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,

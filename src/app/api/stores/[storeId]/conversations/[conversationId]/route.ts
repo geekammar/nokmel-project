@@ -5,7 +5,7 @@ import { decodeHistoryCursor, encodeHistoryCursor } from "@/http/conversation-cu
 import { merchantReadRequest } from "@/http/merchant-request";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
-import { AppError } from "@/modules/identity";
+import { AppError, isMerchantWriter } from "@/modules/identity";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +32,7 @@ export async function GET(
       messages: history.messages,
       nextCursor: history.nextCursor ? encodeHistoryCursor(history.nextCursor) : null,
       readiness,
-      ...conversationAvailability(access.storeStatus),
+      ...conversationAvailability(access.storeStatus, isMerchantWriter(access.role)),
     });
   } catch (error) {
     return apiError(error);

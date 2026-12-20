@@ -6,7 +6,7 @@ import { conversationsCopy } from "@/i18n/conversations";
 import { isLocale } from "@/i18n/locale";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
-import { AppError } from "@/modules/identity";
+import { AppError, isMerchantWriter } from "@/modules/identity";
 import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { getStoreSettings } from "@/modules/stores";
 import { ConversationInbox } from "@/ui/conversation-inbox";
@@ -34,12 +34,14 @@ export default async function MerchantConversationsPage({
   const db = database();
 
   let storeName: string;
+  let canWrite: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
+    canWrite = isMerchantWriter(settings.access.role);
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -99,7 +101,7 @@ export default async function MerchantConversationsPage({
         })),
         nextCursor: inbox.nextCursor ? encodeInboxCursor(inbox.nextCursor) : null,
         waitingForMerchant: inbox.waitingForMerchant,
-        ...conversationAvailability(storeStatus),
+        ...conversationAvailability(storeStatus, canWrite),
         readiness,
       }}
       copy={copy}

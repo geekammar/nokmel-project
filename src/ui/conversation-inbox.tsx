@@ -1,5 +1,6 @@
 "use client";
 
+import type { ConversationReadOnlyReason } from "@/shared/conversation-availability";
 import Link, { useLinkStatus } from "next/link";
 import { useRef, useState } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
@@ -21,7 +22,7 @@ type InboxSnapshot = {
   nextCursor: string | null;
   waitingForMerchant: number;
   readOnly: boolean;
-  readOnlyReason: "draft" | "suspended" | null;
+  readOnlyReason: ConversationReadOnlyReason;
   readiness: RouteReadinessDto;
 };
 
@@ -82,7 +83,7 @@ export function ConversationInbox({
       {readOnly ? (
         <p className="form-notice" role="status">
           <ToneIcon tone="warning" />
-          {snapshot.readOnlyReason === "draft" ? copy.draftReadOnly : copy.inbox.readOnly}
+          {snapshot.readOnlyReason === "viewer" ? copy.viewerReadOnly : snapshot.readOnlyReason === "draft" ? copy.draftReadOnly : copy.inbox.readOnly}
         </p>
       ) : null}
 

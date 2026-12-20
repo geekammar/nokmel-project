@@ -28,7 +28,7 @@ import {
 
 export const userStatus = pgEnum("user_status", ["active", "disabled"]);
 export const storeStatus = pgEnum("store_status", ["draft", "active", "suspended"]);
-export const membershipRole = pgEnum("membership_role", ["owner", "member"]);
+export const membershipRole = pgEnum("membership_role", ["owner", "member", "viewer"]);
 export const membershipStatus = pgEnum("membership_status", ["active", "revoked"]);
 export const storeLocale = pgEnum("store_locale", ["ar", "en"]);
 export const storeCurrency = pgEnum("store_currency", ["EGP"]);

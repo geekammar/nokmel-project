@@ -44,13 +44,13 @@ export default async function MerchantShippingFulfillmentSettingsPage({
   const copy = shippingFulfillmentCopy[locale];
   const catalog = catalogCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const readOnly = settings.storeStatus === "suspended";
+  const readOnly = settings.readOnly;
   const conflicts = auditShippingZoneConflicts(zones);
 
   return (
     <div className="workspace-stack">
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.shipping} />
-      {readOnly ? <StateMessage kind="warning">{copy.readOnly}</StateMessage> : null}
+      {settings.storeStatus === "suspended" ? <StateMessage kind="warning">{copy.readOnly}</StateMessage> : null}
       <ShippingFulfillmentForm
         locale={locale}
         storeId={storeId}
@@ -58,7 +58,7 @@ export default async function MerchantShippingFulfillmentSettingsPage({
         zones={zones}
         conflicts={conflicts}
         csrf={csrf}
-        copy={copy}
+        copy={readOnly && settings.storeStatus !== "suspended" ? { ...copy, readOnly: identityCopy[locale].app.viewerNotice } : copy}
         zoneCopy={catalog.zones}
         zoneCommon={catalog.common}
         zoneLabels={catalog.labels}

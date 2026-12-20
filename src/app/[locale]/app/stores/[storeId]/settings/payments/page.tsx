@@ -7,6 +7,7 @@ import { myStoreCopy } from "@/i18n/my-store";
 import { paymentsCopy } from "@/i18n/payments";
 import { walletIsReady } from "@/modules/checkout";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
+import { isMerchantWriter } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { getManualWalletSettings } from "@/modules/payments";
 import { CashOnDeliverySettingsPanel } from "@/ui/cash-on-delivery-settings-panel";
@@ -28,10 +29,12 @@ export default async function MerchantPaymentsSettingsPage({
 
   let store;
   let wallet;
+  let viewer: boolean;
   let cashOnDelivery;
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     store = settings.settings;
+    viewer = !isMerchantWriter(settings.access.role);
     cashOnDelivery = {
       enabled: settings.settings.cashOnDeliveryEnabled,
       revision: settings.settings.settingsRevision,
@@ -48,14 +51,14 @@ export default async function MerchantPaymentsSettingsPage({
   const identity = identityCopy[locale];
   const payments = paymentsCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const readOnly = store.status === "suspended";
+  const readOnly = store.status === "suspended" || viewer;
   const pickup = store.fulfillmentMethod === "pickup";
   const pickupBlocked = pickup && !walletIsReady(wallet);
 
   return (
     <div className="workspace-stack">
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.payments} />
-      {readOnly ? <StateMessage kind="warning">{copy.suspended}</StateMessage> : null}
+      {store.status === "suspended" ? <StateMessage kind="warning">{copy.suspended}</StateMessage> : null}
       {pickup ? (
         <StateMessage kind={pickupBlocked ? "warning" : "info"}>
           {pickupBlocked ? copy.pickupBlocked : copy.pickupWallet}

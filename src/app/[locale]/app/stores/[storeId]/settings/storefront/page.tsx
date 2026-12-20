@@ -8,6 +8,7 @@ import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { mediaUploadsEnabled, usesStagingMediaPolicy } from "@/modules/media";
+import { isMerchantWriter } from "@/modules/identity";
 import { conversationsEnabled } from "@/modules/conversations";
 import { getStoreSettings } from "@/modules/stores";
 import { StoreSettingsForm } from "@/ui/store-settings-form";
@@ -28,8 +29,11 @@ export default async function MerchantStorefrontSettingsPage({
   const db = database();
 
   let settings;
+  let viewer: boolean;
   try {
-    settings = (await getStoreSettings(db, principal, storeId)).settings;
+    const result = await getStoreSettings(db, principal, storeId);
+    settings = result.settings;
+    viewer = !isMerchantWriter(result.access.role);
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -40,7 +44,7 @@ export default async function MerchantStorefrontSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
-  const readOnly = settings.status === "suspended";
+  const readOnly = settings.status === "suspended" || viewer;
 
   return (
     <div className="workspace-stack">
@@ -51,7 +55,7 @@ export default async function MerchantStorefrontSettingsPage({
           </Link>
         </p>
       </SettingsHeading>
-      {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
+      {settings.status === "suspended" ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
       <StoreSettingsForm
         locale={locale}
         storeId={storeId}

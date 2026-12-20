@@ -8,7 +8,7 @@ import { isLocale } from "@/i18n/locale";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { getMerchantProduct } from "@/modules/catalog";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
-import { AppError } from "@/modules/identity";
+import { AppError, isMerchantWriter } from "@/modules/identity";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
@@ -52,12 +52,14 @@ export default async function MerchantConversationPage({
   const enabled = conversationsEnabled(storeId);
 
   let storeName: string;
+  let canWrite: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   try {
     const settings = await getStoreSettings(db, principal, storeId);
     storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
+    canWrite = isMerchantWriter(settings.access.role);
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -101,7 +103,7 @@ export default async function MerchantConversationPage({
 
   const csrf = await pageCsrfToken(locale);
   const context = conversationContextLabel(conversation.context, copy, locale);
-  const availability = conversationAvailability(storeStatus);
+  const availability = conversationAvailability(storeStatus, canWrite);
   const initialConversation = toConversationDto(conversation);
   const buyerName = conversationBuyerLabel(initialConversation, copy);
   const initialMessages = history.messages.map(toMessageDto);

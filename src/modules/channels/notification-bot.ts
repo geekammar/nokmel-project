@@ -15,6 +15,7 @@ import {
   AppError,
   assertUuid,
   requireMerchantWorkspaceAccess,
+  isMerchantWriter,
   type Principal,
 } from "../identity";
 import {
@@ -143,15 +144,16 @@ function attemptView(
   attempt: NotificationBotAttempt | null,
   bot: NotificationBot,
   now: Date,
+  canManageLink: boolean,
 ): NotificationBotView["attempt"] {
   if (!attempt) return null;
   return {
     id: attempt.id,
     state: effectiveAttemptState(attempt, now),
     expiresAt: attempt.expiresAt,
-    deepLink: deepLinkFor(bot, attempt),
+    deepLink: canManageLink ? deepLinkFor(bot, attempt) : null,
     candidate:
-      attempt.candidateTelegramUserId && attempt.candidateChatId
+      canManageLink && attempt.candidateTelegramUserId && attempt.candidateChatId
         ? {
             telegramUserId: attempt.candidateTelegramUserId,
             username: attempt.candidateUsername,
@@ -210,6 +212,7 @@ async function botView(
   executor: Executor,
   storeId: string,
   now: Date,
+  canManageLink: boolean,
 ): Promise<NotificationBotView> {
   const bot = await loadNotificationBot(executor, storeId);
   if (!bot) return { bot: null, attempt: null };
@@ -232,7 +235,7 @@ async function botView(
       lastTestStatus: bot.lastTestStatus,
       lastTestErrorCode: bot.lastTestErrorCode,
     },
-    attempt: attemptView(attempt ?? null, bot, now),
+    attempt: attemptView(attempt ?? null, bot, now, canManageLink),
   };
 }
 
@@ -243,8 +246,8 @@ export async function getNotificationBotStatus(
   now = new Date(),
 ): Promise<NotificationBotView> {
   const storeId = assertUuid(storeIdValue, "storeId");
-  await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
-  return botView(db, storeId, now);
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
+  return botView(db, storeId, now, isMerchantWriter(access.role));
 }
 
 // Read-only continuation for the original, still-authorized managed owner.
@@ -898,7 +901,7 @@ export async function confirmNotificationBotLink(
 
   if (outcome.expired) throw new AppError("notification_bot_link_expired", 409);
   return {
-    status: await botView(db, storeId, now),
+    status: await botView(db, storeId, now, isMerchantWriter(access.role)),
     replayed: outcome.replayed,
   };
 }

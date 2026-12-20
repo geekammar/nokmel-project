@@ -20,6 +20,7 @@ import { ConversationPairing } from "@/ui/conversation-pairing";
 import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { directCreationEnabled } from "@/shared/direct-creation";
+import { isMerchantWriter } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
 import { NotificationBotPanel } from "@/ui/notification-bot-panel";
 import { ReturnSection } from "@/ui/return-section";
@@ -54,6 +55,7 @@ export default async function MerchantTelegramSettingsPage({
   const db = database();
 
   let isStoreOwner: boolean;
+  let viewer: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   let channelStatus;
   let conversationReadiness: Awaited<ReturnType<typeof loadConversationRouteReadiness>> | null = null;
@@ -62,6 +64,7 @@ export default async function MerchantTelegramSettingsPage({
     const settings = await getStoreSettings(db, principal, storeId);
     isStoreOwner = settings.access.role === "owner";
     storeStatus = settings.access.storeStatus;
+    viewer = !isMerchantWriter(settings.access.role);
     const conversationsApplicable =
       !isProtectedRenderStaging() && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
     const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
@@ -84,7 +87,7 @@ export default async function MerchantTelegramSettingsPage({
   const dashboard = dashboardCopy[locale];
   const channelNavigation = myStoreCopy[locale];
   const directCopy = directCreationCopy[locale];
-  const readOnly = storeStatus === "suspended";
+  const readOnly = storeStatus === "suspended" || viewer;
   const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
   const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
   const canUseDirectCreation = directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
@@ -94,7 +97,7 @@ export default async function MerchantTelegramSettingsPage({
   return (
     <div className={`${styles.page} workspace-stack`}>
       <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
-      {readOnly ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
+      {storeStatus === "suspended" ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
       <nav aria-label={channelNavigation.telegramSections}>
         <ul className="settings-list">
@@ -128,7 +131,7 @@ export default async function MerchantTelegramSettingsPage({
         initialOverview={notifications}
         showDeliveryDetails={sectionAnchor === "notification-delivery-status"}
         csrf={csrf}
-        copy={notificationsCopy[locale]}
+        copy={viewer ? { ...notificationsCopy[locale], readOnly: identity.app.viewerNotice } : notificationsCopy[locale]}
         errors={identity.errors}
         managed={managedBotsEnabled()}
         owner={isStoreOwner}
