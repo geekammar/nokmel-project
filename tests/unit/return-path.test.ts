@@ -21,6 +21,16 @@ test("accepts the UX-02 Telegram settings destination for the same sections", ()
   )).toBe("/en/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111/settings/telegram?return=merchant");
 });
 
+test("preserves alert history only at its store’s Telegram settings destination", () => {
+  for (const locale of ["ar", "en"]) {
+    const store = `/${locale}/app/stores/7a0bc9d0-2c6e-4d5a-8f2b-111111111111`;
+    const target = `${store}/settings/telegram?return=delivery-status`;
+    expect(assertReturnPath(target, locale)).toBe(target);
+    expect(assertReturnPath(`${store}/settings?return=delivery-status`, locale)).toBeNull();
+    expect(assertReturnPath(`${target}&extra=1`, locale)).toBeNull();
+  }
+});
+
 test("rejects external, absolute, admin and cross-locale destinations", () => {
   expect(assertReturnPath("https://evil.example/x", "ar")).toBeNull();
   expect(assertReturnPath("//evil.example/x", "ar")).toBeNull();

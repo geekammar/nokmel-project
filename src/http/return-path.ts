@@ -15,6 +15,7 @@ const THREAD_QUERY_PATTERN = /^\?(?:cursor=[\w-]+(?:&inboxCursor=[\w-]+)?|inboxC
 const RETURN_QUERY_PATTERN = /^\?return=(storefront|merchant)$/;
 // Matches assertUuid (src/modules/identity/validation.ts) and founder audit query validation.
 const UUID_SEGMENT = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const TELEGRAM_SETTINGS_PATH = new RegExp(`^/(?:ar|en)/app/stores/${UUID_SEGMENT}/settings/telegram$`, "i");
 const ADMIN_STORE_PATH = new RegExp(`^/(?:ar|en)/admin/stores/${UUID_SEGMENT}$`, "i");
 const ADMIN_PROFILE_PATH = new RegExp(`^/(?:ar|en)/admin/merchants/${UUID_SEGMENT}$`, "i");
 const UUID_PATTERN = new RegExp(`^${UUID_SEGMENT}$`, "i");
@@ -287,6 +288,7 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
   if (url.origin !== BASE) return null;
   if (!url.pathname.startsWith(`/${locale}/app/`)) return null;
   if (url.hash) return null;
+  const deliveryStatus = url.search === "?return=delivery-status" && TELEGRAM_SETTINGS_PATH.test(url.pathname);
   const previewLanguage = PREVIEW_PATH_PATTERN.test(url.pathname)
     && PREVIEW_QUERY_PATTERN.test(url.search);
   const orderView = ORDER_LIST_PATH_PATTERN.test(url.pathname)
@@ -297,7 +299,7 @@ export function assertReturnPath(value: unknown, locale: string): string | null 
     && (url.pathname.endsWith("/conversations") ? INBOX_QUERY_PATTERN : THREAD_QUERY_PATTERN).test(url.search);
   if (
     url.search && !RETURN_QUERY_PATTERN.test(url.search)
-    && !previewLanguage && !orderView && !catalogJourney && !conversationPage
+    && !deliveryStatus && !previewLanguage && !orderView && !catalogJourney && !conversationPage
   ) {
     return null;
   }
