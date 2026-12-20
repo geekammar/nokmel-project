@@ -18,7 +18,7 @@ export {
 } from "./validation";
 export { createCategory, type CategoryResult } from "./create-category";
 export { moveCategory } from "./move-category";
-export { updateCategory } from "./update-category";
+export { getCategoryEditStatus, updateCategory } from "./update-category";
 export { listCategories, type CategoryListItem } from "./list-categories";
 export { createProduct } from "./create-product";
 export { updateProduct } from "./update-product";

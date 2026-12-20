@@ -6,6 +6,7 @@ import { useId, useRef, useState, useTransition, type FormEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { localizedCategoryName } from "@/shared/category-name";
 import { errorMessage } from "./error-message";
+import { MerchantEditRecovery, useMerchantEditSave } from "./merchant-edit-save";
 import type { CatalogCopy } from "@/i18n/catalog";
 
 type Category = {
@@ -150,9 +151,15 @@ function CategoryRow({
   const online = useMerchantOnline();
   const [current, setCurrent] = useState(category);
   const [editing, setEditing] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [abandonedEdit, setAbandonedEdit] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const mutation = useMerchantEditSave<Category & { storeId: string }>({
+    endpoint: `/api/stores/${storeId}/categories/${category.id}`,
+    id: category.id, storeId, csrf, resultKey: "category",
+  });
+  const toggleBody = { slug: current.slug, enabled: !current.enabled, expectedRevision: current.revision };
+  const toggleBlocked = abandonedEdit || mutation.blocked(toggleBody);
 
   function onEdited(next: Category) {
     setCurrent(next);
@@ -161,29 +168,24 @@ function CategoryRow({
     router.refresh();
   }
 
+  function dismissEdit(requiresFreshRead: boolean) {
+    // Closing the draft must not forget that this row may already have a
+    // newer saved value. Keep other rows and their drafts usable.
+    if (requiresFreshRead) setAbandonedEdit(true);
+    setEditing(false);
+  }
+
   async function toggle() {
-    if (!online || pending) return;
-    setPending(true);
+    if (!online || disabled || mutation.pending || toggleBlocked) return;
     setError(null);
     setStatus(null);
-    try {
-      const result = await postJson<{ category: Category }>(
-        `/api/stores/${storeId}/categories/${category.id}`,
-        {
-          slug: current.slug,
-          enabled: !current.enabled,
-          expectedRevision: current.revision,
-          operationKey: crypto.randomUUID(),
-        },
-        { csrf },
-      );
-      setCurrent(result.category);
+    const result = await mutation.save(toggleBody);
+    if (result.kind === "saved") {
+      setCurrent(result.row);
       setStatus(copy.statusChanged);
       router.refresh();
-    } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
-      setPending(false);
+    } else if (result.kind === "error") {
+      setError(errorMessage(errors, result.error instanceof Error ? result.error.message : "internal"));
     }
   }
 
@@ -200,21 +202,23 @@ function CategoryRow({
         </span>
         {moves ?? (disabled || editing ? null : (
           <>
-            <button className="button button-small button-secondary" type="button" disabled={pending}
-              onClick={() => { setStatus(null); setEditing(true); }}>
+            <button className="button button-small button-secondary" type="button" disabled={abandonedEdit || mutation.pending || mutation.recovery !== null}
+              onClick={() => { if (!abandonedEdit) { setStatus(null); setEditing(true); } }}>
               {copy.edit}
             </button>
-            <button className="button button-small button-secondary" type="button" onClick={toggle} disabled={!online || pending}>
-              {pending ? common.saving : current.enabled ? copy.disable : copy.enable}
+            <button className="button button-small button-secondary" type="button" onClick={toggle} disabled={!online || mutation.pending || toggleBlocked}>
+              {mutation.label(common, current.enabled ? copy.disable : copy.enable)}
             </button>
           </>
         ))}
         {error ? <span className="inline-error" role="alert">{error}</span> : null}
         {status ? <span className="inline-status" role="status">{status}</span> : null}
       </div>
+      <MerchantEditRecovery recovery={abandonedEdit ? { kind: "abandoned" } : mutation.recovery}
+        blocked={toggleBlocked} copy={common.editRecovery} />
       {editing && !disabled ? (
         <CategoryForm storeId={storeId} csrf={csrf} copy={copy} common={common} labels={labels}
-          errors={errors} category={current} onSaved={onEdited} onDismiss={() => setEditing(false)} />
+          errors={errors} category={current} onSaved={onEdited} onDismiss={dismissEdit} />
       ) : null}
     </li>
   );
@@ -227,7 +231,7 @@ type CategoryFormProps = {
   common: CatalogCopy["common"];
   labels: CatalogCopy["labels"];
   errors: Record<string, string>;
-  onDismiss?: () => void;
+  onDismiss?: (requiresFreshRead: boolean) => void;
 };
 
 export function AddCategoryForm({ onCreated, ...props }: CategoryFormProps & {
@@ -265,13 +269,35 @@ function CategoryForm({
   const [slug, setSlug] = useState(category?.slug ?? "");
   const [enabled, setEnabled] = useState(category?.enabled ?? true);
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
-  const [pending, setPending] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const endpoint = `/api/stores/${storeId}/categories${category ? `/${category.id}` : ""}`;
+  const mutation = useMerchantEditSave<Category & { storeId: string }>({
+    endpoint, id: category?.id ?? "", storeId, csrf, resultKey: "category",
+  });
+  const editBody = { nameAr, nameEn, slug, enabled, expectedRevision: category?.revision ?? 0 };
+  const editBlocked = mutation.blocked(editBody);
+  const pending = creating || mutation.pending;
+
+  function finishSave(saved: Category) {
+    setNameAr("");
+    setNameEn("");
+    setSlug("");
+    setEnabled(true);
+    setOperationKey(crypto.randomUUID());
+    if (onSaved) onSaved(saved);
+    else router.refresh();
+  }
+
+  function showError(caught: unknown) {
+    setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+    setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || pending) return;
+    if (!online || pending || (category && editBlocked)) return;
     setError(null);
     setFieldError(null);
     if (!nameAr.trim() && !nameEn.trim()) {
@@ -279,26 +305,25 @@ function CategoryForm({
       setFieldError("name");
       return;
     }
-    setPending(true);
+    if (category) {
+      const result = await mutation.save(editBody);
+      if (result.kind === "saved") finishSave(result.row);
+      else if (result.kind === "error") showError(result.error);
+      return;
+    }
+
+    setCreating(true);
     try {
       const result = await postJson<{ category: Category }>(
-        `/api/stores/${storeId}/categories${category ? `/${category.id}` : ""}`,
-        { nameAr, nameEn, ...(category || slug.trim() ? { slug } : {}), enabled, operationKey,
-          ...(category ? { expectedRevision: category.revision } : {}) },
+        endpoint,
+        { nameAr, nameEn, ...(slug.trim() ? { slug } : {}), enabled, operationKey },
         { csrf },
       );
-      setNameAr("");
-      setNameEn("");
-      setSlug("");
-      setEnabled(true);
-      setOperationKey(crypto.randomUUID());
-      if (onSaved) onSaved(result.category);
-      else router.refresh();
+      finishSave(result.category);
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-      setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
+      showError(caught);
     } finally {
-      setPending(false);
+      setCreating(false);
     }
   }
 
@@ -311,6 +336,7 @@ function CategoryForm({
         <label htmlFor={fieldId}>{copy[field]}</label>
         <input id={fieldId} lang={locale} dir="auto" maxLength={80} required={required}
           value={arabic ? nameAr : nameEn}
+          disabled={!!category && pending}
           onChange={(event) => (arabic ? setNameAr : setNameEn)(event.target.value)}
           aria-invalid={fieldError === field || (required && fieldError === "name") || undefined} />
       </div>
@@ -328,6 +354,7 @@ function CategoryForm({
         aria-describedby={!category ? id + "-link-hint" : undefined}
         placeholder="drinks"
         value={slug}
+        disabled={!!category && pending}
         onChange={(event) => setSlug(event.target.value)}
         aria-invalid={fieldError === "slug" || undefined}
       />
@@ -363,17 +390,20 @@ function CategoryForm({
           id={`${id}-enabled`}
           type="checkbox"
           checked={enabled}
+          disabled={!!category && pending}
           onChange={(event) => setEnabled(event.target.checked)}
         />
         {labels.enabled}
       </label>}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <MerchantEditRecovery recovery={mutation.recovery} blocked={editBlocked} copy={common.editRecovery} />
       <div className="button-row">
-        <button className="button button-small" type="submit" disabled={!online || pending}>
-          {pending ? category ? common.saving : common.adding : category ? common.save : copy.add}
+        <button className="button button-small" type="submit" disabled={!online || pending || (category && editBlocked)}>
+          {category ? mutation.label(common, common.save) : creating ? common.adding : copy.add}
         </button>
         {onDismiss ? (
-          <button className="button button-small button-secondary" type="button" disabled={pending} onClick={onDismiss}>
+          <button className="button button-small button-secondary" type="button" disabled={pending}
+            onClick={() => onDismiss(!!category && mutation.recovery !== null)}>
             {common.cancel}
           </button>
         ) : null}

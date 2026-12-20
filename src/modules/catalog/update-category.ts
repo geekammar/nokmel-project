@@ -10,9 +10,26 @@ import {
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertSlug } from "./validation";
-import { assertCategoryReplay, categoryCommandFingerprint, optionalCategoryName, requireCategoryName } from "./category-authoring";
+import { categoryCommandFingerprint, optionalCategoryName, requireCategoryName } from "./category-authoring";
 import { assertRevision } from "../stores";
 import type { CategoryResult } from "./create-category";
+
+export async function getCategoryEditStatus(
+  db: Database,
+  actor: Principal | null,
+  storeIdValue: unknown,
+  categoryIdValue: unknown,
+) {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  const categoryId = assertUuid(categoryIdValue, "categoryId");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const [row] = await db.select({ id: categories.id, storeId: categories.storeId, revision: categories.revision })
+    .from(categories)
+    .where(and(eq(categories.id, categoryId), eq(categories.storeId, access.storeId)))
+    .limit(1);
+  if (!row) throw new AppError("not_found", 404);
+  return row;
+}
 
 export async function updateCategory(
   db: Database,
@@ -50,7 +67,8 @@ export async function updateCategory(
       await lockOperation(tx, actor!.userId, operation, operationKey);
       const existing = await findOperation(tx, actor!.userId, operation, operationKey);
       if (existing) {
-        assertCategoryReplay(existing, fingerprint, categoryId);
+        if (existing.categoryId !== categoryId || existing.fingerprint !== fingerprint ||
+            existing.revision !== expectedRevision + 1) throw new AppError("conflict", 409);
         const [row] = await tx
           .select({
             id: categories.id,

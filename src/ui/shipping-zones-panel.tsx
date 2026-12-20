@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
+import { MerchantEditRecovery, useMerchantEditSave } from "./merchant-edit-save";
 import { moneyInputValue, parseMoneyInput } from "./money";
 import { StateMessage } from "./state-message";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -149,42 +150,34 @@ function ZoneRow({
   const [destinations, setDestinations] = useState<string[]>(zone.destinations);
   const [enabled, setEnabled] = useState(zone.enabled);
   const [revision, setRevision] = useState(zone.revision);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const mutation = useMerchantEditSave<Zone & { storeId: string }>({
+    endpoint: `/api/stores/${storeId}/zones/${zone.id}`,
+    id: zone.id, storeId, csrf, resultKey: "zone",
+  });
+  const pending = mutation.pending;
+  const feeMinor = parseMoneyInput(fee);
+  const body = { nameAr, nameEn, feeMinor, destinations, enabled, expectedRevision: revision };
+  const blocked = mutation.blocked(body);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || disabled || pending) return;
-    const feeMinor = parseMoneyInput(fee);
+    if (!online || disabled || pending || blocked) return;
     if (feeMinor === null) {
       setError(errorMessage(errors, "invalid_input"));
       return;
     }
-    setPending(true);
     setError(null);
     setStatus(null);
-    try {
-      const result = await postJson<{ zone: { revision: number } }>(
-        `/api/stores/${storeId}/zones/${zone.id}`,
-        {
-          nameAr,
-          nameEn,
-          feeMinor,
-          destinations,
-          enabled,
-          expectedRevision: revision,
-          operationKey: crypto.randomUUID(),
-        },
-        { csrf },
-      );
-      setRevision(result.zone.revision);
+    const result = await mutation.save(body);
+    if (result.kind === "saved") {
+      setRevision(result.row.revision);
       setStatus(copy.saved);
       router.refresh();
-    } catch (caught) {
+    } else if (result.kind === "error") {
+      const caught = result.error;
       setError(conflictMessage(copy, locale, caught) ?? errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -250,13 +243,14 @@ function ZoneRow({
             {enabled ? labels.enabled : labels.disabled}
           </span>
           {disabled ? null : (
-            <button className="button button-small button-secondary" type="submit" disabled={!online || pending}>
-              {pending ? common.saving : copy.saveZone}
+            <button className="button button-small button-secondary" type="submit" disabled={!online || pending || blocked}>
+              {mutation.label(common, copy.saveZone)}
             </button>
           )}
           {error ? <span className="inline-error"><StateMessage kind="error">{error}</StateMessage></span> : null}
           {status ? <span className="inline-status"><StateMessage kind="success">{status}</StateMessage></span> : null}
         </div>
+        <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={common.editRecovery} />
       </form>
     </li>
   );

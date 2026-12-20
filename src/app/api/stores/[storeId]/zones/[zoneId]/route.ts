@@ -1,8 +1,22 @@
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
-import { merchantRequest } from "@/http/merchant-request";
+import { merchantReadRequest, merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
-import { updateShippingZone } from "@/modules/stores";
+import { getShippingZoneEditStatus, updateShippingZone } from "@/modules/stores";
+
+export async function GET(
+  request: NextRequest,
+  context: RouteContext<"/api/stores/[storeId]/zones/[zoneId]">,
+) {
+  try {
+    const { storeId, zoneId } = await context.params;
+    const { db, principal } = await merchantReadRequest(request, storeId);
+    const zone = await getShippingZoneEditStatus(db, principal, storeId, zoneId);
+    return apiJson({ zone });
+  } catch (error) {
+    return apiError(error);
+  }
+}
 
 export async function POST(
   request: NextRequest,

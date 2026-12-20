@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { storeShippingZones } from "@/db/schema";
@@ -320,6 +321,25 @@ export async function createShippingZone(
   });
 }
 
+export async function getShippingZoneEditStatus(
+  db: Database,
+  actor: Principal | null,
+  storeIdValue: unknown,
+  zoneIdValue: unknown,
+) {
+  const storeId = assertUuid(storeIdValue, "storeId");
+  const zoneId = assertUuid(zoneIdValue, "zoneId");
+  const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const [row] = await db.select({
+    id: storeShippingZones.id, storeId: storeShippingZones.storeId, revision: storeShippingZones.revision,
+  })
+    .from(storeShippingZones)
+    .where(and(eq(storeShippingZones.id, zoneId), eq(storeShippingZones.storeId, access.storeId), eq(storeShippingZones.flatRate, false)))
+    .limit(1);
+  if (!row) throw new AppError("not_found", 404);
+  return row;
+}
+
 export async function updateShippingZone(
   db: Database,
   actor: Principal | null,
@@ -351,11 +371,17 @@ export async function updateShippingZone(
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const operation = `store.zone.update:${access.storeId}`;
   const now = input.now ?? new Date();
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([zoneId, expectedRevision, nameAr, nameEn, feeMinor, destinations, enabled]))
+    .digest("hex");
 
   return db.transaction(async (tx) => {
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) {
+      // A legacy receipt has no payload binding; don't claim it matches.
+      if (existing.zoneId !== zoneId || existing.fingerprint !== fingerprint ||
+          existing.revision !== expectedRevision + 1) throw new AppError("conflict", 409);
       const [row] = await tx
         .select({
           id: storeShippingZones.id,
@@ -432,7 +458,7 @@ export async function updateShippingZone(
       actor!.userId,
       operation,
       operationKey,
-      { zoneId: updated.id, storeId: access.storeId, revision: updated.revision },
+      { zoneId: updated.id, storeId: access.storeId, revision: updated.revision, fingerprint },
       now,
     );
     return { ...updated, replayed: false };

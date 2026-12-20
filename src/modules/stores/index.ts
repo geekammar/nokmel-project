@@ -54,6 +54,7 @@ export {
   listShippingZones,
   listEnabledShippingZones,
   createShippingZone,
+  getShippingZoneEditStatus,
   updateShippingZone,
   auditShippingZoneConflicts,
   findShippingZoneConflict,

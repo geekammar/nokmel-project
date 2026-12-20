@@ -15,6 +15,7 @@ import {
   createProduct,
   getBuyerCatalog,
   getBuyerCategory,
+  getCategoryEditStatus,
   listBuyerCategories,
   listCategories,
   moveCategory,
@@ -868,6 +869,33 @@ test("categories permit one name and fall back without losing independently writ
   expect(await updateCategory(db, merchantA, { ...edit, nameAr: "", expectedRevision: 2, operationKey: randomUUID() }))
     .toMatchObject({ enabled: true, nameAr: "", nameEn: "Coffee", revision: 3 });
   expect(await getBuyerCategory(db, storeA, { locale: "ar", categoryId: category.id })).toMatchObject({ name: "Coffee" });
+});
+
+test("category edit status is scoped and legacy edits cannot confirm an unbound command", async () => {
+  const { storeA, storeB, merchantA, merchantB, categoryA, categoryB } = await twoTenants();
+  const command = {
+    storeId: storeA, categoryId: categoryA.id, slug: categoryA.slug, enabled: false,
+    expectedRevision: 0, operationKey: randomUUID(),
+  };
+  expect(await getCategoryEditStatus(db, merchantA, storeA, categoryA.id))
+    .toEqual({ id: categoryA.id, storeId: storeA, revision: 0 });
+  await expect(getCategoryEditStatus(db, merchantA, storeA, categoryB.id)).rejects.toMatchObject({ code: "not_found" });
+  await expect(getCategoryEditStatus(db, merchantA, storeA, randomUUID())).rejects.toMatchObject({ code: "not_found" });
+  await expect(getCategoryEditStatus(db, merchantA, storeB, categoryB.id)).rejects.toMatchObject({ code: "forbidden" });
+  await expect(getCategoryEditStatus(db, merchantB, storeA, categoryA.id)).rejects.toMatchObject({ code: "forbidden" });
+  const first = await updateCategory(db, merchantA, command);
+  expect(first).toMatchObject({ id: categoryA.id, revision: 1, replayed: false });
+  expect(await updateCategory(db, merchantA, command)).toMatchObject({ id: categoryA.id, revision: 1, replayed: true });
+  await expect(updateCategory(db, merchantA, { ...command, enabled: true })).rejects.toMatchObject({ code: "conflict" });
+  const legacyKey = randomUUID();
+  await db.insert(operationKeys).values({
+    actorUserId: merchantA.userId, operation: "catalog.category.update:" + storeA, key: legacyKey,
+    result: { categoryId: categoryA.id, storeId: storeA, revision: 1 },
+  });
+  await expect(updateCategory(db, merchantA, { ...command, operationKey: legacyKey })).rejects.toMatchObject({ code: "conflict" });
+
+  await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeA));
+  await expect(getCategoryEditStatus(db, merchantA, storeA, categoryA.id)).rejects.toMatchObject({ code: "store_suspended" });
 });
 
 test("category links are generated for single-language names; explicit links, rename and retries stay stable", async () => {
