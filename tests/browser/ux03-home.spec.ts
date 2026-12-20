@@ -315,12 +315,7 @@ test("an active store with nothing to do shows the nearest action instead of zer
 
   await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
   await expect(page.locator(".store-header")).toContainText("متجر هـ");
-  const review = page.locator(".home-checkout-review");
-  await expect(review).not.toHaveAttribute("open", "");
-  await review.locator("summary").click();
-  await expect(review.locator('a[href$="/payments"]')).toContainText("الدفع عند الاستلام");
-  await expect(review.locator('a[href$="/shipping"]')).toContainText("التوصيل");
-
+  await expect(page.locator(".home-checkout-review")).toHaveCount(0);
   // No attention section and no count badges (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
   await expect(page.locator(".home-card-count")).toHaveCount(0);
