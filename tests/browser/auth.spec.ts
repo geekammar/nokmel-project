@@ -7,6 +7,21 @@ test("the TG-01 direct-creation spike stays closed without its flag", async ({ p
   expect(response?.status()).toBe(404);
 });
 
+
+test("team sign-in keeps a validated merchant deep link across a language round trip", async ({ page }) => {
+  const route = "/app/stores/00000000-0000-4000-8000-000000000001/orders?view=attention";
+  const login = (locale: string) => `/${locale}/login?next=${encodeURIComponent(`/${locale}${route}`)}`;
+
+  await page.goto(login("ar"));
+  await page.getByRole("link", { name: "English" }).click();
+  await expect(page).toHaveURL(login("en"));
+  await page.getByRole("link", { name: "العربية" }).click();
+  await expect(page).toHaveURL(login("ar"));
+
+  await page.goto("/ar/login?next=" + encodeURIComponent("/ar/app/stores/sample?unknown=1"));
+  await expect(page.getByRole("link", { name: "English" })).toHaveAttribute("href", "/en/login");
+});
+
 for (const width of [360, 1280]) {
   test(`login is invitation-only and phone safe at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
