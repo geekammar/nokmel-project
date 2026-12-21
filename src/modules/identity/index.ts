@@ -19,6 +19,7 @@ export {
   type Principal,
 } from "./sessions";
 export {
+  hasLockedActiveOwner,
   requirePlatformAdmin,
   requireFreshPlatformAdmin,
   lockAdminSession,

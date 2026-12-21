@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
-import { channelBuyers, stores, users } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { stores, users } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
+import { lockChannelBuyer } from "@/db/channel-buyer-lock";
 import { AppError, requireMerchantAccess } from "@/modules/identity";
 import type { ConversationActor } from "./contracts";
 import { id } from "./validation";
@@ -11,10 +12,11 @@ export async function authorize(
   if (actor.kind === "buyer") {
     const buyerId = id(actor.buyerId);
     const [row] = await tx.select({ status: stores.status }).from(stores)
-      .innerJoin(channelBuyers, eq(channelBuyers.storeId, stores.id))
-      .where(and(eq(stores.id, storeId), eq(channelBuyers.id, buyerId)))
+      .where(eq(stores.id, storeId))
       .for("share");
-    if (!row || row.status !== "active") throw new AppError("forbidden", 403);
+    if (row?.status !== "active" || !await lockChannelBuyer(tx, storeId, buyerId)) {
+      throw new AppError("forbidden", 403);
+    }
     await actor.channel(tx, storeId);
     return { role: "buyer" as const, actorId: buyerId, buyerId };
   }

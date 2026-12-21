@@ -3,6 +3,7 @@ import type { Database, Transaction } from "@/db/types";
 import {
   channelBuyerSessions,
   channelUpdates,
+  stores,
   type ChannelBuyerSession,
   type ChannelConnection,
   type ChannelUpdate,
@@ -220,6 +221,11 @@ export async function handleTelegramWebhook(
     connectionId: connection.id, providerBotId: connection.providerBotId ?? "", updateId: update.updateId,
   };
   const decision = await db.transaction(async (tx) => {
+    if (kind === "browse") {
+      // Claiming an update takes a connection FK lock. Keep store -> connection
+      // -> buyer order consistent with linking and checkout before that claim.
+      await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, connection.storeId)).for("share");
+    }
     const claimed = await claimUpdate(tx, {
       connection,
       update,

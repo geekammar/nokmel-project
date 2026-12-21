@@ -150,3 +150,66 @@ Do **not** merge the application cutover onto a branch that auto-deploys until a
 0035 permits a canonical product plus its name locale without duplicated legacy names. A legacy row still needs both old name slots; no UPDATE/DELETE is included. Original names and descriptions are resolved independently. Unresolved legacy text remains in its original slots and can be displayed/searched as before. A canonical field is authoritative wherever populated; an empty optional original description never fabricates a translation. Old translated text requires explicit owner reconciliation before content replacement; do not guess or use the UI language. Price, stock, existing links and publication remain separate. Domain-specific instructions and tests cover historic and new snapshots in 0036. Retain markerless historic JSON/rows for the original retention period.
 
 Readiness: verify table-level or least-privilege column SELECT/INSERT/UPDATE for product originals and SELECT/INSERT for original order snapshots; no new ownership, schema, delete or truncate grants. Rehearse authorized manual Grant/SQL on a disposable database and compare canonical/legacy round trips through both AR/EN dashboard and storefront, quote and order lines. After the first canonical-only write, the pre-cutover app cannot be a live rollback target for affected rows. Stop/gate incompatible traffic and roll forward with a compatible reader/writer; do not swap only a domain alias. No synthetic fallback/mirroring or deleting customer products to enable a rollback.
+
+### 0039: transactional merchant membership locks
+
+Apply the reviewed append-only migration before releasing code that uses the
+new function. It changes no membership rows and does not enable any service.
+The definer is a trusted migration role, never the application role. Require
+the function and schema to be owned by the approved migrator and have no
+PUBLIC access. Only the environment's verified runtime (already permitted to
+read memberships) receives schema USAGE and function EXECUTE via the approved
+operator; replace the placeholder with that verified role:
+
+```sql
+GRANT USAGE ON SCHEMA nokmel_private TO <runtime_role>;
+GRANT EXECUTE ON FUNCTION nokmel_private.lock_membership(uuid, uuid) TO <runtime_role>;
+```
+
+Verify the exact target and ledger hash. The trusted definer must have SELECT
+and the privilege needed for a membership FOR SHARE (ownership or at least
+one UPDATE column); never supply that privilege to the runtime. Inspect the
+effective schema/function ACLs including inherited roles and any custom
+default grants. No other role besides the trusted owner and approved runtime
+should have usage/execute; PUBLIC must have neither. Verify SECURITY DEFINER,
+the fixed search_path, no runtime schema CREATE or grant option, and no
+any-column UPDATE on memberships for the runtime. Exercise a scoped order
+command, reply and managed owner check using isolated synthetic data; reject
+cross-store, viewer writes and revoked membership. Missing privileges block
+rollout: never widen table grants or remove row locks. This does not grant any
+channel buyer updates, approve live integrations, or authorize Production.
+Rollback application code only; the previous version still has the known
+restricted-role write limitation. Keep the additive helper until no callers
+remain; no destructive rollback is needed.
+
+### 0040: verified buyer locks and storefront profile sync
+
+Apply separately after exact reviewed 0039. This migration only adds two private
+functions; it rewrites no rows and does not enable any provider. The 0039
+operator and its hashes are unchanged and deliberately do not apply 0040.
+Before allowing a newer writer, independently verify the exact ledger, trusted
+function owner, fixed search path and reviewed scoped SQL. Verify the trusted
+definer can SELECT and lock stores/connections and SELECT, INSERT, UPDATE and
+lock channel_buyers (normally by verified ownership), independently of runtime
+rights. Inspect explicit,
+effective and default ACLs; no PUBLIC access or inherited grant, no schema
+CREATE or grant option for the runtime. Retain the existing private schema
+USAGE. With the reviewed environment-specific role substituted, grant only:
+
+```sql
+GRANT EXECUTE ON FUNCTION nokmel_private.lock_channel_buyer(uuid, uuid) TO <runtime_role>;
+GRANT EXECUTE ON FUNCTION nokmel_private.sync_channel_buyer(
+  uuid, uuid, text, text, text, text, public.store_locale, timestamptz, timestamptz
+) TO <runtime_role>;
+```
+
+Do not grant table-level or column-level UPDATE on memberships or channel_buyers.
+The trusted owner locks an exact store/buyer row. The sync additionally fences
+the active store, storefront connection, provider bot and the activation observed
+by verified ingress; on conflict only username, display name and last-seen time
+change. Keep webhook authentication, exact chat proof, route stamps, provider
+transport fencing and sale/session invariants applied by the app. If the row
+no longer matches, fail closed. Exercise the scoped receipt and reply paths
+with restricted roles and fixture providers before any separately approved
+isolated live test. Protected synthetic staging remains no-egress, and nothing
+here authorizes real Telegram, applying a live migration, or Production rollout.

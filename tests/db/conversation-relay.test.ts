@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   channelBuyerSessions, channelConnections, channelLinkAttempts, checkoutCarts, conversationDeliveries, conversationMessages,
   conversationTelegramBindings, conversationTelegramChallenges, conversationTelegramMessages, conversationTelegramPolicies,
   conversationTelegramPrompts, conversations, inventory, notificationBots, orders, productSkus, stores,
 } from "../../src/db/schema";
+import * as schema from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
   activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook, loadConversationRouteReadiness,
@@ -25,6 +28,7 @@ type StoreFixture = Awaited<ReturnType<typeof seedConversationFixture>>["first"]
 type Sent = TelegramSendMessage & { id: number };
 let disposable: DisposableDatabase;
 let db: Database;
+let relayDb: Database;
 let close: () => Promise<void>;
 let fixture: Awaited<ReturnType<typeof seedConversationFixture>>;
 let seq: number;
@@ -49,10 +53,11 @@ function tokenFor(store: StoreFixture, merchantBot: boolean) {
 }
 
 function session(buyerId: string) {
-  return db.select().from(channelBuyerSessions).where(eq(channelBuyerSessions.buyerId, buyerId)).then(([row]) => row);
+  return relayDb.select().from(channelBuyerSessions).where(eq(channelBuyerSessions.buyerId, buyerId)).then(([row]) => row);
 }
 
 beforeEach(async () => {
+  relayDb = db;
   await truncateIdentityTables(db);
   fixture = await seedConversationFixture(db);
   vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
@@ -122,8 +127,8 @@ function sendUpdate(store: StoreFixture, update: unknown, merchantBot: boolean) 
   const rawBody = JSON.stringify(update);
   const scheduleConversationDelivery = scheduled?.push.bind(scheduled);
   return merchantBot
-    ? handleNotificationBotWebhook(db, { botId: store.merchantBot.id, rawBody, provider, secretHeader: secret, scheduleConversationDelivery })
-    : handleTelegramWebhook(db, { connectionId: store.storeBot.id, rawBody, provider, secretHeader: secret,
+    ? handleNotificationBotWebhook(relayDb, { botId: store.merchantBot.id, rawBody, provider, secretHeader: secret, scheduleConversationDelivery })
+    : handleTelegramWebhook(relayDb, { connectionId: store.storeBot.id, rawBody, provider, secretHeader: secret,
       appOrigin: "https://nokmel.test", scheduleConversationDelivery });
 }
 
@@ -163,7 +168,7 @@ async function ask(store: StoreFixture, text: string, buyer = store.buyers[0]) {
 
 async function drain() {
   for (let index = 0; index < 10; index++) {
-    const result = await runTelegramConversationWorker(db, provider);
+    const result = await runTelegramConversationWorker(relayDb, provider);
     expect(result?.errors).toBe(0);
     if (result?.claimed === 0) return;
   }
@@ -337,6 +342,98 @@ test("home Contact us stays a direct Telegram link while Preview opens inquiry r
   await drain();
   expect(record(tokenFor(first, true), "Preview inquiry to notification bot", merchantId)).toBeDefined();
   expect(record(tokenFor(second, false), "Preview inquiry to store bot", merchantId)).toBeDefined();
+});
+
+test("restricted runtime delivers a buyer question and merchant-bot reply exactly once", async () => {
+  const roleName = `relay_runtime_${randomUUID().replaceAll("-", "")}`;
+  const role = sql.identifier(roleName);
+  const { first } = fixture;
+  const buyer = first.buyers[0];
+  const client = postgres(disposable.url, { max: 1, prepare: false, ssl: false });
+  const runtime = drizzle(client, { schema });
+  await db.execute(sql`create role ${role} nologin noinherit`);
+  try {
+    // Only the synthetic fixture is seeded as the operator. Ingress, merchant
+    // reply, worker, and evidence queries below all run under the same role.
+    await db.execute(sql`grant usage on schema public, nokmel_private to ${role}`);
+    await db.execute(sql`grant execute on function nokmel_private.lock_membership(uuid,uuid) to ${role}`);
+    await db.execute(sql`grant execute on function nokmel_private.lock_channel_buyer(uuid,uuid),
+      nokmel_private.sync_channel_buyer(uuid,uuid,text,text,text,text,public.store_locale,timestamptz,timestamptz)
+      to ${role}`);
+    await db.execute(sql`grant select on public.stores, public.users, public.memberships, public.channel_buyers,
+      public.channel_buyer_sessions, public.channel_connections, public.notification_bots, public.managed_bot_attempts,
+      public.channel_updates, public.notification_bot_updates, public.checkout_carts, public.checkout_cart_items,
+      public.conversations, public.conversation_messages, public.conversation_message_sources,
+      public.conversation_deliveries, public.conversation_telegram_policies, public.conversation_telegram_bindings,
+      public.conversation_telegram_prompts, public.conversation_telegram_messages to ${role}`);
+    await db.execute(sql`grant update (updated_at) on public.stores, public.users, public.channel_buyer_sessions,
+      public.channel_connections, public.notification_bots to ${role}`);
+    await db.execute(sql`grant update (store_bot_fallback_enabled) on public.conversation_telegram_policies to ${role}`);
+    await db.execute(sql`grant update (unreachable_at) on public.conversation_telegram_bindings to ${role}`);
+    await db.execute(sql`grant update (cancelled_at, consumed_at) on public.conversation_telegram_prompts to ${role}`);
+    await db.execute(sql`grant update (status, closed_at, version, last_seq, last_activity_at)
+      on public.conversations to ${role}`);
+    await db.execute(sql`grant update (status, failure, attempts, next_attempt_at, claim_token, lease_until, started_at,
+      external_message_id, fallback_used, destination, route_stamp) on public.conversation_deliveries to ${role}`);
+    await db.execute(sql`grant insert on public.channel_updates, public.notification_bot_updates,
+      public.conversations, public.conversation_messages, public.conversation_message_sources,
+      public.conversation_deliveries, public.conversation_telegram_prompts, public.conversation_telegram_messages to ${role}`);
+    await runtime.execute(sql`set role ${role}`);
+    const [acl] = await client`select current_user as role_name,
+      has_any_column_privilege(current_user,'public.memberships','UPDATE') as membership_update,
+      has_any_column_privilege(current_user,'public.channel_buyers','UPDATE') as buyer_update`;
+    expect(acl).toEqual({ role_name: roleName, membership_update: false, buyer_update: false });
+    relayDb = runtime;
+
+    const question = "Restricted relay synthetic question";
+    const answer = "Restricted relay synthetic answer";
+    await ask(first, question, buyer);
+    await drain();
+    const questionDelivery = record(tokenFor(first, true), question, merchantId);
+
+    const replyUpdateId = ++seq;
+    const reply = { reply: questionDelivery, merchantBot: true, updateId: replyUpdateId };
+    expect(await message(first, merchantId, answer, reply)).toBe("processed");
+    await drain();
+    const answerDelivery = record(tokenFor(first, false), answer, buyer.providerUserId);
+
+    expect(await message(first, merchantId, answer, reply)).toBe("duplicate");
+    await drain();
+
+    const [thread] = await runtime.select().from(conversations).where(and(
+      eq(conversations.storeId, first.storeId), eq(conversations.buyerId, buyer.id)));
+    const messages = await runtime.select().from(conversationMessages).where(and(
+      eq(conversationMessages.storeId, first.storeId), eq(conversationMessages.conversationId, thread.id),
+    )).orderBy(conversationMessages.seq);
+    expect(messages).toMatchObject([
+      { senderRole: "buyer", senderBuyerId: buyer.id, text: question, parentId: null },
+      { senderRole: "merchant", senderUserId: first.user.id, text: answer, parentId: messages[0].id },
+    ]);
+
+    const deliveries = await runtime.select().from(conversationDeliveries).where(and(
+      eq(conversationDeliveries.storeId, first.storeId), eq(conversationDeliveries.conversationId, thread.id),
+    )).orderBy(conversationDeliveries.recipientRole);
+    expect(deliveries).toMatchObject([
+      { messageId: messages[1].id, recipientRole: "buyer", status: "sent", attempts: 1, externalMessageId: String(answerDelivery.id) },
+      { messageId: messages[0].id, recipientRole: "merchant", status: "sent", attempts: 1, externalMessageId: String(questionDelivery.id) },
+    ]);
+
+    const mappings = await runtime.select().from(conversationTelegramMessages).where(and(
+      eq(conversationTelegramMessages.storeId, first.storeId), eq(conversationTelegramMessages.conversationId, thread.id),
+      eq(conversationTelegramMessages.direction, "delivered"),
+    ));
+    expect(mappings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ messageId: messages[0].id, telegramMessageId: String(questionDelivery.id), chatId: merchantId, viewerRole: "merchant" }),
+      expect.objectContaining({ messageId: messages[1].id, telegramMessageId: String(answerDelivery.id), chatId: buyer.providerUserId, viewerRole: "buyer" }),
+    ]));
+    expect(attempts.filter(item => item.text.includes(question) && item.chatId === merchantId)).toHaveLength(1);
+    expect(attempts.filter(item => item.text.includes(answer))).toHaveLength(1);
+  } finally {
+    relayDb = db;
+    await client.end({ timeout: 5 });
+    await db.execute(sql`drop owned by ${role}`);
+    await db.execute(sql`drop role ${role}`);
+  }
 });
 
 test("C03/C04/C06/C07/C08/C11/C17: interleaved buyer threads on two routes use exact parents", async () => {

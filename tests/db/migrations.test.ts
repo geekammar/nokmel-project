@@ -42,7 +42,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 38, tag: "0038_merchant_viewer_role" } as const;
+const latestMigration = { idx: 40, tag: "0040_scoped_channel_buyers" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -109,9 +109,12 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   expect(journal.entries).toHaveLength(fullMigrationCount);
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
-  const hash = createHash("sha256")
-    .update(await readFile(join(migrations, `${latestMigration.tag}.sql`), "utf8"))
-    .digest("hex");
+  const viewerAndLocks = journal.entries.slice(38);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers"]);
+  const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
+    hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
+    createdAt: String(when),
+  })));
 
   const legacy = await mkdtemp(join(tmpdir(), "nokmel-viewer-upgrade-"));
   try {
@@ -139,10 +142,10 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
         select hash, created_at::text as "createdAt" from drizzle.__drizzle_migrations order by id
       `);
       const priorLedger = await ledger();
-      expect(priorLedger).toHaveLength(latestMigration.idx);
+      expect(priorLedger).toHaveLength(38);
       const before = await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`);
       await migrateDatabase(database.url, migrations);
-      expect(await ledger()).toEqual([...priorLedger, { hash, createdAt: String(latest.when) }]);
+      expect(await ledger()).toEqual([...priorLedger, ...newLedger]);
       expect(await roles()).toEqual(["owner", "member", "viewer"]);
       expect(await db.execute(sql`select to_jsonb(m) as row from memberships m order by id`)).toEqual(before);
       expect(await listStoresForMerchant(db, member)).toMatchObject([{ id: fixture.second.storeId, role: "member" }]);
@@ -1548,11 +1551,14 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
 
     await adminDb.db.execute(sql.raw(`create role "${roleName}" noinherit login`));
     await adminDb.db.execute(sql.raw(`grant usage on schema public to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant usage on schema nokmel_private to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant execute on function nokmel_private.lock_membership(uuid, uuid) to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant select on public.memberships to "${roleName}"`));
     await adminDb.db.execute(sql.raw(`grant select, update (status) on table public.users to "${roleName}"`));
     await adminDb.db.execute(
       sql.raw(
         `grant select, insert, update, delete on table
-          public.stores, public.memberships, public.operation_keys,
+          public.stores, public.operation_keys,
           public.channel_connections, public.channel_link_attempts,
           public.managed_bot_attempts, public.notification_bots
         to "${roleName}"`,

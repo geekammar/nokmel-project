@@ -6,6 +6,7 @@ import {
   type ChannelConnection, type NotificationBot,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
+import { lockedBuyerRow } from "@/db/channel-buyer-lock";
 import {
   appendReply, conversationsEnabled, getConversation, getConversationMessage, listMessages, openOrReuseAndAppend, retryRejectedReply,
   type ContextRef, type ConversationActor, type MessageView, type SenderRole,
@@ -118,14 +119,18 @@ async function readViewer(tx: Transaction, bot: ActiveBot, action: NonNullable<T
     };
   }
   if (bot.route !== "store_bot" || viewer.bindingId !== null) throw badReply();
-  const [buyer] = await tx.select({
-    id: channelBuyers.id, locale: channelBuyerSessions.locale,
-  }).from(channelBuyers).innerJoin(channelBuyerSessions, and(
-    eq(channelBuyerSessions.storeId, channelBuyers.storeId), eq(channelBuyerSessions.buyerId, channelBuyers.id),
-  )).where(and(
-    eq(channelBuyers.storeId, bot.storeId), eq(channelBuyers.connectionId, bot.botId),
-    eq(channelBuyers.providerBotId, bot.providerBotId), eq(channelBuyers.providerUserId, endpoint.telegramUserId),
-  )).for("share", { of: channelBuyers });
+  // Lock the candidate, then match the entire current provider identity.
+  const [buyer] = await tx.execute<{ id: string; locale: "ar" | "en" }>(sql`
+    SELECT locked.id, session.locale
+    FROM public.channel_buyers AS candidate
+    CROSS JOIN LATERAL ${lockedBuyerRow(bot.storeId, sql`candidate.id`)} AS locked
+    JOIN public.channel_buyer_sessions AS session ON session.store_id = ${bot.storeId}::uuid
+      AND session.buyer_id = locked.id AND session.connection_id = ${bot.botId}::uuid
+    WHERE candidate.store_id = ${bot.storeId}::uuid AND candidate.connection_id = ${bot.botId}::uuid
+      AND candidate.provider_bot_id = ${bot.providerBotId} AND candidate.provider_user_id = ${endpoint.telegramUserId}
+      AND locked.connection_id = ${bot.botId}::uuid AND locked.provider_bot_id = ${bot.providerBotId}
+      AND locked.provider_user_id = ${endpoint.telegramUserId}
+  `);
   if (!buyer) throw badReply();
   return {
     actorId: buyer.id,
