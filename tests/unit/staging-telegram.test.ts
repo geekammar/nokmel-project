@@ -171,7 +171,7 @@ describe("protected Staging Telegram pilot", () => {
 
   test("pinned app-auth and separately verified Telegram ingress remain independent", () => {
     configure();
-    const host = "staging.example.onrender.com";
+    const host = "staging-shadow.onrender.com";
     const origin = "https://" + host;
     vi.stubEnv("APP_ORIGIN", origin);
     vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", "app-auth");
