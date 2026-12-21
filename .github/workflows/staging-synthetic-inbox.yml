@@ -1,0 +1,100 @@
+name: Isolated Staging synthetic inbox
+run-name: 'Staging synthetic inbox: ${{ inputs.operation }}'
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read-only plan, or apply the inbox fixture after an approved successful plan
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+      plan_run_id:
+        description: Required only for apply (successful plan run on this same revision)
+        type: string
+        required: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: nokmel-isolated-staging-database-migration
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: github.repository_id == '1476948305' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '194697160' && github.run_attempt == '1'
+    environment: nokmel-staging-synthetic-inbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: 8f864473889cf14ddf36831c0bdda9a16de7d543
+      STAGE: https://nokmel-rnd02c-staging.onrender.com
+      OPERATION: ${{ inputs.operation }}
+    steps:
+      - name: Verify runtime, reviewed CI, prior plan and native approval
+        shell: bash
+        env:
+          GH_READ: ${{ github.token }}
+          PLAN_RUN: ${{ inputs.plan_run_id }}
+          # Only set in the protected environment after independently checking
+          # this deployment's one-store flags and authenticated no-egress checks.
+          REVIEWED_RUNTIME: ${{ vars.NOKMEL_INBOX_VERIFIED_RUNTIME_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" == "$REVIEWED_RUNTIME" && -n "$GH_READ" && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          api() {
+            printf 'Authorization: Bearer %s\n' "$GH_READ" | curl -q --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 30 -H @- -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/geekammar/nokmel-project/actions/runs/$1"
+          }
+          api "$GITHUB_RUN_ID/approvals" | jq -e 'type=="array" and length==1 and .[0].state=="approved" and .[0].user.id==194697160 and .[0].user.type=="User" and ([.[0].environments[].name]==["nokmel-staging-synthetic-inbox"])' >/dev/null
+          api 50819858333 | jq -e --arg sha "$SOURCE" '.repository.id==1476948305 and .workflow_id==434929661 and .head_sha==$sha and .event=="push" and .head_branch=="main" and .conclusion=="success"' >/dev/null
+          api '50819858333/jobs?per_page=100' | jq -e --arg sha "$SOURCE" '.total_count==5 and ([.jobs[]|select(.head_sha==$sha and .conclusion=="success")|.name]|sort)==["catalog","conversations","managed-bot","postgres","verify"]' >/dev/null
+          if [[ "$OPERATION" == apply ]]; then
+            [[ "$PLAN_RUN" =~ ^[1-9][0-9]*$ && "$PLAN_RUN" != "$GITHUB_RUN_ID" ]]
+            api "$PLAN_RUN" | jq -e --arg sha "$GITHUB_SHA" '.repository.id==1476948305 and .head_repository.id==1476948305 and .actor.id==194697160 and .run_attempt==1 and .event=="workflow_dispatch" and .head_branch=="main" and .head_sha==$sha and .path==".github/workflows/staging-synthetic-inbox.yml" and .display_title=="Staging synthetic inbox: plan" and .conclusion=="success"' >/dev/null
+            api "$PLAN_RUN/jobs" | jq -e '.total_count==1 and .jobs[0].conclusion=="success" and any(.jobs[0].steps[]; .name=="Run inbox-only fixture" and .conclusion=="success")' >/dev/null
+          else
+            [[ "$OPERATION" == plan && -z "$PLAN_RUN" ]]
+          fi
+          curl -q --proto '=https' --tlsv1.2 -fsS --max-time 45 "$STAGE/api/healthz" | jq -e --arg sha "$SOURCE" '.service=="nokmel" and .status=="ok" and .sha==$sha' >/dev/null
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 8f864473889cf14ddf36831c0bdda9a16de7d543
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.24.0
+      - name: Install pinned fixture dependencies without secrets
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE" ]]
+          corepack pnpm@11.25.0 install --frozen-lockfile --ignore-scripts --prod=false
+      - name: Run inbox-only fixture
+        shell: bash
+        env:
+          # Use a dedicated, protected Environment secret. No production,
+          # manager bot, web-runtime or existing migration credentials here.
+          DATABASE_MIGRATION_URL: ${{ secrets.NOKMEL_INBOX_STAGING_MIGRATOR_URL }}
+          EXPECTED_HOST: ${{ vars.NOKMEL_INBOX_STAGING_DB_HOST }}
+          NODE_ENV: production
+          APP_ORIGIN: https://nokmel-rnd02c-staging.onrender.com
+          NOKMEL_STAGING_FIXTURE_EXPECTED_ORIGIN: https://nokmel-rnd02c-staging.onrender.com
+          NOKMEL_DEPLOYMENT_ENV: staging
+          NOKMEL_STAGING_ACCESS_ENABLED: 'true'
+          NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS: 'true'
+          CONVERSATIONS_ENABLED: 'true'
+          NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID: 58b86706-ffac-446d-9d2f-c79896bf08df
+          CONVERSATIONS_PILOT_STORE_IDS: 58b86706-ffac-446d-9d2f-c79896bf08df
+          NOKMEL_STAGING_FIXTURE_STORE_NAME: 'روح وريحان للعطور'
+        run: |
+          set -euo pipefail
+          [[ -n "$EXPECTED_HOST" && -n "$DATABASE_MIGRATION_URL" ]]
+          export NOKMEL_STAGING_FIXTURE_EXPECTED_DATABASE_TARGET="$EXPECTED_HOST/nokmel_staging_clean"
+          node --input-type=module <<'NODE'
+          try {
+            const { validateTransport } = await import("./scripts/ops/staging-0039/run.mts");
+            validateTransport(process.env.DATABASE_MIGRATION_URL, { host: process.env.EXPECTED_HOST,
+              database: "nokmel_staging_clean", migrator: "nokmel_migrator", runtime: "nokmel_render_staging" });
+          } catch { console.error("Isolated Stage target/transport validation failed."); process.exit(1); }
+          NODE
+          args=()
+          if [[ "$OPERATION" == apply ]]; then args=(--apply); elif [[ "$OPERATION" != plan ]]; then exit 1; fi
+          node --conditions=react-server --import tsx scripts/seed-render-staging-synthetic.ts "${args[@]}"
