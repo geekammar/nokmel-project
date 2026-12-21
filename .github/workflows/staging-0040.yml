@@ -54,13 +54,23 @@ jobs:
           persist-credentials: false
       - name: Verify exact reviewed Foundation jobs
         shell: bash
+        env:
+          GH_RUN_TOKEN: ${{ github.token }}
         run: |
+          set +x
           set -euo pipefail
+          [[ -n "$GH_RUN_TOKEN" ]]
           run_url="https://api.github.com/repos/geekammar/nokmel-project/actions/runs/50665902156"
           head="f5c25920fe5513f20d2d73e301052b92bb646345"
-          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url" |
+          fetch_pinned_ci() {
+            printf 'Authorization: Bearer %s\n' "$GH_RUN_TOKEN" |
+              curl -q --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 --header @- \
+                --header 'Accept: application/vnd.github+json' \
+                --header 'X-GitHub-Api-Version: 2026-03-10' "$run_url$1"
+          }
+          fetch_pinned_ci '' |
             jq -e --arg head "$head" '.repository.id == 1476948305 and .workflow_id == 434929661 and .name == "Foundation CI" and .head_sha == $head and .event == "pull_request" and .status == "completed" and .conclusion == "success"' >/dev/null
-          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url/jobs?per_page=100" |
+          fetch_pinned_ci '/jobs?per_page=100' |
             jq -e --arg head "$head" '.total_count == 5 and ([.jobs[] | select(.head_sha == $head and .status == "completed" and .conclusion == "success") | .name] | sort) == ["catalog","conversations","managed-bot","postgres","verify"]' >/dev/null
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
