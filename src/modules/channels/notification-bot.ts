@@ -380,6 +380,7 @@ export async function startNotificationBotLink(
       .for("update")
       .limit(1);
 
+    if (staging && existingBot) throw new AppError("conflict", 409);
     if (existingBot?.status === "active" && !rotate) {
       throw new AppError("notification_bot_already_active", 409);
     }

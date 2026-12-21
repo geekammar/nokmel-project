@@ -77,6 +77,9 @@ export function isStagingTelegramEdgePost(pathname: string, method?: string, edg
 export function isDeniedStagingTelegramDashboardRoute(pathname: string) {
   if (managedApi.test(pathname)) return true;
   const matched = manualApi.exec(pathname);
+  // Post-effect unlink uses a separately reviewed operator recovery, never a
+  // normal app-role identity rewrite in the isolated pilot.
+  if (matched && pathname.endsWith("/disconnect")) return true;
   if (!matched) return false;
   return stagingTelegramPilot()?.storeId !== matched[1];
 }

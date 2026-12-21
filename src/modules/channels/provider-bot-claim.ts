@@ -1,5 +1,6 @@
+import { usesHostedStagingTelegramBoundary } from "@/shared/staging-telegram";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { channelConnections, notificationBots, providerBotClaims } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { AppError } from "../identity";
@@ -354,6 +355,20 @@ export async function handleClaimOnRowRewriteOrDisconnect(
  * target-row locks (`stores` -> `managed_bot_attempts` -> `channel_connections`/
  * `notification_bots` -> `provider_bot_claims`), never across external HTTP.
  */
+async function setStagingTargetIdentity(tx: Transaction, input: {
+  mode: "bind" | "clear"; role: ProviderBotClaimRole; storeId: string; rowId: string;
+  providerBotId: string; nonce: string; generation: number; fingerprint: string;
+}) {
+  const [outcome] = await tx.execute<{ applied: boolean }>(sql`
+    select nokmel_private.set_staging_telegram_target_identity(
+      ${input.mode}::text, ${input.storeId}::uuid, ${input.role}::text, ${input.rowId}::uuid,
+      ${input.providerBotId}::text, ${input.nonce}::uuid, ${input.generation}::integer,
+      ${input.fingerprint}::text
+    ) as applied
+  `);
+  if (!outcome?.applied) throw new AppError("conflict", 409);
+}
+
 export async function reserveProviderBotClaim(
   tx: Transaction,
   input: {
@@ -531,10 +546,16 @@ export async function reserveProviderBotClaim(
   }
 
   if (!input.skipOwnRowUpdate) {
+    const staging = usesHostedStagingTelegramBoundary();
+    if (staging) {
+      await setStagingTargetIdentity(tx, {
+        ...input, mode: "bind", nonce: claimNonce, fingerprint: configFingerprint,
+      });
+    }
     const [reserved] = await tx
       .update(own)
       .set({
-        providerBotId: input.providerBotId,
+        ...(staging ? {} : { providerBotId: input.providerBotId }),
         botUsername: input.botUsername,
         updatedAt: input.now,
       })
@@ -618,6 +639,35 @@ export async function releaseReservedClaimBeforeMutation(
     !claim.unresolvedExternalEffect &&
     (input.reservation.priorPhase === "none" || input.reservation.priorPhase === "reserved")
   ) {
+    if (
+      input.clearOwnBotId &&
+      ownRow &&
+      ownRow.webhookSecretHash === input.webhookSecretHash &&
+      ownRow.providerBotId === input.providerBotId
+    ) {
+      const staging = usesHostedStagingTelegramBoundary();
+      if (staging) {
+        await setStagingTargetIdentity(tx, {
+          ...input, mode: "clear", generation: claim.generation,
+          nonce: input.reservation.claimNonce, fingerprint: input.reservation.configFingerprint,
+        });
+      }
+      await tx
+        .update(own)
+        .set({
+          ...(staging ? {} : { providerBotId: null }),
+          botUsername: null,
+          updatedAt: input.now,
+        })
+        .where(
+          and(
+            eq(own.id, input.rowId),
+            eq(own.storeId, input.storeId),
+            eq(own.webhookSecretHash, input.webhookSecretHash),
+            staging ? isNull(own.providerBotId) : eq(own.providerBotId, input.providerBotId),
+          ),
+        );
+    }
     await tx
       .delete(providerBotClaims)
       .where(
@@ -627,28 +677,6 @@ export async function releaseReservedClaimBeforeMutation(
           eq(providerBotClaims.claimNonce, input.reservation.claimNonce),
         ),
       );
-    if (
-      input.clearOwnBotId &&
-      ownRow &&
-      ownRow.webhookSecretHash === input.webhookSecretHash &&
-      ownRow.providerBotId === input.providerBotId
-    ) {
-      await tx
-        .update(own)
-        .set({
-          providerBotId: null,
-          botUsername: null,
-          updatedAt: input.now,
-        })
-        .where(
-          and(
-            eq(own.id, input.rowId),
-            eq(own.storeId, input.storeId),
-            eq(own.webhookSecretHash, input.webhookSecretHash),
-            eq(own.providerBotId, input.providerBotId),
-          ),
-        );
-    }
     return;
   }
 
