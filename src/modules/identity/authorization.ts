@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database, Executor, Transaction } from "@/db/types";
 import { memberships, sessions, stores } from "@/db/schema";
 import { AppError } from "./errors";
@@ -40,6 +40,30 @@ export async function lockAdminSession(tx: Transaction, principal: Principal, fr
   return { factor, session, now };
 }
 
+// Only the private function takes the privileged membership row lock. Store
+// and user rows are still locked by the caller under its ordinary privileges.
+function lockedMembership(storeId: string, userId: string) {
+  return sql`nokmel_private.lock_membership(${storeId}::uuid, ${userId}::uuid)`;
+}
+
+type AccessRow = {
+  membershipId: string;
+  membershipStatus: typeof memberships.$inferSelect.status;
+  role: typeof memberships.$inferSelect.role;
+  storeId: string;
+  storeStatus: MerchantAccess["storeStatus"];
+};
+
+export async function hasLockedActiveOwner(db: Executor, storeId: string, userId: string) {
+  const rows = await db.execute(sql`
+    select m.id from ${lockedMembership(storeId, userId)} as m
+    join public.stores as s on s.id = m.store_id
+    join public.users as u on u.id = m.user_id
+    where m.role = 'owner' and m.status = 'active' and s.status <> 'suspended' and u.status = 'active'
+    for share of s, u`);
+  return rows.length > 0;
+}
+
 async function loadMerchantAccess(
   db: Executor,
   principal: Pick<Principal, "userId"> | null,
@@ -61,7 +85,11 @@ async function loadMerchantAccess(
     .innerJoin(stores, eq(stores.id, memberships.storeId))
     .where(and(eq(memberships.userId, principal.userId), eq(memberships.storeId, storeId)))
     .limit(1);
-  const [row] = await (lock ? query.for("share") : query);
+  const [row] = lock ? await db.execute<AccessRow>(sql`
+    select m.id as "membershipId", m.status as "membershipStatus", m.role,
+           s.id as "storeId", s.status as "storeStatus"
+    from ${lockedMembership(storeId, principal.userId)} as m
+    join public.stores as s on s.id = m.store_id for share of s`) : await query;
 
   if (!row) throw new AppError("forbidden", 403);
   if (row.membershipStatus !== "active") throw new AppError("membership_revoked", 403);
