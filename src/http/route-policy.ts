@@ -1,5 +1,6 @@
 export type RoutePolicyInput = {
   pathname: string;
+  enforceCanonicalHost?: boolean;
   hostHeader?: string | null;
   forwardedHost?: string | null;
   forwardedProto?: string | null;
@@ -46,7 +47,7 @@ function exactHeaderValue(value: string | null | undefined): string | null {
  * for denial checks; they are never accepted as an authorization credential.
  */
 export function evaluateRoutePolicy(input: RoutePolicyInput): RoutePolicyDecision {
-  if (!isRouteHostRestricted(input.pathname)) {
+  if (!input.enforceCanonicalHost && !isRouteHostRestricted(input.pathname)) {
     return { protected: false, allowed: true, reason: "unprotected" };
   }
 

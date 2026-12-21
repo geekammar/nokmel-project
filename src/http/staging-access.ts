@@ -1,9 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
+import { isRouteHostRestricted } from "./route-policy";
 
 export type StagingAccessDecision = {
   required: boolean;
   allowed: boolean;
-  reason: "not_protected" | "development" | "disabled" | "authorized" | "unauthorized" | "integration_disabled" | "misconfigured";
+  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "misconfigured";
 };
 
 const DISABLED: StagingAccessDecision = {
@@ -40,6 +41,27 @@ function isRenderDeployment(): boolean {
   return !!process.env.RENDER_SERVICE_ID || process.env.RENDER === "true";
 }
 
+/** This opt-in may only remove Staging's outer browser challenge. */
+export function usesStagingBrowserAppAuth(): boolean {
+  return process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
+    process.env.NOKMEL_STAGING_BROWSER_ACCESS === "app-auth";
+}
+
+function validBrowserAppAuthPin(appOrigin: string): boolean {
+  const actualService = process.env.RENDER_SERVICE_ID;
+  const pinnedService = process.env.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID;
+  return !!actualService && /^srv-[a-z0-9]+$/.test(actualService) &&
+    actualService === pinnedService &&
+    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com$/.test(new URL(appOrigin).host);
+}
+
+function isBrowserAppSurface(pathname: string): boolean {
+  // Standalone landing and existing app-authorized page/API families only.
+  // Future public data/other routes do not inherit the exception.
+  return pathname === "/" || pathname === "/ar" || pathname === "/en" ||
+    isRouteHostRestricted(pathname);
+}
+
 function isExternalIntegrationRoute(pathname: string): boolean {
   return /^\/api\/(?:channels|internal\/notifications)(?:\/|$)/.test(pathname);
 }
@@ -63,8 +85,9 @@ function presentedCredential(authorization: string | null | undefined): Buffer |
 
 /**
  * HTTP Basic is an explicitly approved, development-only shared access gate.
- * It protects all dynamic application routes except the non-sensitive health
- * endpoint. It is not identity, authorization, or a network perimeter.
+ * It protects dynamic application routes by default, except public health.
+ * The pinned browser opt-in retains the Staging boundary and integration
+ * denial while deferring the permitted routes to their application auth.
  */
 export function evaluateStagingAccess(
   pathname: string,
@@ -111,7 +134,12 @@ export function evaluateStagingAccess(
 
   const username = process.env.NOKMEL_STAGING_ACCESS_USERNAME;
   const password = process.env.NOKMEL_STAGING_ACCESS_PASSWORD;
-  if (enabled !== "true" || !validStagingOrigin(process.env.APP_ORIGIN) || !validCredentials(username, password)) {
+  const origin = process.env.APP_ORIGIN;
+  const browserAccess = process.env.NOKMEL_STAGING_BROWSER_ACCESS;
+  const browserAppAuth = usesStagingBrowserAppAuth();
+  if (enabled !== "true" || !origin || !validStagingOrigin(origin) ||
+      (browserAccess !== undefined && !browserAppAuth) ||
+      (browserAppAuth ? !validBrowserAppAuthPin(origin) : !validCredentials(username, password))) {
     return { required: true, allowed: false, reason: "misconfigured" };
   }
 
@@ -126,6 +154,12 @@ export function evaluateStagingAccess(
   // when a browser has valid shared Staging credentials.
   if (isExternalIntegrationRoute(pathname)) {
     return { required: true, allowed: false, reason: "integration_disabled" };
+  }
+
+  if (browserAppAuth) {
+    return isBrowserAppSurface(pathname)
+      ? { required: true, allowed: true, reason: "app_auth" }
+      : { required: true, allowed: false, reason: "browser_route_disabled" };
   }
 
   const presented = presentedCredential(authorization);

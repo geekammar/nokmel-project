@@ -76,6 +76,25 @@ checks prevent direct-origin access. Before commercial launch, conduct a new
 security review and decide on production-grade access controls, secret
 rotation, monitoring, and externally reachable integration design.
 
+### Isolated browser acceptance with application sign-in
+
+Basic remains the default. For this owner-approved Staging session only,
+keep `NOKMEL_DEPLOYMENT_ENV=staging`, `NOKMEL_STAGING_ACCESS_ENABLED=true`,
+and the verified Render `APP_ORIGIN`. Set
+`NOKMEL_STAGING_BROWSER_ACCESS=app-auth` and
+`NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID` to that service's exact
+platform-provided `RENDER_SERVICE_ID`. Do not set these on Production.
+Keep existing Basic secrets for rollback; the opt-in does not expose them.
+HTTPS, the canonical host, merchant login, tenant/CSRF rules and Founder
+MFA remain required. Only the standalone landing and existing browser
+app families are handed through; unknown public routes, Telegram and the
+scheduler remain closed. Keep the environment synthetic-only: login
+entry points and fixture public media can be reached without Basic.
+Staging dynamic responses use no-store and noindex; these are not access
+controls. Check the deployed SHA, both login redirects, absence of a
+Basic challenge, wrong-host rejection and denied integrations. Remove the
+two browser settings to restore the original gate before rolling back.
+
 ### Synthetic store media upload acceptance
 
 Leave media disabled unless the owner asks to test uploads for the one approved
