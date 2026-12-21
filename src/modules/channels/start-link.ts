@@ -150,6 +150,7 @@ export async function startTelegramBotLink(
       .for("update")
       .limit(1);
     const existingConnection = current[0] ?? null;
+    if (staging && existingConnection) throw new AppError("conflict", 409);
     if (existingConnection?.status === "active") {
       throw new AppError("channel_already_connected", 409);
     }
