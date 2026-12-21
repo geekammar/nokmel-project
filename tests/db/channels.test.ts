@@ -1588,6 +1588,42 @@ test("webhook and link routes enforce the secret, body bound and approval gate",
   }
 });
 
+test("hosted Staging webhook only processes the approved store, bot and private test actor", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const pilot = await activeTenant(admin, "pilot", TOKEN_A, BOT_A, provider);
+  const other = await activeTenant(admin, "other", TOKEN_B, BOT_B, provider);
+  Object.entries({
+    NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "staging", NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    RENDER_SERVICE_ID: "srv-fixture", NOKMEL_STAGING_TELEGRAM_PILOT_SERVICE_ID: "srv-fixture",
+    NOKMEL_STAGING_TELEGRAM_PILOT: "true", NOKMEL_STAGING_TELEGRAM_PILOT_STORE_ID: pilot.storeId,
+    NOKMEL_STAGING_TELEGRAM_PILOT_STOREFRONT_BOT_ID: BOT_A.id,
+    NOKMEL_STAGING_TELEGRAM_PILOT_MERCHANT_BOT_ID: "900003",
+    NOKMEL_STAGING_TELEGRAM_PILOT_BUYER_ID: "500001", NOKMEL_STAGING_TELEGRAM_PILOT_MERCHANT_ID: "700001",
+    NOKMEL_STAGING_TELEGRAM_PILOT_EDGE_KEY: "b".repeat(43), TELEGRAM_WEBHOOK_ORIGIN: "https://ingress.test",
+    TELEGRAM_LINKING_APPROVED: "true", TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
+    TELEGRAM_MANAGED_BOTS_ENABLED: "false", TELEGRAM_DIRECT_CREATION_ENABLED: "false",
+    TELEGRAM_RICH_STOREFRONT_ENABLED: "false", TELEGRAM_QUANTITY_WIDGET_ENABLED: "false",
+    NOTIFICATION_SCHEDULER_APPROVED: "false", CONVERSATIONS_ENABLED: "true",
+    CONVERSATIONS_PILOT_STORE_IDS: pilot.storeId, NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS: "false",
+  }).forEach(([key, value]) => vi.stubEnv(key, value));
+  vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID", undefined);
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", undefined);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", undefined);
+
+  const message = (from: string) => privateMessage({ updateId: nextUpdateId(), from, text: "/start" });
+  const prior = provider.calls("sendMessage").length;
+  await expect(webhook(other.connectionId, other.secret, message("500001"), provider))
+    .rejects.toMatchObject({ code: "not_found" });
+  await expect(webhook(pilot.connectionId, "wrong-secret", message("500001"), provider))
+    .rejects.toMatchObject({ code: "webhook_unauthorized" });
+  await expect(webhook(pilot.connectionId, pilot.secret, message("500002"), provider)).resolves.toBe("ignored");
+  expect(provider.calls("sendMessage")).toHaveLength(prior);
+  expect(provider.lastMessageFor("500002")).toBeUndefined();
+  await expect(webhook(pilot.connectionId, pilot.secret, message("500001"), provider)).resolves.toBe("processed");
+  expect(provider.lastMessageFor("500001")).toBeDefined();
+});
+
 test("does not replace an existing external bot webhook", async () => {
   const admin = await adminPrincipal();
   const tenant = await createTenant(admin, "external");

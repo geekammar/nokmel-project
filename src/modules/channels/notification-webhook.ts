@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
 import { verifyChannelSecret, hashChannelSecret, decryptChannelSecret } from "./secret-box";
+import { isStagingTelegramPrivateUser, isStagingTelegramWebhookBot, usesHostedStagingTelegramBoundary } from "@/shared/staging-telegram";
 import { activeManagedOwner } from "./managed-bot-binding";
 import { createTelegramProvider } from "./telegram-api";
 import type { TelegramProvider } from "./telegram-provider";
@@ -81,7 +82,10 @@ export async function handleNotificationBotWebhook(
       ),
     )
     .limit(1);
-  if (!bot) throw new AppError("not_found", 404);
+  const staging = usesHostedStagingTelegramBoundary();
+  if (!bot || (staging && !isStagingTelegramWebhookBot("merchant", bot.storeId, bot.providerBotId))) {
+    throw new AppError("not_found", 404);
+  }
 
   const secretHeader = assertWebhookSecretHeader(input.secretHeader);
   if (!verifyChannelSecret(secretHeader, bot.webhookSecretHash)) {
@@ -89,6 +93,13 @@ export async function handleNotificationBotWebhook(
   }
 
   const update = parseTelegramUpdate(input.rawBody);
+  if (staging) {
+    const source = update.message ?? update.callbackQuery;
+    if (update.widgetQuery || !source || source.from.isBot || source.chat.type !== "private" ||
+        source.chat.id !== source.from.id || !isStagingTelegramPrivateUser("merchant", false, source.from.id)) {
+      return "ignored";
+    }
+  }
   const provider = input.provider ?? createTelegramProvider();
   // Managed assistants are private even if Telegram access settings are later changed.
   // Legacy manually connected notification bots keep their existing pairing policy.

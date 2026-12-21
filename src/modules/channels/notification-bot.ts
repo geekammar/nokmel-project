@@ -1,3 +1,5 @@
+import { preflightStagingManualTelegramBot } from "./staging-telegram-preflight";
+import { isStagingTelegramPrivateUser, isStagingTelegramWebhookBot, usesHostedStagingTelegramBoundary } from "@/shared/staging-telegram";
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -311,6 +313,10 @@ export async function startNotificationBotLink(
   const botToken = assertBotToken(input.botToken);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
+  const staging = await preflightStagingManualTelegramBot({
+    role: "merchant", storeId, owner: access.role === "owner", token: botToken, provider: input.provider,
+    existingConfigRecovery: input.rotate === true || !!input.managedProvisioningId || input.recoverExactConfig === true,
+  });
   const now = input.now ?? new Date();
   const rotate = input.rotate === true;
   const operation = `notifications.bot.link:${access.storeId}`;
@@ -536,7 +542,7 @@ export async function startNotificationBotLink(
     let providerBot: { id: string; username: string };
     try {
       providerBot = await input.provider.getMe({ token });
-      if (input.managedProvisioningId && providerBot.id !== botToken.split(":")[0]) {
+      if ((staging || input.managedProvisioningId) && providerBot.id !== botToken.split(":")[0]) {
         throw new AppError("channel_provider_error", 502);
       }
     } catch (error) {
@@ -573,7 +579,7 @@ export async function startNotificationBotLink(
 
     try {
       const previousUrl = await input.provider.getWebhookUrl({ token });
-      if (previousUrl && previousUrl !== currentBot.webhookUrl) {
+      if (previousUrl && (staging || previousUrl !== currentBot.webhookUrl)) {
         throw new AppError("notification_webhook_conflict", 409);
       }
     } catch (error) {
@@ -1006,6 +1012,8 @@ export async function testNotificationBot(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  const stagingTest = usesHostedStagingTelegramBoundary();
+  if (stagingTest && access.role !== "owner") throw new AppError("forbidden", 403);
   const operation = `notifications.bot.test:${access.storeId}`;
 
   type PreparedTest =
@@ -1091,6 +1099,11 @@ export async function testNotificationBot(
     });
     if (!recipient) throw new AppError("notification_bot_inactive", 409);
 
+    if (stagingTest && (!isStagingTelegramWebhookBot("merchant", storeId, recipient.providerBotId) ||
+      !isStagingTelegramPrivateUser("merchant", false, recipient.telegramChatId))) {
+      throw new AppError("notification_bot_inactive", 409);
+    }
+
     // Derive monotonic admission sequence and timestamp from prior test
     // operations (never `notificationBots.updatedAt`), so delayed completions
     // or unrelated writes can never regress ordering.
@@ -1128,6 +1141,9 @@ export async function testNotificationBot(
     // Snapshot the decrypted bot credential from the same locked row and
     // transaction that authorized the recipient.
     const token = notificationBotToken(bot);
+    if (stagingTest && token.split(":")[0] !== recipient.providerBotId) {
+      throw new AppError("notification_bot_inactive", 409);
+    }
     const claimed = await claimOperation(
       tx,
       actor!.userId,

@@ -47,6 +47,7 @@ export {
   dispatchBuyerIntentById,
   dispatchBuyerIntents,
   dispatchNotificationEvents,
+  dispatchStoreMerchantNotifications,
   emptyDispatchSummary,
   type NotificationDispatchSummary,
 } from "./dispatcher";

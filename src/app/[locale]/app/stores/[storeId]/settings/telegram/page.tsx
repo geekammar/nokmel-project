@@ -1,4 +1,5 @@
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
+import { stagingTelegramStoreEnabled } from "@/shared/staging-telegram";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -66,7 +67,7 @@ export default async function MerchantTelegramSettingsPage({
     storeStatus = settings.access.storeStatus;
     viewer = !isMerchantWriter(settings.access.role);
     const conversationsApplicable =
-      !isProtectedRenderStaging() && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
+      (!isProtectedRenderStaging() || stagingTelegramStoreEnabled(storeId)) && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
     const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
       getTelegramChannelStatus(db, principal, storeId),
       conversationsApplicable ? loadConversationRouteReadiness(db, storeId, undefined, principal.userId) : Promise.resolve(null),
@@ -88,8 +89,9 @@ export default async function MerchantTelegramSettingsPage({
   const channelNavigation = myStoreCopy[locale];
   const directCopy = directCreationCopy[locale];
   const readOnly = storeStatus === "suspended" || viewer;
-  const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
-  const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
+  const allowedTelegram = !isProtectedRenderStaging() || stagingTelegramStoreEnabled(storeId);
+  const telegramApproved = allowedTelegram && process.env.TELEGRAM_LINKING_APPROVED === "true";
+  const notificationBotApproved = allowedTelegram && process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
   const canUseDirectCreation = directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
   const directStorefront = canUseDirectCreation && telegramApproved && channelStatus.connection?.status !== "active";
   const directMerchant = canUseDirectCreation && notificationBotApproved && notifications.bot?.status !== "active";

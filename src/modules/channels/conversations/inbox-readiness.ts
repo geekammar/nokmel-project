@@ -1,4 +1,5 @@
 import { isProtectedRenderStaging, isSyntheticStagingConversation } from "@/shared/staging-conversations";
+import { stagingTelegramStoreEnabled } from "@/shared/staging-telegram";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   channelConnections,
@@ -154,7 +155,7 @@ export async function loadConversationRouteReadiness(
     bindings.find((binding) => route === "store_bot" ? binding.storeBotId !== null : binding.notificationBotId !== null) ??
     null;
 
-  const transportBlocked = isProtectedRenderStaging();
+  const transportBlocked = isProtectedRenderStaging() && !stagingTelegramStoreEnabled(storeId);
   const merchantRelayDisabled = transportBlocked || Boolean(policy?.merchantRelayDisabledAt);
   const storeBotFallbackEnabled = !transportBlocked && policy?.storeBotFallbackEnabled === true;
   const disabled = !featureEnabled || merchantRelayDisabled || store?.status !== "active";

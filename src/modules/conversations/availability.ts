@@ -1,4 +1,5 @@
-import { syntheticStagingConversationStore, usesStagingConversationPolicy } from "@/shared/staging-conversations";
+import { usesStagingConversationPolicy } from "@/shared/staging-conversations";
+import { approvedStagingConversationStore } from "@/shared/staging-conversation-store";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -13,8 +14,8 @@ export function allPreviewStoresEnabled(): boolean {
 /** Explicit store allowlist used by the normal pilot. */
 export function conversationPilotStores(): string[] {
   if (usesStagingConversationPolicy()) {
-    const fixture = syntheticStagingConversationStore();
-    return fixture ? [fixture] : [];
+    const approvedStore = approvedStagingConversationStore();
+    return approvedStore ? [approvedStore] : [];
   }
   if (process.env.CONVERSATIONS_ENABLED !== "true") return [];
   return [...new Set((process.env.CONVERSATIONS_PILOT_STORE_IDS ?? "")

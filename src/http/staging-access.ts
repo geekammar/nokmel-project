@@ -1,10 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { isRouteHostRestricted } from "./route-policy";
+import { isDeniedStagingTelegramDashboardRoute, isStagingTelegramEdgePost } from "@/shared/staging-telegram";
 
 export type StagingAccessDecision = {
   required: boolean;
   allowed: boolean;
-  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "misconfigured";
+  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "misconfigured" | "telegram_edge";
 };
 
 const DISABLED: StagingAccessDecision = {
@@ -93,6 +94,7 @@ export function evaluateStagingAccess(
   pathname: string,
   authorization: string | null | undefined,
   forwardedProto: string | null | undefined,
+  telegram?: { method: string; proof: string | null; query: string },
 ): StagingAccessDecision {
   if (!requiresStagingAccess(pathname)) {
     return { required: false, allowed: true, reason: "not_protected" };
@@ -150,9 +152,13 @@ export function evaluateStagingAccess(
     return { required: true, allowed: false, reason: "misconfigured" };
   }
 
-  // External ingress and scheduler traffic remain off during prelaunch even
-  // when a browser has valid shared Staging credentials.
-  if (isExternalIntegrationRoute(pathname)) {
+  // The browser mode cannot widen integrations. Separately commissioned
+  // Telegram ingress requires its own proof and the exact pilot POST path.
+  // The downstream handler still verifies the bot, tenant and private sender.
+  if (isStagingTelegramEdgePost(pathname, telegram?.method, telegram?.proof, telegram?.query)) {
+    return { required: true, allowed: true, reason: "telegram_edge" };
+  }
+  if (isExternalIntegrationRoute(pathname) || isDeniedStagingTelegramDashboardRoute(pathname)) {
     return { required: true, allowed: false, reason: "integration_disabled" };
   }
 
