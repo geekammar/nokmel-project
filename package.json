@@ -12,7 +12,7 @@
     "start": "next start",
     "lint": "eslint . && node --test tests/architecture.test.mjs",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run tests/unit",
+    "test": "node --test ops/staging-telegram-edge/worker.test.mjs && vitest run tests/unit",
     "test:db": "vitest run tests/db",
     "test:browser": "playwright test",
     "test:browser:catalog": "playwright test --project=catalog",
