@@ -57,7 +57,7 @@ jobs:
           curl -q --proto '=https' --tlsv1.2 -fsS --max-time 45 "$STAGE/api/healthz" | jq -e --arg sha "$SOURCE" '.service=="nokmel" and .status=="ok" and .sha==$sha' >/dev/null
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 8f864473889cf14ddf36831c0bdda9a16de7d543
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -65,36 +65,13 @@ jobs:
       - name: Install pinned fixture dependencies without secrets
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$SOURCE" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           corepack pnpm@11.25.0 install --frozen-lockfile --ignore-scripts --prod=false
       - name: Run inbox-only fixture
         shell: bash
         env:
           # Use a dedicated, protected Environment secret. No production,
           # manager bot, web-runtime or existing migration credentials here.
-          DATABASE_MIGRATION_URL: ${{ secrets.NOKMEL_INBOX_STAGING_MIGRATOR_URL }}
+          FIXTURE_DATABASE_URL: ${{ secrets.NOKMEL_INBOX_STAGING_FIXTURE_URL }}
           EXPECTED_HOST: ${{ vars.NOKMEL_INBOX_STAGING_DB_HOST }}
-          NODE_ENV: production
-          APP_ORIGIN: https://nokmel-rnd02c-staging.onrender.com
-          NOKMEL_STAGING_FIXTURE_EXPECTED_ORIGIN: https://nokmel-rnd02c-staging.onrender.com
-          NOKMEL_DEPLOYMENT_ENV: staging
-          NOKMEL_STAGING_ACCESS_ENABLED: 'true'
-          NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS: 'true'
-          CONVERSATIONS_ENABLED: 'true'
-          NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID: 58b86706-ffac-446d-9d2f-c79896bf08df
-          CONVERSATIONS_PILOT_STORE_IDS: 58b86706-ffac-446d-9d2f-c79896bf08df
-          NOKMEL_STAGING_FIXTURE_STORE_NAME: 'روح وريحان للعطور'
-        run: |
-          set -euo pipefail
-          [[ -n "$EXPECTED_HOST" && -n "$DATABASE_MIGRATION_URL" ]]
-          export NOKMEL_STAGING_FIXTURE_EXPECTED_DATABASE_TARGET="$EXPECTED_HOST/nokmel_staging_clean"
-          node --input-type=module <<'NODE'
-          try {
-            const { validateTransport } = await import("./scripts/ops/staging-0039/run.mts");
-            validateTransport(process.env.DATABASE_MIGRATION_URL, { host: process.env.EXPECTED_HOST,
-              database: "nokmel_staging_clean", migrator: "nokmel_migrator", runtime: "nokmel_render_staging" });
-          } catch { console.error("Isolated Stage target/transport validation failed."); process.exit(1); }
-          NODE
-          args=()
-          if [[ "$OPERATION" == apply ]]; then args=(--apply); elif [[ "$OPERATION" != plan ]]; then exit 1; fi
-          node --conditions=react-server --import tsx scripts/seed-render-staging-synthetic.ts "${args[@]}"
+        run: node scripts/ops/staging-inbox/run.mts
