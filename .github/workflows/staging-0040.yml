@@ -1,0 +1,70 @@
+name: Isolated Staging migration 0040
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect isolated Staging, or atomically apply reviewed 0040 and its two rights
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, apply]
+permissions:
+  contents: read
+concurrency:
+  group: nokmel-isolated-staging-database-migration
+  cancel-in-progress: false
+jobs:
+  operator:
+    if: github.repository_id == '1476948305' && github.ref == 'refs/heads/main' && github.ref_protected
+    # Before enabling: verify main-only branches (no tags), an independent
+    # required reviewer, prevent self-review, and admin bypass disabled.
+    environment: nokmel-staging-migration-0040
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify an independent native environment approval
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" == '1' &&
+             "$GITHUB_ACTOR_ID" =~ ^[0-9]+$ && "$GITHUB_ACTOR_ID" != '194697160' ]]
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 \
+            "https://api.github.com/repos/geekammar/nokmel-project/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e 'length == 1 and .[0].state == "approved" and .[0].user.id == 194697160 and .[0].user.type == "User" and ([.[0].environments[].name] == ["nokmel-staging-migration-0040"])' >/dev/null
+      - name: Check out reviewed default-branch operator
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read immutable reviewed migration files only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: f5c25920fe5513f20d2d73e301052b92bb646345
+          path: reviewed-migration
+          sparse-checkout: /drizzle/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify exact reviewed Foundation jobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_url="https://api.github.com/repos/geekammar/nokmel-project/actions/runs/50665902156"
+          head="f5c25920fe5513f20d2d73e301052b92bb646345"
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url" |
+            jq -e --arg head "$head" '.repository.id == 1476948305 and .workflow_id == 434929661 and .name == "Foundation CI" and .head_sha == $head and .event == "pull_request" and .status == "completed" and .conclusion == "success"' >/dev/null
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 20 "$run_url/jobs?per_page=100" |
+            jq -e --arg head "$head" '.total_count == 5 and ([.jobs[] | select(.head_sha == $head and .status == "completed" and .conclusion == "success") | .name] | sort) == ["catalog","conversations","managed-bot","postgres","verify"]' >/dev/null
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.24.0
+      - name: Install only existing locked operator dependencies
+        run: npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --prefix scripts/ops/staging-0039
+      - name: Execute guarded Staging operator
+        env:
+          NOKMEL_STAGE_0040_OPERATION: ${{ inputs.operation }}
+          NOKMEL_STAGE_0040_DB_HOST: ${{ secrets.NOKMEL_STAGE_0040_DB_HOST }}
+          NOKMEL_STAGE_0040_DB_NAME: ${{ secrets.NOKMEL_STAGE_0040_DB_NAME }}
+          NOKMEL_STAGE_0040_MIGRATOR: ${{ secrets.NOKMEL_STAGE_0040_MIGRATOR }}
+          NOKMEL_STAGE_0040_RUNTIME_ROLE: ${{ secrets.NOKMEL_STAGE_0040_RUNTIME_ROLE }}
+          NOKMEL_STAGE_0040_MIGRATION_URL: ${{ secrets.NOKMEL_STAGE_0040_MIGRATION_URL }}
+        run: node scripts/ops/staging-0039/run-0040.mts
