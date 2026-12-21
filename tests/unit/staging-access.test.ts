@@ -223,3 +223,21 @@ test("the browser opt-in has no effect in Production", () => {
   const result = proxy(browserRequest("/ar/admin/login"));
   expect(result.headers.get("x-robots-tag")).toBeNull();
 });
+
+test.each([
+  "/api/channels/managed/telegram/storefront/webhook",
+  "/api/channels/managed/telegram/merchant/webhook",
+  "/api/channels/telegram/020fdf80-442e-499a-900b-06137103812c/webhook",
+  "/api/channels/notification/telegram/020fdf80-442e-499a-900b-06137103812c/webhook",
+])("a Staging relay proof cannot activate %s before app-side authorization is implemented", (path) => {
+  configureAppAuth();
+  const result = proxy(new NextRequest("https://" + appAuthHost + path, {
+    method: "POST", body: "{}", headers: {
+      host: appAuthHost, "x-forwarded-proto": "https",
+      "x-nokmel-staging-telegram-edge": "P".repeat(43),
+      "x-telegram-bot-api-secret-token": "T".repeat(43),
+    },
+  }));
+  expect(result.status).toBe(404);
+  expect(result.headers.get("x-middleware-next")).toBeNull();
+});
