@@ -31,6 +31,22 @@ test("isolated inbox fixture denies a wrong database, grants no table access and
     await client`insert into public.memberships (store_id,user_id,role)
       values (${fixtureStore},${owner.id},'owner')`;
     await client.unsafe(body).simple();
+    const acl = readFileSync(new URL("../../scripts/ops/staging-inbox/preflight.sql", import.meta.url), "utf8");
+    const checkAcl = () => client.begin(async tx => {
+      await tx.unsafe(`set local session authorization "${role}"`);
+      await tx`set local search_path = pg_catalog, pg_temp`;
+      return tx.unsafe(acl, [tmp.name, role, new URL(tmp.url).username]);
+    });
+    const installedBody = body.match(/AS \$fixture\$([\s\S]*?)\$fixture\$;/)?.[1];
+    if (!installedBody) throw new Error("Expected exact fixture body");
+    expect((await checkAcl()).map(row => row.source)).toEqual([installedBody]);
+    await client.unsafe(`grant select (id) on public.stores to "${role}"`);
+    expect(await checkAcl()).toEqual([]);
+    await client.unsafe(`revoke select (id) on public.stores from "${role}"`);
+    await client`grant execute on function nokmel_private.seed_staging_inbox_once(boolean) to public`;
+    expect(await checkAcl()).toEqual([]);
+    await client`revoke execute on function nokmel_private.seed_staging_inbox_once(boolean) from public`;
+    expect((await checkAcl()).map(row => row.source)).toEqual([installedBody]);
     const run = (apply: boolean, readOnly = !apply) => client.begin(async tx => {
       if (readOnly) await tx`set transaction read only`;
       await tx.unsafe(`set local session authorization "${role}"`);

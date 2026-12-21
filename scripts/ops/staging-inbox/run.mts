@@ -33,6 +33,7 @@ async function main() {
   const setup = readFileSync(new URL("./install.sql", import.meta.url), "utf8");
   const source = setup.match(/AS \$fixture\$([\s\S]*?)\$fixture\$;/)?.[1];
   if (!source) fail();
+  const acl = readFileSync(new URL("./preflight.sql", import.meta.url), "utf8");
   const client = postgres(url, { max: 1, prepare: false, connect_timeout: 8, channel_binding: "require",
     onnotice: () => {}, ssl: { rejectUnauthorized: true, minVersion: "TLSv1.2",
       checkServerIdentity: (_name, cert) => checkServerIdentity(host, cert) } });
@@ -42,36 +43,7 @@ async function main() {
       await tx`set local search_path = pg_catalog, pg_temp`;
       await tx`set local statement_timeout = '15s'`;
       await tx`set local lock_timeout = '3s'`;
-      const rows = await tx`
-        SELECT p.prosrc AS source
-        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles login_role ON login_role.rolname = current_user
-        WHERE current_database() = ${database} AND current_user = ${fixtureLogin} AND session_user = current_user
-          AND NOT login_role.rolsuper AND NOT login_role.rolcreatedb AND NOT login_role.rolcreaterole
-          AND NOT login_role.rolreplication AND NOT login_role.rolbypassrls
-          AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE m.member = login_role.oid)
-          AND NOT has_database_privilege(current_user, current_database(), 'CREATE')
-          AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
-          AND NOT has_schema_privilege(current_user, 'nokmel_private', 'CREATE')
-          AND NOT EXISTS (
-            SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname IN ('public','nokmel_private') AND c.relkind IN ('r','p','v','m','f')
-              AND (has_table_privilege(current_user,c.oid,'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-                OR has_any_column_privilege(current_user,c.oid,'SELECT, INSERT, UPDATE, REFERENCES'))
-          )
-          AND NOT EXISTS (
-            SELECT FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace ns ON ns.oid = f.pronamespace
-            WHERE ns.nspname = 'nokmel_private' AND f.oid <> p.oid
-              AND has_function_privilege(current_user, f.oid, 'EXECUTE')
-          )
-          AND p.oid = to_regprocedure('nokmel_private.seed_staging_inbox_once(boolean)')
-          AND p.proowner = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ${definer})
-          AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp'] AND p.prosecdef AND p.proisstrict
-          AND has_function_privilege(current_user,p.oid,'EXECUTE')
-          AND p.proacl IS NOT NULL
-          AND NOT EXISTS (
-            SELECT FROM aclexplode(p.proacl) g
-            WHERE g.grantee <> p.proowner AND (g.grantee <> login_role.oid OR g.is_grantable)
-          )`;
+      const rows = await tx.unsafe(acl, [database, fixtureLogin, definer]);
       if (rows.length !== 1 || rows[0]?.source !== source) fail();
       const [row] = await tx`select nokmel_private.seed_staging_inbox_once(${op === "apply"}::boolean) as result`;
       const answers = op === "plan" ? ["ready", "already-seeded"] : ["seeded", "already-seeded"];
