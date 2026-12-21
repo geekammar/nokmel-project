@@ -368,8 +368,11 @@ async function main() {
     await storeSelect.selectOption(storeValue);
     await linkForm.locator("input[name=confirm]").check();
     await linkForm.getByRole("button", { name: "Link store" }).click();
-    await expect(page.getByText("Store linked.", { exact: false })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Console linkable store", exact: true })).toBeVisible();
+    const linkedStorePanel = page.locator("section[aria-labelledby=merchant-store-title]");
+    await expect(linkedStorePanel.getByText("Store linked.", { exact: false })).toBeVisible();
+    const linkedStore = linkedStorePanel.getByRole("link", { name: "Console linkable store", exact: true });
+    await expect(linkedStore).toBeVisible();
+    await expect(linkedStore).toHaveAttribute("href", `/en/admin/stores/${storeValue}`);
     await shot(page, "profile-overview-320-en");
 
     stage = "notes and support summary";
