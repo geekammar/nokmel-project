@@ -21,6 +21,7 @@ import {
 import { routeCallback, resumeConversationShopping, routeCallbackData, routeMedia, routeText, type SessionPatch } from "./route-browse";
 import { routeQuantityRequest } from "./route-quantity";
 import { decryptChannelSecret, verifyChannelSecret } from "./secret-box";
+import { isStagingTelegramPrivateUser, isStagingTelegramWebhookBot, usesHostedStagingTelegramBoundary } from "@/shared/staging-telegram";
 import type { TelegramProvider } from "./telegram-provider";
 import { parseStartCommand, parseTelegramUpdate, type TelegramUpdate } from "./telegram-update";
 import {
@@ -191,7 +192,11 @@ export async function handleTelegramWebhook(
   if (rawLength > WEBHOOK_BODY_MAX_BYTES) throw new AppError("webhook_invalid", 400);
 
   const connection = await loadConnection(db, connectionId);
-  if (!connection || connection.provider !== "telegram") throw new AppError("not_found", 404);
+  const staging = usesHostedStagingTelegramBoundary();
+  if (!connection || connection.provider !== "telegram" || (staging &&
+      !isStagingTelegramWebhookBot("storefront", connection.storeId, connection.providerBotId))) {
+    throw new AppError("not_found", 404);
+  }
 
   const secretHeader = assertWebhookSecretHeader(input.secretHeader);
   if (!verifyChannelSecret(secretHeader, connection.webhookSecretHash)) {
@@ -206,6 +211,9 @@ export async function handleTelegramWebhook(
     return "ignored";
   }
   assertTelegramProviderUserId(sender.id, "from");
+  if (staging && (update.widgetQuery || !isStagingTelegramPrivateUser("storefront", connection.status === "linking", sender.id))) {
+    return "ignored";
+  }
 
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "store_bot", row: connection }, update, provider: input.provider,
@@ -379,6 +387,7 @@ export async function handleTelegramWebhook(
     startMessageId,
     returnFromConversationMessageId: conversation === "recover_storefront" ? update.callbackQuery?.messageId : undefined,
     buyerTextMessageId,
+    scheduleMerchantAlert: input.scheduleConversationDelivery,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     confirmationMessageId: callback?.action === "confirm_cod" ? update.callbackQuery?.messageId : undefined,
     provider: input.provider,

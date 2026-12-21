@@ -74,12 +74,14 @@ import {
 } from "../../src/modules/channels";
 import { encryptChannelSecret } from "../../src/modules/channels/secret-box";
 import { createTelegramProvider } from "../../src/modules/channels/telegram-api";
+import { scheduleStagingOrderPlacedAlert } from "../../src/modules/channels/staging-order-alerts";
 import { formatChannelPrice } from "../../src/modules/channels/copy";
 import { recipientReader } from "../../src/modules/channels/conversations/relay-storage";
 import { resolveRecipient } from "../../src/modules/channels/conversations/recipients";
 import {
   dispatchBuyerIntents,
   dispatchNotificationEvents,
+  dispatchStoreMerchantNotifications,
   enqueueMerchantEventTx,
   getNotificationDeliveryOverview,
   recoverNotificationEvent,
@@ -1035,6 +1037,129 @@ test("merchant alerts stay store-scoped and the selected transport renders an au
       operationKey: randomUUID(),
     }),
   ).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("scoped merchant dispatch retries the selected alert without claiming other stores", async () => {
+  const admin = await adminPrincipal();
+  const pilot = await createStoreSetup(admin, "scoped-pilot");
+  const other = await createStoreSetup(admin, "scoped-other");
+  const provider = new FixtureProvider();
+  await linkNotificationBot(pilot.merchant, pilot.storeId, TOKEN_A, provider, { userId: "880101" });
+  await linkNotificationBot(other.merchant, other.storeId, TOKEN_B, provider, { userId: "880102" });
+  const now = new Date();
+  const otherEvent = (await enqueueTestEvent(other.storeId, {
+    dedupeKey: "scoped-other",
+    now: new Date(now.getTime() - 1_000),
+  }))!;
+  const pilotEvent = (await enqueueTestEvent(pilot.storeId, { dedupeKey: "scoped-pilot", now }))!;
+  const transport = new FixtureTransport();
+  const retryAt = new Date(now.getTime() + 180_000);
+  transport.merchantResults = [
+    { outcome: "retry", errorCode: "rate_limited", retryAfterAt: retryAt },
+    { outcome: "sent", providerMessageId: 9 },
+  ];
+  const base = { storeId: pilot.storeId, transport, limit: 1 };
+
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, storeId: "", now }))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, eventId: otherEvent.id, now }))
+    .resolves.toMatchObject({ eventsExamined: 0 });
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, now }))
+    .resolves.toMatchObject({ eventsExamined: 1, eventsRetried: 1 });
+  expect(await eventFor(pilot.storeId, pilotEvent.dedupeKey)).toMatchObject({
+    status: "failed", attempts: 1, nextAttemptAt: retryAt,
+  });
+
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, now: new Date(retryAt.getTime() - 1) }))
+    .resolves.toMatchObject({ eventsExamined: 0 });
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, eventId: pilotEvent.id, now: retryAt }))
+    .resolves.toMatchObject({ eventsExamined: 1, eventsSent: 1 });
+  await expect(dispatchStoreMerchantNotifications(db, { ...base, now: retryAt }))
+    .resolves.toMatchObject({ eventsExamined: 0 });
+  expect(await eventFor(pilot.storeId, pilotEvent.dedupeKey)).toMatchObject({ status: "sent", attempts: 2 });
+  expect(await eventFor(other.storeId, otherEvent.dedupeKey)).toEqual(otherEvent);
+  expect(transport.merchantCalls.map(call => call.event.storeId)).toEqual([pilot.storeId, pilot.storeId]);
+  expect(transport.buyerCalls).toHaveLength(0);
+
+  expect(await db.select({
+    storeId: notificationDeliveryAttempts.storeId,
+    eventId: notificationDeliveryAttempts.eventId,
+    attempt: notificationDeliveryAttempts.attempt,
+    outcome: notificationDeliveryAttempts.outcome,
+  }).from(notificationDeliveryAttempts).orderBy(notificationDeliveryAttempts.attempt)).toEqual([
+    { storeId: pilot.storeId, eventId: pilotEvent.id, attempt: 1, outcome: "retry" },
+    { storeId: pilot.storeId, eventId: pilotEvent.id, attempt: 2, outcome: "sent" },
+  ]);
+});
+
+test("post-commit staging COD sends only the exact pilot order alert through the fake provider", async () => {
+  const admin = await adminPrincipal();
+  const pilot = await createStoreSetup(admin, "pilot-order");
+  const provider = new FixtureProvider();
+  const merchantId = "880202";
+  const buyerId = "880201";
+  const storefrontBotId = "770011";
+  await linkNotificationBot(pilot.merchant, pilot.storeId, TOKEN_A, provider, { userId: merchantId });
+  const older = (await enqueueTestEvent(pilot.storeId, { dedupeKey: "pilot-older" }))!;
+  const { order } = await placeOrder(pilot);
+  const key = `order.placed:${order.id}`;
+  const queued: (() => Promise<void>)[] = [];
+  const input = {
+    schedule: (task: () => Promise<void>) => void queued.push(task),
+    connection: { storeId: pilot.storeId, providerBotId: storefrontBotId },
+    order, chatId: buyerId, provider, appOrigin: ORIGIN,
+  };
+  const settings: Record<string, string | undefined> = {
+    NODE_ENV: "production",
+    RENDER_SERVICE_ID: "fixture-render-service",
+    NOKMEL_DEPLOYMENT_ENV: "staging",
+    NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    NOKMEL_STAGING_TELEGRAM_PILOT: "true",
+    NOKMEL_STAGING_TELEGRAM_PILOT_SERVICE_ID: "fixture-render-service",
+    NOKMEL_STAGING_TELEGRAM_PILOT_STORE_ID: pilot.storeId,
+    NOKMEL_STAGING_TELEGRAM_PILOT_STOREFRONT_BOT_ID: storefrontBotId,
+    NOKMEL_STAGING_TELEGRAM_PILOT_MERCHANT_BOT_ID: BOT_A.id,
+    NOKMEL_STAGING_TELEGRAM_PILOT_BUYER_ID: buyerId,
+    NOKMEL_STAGING_TELEGRAM_PILOT_MERCHANT_ID: merchantId,
+    NOKMEL_STAGING_TELEGRAM_PILOT_EDGE_KEY: "x".repeat(43),
+    NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS: undefined,
+    NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID: undefined,
+    TELEGRAM_LINKING_APPROVED: "true",
+    TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
+    TELEGRAM_MANAGED_BOTS_ENABLED: "false",
+    TELEGRAM_DIRECT_CREATION_ENABLED: "false",
+    TELEGRAM_RICH_STOREFRONT_ENABLED: "false",
+    TELEGRAM_QUANTITY_WIDGET_ENABLED: "false",
+    TELEGRAM_STOREFRONT_MANAGER_TOKEN: undefined,
+    TELEGRAM_MERCHANT_MANAGER_TOKEN: undefined,
+    TELEGRAM_WEBHOOK_ORIGIN: "https://fixture-edge.example.test",
+    NOTIFICATION_SCHEDULER_APPROVED: "false",
+    CONVERSATIONS_ENABLED: "true",
+    CONVERSATIONS_PILOT_STORE_IDS: pilot.storeId,
+  };
+  const sentBefore = provider.sentTo(merchantId).length;
+  for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+  try {
+    scheduleStagingOrderPlacedAlert(db, { ...input, chatId: merchantId });
+    scheduleStagingOrderPlacedAlert(db, { ...input, order: { ...order, paymentMethod: "manual_wallet" } });
+    scheduleStagingOrderPlacedAlert(db, {
+      ...input, connection: { ...input.connection, providerBotId: "770012" },
+    });
+    expect(queued).toHaveLength(0);
+    scheduleStagingOrderPlacedAlert(db, input);
+    expect(queued).toHaveLength(1);
+    expect(provider.sentTo(merchantId)).toHaveLength(sentBefore);
+    expect((await eventFor(pilot.storeId, key))?.status).toBe("pending");
+
+    await queued[0]!();
+    await queued[0]!(); // A repeated background tick must not send the alert again.
+    expect(provider.sentTo(merchantId)).toHaveLength(sentBefore + 1);
+    expect(provider.sentTo(merchantId).at(-1)?.text).toContain(order.orderNumber);
+    expect(await eventFor(pilot.storeId, key)).toMatchObject({ status: "sent", attempts: 1 });
+    expect(await eventFor(pilot.storeId, older.dedupeKey)).toEqual(older);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test("merchant delivery fails closed without a current-generation test and resumes only after explicit recovery", async () => {

@@ -1,3 +1,4 @@
+import { preflightStagingManualTelegramBot } from "./staging-telegram-preflight";
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -84,6 +85,10 @@ export async function startTelegramBotLink(
   const botToken = assertBotToken(input.botToken);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
+  const staging = await preflightStagingManualTelegramBot({
+    role: "storefront", storeId, owner: access.role === "owner", token: botToken, provider: input.provider,
+    existingConfigRecovery: !!input.managedProvisioningId || input.recoverExactConfig === true,
+  });
   const now = input.now ?? new Date();
   const operation = `channel.telegram.link:${access.storeId}`;
   const allowWidgetQueries = process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
@@ -294,7 +299,7 @@ export async function startTelegramBotLink(
     let bot: { id: string; username: string };
     try {
       bot = await input.provider.getMe({ token });
-      if (input.managedProvisioningId && bot.id !== botToken.split(":")[0]) {
+      if ((staging || input.managedProvisioningId) && bot.id !== botToken.split(":")[0]) {
         throw new AppError("channel_provider_error", 502);
       }
     } catch (error) {
@@ -331,7 +336,7 @@ export async function startTelegramBotLink(
 
     try {
       const previousUrl = await input.provider.getWebhookUrl({ token });
-      if (previousUrl && previousUrl !== currentConnection.webhookUrl) {
+      if (previousUrl && (staging || previousUrl !== currentConnection.webhookUrl)) {
         throw new AppError("channel_webhook_conflict", 409);
       }
     } catch (error) {

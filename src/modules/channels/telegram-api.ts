@@ -1,4 +1,5 @@
 import { blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
+import { isStagingTelegramProviderCall, usesHostedStagingTelegramBoundary } from "@/shared/staging-telegram";
 import {
   TelegramProviderError,
   type TelegramManagerProvider,
@@ -95,6 +96,9 @@ async function call(
   classifyDelivery = false,
 ): Promise<unknown> {
   requireTelegramNetwork();
+  if (usesHostedStagingTelegramBoundary() && !isStagingTelegramProviderCall(token, method, payload)) {
+    throw new TelegramProviderError("provider_unavailable");
+  }
   let form: FormData | undefined;
   if (photo) {
     form = new FormData();

@@ -1,4 +1,5 @@
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
+import { stagingTelegramStoreEnabled } from "@/shared/staging-telegram";
 import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
 import {
   conversationDeliveries as deliveries, conversationTelegramMessages as mappings, conversations,
@@ -180,7 +181,7 @@ export type ScheduleConversationDelivery = (task: () => Promise<void>) => void;
 export async function deliverTelegramConversationMessage(
   db: Database, provider: TelegramProvider, storeId: string, messageId: string,
 ) {
-  if (isProtectedRenderStaging() || !conversationsEnabled(storeId)) return;
+  if ((isProtectedRenderStaging() && !stagingTelegramStoreEnabled(storeId)) || !conversationsEnabled(storeId)) return;
   try {
     for (let index = 0; index < 2; index++) {
       const job = await claimDelivery(db, { storeId, messageId });
