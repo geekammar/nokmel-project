@@ -1,13 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertFounderDestination, FOUNDER_RETURN_CONTEXT_HEADER } from "@/http/return-path";
 import { evaluateRoutePolicy } from "@/http/route-policy";
-import { evaluateStagingAccess } from "@/http/staging-access";
+import { evaluateStagingAccess, usesStagingBrowserAppAuth } from "@/http/staging-access";
 import { PREAUTH_COOKIE, preauthCookieOptions } from "@/shared/cookies";
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const appAuthStaging = usesStagingBrowserAppAuth() && pathname !== "/api/healthz";
   const routePolicy = evaluateRoutePolicy({
     pathname,
+    enforceCanonicalHost: appAuthStaging,
     hostHeader: request.headers.get("host"),
     forwardedHost: request.headers.get("x-forwarded-host"),
     forwardedProto: request.headers.get("x-forwarded-proto"),
@@ -15,7 +17,10 @@ export function proxy(request: NextRequest) {
   if (!routePolicy.allowed) {
     return NextResponse.json(
       { error: { code: "route_host_rejected" } },
-      { status: 403, headers: { "Cache-Control": "no-store" } },
+      { status: 403, headers: {
+        "Cache-Control": "no-store",
+        ...(appAuthStaging ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
+      } },
     );
   }
   const stagingAccess = evaluateStagingAccess(
@@ -26,14 +31,21 @@ export function proxy(request: NextRequest) {
   if (!stagingAccess.allowed) {
     const misconfigured = stagingAccess.reason === "misconfigured";
     const integrationDisabled = stagingAccess.reason === "integration_disabled";
+    const browserRouteDisabled = stagingAccess.reason === "browser_route_disabled";
+    const hidden = integrationDisabled || browserRouteDisabled;
+    const code = misconfigured ? "staging_access_unavailable"
+      : integrationDisabled ? "staging_integration_disabled"
+      : browserRouteDisabled ? "staging_browser_route_disabled"
+      : "staging_access_required";
     return NextResponse.json(
-      { error: { code: misconfigured ? "staging_access_unavailable" : integrationDisabled ? "staging_integration_disabled" : "staging_access_required" } },
+      { error: { code } },
       {
-        status: misconfigured ? 503 : integrationDisabled ? 404 : 401,
+        status: misconfigured ? 503 : hidden ? 404 : 401,
         headers: {
           "Cache-Control": "no-store, private, max-age=0",
           Pragma: "no-cache",
-          ...(!misconfigured && !integrationDisabled ? { "WWW-Authenticate": 'Basic realm="Nokmel Prelaunch Staging", charset="UTF-8"' } : {}),
+          ...(appAuthStaging ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
+          ...(!misconfigured && !hidden ? { "WWW-Authenticate": 'Basic realm="Nokmel Prelaunch Staging", charset="UTF-8"' } : {}),
         },
       },
     );
@@ -69,6 +81,7 @@ export function proxy(request: NextRequest) {
   if (stagingAccess.required) {
     response.headers.set("Cache-Control", "no-store, private, max-age=0");
     response.headers.set("Pragma", "no-cache");
+    if (appAuthStaging) response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
 
   return response;

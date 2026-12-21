@@ -13,6 +13,8 @@ function configureStaging() {
   vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
   vi.stubEnv("NOKMEL_STAGING_ACCESS_USERNAME", username);
   vi.stubEnv("NOKMEL_STAGING_ACCESS_PASSWORD", password);
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", undefined);
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", undefined);
   vi.stubEnv("APP_ORIGIN", "https://staging.example.test");
   vi.stubEnv("RENDER_SERVICE_ID", undefined);
   vi.stubEnv("RENDER", undefined);
@@ -133,4 +135,91 @@ test("Proxy rejects integration ingress even with valid Staging credentials", ()
   expect(response.status).toBe(404);
   expect(response.headers.get("cache-control")).toContain("no-store");
   expect(response.headers.get("www-authenticate")).toBeNull();
+});
+
+const appAuthHost = "isolated-stage-fixture.onrender.com";
+const appAuthService = "srv-stagingtest";
+function configureAppAuth() {
+  configureStaging();
+  vi.stubEnv("APP_ORIGIN", "https://" + appAuthHost);
+  vi.stubEnv("RENDER_SERVICE_ID", appAuthService);
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", "app-auth");
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", appAuthService);
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_USERNAME", undefined);
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_PASSWORD", undefined);
+}
+
+function browserRequest(path: string, headers: Record<string, string> = {}) {
+  return new NextRequest("https://" + appAuthHost + path, {
+    headers: { host: appAuthHost, "x-forwarded-proto": "https", ...headers },
+  });
+}
+
+test.each(["/en/login", "/ar/admin/login", "/ar/admin/stores", "/en/app", "/api/auth/login", "/api/stores/store-1/settings", "/ar"])(
+  "app-auth hands %s to existing route handlers without Basic credentials",
+  (pathname) => {
+    configureAppAuth();
+    expect(evaluateStagingAccess(pathname, null, "https")).toEqual({
+      required: true, allowed: true, reason: "app_auth",
+    });
+    const result = proxy(browserRequest(pathname, { authorization: basic }));
+    expect(result.status).toBe(200);
+    expect(result.headers.get("x-middleware-next")).toBe("1");
+    expect(result.headers.get("www-authenticate")).toBeNull();
+    expect(result.headers.get("x-middleware-request-authorization")).toBeNull();
+    expect(result.headers.get("x-middleware-override-headers")?.split(",")).not.toContain("authorization");
+    expect(result.headers.get("cache-control")).toContain("no-store");
+    expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  },
+);
+
+test.each([
+  "/api/channels/telegram/connection/webhook",
+  "/api/channels/notification/telegram/bot/webhook",
+  "/api/channels/managed/telegram/storefront/webhook",
+  "/api/internal/notifications/scheduler",
+  "/api/public/catalog",
+  "/en/store/anything",
+])("app-auth does not open %s", (pathname) => {
+  configureAppAuth();
+  const result = proxy(browserRequest(pathname));
+  expect(result.status).toBe(404);
+  expect(result.headers.get("www-authenticate")).toBeNull();
+  expect(result.headers.get("cache-control")).toContain("no-store");
+  expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+});
+
+test.each([
+  ["missing pin", "NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", undefined],
+  ["different service", "RENDER_SERVICE_ID", "srv-different"],
+  ["missing runtime identity", "RENDER_SERVICE_ID", undefined],
+  ["disabled marker", "NOKMEL_STAGING_ACCESS_ENABLED", "false"],
+  ["typoed browser mode", "NOKMEL_STAGING_BROWSER_ACCESS", "app-only"],
+  ["non-Render origin", "APP_ORIGIN", "https://other.example.test"],
+  ["non-HTTPS origin", "APP_ORIGIN", "http://isolated-stage-fixture.onrender.com"],
+])("fails closed on app-auth %s", (_label, key, value) => {
+  configureAppAuth();
+  vi.stubEnv(key, value);
+  expect(evaluateStagingAccess("/ar/login", null, "https")).toMatchObject({
+    required: true, allowed: false, reason: "misconfigured",
+  });
+});
+
+test("app-auth retains HTTPS and rejects wrong hosts even for the landing", () => {
+  configureAppAuth();
+  expect(evaluateStagingAccess("/ar/login", null, null).allowed).toBe(false);
+  expect(evaluateStagingAccess("/ar/login", null, "http").allowed).toBe(false);
+  expect(proxy(browserRequest("/ar", { host: "other.example.test" })).status).toBe(403);
+  expect(proxy(browserRequest("/en/admin", { "x-forwarded-host": "other.example.test" })).status).toBe(403);
+});
+
+test("the browser opt-in has no effect in Production", () => {
+  configureAppAuth();
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "false");
+  expect(evaluateStagingAccess("/ar/login", null, null)).toMatchObject({
+    required: false, allowed: true, reason: "disabled",
+  });
+  const result = proxy(browserRequest("/ar/admin/login"));
+  expect(result.headers.get("x-robots-tag")).toBeNull();
 });
