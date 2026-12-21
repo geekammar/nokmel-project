@@ -103,13 +103,36 @@ const aclSql = `SELECT 'schema' AS scope, coalesce(r.rolname, 'PUBLIC') AS grant
     SELECT 'function', coalesce(r.rolname, 'PUBLIC'), pg_get_userbyid(a.grantor), a.privilege_type, a.is_grantable
     FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a
     LEFT JOIN pg_roles r ON r.oid=a.grantee WHERE p.oid=$2`;
+// The two documented Neon-managed roles inherently have schema USAGE via
+// PostgreSQL's broad data roles. Recognize only the reviewed provider topology;
+// explicit ACLs and private-function privileges are still checked below.
+// https://neon.com/docs/manage/roles#the-neonsuperuser-role
+const neonImplicitSchemaUsage = `(
+  rolname IN ('neon_superuser','neon_service') AND rolcanlogin = (rolname='neon_service')
+  AND rolcreaterole AND rolcreatedb AND rolreplication AND rolbypassrls
+  AND pg_has_role(oid, 'pg_read_all_data', 'USAGE') AND pg_has_role(oid, 'pg_write_all_data', 'USAGE')
+  AND NOT pg_has_role($3::name, rolname, 'MEMBER') AND NOT pg_has_role($3::name, rolname, 'SET')
+  AND EXISTS (
+    SELECT 1 FROM pg_roles admin_role
+    JOIN pg_roles grp ON grp.rolname='neon_superuser'
+    JOIN pg_roles svc ON svc.rolname='neon_service'
+    JOIN pg_auth_members reader ON reader.roleid='pg_read_all_data'::regrole AND reader.member=grp.oid
+      AND reader.grantor=admin_role.oid AND reader.inherit_option AND reader.admin_option
+    JOIN pg_auth_members writer ON writer.roleid='pg_write_all_data'::regrole AND writer.member=grp.oid
+      AND writer.grantor=admin_role.oid AND writer.inherit_option AND writer.admin_option
+    JOIN pg_auth_members service ON service.roleid=grp.oid AND service.member=svc.oid
+      AND service.grantor=admin_role.oid AND service.inherit_option AND NOT service.admin_option
+    WHERE admin_role.rolname='cloud_admin' AND admin_role.rolsuper AND admin_role.rolcanlogin
+  )
+)`;
 const effectiveSql = `SELECT rolname AS role,
     has_schema_privilege(oid, $1::oid, 'USAGE') AS usage,
     has_schema_privilege(oid, $1::oid, 'CREATE') AS create,
     has_function_privilege(oid, $2::oid, 'EXECUTE') AS exec,
     has_schema_privilege(oid, $1::oid, 'USAGE WITH GRANT OPTION') AS usage_delegate,
     has_function_privilege(oid, $2::oid, 'EXECUTE WITH GRANT OPTION') AS exec_delegate,
-    pg_has_role(oid, $3::name, 'SET') AS can_assume_runtime
+    pg_has_role(oid, $3::name, 'SET') AS can_assume_runtime,
+    ${neonImplicitSchemaUsage} AS neon_implicit_usage
     FROM pg_roles WHERE NOT rolsuper
       AND NOT (left(rolname,3)='pg_' AND NOT rolcanlogin) ORDER BY rolname`;
 
@@ -170,7 +193,8 @@ async function inspectLock(query: Query, ledger: number, body: string, { migrato
     if (r.role === migrator) continue;
     if (r.role === runtime) {
       if (r.create || r.usage_delegate || r.exec_delegate || r.usage !== granted || r.exec !== granted) fail("unexpected effective runtime privileges");
-    } else if (r.create || r.usage || r.exec || r.usage_delegate || r.exec_delegate || r.can_assume_runtime) {
+    } else if (r.create || r.usage !== (r.neon_implicit_usage === true) || r.exec ||
+      r.usage_delegate || r.exec_delegate || r.can_assume_runtime) {
       fail("unexpected effective role privileges");
     }
   }
@@ -281,5 +305,5 @@ async function main() {
 }
 
 if (import.meta.main) void main();
-export { operate, operatorBegin, readMigration, validateTransport };
+export { neonImplicitSchemaUsage, operate, operatorBegin, readMigration, validateTransport };
 export type { Begin, Query };

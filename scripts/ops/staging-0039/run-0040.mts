@@ -4,7 +4,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkServerIdentity } from "node:tls";
 import postgres from "postgres";
-import { operatorBegin, validateTransport, type Begin, type Query } from "./run.mts";
+import { neonImplicitSchemaUsage, operatorBegin, validateTransport, type Begin, type Query } from "./run.mts";
 
 const reviewed = {
   head: "f5c25920fe5513f20d2d73e301052b92bb646345",
@@ -136,7 +136,8 @@ async function inspect(q: Query, t: Target, source: Source): Promise<Phase> {
         has_function_privilege(oid,$2::oid,'EXECUTE') AS exec,
         has_schema_privilege(oid,$1::oid,'USAGE WITH GRANT OPTION') AS usage_delegate,
         has_function_privilege(oid,$2::oid,'EXECUTE WITH GRANT OPTION') AS exec_delegate,
-        pg_has_role(oid,$3::name,'SET') AS assumes_runtime
+        pg_has_role(oid,$3::name,'SET') AS assumes_runtime,
+        ${neonImplicitSchemaUsage} AS neon_implicit_usage
       FROM pg_roles WHERE NOT rolsuper AND NOT (left(rolname,3)='pg_' AND NOT rolcanlogin)
       ORDER BY rolname`, [schema.oid, r.oid, t.runtime]);
     if (!effective.some(role => role.role === t.runtime)) fail("runtime role missing");
@@ -144,7 +145,7 @@ async function inspect(q: Query, t: Target, source: Source): Promise<Phase> {
       if (a.role === t.migrator) continue;
       const isRuntime = a.role === t.runtime;
       if (a.create !== false || a.usage_delegate !== false || a.exec_delegate !== false ||
-          a.usage !== isRuntime || a.exec !== (isRuntime && granted) ||
+          a.usage !== (isRuntime || a.neon_implicit_usage === true) || a.exec !== (isRuntime && granted) ||
           (!isRuntime && a.assumes_runtime !== false)) fail("effective ACL");
     }
   }
