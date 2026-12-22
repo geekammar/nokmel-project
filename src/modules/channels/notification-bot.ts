@@ -1,3 +1,4 @@
+import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -311,6 +312,9 @@ export async function startNotificationBotLink(
   const botToken = assertBotToken(input.botToken);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
+  const stage = hasStageManagedPolicy();
+  if (stage && (!actor || !input.managedProvisioningId || !allowsStagingManagedOwner(storeId, actor.userId) ||
+      appOrigin !== stagingManagedEnrollment()?.origin || input.rotate)) throw new AppError("forbidden", 403);
   const now = input.now ?? new Date();
   const rotate = input.rotate === true;
   const operation = `notifications.bot.link:${access.storeId}`;
@@ -380,6 +384,8 @@ export async function startNotificationBotLink(
 
     const botId = existingBot?.id ?? randomUUID();
     const expectedWebhookUrl = `${appOrigin}/api/channels/notification/telegram/${botId}/webhook`;
+    if (stage && (!managed || (existingBot && (existingBot.providerBotId !== managed.botId ||
+        existingBot.webhookUrl !== expectedWebhookUrl || existingBot.status !== "linking")))) throw new AppError("conflict", 409);
     const { reuseExistingWebhookConfig } = await prepareTargetRowClaim(tx, {
       role: "merchant",
       storeId: access.storeId,
@@ -419,7 +425,7 @@ export async function startNotificationBotLink(
         .set({
           status: "linking",
           generation,
-          providerBotId: reuseExistingWebhookConfig ? existingBot.providerBotId : null,
+          ...(stage ? {} : { providerBotId: reuseExistingWebhookConfig ? existingBot.providerBotId : null }),
           botUsername: reuseExistingWebhookConfig ? existingBot.botUsername : null,
           botTokenCiphertext,
           webhookSecretHash,
@@ -446,6 +452,7 @@ export async function startNotificationBotLink(
           storeId: access.storeId,
           provider: "telegram",
           status: "linking",
+          ...(stage && managed ? { providerBotId: managed.botId } : {}),
           generation,
           botTokenCiphertext,
           webhookSecretHash,
@@ -557,6 +564,7 @@ export async function startNotificationBotLink(
           role: "merchant",
           rowId: currentBot.id,
           storeId: currentBot.storeId,
+          preboundProviderIdentity: stage,
           providerBotId: providerBot.id,
           botUsername: providerBot.username,
           webhookUrl: currentBot.webhookUrl,
@@ -592,7 +600,7 @@ export async function startNotificationBotLink(
           webhookSecretHash: currentBot.webhookSecretHash,
           reservation,
           errorCode,
-          clearOwnBotId: true,
+          clearOwnBotId: !stage,
           now,
         });
       });
@@ -1006,6 +1014,7 @@ export async function testNotificationBot(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
+  if (!actor || !allowsStagingManagedOwner(storeId, actor.userId)) throw new AppError("forbidden", 403);
   const operation = `notifications.bot.test:${access.storeId}`;
 
   type PreparedTest =

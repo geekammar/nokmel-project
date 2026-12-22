@@ -1,3 +1,4 @@
+import { assertStagingTelegramTransport } from "./staging-telegram-transport";
 import { blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
 import {
   TelegramProviderError,
@@ -95,6 +96,7 @@ async function call(
   classifyDelivery = false,
 ): Promise<unknown> {
   requireTelegramNetwork();
+  await assertStagingTelegramTransport(token, method, payload);
   let form: FormData | undefined;
   if (photo) {
     form = new FormData();

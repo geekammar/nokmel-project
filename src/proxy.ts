@@ -27,6 +27,7 @@ export function proxy(request: NextRequest) {
     pathname,
     request.headers.get("authorization"),
     request.headers.get("x-forwarded-proto"),
+    { method: request.method, search: request.nextUrl.search, proof: request.headers.get("x-nokmel-staging-telegram-edge") },
   );
   if (!stagingAccess.allowed) {
     const misconfigured = stagingAccess.reason === "misconfigured";

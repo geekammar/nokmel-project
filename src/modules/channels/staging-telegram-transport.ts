@@ -1,0 +1,61 @@
+import { and, eq } from "drizzle-orm";
+import { channelConnections, notificationBots } from "@/db/schema";
+import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
+import { managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
+import { TelegramProviderError } from "./telegram-provider";
+import { stagingChildProof } from "./staging-managed-proof";
+
+const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "editMessageMedia", "deleteMessage"]);
+const readMethods = new Set(["getMe", "getWebhookInfo"]);
+
+/** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
+ * Stage credentials to Telegram, including through a background job. */
+export async function assertStagingTelegramTransport(token: string, method: string, payload: Record<string, unknown>) {
+  if (!hasStageManagedPolicy()) return;
+  const deny = () => { throw new TelegramProviderError("provider_unavailable"); };
+  let managers;
+  try { managers = stagingManagerDiagnosticsConfig(); } catch { return deny(); }
+  const managerPurpose = (["storefront", "merchant"] as const).find(purpose => managers[purpose].token === token);
+  if (managerPurpose && readMethods.has(method)) return;
+  const scope = stagingManagedEnrollment();
+  if (!scope || !managedBotsEnabled()) return deny();
+  if (managerPurpose) {
+    const manager = managers[managerPurpose];
+    if (method === "setWebhook" && payload.url === scope.origin + "/api/channels/managed/telegram/" + managerPurpose + "/webhook" &&
+        payload.secret_token === manager.secret && payload.drop_pending_updates === false) return;
+    if (method === "sendMessage" && String(payload.chat_id) === scope.ownerTelegramId) return;
+  }
+  // A valid DB-bound challenge is required even for child getMe.
+  const { database } = await import("@/db/client");
+  const db = database();
+  if (managerPurpose) {
+    if (!["getManagedBotToken", "setManagedBotAccessSettings", "getManagedBotAccessSettings"].includes(method) ||
+        !(await stagingChildProof(db, managerPurpose, String(payload.user_id)))) return deny();
+    if (method === "setManagedBotAccessSettings" && (managerPurpose !== "merchant" ||
+        payload.is_access_restricted !== true || !Array.isArray(payload.added_user_ids) || payload.added_user_ids.length)) return deny();
+    return;
+  }
+  const botId = token.split(":")[0];
+  let purpose: ManagedBotPurpose | undefined;
+  for (const candidate of ["storefront", "merchant"] as const) {
+    if (await stagingChildProof(db, candidate, botId)) {
+      if (purpose) return deny();
+      purpose = candidate;
+    }
+  }
+  if (!purpose) return deny();
+  if (readMethods.has(method) || method === "setMyCommands" || method === "answerCallbackQuery") return;
+  if (method === "setWebhook") {
+    const table = purpose === "merchant" ? notificationBots : channelConnections;
+    const [row] = await db.select({ webhookUrl: table.webhookUrl, id: table.id }).from(table).where(and(
+      eq(table.storeId, scope.storeId), eq(table.providerBotId, botId),
+    )).limit(1);
+    const prefix = purpose === "merchant" ? "/api/channels/notification/telegram/" : "/api/channels/telegram/";
+    if (row && row.webhookUrl === scope.origin + prefix + row.id + "/webhook" &&
+        payload.url === row.webhookUrl && payload.drop_pending_updates === false) return;
+  }
+  if (childChatMethods.has(method) && (String(payload.chat_id) === scope.ownerTelegramId ||
+      (purpose === "storefront" && String(payload.chat_id) === scope.buyerTelegramId))) return;
+  // No scheduler bypass, widget calls or arbitrary file download in this pilot.
+  return deny();
+}

@@ -241,3 +241,39 @@ test.each([
   expect(result.status).toBe(404);
   expect(result.headers.get("x-middleware-next")).toBeNull();
 });
+
+test("managed Stage admits exact POST paths only with separate pinned edge proof", () => {
+  configureStaging();
+  const config = {
+    RENDER_SERVICE_ID: "srv-test",
+    APP_ORIGIN: "https://stage-test.onrender.com",
+    NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
+    NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: "https://edge.example.test",
+    NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "a".repeat(48),
+    NOKMEL_STAGING_MANAGED_STORE_ID: "00000000-0000-4000-8000-000000000001",
+    NOKMEL_STAGING_MANAGED_OWNER_ID: "00000000-0000-4000-8000-000000000002",
+    NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "111111",
+    NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "222222",
+  };
+  for (const [k,v] of Object.entries(config)) vi.stubEnv(k,v);
+  const proof = config.NOKMEL_STAGING_TELEGRAM_EDGE_SECRET;
+  const id = config.NOKMEL_STAGING_MANAGED_STORE_ID;
+  const valid = { method: "POST", search: "", proof };
+  for (const path of [
+    "/api/channels/managed/telegram/storefront/webhook",
+    "/api/channels/managed/telegram/merchant/webhook",
+    "/api/channels/telegram/" + id + "/webhook",
+    "/api/channels/notification/telegram/" + id + "/webhook",
+  ]) {
+    expect(evaluateStagingAccess(path, null, "https", valid)).toMatchObject({allowed: true, reason: "telegram_edge"});
+    for (const invalid of [{...valid, proof: null}, {...valid, proof: "b".repeat(48)}, {...valid, method: "GET"}, {...valid, search: "?x=1"}]) {
+      expect(evaluateStagingAccess(path, basic, "https", invalid)).toMatchObject({allowed: false, reason: "integration_disabled"});
+    }
+  }
+  for (const path of ["/api/internal/notifications/run", "/api/channels/telegram/other/webhook", "/api/channels/managed/telegram/storefront/webhook/extra"]) {
+    expect(evaluateStagingAccess(path, basic, "https", valid)).toMatchObject({allowed: false, reason: "integration_disabled"});
+  }
+  vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true");
+  expect(evaluateStagingAccess("/api/channels/managed/telegram/storefront/webhook", null, "https", valid).allowed).toBe(false);
+});

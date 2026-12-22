@@ -452,3 +452,74 @@ test("owner-only restriction rejection prevents publishing assistant webhook", a
   await expect(provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider })).rejects.toMatchObject({status:502});
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
 });
+
+test("protected Stage enrolls one new store and provisions both manager-proven child identities without rewriting provider IDs", async () => {
+  const f = await fixture();
+  const other = await fixture();
+  const stage = {
+    NODE_ENV: "production",
+    NOKMEL_DEPLOYMENT_ENV: "staging",
+    NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    RENDER_SERVICE_ID: "srv-test",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
+    APP_ORIGIN: "https://test.onrender.com",
+    NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: ingress,
+    NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
+    NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "q".repeat(48),
+    NOKMEL_STAGING_MANAGED_STORE_ID: f.store.id,
+    NOKMEL_STAGING_MANAGED_OWNER_ID: f.owner.userId,
+    NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "42",
+    NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "77",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: managers.storefront,
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
+    NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
+  };
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", undefined);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", undefined);
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", undefined);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", undefined);
+  for (const [key,value] of Object.entries(stage)) vi.stubEnv(key,value);
+  f.provider.setPrivateCommands = vi.fn(async () => undefined);
+  await expect(managedBotAttempt(db, { ...other.request("storefront"), start: true })).rejects.toMatchObject({status: 403});
+  for (const [purpose, botId] of [["storefront", 44001], ["merchant", 44002]] as const) {
+    const attempt = (await managedBotAttempt(db, { ...f.request(purpose), start: true }))!;
+    expect(attempt.managerLink).toMatch(/https:\/\/t\.me\/stage/);
+    const start = `/start ${challenge(attempt.managerLink)}`;
+    const before = f.managerProvider.requestManagedBot.mock.calls.length;
+    await f.event(purpose, {message: message(77, {text: start})});
+    expect(f.managerProvider.requestManagedBot.mock.calls.length).toBe(before);
+    await f.event(purpose, {message: message(42, {text: start})});
+    const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+    f.botNames.set(String(botId), username);
+    await f.event(purpose, {message: message(42, {managed_bot_created: {bot: {id: botId, is_bot: true, username}}})});
+    const args = {...f.request(purpose), attemptId: attempt.id, provider: f.provider, managerProvider: f.managerProvider};
+    f.provider.getWebhookUrl.mockRejectedValueOnce(new TelegramProviderError("provider_unavailable"));
+    await expect(provisionManagedBot(db, args)).rejects.toMatchObject({status: 502});
+    const rowTable = purpose === "storefront" ? channelConnections : notificationBots;
+    const [prebound] = await db.select().from(rowTable).where(eq(rowTable.storeId, f.store.id));
+    expect(prebound.providerBotId).toBe(String(botId));
+    await provisionManagedBot(db, args);
+    const installed = f.provider.setWebhook.mock.lastCall![0];
+    const status = purpose === "storefront" ? await getTelegramChannelStatus(db, f.owner, f.store.id) : await getNotificationBotStatus(db, f.owner, f.store.id);
+    const id = ("connection" in status ? status.connection : status.bot)!.id;
+    const inbound = (sender: number) => {
+      const payload = {secretHeader: installed.secretToken, rawBody: Buffer.from(JSON.stringify({
+        update_id: ++updateId, message: message(sender, {text: `/start ${challenge(status.attempt!.deepLink)}`}),
+      })), provider: f.provider};
+      return purpose === "storefront" ? handleTelegramWebhook(db, {...payload, connectionId: id, appOrigin: stage.APP_ORIGIN}) : handleNotificationBotWebhook(db, {...payload, botId: id});
+    };
+    expect(await inbound(77)).toBe("ignored");
+    await inbound(42);
+    const confirm = {storeId: f.store.id, operationKey: randomUUID(), attemptId: status.attempt!.id};
+    if (purpose === "storefront") await confirmTelegramBotLink(db, f.owner, {...confirm, connectionId: id});
+    else await confirmNotificationBotLink(db, f.owner, {...confirm, botId: id});
+    const [connected] = await db.select().from(rowTable).where(eq(rowTable.id, id));
+    expect(connected).toMatchObject({status: "active", providerBotId: String(botId)});
+  }
+  await expect(testNotificationBot(db, f.owner, { storeId: f.store.id, operationKey: randomUUID(), provider: f.provider })).resolves.toMatchObject({status: "sent"});
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_ENABLED", "false");
+  await expect(managedBotAttempt(db, {...f.request("merchant"), start: false})).rejects.toMatchObject({code: "linking_disabled"});
+});

@@ -1,3 +1,4 @@
+import { stagingManagedEnrollment } from "../src/shared/staging-managed";
 import { randomBytes } from "node:crypto";
 import { createTelegramManagerProvider, createTelegramProvider } from "../src/modules/channels/telegram-api";
 import { managedBotConfig, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "../src/modules/channels/managed-bot-config";
@@ -68,10 +69,11 @@ function printDiagnostic(lines: ManagerDiagnosticLine[]): void {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && !["--apply", "--diagnose"].includes(args[0]))) {
+  if (args.length > 1 || (args.length === 1 && !["--apply", "--diagnose", "--stage-apply"].includes(args[0]))) {
     throw new Error("invalid_arguments");
   }
-  const apply = args[0] === "--apply";
+  const stageApply = args[0] === "--stage-apply";
+  const apply = args[0] === "--apply" || stageApply;
   const diagnose = args[0] === "--diagnose";
   const managerProvider = createTelegramManagerProvider();
   const provider = createTelegramProvider();
@@ -80,7 +82,8 @@ async function main() {
     printDiagnostic(await diagnoseManagers(provider));
     return;
   }
-  if (targetsRenderStaging()) {
+  const stage = targetsRenderStaging() && stageApply ? stagingManagedEnrollment() : null;
+  if ((targetsRenderStaging() || stageApply) && !stage) {
     throw new Error("manager_staging_registration_disabled");
   }
 
@@ -95,15 +98,24 @@ async function main() {
     const previous = await provider.getWebhookUrl({ token: manager.token });
     if (previous && previous !== url) throw new Error("manager_webhook_already_owned");
     for (const [secret, expected] of [[randomBytes(32).toString("base64url"), 401], [manager.secret, 200]] as const) {
-      const response = await fetch(url, {
+      const response = await fetch(stage ? process.env.APP_ORIGIN + "/api/channels/managed/telegram/" + purpose + "/webhook" : url, {
         method: "POST",
         redirect: "error",
-        headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
+        headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret,
+          ...(stage ? { "x-nokmel-staging-telegram-edge": stage.edgeSecret } : {}) },
         body: JSON.stringify({ update_id: 0 }),
         signal: AbortSignal.timeout(15_000),
       });
       await response.body?.cancel();
       if (response.status !== expected) throw new Error("manager_ingress_check_failed");
+    }
+    if (stage) {
+      // The public edge must reject non-Telegram operator traffic; direct app access without edge proof must fail closed.
+      for (const [probe, expected] of [[url, 403], [process.env.APP_ORIGIN + "/api/channels/managed/telegram/" + purpose + "/webhook", 404]] as const) {
+        const response = await fetch(probe, { method: "POST", redirect: "error", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": manager.secret }, body: JSON.stringify({ update_id: 0 }), signal: AbortSignal.timeout(15_000) });
+        await response.body?.cancel();
+        if (response.status !== expected) throw new Error("manager_ingress_check_failed");
+      }
     }
     ready.push({ purpose, manager, url });
   }

@@ -1,3 +1,5 @@
+import { hasStageManagedPolicy } from "@/shared/staging-managed";
+import { permitsStagingChildIngress } from "./staging-managed-proof";
 import { and, desc, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import {
@@ -89,6 +91,12 @@ export async function handleNotificationBotWebhook(
   }
 
   const update = parseTelegramUpdate(input.rawBody);
+  const sender = update.message?.from ?? update.callbackQuery?.from;
+  const chat = update.message?.chat ?? update.callbackQuery?.chat;
+  if (hasStageManagedPolicy() && (!sender || sender.isBot || chat?.type !== "private" || sender.id !== chat.id)) return "ignored";
+  if (!(await permitsStagingChildIngress(db, { purpose: "merchant", botId: bot.providerBotId,
+      rowId: bot.id, storeId: bot.storeId, webhookUrl: bot.webhookUrl, linking: bot.status === "linking",
+      userId: sender?.id ?? "" }))) return "ignored";
   const provider = input.provider ?? createTelegramProvider();
   // Managed assistants are private even if Telegram access settings are later changed.
   // Legacy manually connected notification bots keep their existing pairing policy.
