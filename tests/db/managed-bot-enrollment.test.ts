@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { administrativeAuditEvents, managedBotEnrollments, memberships, stores, users } from "../../src/db/schema";
-import { activeManagedOwner } from "../../src/modules/channels/managed-bot-binding";
+import { activeEnrolledManagedOwner } from "../../src/modules/channels/managed-bot-binding";
 import { changeManagedBotEnrollment, getManagedBotEnrollment } from "../../src/modules/managed-bot-enrollment";
 import { closeDatabase } from "../../src/db/client";
 import type { Database } from "../../src/db/types";
@@ -52,9 +52,9 @@ function authorize(storeId: string, command: "approve" | "revoke" | "restore") {
 test("Founder MFA enrollment independently authorizes two store-owner pairs", async () => {
   await authorize(storeA, "approve");
   await authorize(storeB, "approve");
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(true);
-  expect(await activeManagedOwner(db, storeB, ownerB)).toBe(true);
-  expect(await activeManagedOwner(db, storeA, ownerB)).toBe(false);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(true);
+  expect(await activeEnrolledManagedOwner(db, storeB, ownerB)).toBe(true);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerB)).toBe(false);
   expect(await getManagedBotEnrollment(db, founder.sessionToken, storeA)).toMatchObject({ status: "active", ownerId: ownerA, telegramUserId: null });
   const events = await db.select({ action: administrativeAuditEvents.action, targetId: administrativeAuditEvents.targetId })
     .from(administrativeAuditEvents);
@@ -65,15 +65,15 @@ test("Founder MFA enrollment independently authorizes two store-owner pairs", as
 });
 
 test("unapproved, revoked, and changed-owner enrollment fails closed; explicit restore rebinds owner", async () => {
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(false);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(false);
   await authorize(storeA, "approve");
   await authorize(storeA, "revoke");
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(false);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(false);
   await db.update(memberships).set({ status: "revoked" }).where(eq(memberships.userId, ownerA));
   await db.insert(memberships).values({ storeId: storeA, userId: ownerB, role: "owner" });
   await authorize(storeA, "restore");
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(false);
-  expect(await activeManagedOwner(db, storeA, ownerB)).toBe(true);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(false);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerB)).toBe(true);
 });
 
 test("sensitive enrollment mutation rejects a stale Founder MFA session", async () => {
@@ -81,13 +81,13 @@ test("sensitive enrollment mutation rejects a stale Founder MFA session", async 
   await expect(changeManagedBotEnrollment(db, stale, {
     storeId: storeA, command: "approve", operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "mfa_step_up_required" });
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(false);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(false);
 });
 
 test("the verified Telegram actor is immutable for an active enrollment", async () => {
   await authorize(storeA, "approve");
   await db.update(managedBotEnrollments).set({ telegramUserId: "123456789" }).where(eq(managedBotEnrollments.storeId, storeA));
-  expect(await activeManagedOwner(db, storeA, ownerA)).toBe(true);
+  expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(true);
   expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeA))).toMatchObject([
     { telegramUserId: "123456789" },
   ]);

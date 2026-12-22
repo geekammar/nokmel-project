@@ -4,7 +4,6 @@ import type { Database, Transaction } from "@/db/types";
 import {
   channelBuyerSessions,
   channelUpdates,
-  managedBotAttempts,
   stores,
   type ChannelBuyerSession,
   type ChannelConnection,
@@ -40,7 +39,6 @@ import { interceptConversationPairing } from "./conversations/relay-pairing-obse
 import { activeStoreBot } from "./conversations/existing-owner-proof";
 import { relayPromptScope, removePromptMessages, retirePrompts } from "./conversations/relay-prompts";
 import { conversationsEnabled } from "@/modules/conversations";
-import { activeManagedOwner } from "./managed-bot-binding";
 
 export type WebhookOutcome =
   | "processed"
@@ -195,12 +193,6 @@ export async function handleTelegramWebhook(
 
   const connection = await loadConnection(db, connectionId);
   if (!connection || connection.provider !== "telegram") throw new AppError("not_found", 404);
-  if (connection.managedProvisioningId) {
-    const [managed] = await db.select({ ownerId: managedBotAttempts.ownerId, storeId: managedBotAttempts.storeId })
-      .from(managedBotAttempts).where(eq(managedBotAttempts.id, connection.managedProvisioningId)).limit(1);
-    if (!managed || managed.storeId !== connection.storeId || !(await activeManagedOwner(db, managed.storeId, managed.ownerId))) return "ignored";
-  }
-
   const secretHeader = assertWebhookSecretHeader(input.secretHeader);
   if (!verifyChannelSecret(secretHeader, connection.webhookSecretHash)) {
     throw new AppError("webhook_unauthorized", 401);

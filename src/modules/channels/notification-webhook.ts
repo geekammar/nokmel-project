@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { AppError, assertUuid } from "../identity";
 import { verifyChannelSecret, hashChannelSecret, decryptChannelSecret } from "./secret-box";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 import { createTelegramProvider } from "./telegram-api";
 import type { TelegramProvider } from "./telegram-provider";
 import { interceptConversationUpdate } from "./conversations/relay-ingress";
@@ -109,7 +109,7 @@ export async function handleNotificationBotWebhook(
     const sender = update.message ?? update.callbackQuery;
     if (!sender || sender.from.isBot || sender.chat.type !== "private" ||
       sender.from.id !== managed.telegramUserId || sender.chat.id !== managed.telegramUserId ||
-      managed.revokedAt || !(await activeManagedOwner(db, managed.storeId, managed.ownerId))) return "ignored";
+      managed.revokedAt || !(await activeEnrolledManagedOwner(db, managed.storeId, managed.ownerId))) return "ignored";
   }
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "notification_bot", row: bot }, update, provider,

@@ -5,6 +5,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import * as schema from "../../src/db/schema";
 import { activeManagedOwner } from "../../src/modules/channels/managed-bot-binding";
+import { hasLockedActiveOwner } from "../../src/modules/identity";
 import { appendReply, openOrReuseAndAppend } from "../../src/modules/conversations";
 import { requireMerchantAccess } from "../../src/modules/identity";
 import { executeOrderCommand } from "../../src/modules/orders";
@@ -68,8 +69,8 @@ test("only the scoped lock is added: order, dashboard and merchant-channel reply
   expect(acl).toMatchObject({ edit: false, create: false, delegate: false });
   await expect(client`select id from public.memberships where store_id=${storeId} for share`)
     .rejects.toMatchObject({ code: "42501" });
-  expect(await activeManagedOwner(runtime, storeId, user.id)).toBe(true);
-  expect(await activeManagedOwner(runtime, storeId, second.user.id)).toBe(false);
+  expect(await hasLockedActiveOwner(runtime, storeId, user.id)).toBe(true);
+  expect(await hasLockedActiveOwner(runtime, storeId, second.user.id)).toBe(false);
   await expect(executeOrderCommand(runtime, actor.principal, { storeId, orderId: order.id,
     command: "accept", operationKey: randomUUID(), expectedVersion: 0, source: "merchant_dashboard" }))
     .resolves.toMatchObject({ order: { fulfillmentStatus: "accepted" } });

@@ -7,6 +7,11 @@ import { AppError, hasLockedActiveOwner } from "../identity";
 import type { ManagedBotPurpose } from "./managed-bot-config";
 
 export async function activeManagedOwner(db: Executor, storeId: string, userId: string) {
+  return hasLockedActiveOwner(db, storeId, userId);
+}
+
+/** An active owner with explicit Founder authorization for managed-bot use. */
+export async function activeEnrolledManagedOwner(db: Executor, storeId: string, userId: string) {
   if (!await hasLockedActiveOwner(db, storeId, userId)) return false;
   const [enrollment] = await db.select({ status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId, telegramUserId: managedBotEnrollments.telegramUserId })
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
@@ -32,7 +37,7 @@ export async function lockManagedBinding(
   input: { id: string; storeId: string; ownerId: string; purpose: ManagedBotPurpose; now: Date },
 ) {
   // Check active store/owner first so lock order stays stores -> managed_bot_attempts.
-  if (!(await activeManagedOwner(tx, input.storeId, input.ownerId))) {
+  if (!(await activeEnrolledManagedOwner(tx, input.storeId, input.ownerId))) {
     throw new AppError("forbidden", 403);
   }
   const [attempt] = await tx.select().from(managedBotAttempts).where(and(
@@ -69,7 +74,7 @@ export async function assertManagedConfirmation(
       eq(managedBotAttempts.ownerId, ownerId),
       isNull(managedBotAttempts.revokedAt),
     )).limit(1);
-  if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeManagedOwner(tx, storeId, ownerId)) ||
+  if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeEnrolledManagedOwner(tx, storeId, ownerId)) ||
       (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
       attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID))) {
     throw new AppError("forbidden", 403);

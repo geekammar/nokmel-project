@@ -3,7 +3,7 @@ import { managedBotAttempts } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 
 /** Only an authenticated, non-revoked manager challenge binding can admit a Stage child. */
 export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
@@ -20,7 +20,7 @@ export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose
   if (!attempt) return false;
   const [binding] = await db.select({ storeId: managedBotAttempts.storeId, ownerId: managedBotAttempts.ownerId }).from(managedBotAttempts)
     .where(and(eq(managedBotAttempts.purpose, purpose), eq(managedBotAttempts.childBotId, botId), isNull(managedBotAttempts.revokedAt))).limit(1);
-  return !!binding && await activeManagedOwner(db, binding.storeId, binding.ownerId);
+  return !!binding && await activeEnrolledManagedOwner(db, binding.storeId, binding.ownerId);
 }
 
 export async function permitsStagingChildIngress(db: Executor, input: {
