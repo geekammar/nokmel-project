@@ -1,3 +1,4 @@
+import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   channelConnections, managedBotAttempts, notificationBots, providerBotClaims, stores,
@@ -102,9 +103,12 @@ export async function handleManagedBotWebhook(db: Database, input: {
   }
   const originalEvent = parseManagedBotUpdate(input.rawBody);
   if (!originalEvent) return;
+  const stage = stagingManagedEnrollment();
+  if (hasStageManagedPolicy() && (!stage || (originalEvent.type !== "updated" && originalEvent.userId !== stage.ownerTelegramId))) return;
   let resolvedEvent = originalEvent;
   const now = input.now ?? new Date();
   const scope = and(
+    ...(stage ? [eq(managedBotAttempts.storeId, stage.storeId), eq(managedBotAttempts.ownerId, stage.ownerId)] : []),
     eq(managedBotAttempts.managerBotId, manager.botId),
     eq(managedBotAttempts.purpose, input.purpose),
     isNull(managedBotAttempts.revokedAt),

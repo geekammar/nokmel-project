@@ -32,6 +32,8 @@ export function configuredManagerBotIds(): Set<string> {
   for (const name of [
     "TELEGRAM_STOREFRONT_MANAGER_TOKEN",
     "TELEGRAM_MERCHANT_MANAGER_TOKEN",
+    "NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN",
+    "NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN",
   ] as const) {
     const token = process.env[name]?.trim();
     if (!token) continue;
@@ -368,6 +370,7 @@ export async function reserveProviderBotClaim(
     generation: number;
     now: Date;
     skipOwnRowUpdate?: boolean;
+    preboundProviderIdentity?: boolean;
   },
 ): Promise<ClaimReservation> {
   const taken = takenCode(input.role);
@@ -410,7 +413,7 @@ export async function reserveProviderBotClaim(
     )
     .for("update")
     .limit(1);
-  if (!lockedOwn) throw new AppError("conflict", 409);
+  if (!lockedOwn || (input.preboundProviderIdentity && lockedOwn.providerBotId !== input.providerBotId)) throw new AppError("conflict", 409);
 
   // Defense-in-depth against any unbackfilled row on the opposite or sibling row.
   const [sameRole] = await tx
@@ -534,7 +537,7 @@ export async function reserveProviderBotClaim(
     const [reserved] = await tx
       .update(own)
       .set({
-        providerBotId: input.providerBotId,
+        ...(input.preboundProviderIdentity ? {} : { providerBotId: input.providerBotId }),
         botUsername: input.botUsername,
         updatedAt: input.now,
       })

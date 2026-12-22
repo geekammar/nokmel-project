@@ -1,3 +1,4 @@
+import { permitsStagingChildIngress } from "./staging-managed-proof";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/types";
 import {
@@ -206,6 +207,9 @@ export async function handleTelegramWebhook(
     return "ignored";
   }
   assertTelegramProviderUserId(sender.id, "from");
+  if (!(await permitsStagingChildIngress(db, { purpose: "storefront", botId: connection.providerBotId,
+      rowId: connection.id, storeId: connection.storeId, webhookUrl: connection.webhookUrl,
+      linking: connection.status === "linking", userId: sender.id }))) return "ignored";
 
   const conversation = await interceptConversationUpdate(db, {
     bot: { route: "store_bot", row: connection }, update, provider: input.provider,

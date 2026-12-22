@@ -1,3 +1,4 @@
+import { allowsStagingManagedOwner, hasStageManagedPolicy } from "@/shared/staging-managed";
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -88,9 +89,10 @@ export default async function MerchantTelegramSettingsPage({
   const channelNavigation = myStoreCopy[locale];
   const directCopy = directCreationCopy[locale];
   const readOnly = storeStatus === "suspended" || viewer;
-  const telegramApproved = process.env.TELEGRAM_LINKING_APPROVED === "true";
-  const notificationBotApproved = process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
-  const canUseDirectCreation = directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
+  const enrolled = allowsStagingManagedOwner(storeId, principal.userId) && (!hasStageManagedPolicy() || managedBotsEnabled());
+  const telegramApproved = enrolled && process.env.TELEGRAM_LINKING_APPROVED === "true";
+  const notificationBotApproved = enrolled && process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
+  const canUseDirectCreation = !hasStageManagedPolicy() && directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
   const directStorefront = canUseDirectCreation && telegramApproved && channelStatus.connection?.status !== "active";
   const directMerchant = canUseDirectCreation && notificationBotApproved && notifications.bot?.status !== "active";
 
@@ -118,7 +120,7 @@ export default async function MerchantTelegramSettingsPage({
         csrf={csrf}
         copy={channelCopy[locale]}
         errors={identity.errors}
-        managed={managedBotsEnabled()}
+        managed={enrolled && managedBotsEnabled()}
         owner={isStoreOwner}
         approved={telegramApproved}
         disabled={readOnly}
@@ -133,7 +135,7 @@ export default async function MerchantTelegramSettingsPage({
         csrf={csrf}
         copy={viewer ? { ...notificationsCopy[locale], readOnly: identity.app.viewerNotice } : notificationsCopy[locale]}
         errors={identity.errors}
-        managed={managedBotsEnabled()}
+        managed={enrolled && managedBotsEnabled()}
         owner={isStoreOwner}
         approved={notificationBotApproved}
         disabled={readOnly}

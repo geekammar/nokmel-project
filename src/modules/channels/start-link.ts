@@ -1,3 +1,4 @@
+import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -84,6 +85,9 @@ export async function startTelegramBotLink(
   const botToken = assertBotToken(input.botToken);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
+  const stage = hasStageManagedPolicy();
+  if (stage && (!actor || !input.managedProvisioningId || !allowsStagingManagedOwner(storeId, actor.userId) ||
+      appOrigin !== stagingManagedEnrollment()?.origin)) throw new AppError("forbidden", 403);
   const now = input.now ?? new Date();
   const operation = `channel.telegram.link:${access.storeId}`;
   const allowWidgetQueries = process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
@@ -151,6 +155,8 @@ export async function startTelegramBotLink(
 
     const connectionId = existingConnection?.id ?? randomUUID();
     const expectedWebhookUrl = `${appOrigin}/api/channels/telegram/${connectionId}/webhook`;
+    if (stage && (!managed || (existingConnection && (existingConnection.providerBotId !== managed.botId ||
+        existingConnection.webhookUrl !== expectedWebhookUrl || existingConnection.status !== "linking")))) throw new AppError("conflict", 409);
     const { reuseExistingWebhookConfig } = await prepareTargetRowClaim(tx, {
       role: "storefront",
       storeId: access.storeId,
@@ -183,7 +189,7 @@ export async function startTelegramBotLink(
         .update(channelConnections)
         .set({
           status: "linking",
-          providerBotId: reuseExistingWebhookConfig ? existingConnection.providerBotId : null,
+          ...(stage ? {} : { providerBotId: reuseExistingWebhookConfig ? existingConnection.providerBotId : null }),
           classicCommandsReady: false,
           botUsername: reuseExistingWebhookConfig ? existingConnection.botUsername : null,
           botTokenCiphertext,
@@ -205,6 +211,7 @@ export async function startTelegramBotLink(
           storeId: access.storeId,
           provider: "telegram",
           status: "linking",
+          ...(stage && managed ? { providerBotId: managed.botId } : {}),
           botTokenCiphertext,
           webhookSecretHash,
           webhookSecretCiphertext,
@@ -315,6 +322,7 @@ export async function startTelegramBotLink(
           role: "storefront",
           rowId: currentConnection.id,
           storeId: currentConnection.storeId,
+          preboundProviderIdentity: stage,
           providerBotId: bot.id,
           botUsername: bot.username,
           webhookUrl: currentConnection.webhookUrl,
@@ -350,7 +358,7 @@ export async function startTelegramBotLink(
           webhookSecretHash: currentConnection.webhookSecretHash,
           reservation,
           errorCode,
-          clearOwnBotId: true,
+          clearOwnBotId: !stage,
           now,
         });
       });

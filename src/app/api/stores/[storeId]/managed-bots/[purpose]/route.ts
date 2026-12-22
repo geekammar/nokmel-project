@@ -1,3 +1,4 @@
+import { allowsStagingManagedOwner } from "@/shared/staging-managed";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
@@ -20,7 +21,7 @@ export async function POST(
       : process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
     if (!managedBotsEnabled() || !linkApproved) throw new AppError("linking_disabled", 503);
     const { db, principal, access, storeId } = await merchantRequest(request, params.storeId, "write");
-    if (access.role !== "owner") throw new AppError("forbidden", 403);
+    if (access.role !== "owner" || !allowsStagingManagedOwner(storeId, principal.userId)) throw new AppError("forbidden", 403);
     const body = await readJsonObject(request);
     const input = { storeId, owner: principal, purpose };
     if (body.action === "status" || body.action === "start") {

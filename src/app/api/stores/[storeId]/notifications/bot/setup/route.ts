@@ -1,3 +1,4 @@
+import { hasStageManagedPolicy } from "@/shared/staging-managed";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
@@ -17,6 +18,7 @@ export async function POST(
   context: RouteContext<"/api/stores/[storeId]/notifications/bot/setup">,
 ) {
   try {
+    if (hasStageManagedPolicy()) throw new AppError("linking_disabled", 503);
     if (managedBotsEnabled()) throw new AppError("linking_disabled", 503);
     if (process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED !== "true") {
       throw new AppError("notification_bot_disabled", 503);
