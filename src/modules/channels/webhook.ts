@@ -383,6 +383,7 @@ export async function handleTelegramWebhook(
     startMessageId,
     returnFromConversationMessageId: conversation === "recover_storefront" ? update.callbackQuery?.messageId : undefined,
     buyerTextMessageId,
+    scheduleMerchantAlert: input.scheduleConversationDelivery,
     checkoutKey: callback?.action === "confirm_cod" ? callback.key : undefined,
     confirmationMessageId: callback?.action === "confirm_cod" ? update.callbackQuery?.messageId : undefined,
     provider: input.provider,

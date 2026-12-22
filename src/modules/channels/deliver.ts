@@ -42,6 +42,7 @@ import {
 } from "./render-telegram";
 import { loadNotificationBot, notificationBotToken } from "./notification-bot";
 import { createNotificationTransport } from "./notification-transport";
+import { scheduleStagingOrderPlacedAlert, type ScheduleStagingOrderAlert } from "./staging-order-alerts";
 import { TelegramProviderError, type TelegramTextEntity, type TelegramProvider } from "./telegram-provider";
 import { channelUpdateKey } from "./update-key";
 import { ensureClassicCommands, recordPresentationEvent, storefrontPresentation } from "./storefront-presentation";
@@ -612,6 +613,7 @@ async function deliverOrderConfirmed(
   confirmationMessageId: number | undefined,
   appOrigin: string,
   now: Date,
+  scheduleMerchantAlert?: ScheduleStagingOrderAlert,
 ): Promise<void> {
   if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
   if (!checkoutKey) throw new Error("Checkout identity is required for receipt delivery.");
@@ -621,6 +623,7 @@ async function deliverOrderConfirmed(
     checkoutKey,
   );
   if (!order) throw new Error("Confirmed order was not found.");
+  scheduleStagingOrderPlacedAlert(db, { schedule: scheduleMerchantAlert, connection, chatId: update.telegramChatId, order, provider, appOrigin });
   const wallet = order.paymentMethod === "manual_wallet";
   const intent = wallet
     ? await loadWalletInstructionsIntent(db, connection.storeId, order.id)
@@ -896,6 +899,7 @@ export async function deliverUpdate(
     startMessageId?: number;
     returnFromConversationMessageId?: number;
     buyerTextMessageId?: number;
+    scheduleMerchantAlert?: ScheduleStagingOrderAlert;
     provider: TelegramProvider;
     appOrigin: string;
     now?: Date;
@@ -974,7 +978,7 @@ export async function deliverUpdate(
       if (!update.buyerId) throw new Error("Buyer is required for an order confirmation.");
       const session = await loadBuyerSession(db, update.buyerId, connection.storeId);
       if (!session) throw new Error("Buyer session was not found.");
-      await deliverOrderConfirmed(db, provider, connection, update, session, input.checkoutKey, input.confirmationMessageId, input.appOrigin, now);
+      await deliverOrderConfirmed(db, provider, connection, update, session, input.checkoutKey, input.confirmationMessageId, input.appOrigin, now, input.scheduleMerchantAlert);
       await markUpdate(db, update, "processed", undefined, now);
       return "processed";
     }
