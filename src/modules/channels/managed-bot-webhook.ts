@@ -159,6 +159,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const [attempt] = await tx.select().from(managedBotAttempts)
         .where(and(scope, match, eq(managedBotAttempts.id, candidate.id))).for("update").limit(1);
       if (!attempt?.telegramUserId || !attempt.childBotId) return null;
+      if (!(await activeManagedOwner(tx, attempt.storeId, attempt.ownerId))) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
         await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })

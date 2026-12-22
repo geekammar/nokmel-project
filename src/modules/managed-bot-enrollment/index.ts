@@ -1,7 +1,7 @@
 import "server-only";
 
 import { and, eq } from "drizzle-orm";
-import { managedBotEnrollments, memberships, stores } from "@/db/schema";
+import { managedBotAttempts, managedBotEnrollments, memberships, stores } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { AppError, assertUuid, hasLockedActiveOwner, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "@/modules/identity";
@@ -57,6 +57,10 @@ export async function changeManagedBotEnrollment(db: Database, actor: Principal 
         storeId, ownerId: owner.userId, status, approvedBy: admin.userId,
         approvedAt: now, reviewedAt: now,
       });
+    }
+    if (command === "revoke" || current?.ownerId !== owner.userId) {
+      await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })
+        .where(and(eq(managedBotAttempts.storeId, storeId), eq(managedBotAttempts.ownerId, current?.ownerId ?? owner.userId)));
     }
     await appendAdministrativeAudit(tx, {
       action: `store.managed_bots.${command}` as "store.managed_bots.approve" | "store.managed_bots.revoke" | "store.managed_bots.restore",

@@ -18,5 +18,5 @@ ALTER TYPE "public"."administrative_audit_action" ADD VALUE 'store.managed_bots.
 --> statement-breakpoint
 ALTER TYPE "public"."administrative_audit_action" ADD VALUE 'store.managed_bots.restore';
 --> statement-breakpoint
--- Runtime needs read access for fail-closed authorization, no direct writes.
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON "managed_bot_enrollments" FROM PUBLIC;
+-- Runtime grants are provisioned separately after review; the table is not public.
+REVOKE ALL ON TABLE "managed_bot_enrollments" FROM PUBLIC;
