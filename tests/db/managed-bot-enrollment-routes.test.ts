@@ -54,7 +54,7 @@ beforeEach(async () => {
 function request(
   path: string,
   body: unknown,
-  options: { csrf?: string; auth?: AuthCookies; origin?: string } = {},
+  options: { csrf?: string; auth?: SessionCookies; origin?: string } = {},
 ): NextRequest {
   const headers = new Headers({
     origin: options.origin ?? ORIGIN,
