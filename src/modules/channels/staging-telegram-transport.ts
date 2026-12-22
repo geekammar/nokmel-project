@@ -11,7 +11,9 @@ const readMethods = new Set(["getMe", "getWebhookInfo"]);
 /** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
  * Stage credentials to Telegram, including through a background job. */
 export async function assertStagingTelegramTransport(token: string, method: string, payload: Record<string, unknown>) {
-  if (!hasStageManagedPolicy()) return;
+  // The network boundary does not inherit the local fake-provider fixture
+  // exception: any Stage deployment intent still requires dedicated pins.
+  if (!hasStageManagedPolicy() && process.env.NOKMEL_DEPLOYMENT_ENV !== "staging") return;
   const deny = () => { throw new TelegramProviderError("provider_unavailable"); };
   let managers;
   try { managers = stagingManagerDiagnosticsConfig(); } catch { return deny(); }

@@ -163,3 +163,18 @@ it("restricts managed assistant to owner and verifies the access settings", asyn
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ user_id: 123456, is_access_restricted: true, added_user_ids: [] });
   expect(fetch.mock.calls[1][0]).toContain("/getManagedBotAccessSettings");
 });
+
+it("local Stage domain fixtures do not relax the actual Telegram network boundary", async () => {
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("RENDER_SERVICE_ID", undefined);
+  vi.stubEnv("RENDER", undefined);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const provider = createTelegramManagerProvider();
+  await expect(provider.getManagedBotToken({
+    token: "111111:abcdefghijklmnopqrstuvwxyz", botId: "123456",
+  })).rejects.toMatchObject({ code: "provider_unavailable" });
+  expect(fetch).not.toHaveBeenCalled();
+});

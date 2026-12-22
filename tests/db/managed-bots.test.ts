@@ -484,7 +484,7 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
   for (const [key,value] of Object.entries(stage)) vi.stubEnv(key,value);
   f.provider.setPrivateCommands = vi.fn(async () => undefined);
   await expect(managedBotAttempt(db, { ...other.request("storefront"), start: true })).rejects.toMatchObject({status: 403});
-  for (const [purpose, botId] of [["storefront", 44001], ["merchant", 44002]] as const) {
+  for (const [purpose, botId] of [["storefront", 99401], ["merchant", 99402]] as const) {
     const attempt = (await managedBotAttempt(db, { ...f.request(purpose), start: true }))!;
     expect(attempt.managerLink).toMatch(/https:\/\/t\.me\/stage/);
     const start = `/start ${challenge(attempt.managerLink)}`;

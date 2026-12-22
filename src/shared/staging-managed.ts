@@ -5,7 +5,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const telegramId = /^[1-9][0-9]{0,15}$/;
 
 export function hasStageManagedPolicy(): boolean {
-  return process.env.NOKMEL_DEPLOYMENT_ENV === "staging" || isProtectedRenderStaging();
+  // Local fixture tests intentionally simulate selected Stage domain policies
+  // using an injected, non-network provider. A real deployed Stage runtime
+  // always enforces the managed policy, including a misconfigured Render marker.
+  const deploymentRuntime = process.env.NODE_ENV === "production" ||
+    !!process.env.RENDER_SERVICE_ID || process.env.RENDER === "true";
+  return deploymentRuntime && (process.env.NOKMEL_DEPLOYMENT_ENV === "staging" || isProtectedRenderStaging());
 }
 
 /** A single explicitly enrolled, isolated test store. No wildcard or partial enrollment. */
