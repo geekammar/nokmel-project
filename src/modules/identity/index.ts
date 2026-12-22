@@ -38,6 +38,7 @@ export { signIn, type SignInResult, type LoginEntry } from "./sign-in";
 export { bootstrapFirstAdmin } from "./bootstrap-admin";
 export { disableUserAccount } from "./disable-user";
 export { databaseTime, hasFreshMfa, lockFounder } from "./mfa-state";
+export { lockEmailKey } from "./email-lock";
 export {
   cancelMfaChallenge, finishFounderEnrollment, finishFounderRecovery, MFA_CHALLENGE_SECONDS,
   pendingFounderLoginMode, recoverFounder, startFounderEnrollment, stepUpFounder, verifyFounderLogin,

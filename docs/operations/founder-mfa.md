@@ -20,6 +20,34 @@ Browser sign-out revokes the presented live session using its own CSRF proof, ev
 2. For a lost device with an offline code available, use the approved environment and verify the loss with the owner. Sign in with the password and choose **Use an offline recovery code**. A successful recovery invalidates the old factor, all old codes, all founder sessions and pending challenges. The resulting five-minute page can only confirm a replacement authenticator. Save the fresh code set offline and complete full password-plus-TOTP sign-in using a new step. If the replacement screen or response is lost, or recovery expires, use the trusted operator reset.
 3. `pnpm admin:mfa revoke <founder-uuid>` revokes sessions and pending challenges while preserving a known-good device and codes. With no code, unavailable key, suspected compromise or loss of recovery state, independently verify the founder and run `pnpm admin:mfa reset <founder-uuid>`. Use `reset-password` instead if the password might be compromised; enter the new password privately at the prompt. Both reset operations revoke sessions and challenges and clear the factor and old codes. Enroll with the approved keys and a replacement device, then do a full sign-in. If identity or custody cannot be verified, keep founder access closed.
 
+## Account recovery (operator-only)
+
+When the founder cannot sign in because the current password is unknown and the email must change, the operator-only `recover-account` action changes the normalized email **and** the password of the **same** founder account atomically in one transaction. It never creates a second founder, never promotes a merchant, and never touches the UUID, privileges, memberships, stores, invitations or history. See the [owner-operated runbook](founder-account-recovery-runbook.md).
+
+On the private TTY, run:
+
+```text
+FOUNDER_MFA_ENVIRONMENT=<approved-environment> \
+FOUNDER_MFA_DATABASE=<approved-database> \
+FOUNDER_MFA_OPERATOR_ROLE=<approved-operator-role> \
+DATABASE_MIGRATION_URL=<approved-migration-url> \
+pnpm admin:mfa recover-account <founder-uuid> <expected-old-email> <new-email>
+```
+
+The action requires the approved Staging database name and the approved operator role name in the environment, and the connection is verified against both inside the transaction before any write. Production or any other database, any other role, a stale expected old email, a non-founder or disabled account, more than one platform admin, a normalized email collision with any account, and any open invitation reserving the new email all reject the entire operation. The new password is entered twice privately at the TTY; it is never accepted in argv, environment variables, logs or CI, and it never appears in output. All founder sessions are revoked, pending and activation challenges deleted, and the MFA factor and recovery codes cleared inside the same transaction. Any failure — including a mandatory audit failure — rolls the whole transaction back; the account is never left partially changed.
+
+Audit evidence uses the existing administrative audit mechanism (`founder.sessions.revoke` and `founder.mfa.recover`, reason `recovery`). There is intentionally no dedicated audit enum value for an email rename; adding one would require a separate approved migration. The operator records the custody, identity verification and result in the restricted offline change record.
+
+### Official post-recovery MFA activation
+
+The recovery clears the factor and codes by design; it does not disable the MFA policy. The owner then activates a replacement authenticator:
+
+1. In the same private operator session, run `pnpm admin:mfa issue-activation <founder-uuid>`. The code is single-use and expires in 10 minutes; it stays outside chat, email, URLs, screenshots and transcripts.
+2. The owner opens the dedicated Staging founder entry, signs in with the **new email and new password**, and enters the activation code when asked.
+3. The owner follows the enrollment screen: add the shown setup key to a local authenticator (time-based, 6 digits, 30 seconds, SHA-1) and enter the current TOTP on the page. Save the fresh recovery-code set offline, shown once, outside any shared or synced capture.
+4. Enrollment never issues a session. The owner signs in again from scratch with the new email, the new password and a **new** TOTP step, and verifies real access before the operator session closes.
+5. Verify read-only: same UUID, normalized email exact, founder count 1, account active with the privilege preserved, pre-change sessions revoked, and a fresh factor and recovery generation present. Do not print or copy hashes, seeds or codes.
+
 ## Fail-closed cutover checklist
 
 1. Get separate change approval per environment. Confirm actual database/branch, live ledger, intended migration hash, recovery point and rollback posture. Apply and verify `0027` before serving A2, and apply and verify `0028` before serving the mobile enrollment revision. `0027` creates three MFA tables and adds a nullable evidence pair/check on `sessions`; `0028` adds a nullable encrypted setup seed to the challenge table and extends its purpose constraint. Plan for DDL locks and constraint validation. Neither backfills session evidence. Existing merchant sessions remain usable. Historical store-create replay keys lack the original name; a reuse is rejected as a conflict because its intent cannot be proven. Verify the intended store before attempting any new operation.

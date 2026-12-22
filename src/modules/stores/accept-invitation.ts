@@ -11,6 +11,7 @@ import {
   hashToken,
   isMerchantWriter,
   issueSession,
+  lockEmailKey,
   verifyPassword,
   type IssuedSession,
 } from "../identity";
@@ -48,6 +49,9 @@ export async function acceptInvitation(
       const [recipient] = await tx.select({ email: invitations.email }).from(invitations)
         .where(eq(invitations.tokenHash, tokenHash));
       if (!recipient) throw new AppError("invitation_invalid", 404);
+      // Serialize this normalized email against the operator account recovery
+      // and bootstrap paths before any availability check or insert.
+      await lockEmailKey(tx, recipient.email);
       // Match admin mutation order: account before invitation. In particular
       // an invite addressed to a founder cannot deadlock their revoke request.
       const [existingUser] = await tx.select().from(users).where(eq(users.email, recipient.email)).for("update");
