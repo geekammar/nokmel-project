@@ -1,13 +1,30 @@
-import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
+import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig } from "./managed-bot-config";
 import { and, eq, gt, isNull } from "drizzle-orm";
-import { managedBotAttempts } from "@/db/schema";
+import { managedBotAttempts, managedBotEnrollments } from "@/db/schema";
 import type { Executor, Transaction } from "@/db/types";
 import { AppError, hasLockedActiveOwner } from "../identity";
 import type { ManagedBotPurpose } from "./managed-bot-config";
 
 export async function activeManagedOwner(db: Executor, storeId: string, userId: string) {
-  return allowsStagingManagedOwner(storeId, userId) && hasLockedActiveOwner(db, storeId, userId);
+  if (!await hasLockedActiveOwner(db, storeId, userId)) return false;
+  const [enrollment] = await db.select({ status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId, telegramUserId: managedBotEnrollments.telegramUserId })
+    .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
+  if (enrollment?.status !== "active" || enrollment.ownerId !== userId) return false;
+  // Keep the private Staging Telegram test actor pin, but do not bind enrollment
+  // to a single environment-provided store/owner pair.
+  if (hasStageManagedPolicy()) {
+    const actor = process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID;
+    if (actor && enrollment.telegramUserId && enrollment.telegramUserId !== actor) return false;
+  }
+  return true;
+}
+
+export async function managedTelegramIdentityMatches(db: Executor, storeId: string, ownerId: string, telegramUserId: string) {
+  const [enrollment] = await db.select({ telegramUserId: managedBotEnrollments.telegramUserId, status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId })
+    .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
+  return enrollment?.status === "active" && enrollment.ownerId === ownerId &&
+    !!enrollment.telegramUserId && enrollment.telegramUserId === telegramUserId;
 }
 
 export async function lockManagedBinding(
@@ -26,7 +43,8 @@ export async function lockManagedBinding(
     gt(managedBotAttempts.expiresAt, input.now),
     isNull(managedBotAttempts.revokedAt),
   )).for("update").limit(1);
-  if (!attempt?.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
+  if (!attempt?.childBotId || !attempt.telegramUserId ||
+      !(await managedTelegramIdentityMatches(tx, input.storeId, input.ownerId, attempt.telegramUserId))) throw new AppError("conflict", 409);
   if (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(input.purpose).botId ||
       attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId)) throw new AppError("forbidden", 403);
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
@@ -51,7 +69,7 @@ export async function assertManagedConfirmation(
       eq(managedBotAttempts.ownerId, ownerId),
       isNull(managedBotAttempts.revokedAt),
     )).limit(1);
-  if (!attempt || !(await activeManagedOwner(tx, storeId, ownerId)) ||
+  if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeManagedOwner(tx, storeId, ownerId)) ||
       (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
       attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId))) {
     throw new AppError("forbidden", 403);

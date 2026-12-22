@@ -1,7 +1,7 @@
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
-  channelConnections, managedBotAttempts, notificationBots, providerBotClaims, stores,
+  channelConnections, managedBotAttempts, managedBotEnrollments, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
@@ -581,6 +581,16 @@ export async function handleManagedBotWebhook(db: Database, input: {
     }
 
     const priorRawMarker = attempt.attempt.managerStartUpdateId;
+    // Bind the enrollment to the merchant identity proven by this manager's
+    // authenticated challenge. A later owner/Telegram identity cannot replace it.
+    const [enrollment] = await tx.select().from(managedBotEnrollments).where(and(
+      eq(managedBotEnrollments.storeId, candidate.storeId),
+      eq(managedBotEnrollments.ownerId, candidate.ownerId),
+      eq(managedBotEnrollments.status, "active"),
+    )).for("update").limit(1);
+    if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId)) return null;
+    if (!enrollment.telegramUserId) await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId })
+      .where(and(eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId), isNull(managedBotEnrollments.telegramUserId)));
     await tx.update(managedBotAttempts).set({
       ...(attempt.attempt.telegramUserId ? {} : {
         telegramUserId: event.userId,

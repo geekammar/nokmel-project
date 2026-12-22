@@ -288,6 +288,13 @@
       "when": 1797792010000,
       "tag": "0040_scoped_channel_buyers",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797960000000,
+      "tag": "0041_managed_bot_enrollment",
+      "breakpoints": true
     }
   ]
 }

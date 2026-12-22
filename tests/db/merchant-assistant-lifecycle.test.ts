@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
-  channelConnections, managedBotAttempts, memberships, notificationBotAttempts,
+  channelConnections, managedBotAttempts, managedBotEnrollments, memberships, notificationBotAttempts,
   notificationBots, notificationTargets, operationKeys, providerBotClaims, stores, users,
 } from "@/db/schema";
 import type { Database } from "@/db/types";
@@ -157,6 +157,7 @@ async function fixture(sharedProvider?: ReturnType<typeof provider>) {
   const owner = await user();
   const member = await user();
   const [store] = await db.insert(stores).values({ name: "Lifecycle QA", createdBy: owner.userId }).returning();
+  await db.insert(managedBotEnrollments).values({ storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: owner.userId, approvedAt: new Date(), reviewedAt: new Date() });
   await db.insert(memberships).values([
     { storeId: store.id, userId: owner.userId, role: "owner" },
     { storeId: store.id, userId: member.userId, role: "member" },
