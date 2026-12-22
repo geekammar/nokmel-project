@@ -33,7 +33,10 @@ export function stagingManagedEnrollment() {
       !ownerTelegramId || !telegramId.test(ownerTelegramId) ||
       !buyerTelegramId || !telegramId.test(buyerTelegramId) || buyerTelegramId === ownerTelegramId ||
       e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" ||
-      e.TELEGRAM_STOREFRONT_MANAGER_TOKEN || e.TELEGRAM_MERCHANT_MANAGER_TOKEN) return null;
+      e.TELEGRAM_STOREFRONT_MANAGER_TOKEN || e.TELEGRAM_MERCHANT_MANAGER_TOKEN ||
+      (storeId && !uuid.test(storeId)) || (ownerId && !uuid.test(ownerId)) || Boolean(storeId) !== Boolean(ownerId)) return null;
+  // storeId/ownerId remain optional legacy pins for the isolated order-alert
+  // fixture only. Enrollment and provisioning are database-scoped.
   return {storeId, ownerId, ownerTelegramId, buyerTelegramId, origin, edgeSecret};
 }
 

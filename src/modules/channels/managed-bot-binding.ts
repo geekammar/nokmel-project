@@ -1,4 +1,4 @@
-import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
+import { hasStageManagedPolicy } from "@/shared/staging-managed";
 import { managedBotConfig } from "./managed-bot-config";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { managedBotAttempts, managedBotEnrollments } from "@/db/schema";
@@ -46,7 +46,7 @@ export async function lockManagedBinding(
   if (!attempt?.childBotId || !attempt.telegramUserId ||
       !(await managedTelegramIdentityMatches(tx, input.storeId, input.ownerId, attempt.telegramUserId))) throw new AppError("conflict", 409);
   if (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(input.purpose).botId ||
-      attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId)) throw new AppError("forbidden", 403);
+      attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID)) throw new AppError("forbidden", 403);
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
 }
 
@@ -71,7 +71,7 @@ export async function assertManagedConfirmation(
     )).limit(1);
   if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeManagedOwner(tx, storeId, ownerId)) ||
       (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
-      attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId))) {
+      attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID))) {
     throw new AppError("forbidden", 403);
   }
 }

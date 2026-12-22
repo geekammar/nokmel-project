@@ -8,16 +8,19 @@ import { activeManagedOwner } from "./managed-bot-binding";
 /** Only an authenticated, non-revoked manager challenge binding can admit a Stage child. */
 export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
   const scope = stagingManagedEnrollment();
-  if (!scope || (storeId !== undefined && storeId !== scope.storeId)) return false;
+  if (!scope) return false;
   let manager;
   try { manager = managedBotConfig(purpose); } catch { return false; }
   const [attempt] = await db.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
-    eq(managedBotAttempts.storeId, scope.storeId), eq(managedBotAttempts.ownerId, scope.ownerId),
+    ...(storeId ? [eq(managedBotAttempts.storeId, storeId)] : []),
     eq(managedBotAttempts.purpose, purpose), eq(managedBotAttempts.managerBotId, manager.botId),
     eq(managedBotAttempts.childBotId, botId), eq(managedBotAttempts.telegramUserId, scope.ownerTelegramId),
     isNull(managedBotAttempts.revokedAt),
   )).limit(1);
-  return !!attempt && await activeManagedOwner(db, scope.storeId, scope.ownerId);
+  if (!attempt) return false;
+  const [binding] = await db.select({ storeId: managedBotAttempts.storeId, ownerId: managedBotAttempts.ownerId }).from(managedBotAttempts)
+    .where(and(eq(managedBotAttempts.purpose, purpose), eq(managedBotAttempts.childBotId, botId), isNull(managedBotAttempts.revokedAt))).limit(1);
+  return !!binding && await activeManagedOwner(db, binding.storeId, binding.ownerId);
 }
 
 export async function permitsStagingChildIngress(db: Executor, input: {
@@ -26,7 +29,7 @@ export async function permitsStagingChildIngress(db: Executor, input: {
 }) {
   if (!hasStageManagedPolicy()) return true;
   const scope = stagingManagedEnrollment();
-  if (!scope || !input.botId || input.storeId !== scope.storeId ||
+  if (!scope || !input.botId ||
       (input.userId !== scope.ownerTelegramId &&
        (input.purpose !== "storefront" || input.linking || input.userId !== scope.buyerTelegramId))) return false;
   const prefix = input.purpose === "merchant" ? "/api/channels/notification/telegram/" : "/api/channels/telegram/";
