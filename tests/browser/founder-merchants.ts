@@ -377,33 +377,6 @@ async function main() {
     await expect(linkedStore).toHaveAttribute("href", `/en/admin/stores/${storeValue}`);
     await shot(page, "profile-overview-320-en");
 
-    stage = "founder managed-bot enrollment browser acceptance";
-    await page.goto(`${origin}/en/admin/stores/${store.id}`);
-    const enrollmentPanel = page.locator("section[aria-labelledby=managed-bot-enrollment-title]");
-    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
-    // Fresh MFA is mandatory for the persistent per-store approval: a stale
-    // session must be denied and upgraded before any enrollment is written.
-    await db.update(sessions).set({ mfaVerifiedAt: new Date(Date.now() - 300_000) })
-      .where(eq(sessions.id, founder.principal.sessionId));
-    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Approve store", exact: true }), "/managed-bots", 403);
-    const enrollmentStepUp = page.locator(".founder-step-up");
-    await expect(enrollmentStepUp).toBeVisible();
-    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
-    await enrollmentStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(authenticatorCode(founder.seed));
-    await enrollmentStepUp.getByRole("button", { name: "Verify", exact: true }).click();
-    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
-    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
-      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
-    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Revoke eligibility", exact: true }), "/managed-bots");
-    await expect(enrollmentPanel.getByText("Revoked", { exact: true })).toBeVisible();
-    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
-      .toMatchObject([{ status: "revoked" }]);
-    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Restore eligibility", exact: true }), "/managed-bots");
-    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
-    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
-      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
-    await page.goto(`${origin}/en/admin/merchants/${profileId}`);
-
     stage = "notes and support summary";
     await page.getByRole("navigation", { name: "Profile sections" }).getByRole("link", { name: "Notes", exact: true }).click();
     await expect(page).toHaveURL(/tab=notes/);
@@ -524,6 +497,35 @@ async function main() {
     await expect(paymentForm.getByText("Commercial evidence recorded.", { exact: true })).toBeVisible();
     await expect(page.locator(".console-facts div").filter({ hasText: "Recorded payment evidence" }).getByText("Yes")).toBeVisible();
     await shot(page, "commercial-320-en");
+
+    stage = "founder managed-bot enrollment browser acceptance";
+    await page.goto(`${origin}/en/admin/stores/${store.id}`);
+    const enrollmentPanel = page.locator("section[aria-labelledby=managed-bot-enrollment-title]");
+    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
+    // Fresh MFA is mandatory for the persistent per-store approval: a stale
+    // session must be denied and upgraded before any enrollment is written.
+    await db.update(sessions).set({ mfaVerifiedAt: new Date(Date.now() - 300_000) })
+      .where(eq(sessions.id, founder.principal.sessionId));
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Approve store", exact: true }), "/managed-bots", 403);
+    const enrollmentStepUp = page.locator(".founder-step-up");
+    await expect(enrollmentStepUp).toBeVisible();
+    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
+    // nextStep=true guarantees a TOTP step strictly newer than the payment
+    // verification above (the factor rejects replayed steps).
+    await enrollmentStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(authenticatorCode(founder.seed, true));
+    await enrollmentStepUp.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Revoke eligibility", exact: true }), "/managed-bots");
+    await expect(enrollmentPanel.getByText("Revoked", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "revoked" }]);
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Restore eligibility", exact: true }), "/managed-bots");
+    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
+    await page.goto(`${origin}/en/admin/merchants/${profileId}`);
 
     stage = "stale revision preserves the draft";
     const profileUrl = `${origin}/en/admin/merchants/${profileId}`;
