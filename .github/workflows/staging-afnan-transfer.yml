@@ -1,0 +1,92 @@
+name: Isolated Staging Afnan transfer
+run-name: 'Staging Afnan transfer: ${{ inputs.operation }}'
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan (read-only) or apply a reviewed exact plan
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+      ci_run_id:
+        description: Successful Foundation CI push run for this exact main SHA
+        type: string
+        required: true
+      plan_run_id:
+        description: Successful approved plan run on this revision (apply only)
+        type: string
+        required: false
+      plan_digest:
+        description: SHA-256 digest explicitly recorded in approved plan output (apply only)
+        type: string
+        required: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: nokmel-isolated-staging-database-migration
+  cancel-in-progress: false
+jobs:
+  transfer:
+    if: github.repository_id == '1476948305' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '194697160' && github.run_attempt == '1'
+    environment: nokmel-staging-afnan-transfer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      OPERATION: ${{ inputs.operation }}
+      PLAN_DIGEST: ${{ inputs.plan_digest }}
+    steps:
+      - name: Verify owner, exact CI, plan and native approval
+        shell: bash
+        env:
+          GH_READ: ${{ github.token }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          PLAN_RUN: ${{ inputs.plan_run_id }}
+          APPROVED_DIGEST: ${{ vars.NOKMEL_AFNAN_APPROVED_DIGEST }}
+          SOURCE_ISOLATED: ${{ vars.NOKMEL_AFNAN_SOURCE_WRITES_ISOLATED }}
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_READ" && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN" =~ ^[1-9][0-9]*$ ]]
+          api() {
+            printf 'Authorization: Bearer %s\n' "$GH_READ" | curl -q --proto '=https' --tlsv1.2 -fsS --retry 2 --max-time 30 -H @- -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/geekammar/nokmel-project/actions/runs/$1"
+          }
+          approved() {
+            api "$1/approvals" | jq -e 'type=="array" and length==1 and .[0].state=="approved" and .[0].user.id==194697160 and .[0].user.type=="User" and ([.[0].environments[].name]==["nokmel-staging-afnan-transfer"])' >/dev/null
+          }
+          approved "$GITHUB_RUN_ID"
+          api "$CI_RUN" | jq -e --arg sha "$GITHUB_SHA" '.repository.id==1476948305 and .workflow_id==434929661 and .head_sha==$sha and .event=="push" and .head_branch=="main" and .conclusion=="success"' >/dev/null
+          api "$CI_RUN/jobs?per_page=100" | jq -e --arg sha "$GITHUB_SHA" '.total_count==5 and ([.jobs[]|select(.head_sha==$sha and .conclusion=="success")|.name]|sort)==["catalog","conversations","managed-bot","postgres","verify"]' >/dev/null
+          if [[ "$OPERATION" == apply ]]; then
+            [[ "$PLAN_RUN" =~ ^[1-9][0-9]*$ && "$PLAN_RUN" != "$GITHUB_RUN_ID" && "$PLAN_DIGEST" =~ ^[a-f0-9]{64}$ && "$PLAN_DIGEST" == "$APPROVED_DIGEST" && "$SOURCE_ISOLATED" == confirmed ]]
+            approved "$PLAN_RUN"
+            api "$PLAN_RUN" | jq -e --arg sha "$GITHUB_SHA" '.repository.id==1476948305 and .head_repository.id==1476948305 and .actor.id==194697160 and .run_attempt==1 and .event=="workflow_dispatch" and .head_branch=="main" and .head_sha==$sha and .path==".github/workflows/staging-afnan-transfer.yml" and .display_title=="Staging Afnan transfer: plan" and .conclusion=="success"' >/dev/null
+            api "$PLAN_RUN/jobs" | jq -e '.total_count==1 and .jobs[0].conclusion=="success" and any(.jobs[0].steps[]; .name=="Run one-store transfer" and .conclusion=="success")' >/dev/null
+          else
+            [[ "$OPERATION" == plan && -z "$PLAN_RUN" && -z "$PLAN_DIGEST" ]]
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Install pinned dependencies without database credentials
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          corepack pnpm@11.25.0 install --frozen-lockfile --ignore-scripts --prod=false
+      - name: Run one-store transfer
+        shell: bash
+        env:
+          NOKMEL_AFNAN_SOURCE_URL: ${{ secrets.NOKMEL_AFNAN_SOURCE_URL }}
+          NOKMEL_AFNAN_DESTINATION_URL: ${{ secrets.NOKMEL_AFNAN_DESTINATION_URL }}
+          NOKMEL_AFNAN_SOURCE_WRITES_ISOLATED: ${{ vars.NOKMEL_AFNAN_SOURCE_WRITES_ISOLATED }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == apply ]]; then
+            node scripts/ops/staging-afnan/transfer.mts apply "$PLAN_DIGEST"
+          else
+            node scripts/ops/staging-afnan/transfer.mts plan
+          fi
