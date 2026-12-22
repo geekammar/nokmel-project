@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createTelegramManagerProvider, createTelegramProvider } from "../src/modules/channels/telegram-api";
-import { managedBotConfig, type ManagedBotPurpose } from "../src/modules/channels/managed-bot-config";
+import { managedBotConfig, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "../src/modules/channels/managed-bot-config";
 import type { TelegramProvider } from "../src/modules/channels/telegram-provider";
 
 export type ManagerDiagnosticLine = {
@@ -9,6 +9,12 @@ export type ManagerDiagnosticLine = {
   capability: "ok" | "missing";
   webhook: "expected" | "external" | "unset" | "unknown";
 };
+
+function targetsRenderStaging(): boolean {
+  const { env } = process;
+  return !!env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID || (env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
+    (env.RENDER === "true" || !!env.RENDER_SERVICE_ID));
+}
 
 /**
  * Read-only manager preflight for the Lead.
@@ -22,9 +28,10 @@ export async function diagnoseManagers(
   provider: Pick<TelegramProvider, "getMe" | "getWebhookUrl">,
   purposes: readonly ManagedBotPurpose[] = ["storefront", "merchant"],
 ): Promise<ManagerDiagnosticLine[]> {
+  const staging = targetsRenderStaging() ? stagingManagerDiagnosticsConfig() : null;
   const lines: ManagerDiagnosticLine[] = [];
   for (const purpose of purposes) {
-    const manager = managedBotConfig(purpose);
+    const manager = staging?.[purpose] ?? managedBotConfig(purpose);
     const expectedUrl = `${manager.origin}/api/channels/managed/telegram/${purpose}/webhook`;
     let identity: ManagerDiagnosticLine["identity"] = "mismatch";
     let capability: ManagerDiagnosticLine["capability"] = "missing";
@@ -72,6 +79,9 @@ async function main() {
   if (diagnose) {
     printDiagnostic(await diagnoseManagers(provider));
     return;
+  }
+  if (targetsRenderStaging()) {
+    throw new Error("manager_staging_registration_disabled");
   }
 
   const ready = [];
