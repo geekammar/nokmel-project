@@ -15,6 +15,7 @@ import {
   type NotificationDeliveryResult,
   type NotificationTransport,
 } from "./contracts";
+import { assertUuid } from "../identity";
 import { buyerIntentReady, claimBuyerIntent, completeBuyerIntent } from "./delivery-intents";
 import { loadTarget } from "./targets";
 
@@ -49,10 +50,14 @@ export function emptyDispatchSummary(): NotificationDispatchSummary {
 }
 
 type ClaimedEvent = { event: NotificationEvent; target: NotificationTarget };
+type ExactOrderScope = { storeId: string; orderId: string; eventId: string };
+type MerchantTransport = Pick<NotificationTransport, "deliverMerchant">;
+type MerchantDispatchInput = { transport: MerchantTransport; now: Date; limit?: number; owner?: string; leaseMs?: number };
 
 async function claimEvents(
   db: Database,
   input: { now: Date; limit: number; owner: string; leaseMs: number },
+  scope: ExactOrderScope | null,
 ): Promise<{ claimed: ClaimedEvent[]; superseded: number; unknown: number }>  {
   return db.transaction(async (tx: Transaction) => {
     const rows = await tx
@@ -60,6 +65,9 @@ async function claimEvents(
       .from(notificationEvents)
       .where(
         and(
+          ...(scope ? [eq(notificationEvents.storeId, scope.storeId), eq(notificationEvents.id, scope.eventId),
+            eq(notificationEvents.aggregateType, "order"), eq(notificationEvents.aggregateId, scope.orderId),
+            eq(notificationEvents.eventType, "order.placed"), eq(notificationEvents.dedupeKey, `order.placed:${scope.orderId}`)] : []),
           or(
             and(
               inArray(notificationEvents.status, ["pending", "failed"]),
@@ -146,7 +154,7 @@ async function claimEvents(
 }
 
 async function safeDeliver(
-  transport: NotificationTransport,
+  transport: MerchantTransport,
   event: NotificationEvent,
   target: NotificationTarget,
 ): Promise<NotificationDeliveryResult> {
@@ -223,16 +231,24 @@ async function finishEvent(
 }
 
 
-export async function dispatchNotificationEvents(
+export function dispatchNotificationEvents(
   db: Database,
-  input: {
-    transport: NotificationTransport;
-    now: Date;
-    limit?: number;
-    owner?: string;
-    leaseMs?: number;
-  },
+  input: MerchantDispatchInput & { transport: NotificationTransport },
 ): Promise<NotificationDispatchSummary> {
+  return dispatchMerchantEvents(db, input, null);
+}
+
+/** Called only after a committed order. Never claim adjacent or older events. */
+export function dispatchExactOrderPlacedEvent(
+  db: Database,
+  input: ExactOrderScope & { transport: MerchantTransport; now: Date },
+): Promise<NotificationDispatchSummary> {
+  return dispatchMerchantEvents(db, { transport: input.transport, now: input.now, limit: 1, owner: "stage-order-alert" }, {
+    storeId: assertUuid(input.storeId, "storeId"), orderId: assertUuid(input.orderId, "orderId"), eventId: assertUuid(input.eventId, "eventId"),
+  });
+}
+
+async function dispatchMerchantEvents(db: Database, input: MerchantDispatchInput, scope: ExactOrderScope | null): Promise<NotificationDispatchSummary> {
   const summary = emptyDispatchSummary();
   const limit = input.limit ?? NOTIFICATION_BATCH_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -245,7 +261,7 @@ export async function dispatchNotificationEvents(
     limit,
     owner,
     leaseMs,
-  });
+  }, scope);
   summary.eventsSuperseded = claimed.superseded;
   summary.eventsUnknown = claimed.unknown;
   summary.eventsExamined = claimed.claimed.length + claimed.unknown;

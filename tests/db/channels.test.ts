@@ -15,6 +15,9 @@ import {
   manualPaymentEvidence,
   mediaBlobs,
   notificationIntents,
+  notificationEvents,
+  managedBotAttempts,
+  notificationBots,
   orders,
   storeShippingZones,
   stores,
@@ -51,6 +54,14 @@ import {
 import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import {
   confirmTelegramBotLink,
+  confirmNotificationBotLink,
+  getNotificationBotStatus,
+  handleNotificationBotWebhook,
+  handleManagedBotWebhook,
+  managedBotAttempt,
+  provisionManagedBot,
+  notificationBotWebhookSecret,
+  testNotificationBot,
   getTelegramChannelStatus,
   handleTelegramWebhook,
   startTelegramBotLink,
@@ -65,6 +76,8 @@ import {
 } from "../../src/modules/channels/connections";
 import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
+import { enqueueMerchantEventTx } from "../../src/modules/notifications";
+import { scheduleStagingOrderPlacedAlert } from "../../src/modules/channels/staging-order-alerts";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
 import { POST as startRoute } from "../../src/app/api/stores/[storeId]/channel/telegram/link/route";
@@ -3692,4 +3705,115 @@ test("custom storefront labels reach Classic and Smart surfaces without changing
     if (previousWidget === undefined) delete process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED;
     else process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED = previousWidget;
   }
+});
+
+test("protected Stage actual COD checkout sends its exact committed alert to the proven managed merchant once", async () => {
+  const admin = await adminPrincipal();
+  const merchantChild = { id: "900003", username: "stage_merchant_child_bot" };
+  const merchantToken = merchantChild.id + ":" + "C".repeat(35);
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B], [merchantToken, merchantChild]]));
+  const pilot = await checkoutTenant(admin, provider);
+  const other = await activeTenant(admin, "other", TOKEN_B, BOT_B, provider);
+  const stageOrigin = "https://isolated-test.onrender.com";
+  const edgeOrigin = "https://edge.example.test";
+  const ownerActor = "700001";
+  const buyerActor = "500001";
+  const managerId = "987654";
+  const managerSecret = "M".repeat(43);
+  // Seed the already accepted storefront binding in the disposable fixture.
+  // The merchant child is provisioned below through the actual managed workflow.
+  const now = new Date();
+  await db.insert(managedBotAttempts).values({
+    storeId: pilot.storeId, ownerId: pilot.merchant.userId, purpose: "storefront",
+    managerBotId: "987653", childBotId: BOT_A.id, telegramUserId: ownerActor,
+    suggestedUsername: BOT_A.username, challengeHash: "fixture-" + randomUUID(),
+    createdAt: now, expiresAt: new Date(now.getTime() + 60_000), provisionedAt: now,
+  });
+  await db.update(channelConnections).set({
+    webhookUrl: edgeOrigin + "/api/channels/telegram/" + pilot.connectionId + "/webhook",
+  }).where(eq(channelConnections.id, pilot.connectionId));
+  Object.entries({
+    NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "staging", NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    RENDER_SERVICE_ID: "srv-test", APP_ORIGIN: stageOrigin, NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
+    NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true", NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: edgeOrigin,
+    NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "e".repeat(48),
+    NOKMEL_STAGING_MANAGED_STORE_ID: pilot.storeId, NOKMEL_STAGING_MANAGED_OWNER_ID: pilot.merchant.userId,
+    NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: ownerActor, NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: buyerActor,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: "987653:" + "A".repeat(35),
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managerId + ":" + "B".repeat(35),
+    NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: "S".repeat(43),
+    NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: managerSecret,
+    TELEGRAM_MANAGED_BOTS_ENABLED: "true", TELEGRAM_LINKING_APPROVED: "true", TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
+    NOTIFICATION_SCHEDULER_APPROVED: "false",
+  }).forEach(([k,v]) => vi.stubEnv(k,v));
+  let requestedUsername = "";
+  const managerProvider = {
+    setManagerWebhook: vi.fn(async () => undefined),
+    requestManagedBot: vi.fn(async (request: {suggestedUsername: string}) => {
+      requestedUsername = request.suggestedUsername; return {messageId: 1};
+    }),
+    restrictManagedBotToOwner: vi.fn(async () => undefined),
+    getManagedBotToken: vi.fn(async () => merchantToken),
+  };
+  const req = {storeId: pilot.storeId, owner: pilot.merchant, purpose: "merchant" as const};
+  const attempt = (await managedBotAttempt(db, {...req, start: true}))!;
+  const managerUpdate = (content: object) => handleManagedBotWebhook(db, {
+    purpose: "merchant", secretHeader: managerSecret, managerProvider, provider,
+    rawBody: Buffer.from(JSON.stringify({update_id: nextUpdateId(), message: {
+      message_id: nextUpdateId(), chat: {id: Number(ownerActor), type: "private"},
+      from: {id: Number(ownerActor), is_bot: false, first_name: "Owner"}, ...content,
+    }})),
+  });
+  await managerUpdate({text: "/start " + new URL(attempt.managerLink!).searchParams.get("start")});
+  expect(requestedUsername).toBeTruthy();
+  merchantChild.username = requestedUsername;
+  await managerUpdate({managed_bot_created: {bot: {id: Number(merchantChild.id), is_bot: true, username: requestedUsername}}});
+  await provisionManagedBot(db, {...req, attemptId: attempt.id, managerProvider, provider});
+  const notification = await getNotificationBotStatus(db, pilot.merchant, pilot.storeId);
+  const [bot] = await db.select().from(notificationBots).where(eq(notificationBots.storeId, pilot.storeId));
+  await handleNotificationBotWebhook(db, {
+    botId: bot.id, secretHeader: notificationBotWebhookSecret(bot), provider,
+    rawBody: privateMessage({ updateId: nextUpdateId(), from: ownerActor, text: "/start " + new URL(notification.attempt!.deepLink!).searchParams.get("start") }),
+  });
+  await confirmNotificationBotLink(db, pilot.merchant, {
+    storeId: pilot.storeId, botId: bot.id, attemptId: notification.attempt!.id, operationKey: randomUUID(),
+  });
+  expect((await testNotificationBot(db, pilot.merchant, {storeId: pilot.storeId, operationKey: randomUUID(), provider})).status).toBe("sent");
+  const older = await enqueueMerchantEventTx(db, {storeId: pilot.storeId, eventType: "order.placed", aggregateType: "order",
+    aggregateId: randomUUID(), dedupeKey: "older-fixture", payload: {orderNumber: "NK-OLDER", totalMinor: 1000, currency: "EGP"}, now: new Date()});
+  expect(older).toBeTruthy();
+  const queued: (() => Promise<void>)[] = [];
+  const schedule = (task: () => Promise<void>) => void queued.push(task);
+  const buyer = await checkoutToReview(pilot, provider, buyerActor);
+  const confirmRaw = callbackQuery({updateId: nextUpdateId(), from: buyerActor, messageId: buyer.reviewMessageId, data: buyer.confirmData});
+  const send = (rawBody: string, connectionId = pilot.connectionId, secret = pilot.secret) =>
+    handleTelegramWebhook(db, {connectionId, secretHeader: secret, rawBody, provider, appOrigin: stageOrigin, scheduleConversationDelivery: schedule});
+  const sentCount = () => provider.calls("sendMessage").filter(call => call.chatId === ownerActor).length;
+  const initial = sentCount();
+  expect(await send(privateMessage({updateId: nextUpdateId(), from: buyerActor, text: "/start"}), other.connectionId, other.secret)).toBe("ignored");
+  expect(await send(privateMessage({updateId: nextUpdateId(), from: "500002", text: "/start"}))).toBe("ignored");
+  expect(queued).toHaveLength(0);
+  expect(await send(confirmRaw)).toBe("processed");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, pilot.storeId));
+  expect(order.paymentMethod).toBe("cod");
+  expect(queued).toHaveLength(1);
+  expect(sentCount()).toBe(initial);
+  const [pending] = await db.select().from(notificationEvents).where(eq(notificationEvents.dedupeKey, `order.placed:${order.id}`));
+  expect(pending.status).toBe("pending");
+  const [connection] = await db.select().from(channelConnections).where(eq(channelConnections.id, pilot.connectionId));
+  scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: ownerActor, order, provider, appOrigin: stageOrigin});
+  scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: buyerActor, order: {...order, storeId: other.storeId}, provider, appOrigin: stageOrigin});
+  expect(queued).toHaveLength(1);
+  await Promise.all([queued[0]!(), queued[0]!()]);
+  expect(sentCount()).toBe(initial + 1);
+  expect(provider.lastMessageFor(ownerActor)?.text).toContain(order.orderNumber);
+  const [sent] = await db.select().from(notificationEvents).where(eq(notificationEvents.id, pending.id));
+  expect(sent).toMatchObject({status: "sent", attempts: 1});
+  const [untouched] = await db.select().from(notificationEvents).where(eq(notificationEvents.id, older!.id));
+  expect(untouched).toEqual(older);
+  expect(await send(confirmRaw)).toBe("duplicate");
+  expect(queued).toHaveLength(1);
+  expect(sentCount()).toBe(initial + 1);
 });
