@@ -1362,6 +1362,11 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
           userId: fixture.first.user.id,
           role: "owner",
         });
+        await db.insert(managedBotEnrollments).values({
+          storeId: wStore.id, ownerId: fixture.first.user.id, telegramUserId: "42",
+          status: "active", approvedBy: fixture.first.user.id,
+          approvedAt: enrollmentNow, reviewedAt: enrollmentNow,
+        });
         const wBotId = widgetFlag ? "91201" : "91202";
         const [wAttempt] = await db.insert(managedBotAttempts).values({
           storeId: wStore.id,

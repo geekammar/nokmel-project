@@ -839,7 +839,7 @@ test("a failed resume read never claims current readiness and a later refresh re
     await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
     const sendTest = page.getByRole("button", { name: "Send test message" });
     await expect(sendTest).toBeDisabled();
-    const retry = page.getByRole("button", { name: "Check again" });
+    const retry = panel.getByRole("button", { name: "Check again", exact: true });
     await expect(retry).toBeVisible();
     await expectNoHorizontalScroll(page, 320);
 

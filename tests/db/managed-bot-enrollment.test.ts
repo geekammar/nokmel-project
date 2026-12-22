@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { administrativeAuditEvents, managedBotEnrollments, memberships, stores, users } from "../../src/db/schema";
+import { administrativeAuditEvents, managedBotEnrollments, memberships, sessions, stores, users } from "../../src/db/schema";
 import { activeEnrolledManagedOwner } from "../../src/modules/channels/managed-bot-binding";
 import { changeManagedBotEnrollment, getManagedBotEnrollment } from "../../src/modules/managed-bot-enrollment";
 import { closeDatabase } from "../../src/db/client";
@@ -77,8 +77,10 @@ test("unapproved, revoked, and changed-owner enrollment fails closed; explicit r
 });
 
 test("sensitive enrollment mutation rejects a stale Founder MFA session", async () => {
-  const stale = { ...founder.principal, mfaVerifiedAt: new Date(0) };
-  await expect(changeManagedBotEnrollment(db, stale, {
+  // The locked database session is authoritative, even with a fresh principal.
+  await db.update(sessions).set({ mfaVerifiedAt: new Date(0) })
+    .where(eq(sessions.id, founder.principal.sessionId));
+  await expect(changeManagedBotEnrollment(db, founder.principal, {
     storeId: storeA, command: "approve", operationKey: randomUUID(),
   })).rejects.toMatchObject({ code: "mfa_step_up_required" });
   expect(await activeEnrolledManagedOwner(db, storeA, ownerA)).toBe(false);
