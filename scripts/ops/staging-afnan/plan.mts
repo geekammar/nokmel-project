@@ -3,16 +3,16 @@ import { readFileSync } from "node:fs";
 import { checkServerIdentity } from "node:tls";
 import postgres from "postgres";
 
-const storeId = "891e202b-3edc-4f63-b294-dd0c330a5e28";
-const storeName = "متجر أفنان للعطور";
-const sourceDatabase = "nokmel_staging";
-const destinationDatabase = "nokmel_staging_clean";
-const role = "nokmel_migrator";
+export const storeId = "891e202b-3edc-4f63-b294-dd0c330a5e28";
+export const storeName = "متجر أفنان للعطور";
+export const sourceDatabase = "nokmel_staging";
+export const destinationDatabase = "nokmel_staging_clean";
+export const role = "nokmel_migrator";
 // Same isolated endpoint fingerprint as the reviewed Staging inbox operator.
 const endpointPin = "ef49c48c60c81315fdb67a5e52c712db16c68727b4cbc31c30c75096c547abb4";
-const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+export const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
-function requirePlan(condition: unknown, reason: string): asserts condition {
+export function requirePlan(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }
 
@@ -30,7 +30,7 @@ export function validateTransport(connection: string, database: string) {
   return url.hostname;
 }
 
-function client(connection: string, database: string) {
+export function client(connection: string, database: string) {
   const hostname = validateTransport(connection, database);
   return postgres(connection, {
     max: 1, prepare: false, connect_timeout: 8, channel_binding: "require", onnotice: () => {},
@@ -39,7 +39,7 @@ function client(connection: string, database: string) {
   });
 }
 
-function expectedLedger() {
+export function expectedLedger() {
   const dir = new URL("../../../drizzle/", import.meta.url);
   const journal = JSON.parse(readFileSync(new URL("meta/_journal.json", dir), "utf8")) as {
     entries: { idx: number; tag: string; when: number }[];
@@ -54,20 +54,30 @@ function expectedLedger() {
 
 type Transaction = postgres.TransactionSql;
 
-async function inspect(tx: Transaction, database: string, expected: ReturnType<typeof expectedLedger>) {
-  await tx`set transaction isolation level repeatable read read only`;
+export async function inspect(tx: Transaction, database: string, expected: ReturnType<typeof expectedLedger>, readOnly = true, lockTables: readonly string[] = []) {
+  if (readOnly) await tx`set transaction isolation level repeatable read read only`;
+  else await tx`set transaction isolation level repeatable read read write`;
   await tx`set local search_path = pg_catalog, pg_temp`;
   await tx`set local statement_timeout = '15s'`;
   await tx`set local lock_timeout = '3s'`;
+  await tx`set local timezone = 'UTC'`;
+  await tx`set local datestyle = 'ISO, YMD'`;
+  await tx`set local bytea_output = 'hex'`;
+  if (lockTables.length) {
+    requirePlan(!readOnly && lockTables.every(table => /^[a-z_]+$/.test(table)), "lock policy");
+    // Lock before the first snapshot read; NOWAIT makes an unexpected writer a failure.
+    await tx.unsafe("lock table " + lockTables.map(table => "public." + table).join(", ") +
+      (database === sourceDatabase ? " in share mode nowait" : " in share row exclusive mode nowait"));
+  }
   const [identity] = await tx`select current_database() as db, current_user as actor, session_user as session_actor,
     current_setting('transaction_read_only') as read_only, current_setting('transaction_isolation') as isolation`;
   requirePlan(identity?.db === database && identity.actor === role && identity.session_actor === role &&
-    identity.read_only === "on" && identity.isolation === "repeatable read", "database identity");
+    identity.read_only === (readOnly ? "on" : "off") && identity.isolation === "repeatable read", "database identity");
   const ledger = await tx`select hash, created_at::text as created_at from drizzle.__drizzle_migrations order by created_at, id`;
   requirePlan(JSON.stringify([...ledger]) === JSON.stringify(expected), "migration ledger");
 }
 
-const userReferences = [
+export const userReferences = [
   ["stores", "created_by"], ["memberships", "user_id"], ["products", "created_by"],
   ["channel_connections", "linked_by_user_id"], ["channel_link_attempts", "confirmed_by_user_id"],
   ["conversation_messages", "sender_user_id"], ["conversation_telegram_bindings", "user_id"],
