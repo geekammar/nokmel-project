@@ -42,8 +42,8 @@ export function stagingManagedEnrollment() {
 export function allowsStagingManagedOwner(storeId: string, ownerId: string): boolean {
   // This synchronous helper is only an early route/UI filter. Persistent
   // store/owner eligibility is always checked with the database by
-  // activeManagedOwner before managed work. Do not treat an environment pin as
-  // enrollment (or require every eligible store to be added to Render).
+  // activeEnrolledManagedOwner before managed work. Do not treat an environment
+  // pin as enrollment (or require every eligible store to be added to Render).
   void storeId;
   void ownerId;
   return true;
