@@ -112,7 +112,7 @@ async function main() {
         operatorRole: process.env.FOUNDER_MFA_OPERATOR_ROLE,
       });
       writeSync(fd, "Committed. Password, sessions, MFA factor and recovery codes are reset.\n");
-      writeSync(fd, "Post-recovery MFA activation: docs/operations/founder-mfa.md#account-recovery\n");
+      writeSync(fd, "Post-recovery MFA activation: docs/operations/founder-mfa.md (Account recovery section)\n");
       writeSync(fd, "The owner must now enroll a replacement authenticator and sign in with the new email, the new password and a fresh TOTP step.\n");
     } else if (invocation.action === "issue-activation") {
       const code = await issueFounderActivationCode(connection.db, userId);
