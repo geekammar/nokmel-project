@@ -1,10 +1,11 @@
+import { acceptsStagingTelegramEdge } from "@/shared/staging-managed";
 import { timingSafeEqual } from "node:crypto";
 import { isRouteHostRestricted } from "./route-policy";
 
 export type StagingAccessDecision = {
   required: boolean;
   allowed: boolean;
-  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "misconfigured";
+  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "telegram_edge" | "misconfigured";
 };
 
 const DISABLED: StagingAccessDecision = {
@@ -93,6 +94,7 @@ export function evaluateStagingAccess(
   pathname: string,
   authorization: string | null | undefined,
   forwardedProto: string | null | undefined,
+  integration?: { method: string; search: string; proof: string | null },
 ): StagingAccessDecision {
   if (!requiresStagingAccess(pathname)) {
     return { required: false, allowed: true, reason: "not_protected" };
@@ -153,6 +155,9 @@ export function evaluateStagingAccess(
   // External ingress and scheduler traffic remain off during prelaunch even
   // when a browser has valid shared Staging credentials.
   if (isExternalIntegrationRoute(pathname)) {
+    if (acceptsStagingTelegramEdge(pathname, integration?.method, integration?.search, integration?.proof)) {
+      return { required: true, allowed: true, reason: "telegram_edge" };
+    }
     return { required: true, allowed: false, reason: "integration_disabled" };
   }
 

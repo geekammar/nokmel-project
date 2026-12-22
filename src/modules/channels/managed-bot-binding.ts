@@ -1,3 +1,5 @@
+import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
+import { managedBotConfig } from "./managed-bot-config";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { managedBotAttempts } from "@/db/schema";
 import type { Executor, Transaction } from "@/db/types";
@@ -5,7 +7,7 @@ import { AppError, hasLockedActiveOwner } from "../identity";
 import type { ManagedBotPurpose } from "./managed-bot-config";
 
 export async function activeManagedOwner(db: Executor, storeId: string, userId: string) {
-  return hasLockedActiveOwner(db, storeId, userId);
+  return allowsStagingManagedOwner(storeId, userId) && hasLockedActiveOwner(db, storeId, userId);
 }
 
 export async function lockManagedBinding(
@@ -25,6 +27,8 @@ export async function lockManagedBinding(
     isNull(managedBotAttempts.revokedAt),
   )).for("update").limit(1);
   if (!attempt?.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
+  if (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(input.purpose).botId ||
+      attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId)) throw new AppError("forbidden", 403);
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
 }
 
@@ -34,17 +38,22 @@ export async function assertManagedConfirmation(
   storeId: string,
   ownerId: string,
 ) {
-  if (!managedProvisioningId) return;
+  if (!managedProvisioningId) {
+    if (hasStageManagedPolicy()) throw new AppError("forbidden", 403);
+    return;
+  }
   // Connection and attempt are already locked. A concurrent revocation also
   // locks the connection and fences activation by suspending it after this commit.
-  const [attempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
+  const [attempt] = await tx.select({ id: managedBotAttempts.id, purpose: managedBotAttempts.purpose, managerBotId: managedBotAttempts.managerBotId, telegramUserId: managedBotAttempts.telegramUserId }).from(managedBotAttempts)
     .where(and(
       eq(managedBotAttempts.id, managedProvisioningId),
       eq(managedBotAttempts.storeId, storeId),
       eq(managedBotAttempts.ownerId, ownerId),
       isNull(managedBotAttempts.revokedAt),
     )).limit(1);
-  if (!attempt || !(await activeManagedOwner(tx, storeId, ownerId))) {
+  if (!attempt || !(await activeManagedOwner(tx, storeId, ownerId)) ||
+      (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
+      attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId))) {
     throw new AppError("forbidden", 403);
   }
 }
