@@ -40,6 +40,7 @@ function telegramSource(request) {
     (first === 91 && second === 108 && third >= 4 && third <= 7);
 }
 
+/** @param {string | null} [fixedPath] */
 export async function POST(request, fixedPath = null) {
   const url = new URL(request.url);
   const publicPath = resolveWebhookPath(url, fixedPath);
