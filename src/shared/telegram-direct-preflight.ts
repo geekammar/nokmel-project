@@ -1,5 +1,5 @@
-import { isProtectedRenderStaging, blocksTelegramDuringStagingSimulation } from "./staging-conversations";
 import { requestsDirectStagingTelegram, stagingManagedEnrollment, stagingTelegramIngressMode } from "./staging-managed";
+import { isProtectedRenderStaging, blocksTelegramDuringStagingSimulation } from "./staging-conversations";
 
 /**
  * Read-only, env-scoped diagnostics for the temporary direct-test ingress
@@ -51,6 +51,10 @@ function strictExpiry(value: string | undefined): number | null {
 export function evaluateTelegramDirectPreflight(
   env: NodeJS.ProcessEnv = process.env,
   now: number = Date.now(),
+  /** Optional Stage-managed manager-config validator injected by the script
+   * (shared code must not import channel modules directly). Returns true when
+   * both manager configurations are valid; throws or returns false otherwise. */
+  validateManagerConfig?: () => boolean,
 ): DirectPreflightResult {
   const findings: PreflightFinding[] = [];
   const mode = stagingTelegramIngressMode();
@@ -138,9 +142,11 @@ export function evaluateTelegramDirectPreflight(
     }
     if (!secretPattern.test(secret)) {
       add(findings, "fail", `manager_${label}_secret_weak`, `Manager webhook secret for ${label} does not meet the 43-86 character high-entropy pattern.`);
+      continue;
     }
     if (edgeSecret && secret === edgeSecret) {
       add(findings, "fail", `manager_${label}_secret_equals_edge`, `Manager webhook secret for ${label} must never equal the relay edge secret.`);
+      continue;
     }
     add(findings, "pass", `manager_${label}_secret_shape`, `Manager webhook secret for ${label} has the required shape.`);
   }
@@ -153,6 +159,28 @@ export function evaluateTelegramDirectPreflight(
   }
   if (env.TELEGRAM_STOREFRONT_MANAGER_TOKEN || env.TELEGRAM_MERCHANT_MANAGER_TOKEN) {
     add(findings, "fail", "legacy_manager_tokens_present", "Legacy TELEGRAM_*_MANAGER_TOKEN variables cannot coexist with the Stage managed pilot.");
+  }
+
+  // ---- Required manager configuration (redacted; Stage-managed only) ------
+  // The validator is injected by the operator script and wraps only the
+  // Stage-managed diagnostics config. Legacy/Production manager credentials
+  // are never read or validated by this preflight.
+  if (validateManagerConfig) {
+    let configValid = false;
+    try {
+      configValid = validateManagerConfig();
+    } catch {
+      configValid = false;
+    }
+    if (configValid) {
+      for (const purpose of ["storefront", "merchant"] as const) {
+        add(findings, "pass", `manager_${purpose}_config_valid`,
+          `Stage manager configuration for ${purpose} is valid (username, token, secret shape, origin and service pins verified).`);
+      }
+    } else {
+      add(findings, "fail", "manager_configuration_invalid",
+        "The required Stage manager configuration (usernames, tokens, secrets, origins, service pins) is missing or invalid. Credential values are not disclosed.");
+    }
   }
 
   // ---- Cross-cutting blockers ----------------------------------------------
@@ -177,4 +205,98 @@ export function evaluateTelegramDirectPreflight(
 
   result.ok = findings.every((finding) => finding.level !== "fail");
   return result;
+}
+
+/**
+ * Structured result of the read-only provider checks (identity, capability and
+ * webhook ownership) produced by `diagnoseManagers`. No URLs, tokens or secret
+ * values are part of any finding detail.
+ */
+export type ProviderCheckLine = {
+  purpose: "storefront" | "merchant";
+  identity: "ok" | "mismatch";
+  capability: "ok" | "missing";
+  webhook: "expected" | "external" | "unset" | "unknown";
+};
+
+export type ProviderCheckResult = {
+  findings: PreflightFinding[];
+  /** Identity/capability ok for both managers and both webhooks exactly owned. */
+  verified: boolean;
+  /** Nothing failed but at least one webhook is still unset (pre-registration). */
+  pending: boolean;
+  ok: boolean;
+};
+
+export function providerVerificationFindings(lines: ProviderCheckLine[]): ProviderCheckResult {
+  const findings: PreflightFinding[] = [];
+  let unset = false;
+  for (const line of lines) {
+    const label = line.purpose;
+    if (line.identity === "ok") {
+      add(findings, "pass", `manager_${label}_identity_ok`, `Manager identity for ${label} matches the configured bot.`);
+    } else {
+      add(findings, "fail", `manager_${label}_identity_mismatch`, `Manager identity for ${label} does not match the configured bot.`);
+    }
+    if (line.capability === "ok") {
+      add(findings, "pass", `manager_${label}_capability_ok`, `Manager for ${label} has the required capability.`);
+    } else {
+      add(findings, "fail", `manager_${label}_capability_missing`, `Manager for ${label} lacks the required capability.`);
+    }
+    if (line.webhook === "expected") {
+      add(findings, "pass", `manager_${label}_webhook_expected`, `Manager webhook for ${label} is owned by this deployment (exact expected URL).`);
+    } else if (line.webhook === "external") {
+      add(findings, "fail", `manager_${label}_webhook_external_owner`, `Manager webhook for ${label} is owned by an unrelated URL; registration would refuse to overwrite it.`);
+    } else if (line.webhook === "unknown") {
+      add(findings, "fail", `manager_${label}_webhook_state_unknown`, `Manager webhook ownership for ${label} could not be determined (provider unavailable); treat as unverified.`);
+    } else {
+      unset = true;
+      add(findings, "warn", `manager_${label}_webhook_unset`, `Manager webhook for ${label} is not registered yet; registration remains pending owner approval.`);
+    }
+  }
+  const ok = findings.every((finding) => finding.level !== "fail");
+  const verified = ok && lines.length === 2 && lines.every((line) =>
+    line.identity === "ok" && line.capability === "ok" && line.webhook === "expected");
+  const pending = ok && !verified && unset;
+  return { findings, verified, pending, ok };
+}
+
+/**
+ * Deterministic, offline verification of the disabled state. A disabled state
+ * PASS means: no direct-test variables armed, no managed-bot enrollment scope
+ * resolves and the managed flag is off — i.e. the runtime denies Telegram
+ * ingress. This is the check to run after deactivation; the active-mode
+ * preflight is intentionally not expected to PASS in the disabled state.
+ */
+export function evaluateTelegramDisabledState(
+  env: NodeJS.ProcessEnv = process.env,
+): { mode: "relay" | "direct-test" | "unconfigured" | "invalid"; findings: PreflightFinding[]; ok: boolean } {
+  const findings: PreflightFinding[] = [];
+  const mode = stagingTelegramIngressMode();
+  const scope = stagingManagedEnrollment();
+
+  if (requestsDirectStagingTelegram()) {
+    add(findings, "fail", "direct_exception_armed",
+      "Direct-test variables are still armed; ingress denial is not guaranteed until they are removed.");
+  } else {
+    add(findings, "pass", "direct_exception_removed", "No direct-test exception variables are armed.");
+  }
+  if (scope) {
+    add(findings, "fail", "ingress_scope_active",
+      "A managed-bot enrollment scope is still active; Telegram ingress is NOT fully disabled.");
+  } else {
+    add(findings, "pass", "ingress_scope_inactive", "No managed-bot enrollment scope resolves; Telegram ingress is denied.");
+  }
+  if (env.TELEGRAM_MANAGED_BOTS_ENABLED === "true") {
+    add(findings, "warn", "managed_flag_still_on",
+      "TELEGRAM_MANAGED_BOTS_ENABLED is still 'true'; the scope denial above keeps ingress off, but the flag should be disabled explicitly.");
+  } else {
+    add(findings, "pass", "managed_flag_off", "TELEGRAM_MANAGED_BOTS_ENABLED is not 'true'.");
+  }
+
+  return {
+    mode: mode ?? "unconfigured",
+    findings,
+    ok: findings.every((finding) => finding.level !== "fail"),
+  };
 }
