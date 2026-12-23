@@ -8,15 +8,29 @@ Reviewed merges to `main` may trigger the single approved Render Staging deploym
 
 ### Managed-bot enrollment migration 0041
 
-`0041` adds persistent, store-scoped managed-bot enrollment and Founder audit actions. Apply only with the approved direct `DATABASE_MIGRATION_URL` after checking target environment/database and migration ledger. It does not enroll/backfill any store. Before runtime activation, provision least-privilege runtime grants (no delete, truncate, or ownership):
+`0041` adds persistent, store-scoped managed-bot enrollment and Founder audit actions. It does not enroll/backfill any store. PR/CI and local sessions must not apply this migration to a shared database; apply it only through the protected release sequence below.
 
-```sql
-GRANT SELECT, INSERT ON TABLE public.managed_bot_enrollments TO nokmel_runtime;
-GRANT UPDATE (owner_id, telegram_user_id, status, approved_by, approved_at, revoked_at, reviewed_at)
-  ON TABLE public.managed_bot_enrollments TO nokmel_runtime;
-```
+#### Protected release sequence for 0041
 
-Enrollment binds a blank Telegram identity only after an authenticated manager challenge; subsequent mismatches fail closed. Do not prepopulate identity from configuration, approve every store, or grant a wildcard. Staging still requires isolated deployment/manager configuration and its private test-actor pin. PR/CI must not apply this migration to a shared database.
+1. **Verify the Staging target and migration ledger.** Confirm the environment, the approved database (`nokmel_staging_clean` for the isolated Render Stage), the approved migrator connection (`DATABASE_MIGRATION_URL`, role `nokmel_migrator`) and the live ledger before any write. Step 2 is skipped only if the ledger already shows `0041` applied (idx 41).
+2. **Apply `0041` through the approved protected workflow only if not already applied**, using the approved direct migrator connection — never from a PR, CI run or local session.
+3. **Apply the reviewed least-privilege runtime grants** below, and only after independently verifying the live identity of the runtime connection. Before any grant operation (this or future), on the actual pooled `DATABASE_URL` connection the Stage application uses, `SELECT current_database(), current_user` must return the approved Staging database (`nokmel_staging_clean`) and the verified runtime role `nokmel_render_staging`; any mismatch stops the grant. Execute the grant on the approved operator/migrator connection.
+
+   ```sql
+   GRANT SELECT, INSERT ON TABLE public.managed_bot_enrollments TO nokmel_render_staging;
+   GRANT UPDATE (owner_id, telegram_user_id, status, approved_by, approved_at, revoked_at, reviewed_at)
+     ON TABLE public.managed_bot_enrollments TO nokmel_render_staging;
+   ```
+
+   The runtime must not receive DELETE, TRUNCATE, REFERENCES, TRIGGER, ownership, or any UPDATE outside the seven listed columns.
+4. **Verify permissions and migration evidence.** Confirm the ledger row (idx 41) and the effective privileges live: `has_table_privilege('nokmel_render_staging','public.managed_bot_enrollments', …)` for SELECT, INSERT and exactly the seven UPDATE columns, and the absence of everything else.
+5. **Merge and deploy only through the approved release path.** The owner/Lead alone merges the reviewed PR after all five required Foundation CI jobs pass on the exact PR head; the single approved Render Staging deployment path deploys only that reviewed merge.
+6. **Verify the deployed SHA** against the reviewed/merged SHA and record it before any acceptance claim.
+7. **Complete live managed-bot acceptance** (real Telegram actors and the seven live gates in the Stage runbook) before claiming Staging acceptance; CI can never substitute for it.
+
+Render automatic deployment must never serve the post-`0041` revision against a database where `0041` and its grants are not yet applied and verified: hold auto-deploy (or otherwise gate traffic) until steps 1–4 are complete. Repository changes, PRs and coding-agent sessions must not change any Render/Neon/provider setting themselves; holding or resuming automatic deployment remains an owner or separately authorized reviewer action.
+
+Enrollment binds a blank Telegram identity only after an authenticated manager challenge; subsequent mismatches fail closed. Do not prepopulate identity from configuration, approve every store, or grant a wildcard. Staging still requires isolated deployment/manager configuration and its private test-actor pin. Application rollback to a pre-`0041` revision is compatible while no enrollment rows exist; after rows exist, roll forward — dropping `0041` loses enrollment and identity state.
 
 - The owner alone merges reviewed PRs, after all required Foundation CI checks pass on the exact PR head. Required job names are `verify`, `postgres`, `catalog`, `managed-bot`, and `conversations`. A coding agent may prepare and push an authorized Draft PR change but has no merge authority.
 - Staging automation may deploy only a reviewed merge to `main`, and only after the selected provider confirms all required checks on that exact commit have passed. A failed external status must be investigated against its owning integration; never forge success, suppress application CI failures, or weaken security checks to make a deploy proceed.
