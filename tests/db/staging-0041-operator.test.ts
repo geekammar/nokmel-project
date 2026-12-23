@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -28,17 +31,28 @@ function beginFor(db: postgres.Sql, migration: (q: Query) => Promise<void>): Beg
 }
 
 async function setup(hint: string) {
-  const disposable = await createDisposableDatabase(hint);
+  const journal = JSON.parse(readFileSync(join(drizzleDir, "meta/_journal.json"), "utf8")) as {
+    entries: { idx: number; tag: string; when: number }[];
+  };
+  // Freeze the disposable database at 0040; the operator under test must apply 0041.
+  const prefix = journal.entries.filter(e => e.idx <= 40);
+  expect(prefix.map(e => e.idx)).toEqual(Array.from({ length: 41 }, (_, i) => i));
+  const legacy = await mkdtemp(join(tmpdir(), "nokmel-0041-prestate-"));
+  let disposable: DisposableDatabase;
+  try {
+    await mkdir(join(legacy, "meta"));
+    await writeFile(join(legacy, "meta/_journal.json"), JSON.stringify({ ...journal, entries: prefix }));
+    await Promise.all(prefix.map(e => copyFile(join(drizzleDir, e.tag + ".sql"), join(legacy, e.tag + ".sql"))));
+    disposable = await createDisposableDatabase(hint, legacy);
+  } finally {
+    await rm(legacy, { recursive: true, force: true });
+  }
   const db = postgres(disposable.url, { max: 1, ssl: false, prepare: false, onnotice: () => {} });
   const runtime = `nokmel_test_runtime_${disposable.name.slice(-8)}`;
   await db.unsafe(`CREATE ROLE "${runtime}" LOGIN`);
   await db.unsafe(`GRANT SELECT ON TABLE public.memberships, public.channel_buyers, public.stores TO "${runtime}"`);
-  const journal = JSON.parse(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8")) as {
-    entries: { idx: number; tag: string; when: number }[];
-  };
-  expect(journal.entries).toHaveLength(41);
   const expected = [
-    ...journal.entries.map(e => ({ hash: sha256(readFileSync(`${drizzleDir}/${e.tag}.sql`)), created_at: String(e.when) })),
+    ...prefix.map(e => ({ hash: sha256(readFileSync(`${drizzleDir}/${e.tag}.sql`)), created_at: String(e.when) })),
     { hash: sha256(reviewed0041Sql), created_at: String(reviewed.newWhen) },
   ];
   // The ops checkout must pin the same 0040 bytes as the reviewed head.
