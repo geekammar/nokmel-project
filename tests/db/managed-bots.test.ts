@@ -51,11 +51,11 @@ async function user(): Promise<Principal> {
     csrfTokenHash: "fixture", sessionExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-async function fixture() {
+async function fixture(enrolled = true) {
   const owner = await user();
   const member = await user();
   const [store] = await db.insert(stores).values({ name: "Managed QA", createdBy: owner.userId }).returning();
-  await db.insert(managedBotEnrollments).values({ storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: owner.userId, approvedAt: new Date(), reviewedAt: new Date() });
+  if (enrolled) await db.insert(managedBotEnrollments).values({ storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: owner.userId, approvedAt: new Date(), reviewedAt: new Date() });
   await db.insert(memberships).values([
     { storeId: store.id, userId: owner.userId, role: "owner" },
     { storeId: store.id, userId: member.userId, role: "member" },
@@ -456,7 +456,7 @@ test("owner-only restriction rejection prevents publishing assistant webhook", a
 
 test("protected Stage enrolls one new store and provisions both manager-proven child identities without rewriting provider IDs", async () => {
   const f = await fixture();
-  const other = await fixture();
+  const other = await fixture(false);
   const stage = {
     NODE_ENV: "production",
     NOKMEL_DEPLOYMENT_ENV: "staging",
@@ -484,7 +484,10 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
   vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", undefined);
   for (const [key,value] of Object.entries(stage)) vi.stubEnv(key,value);
   f.provider.setPrivateCommands = vi.fn(async () => undefined);
+  // Explicit approval is store-scoped; neither an unapproved owner nor another
+  // store's approved owner can start this store's managed workflow.
   await expect(managedBotAttempt(db, { ...other.request("storefront"), start: true })).rejects.toMatchObject({status: 403});
+  await expect(managedBotAttempt(db, { ...other.request("storefront"), owner: f.owner, start: true })).rejects.toMatchObject({status: 403});
   for (const [purpose, botId] of [["storefront", 99401], ["merchant", 99402]] as const) {
     const attempt = (await managedBotAttempt(db, { ...f.request(purpose), start: true }))!;
     expect(attempt.managerLink).toMatch(/https:\/\/t\.me\/stage/);
