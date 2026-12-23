@@ -473,6 +473,9 @@ export const administrativeAuditAction = pgEnum("administrative_audit_action", [
   "discovery.commercial.payment",
   "discovery.commercial.renewal",
   "discovery.commercial.correct",
+  "store.managed_bots.approve",
+  "store.managed_bots.revoke",
+  "store.managed_bots.restore",
 ]);
 export const administrativeAuditOutcome = pgEnum("administrative_audit_outcome", ["succeeded"]);
 export const administrativeAuditReason = pgEnum("administrative_audit_reason", [
@@ -1024,6 +1027,22 @@ export const managedBotAttempts = pgTable(
 );
 
 export type ManagedBotAttempt = typeof managedBotAttempts.$inferSelect;
+
+/** Founder-authorized store-scoped enrollment; current owner is revalidated on every use. */
+export const managedBotEnrollments = pgTable("managed_bot_enrollments", {
+  storeId: uuid("store_id").primaryKey().references(() => stores.id, { onDelete: "cascade" }),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  telegramUserId: text("telegram_user_id"),
+  status: text("status").$type<"active" | "revoked">().notNull(),
+  approvedBy: uuid("approved_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  check("managed_bot_enrollments_status", sql`${table.status} in ('active', 'revoked')`),
+  check("managed_bot_enrollments_telegram_id", sql`${table.telegramUserId} is null or ${table.telegramUserId} collate pg_catalog."C" ~ '^[1-9][0-9]{0,19}$'`),
+  check("managed_bot_enrollments_revoked_state", sql`(${table.status} = 'revoked') = (${table.revokedAt} is not null)`),
+]);
 
 export const providerBotClaims = pgTable(
   "provider_bot_claims",

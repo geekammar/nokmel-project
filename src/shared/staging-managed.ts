@@ -38,9 +38,13 @@ export function stagingManagedEnrollment() {
 }
 
 export function allowsStagingManagedOwner(storeId: string, ownerId: string): boolean {
-  if (!hasStageManagedPolicy()) return true;
-  const scope = stagingManagedEnrollment();
-  return !!scope && scope.storeId === storeId && scope.ownerId === ownerId;
+  // This synchronous helper is only an early route/UI filter. Persistent
+  // store/owner eligibility is always checked with the database by
+  // activeManagedOwner before managed work. Do not treat an environment pin as
+  // enrollment (or require every eligible store to be added to Render).
+  void storeId;
+  void ownerId;
+  return true;
 }
 
 const managerPath = /^\/api\/channels\/managed\/telegram\/(?:storefront|merchant)\/webhook$/;

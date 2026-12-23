@@ -6,6 +6,18 @@ Reviewed merges to `main` may trigger the single approved Render Staging deploym
 
 ## Permanent release and merge controls
 
+### Managed-bot enrollment migration 0041
+
+`0041` adds persistent, store-scoped managed-bot enrollment and Founder audit actions. Apply only with the approved direct `DATABASE_MIGRATION_URL` after checking target environment/database and migration ledger. It does not enroll/backfill any store. Before runtime activation, provision least-privilege runtime grants (no delete, truncate, or ownership):
+
+```sql
+GRANT SELECT, INSERT ON TABLE public.managed_bot_enrollments TO nokmel_runtime;
+GRANT UPDATE (owner_id, telegram_user_id, status, approved_by, approved_at, revoked_at, reviewed_at)
+  ON TABLE public.managed_bot_enrollments TO nokmel_runtime;
+```
+
+Enrollment binds a blank Telegram identity only after an authenticated manager challenge; subsequent mismatches fail closed. Do not prepopulate identity from configuration, approve every store, or grant a wildcard. Staging still requires isolated deployment/manager configuration and its private test-actor pin. PR/CI must not apply this migration to a shared database.
+
 - The owner alone merges reviewed PRs, after all required Foundation CI checks pass on the exact PR head. Required job names are `verify`, `postgres`, `catalog`, `managed-bot`, and `conversations`. A coding agent may prepare and push an authorized Draft PR change but has no merge authority.
 - Staging automation may deploy only a reviewed merge to `main`, and only after the selected provider confirms all required checks on that exact commit have passed. A failed external status must be investigated against its owning integration; never forge success, suppress application CI failures, or weaken security checks to make a deploy proceed.
 - Production auto-deploy remains off. Every Production release requires explicit owner approval of the full 40-character SHA, confirmation that it passed required CI and Staging acceptance, and a recorded prior healthy rollback target.

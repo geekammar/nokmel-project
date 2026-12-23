@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { startNotificationBotLink } from "./notification-bot";
@@ -245,6 +245,9 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   if (!attempt.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
   if (hasStageManagedPolicy() && attempt.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId) throw new AppError("forbidden", 403);
   if (!(await activeManagedOwner(db, input.storeId, input.owner.userId))) {
+    throw new AppError("forbidden", 403);
+  }
+  if (!(await managedTelegramIdentityMatches(db, input.storeId, input.owner.userId, attempt.telegramUserId))) {
     throw new AppError("forbidden", 403);
   }
   if (attempt.provisionedAt) return;
