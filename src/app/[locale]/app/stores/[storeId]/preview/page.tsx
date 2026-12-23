@@ -10,6 +10,7 @@ import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailabl
 import { getStoreSettings, listEnabledShippingZones, type StoreSettings } from "@/modules/stores";
 import { formatMoneyMinor } from "@/ui/money";
 import { requireUserPage } from "../../../../_lib/page-session";
+import { previewAvailability } from "./availability";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +107,10 @@ function renderPreview({
     : settings.nameEn || settings.name;
   const greeting = previewLocale === "ar" ? settings.greetingAr : settings.greetingEn;
   const supportPhone = settings.supportPhone.trim();
+  const catalogRows = catalog.items.map((item) => ({
+    item,
+    availability: previewAvailability(item),
+  }));
 
   return (
     <div className="preview-main">
@@ -184,7 +189,7 @@ function renderPreview({
           <h2 id="catalog-title">{previewCopy.preview.buyerView}</h2>
           {catalog.items.length === 0 ? <p className="muted">{previewCopy.preview.empty}</p> : (
             <ul className="storefront-grid">
-              {catalog.items.map((item) => (
+              {catalogRows.map(({ item, availability }) => (
                 <li key={item.id} className="storefront-card">
                   {item.imageMediaId ? (
                     <img
@@ -206,8 +211,12 @@ function renderPreview({
                     ) : null}
                     <div className="storefront-price-row">
                       <strong>{formatMoneyMinor(item.priceMinor, previewLocale, settings.currency)}</strong>
-                      <span className={`badge ${item.inStock ? "badge-active" : ""}`}>
-                        {item.inStock ? previewCopy.preview.stock : previewCopy.preview.outOfStock}
+                      <span className={`badge ${availability === "stock" ? "badge-active" : ""}`}>
+                        {availability === "stock"
+                          ? previewCopy.preview.stock
+                          : availability === "notForSale"
+                            ? previewCopy.products.availability.notForSale
+                            : previewCopy.preview.outOfStock}
                       </span>
                     </div>
                   </div>
