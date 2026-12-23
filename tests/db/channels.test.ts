@@ -17,6 +17,7 @@ import {
   notificationIntents,
   notificationEvents,
   managedBotAttempts,
+  managedBotEnrollments,
   notificationBots,
   orders,
   storeShippingZones,
@@ -3723,6 +3724,10 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   // Seed the already accepted storefront binding in the disposable fixture.
   // The merchant child is provisioned below through the actual managed workflow.
   const now = new Date();
+  await db.insert(managedBotEnrollments).values({
+    storeId: pilot.storeId, ownerId: pilot.merchant.userId, telegramUserId: ownerActor,
+    status: "active", approvedBy: admin.userId, approvedAt: now, reviewedAt: now,
+  });
   await db.insert(managedBotAttempts).values({
     storeId: pilot.storeId, ownerId: pilot.merchant.userId, purpose: "storefront",
     managerBotId: "987653", childBotId: BOT_A.id, telegramUserId: ownerActor,

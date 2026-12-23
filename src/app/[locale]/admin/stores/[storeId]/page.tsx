@@ -18,6 +18,8 @@ import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/founder-store-badges";
 import { FounderStoreControl } from "@/ui/founder-store-control";
+import { FounderManagedBotEnrollment } from "@/ui/founder-managed-bot-enrollment";
+import { getManagedBotEnrollment } from "@/modules/managed-bot-enrollment";
 import { effectiveAcceptance, missingReadiness } from "@/ui/founder-console-view";
 import { FounderSupportLite } from "@/ui/founder-support-lite";
 import { InvitationForm } from "@/ui/invitation-form";
@@ -61,6 +63,15 @@ export default async function AdminStorePage({
       await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
     }
     if (isNotFound(error)) notFound();
+  }
+
+  let managedBotEnrollment: Awaited<ReturnType<typeof getManagedBotEnrollment>> | null = null;
+  try {
+    managedBotEnrollment = await getManagedBotEnrollment(db, sessionToken, store.id);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "forbidden") {
+      await redirectFounderLogin(locale, `/${locale}/admin/stores/${storeId}`);
+    }
   }
 
   let support: Awaited<ReturnType<typeof getSupportLite>> | null = null;
@@ -194,6 +205,14 @@ export default async function AdminStorePage({
               />
             </section>
           )}
+
+          <FounderManagedBotEnrollment
+            storeId={store.id}
+            locale={locale}
+            csrf={csrf}
+            enrollment={managedBotEnrollment}
+            errors={copy.errors}
+          />
 
           <section className="panel" aria-labelledby="readiness-title">
             <div className="section-heading-inline">

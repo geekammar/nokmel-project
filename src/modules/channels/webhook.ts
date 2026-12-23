@@ -193,7 +193,6 @@ export async function handleTelegramWebhook(
 
   const connection = await loadConnection(db, connectionId);
   if (!connection || connection.provider !== "telegram") throw new AppError("not_found", 404);
-
   const secretHeader = assertWebhookSecretHeader(input.secretHeader);
   if (!verifyChannelSecret(secretHeader, connection.webhookSecretHash)) {
     throw new AppError("webhook_unauthorized", 401);

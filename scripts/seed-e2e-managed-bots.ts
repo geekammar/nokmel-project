@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { requireLocalFixtureDatabase, seedVerifiedFounder } from "../tests/fixtures/founder-mfa";
 import { eq, sql } from "drizzle-orm";
 import { createDatabase } from "../src/db/create-database";
-import { channelConnections, managedBotAttempts, stores } from "../src/db/schema";
+import { channelConnections, managedBotAttempts, managedBotEnrollments, stores } from "../src/db/schema";
 import {
   authenticateSession,
   bootstrapFirstAdmin,
@@ -50,6 +50,10 @@ async function main() {
   await acceptMerchant(admin, storeD.store.id, "owner-d@example.test", "owner");
   // Member fixture for the TG-01 owner-only read check.
   await acceptMerchant(admin, storeA.store.id, "member-a@example.test", "member");
+  await db.insert(managedBotEnrollments).values([
+    { storeId: storeA.store.id, ownerId: ownerA.userId, status: "active", approvedBy: admin.userId, approvedAt: new Date(), reviewedAt: new Date() },
+    { storeId: storeB.store.id, ownerId: ownerB.userId, status: "active", approvedBy: admin.userId, approvedAt: new Date(), reviewedAt: new Date() },
+  ]);
 
   // Store C represents an active storefront with a provider-verified bot.
   // Synthetic credentials only; no provider request is made here.
@@ -94,6 +98,7 @@ async function main() {
     telegramUsername: "owner_tg",
     expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000),
   }).where(eq(managedBotAttempts.id, created.id));
+  await db.update(managedBotEnrollments).set({ telegramUserId: "42000042" }).where(eq(managedBotEnrollments.storeId, storeA.store.id));
 
   // Store B, storefront: expired attempt → explicit "start a new attempt" state.
   const expired = await managedBotAttempt(db, {

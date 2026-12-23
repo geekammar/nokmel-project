@@ -10,7 +10,7 @@ import { closeDatabase } from "../../src/db/client";
 import * as schema from "../../src/db/schema";
 import {
   administrativeAuditEvents, categories, channelConnections, channelLinkAttempts, checkoutCartItems, checkoutCarts, checkoutQuotes,
-  inventory, inventoryReservations, managedBotAttempts, memberships, notificationEvents, notificationIntents, operationKeys, orders,
+  inventory, inventoryReservations, managedBotAttempts, managedBotEnrollments, memberships, notificationEvents, notificationIntents, operationKeys, orders,
   products, productSkus, sessions, stores, storeShippingZones, users,
 } from "../../src/db/schema";
 import type { Transaction } from "../../src/db/types";
@@ -306,6 +306,11 @@ test("managed bot confirmation waits for the store before locking the activation
   if (!principal) throw new Error("Missing merchant fixture");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 60_000);
+  await db.insert(managedBotEnrollments).values({
+    storeId, ownerId: principal.userId, telegramUserId: "12345",
+    status: "active", approvedBy: fixture.founder.principal.userId,
+    approvedAt: now, reviewedAt: now,
+  });
   const [binding] = await db.insert(managedBotAttempts).values({
     storeId, ownerId: principal.userId, purpose: "storefront", managerBotId: "900000",
     suggestedUsername: "fixture_lock_order_bot", challengeHash: "fixture-lock-order",

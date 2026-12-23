@@ -18,13 +18,20 @@ type Input = {
   appOrigin: string;
 };
 
-function pilotOrder(input: Input) {
+type StagingOrderScope = NonNullable<ReturnType<typeof stagingManagedEnrollment>> & {
+  storeId: string;
+  ownerId: string;
+};
+
+function pilotOrder(input: Input): StagingOrderScope | null {
   const scope = stagingManagedEnrollment();
-  if (!scope || input.order.paymentMethod !== "cod" || input.order.storeId !== scope.storeId ||
-      input.connection.storeId !== scope.storeId || !input.connection.providerBotId ||
+  const storeId = scope?.storeId;
+  const ownerId = scope?.ownerId;
+  if (!scope || !storeId || !ownerId || input.order.paymentMethod !== "cod" || input.order.storeId !== storeId ||
+      input.connection.storeId !== storeId || !input.connection.providerBotId ||
       input.chatId !== scope.buyerTelegramId || input.appOrigin !== process.env.APP_ORIGIN ||
       input.connection.webhookUrl !== scope.origin + "/api/channels/telegram/" + input.connection.id + "/webhook") return null;
-  return scope;
+  return { ...scope, storeId, ownerId };
 }
 
 /** Called from the buyer receipt path after checkout commit, never as a scheduler.

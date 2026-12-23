@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { channelConnections, notificationBots } from "@/db/schema";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
@@ -49,9 +49,7 @@ export async function assertStagingTelegramTransport(token: string, method: stri
   if (readMethods.has(method) || method === "setMyCommands" || method === "answerCallbackQuery") return;
   if (method === "setWebhook") {
     const table = purpose === "merchant" ? notificationBots : channelConnections;
-    const [row] = await db.select({ webhookUrl: table.webhookUrl, id: table.id }).from(table).where(and(
-      eq(table.storeId, scope.storeId), eq(table.providerBotId, botId),
-    )).limit(1);
+    const [row] = await db.select({ webhookUrl: table.webhookUrl, id: table.id }).from(table).where(eq(table.providerBotId, botId)).limit(1);
     const prefix = purpose === "merchant" ? "/api/channels/notification/telegram/" : "/api/channels/telegram/";
     if (row && row.webhookUrl === scope.origin + prefix + row.id + "/webhook" &&
         payload.url === row.webhookUrl && payload.drop_pending_updates === false) return;

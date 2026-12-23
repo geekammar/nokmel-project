@@ -13,7 +13,7 @@ export function hasStageManagedPolicy(): boolean {
   return deploymentRuntime && (process.env.NOKMEL_DEPLOYMENT_ENV === "staging" || isProtectedRenderStaging());
 }
 
-/** A single explicitly enrolled, isolated test store. No wildcard or partial enrollment. */
+/** Isolated Staging transport pins; store authorization is persistent and DB-scoped. */
 export function stagingManagedEnrollment() {
   const e = process.env;
   const storeId = e.NOKMEL_STAGING_MANAGED_STORE_ID;
@@ -29,18 +29,24 @@ export function stagingManagedEnrollment() {
       !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(e.APP_ORIGIN ?? "") ||
       !origin || !/^https:\/\/[a-z0-9.-]+$/.test(origin) || origin === e.APP_ORIGIN ||
       !edgeSecret || !/^[A-Za-z0-9_-]{43,86}$/.test(edgeSecret) ||
-      !storeId || !uuid.test(storeId) || !ownerId || !uuid.test(ownerId) ||
       !ownerTelegramId || !telegramId.test(ownerTelegramId) ||
       !buyerTelegramId || !telegramId.test(buyerTelegramId) || buyerTelegramId === ownerTelegramId ||
       e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" ||
-      e.TELEGRAM_STOREFRONT_MANAGER_TOKEN || e.TELEGRAM_MERCHANT_MANAGER_TOKEN) return null;
+      e.TELEGRAM_STOREFRONT_MANAGER_TOKEN || e.TELEGRAM_MERCHANT_MANAGER_TOKEN ||
+      (storeId && !uuid.test(storeId)) || (ownerId && !uuid.test(ownerId)) || Boolean(storeId) !== Boolean(ownerId)) return null;
+  // storeId/ownerId remain optional legacy pins for the isolated order-alert
+  // fixture only. Enrollment and provisioning are database-scoped.
   return {storeId, ownerId, ownerTelegramId, buyerTelegramId, origin, edgeSecret};
 }
 
 export function allowsStagingManagedOwner(storeId: string, ownerId: string): boolean {
-  if (!hasStageManagedPolicy()) return true;
-  const scope = stagingManagedEnrollment();
-  return !!scope && scope.storeId === storeId && scope.ownerId === ownerId;
+  // This synchronous helper is only an early route/UI filter. Persistent
+  // store/owner eligibility is always checked with the database by
+  // activeEnrolledManagedOwner before managed work. Do not treat an environment
+  // pin as enrollment (or require every eligible store to be added to Render).
+  void storeId;
+  void ownerId;
+  return true;
 }
 
 const managerPath = /^\/api\/channels\/managed\/telegram\/(?:storefront|merchant)\/webhook$/;

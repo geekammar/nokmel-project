@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { channelConnections, managedBotAttempts, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
+import { channelConnections, managedBotAttempts, managedBotEnrollments, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
   managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
+import { stagingChildProof } from "@/modules/channels/staging-managed-proof";
 import type { Principal } from "@/modules/identity";
 import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
 import type { TelegramManagerProvider } from "@/modules/channels/telegram-provider";
@@ -51,10 +52,11 @@ async function user(): Promise<Principal> {
     csrfTokenHash: "fixture", sessionExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-async function fixture() {
+async function fixture(enrolled = true) {
   const owner = await user();
   const member = await user();
   const [store] = await db.insert(stores).values({ name: "Managed QA", createdBy: owner.userId }).returning();
+  if (enrolled) await db.insert(managedBotEnrollments).values({ storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: owner.userId, approvedAt: new Date(), reviewedAt: new Date() });
   await db.insert(memberships).values([
     { storeId: store.id, userId: owner.userId, role: "owner" },
     { storeId: store.id, userId: member.userId, role: "member" },
@@ -453,9 +455,100 @@ test("owner-only restriction rejection prevents publishing assistant webhook", a
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
 });
 
-test("protected Stage enrolls one new store and provisions both manager-proven child identities without rewriting provider IDs", async () => {
+test("an enrollment bound to a proven Telegram actor rejects a second actor's webhook rebind", async () => {
+  const f = await fixture();
+  // The verified identity was already bound by an earlier proven challenge.
+  await db.update(managedBotEnrollments).set({ telegramUserId: "42" })
+    .where(eq(managedBotEnrollments.storeId, f.store.id));
+  const attempt = (await managedBotAttempt(db, { ...f.request("storefront"), start: true }))!;
+  const start = message(99, { text: `/start ${challenge(attempt.managerLink)}` });
+  await f.event("storefront", { message: start });
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  const [rejected] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(rejected.telegramUserId).toBeNull();
+  // The proven actor can still resume its own challenge.
+  await f.event("storefront", { message: message(42, { text: start.text }) });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  const [bound] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(bound.telegramUserId).toBe("42");
+});
+
+test("a direct enrollment revocation denies further webhook ingress and fresh starts", async () => {
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  // Simulate the Founder revoke command's persisted state: the enrollment row is
+  // revoked while the in-flight attempt is intentionally left intact so the
+  // webhook denial must come from the enrollment check itself.
+  await db.update(managedBotEnrollments).set({ status: "revoked", revokedAt: new Date() })
+    .where(eq(managedBotEnrollments.storeId, f.store.id));
+  await expect(managedBotAttempt(db, { ...req, start: true })).rejects.toMatchObject({ status: 403 });
+  const before = f.managerProvider.requestManagedBot.mock.calls.length;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  expect(f.managerProvider.requestManagedBot.mock.calls.length).toBe(before);
+});
+
+test("staging child proof admits only the exact verified attempt and fails closed on cross-store ambiguity", async () => {
   const f = await fixture();
   const other = await fixture();
+  const stage = {
+    NODE_ENV: "production",
+    NOKMEL_DEPLOYMENT_ENV: "staging",
+    NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    RENDER_SERVICE_ID: "srv-test",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
+    APP_ORIGIN: "https://test.onrender.com",
+    NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: ingress,
+    NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
+    NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "q".repeat(48),
+    NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "42",
+    NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "77",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: managers.storefront,
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
+    NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
+  };
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", undefined);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", undefined);
+  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", undefined);
+  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", undefined);
+  for (const [key, value] of Object.entries(stage)) vi.stubEnv(key, value);
+
+  const botId = "99123";
+  const now = new Date();
+  const managerBotId = managers.storefront.split(":")[0];
+  // The transient cross-store duplicate child ID flagged in review is
+  // unreachable while the global unique index stands; drop it to prove the
+  // proof fails closed instead of picking an unrelated store's attempt row.
+  await db.execute(sql`drop index if exists "managed_bot_attempts_child_unique"`);
+  try {
+    await db.insert(managedBotAttempts).values([
+      { storeId: f.store.id, ownerId: f.owner.userId, purpose: "storefront", managerBotId,
+        suggestedUsername: "cross_scope_a_bot", challengeHash: "cross-hash-a", telegramUserId: "42",
+        childBotId: botId, createdAt: now, expiresAt: new Date(now.getTime() + 60_000) },
+      { storeId: other.store.id, ownerId: other.owner.userId, purpose: "storefront", managerBotId,
+        suggestedUsername: "cross_scope_b_bot", challengeHash: "cross-hash-b", telegramUserId: "42",
+        childBotId: botId, createdAt: now, expiresAt: new Date(now.getTime() + 60_000) },
+    ]);
+    expect(await stagingChildProof(db, "storefront", botId, f.store.id)).toBe(true);
+    expect(await stagingChildProof(db, "storefront", botId, other.store.id)).toBe(true);
+    // An unscoped resolution must never admit through an unrelated attempt row.
+    expect(await stagingChildProof(db, "storefront", botId)).toBe(false);
+    // A wrong store scope cannot steal the proof.
+    expect(await stagingChildProof(db, "storefront", botId, randomUUID())).toBe(false);
+  } finally {
+    await db.execute(sql`delete from managed_bot_attempts where child_bot_id = ${botId}`);
+    await db.execute(sql`create unique index if not exists "managed_bot_attempts_child_unique" on "managed_bot_attempts" (child_bot_id)`);
+  }
+});
+
+test("protected Stage enrolls one new store and provisions both manager-proven child identities without rewriting provider IDs", async () => {
+  const f = await fixture();
+  const other = await fixture(false);
   const stage = {
     NODE_ENV: "production",
     NOKMEL_DEPLOYMENT_ENV: "staging",
@@ -483,7 +576,10 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
   vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", undefined);
   for (const [key,value] of Object.entries(stage)) vi.stubEnv(key,value);
   f.provider.setPrivateCommands = vi.fn(async () => undefined);
+  // Explicit approval is store-scoped; neither an unapproved owner nor another
+  // store's approved owner can start this store's managed workflow.
   await expect(managedBotAttempt(db, { ...other.request("storefront"), start: true })).rejects.toMatchObject({status: 403});
+  await expect(managedBotAttempt(db, { ...other.request("storefront"), owner: f.owner, start: true })).rejects.toMatchObject({status: 403});
   for (const [purpose, botId] of [["storefront", 99401], ["merchant", 99402]] as const) {
     const attempt = (await managedBotAttempt(db, { ...f.request(purpose), start: true }))!;
     expect(attempt.managerLink).toMatch(/https:\/\/t\.me\/stage/);
