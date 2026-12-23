@@ -1,13 +1,13 @@
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
-  channelConnections, managedBotAttempts, notificationBots, providerBotClaims, stores,
+  channelConnections, managedBotAttempts, managedBotEnrollments, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
@@ -108,7 +108,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
   let resolvedEvent = originalEvent;
   const now = input.now ?? new Date();
   const scope = and(
-    ...(stage ? [eq(managedBotAttempts.storeId, stage.storeId), eq(managedBotAttempts.ownerId, stage.ownerId)] : []),
+    ...(stage?.storeId && stage.ownerId ? [eq(managedBotAttempts.storeId, stage.storeId), eq(managedBotAttempts.ownerId, stage.ownerId)] : []),
     eq(managedBotAttempts.managerBotId, manager.botId),
     eq(managedBotAttempts.purpose, input.purpose),
     isNull(managedBotAttempts.revokedAt),
@@ -159,6 +159,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const [attempt] = await tx.select().from(managedBotAttempts)
         .where(and(scope, match, eq(managedBotAttempts.id, candidate.id))).for("update").limit(1);
       if (!attempt?.telegramUserId || !attempt.childBotId) return null;
+      if (!(await activeEnrolledManagedOwner(tx, attempt.storeId, attempt.ownerId))) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
         await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })
@@ -488,7 +489,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
       }
       if (!candidate || event.botId === manager.botId ||
-          !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
+          !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
 
       const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
         .from(managedBotAttempts)
@@ -554,7 +555,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNotNull(managedBotAttempts.challengeCiphertext),
       isNull(managedBotAttempts.childBotId),
     )).limit(1);
-    if (!candidate || !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
+    if (!candidate || !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
 
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,
@@ -581,6 +582,16 @@ export async function handleManagedBotWebhook(db: Database, input: {
     }
 
     const priorRawMarker = attempt.attempt.managerStartUpdateId;
+    // Bind the enrollment to the merchant identity proven by this manager's
+    // authenticated challenge. A later owner/Telegram identity cannot replace it.
+    const [enrollment] = await tx.select().from(managedBotEnrollments).where(and(
+      eq(managedBotEnrollments.storeId, candidate.storeId),
+      eq(managedBotEnrollments.ownerId, candidate.ownerId),
+      eq(managedBotEnrollments.status, "active"),
+    )).for("update").limit(1);
+    if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId)) return null;
+    if (!enrollment.telegramUserId) await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId })
+      .where(and(eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId), isNull(managedBotEnrollments.telegramUserId)));
     await tx.update(managedBotAttempts).set({
       ...(attempt.attempt.telegramUserId ? {} : {
         telegramUserId: event.userId,

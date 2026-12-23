@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { eq, sql } from "drizzle-orm";
 import { generateSync } from "otplib";
-import { commercialEvidence, sessions, stores, users, valueObservations } from "../../src/db/schema";
+import { commercialEvidence, managedBotEnrollments, memberships, sessions, stores, users, valueObservations } from "../../src/db/schema";
 import { issueSession } from "../../src/modules/identity";
 import {
   changeDiscoveryProfile, createDiscoveryNote, createDiscoveryProfile, getDiscoveryProfile, listDiscoveryNotes,
@@ -33,6 +33,14 @@ async function waitForUpstream(server: ChildProcess) {
 }
 
 function authenticatorCode(seed: string) {
+  return generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) });
+}
+
+/** A TOTP for a step strictly newer than any code already accepted by the
+ * synthetic factor; the factor rejects replayed steps. */
+async function freshStepAuthenticatorCode(seed: string) {
+  const elapsed = Date.now() % 30_000;
+  await delay(35_100 - elapsed);
   return generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) });
 }
 
@@ -136,11 +144,12 @@ async function main() {
   let httpsProxy: HttpsServer | undefined;
   try {
     configureTestMfa();
-    const [founderUser, merchantUser, buyerUser, secondFounderUser] = await db.insert(users).values([
+    const [founderUser, merchantUser, buyerUser, secondFounderUser, enrollmentOwnerUser] = await db.insert(users).values([
       { email: "merchant-console-founder@example.test", passwordHash: "fixture", isPlatformAdmin: true },
       { email: "merchant-console-user@example.test", passwordHash: "fixture" },
       { email: "merchant-console-buyer@example.test", passwordHash: "fixture" },
       { email: "merchant-console-founder-2@example.test", passwordHash: "fixture", isPlatformAdmin: true },
+      { email: "merchant-console-enrollment-owner@example.test", passwordHash: "fixture" },
     ]).returning({ id: users.id });
     const founder = await seedVerifiedFounder(db, founderUser);
     const secondFounder = await seedVerifiedFounder(db, secondFounderUser);
@@ -154,6 +163,7 @@ async function main() {
     const [otherStore] = await db.insert(stores).values({
       name: "Second reviewed store", status: "active", createdBy: founderUser.id,
     }).returning({ id: stores.id });
+    await db.insert(memberships).values({ storeId: store.id, userId: enrollmentOwnerUser.id, role: "owner" });
 
     stage = "local server startup";
     server = spawn(process.execPath, ["node_modules/next/dist/bin/next", productionBuild ? "start" : "dev", "--hostname", "127.0.0.1", "--port", "3152"], {
@@ -495,6 +505,35 @@ async function main() {
     await expect(paymentForm.getByText("Commercial evidence recorded.", { exact: true })).toBeVisible();
     await expect(page.locator(".console-facts div").filter({ hasText: "Recorded payment evidence" }).getByText("Yes")).toBeVisible();
     await shot(page, "commercial-320-en");
+
+    stage = "founder managed-bot enrollment browser acceptance";
+    await page.goto(`${origin}/en/admin/stores/${store.id}`);
+    const enrollmentPanel = page.locator("section[aria-labelledby=managed-bot-enrollment-title]");
+    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
+    // Fresh MFA is mandatory for the persistent per-store approval: a stale
+    // session must be denied and upgraded before any enrollment is written.
+    await db.update(sessions).set({ mfaVerifiedAt: new Date(Date.now() - 300_000) })
+      .where(eq(sessions.id, founder.principal.sessionId));
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Approve store", exact: true }), "/managed-bots", 403);
+    const enrollmentStepUp = page.locator(".founder-step-up");
+    await expect(enrollmentStepUp).toBeVisible();
+    await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
+    // freshStepAuthenticatorCode guarantees a TOTP step strictly newer than the
+    // payment verification above (the factor rejects replayed steps).
+    await enrollmentStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await freshStepAuthenticatorCode(founder.seed));
+    await enrollmentStepUp.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Revoke eligibility", exact: true }), "/managed-bots");
+    await expect(enrollmentPanel.getByText("Revoked", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "revoked" }]);
+    await submitAndWait(page, enrollmentPanel.getByRole("button", { name: "Restore eligibility", exact: true }), "/managed-bots");
+    await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
+      .toMatchObject([{ status: "active", ownerId: enrollmentOwnerUser.id }]);
+    await page.goto(`${origin}/en/admin/merchants/${profileId}`);
 
     stage = "stale revision preserves the draft";
     const profileUrl = `${origin}/en/admin/merchants/${profileId}`;

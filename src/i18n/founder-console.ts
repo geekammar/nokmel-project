@@ -31,6 +31,9 @@ export const founderAuditActions = [
   "discovery.commercial.payment",
   "discovery.commercial.renewal",
   "discovery.commercial.correct",
+  "store.managed_bots.approve",
+  "store.managed_bots.revoke",
+  "store.managed_bots.restore",
 ] as const;
 
 export type FounderAuditAction = (typeof founderAuditActions)[number];
@@ -377,6 +380,9 @@ const en = {
       "discovery.commercial.payment": "Discovery payment recorded",
       "discovery.commercial.renewal": "Discovery renewal recorded",
       "discovery.commercial.correct": "Commercial discovery evidence corrected",
+      "store.managed_bots.approve": "Managed bot enrollment approved",
+      "store.managed_bots.revoke": "Managed bot enrollment revoked",
+      "store.managed_bots.restore": "Managed bot enrollment restored",
     },
     reasons: {
       routine: "Routine",
@@ -736,6 +742,9 @@ const ar: Copy = {
       "discovery.commercial.payment": "تسجيل دفعة استكشافية",
       "discovery.commercial.renewal": "تسجيل تجديد استكشافي",
       "discovery.commercial.correct": "تصحيح الدليل التجاري الاستكشافي",
+      "store.managed_bots.approve": "اعتماد بوتات المتجر المُدارة",
+      "store.managed_bots.revoke": "إلغاء اعتماد بوتات المتجر المُدارة",
+      "store.managed_bots.restore": "استعادة اعتماد بوتات المتجر المُدارة",
     },
     reasons: {
       routine: "روتيني",

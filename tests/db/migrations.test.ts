@@ -12,6 +12,7 @@ import * as schema from "../../src/db/schema";
 import {
   channelConnections,
   managedBotAttempts,
+  managedBotEnrollments,
   memberships,
   notificationBots,
   notificationIntents,
@@ -42,7 +43,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 40, tag: "0040_scoped_channel_buyers" } as const;
+const latestMigration = { idx: 41, tag: "0041_managed_bot_enrollment" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -110,7 +111,7 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
   const viewerAndLocks = journal.entries.slice(38);
-  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers"]);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment"]);
   const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
     hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
     createdAt: String(when),
@@ -271,6 +272,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "invitation_recipient_proofs",
       "invitations",
       "managed_bot_attempts",
+      "managed_bot_enrollments",
       "manual_payment_attempts",
       "manual_payment_events",
       "manual_payment_evidence",
@@ -410,6 +412,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
+            and table_name <> 'managed_bot_enrollments'
             and not (table_name = 'categories' and column_name = 'display_position')
             and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
             and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
@@ -450,6 +453,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
             and c.relname <> 'provider_bot_claims'
+            and c.relname <> 'managed_bot_enrollments'
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid',
@@ -1157,6 +1161,30 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
 
       await migrateDatabase(database.url, migrations);
       await migrateDatabase(database.url, migrations);
+      // The old schema had no enrollment table. Explicitly authorize these
+      // migration fixtures so the lifecycle recovery assertions below exercise
+      // an approved store rather than silently bypassing the new boundary.
+      const enrollmentNow = new Date();
+      await db.insert(managedBotEnrollments).values([
+        {
+          storeId: fixture.first.storeId,
+          ownerId: fixture.first.user.id,
+          telegramUserId: "42",
+          status: "active",
+          approvedBy: fixture.first.user.id,
+          approvedAt: enrollmentNow,
+          reviewedAt: enrollmentNow,
+        },
+        {
+          storeId: linkingMerchantStore.id,
+          ownerId: fixture.first.user.id,
+          telegramUserId: "42",
+          status: "active",
+          approvedBy: fixture.first.user.id,
+          approvedAt: enrollmentNow,
+          reviewedAt: enrollmentNow,
+        },
+      ]);
 
       const claims = await db.select().from(providerBotClaims);
       const sfClaim = claims.find((c) => c.providerBotId === sfBotId);
@@ -1258,7 +1286,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       }
       expect(fakeProvider.setWebhook).not.toHaveBeenCalled();
 
-      // 3) Proven legacy merchant bot managed refresh SUCCEEDS preserving exact secret and sticky uncertainty!
+      // 3) Approved legacy merchant bot managed refresh succeeds, preserving exact secret and sticky uncertainty!
       await expect(
         handleManagedBotWebhook(db, {
           purpose: "merchant",
@@ -1333,6 +1361,11 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
           storeId: wStore.id,
           userId: fixture.first.user.id,
           role: "owner",
+        });
+        await db.insert(managedBotEnrollments).values({
+          storeId: wStore.id, ownerId: fixture.first.user.id, telegramUserId: "42",
+          status: "active", approvedBy: fixture.first.user.id,
+          approvedAt: enrollmentNow, reviewedAt: enrollmentNow,
         });
         const wBotId = widgetFlag ? "91201" : "91202";
         const [wAttempt] = await db.insert(managedBotAttempts).values({
@@ -1554,6 +1587,7 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
     await adminDb.db.execute(sql.raw(`grant usage on schema nokmel_private to "${roleName}"`));
     await adminDb.db.execute(sql.raw(`grant execute on function nokmel_private.lock_membership(uuid, uuid) to "${roleName}"`));
     await adminDb.db.execute(sql.raw(`grant select on public.memberships to "${roleName}"`));
+    await adminDb.db.execute(sql.raw(`grant select on public.managed_bot_enrollments to "${roleName}"`));
     await adminDb.db.execute(sql.raw(`grant select, update (status) on table public.users to "${roleName}"`));
     await adminDb.db.execute(
       sql.raw(

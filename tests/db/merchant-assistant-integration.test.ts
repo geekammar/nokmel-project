@@ -5,6 +5,7 @@ import {
   conversationTelegramBindings,
   conversationTelegramPolicies,
   managedBotAttempts,
+  managedBotEnrollments,
   memberships,
   notificationBots,
   notificationEvents,
@@ -146,6 +147,10 @@ async function setupStoreAndActors() {
     csrfTokenHash: "fixture",
     sessionExpiresAt: new Date(Date.now() + 3_600_000),
   };
+  await db.insert(managedBotEnrollments).values({
+    storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: admin.userId,
+    approvedAt: new Date(), reviewedAt: new Date(),
+  });
 
   const inviteMember = await issueInvitation(db, admin, {
     storeId: store.id,

@@ -7,7 +7,8 @@ import {
   type NotificationBot,
 } from "@/db/schema";
 import type { Executor } from "@/db/types";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
+import { hasLockedActiveOwner } from "../identity";
 import { loadActiveMerchantTarget } from "../notifications";
 
 /**
@@ -138,7 +139,9 @@ async function verifyConfirmedBotRecipient(
   if (!ownerUserId || ownerUserId !== attempt.confirmedByUserId) {
     return { ok: false, managed: Boolean(attempt.managedId), testedAt };
   }
-  if (!(await activeManagedOwner(executor, storeId, ownerUserId))) {
+  if (attempt.managedId
+    ? !(await activeEnrolledManagedOwner(executor, storeId, ownerUserId))
+    : !(await hasLockedActiveOwner(executor, storeId, ownerUserId))) {
     return { ok: false, managed: Boolean(attempt.managedId), testedAt };
   }
 
