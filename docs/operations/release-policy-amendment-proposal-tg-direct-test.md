@@ -12,7 +12,7 @@ This is a *reduced-defense* exception: the relay's source-IP check is an operati
 ## 2. Proposed conditions (all mandatory)
 
 1. Staging only: `NOKMEL_DEPLOYMENT_ENV=staging`, `NOKMEL_STAGING_ACCESS_ENABLED=true`, browser access pinned to `app-auth`, exact canonical Render origin.
-2. Explicit opt-in with a hard expiry: `NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED=true` and `NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT` at most 4 hours ahead. After expiry the runtime denies all Telegram ingress until the variables are removed.
+2. Explicit opt-in with a hard expiry: `NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED=true` plus canonical UTC ISO `NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT` (at or before process start) and `NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT`; expiry must be after approval and no more than four hours after it. Do not schedule future approvals. After expiry the runtime denies all Telegram ingress until the variables are removed.
 3. Single pinned store/owner pair (mandatory UUIDs) and the two distinct private Telegram actors remain mandatory.
 4. Dedicated manager identities with distinct, high-entropy, purpose-bound webhook secrets; child webhooks authenticate with their existing DB-bound secrets.
 5. Managed scope, enrollment and synthetic-mode blockers remain enforced unchanged.

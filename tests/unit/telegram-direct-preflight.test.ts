@@ -33,6 +33,7 @@ function stubDirect() {
     TELEGRAM_MANAGED_BOTS_ENABLED: "true",
     NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: "direct-test",
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: "true",
+    NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: new Date(performance.timeOrigin - 1000).toISOString(),
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
     NOKMEL_STAGING_MANAGED_STORE_ID: store,
     NOKMEL_STAGING_MANAGED_OWNER_ID: owner,
@@ -59,10 +60,14 @@ function stubDisabled() {
     NODE_ENV: "production",
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
+    NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
+    RENDER_SERVICE_ID: "srv-fixture",
+    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-fixture",
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "false",
     TELEGRAM_MANAGED_BOTS_ENABLED: "false",
     NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: undefined,
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: undefined,
+    NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: undefined,
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: undefined,
     NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: undefined,
     APP_ORIGIN: origin,
@@ -143,6 +148,12 @@ describe("provider verification findings", () => {
     expect(result.ok).toBe(true);
     expect(result.verified).toBe(true);
     expect(result.pending).toBe(false);
+  });
+
+  test("missing or duplicate purpose results cannot produce provider success", () => {
+    expect(providerVerificationFindings([]).ok).toBe(false);
+    expect(providerVerificationFindings([line({})]).ok).toBe(false);
+    expect(providerVerificationFindings([line({}), line({})]).ok).toBe(false);
   });
 
   test("identity mismatch, missing capability, external ownership and unknown state all fail", () => {
@@ -237,6 +248,32 @@ describe("preflight CLI exit codes and labels", () => {
     expect(write.mock.calls.map((call) => String(call[0])).join("")).toContain("disabled-state PASS");
   });
 
+  test.each(["TELEGRAM_MANAGED_BOTS_ENABLED", "NOKMEL_STAGING_MANAGED_BOTS_ENABLED"])("disabled proof requires explicit false for %s", async (flag) => {
+    stubDisabled();
+    vi.stubEnv(flag, undefined);
+    expect(await main(["--expect-disabled"])).toBe(1);
+    vi.stubEnv(flag, "true");
+    expect(await main(["--expect-disabled"])).toBe(1);
+  });
+
+  test("disabled proof rejects a non-Stage or mismatched service", async () => {
+    stubDisabled();
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+    expect(await main(["--expect-disabled"])).toBe(1);
+    stubDisabled();
+    vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-other");
+    expect(await main(["--expect-disabled"])).toBe(1);
+  });
+
+  test("provider makes zero calls when the config check fails before network access", async () => {
+    stubDirect();
+    const provider = providerMock({});
+    vi.stubEnv("NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET", sf);
+    expect(await main(["--provider"], provider)).toBe(1);
+    expect(provider.getMe).not.toHaveBeenCalled();
+    expect(provider.getWebhookUrl).not.toHaveBeenCalled();
+  });
+
   test("disabled-state verification fails while the direct exception is armed", async () => {
     stubDirect();
     expect(await main(["--expect-disabled"])).toBe(1);
@@ -267,6 +304,7 @@ describe("preflight CLI exit codes and labels", () => {
       CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
       NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: undefined,
       NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: undefined,
+      NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: undefined,
       NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: undefined,
       NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS: undefined,
       TELEGRAM_QUANTITY_WIDGET_ENABLED: undefined,

@@ -1,4 +1,4 @@
-import { requestsDirectStagingTelegram, stagingManagedEnrollment, stagingTelegramIngressMode } from "./staging-managed";
+import { requestsDirectStagingTelegram, stagingManagedEnrollment, stagingTelegramIngressMode, strictDirectTimestamp, validDirectApprovalWindow } from "./staging-managed";
 import { isProtectedRenderStaging, blocksTelegramDuringStagingSimulation } from "./staging-conversations";
 
 /**
@@ -38,14 +38,6 @@ function add(
   detail: string,
 ): void {
   findings.push({ level, code, detail });
-}
-
-/** Strict ISO-8601 expiry parse used only for diagnostics; runtime Date.parse stays unchanged. */
-function strictExpiry(value: string | undefined): number | null {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== value) return null;
-  return parsed;
 }
 
 export function evaluateTelegramDirectPreflight(
@@ -101,13 +93,15 @@ export function evaluateTelegramDirectPreflight(
     check(uuid.test(env.NOKMEL_STAGING_MANAGED_STORE_ID ?? ""), "store_pin", "NOKMEL_STAGING_MANAGED_STORE_ID is a valid UUID (mandatory in direct-test).");
     check(uuid.test(env.NOKMEL_STAGING_MANAGED_OWNER_ID ?? ""), "owner_pin", "NOKMEL_STAGING_MANAGED_OWNER_ID is a valid UUID (mandatory in direct-test).");
 
-    const expires = strictExpiry(env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT);
+    const expires = strictDirectTimestamp(env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT);
     if (expires === null) {
       add(findings, "fail", "direct_expiry_invalid", "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT is missing or not a strict ISO-8601 timestamp.");
     } else if (expires <= now) {
       add(findings, "fail", "direct_expiry_passed", "The direct-test window has already expired.");
     } else if (expires > now + DIRECT_MAX_WINDOW_MS) {
       add(findings, "fail", "direct_expiry_too_far", "The direct-test window exceeds the 4-hour maximum.");
+    } else if (!validDirectApprovalWindow(env, now)) {
+      add(findings, "fail", "direct_approval_window_invalid", "Approval timestamp must be strict UTC ISO, no later than process start, and the total approved interval at most four hours.");
     } else {
       add(findings, "pass", "direct_expiry_valid", `The direct-test window is valid for approximately ${Math.floor((expires - now) / 60_000)} minute(s) more.`);
     }
@@ -127,7 +121,7 @@ export function evaluateTelegramDirectPreflight(
   } else if (requestsDirectStagingTelegram() || ingressModeRaw === "direct-test") {
     add(findings, "fail", "enrollment_scope_invalid", "stagingManagedEnrollment() resolves to null; direct-test and relay ingress are both denied until the configuration is corrected.");
   } else {
-    add(findings, "warn", "enrollment_scope_inactive", "No Stage managed-bot enrollment scope is configured; the managed pilot is off.");
+    add(findings, "fail", "enrollment_scope_inactive", "No valid Stage managed-bot enrollment scope is configured; use the separate disabled-state check if intentionally off.");
   }
 
   // ---- Manager identities (config-only, redacted) -------------------------
@@ -231,6 +225,9 @@ export type ProviderCheckResult = {
 export function providerVerificationFindings(lines: ProviderCheckLine[]): ProviderCheckResult {
   const findings: PreflightFinding[] = [];
   let unset = false;
+  if (lines.length !== 2 || new Set(lines.map(line => line.purpose)).size !== 2) {
+    add(findings, "fail", "manager_provider_results_incomplete", "Both distinct manager purposes must be verified.");
+  }
   for (const line of lines) {
     const label = line.purpose;
     if (line.identity === "ok") {
@@ -275,6 +272,14 @@ export function evaluateTelegramDisabledState(
   const mode = stagingTelegramIngressMode();
   const scope = stagingManagedEnrollment();
 
+  if (env.NODE_ENV !== "production" || !isProtectedRenderStaging() ||
+      env.NOKMEL_STAGING_BROWSER_ACCESS !== "app-auth" ||
+      !/^srv-[a-z0-9]+$/.test(env.RENDER_SERVICE_ID ?? "") ||
+      env.RENDER_SERVICE_ID !== env.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID ||
+      !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(env.APP_ORIGIN ?? "")) {
+    add(findings, "fail", "disabled_environment_unverified", "Disabled-state proof requires the pinned protected Stage environment.");
+  }
+
   if (requestsDirectStagingTelegram()) {
     add(findings, "fail", "direct_exception_armed",
       "Direct-test variables are still armed; ingress denial is not guaranteed until they are removed.");
@@ -287,11 +292,11 @@ export function evaluateTelegramDisabledState(
   } else {
     add(findings, "pass", "ingress_scope_inactive", "No managed-bot enrollment scope resolves; Telegram ingress is denied.");
   }
-  if (env.TELEGRAM_MANAGED_BOTS_ENABLED === "true") {
-    add(findings, "warn", "managed_flag_still_on",
-      "TELEGRAM_MANAGED_BOTS_ENABLED is still 'true'; the scope denial above keeps ingress off, but the flag should be disabled explicitly.");
+  if (env.TELEGRAM_MANAGED_BOTS_ENABLED !== "false" || env.NOKMEL_STAGING_MANAGED_BOTS_ENABLED !== "false") {
+    add(findings, "fail", "managed_flag_still_on",
+      "Both global and Stage managed flags must be explicitly false for disabled-state proof.");
   } else {
-    add(findings, "pass", "managed_flag_off", "TELEGRAM_MANAGED_BOTS_ENABLED is not 'true'.");
+    add(findings, "pass", "managed_flag_off", "Both managed flags are explicitly false.");
   }
 
   return {

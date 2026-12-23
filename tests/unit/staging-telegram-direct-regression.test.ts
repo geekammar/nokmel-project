@@ -41,6 +41,7 @@ const shared = {
 const clearedDirect = {
   NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: undefined,
   NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: undefined,
+  NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: undefined,
   NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: undefined,
 } as const;
 
@@ -60,6 +61,7 @@ function configureDirect(expiresInMs = 60_000) {
     NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: origin,
     NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: "direct-test",
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: "true",
+    NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: new Date(performance.timeOrigin - 1000).toISOString(),
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: new Date(Date.now() + expiresInMs).toISOString(),
     NOKMEL_STAGING_MANAGED_STORE_ID: store,
     NOKMEL_STAGING_MANAGED_OWNER_ID: owner,
@@ -360,6 +362,7 @@ describe("safe rollback and deactivation", () => {
     expect(stagingTelegramIngressMode()).toBe("direct-test");
     vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", undefined);
     vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED", undefined);
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT", undefined);
     vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT", undefined);
     vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN", relayOrigin);
     vi.stubEnv("NOKMEL_STAGING_TELEGRAM_EDGE_SECRET", edge);
@@ -376,6 +379,39 @@ describe("safe rollback and deactivation", () => {
     expect(stagingTelegramIngressMode()).toBeNull();
     expect(stagingManagedEnrollment()).toBeNull();
     expect(admitted(proxy(request()))).toBe(false);
+  });
+
+  test("an overlong approved interval does not become eligible just by waiting", () => {
+    configureDirect(5 * 3_600_000);
+    vi.useFakeTimers({ now: Date.now() });
+    expect(stagingTelegramIngressMode()).toBeNull();
+    vi.advanceTimersByTime(2 * 3_600_000);
+    expect(stagingTelegramIngressMode()).toBeNull();
+    expect(admitted(proxy(request()))).toBe(false);
+  });
+
+  test("a future approval cannot arm this running process later", () => {
+    configureDirect(2 * 60 * 60_000);
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT", new Date(Date.now() + 60_000).toISOString());
+    vi.useFakeTimers({ now: Date.now() });
+    expect(stagingTelegramIngressMode()).toBeNull();
+    vi.advanceTimersByTime(120_000);
+    expect(stagingTelegramIngressMode()).toBeNull();
+  });
+
+  test("a missing approval timestamp or noncanonical expiry denies ingress", () => {
+    configureDirect();
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT", undefined);
+    expect(stagingTelegramIngressMode()).toBeNull();
+    configureDirect();
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT", new Date(Date.now() + 60_000).toUTCString());
+    expect(stagingTelegramIngressMode()).toBeNull();
+  });
+
+  test("a residual direct timestamp does not silently restore relay", () => {
+    configureRelay();
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT", new Date(performance.timeOrigin - 1000).toISOString());
+    expect(stagingTelegramIngressMode()).toBeNull();
   });
 
   test("deactivation via the managed scope flag denies both modes", () => {

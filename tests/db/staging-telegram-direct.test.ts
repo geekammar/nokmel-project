@@ -65,6 +65,7 @@ function stubDirectStage(storeId: string, ownerId: string) {
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
     NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: "direct-test",
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED: "true",
+    NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT: new Date(performance.timeOrigin - 1000).toISOString(),
     NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT: new Date(Date.now() + 30 * 60_000).toISOString(),
     NOKMEL_STAGING_MANAGED_STORE_ID: storeId,
     NOKMEL_STAGING_MANAGED_OWNER_ID: ownerId,

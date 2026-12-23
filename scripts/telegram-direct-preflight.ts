@@ -67,7 +67,7 @@ export async function main(
     if (providerRequested) {
       // Environment isolation: no Telegram network call unless the environment
       // is an approved protected Stage with a resolved managed scope.
-      if (!hasStageManagedPolicy() || !stagingManagedEnrollment()) {
+      if (!config.ok || !hasStageManagedPolicy() || !stagingManagedEnrollment()) {
         findings.push({
           level: "fail",
           code: "provider_check_blocked_unapproved_environment",
