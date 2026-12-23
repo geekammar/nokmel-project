@@ -13,7 +13,6 @@ let disposable: Awaited<ReturnType<typeof createDisposableDatabase>>;
 let connection: ReturnType<typeof openDatabase>;
 let db: Database;
 let founder: Awaited<ReturnType<typeof seedVerifiedFounder>>;
-let adminId: string;
 let ownerA: string;
 let ownerB: string;
 let storeA: string;
@@ -32,7 +31,7 @@ beforeEach(async () => {
     { email: "owner-a@enrollment.test", passwordHash: "fixture" },
     { email: "owner-b@enrollment.test", passwordHash: "fixture" },
   ]).returning({ id: users.id });
-  adminId = admin.id; ownerA = a.id; ownerB = b.id;
+  ownerA = a.id; ownerB = b.id;
   founder = await seedVerifiedFounder(db, admin);
   const [one, two] = await db.insert(stores).values([
     { name: "One", status: "active", createdBy: admin.id },
