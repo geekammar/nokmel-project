@@ -879,7 +879,9 @@ test("canonical search and product detail expose per-field languages without lea
   expect(match.items[0]).not.toHaveProperty("descriptionLocale");
   expect((await getBuyerCatalog(db, storeA, {locale:"en", query:"Classic tea"})).items).toHaveLength(0);
   expect((await getBuyerCatalog(db, storeB, {locale:"en", query:"الزهور"})).items).toHaveLength(0);
-  expect((await listMerchantProducts(db, merchantA, storeA, {search:"الزهور"})).items.map(p => p.id)).toEqual([old.id]);
+  expect((await listMerchantProducts(db, merchantA, storeA, {search:"الزهور"})).items).toMatchObject([
+    { id: old.id, nameAr: "أريج الزهور", nameEn: "أريج الزهور", nameLocale: "ar" },
+  ]);
   expect((await listMerchantProducts(db, merchantA, storeA, {search:"Classic tea"})).items).toHaveLength(0);
   await db.update(products).set({ description: "Floral", descriptionLocale: "en" }).where(eq(products.id, old.id));
   const detail = await getBuyerProduct(db, storeA, {locale:"ar", productId:old.id});

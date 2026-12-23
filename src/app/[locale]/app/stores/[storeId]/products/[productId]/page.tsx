@@ -66,7 +66,7 @@ export default async function ProductEditPage({
         >
           {copy.products.backToProducts}
         </Link>
-        <h1>{locale === "ar" ? product.nameAr : product.nameEn}</h1>
+        <h1><bdi lang={product.nameLocale ?? undefined} dir="auto">{locale === "ar" ? product.nameAr : product.nameEn}</bdi></h1>
       </div>
       <ProductEditForm
         key={product.id}

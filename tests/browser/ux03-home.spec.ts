@@ -538,6 +538,10 @@ test("store header menus retain access with a long localized store name", async 
       for (const viewport of viewports) {
         await page.setViewportSize(viewport);
         await expectNoHorizontalScroll(page, viewport.width);
+        if (viewport.width >= 1440) {
+          const home = await page.locator(".home-main").boundingBox();
+          expect(home?.width).toBeLessThanOrEqual(960);
+        }
 
         const headerBoxes = await page.evaluate(() => {
           const selectors = [".store-header-brand", ".store-switcher summary", ".store-account-menu summary"];

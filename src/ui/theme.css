@@ -277,7 +277,7 @@ a.entity-title:hover { text-decoration: underline; }
 .section-heading-inline { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .section-heading-inline h2 { margin: 0; font-size: 1.2rem; }
 .workspace-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2rem 4rem; }
-.home-main { inline-size: 100%; max-inline-size: 74rem; margin-inline: auto; }
+.home-main { inline-size: 100%; max-inline-size: 60rem; margin-inline: auto; }
 .workspace-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .workspace-grid { display: grid; gap: 1.25rem; align-items: start; }
 .workspace-stack { display: grid; gap: 1.25rem; min-inline-size: 0; }
@@ -931,20 +931,21 @@ a.home-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px
   display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; min-block-size: 44px;
   padding: .35rem .45rem; border: 1px solid var(--border-control); border-radius: 8px; background: var(--page);
 }
-.destination-tags:focus-within { border-color: var(--sapphire); box-shadow: 0 0 0 1px var(--sapphire) inset; }
+.destination-tags:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus) inset; }
 .destination-tag {
   display: inline-flex; align-items: center; gap: .3rem; max-inline-size: 100%;
-  padding: .2rem .55rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle);
+  padding-block: 0; padding-inline: .55rem .2rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle);
   font-size: .85rem;
 }
-.destination-tag > span { overflow-wrap: anywhere; }
+.destination-tag > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .destination-tag-remove {
-  inline-size: 1.35rem; block-size: 1.35rem; padding: 0; border: 0; border-radius: 50%;
+  flex: none; inline-size: 44px; block-size: 44px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer;
 }
-.destination-tag-remove:hover { background: var(--border); color: var(--text); }
+.destination-tag-remove:hover:not(:disabled) { background: var(--border); color: var(--text); }
+.destination-tag-remove:disabled { color: var(--text-disabled); cursor: not-allowed; }
 .destination-tags input {
-  flex: 1 1 8rem; min-inline-size: 6rem; min-block-size: 32px; padding: .25rem .3rem;
+  flex: 1 1 8rem; min-inline-size: 6rem; min-block-size: 44px; padding: .25rem .3rem;
   border: 0; background: transparent; box-shadow: none;
 }
 

@@ -38,6 +38,8 @@
   color: var(--link);
   cursor: pointer;
   inline-size: fit-content;
+  min-block-size: 44px;
+  align-content: center;
   padding-block: 0.5rem;
 }
 

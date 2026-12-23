@@ -50,7 +50,18 @@ async function editor(page: Page, locale: "ar" | "en", legacy = false) {
 for (const locale of ["ar", "en"] as const) {
   test(`product edit keeps the shared or mixed original language and configured currency (${locale})`, async ({ page }) => {
     test.setTimeout(120_000);
-    const { endpoint, original, productId } = await editor(page, locale);
+    const { endpoint, original, productId, storeId } = await editor(page, locale);
+    const heading = page.getByRole("heading", { level: 1 }).locator("bdi");
+    await expect(heading).toHaveText(original.name);
+    await expect(heading).toHaveAttribute("lang", "en");
+    await expect(heading).toHaveAttribute("dir", "auto");
+    await page.goto(`/${locale}/app/stores/${storeId}/products`);
+    const productLink = page.locator(`.product-list-item a[href*="/${productId}"]`);
+    await expect(productLink.locator("bdi")).toHaveText(original.name);
+    await expect(productLink.locator("bdi")).toHaveAttribute("lang", "en");
+    await expect(productLink.locator("bdi")).toHaveAttribute("dir", "auto");
+    await productLink.click();
+    await expect(heading).toBeVisible();
     const copy = catalogCopy[locale];
     const mixed = locale === "en";
     const price = page.locator("#product-price");
@@ -108,6 +119,7 @@ for (const locale of ["ar", "en"] as const) {
     if (mixed) expect(payloads[1]).toEqual(payloads[0]);
 
     await page.reload();
+    await expect(heading).toHaveAttribute("lang", "ar");
     await expect(name).toHaveValue(original.name);
     await expect(language).toHaveValue("ar");
     await expect(language).toHaveAccessibleName(
@@ -125,6 +137,7 @@ test("editing price on an unresolved legacy product sends no authored text or la
   test.setTimeout(90_000);
   const { endpoint, prior } = await editor(page, "en", true);
   const copy = catalogCopy.en;
+  await expect(page.getByRole("heading", { level: 1 }).locator("bdi")).not.toHaveAttribute("lang");
   await expect(page.locator("#product-name-locale")).toHaveCount(0);
   await expect(page.locator("#product-description-locale")).toHaveCount(0);
   await expect(page.locator(".product-edit p[lang=ar]").first()).toHaveText(prior.nameAr);
