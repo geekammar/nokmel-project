@@ -343,6 +343,10 @@ test("R01: a legacy NULL Other-area policy stays an inquiry across pricing trans
   // The fixture store has no Other-area fee (legacy NULL): the inquiry choice
   // is preselected, never free.
   await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  const otherAreaDetails = page.locator(".shipping-other-area");
+  await expect(otherAreaDetails).not.toHaveAttribute("open", "");
+  await otherAreaDetails.locator("summary").click();
+  await expect(inquiry).toBeVisible();
   await expect(inquiry).toBeChecked();
 
   // inquiry -> fixed -> reload -> area: NULL is preserved, never converted.
@@ -360,6 +364,7 @@ test("R01: a legacy NULL Other-area policy stays an inquiry across pricing trans
   await expect(page.getByText(shipping.saved)).toBeVisible();
   await page.reload();
   await expect(pricing.getByRole("radio", { name: /^Shipping fee by area/ })).toBeChecked();
+  await otherAreaDetails.locator("summary").click();
   await expect(inquiry).toBeChecked();
 
   // inquiry -> free -> reload -> area: still inquiry.
@@ -439,7 +444,7 @@ for (const locale of ["ar", "en"] as const) {
       await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
       await expect(page.locator('input[value="area"]')).toBeChecked();
       await expect(page.getByText(copy.currentGroup, { exact: false })).toBeVisible();
-      await expect(page.getByRole("heading", { name: copy.otherAreaTitle })).toHaveCount(0);
+      await expect(page.locator(".shipping-other-area")).toHaveCount(0);
       await expect(page.locator("#fixed-fee")).toHaveCount(0);
       await checkWidth(page, 360);
       await db.update(storeShippingZones).set({ feeMinor: 3_000 }).where(eq(storeShippingZones.id, group.id));
@@ -468,7 +473,7 @@ for (const locale of ["ar", "en"] as const) {
         await expect(page.locator("#fixed-fee")).toHaveValue(/^30(?:\.00)?$/);
       } else {
         await page.getByRole("checkbox", { name: copy.letBuyersChoose }).check();
-        await expect(page.getByRole("heading", { name: copy.otherAreaTitle })).toBeVisible();
+        await expect(page.locator(".shipping-other-area > summary")).toContainText(copy.otherAreaTitle);
         await saveForm();
         await page.reload();
         await expect(page.getByRole("checkbox", { name: copy.letBuyersChoose })).toHaveCount(0);
@@ -497,9 +502,9 @@ for (const locale of ["ar", "en"] as const) {
     await signIn(page, locale);
     await page.goto(path);
     const help = page.locator("#section-help");
-    await page.getByRole("navigation", { name: copy.settingsSections }).getByRole("link", { name: copy.help }).click();
-    await expect(page).toHaveURL(`${path}#section-help`);
-    await expect(help).toBeFocused();
+    // Help is a directly discoverable section, not a second navigation hub.
+    await expect(page.getByRole("navigation", { name: copy.settingsSections })).toHaveCount(0);
+    await help.scrollIntoViewIfNeeded();
     await expect(help.getByRole("heading", { name: copy.help })).toBeVisible();
     await expect(help.getByRole("link", { name: copy.activeHelp })).toHaveAttribute("href", path.replace(/\/settings$/, ""));
     const diagnostics = help.getByRole("link", { name: copy.deliveryHelp });

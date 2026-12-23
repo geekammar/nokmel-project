@@ -47,6 +47,14 @@ const fieldIds: Record<string, string> = {
   defaultGroupId: "default-group", fixedFeeMinor: "fixed-fee", otherAreaFeeMinor: "other-area-fee",
 };
 
+function focusShippingField(id: string) {
+  const field = document.getElementById(id);
+  if (!field) return;
+  const disclosure = field.closest("details");
+  if (disclosure) disclosure.open = true;
+  field.focus();
+}
+
 function interpolate(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 }
@@ -166,14 +174,14 @@ export function ShippingFulfillmentForm({
   // Focus after re-enabling; repeated local validation is focused in invalid().
   useEffect(() => {
     if (!pending && fieldError && fieldIds[fieldError]) {
-      document.getElementById(fieldIds[fieldError])?.focus();
+      focusShippingField(fieldIds[fieldError]);
     }
   }, [pending, fieldError]);
   function invalid(field: string, message: string) {
     setStatus(null);
     setError(message);
     setFieldError(field);
-    document.getElementById(fieldIds[field])?.focus();
+    focusShippingField(fieldIds[field]);
   }
   function requirementLabel(value: Requirement): string {
     return value === "required" ? copy.required : value === "optional" ? copy.optional : copy.hidden;
@@ -446,8 +454,9 @@ export function ShippingFulfillmentForm({
             </div>
           ) : null}
           {buyerChoosesArea ? (
-            <div className="shipping-fulfillment-subsection" role="group" aria-labelledby="other-area-title">
-              <h2 id="other-area-title">{copy.otherAreaTitle}</h2>
+            <details className="advanced-options shipping-other-area" open={draft.dirty || undefined}>
+              <summary><span><span id="other-area-title" role="heading" aria-level={2}>{copy.otherAreaTitle}</span> <span className="muted shipping-choice-summary">{otherAreaChoice === "free" ? copy.otherAreaFree : otherAreaChoice === "fixed" ? copy.otherAreaFixed : copy.otherAreaInquiry}</span></span></summary>
+              <div className="advanced-options-body" role="group" aria-labelledby="other-area-title">
               <p className="form-note">{copy.otherAreaHint}</p>
               <fieldset className="sales-process-method" disabled={disabled || pending}>
                 <legend className="visually-hidden">{copy.otherAreaTitle}</legend>
@@ -507,10 +516,11 @@ export function ShippingFulfillmentForm({
                   </span>
                 </label>
               </fieldset>
-              {otherAreaChoice === "inquiry" && !conversationsEnabled ? (
-                <p className="form-notice">{copy.otherAreaConversationsDisabled}</p>
-              ) : null}
-            </div>
+              </div>
+            </details>
+          ) : null}
+          {buyerChoosesArea && otherAreaChoice === "inquiry" && !conversationsEnabled ? (
+            <p className="form-notice">{copy.otherAreaConversationsDisabled}</p>
           ) : null}
         </section>
       )}
@@ -521,6 +531,7 @@ export function ShippingFulfillmentForm({
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
       {pickupPaymentBlocked ? <p className="form-notice">{copy.fixPayment}</p> : null}
       <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={zoneCommon.editRecovery} />
+      <div className="merchant-form-actions">
       <button
         className="button"
         type="submit"
@@ -528,6 +539,7 @@ export function ShippingFulfillmentForm({
       >
         {mutation.label(zoneCommon, copy.save)}
       </button>
+      </div>
       <p className="form-note">{ar ? "تُحفظ التغييرات لهذا المتجر فقط." : "Changes are saved for this store only."}</p>
     </form>
     {!pickup && pricingMode === "area" ? (

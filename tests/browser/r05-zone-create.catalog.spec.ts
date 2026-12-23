@@ -97,6 +97,7 @@ test("R05 shipping group create reads the committed original fee after a lost ac
   await expect(page.getByText(/Shipping group saved with a verified fee of.*25\.00/u)).toBeVisible();
   await expect(page.locator(".zone-row").locator(`input[value="${name}"]`)).toHaveCount(1);
   const row = page.locator(".zone-row").filter({ has: page.locator(`input[value="${name}"]`) });
+  await page.locator(".shipping-zone-disclosure").filter({ has: row }).locator("summary").click();
   await expect(row.getByLabel("Shipping fee", { exact: true })).toHaveValue("25.00");
   await expect(fee).toHaveValue("");
   await expect(fee).toBeEnabled();
@@ -145,6 +146,7 @@ test("R05 shipping group create checks a missing receipt then retries only the e
   await expect(page.getByText("تأكد حفظ مجموعة الشحن برسوم", { exact: false })).toBeVisible();
   const row = page.locator(".zone-row").filter({ has: page.locator(`input[value="${name}"]`) });
   await expect(row).toHaveCount(1);
+  await page.locator(".shipping-zone-disclosure").filter({ has: row }).locator("summary").click();
   await expect(row.getByLabel("رسوم الشحن", { exact: true })).toHaveValue("25.50");
   expect(methods).toEqual(["POST", "GET", "POST"]);
   expect(payloads[1]).toEqual(payloads[0]);

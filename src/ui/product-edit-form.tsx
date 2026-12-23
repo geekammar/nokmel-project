@@ -150,7 +150,7 @@ export function ProductEditForm({
   const descriptionLanguageDetails = useRef<HTMLDetailsElement>(null);
   const currencyName = new Intl.DisplayNames(locale, { type: "currency" }).of(currency);
   const otherContentLanguage = nameLocale === "ar" ? "en" : "ar";
-  const advancedHasError = ["description", "descriptionLocale", "slug", "categoryId"].includes(fieldError ?? "");
+  const advancedHasError = ["description", "descriptionLocale", "slug"].includes(fieldError ?? "");
   useEffect(() => {
     if ((separateDescriptionLanguage || fieldError === "descriptionLocale") && descriptionLanguageDetails.current) {
       descriptionLanguageDetails.current.open = true;
@@ -386,7 +386,7 @@ export function ProductEditForm({
           </Link>
         </p>
       </div>
-      <form className="form-card form-card-flat" onSubmit={save} noValidate>
+      <form className="form-card form-card-flat merchant-product-edit" onSubmit={save} noValidate>
         <fieldset disabled={disabled || archived || pending !== null || recovery !== null} className="fieldset-reset">
           <div className="field">
             {editableName ? (
@@ -467,6 +467,52 @@ export function ProductEditForm({
               </div>
             )}
           </div>
+          <div className="field">
+            <label htmlFor="product-category">{copy.category}</label>
+            <select
+              id="product-category"
+              value={categoryId}
+              onChange={(event) => setCategoryId(event.target.value)}
+              aria-invalid={fieldError === "categoryId" || undefined}
+              aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
+            >
+              {categoryOptions.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {localizedCategoryName(category.nameAr, category.nameEn, locale)}
+                  {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
+                </option>
+              ))}
+            </select>
+            <FieldError
+              id="product-category-error"
+              message={fieldError === "categoryId" ? inlineFieldError : null}
+            />
+          </div>
+          {archived || disabled ? null : (
+            <div className="button-row">
+              <button
+                ref={triggerRef}
+                className="button button-small button-secondary"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => dialogRef.current?.showModal()}
+              >
+                {categoryAction.addCategoryHere}
+              </button>
+              <span role="status">{hasAddedCategory ? categoryAction.categoryAdded : null}</span>
+            </div>
+          )}
+          <fieldset className="storefront-menu-settings">
+            <legend>{copy.visibilityTitle}</legend>
+            <label className="storefront-menu-option">
+              <input
+                type="checkbox"
+                checked={saleEnabled}
+                onChange={(event) => setSaleEnabled(event.target.checked)}
+              />
+              {copy.saleEnabled}
+            </label>
+          </fieldset>
           <details
             className="advanced-options"
             key={advancedHasError ? "invalid" : "additional"}
@@ -530,53 +576,7 @@ export function ProductEditForm({
                     message={fieldError === "slug" ? inlineFieldError : null}
                   />
                 </div>
-                <div className="field">
-                  <label htmlFor="product-category">{copy.category}</label>
-                  <select
-                    id="product-category"
-                    value={categoryId}
-                    onChange={(event) => setCategoryId(event.target.value)}
-                    aria-invalid={fieldError === "categoryId" || undefined}
-                    aria-describedby={fieldError === "categoryId" ? "product-category-error" : undefined}
-                  >
-                    {categoryOptions.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {localizedCategoryName(category.nameAr, category.nameEn, locale)}
-                        {category.enabled ? "" : locale === "ar" ? " (معطّل)" : " (disabled)"}
-                      </option>
-                    ))}
-                  </select>
-                  <FieldError
-                    id="product-category-error"
-                    message={fieldError === "categoryId" ? inlineFieldError : null}
-                  />
-                </div>
               </div>
-              {archived || disabled ? null : (
-                <div className="button-row">
-                  <button
-                    ref={triggerRef}
-                    className="button button-small button-secondary"
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={() => dialogRef.current?.showModal()}
-                  >
-                    {categoryAction.addCategoryHere}
-                  </button>
-                  <span role="status">{hasAddedCategory ? categoryAction.categoryAdded : null}</span>
-                </div>
-              )}
-              <fieldset className="storefront-menu-settings">
-                <legend>{copy.visibilityTitle}</legend>
-                <label className="storefront-menu-option">
-                  <input
-                    type="checkbox"
-                    checked={saleEnabled}
-                    onChange={(event) => setSaleEnabled(event.target.checked)}
-                  />
-                  {copy.saleEnabled}
-                </label>
-              </fieldset>
             </div>
           </details>
           <details
@@ -638,7 +638,7 @@ export function ProductEditForm({
             </div>
           </section>
         ) : null}
-        {!recovery ? <div className="inline-action">
+        {!recovery ? <div className="merchant-form-actions inline-action">
           {archived || disabled ? null : (
             <button className="button" type="submit" disabled={!online || pending !== null || gallery.blocked}>
               {pending === "save" ? common.saving : copy.save}
@@ -655,9 +655,11 @@ export function ProductEditForm({
               {pending === "publish" ? copy.publishing : copy.publish}
             </button>
           )}
-          {status === "archived" || disabled ? null : (
+        </div> : null}
+        {dirty && !recovery ? <p className="form-note">{copy.saveFirst}</p> : null}
+        {!recovery && status !== "archived" && !disabled ? <div className="merchant-danger-zone">
             <button
-              className="button button-secondary"
+              className="button button-secondary merchant-danger-action"
               type="button"
               onClick={() => void changeVisibility("archive")}
               disabled={!online || pending !== null || dirty || gallery.blocked}
@@ -665,9 +667,7 @@ export function ProductEditForm({
             >
               {pending === "archive" ? copy.archiving : copy.archive}
             </button>
-          )}
         </div> : null}
-        {dirty && !recovery ? <p className="form-note">{copy.saveFirst}</p> : null}
       </form>
       {archived || disabled ? null : (
         <ProductCategoryDialog

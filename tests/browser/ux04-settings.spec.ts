@@ -183,6 +183,22 @@ test("shipping & fulfillment explains delivery and pickup and fits a mobile view
   await expectNoHorizontalScroll(page, 360);
 });
 
+/** Direct labels keep their checkbox beside the text (RTL and LTR), not in a separate row. */
+async function expectCheckboxRow(page: Page, name: string, rtl: boolean) {
+  const input = page.getByRole("checkbox", { name, exact: true });
+  const label = page.locator("label.check-field").filter({ has: input });
+  await expect(label).toHaveCSS("display", "flex");
+  await expect(input).toHaveAccessibleName(name);
+  const [control, text, row] = await Promise.all([
+    input.boundingBox(), label.locator("span").boundingBox(), label.boundingBox(),
+  ]);
+  expect(row!.height).toBeGreaterThanOrEqual(44);
+  expect(control!.y + control!.height).toBeGreaterThan(text!.y);
+  expect(text!.y + text!.height).toBeGreaterThan(control!.y);
+  if (rtl) expect(text!.x + text!.width).toBeLessThanOrEqual(control!.x);
+  else expect(control!.x + control!.width).toBeLessThanOrEqual(text!.x);
+}
+
 test("payments shows a summary before activation and reveals fields on request", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });
@@ -195,6 +211,7 @@ test("payments shows a summary before activation and reveals fields on request",
 
   // Existing stores start with COD enabled, and wallet fields open on request.
   await expect(page.getByRole("heading", { name: "الدفع عند الاستلام", exact: true })).toBeVisible();
+  await expectCheckboxRow(page, "تفعيل الدفع عند الاستلام", true);
   await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
   await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
   await expect(page.getByLabel("رقم محفظة المستلم")).toHaveCount(0);
@@ -202,6 +219,7 @@ test("payments shows a summary before activation and reveals fields on request",
 
   // Activation request reveals the fields in accreditation order.
   await page.getByRole("button", { name: "تفعيل المحفظة اليدوية" }).click();
+  await expectCheckboxRow(page, "تفعيل الدفع بفودافون كاش", true);
   await expect(page.getByLabel("اسم مستلم التحويل")).toBeVisible();
   await expect(page.getByLabel("رقم محفظة المستلم")).toBeVisible();
   await expect(page.getByLabel("تعليمات إضافية بالعربية")).toBeVisible();
@@ -248,7 +266,10 @@ test("merchant can switch cash on delivery off and restore it", async ({ page })
   const enabled = page.getByLabel("Enable cash on delivery");
   const save = page.getByRole("button", { name: "Save cash on delivery setting" });
   await expect(enabled).toBeChecked();
-  await enabled.uncheck();
+  await expectCheckboxRow(page, "Enable cash on delivery", false);
+  await enabled.focus();
+  await enabled.press("Space");
+  await expect(enabled).not.toBeChecked();
   await save.click();
   await expect(page.getByText("Cash on delivery setting saved.")).toBeVisible();
   await page.reload();
@@ -307,11 +328,16 @@ test("shipping lists groups and fees first and opens the add form on request", a
   await destinations.press("Enter");
   await page.getByRole("button", { name: "Add group" }).click();
 
-  // The group appears in the list with its fee (input values, in DOM order
-  // before the still-open add form).
+  // The group appears as a compact summary with its persisted fee. Edit is explicit.
   await expect(page.locator(".entity-list li")).toHaveCount(1);
-  await expect(page.getByLabel("Group name in English").first()).toHaveValue("Cairo");
-  await expect(page.getByLabel("Shipping fee", { exact: true }).first()).toHaveValue("20.00");
+  const savedGroup = page.locator(".shipping-zone-disclosure").first();
+  await expect(savedGroup.locator("summary")).toContainText("Cairo");
+  await expect(savedGroup.locator("summary")).toContainText("20");
+  await expect(savedGroup.locator(".zone-row")).toBeHidden();
+  await savedGroup.locator("summary").click();
+  await expect(savedGroup.getByLabel("Group name in English")).toHaveValue("Cairo");
+  await expect(savedGroup.getByLabel("Shipping fee", { exact: true })).toHaveValue("20.00");
+  await savedGroup.locator("summary").click();
 
   // A failed add keeps the entered values; the form is still open after the
   // successful add, so the next attempt continues in the same form.
@@ -330,8 +356,14 @@ test("shipping lists groups and fees first and opens the add form on request", a
   await page.reload();
   await waitForHydration(page);
   await page.getByRole("radio", { name: /^Shipping fee by area/ }).check();
-  await expect(page.getByLabel("Group name in English").nth(0)).toHaveValue("Cairo");
-  await expect(page.getByLabel("Group name in English").nth(1)).toHaveValue("Giza");
+  const groups = page.locator(".shipping-zone-disclosure");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).locator("summary")).toContainText("Cairo");
+  await expect(groups.nth(1).locator("summary")).toContainText("Giza");
+  await groups.nth(0).locator("summary").click();
+  await groups.nth(1).locator("summary").click();
+  await expect(groups.nth(0).getByLabel("Group name in English")).toHaveValue("Cairo");
+  await expect(groups.nth(1).getByLabel("Group name in English")).toHaveValue("Giza");
   await expect(page.locator(".entity-list li .destination-tag").first().locator("span")).toHaveText("القاهرة");
   await expectNoHorizontalScroll(page, 360);
 });
@@ -822,11 +854,10 @@ test("WEB-01: Telegram opens with the store bot and a labelled link state", asyn
 
   await page.goto(`/ar/app/stores/${storeId}/settings`);
   const sections = page.getByRole("navigation", { name: "أقسام الإعدادات" });
-  await expect(sections.getByRole("link")).toHaveCount(4);
-  await expect(sections.getByRole("link", { name: "المساعدة والدعم" })).toHaveAttribute("href", "#section-help");
-  const group = sections.getByRole("link", { name: "الاتصال والتواصل", exact: true });
-  await group.click();
-  await expect(page).toHaveURL(/#section-channels-and-communication$/);
-  await expect(page.getByRole("heading", { name: "الاتصال والتواصل", exact: true })).toBeInViewport();
+  await expect(sections).toHaveCount(0);
+  const group = page.locator("#section-channels-and-communication");
+  await expect(group.getByRole("heading", { name: "الاتصال والتواصل", exact: true })).toBeVisible();
+  await expect(group.getByRole("link")).toHaveCount(2);
+  await expect(page.locator("#section-help").getByRole("heading", { name: "المساعدة والدعم" })).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 });

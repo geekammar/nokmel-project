@@ -90,14 +90,14 @@ export function StoreHeader({
       </Link>
       <p className="store-header-context">
         {storeName !== null && storeStatus !== null ? (
-          <span className="store-header-name" dir="auto">
+          <span className="store-header-name" dir="auto" title={storeName}>
             {storeName}
           </span>
         ) : <Link className="store-header-back" href={`/${locale}/app`}>{backToStores}</Link>}
       </p>
       {storeName !== null ? (
         <details className="store-switcher">
-          <summary aria-label={switchStoreLabel}>{switchStoreLabel}</summary>
+          <summary aria-label={switchStoreLabel} title={switchStoreLabel}><span className="store-switcher-label">{switchStoreLabel}</span><span className="store-switcher-chevron" aria-hidden="true" /></summary>
           <nav className="store-switcher-list" aria-label={switchStoreLabel}>
             <Link className="store-switcher-back" href={`/${locale}/app`}>{backToStores}</Link>
             {stores.map((store) => (

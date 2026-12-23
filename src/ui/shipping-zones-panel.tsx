@@ -170,6 +170,13 @@ function ZoneRow({
   const feeMinor = parseMoneyInput(fee);
   const body = { nameAr, nameEn, feeMinor, destinations, enabled, expectedRevision: revision };
   const blocked = mutation.blocked(body);
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const dirty = nameAr !== zone.nameAr || nameEn !== zone.nameEn || feeMinor !== zone.feeMinor
+    || enabled !== zone.enabled || JSON.stringify(destinations) !== JSON.stringify(zone.destinations);
+  // Recovery must remain discoverable even if a reload restores an ambiguous save.
+  useEffect(() => {
+    if (mutation.recovery && disclosure.current) disclosure.current.open = true;
+  }, [mutation.recovery]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -193,6 +200,15 @@ function ZoneRow({
 
   return (
     <li>
+      <details className="advanced-options shipping-zone-disclosure" ref={disclosure}>
+        <summary>
+          <span className="shipping-zone-summary">
+            <strong dir="auto">{(locale === "ar" ? zone.nameAr : zone.nameEn) || zone.nameAr || zone.nameEn}</strong>
+            <span className="muted"><bdi>{formatMoneyMinor(zone.feeMinor, locale, "EGP")}</bdi> · {zone.enabled ? labels.enabled : labels.disabled}</span>
+            {mutation.recovery || error ? <span className="form-error">{locale === "ar" ? "تحتاج مراجعة" : "Needs review"}</span>
+              : dirty ? <span className="form-note">{locale === "ar" ? "تعديلات غير محفوظة" : "Unsaved changes"}</span> : null}
+          </span>
+        </summary>
       <form className="zone-row" onSubmit={save} noValidate>
         <div className="field-row">
           <div className="field">
@@ -262,6 +278,7 @@ function ZoneRow({
         </div>
         <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={common.editRecovery} />
       </form>
+      </details>
     </li>
   );
 }

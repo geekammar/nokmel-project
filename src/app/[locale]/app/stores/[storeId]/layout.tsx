@@ -1,4 +1,5 @@
 import "./store-header.css";
+import "./merchant-mobile.css";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";

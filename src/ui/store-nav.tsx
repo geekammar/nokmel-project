@@ -102,9 +102,13 @@ export function StoreNav({
       cancelAnimationFrame(frame);
       // Measure after the browser has scrolled the focused element into view.
       frame = requestAnimationFrame(() => {
-        if (document.activeElement !== target || getComputedStyle(nav).position !== "fixed") return;
+        if (document.activeElement !== target || !target.matches(":focus-visible")) return;
         const { top, bottom } = target.getBoundingClientRect();
-        const visibleBottom = nav.getBoundingClientRect().top - 8;
+        // Desktop has a sticky sidebar, not a bottom bar. A browser can leave
+        // a newly focused multiline control only partly in the viewport there
+        // too, so apply the same clearance against the actual viewport edge.
+        const visibleBottom = (getComputedStyle(nav).position === "fixed"
+          ? nav.getBoundingClientRect().top : window.innerHeight) - 8;
         const delta = bottom > visibleBottom ? Math.min(bottom - visibleBottom, top - 8)
           : Math.min(0, top - 8);
         if (delta) window.scrollBy({ top: delta, behavior: "instant" });

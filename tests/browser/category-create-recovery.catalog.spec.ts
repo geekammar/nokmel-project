@@ -112,7 +112,8 @@ test("R05 inline creation recovers a committed category after remount, without c
     expect((await response.json()).category).toMatchObject({ id: confirmedId, nameAr: categoryName });
     return route.fulfill({ response });
   });
-  await details.click();
+  await expect(details.locator("..")).not.toHaveAttribute("open", "");
+  await expect(category).toBeVisible();
   await trigger.click();
   await name.fill(categoryName);
   await dialog.getByRole("button", { name: "إضافة قسم", exact: true }).click();
@@ -128,7 +129,8 @@ test("R05 inline creation recovers a committed category after remount, without c
   await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue(productName);
   await expect(page.getByLabel("السعر")).toHaveValue("150.00");
   await expect(category).toHaveValue(previous);
-  await details.click();
+  await expect(details.locator("..")).not.toHaveAttribute("open", "");
+  await expect(category).toBeVisible();
   await trigger.click();
   await expect(name).toHaveValue("");
   await expect(check).toBeEnabled();
@@ -240,7 +242,8 @@ test("R05 same-key mismatched committed content is review-only even after reload
     else expect(response.status()).toBe(200);
     return route.fulfill({ response });
   });
-  await details.click();
+  await expect(details.locator("..")).not.toHaveAttribute("open", "");
+  await expect(select).toBeVisible();
   await trigger.click();
   await dialog.getByLabel("Category name in English").fill(original);
   await dialog.getByRole("button", { name: "Add category" }).click();
@@ -249,7 +252,8 @@ test("R05 same-key mismatched committed content is review-only even after reload
   await expect(review).toBeVisible();
   await expect(select).toHaveValue(value);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await details.click();
+  await expect(details.locator("..")).not.toHaveAttribute("open", "");
+  await expect(select).toBeVisible();
   await trigger.click();
   await dialog.getByRole("button", { name: "Check category creation" }).click();
   await expect(review).toBeVisible();
