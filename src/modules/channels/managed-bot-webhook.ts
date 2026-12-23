@@ -7,7 +7,7 @@ import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
-import { activeEnrolledManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, preProofManagedOwnerEligible } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
@@ -555,7 +555,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNotNull(managedBotAttempts.challengeCiphertext),
       isNull(managedBotAttempts.childBotId),
     )).limit(1);
-    if (!candidate || !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
+    if (!candidate || !(await preProofManagedOwnerEligible(tx, candidate.storeId, candidate.ownerId))) return null;
 
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,

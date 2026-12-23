@@ -26,6 +26,38 @@ export async function activeEnrolledManagedOwner(db: Executor, storeId: string, 
   return true;
 }
 
+/**
+ * Narrow pre-proof eligibility for two operations only: creating a managed-bot
+ * challenge attempt (managedBotAttempt) and accepting the authenticated manager
+ * Start update that binds the owner's Telegram identity (managed-bot-webhook).
+ *
+ * A real Founder approval creates an active enrollment with telegramUserId=null;
+ * the identity is only ever written by the manager challenge under row locks.
+ * The armed isolated direct-test window may therefore admit that not-yet-bound
+ * state here, but only when the pinned owner actor resolves. A bound identity
+ * must still equal the pin, and every post-proof callsite keeps the strict
+ * activeEnrolledManagedOwner equality: provisioning, confirmation, child
+ * ingress, notification delivery, recovery and disconnection are unchanged.
+ */
+export async function preProofManagedOwnerEligible(db: Executor, storeId: string, userId: string) {
+  if (!allowsStagingManagedOwner(storeId, userId) || !await hasLockedActiveOwner(db, storeId, userId)) return false;
+  const [enrollment] = await db.select({ status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId, telegramUserId: managedBotEnrollments.telegramUserId })
+    .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
+  if (enrollment?.status !== "active" || enrollment.ownerId !== userId) return false;
+  if (hasStageManagedPolicy()) {
+    const actor = process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID;
+    if (requestsDirectStagingTelegram()) {
+      // Fail closed unless the isolated direct-test scope fully resolves: an
+      // unresolved pin must never admit an unbound enrollment.
+      const pinned = stagingManagedEnrollment()?.ownerTelegramId;
+      if (!pinned || (enrollment.telegramUserId !== null && enrollment.telegramUserId !== pinned)) return false;
+      return true;
+    }
+    if (actor && enrollment.telegramUserId && enrollment.telegramUserId !== actor) return false;
+  }
+  return true;
+}
+
 export async function managedTelegramIdentityMatches(db: Executor, storeId: string, ownerId: string, telegramUserId: string) {
   const [enrollment] = await db.select({ telegramUserId: managedBotEnrollments.telegramUserId, status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId })
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);

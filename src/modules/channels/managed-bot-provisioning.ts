@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
-import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
 import { hasStageManagedPolicy } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { startNotificationBotLink } from "./notification-bot";
@@ -78,7 +78,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     // Serialize creation for both purposes and check membership after locking the store.
     const [store] = await tx.select({ status: stores.status, name: stores.name, nameEn: stores.nameEn }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
-    if (!store || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) {
+    if (!store || !(await preProofManagedOwnerEligible(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
     }
     if (store.status === "suspended") throw new AppError("store_suspended", 403);
