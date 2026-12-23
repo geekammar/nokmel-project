@@ -5,7 +5,7 @@ import { isRouteHostRestricted } from "./route-policy";
 export type StagingAccessDecision = {
   required: boolean;
   allowed: boolean;
-  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "telegram_edge" | "misconfigured";
+  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "public_asset" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "telegram_edge" | "misconfigured";
 };
 
 const DISABLED: StagingAccessDecision = {
@@ -63,6 +63,28 @@ function isBrowserAppSurface(pathname: string): boolean {
     isRouteHostRestricted(pathname);
 }
 
+/**
+ * The four non-sensitive brand/PWA assets that the approved merchant
+ * identity needs in browser app-auth mode: the manifest's 192/512 install
+ * icons and the two surface brand marks used by the shared header.
+ *
+ * This is an exact-path, read-only allowance. It never widens into wildcard
+ * extensions, directories, public media, or other methods, and it sits inside
+ * the same Staging gate so environment pinning, HTTPS, canonical host and the
+ * integration denials all still apply.
+ */
+export const STAGING_BROWSER_PUBLIC_ASSETS = new Set([
+  "/merchant-install/nokmel-v1-192.png",
+  "/merchant-install/nokmel-v1-512.png",
+  "/nokmel-mark-light-surface.svg",
+  "/nokmel-mark-dark-surface.svg",
+]);
+
+export function isStagingBrowserPublicAsset(pathname: string, method: string | undefined): boolean {
+  return STAGING_BROWSER_PUBLIC_ASSETS.has(pathname) &&
+    (method === "GET" || method === "HEAD");
+}
+
 function isExternalIntegrationRoute(pathname: string): boolean {
   return /^\/api\/(?:channels|internal\/notifications)(?:\/|$)/.test(pathname);
 }
@@ -95,6 +117,7 @@ export function evaluateStagingAccess(
   authorization: string | null | undefined,
   forwardedProto: string | null | undefined,
   integration?: { method: string; search: string; proof: string | null },
+  method?: string,
 ): StagingAccessDecision {
   if (!requiresStagingAccess(pathname)) {
     return { required: false, allowed: true, reason: "not_protected" };
@@ -162,6 +185,9 @@ export function evaluateStagingAccess(
   }
 
   if (browserAppAuth) {
+    if (isStagingBrowserPublicAsset(pathname, method)) {
+      return { required: true, allowed: true, reason: "public_asset" };
+    }
     return isBrowserAppSurface(pathname)
       ? { required: true, allowed: true, reason: "app_auth" }
       : { required: true, allowed: false, reason: "browser_route_disabled" };
