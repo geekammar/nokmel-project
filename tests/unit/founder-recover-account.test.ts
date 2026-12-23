@@ -5,10 +5,11 @@ import {
   parseFounderMfaInvocation,
 } from "../../scripts/founder-mfa";
 import {
-  approvedRecoveryTarget, RECOVERY_STAGING_DATABASE, RECOVERY_STAGING_OPERATOR_ROLE,
+  approvedRecoveryTarget, RECOVERY_STAGING_DATABASE, RECOVERY_STAGING_ENDPOINT_PIN,
+  RECOVERY_STAGING_OPERATOR_ROLE,
 } from "../../src/modules/identity/recover-account";
 
-const CANONICAL_URL =
+const CANONICAL_SHAPED_URL =
   `postgresql://${RECOVERY_STAGING_OPERATOR_ROLE}:secret@ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech/${RECOVERY_STAGING_DATABASE}?sslmode=require`;
 
 test("operator invocation requires a private interactive terminal and rejects CI", () => {
@@ -56,26 +57,47 @@ test("password confirmation requires two matching private entries", () => {
   expect(() => assertPasswordConfirmation("correct horse battery staple", "correct horse battery staple")).not.toThrow();
 });
 
-test("endpoint guard accepts only the approved canonical Staging target", () => {
-  expect(approvedRecoveryTarget(CANONICAL_URL)).toEqual({
-    database: RECOVERY_STAGING_DATABASE, operatorRole: RECOVERY_STAGING_OPERATOR_ROLE,
-  });
-  expect(approvedRecoveryTarget(CANONICAL_URL.replace("?sslmode=require", "?sslmode=verify-full"))).toBeDefined();
-  expect(approvedRecoveryTarget(CANONICAL_URL + "&channel_binding=require")).toBeDefined();
+test("endpoint guard pins the exact verified Staging endpoint and rejects everything else", () => {
+  // The pin is the same SHA-256 fingerprint committed in the two reviewed
+  // operator records (scripts/ops/staging-afnan/plan.mts and
+  // scripts/ops/staging-inbox/run.mts) over the ordered tuple
+  // [hostname, database, role, "nokmel_render_staging"].
+  expect(RECOVERY_STAGING_ENDPOINT_PIN).toMatch(/^[0-9a-f]{64}$/);
+  expect(RECOVERY_STAGING_ENDPOINT_PIN).toBe("ef49c48c60c81315fdb67a5e52c712db16c68727b4cbc31c30c75096c547abb4");
 
-  // Anything pointing anywhere else — Production-shaped or otherwise — is
-  // rejected with the target error before any connection.
+  // No synthetic hostname can satisfy the pin: acceptance is only possible
+  // with the exact verified endpoint, which tests never possess.
+  expect(() => approvedRecoveryTarget(CANONICAL_SHAPED_URL))
+    .toThrowError(expect.objectContaining({ code: "wrong_database_target" }) as unknown as Error);
+
+  // A DIFFERENT valid Neon direct hostname carrying the same database and
+  // role is rejected by the endpoint pin before any connection.
+  for (const other of [
+    "ep-different-branch-000001.c-9.us-east-2.aws.neon.tech",
+    "ep-restless-paper-123456.c-9.eu-west-1.aws.neon.tech",
+    "ep-restless-paper-654321.c-9.us-east-2.aws.neon.tech",
+  ]) {
+    const url = CANONICAL_SHAPED_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", other);
+    try {
+      approvedRecoveryTarget(url);
+      expect.unreachable(`expected rejection for ${other}`);
+    } catch (error) {
+      expect(error).toMatchObject({ code: "wrong_database_target", status: 403 });
+    }
+  }
+
+  // Everything else — Production-shaped or otherwise — is rejected as well.
   const rejected: Array<{ name: string; url: unknown }> = [
-    { name: "pooler endpoint", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2", "ep-restless-paper-123456-pooler.us-east-2") },
-    { name: "plain host", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "db.example.com") },
-    { name: "loopback host", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "127.0.0.1:5432") },
-    { name: "production database", url: CANONICAL_URL.replace(RECOVERY_STAGING_DATABASE, "nokmel_production") },
-    { name: "runtime role", url: CANONICAL_URL.replace(RECOVERY_STAGING_OPERATOR_ROLE, "nokmel_runtime") },
-    { name: "disabled TLS", url: CANONICAL_URL.replace("sslmode=require", "sslmode=disable") },
-    { name: "unexpected parameter", url: CANONICAL_URL + "&options=-c%20search_path%3Dpublic" },
-    { name: "fragment", url: CANONICAL_URL + "#fragment" },
-    { name: "wrong protocol", url: CANONICAL_URL.replace("postgresql:", "http:") },
-    { name: "custom port", url: CANONICAL_URL.replace(".neon.tech/", ".neon.tech:6432/") },
+    { name: "pooler endpoint", url: CANONICAL_SHAPED_URL.replace("ep-restless-paper-123456.c-9.us-east-2", "ep-restless-paper-123456-pooler.us-east-2") },
+    { name: "plain host", url: CANONICAL_SHAPED_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "db.example.com") },
+    { name: "loopback host", url: CANONICAL_SHAPED_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "127.0.0.1:5432") },
+    { name: "production database", url: CANONICAL_SHAPED_URL.replace(RECOVERY_STAGING_DATABASE, "nokmel_production") },
+    { name: "runtime role", url: CANONICAL_SHAPED_URL.replace(RECOVERY_STAGING_OPERATOR_ROLE, "nokmel_runtime") },
+    { name: "disabled TLS", url: CANONICAL_SHAPED_URL.replace("sslmode=require", "sslmode=disable") },
+    { name: "unexpected parameter", url: CANONICAL_SHAPED_URL + "&options=-c%20search_path%3Dpublic" },
+    { name: "fragment", url: CANONICAL_SHAPED_URL + "#fragment" },
+    { name: "wrong protocol", url: CANONICAL_SHAPED_URL.replace("postgresql:", "http:") },
+    { name: "custom port", url: CANONICAL_SHAPED_URL.replace(".neon.tech/", ".neon.tech:6432/") },
     { name: "not a URL", url: 42 },
     { name: "missing URL", url: undefined },
   ];

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { invitations, users } from "@/db/schema";
 import type { Database } from "@/db/types";
@@ -30,18 +31,37 @@ export type RecoverFounderAccountInput = {
 export const RECOVERY_STAGING_DATABASE = "nokmel_staging_clean";
 export const RECOVERY_STAGING_OPERATOR_ROLE = "nokmel_migrator";
 
-// Same trusted endpoint patterns as scripts/staging-synthetic-fixture.ts:
+/**
+ * The exact verified Staging endpoint, pinned by the SHA-256 fingerprint
+ * committed in the reviewed operator record scripts/ops/staging-afnan/plan.mts
+ * ("Same isolated endpoint fingerprint as the reviewed Staging inbox
+ * operator"). The hostname itself stays outside this module; the fingerprint
+ * binds recover-account to that one endpoint without exposing or accepting
+ * any operator-supplied override.
+ */
+export const RECOVERY_STAGING_ENDPOINT_PIN = "ef49c48c60c81315fdb67a5e52c712db16c68727b4cbc31c30c75096c547abb4";
+
+function stagingEndpointPin(hostname: string): string {
+  // Must reproduce the reviewed record exactly: JSON.stringify of the same
+  // ordered tuple, hashed with SHA-256, hex-encoded.
+  return createHash("sha256")
+    .update(JSON.stringify([hostname, RECOVERY_STAGING_DATABASE, RECOVERY_STAGING_OPERATOR_ROLE, "nokmel_render_staging"]))
+    .digest("hex");
+}
+
+// Same trusted endpoint shape as scripts/staging-synthetic-fixture.ts:
 // direct Neon compute host only (never the pooler), TLS-verified connections.
 const NEON_DIRECT_HOST = /^ep-[a-z0-9-]+\.c-[0-9]+\.[a-z0-9-]+\.aws\.neon\.tech$/;
 
 /**
  * Independent endpoint guard for the recovery connection URL. It accepts only
- * the approved canonical Staging target shape: a direct Neon compute endpoint
- * (not a pooler), the canonical Staging database in the path, the approved
- * migrator role as the username, no port besides 5432, no fragment, and only
- * sslmode/channel_binding parameters with the trusted values. Operator-supplied
- * configuration cannot widen this; a URL pointing anywhere else is rejected
- * before any connection or mutation.
+ * the exact verified Staging endpoint: a direct Neon compute hostname (not a
+ * pooler) whose fingerprint matches the pinned endpoint record, the canonical
+ * Staging database in the path, the approved migrator role as the username,
+ * no port besides 5432, no fragment, and only sslmode/channel_binding
+ * parameters with the trusted values. A different Neon project or branch —
+ * even with the same database and role names — is rejected before any
+ * connection or mutation, and no operator-supplied override exists.
  */
 export function approvedRecoveryTarget(connectionUrl: unknown): { database: string; operatorRole: string } {
   const url = typeof connectionUrl === "string" ? URL.parse(connectionUrl) : null;
@@ -52,6 +72,7 @@ export function approvedRecoveryTarget(connectionUrl: unknown): { database: stri
     && ["postgres:", "postgresql:"].includes(url.protocol)
     && NEON_DIRECT_HOST.test(hostname)
     && !hostname.split(".")[0].endsWith("-pooler")
+    && stagingEndpointPin(hostname) === RECOVERY_STAGING_ENDPOINT_PIN
     && (url.port === "" || url.port === "5432")
     && database === RECOVERY_STAGING_DATABASE
     && url.username === RECOVERY_STAGING_OPERATOR_ROLE
