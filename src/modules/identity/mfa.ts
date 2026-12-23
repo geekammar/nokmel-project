@@ -302,13 +302,31 @@ export async function enrollFounderFromOperator(db: Database, userId: string, se
 export async function revokeFounderFromOperator(db: Database, userId: string, reset: boolean, password?: unknown) {
   const passwordHash = reset && password !== undefined ? await hashPassword(assertPassword(password)) : undefined;
   await db.transaction(async (tx) => {
-    await lockFounder(tx, userId);
-    await lockMfaFactor(tx, userId);
-    const now = await databaseTime(tx);
-    const changed = await revokeFounderAccess(tx, userId, now, reset);
-    if (passwordHash) await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
-    if (changed || passwordHash) await auditFounder(tx, userId, "founder.sessions.revoke", "operator_request");
+    await resetFounderInside(tx, userId, passwordHash, { clearFactor: reset, reason: "operator_request" });
   });
+}
+
+/**
+ * The official operator reset path, callable inside an existing transaction.
+ * It locks the founder account and MFA factor, revokes every founder session,
+ * deletes pending and activation challenges, clears the factor and recovery
+ * codes when `clearFactor` is set, replaces the credential material when a
+ * hash is supplied, and appends the restricted operator change record.
+ * Any failure rolls the caller's transaction back with it.
+ */
+export async function resetFounderInside(
+  tx: Transaction,
+  userId: string,
+  passwordHash: string | undefined,
+  options: { clearFactor: boolean; reason: "operator_request" | "recovery" },
+): Promise<Date> {
+  await lockFounder(tx, userId);
+  await lockMfaFactor(tx, userId);
+  const now = await databaseTime(tx);
+  const changed = await revokeFounderAccess(tx, userId, now, options.clearFactor);
+  if (passwordHash) await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
+  if (changed || passwordHash) await auditFounder(tx, userId, "founder.sessions.revoke", options.reason);
+  return now;
 }
 
 export async function rewrapFounderSeedFromOperator(db: Database, userId: string) {

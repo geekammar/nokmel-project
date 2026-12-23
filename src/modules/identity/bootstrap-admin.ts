@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { users } from "@/db/schema";
+import { lockEmailKey } from "./email-lock";
 import { AppError } from "./errors";
 import { hashPassword } from "./password";
 import { assertPassword, normalizeEmail } from "./validation";
@@ -15,6 +16,7 @@ export async function bootstrapFirstAdmin(
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('nokmel_bootstrap_admin'))`);
+    await lockEmailKey(tx, email);
     const [adminCount] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(users)
