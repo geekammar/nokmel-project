@@ -28,7 +28,7 @@ test("Store Preview preserves per-field authored language and direction when the
       await tx.insert(inventory).values({ storeId, skuId: sku.id, onHand: 1 });
       const [pausedProduct] = await tx.insert(products).values({
         storeId, categoryId: category.id, createdBy: store.owner, slug: "paused-rose",
-        status: "published", name: "Paused rose", saleEnabled: false,
+        status: "published", name: "Paused rose", nameLocale: "en", saleEnabled: false,
       }).returning({ id: products.id });
       const [pausedSku] = await tx.insert(productSkus).values({
         storeId, productId: pausedProduct.id, code: "PREVIEW-PAUSED", priceMinor: 9800,
