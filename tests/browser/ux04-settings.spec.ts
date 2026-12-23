@@ -287,6 +287,20 @@ test("shipping lists groups and fees first and opens the add form on request", a
   await page.getByLabel("Group name in English").fill("Cairo");
   await page.getByLabel("Shipping fee", { exact: true }).fill("20.00");
   const destinations = page.getByLabel("Covered destinations");
+  // A destination chip is an action, not a decorative icon. Even on narrow
+  // mobile screens the remove target must be touch-sized and restore focus.
+  await destinations.fill("Temporary destination");
+  await destinations.press("Enter");
+  const remove = page.locator(".destination-tag-remove").first();
+  await expect(remove).toBeVisible();
+  const removeBox = await remove.boundingBox();
+  expect(removeBox?.width).toBeGreaterThanOrEqual(44);
+  expect(removeBox?.height).toBeGreaterThanOrEqual(44);
+  await remove.focus();
+  await remove.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(destinations).toBeFocused();
+  await expectNoHorizontalScroll(page, 360);
   await destinations.fill("القاهرة");
   await destinations.press("Enter");
   await destinations.fill("Cairo");

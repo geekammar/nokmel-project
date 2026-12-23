@@ -77,7 +77,7 @@ a.name:hover {
   min-inline-size: 0;
 }
 
-.meta span {
+.meta :is(span, bdi) {
   overflow-wrap: anywhere;
 }
 

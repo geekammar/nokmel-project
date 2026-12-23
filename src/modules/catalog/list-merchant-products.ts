@@ -19,6 +19,7 @@ export type MerchantProductListItem = {
   slug: string;
   nameAr: string;
   nameEn: string;
+  nameLocale: "ar" | "en" | null;
   status: "draft" | "published" | "archived";
   revision: number;
   categoryNameAr: string;
@@ -51,6 +52,7 @@ export async function listMerchantProducts(
       slug: products.slug,
       nameAr: productContentRead.nameAr,
       nameEn: productContentRead.nameEn,
+      nameLocale: productContentRead.nameLocale,
       status: products.status,
       revision: products.revision,
       categoryNameAr: categories.nameAr,

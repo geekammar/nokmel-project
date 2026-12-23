@@ -577,6 +577,7 @@ function ZoneDestinationsInput({ id, copy, value, onChange, disabled }: {
   disabled: boolean;
 }) {
   const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
 
   function commit() {
     const parts = draft.split(/[,،]/).map((part) => part.trim()).filter(Boolean);
@@ -612,7 +613,10 @@ function ZoneDestinationsInput({ id, copy, value, onChange, disabled }: {
               className="destination-tag-remove"
               aria-label={`${copy.removeDestination} ${destination}`}
               disabled={disabled}
-              onClick={() => remove(index)}
+              onClick={() => {
+                remove(index);
+                inputRef.current?.focus();
+              }}
             >
               ×
             </button>
@@ -620,6 +624,7 @@ function ZoneDestinationsInput({ id, copy, value, onChange, disabled }: {
         ))}
         <input
           id={id}
+          ref={inputRef}
           type="text"
           dir="auto"
           maxLength={80}

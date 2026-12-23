@@ -10,6 +10,7 @@ type Product = {
   slug: string;
   nameAr: string;
   nameEn: string;
+  nameLocale: "ar" | "en" | null;
   status: "draft" | "published" | "archived";
   categoryNameAr: string;
   categoryNameEn: string;
@@ -121,17 +122,17 @@ export function ProductList({
             <div className={styles.main}>
               <Link
                 className={styles.name}
-                aria-label={`${copy.openProduct}: ${name}`}
                 href={productHref(product.id)}
               >
-                {name}
+                <span className="visually-hidden">{copy.openProduct}: </span>
+                <bdi lang={product.nameLocale ?? undefined} dir="auto">{name}</bdi>
               </Link>
               <p className={styles.meta}>
-                <span>{category}</span>
+                <bdi dir="auto">{category}</bdi>
                 <span aria-hidden="true">·</span>
-                <span className={styles.price}>
+                <bdi className={styles.price} dir="auto">
                   {formatMoneyMinor(product.priceMinor, locale, currency)}
-                </span>
+                </bdi>
               </p>
               <div className={styles.facts}>
                 <ProductStatusBadge status={product.status} labels={labels} />
