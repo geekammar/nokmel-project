@@ -16,20 +16,39 @@ export function hasStageManagedPolicy(): boolean {
 /** A configured direct exception must never silently fall back to relay. */
 export function requestsDirectStagingTelegram(): boolean {
   return process.env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE === "direct-test" ||
-    process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED !== undefined;
+    process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED !== undefined ||
+    process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT !== undefined ||
+    process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT !== undefined;
+}
+
+// A deployment must start after the operator's approval. A future-dated
+// approval cannot silently become valid later in the same running process.
+const directProcessStartedAt = performance.timeOrigin;
+const directMaxWindowMs = 4 * 60 * 60 * 1000;
+
+export function strictDirectTimestamp(value: string | undefined): number | null {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value ? timestamp : null;
+}
+
+export function validDirectApprovalWindow(env: NodeJS.ProcessEnv = process.env, now = Date.now()): boolean {
+  const approvedAt = strictDirectTimestamp(env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT);
+  const expires = strictDirectTimestamp(env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT);
+  return approvedAt !== null && expires !== null &&
+    approvedAt <= directProcessStartedAt && approvedAt <= now &&
+    expires > now && expires > approvedAt && expires - approvedAt <= directMaxWindowMs;
 }
 
 export function stagingTelegramIngressMode(): "relay" | "direct-test" | null {
   const e = process.env;
   const mode = e.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE ?? "relay";
   if (mode === "relay" && !requestsDirectStagingTelegram()) return mode;
-  const expires = Date.parse(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT ?? "");
-  const now = Date.now();
   if (mode !== "direct-test" || e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED !== "true" ||
       e.NODE_ENV !== "production" || !isProtectedRenderStaging() ||
       e.NOKMEL_STAGING_BROWSER_ACCESS !== "app-auth" ||
       !e.RENDER_SERVICE_ID || e.RENDER_SERVICE_ID !== e.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID ||
-      !Number.isFinite(expires) || expires <= now || expires > now + 4 * 60 * 60 * 1000 ||
+      !validDirectApprovalWindow(e) ||
       !uuid.test(e.NOKMEL_STAGING_MANAGED_STORE_ID ?? "") ||
       !uuid.test(e.NOKMEL_STAGING_MANAGED_OWNER_ID ?? "")) return null;
   return mode;
