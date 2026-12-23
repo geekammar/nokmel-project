@@ -28,6 +28,22 @@
   line-height: 1.55;
 }
 .store-shell .store-main :is(.field, .field > label) { gap: .35rem; }
+/* A direct label is the touch target. The shared .check-field div is
+   intentionally a grid (nested label + hint); do not change that wrapper. */
+.store-shell .store-main label.check-field {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.store-shell .store-main label.check-field > input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.store-shell .store-main label.check-field:has(> input:disabled) { cursor: default; }
 /* Inline currency is part of the label, not a separate grid row. */
 .store-shell .store-main :is(label[for="new-product-price"], label[for="product-price"]) { display: block; }
 .store-shell .store-main :is(.form-note, .home-card-detail, .settings-link .muted) {

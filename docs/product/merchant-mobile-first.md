@@ -10,6 +10,8 @@ and Telegram release controls. It makes no schema, API, environment or data chan
   current store name is displayed separately. Full store names remain in the
   chooser. The bottom navigation stays visible and localized.
 - Consistent spacing and heading roles within the merchant workspace alone.
+  Direct merchant checkbox labels are horizontal touch targets, while the
+  shared wrapper with a nested label and hint retains its grid layout.
   Existing design tokens remain the source of color. Operational intake warning
   is a semantic notice; menus have depth and disclosures have visible chevrons.
 - Category, inline category creation and availability are visible in product

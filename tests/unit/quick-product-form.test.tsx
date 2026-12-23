@@ -23,7 +23,13 @@ test.each(["ar","en"] as const)("minimal %s form: one authored name, two distinc
   expect(html).toContain(c.common.productForm.automaticCategory);
   expect(html.indexOf('id="new-product-price"')).toBeLessThan(html.indexOf(c.common.productForm.detailsTitle));
   expect(html.indexOf('id="new-product-slug"')).toBeGreaterThan(html.indexOf(c.common.productForm.detailsTitle));
-  expect(html.indexOf(c.product.saleEnabled)).toBeGreaterThan(html.indexOf(c.common.productForm.detailsTitle));
+  // UX spec v1.1 promotes daily commercial controls out of advanced details.
+  const details = html.indexOf(c.common.productForm.detailsTitle);
+  expect(details).toBeGreaterThan(0);
+  expect(html.indexOf('id="new-product-category"')).toBeGreaterThan(0);
+  expect(html.indexOf('id="new-product-category"')).toBeLessThan(details);
+  expect(html.indexOf(c.product.saleEnabled)).toBeGreaterThan(0);
+  expect(html.indexOf(c.product.saleEnabled)).toBeLessThan(details);
   expect(html.indexOf(c.product.featured)).toBeGreaterThan(html.indexOf(c.common.productForm.detailsTitle));
 });
 test("tracked stock remains exposed",()=>{
@@ -36,6 +42,11 @@ test("unreconciled legacy names and descriptions remain readable, not silently e
   expect(html).toContain("شاي"); expect(html).toContain("Tea");
   expect(html).not.toContain('id="product-name"');expect(html).not.toContain('id="product-description"');
   expect(html).toContain('id="product-price"');
+  const details = html.indexOf(c.common.productForm.detailsTitle);
+  expect(html.indexOf('id="product-category"')).toBeGreaterThan(0);
+  expect(html.indexOf('id="product-category"')).toBeLessThan(details);
+  expect(html.indexOf(c.product.saleEnabled)).toBeGreaterThan(0);
+  expect(html.indexOf(c.product.saleEnabled)).toBeLessThan(details);
   expect(html).not.toContain('id="product-name-locale"');
   expect(html).not.toContain('id="product-description-locale"');
 });

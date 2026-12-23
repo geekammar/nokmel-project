@@ -183,6 +183,22 @@ test("shipping & fulfillment explains delivery and pickup and fits a mobile view
   await expectNoHorizontalScroll(page, 360);
 });
 
+/** Direct labels keep their checkbox beside the text (RTL and LTR), not in a separate row. */
+async function expectCheckboxRow(page: Page, name: string, rtl: boolean) {
+  const input = page.getByRole("checkbox", { name, exact: true });
+  const label = page.locator("label.check-field").filter({ has: input });
+  await expect(label).toHaveCSS("display", "flex");
+  await expect(input).toHaveAccessibleName(name);
+  const [control, text, row] = await Promise.all([
+    input.boundingBox(), label.locator("span").boundingBox(), label.boundingBox(),
+  ]);
+  expect(row!.height).toBeGreaterThanOrEqual(44);
+  expect(control!.y + control!.height).toBeGreaterThan(text!.y);
+  expect(text!.y + text!.height).toBeGreaterThan(control!.y);
+  if (rtl) expect(text!.x + text!.width).toBeLessThanOrEqual(control!.x);
+  else expect(control!.x + control!.width).toBeLessThanOrEqual(text!.x);
+}
+
 test("payments shows a summary before activation and reveals fields on request", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 360, height: 800 });
@@ -195,6 +211,7 @@ test("payments shows a summary before activation and reveals fields on request",
 
   // Existing stores start with COD enabled, and wallet fields open on request.
   await expect(page.getByRole("heading", { name: "الدفع عند الاستلام", exact: true })).toBeVisible();
+  await expectCheckboxRow(page, "تفعيل الدفع عند الاستلام", true);
   await expect(page.getByRole("button", { name: "تفعيل المحفظة اليدوية" })).toBeVisible();
   await expect(page.getByLabel("اسم مستلم التحويل")).toHaveCount(0);
   await expect(page.getByLabel("رقم محفظة المستلم")).toHaveCount(0);
@@ -202,6 +219,7 @@ test("payments shows a summary before activation and reveals fields on request",
 
   // Activation request reveals the fields in accreditation order.
   await page.getByRole("button", { name: "تفعيل المحفظة اليدوية" }).click();
+  await expectCheckboxRow(page, "تفعيل الدفع بفودافون كاش", true);
   await expect(page.getByLabel("اسم مستلم التحويل")).toBeVisible();
   await expect(page.getByLabel("رقم محفظة المستلم")).toBeVisible();
   await expect(page.getByLabel("تعليمات إضافية بالعربية")).toBeVisible();
@@ -248,7 +266,10 @@ test("merchant can switch cash on delivery off and restore it", async ({ page })
   const enabled = page.getByLabel("Enable cash on delivery");
   const save = page.getByRole("button", { name: "Save cash on delivery setting" });
   await expect(enabled).toBeChecked();
-  await enabled.uncheck();
+  await expectCheckboxRow(page, "Enable cash on delivery", false);
+  await enabled.focus();
+  await enabled.press("Space");
+  await expect(enabled).not.toBeChecked();
   await save.click();
   await expect(page.getByText("Cash on delivery setting saved.")).toBeVisible();
   await page.reload();
