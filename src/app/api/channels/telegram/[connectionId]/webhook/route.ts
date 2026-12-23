@@ -1,7 +1,7 @@
 import { after, type NextRequest } from "next/server";
 import { database } from "@/db/client";
 import { apiError, apiJson } from "@/http/api-response";
-import { readBoundedBody } from "@/http/request";
+import { acquireDirectTelegramSlot, readTelegramWebhookBody } from "@/http/staging-telegram-direct";
 import {
   createTelegramProvider,
   handleTelegramWebhook,
@@ -12,9 +12,11 @@ export async function POST(
   request: NextRequest,
   context: RouteContext<"/api/channels/telegram/[connectionId]/webhook">,
 ) {
+  let release: (() => void) | undefined;
   try {
+    release = acquireDirectTelegramSlot(request);
     const { connectionId } = await context.params;
-    const rawBody = await readBoundedBody(request, WEBHOOK_BODY_MAX_BYTES);
+    const rawBody = await readTelegramWebhookBody(request, WEBHOOK_BODY_MAX_BYTES);
     const appOrigin = process.env.APP_ORIGIN;
     if (!appOrigin) return apiJson({ error: { code: "channel_provider_config" } }, 503);
     const outcome = await handleTelegramWebhook(database(), {
@@ -30,5 +32,7 @@ export async function POST(
     return apiJson({ ok: true });
   } catch (error) {
     return apiError(error);
+  } finally {
+    release?.();
   }
 }

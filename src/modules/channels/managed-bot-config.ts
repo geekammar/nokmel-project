@@ -1,4 +1,4 @@
-import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
+import { hasStageManagedPolicy, stagingManagedEnrollment, stagingTelegramIngressMode, requestsDirectStagingTelegram } from "@/shared/staging-managed";
 import { AppError } from "../identity";
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import { assertAppOrigin, assertBotToken, assertTelegramUsername, assertWebhookSecretHeader } from "./validation";
@@ -16,6 +16,7 @@ export function managedBotPurpose(value: unknown): ManagedBotPurpose {
 }
 
 export function managedBotsEnabled(): boolean {
+  if (requestsDirectStagingTelegram() && stagingTelegramIngressMode() !== "direct-test") return false;
   if (hasStageManagedPolicy()) {
     if (!stagingManagedEnrollment()) return false;
     try { stagingManagerDiagnosticsConfig(); } catch { return false; }
@@ -76,11 +77,13 @@ export function stagingManagerDiagnosticsConfig() {
       !actualService || !/^srv-[a-z0-9]+$/.test(actualService) ||
       actualService !== env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID) throw invalid();
 
+  const mode = stagingTelegramIngressMode();
+  if (!mode) throw invalid();
   const appOrigin = assertAppOrigin(env.APP_ORIGIN);
   const origin = assertAppOrigin(env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN);
   if (appOrigin !== env.APP_ORIGIN || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(appOrigin) ||
       origin !== env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN ||
-      !origin.startsWith("https://") || origin === appOrigin) throw invalid();
+      !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) throw invalid();
 
   const readManager = (purpose: ManagedBotPurpose) => {
     const prefix = `NOKMEL_STAGING_${purpose.toUpperCase()}_MANAGER`;
@@ -88,7 +91,7 @@ export function stagingManagerDiagnosticsConfig() {
     const token = assertBotToken(env[`${prefix}_TOKEN`]);
     const secret = assertWebhookSecretHeader(env[`${prefix}_WEBHOOK_SECRET`]);
     const botId = token.split(":")[0];
-    if (!username?.endsWith("bot") || secret.length < 32 || secret === env.NOKMEL_STAGING_TELEGRAM_EDGE_SECRET ||
+    if (!username?.endsWith("bot") || (mode === "direct-test" ? !/^[A-Za-z0-9_-]{43,86}$/.test(secret) : secret.length < 32) || secret === env.NOKMEL_STAGING_TELEGRAM_EDGE_SECRET ||
         Object.values(managers).some((known) => username === known.username.toLowerCase() ||
           botId === env[`${known.env}_TOKEN`]?.trim().split(":")[0] ||
           secret === env[`${known.env}_WEBHOOK_SECRET`])) throw invalid();
