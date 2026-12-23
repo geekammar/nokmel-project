@@ -36,6 +36,14 @@ function authenticatorCode(seed: string) {
   return generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) });
 }
 
+/** A TOTP for a step strictly newer than any code already accepted by the
+ * synthetic factor; the factor rejects replayed steps. */
+async function freshStepAuthenticatorCode(seed: string) {
+  const elapsed = Date.now() % 30_000;
+  await delay(35_100 - elapsed);
+  return generateSync({ secret: seed, epoch: Math.floor(Date.now() / 1000) });
+}
+
 async function addSession(context: BrowserContext, session: { sessionToken: string; csrfToken: string }) {
   await context.addCookies([
     {
@@ -510,9 +518,9 @@ async function main() {
     const enrollmentStepUp = page.locator(".founder-step-up");
     await expect(enrollmentStepUp).toBeVisible();
     await expect(enrollmentPanel.getByText("Not approved", { exact: true })).toBeVisible();
-    // nextStep=true guarantees a TOTP step strictly newer than the payment
-    // verification above (the factor rejects replayed steps).
-    await enrollmentStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(authenticatorCode(founder.seed, true));
+    // freshStepAuthenticatorCode guarantees a TOTP step strictly newer than the
+    // payment verification above (the factor rejects replayed steps).
+    await enrollmentStepUp.getByRole("textbox", { name: "Six-digit authenticator code" }).fill(await freshStepAuthenticatorCode(founder.seed));
     await enrollmentStepUp.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(enrollmentPanel.getByText("Approved", { exact: true })).toBeVisible();
     expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, store.id)))
