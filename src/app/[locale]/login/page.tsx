@@ -21,10 +21,13 @@ export default async function LoginPage({ params, searchParams }: PageProps<"/[l
     redirect(returnTo ?? `/${locale}/${principal.isPlatformAdmin ? "admin" : "app"}`);
   }
 
+  const other = locale === "ar" ? "en" : "ar";
+  const localizedReturn = returnTo ? `/${other}${returnTo.slice(3)}` : null;
+  const localeHref = `/${other}/login${localizedReturn ? `?next=${encodeURIComponent(localizedReturn)}` : ""}`;
   const copy = identityCopy[locale];
   return (
     <div className="shell auth-shell">
-      <PageHeader locale={locale} path="/login" copy={copy.common} />
+      <PageHeader locale={locale} path="/login" localeHref={localeHref} copy={copy.common} />
       <main className="auth-main">
         <div className="auth-intro">
           <h1>{copy.login.title}</h1>
