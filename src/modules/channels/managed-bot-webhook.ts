@@ -7,7 +7,7 @@ import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
@@ -159,7 +159,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const [attempt] = await tx.select().from(managedBotAttempts)
         .where(and(scope, match, eq(managedBotAttempts.id, candidate.id))).for("update").limit(1);
       if (!attempt?.telegramUserId || !attempt.childBotId) return null;
-      if (!(await activeManagedOwner(tx, attempt.storeId, attempt.ownerId))) return null;
+      if (!(await activeEnrolledManagedOwner(tx, attempt.storeId, attempt.ownerId))) return null;
       const revoke = attempt.telegramUserId !== event.userId;
       if (revoke) {
         await tx.update(managedBotAttempts).set({ revokedAt: now, challengeCiphertext: null })
@@ -489,7 +489,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
       }
       if (!candidate || event.botId === manager.botId ||
-          !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
+          !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
 
       const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
         .from(managedBotAttempts)
@@ -555,7 +555,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNotNull(managedBotAttempts.challengeCiphertext),
       isNull(managedBotAttempts.childBotId),
     )).limit(1);
-    if (!candidate || !(await activeManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
+    if (!candidate || !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return null;
 
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,

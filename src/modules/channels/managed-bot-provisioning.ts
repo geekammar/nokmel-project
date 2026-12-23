@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
-import { activeManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 import { hasStageManagedPolicy } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { startNotificationBotLink } from "./notification-bot";
@@ -78,7 +78,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     // Serialize creation for both purposes and check membership after locking the store.
     const [store] = await tx.select({ status: stores.status, name: stores.name, nameEn: stores.nameEn }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
-    if (!store || !(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
+    if (!store || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
     }
     if (store.status === "suspended") throw new AppError("store_suspended", 403);
@@ -171,7 +171,7 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
   const attempt = await db.transaction(async (tx) => {
     const [store] = await tx.select({ status: stores.status }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
-    if (!store || store.status === "suspended" || !(await activeManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
+    if (!store || store.status === "suspended" || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
     const [bot] = await tx.select({ status: notificationBots.status }).from(notificationBots)
       .where(eq(notificationBots.storeId, input.storeId)).limit(1);
     if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
@@ -217,7 +217,7 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
       isNull(managedBotAttempts.revokedAt),
     )).for("update").limit(1);
     if (!existing?.childBotId || !existing.telegramUserId) return undefined;
-    if (!(await activeManagedOwner(tx, input.storeId, input.owner.userId))) {
+    if (!(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
     }
     const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
@@ -244,7 +244,7 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   assertOwner(attempt, input.owner.userId);
   if (!attempt.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
   if (hasStageManagedPolicy() && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID) throw new AppError("forbidden", 403);
-  if (!(await activeManagedOwner(db, input.storeId, input.owner.userId))) {
+  if (!(await activeEnrolledManagedOwner(db, input.storeId, input.owner.userId))) {
     throw new AppError("forbidden", 403);
   }
   if (!(await managedTelegramIdentityMatches(db, input.storeId, input.owner.userId, attempt.telegramUserId))) {

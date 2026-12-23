@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { channelConnections, channelLinkAttempts, managedBotAttempts } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { AppError, type Principal } from "../identity";
-import { activeManagedOwner } from "./managed-bot-binding";
+import { AppError, hasLockedActiveOwner, type Principal } from "../identity";
+import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 import { handleClaimOnRowRewriteOrDisconnect } from "./provider-bot-claim";
 import { encryptChannelSecret, generateChannelSecret, hashChannelSecret } from "./secret-box";
 
@@ -13,11 +13,14 @@ export async function disconnectStorefrontBot(
   now = new Date(),
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    if (!(await activeManagedOwner(tx, storeId, actor.userId))) {
+    const [managedAttempt] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, storeId), eq(managedBotAttempts.purpose, "storefront"), isNull(managedBotAttempts.revokedAt),
+    )).limit(1);
+    if (managedAttempt ? !(await activeEnrolledManagedOwner(tx, storeId, actor.userId)) : !(await hasLockedActiveOwner(tx, storeId, actor.userId))) {
       throw new AppError("forbidden", 403);
     }
 
-    // Lock order: stores (activeManagedOwner) -> managed_bot_attempts ->
+    // Lock order: stores (activeEnrolledManagedOwner) -> managed_bot_attempts ->
     // channel_connections -> provider_bot_claims.
     await tx.update(managedBotAttempts)
       .set({ revokedAt: now, challengeCiphertext: null })
