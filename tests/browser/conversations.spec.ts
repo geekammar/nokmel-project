@@ -370,6 +370,10 @@ test("EN desktop: unknown and blocked delivery are distinct; close/reopen; dashb
   await openStore(page, stores.inbox.en, "en");
   await openConversations(page, "en");
 
+  const details = page.locator(".merchant-readiness-details");
+  await expect(details).not.toHaveAttribute("open", "");
+  await details.locator("summary").click();
+  await expect(details.locator(".readiness-grid")).toBeVisible();
   await expect(page.locator(".readiness-panel")).toContainText("Primary route");
   await expect(page.locator(".readiness-panel")).toContainText("Dashboard only");
   await expect(page.locator(".readiness-panel")).toContainText("Waiting for pairing");

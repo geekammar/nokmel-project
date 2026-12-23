@@ -143,6 +143,8 @@ test("R05 shipping edit keeps the draft for review after lost acknowledgment and
   await waitForHydration(page);
   const fee = page.locator(`#zone-fee-${id}`);
   const row = page.locator(".zone-row").filter({ has: fee });
+  await page.locator(".shipping-zone-disclosure").filter({ has: fee }).locator("summary").click();
+  await expect(fee).toBeVisible();
   await fee.fill("25.00");
   const attempts: Record<string, unknown>[] = [];
   const methods: string[] = [];

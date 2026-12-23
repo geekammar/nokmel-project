@@ -67,7 +67,9 @@ async function expectMobileHeaderContained(page: Page, locale: "ar" | "en", widt
     if (index > 0) expect(box.x - bounds[index - 1].x - bounds[index - 1].width).toBeGreaterThanOrEqual(7);
   }
   const wordmark = home.locator(".store-header-wordmark");
-  if (!ar && width === 320) {
+  await expect(header.locator(".store-header-name")).toBeVisible();
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(60);
+  if (width === 320) {
     await expect(wordmark).toBeHidden();
   } else {
     await expect(wordmark).toBeVisible();
@@ -126,6 +128,19 @@ for (const locale of ["ar", "en"] as const) {
       expect(search!.width).toBeGreaterThanOrEqual(status!.width / 2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
+    await add.click();
+    await expect(page.locator("#new-product-category")).toBeVisible();
+    const priceLabel = page.locator('label[for="new-product-price"]');
+    await expect(priceLabel).toHaveCSS("display", "block");
+    const actions = page.locator(".merchant-form-actions");
+    await expect(actions).toBeInViewport();
+    const [actionBox, navBox] = await Promise.all([actions.boundingBox(), page.locator(".store-nav").boundingBox()]);
+    expect(actionBox!.y + actionBox!.height).toBeLessThan(navBox!.y);
+    const name = page.locator("#new-product-name");
+    await name.focus();
+    await expect(actions).not.toHaveCSS("position", "sticky");
+    await name.blur();
+    await expect(actions).toHaveCSS("position", "sticky");
   });
 
   test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page, context }) => {

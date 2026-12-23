@@ -128,12 +128,6 @@ export default async function MerchantSettingsPage({
   return (
     <div className={`${styles.hub} workspace-stack`}>
       <PageHeading title={settings.title} description={copy.description} />
-      <nav className={styles.jump} aria-label={copy.settingsSections}>
-        {groups.map(({ id, title }) => (
-          <a key={id} className="button button-secondary" href={`#section-${id}`}>{title}</a>
-        ))}
-        <a className="button button-secondary" href="#section-help">{copy.help}</a>
-      </nav>
       <section className={`panel ${styles.identity}`} aria-labelledby="store-identity-title">
         <div className={styles.identityHeading}>
           <h2 id="store-identity-title"><bdi>{name}</bdi></h2>

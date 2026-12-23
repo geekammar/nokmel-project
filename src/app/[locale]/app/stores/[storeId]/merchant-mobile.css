@@ -1,0 +1,191 @@
+/* Merchant-only presentation. Brand tokens, storefront and founder UI stay untouched. */
+.store-shell .store-main {
+  --merchant-gap: 1rem;
+  --merchant-panel-padding: 1rem;
+}
+.store-shell .store-main :is(.workspace-stack, .workspace-main, .home-stack, .workspace-grid) {
+  gap: var(--merchant-gap);
+}
+.store-shell .store-main :is(.workspace-main, .preview-main) {
+  padding-block: 0;
+}
+.store-shell .store-main :is(.panel, .form-card:not(.form-card-flat), .status-panel) {
+  padding: var(--merchant-panel-padding);
+  gap: var(--merchant-gap);
+}
+.store-shell .store-main .section-heading h1 {
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  line-height: 1.3;
+  font-weight: 600;
+}
+.store-shell .store-main :is(.panel, .form-card, .workspace-stack, .workspace-main) h2 {
+  font-size: 1.125rem;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.store-shell .store-main .section-heading p {
+  margin-block-start: .25rem;
+  line-height: 1.55;
+}
+.store-shell .store-main :is(.field, .field > label) { gap: .35rem; }
+/* Inline currency is part of the label, not a separate grid row. */
+.store-shell .store-main :is(label[for="new-product-price"], label[for="product-price"]) { display: block; }
+.store-shell .store-main :is(.form-note, .home-card-detail, .settings-link .muted) {
+  line-height: 1.55;
+}
+.store-shell .store-main .home-attention-label { font-weight: 600; }
+.store-shell .store-main .home-main > .state-message-warning {
+  padding: .75rem;
+  border: 1px solid var(--warning-border);
+  border-inline-start-width: 4px;
+  border-radius: 12px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-weight: 600;
+}
+.store-shell .store-main .settings-list {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.store-shell .store-main .settings-list > li + li {
+  border-block-start: 1px solid var(--border);
+}
+.store-shell .store-main .settings-link {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  column-gap: .75rem;
+  min-block-size: 48px;
+  padding: .75rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.store-shell .store-main .settings-link > span { grid-column: 1; min-inline-size: 0; }
+.store-shell .store-main .settings-link::after {
+  content: "";
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  inline-size: .45rem;
+  block-size: .45rem;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  margin-inline-end: .25rem;
+  color: var(--muted);
+}
+[dir="rtl"] .store-shell .store-main .settings-link::after { transform: rotate(225deg); }
+.store-shell .store-main .settings-link:hover { background: var(--surface-subtle); }
+.store-shell .store-main .settings-link:focus-visible { outline-offset: -3px; }
+.store-shell .store-main .advanced-options > summary,
+.store-shell .store-main .notification-details > summary {
+  justify-content: space-between;
+  gap: .75rem;
+  min-block-size: 44px;
+}
+.store-shell .store-main :is(.advanced-options, .notification-details) > summary::after,
+.store-switcher-chevron {
+  content: "";
+  flex: none;
+  inline-size: .45rem;
+  block-size: .45rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  margin-inline-end: .15rem;
+}
+.store-shell .store-main :is(.advanced-options, .notification-details)[open] > summary::after,
+.store-switcher[open] .store-switcher-chevron { transform: rotate(225deg); }
+.store-switcher-chevron { display: none; }
+.store-shell :is(.store-switcher-list, .store-account-actions) {
+  box-shadow: 0 8px 24px rgb(0 0 0 / .22);
+}
+.store-shell .store-main .merchant-danger-zone {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: .75rem;
+}
+.store-shell .store-main .merchant-danger-action {
+  color: var(--error);
+  border-color: var(--error-border);
+}
+.store-shell .store-main .shipping-choice-summary {
+  display: block;
+  font-size: .875rem;
+  font-weight: 400;
+}
+.store-shell .store-main .merchant-form-actions:empty { display: none; }
+.store-shell .store-main .merchant-form-actions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.store-shell .store-main .merchant-form-actions > .button { flex: 1 1 9rem; }
+
+@media (max-width: 47.99rem) {
+  .store-shell .store-header {
+    grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+    gap: 0 .5rem;
+    padding-block: calc(.25rem + var(--merchant-safe-top, 0px)) .25rem;
+    padding-left: max(.75rem, var(--merchant-safe-left, 0px));
+    padding-right: max(.75rem, var(--merchant-safe-right, 0px));
+  }
+  .store-shell .store-header-brand { grid-column: 1; grid-row: 1; gap: .25rem; }
+  .store-shell .store-header-wordmark { font-size: .875rem; }
+  .store-shell .store-header-context {
+    grid-column: 2; grid-row: 1;
+    font-size: .875rem;
+    justify-content: flex-end;
+    overflow: hidden;
+  }
+  .store-shell .store-switcher { grid-column: 3; grid-row: 1; }
+  .store-shell .store-account-menu { grid-column: 4; grid-row: 1; }
+  .store-shell .store-switcher > summary {
+    inline-size: 44px; padding-inline: 0;
+  }
+  .store-shell .store-switcher-label {
+    position: absolute; inline-size: 1px; block-size: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .store-shell .store-switcher-chevron { display: block; margin: 0; }
+  .store-shell .store-account-menu > summary {
+    padding-inline: .5rem; font-size: .875rem; min-inline-size: 44px;
+  }
+  .store-shell .store-main {
+    --merchant-gap: .75rem;
+    --merchant-panel-padding: .875rem;
+    padding-inline: .875rem;
+    padding-block-start: .75rem;
+    padding-block-end: max(calc(4.5rem + var(--merchant-safe-bottom, 0px)), calc(var(--store-nav-height, 0px) + 1rem));
+  }
+  .store-shell .store-nav { padding-block-start: .25rem; }
+  .store-shell .store-nav-item { font-size: .8125rem; gap: .125rem; padding-inline: .125rem; }
+  .store-shell .store-nav-item svg { inline-size: 20px; block-size: 20px; }
+  .store-shell .store-main .settings-list { grid-template-columns: minmax(0, 1fr); }
+  .store-shell .store-main .merchant-form-actions > .button { min-inline-size: 0; flex-basis: 8rem; }
+  .store-shell .store-main .merchant-danger-action { inline-size: 100%; }
+  .store-shell .store-main .sales-process-option { padding: .65rem .75rem; }
+  .store-shell .store-main .sales-process-option span { gap: .15rem; }
+  .store-shell .store-main .product-create-actions .button { inline-size: auto; }
+}
+
+/* Sticky actions are contextual, not a global floating action. Disable while editing
+   a text field or in a short viewport to avoid covering the keyboard/focused control. */
+@media (max-width: 47.99rem) and (min-height: 32rem) {
+  .store-shell .store-main form:not(:focus-within) .merchant-form-actions:not(:empty),
+  .store-shell .store-main form:has(.merchant-form-actions :focus) .merchant-form-actions:not(:empty) {
+    position: sticky;
+    inset-block-end: calc(var(--store-nav-height, 62px) + .25rem);
+    z-index: 10;
+    background: var(--surface);
+    border-block-start: 1px solid var(--border);
+    padding: .5rem 0;
+  }
+}
+@media (max-width: 21rem) {
+  .store-shell .store-header-wordmark { display: none; }
+}
+.store-shell .store-main .shipping-zone-disclosure { inline-size: 100%; min-inline-size: 0; }
+.store-shell .store-main .shipping-zone-summary { display: grid; gap: .15rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.store-shell .store-main .shipping-zone-summary > .muted { margin: 0; font-size: .875rem; }

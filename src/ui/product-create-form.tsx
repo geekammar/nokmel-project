@@ -81,7 +81,7 @@ function hasContent(draft: Draft) {
   return !!(draft.name || draft.description || draft.price || draft.slug || draft.categoryId || draft.stock
     || !draft.saleEnabled || draft.featuredOffer);
 }
-const advancedFields = ["categoryId", "slug", "description", "descriptionLocale"];
+const advancedFields = ["slug", "description", "descriptionLocale"];
 
 export function ProductCreateForm({
   listContext,
@@ -414,6 +414,48 @@ export function ProductCreateForm({
               </div>
             )}
           </div>
+          <div className="field">
+            <label htmlFor="new-product-category">{copy.category}</label>
+            <select
+              {...props("categoryId", "new-product-category")}
+              value={draft.categoryId}
+              onChange={(e) => set("categoryId", e.target.value)}
+            >
+              <option value="">{f.automaticCategory}</option>
+              {options.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {localizedCategoryName(c.nameAr, c.nameEn, locale)}
+                  {!c.enabled && ` (${labels.disabled})`}
+                </option>
+              ))}
+            </select>
+            {fieldError("categoryId", "new-product-category")}
+          </div>
+          {!disabled && (
+            <div className="button-row">
+              <button
+                ref={triggerRef}
+                type="button"
+                className="button button-secondary button-small"
+                aria-haspopup="dialog"
+                onClick={() => dialogRef.current?.showModal()}
+              >
+                {copy.addCategoryHere}
+              </button>
+              <span role="status">{hasAddedCategory && copy.categoryAdded}</span>
+              <Link
+                className="text-link"
+                href={catalogListLocation(`${productsPath}/categories`, listContext, "draft-categories")}
+              >
+                {copy.addCategoryAndContinue}
+              </Link>
+            </div>
+          )}
+          <label className="storefront-menu-option">
+            <input type="checkbox" checked={attempt ? attempt.input.saleEnabled ?? true : draft.saleEnabled}
+              onChange={(event) => set("saleEnabled", event.target.checked)} />
+            {visibilityCopy.saleEnabled}
+          </label>
         </fieldset>
         <ProductGalleryField gallery={gallery} locale={locale} errors={errors} disabled={!online || readonly} />
         {fieldError("imageMediaIds", "new-product-gallery")}
@@ -455,23 +497,6 @@ export function ProductCreateForm({
             </div>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="new-product-category">{copy.category}</label>
-                <select
-                  {...props("categoryId", "new-product-category")}
-                  value={draft.categoryId}
-                  onChange={(e) => set("categoryId", e.target.value)}
-                >
-                  <option value="">{f.automaticCategory}</option>
-                  {options.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {localizedCategoryName(c.nameAr, c.nameEn, locale)}
-                      {!c.enabled && ` (${labels.disabled})`}
-                    </option>
-                  ))}
-                </select>
-                {fieldError("categoryId", "new-product-category")}
-              </div>
-              <div className="field">
                 <label htmlFor="new-product-slug">{copy.slug}</label>
                 <input
                   {...props("slug", "new-product-slug")}
@@ -487,37 +512,12 @@ export function ProductCreateForm({
             <fieldset className="storefront-menu-settings">
               <legend>{visibilityCopy.visibilityTitle}</legend>
               <label className="storefront-menu-option">
-                <input type="checkbox" checked={attempt ? attempt.input.saleEnabled ?? true : draft.saleEnabled}
-                  onChange={(event) => set("saleEnabled", event.target.checked)} />
-                {visibilityCopy.saleEnabled}
-              </label>
-              <label className="storefront-menu-option">
                 <input type="checkbox" checked={attempt ? attempt.input.featuredOffer ?? false : draft.featuredOffer}
                   onChange={(event) => set("featuredOffer", event.target.checked)} />
                 {visibilityCopy.featured}
               </label>
               <p className="form-note">{visibilityCopy.featuredHint}</p>
             </fieldset>
-            {!disabled && (
-              <div className="button-row">
-                <button
-                  ref={triggerRef}
-                  type="button"
-                  className="button button-secondary button-small"
-                  aria-haspopup="dialog"
-                  onClick={() => dialogRef.current?.showModal()}
-                >
-                  {copy.addCategoryHere}
-                </button>
-                <span role="status">{hasAddedCategory && copy.categoryAdded}</span>
-                <Link
-                  className="text-link"
-                  href={catalogListLocation(`${productsPath}/categories`, listContext, "draft-categories")}
-                >
-                  {copy.addCategoryAndContinue}
-                </Link>
-              </div>
-            )}
           </fieldset>
         </details>
         {error &&
@@ -542,7 +542,7 @@ export function ProductCreateForm({
             }}>{f.reviewedRecovery}</button>
           </div>
         </div>}
-        <div className="button-row product-create-actions">
+        <div className="button-row product-create-actions merchant-form-actions">
           {attempt && !busy ? (
             <>
               <button className="button" type="submit" disabled={!online || disabled || !ready || mismatchedPrice}>

@@ -60,8 +60,6 @@ export function RouteReadinessPanel({
           {copy.readiness.openSettings}
         </Link>
       </div>
-      <p className="form-note">{scopeNote}</p>
-
       {noRecipient || readiness.merchantRelayDisabled ? (
         <p className="form-notice" role="status">
           <ToneIcon tone="warning" />
@@ -69,6 +67,22 @@ export function RouteReadinessPanel({
         </p>
       ) : null}
 
+      {showBuyer ? (
+        <div className="readiness-buyer">
+          <h3>{copy.readiness.buyerTitle}</h3>
+          <p className={readiness.buyerReply.status === "ready" ? "muted" : "form-notice"} role="status">
+            <ToneIcon tone={readiness.buyerReply.status === "ready" ? "success" : "warning"} />
+            {readiness.buyerReply.status === "ready"
+              ? copy.readiness.buyerReady
+              : copy.readiness.buyerUnavailable}
+          </p>
+        </div>
+      ) : null}
+
+      <p className="form-note">{scopeNote}</p>
+      <details className="advanced-options merchant-readiness-details">
+        <summary>{locale === "ar" ? "تفاصيل جاهزية المسار" : "Route readiness details"}</summary>
+        <div className="advanced-options-body">
       <dl className="readiness-grid">
         <div>
           <dt>{copy.readiness.primary}</dt>
@@ -112,18 +126,6 @@ export function RouteReadinessPanel({
         <p className="form-note">{copy.readiness.fallbackOffHint}</p>
       ) : null}
 
-      {showBuyer ? (
-        <div className="readiness-buyer">
-          <h3>{copy.readiness.buyerTitle}</h3>
-          <p className={readiness.buyerReply.status === "ready" ? "muted" : "form-notice"} role="status">
-            <ToneIcon tone={readiness.buyerReply.status === "ready" ? "success" : "warning"} />
-            {readiness.buyerReply.status === "ready"
-              ? copy.readiness.buyerReady
-              : copy.readiness.buyerUnavailable}
-          </p>
-        </div>
-      ) : null}
-
       <div className="readiness-health">
         <h3>{copy.readiness.deliveryHealth}</h3>
         <dl className="notification-counts">
@@ -146,6 +148,8 @@ export function RouteReadinessPanel({
         </dl>
       </div>
 
+        </div>
+      </details>
       {readiness.primary === "dashboard" || readiness.merchantRelayDisabled ? (
         <p className="form-note">{copy.readiness.setupHint}</p>
       ) : null}

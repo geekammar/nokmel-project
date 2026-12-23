@@ -54,34 +54,6 @@
   margin-block-start: 0.5rem;
 }
 
-@media (min-width: 64rem) {
-  .group :global(.settings-list) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .group :global(.settings-link) {
-    block-size: 100%;
-  }
-}
-
-.jump {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.jump a {
-  min-block-size: 44px;
-  min-inline-size: 0;
-  white-space: normal;
-  text-align: center;
-}
-
 .group {
   scroll-margin-block-start: 1rem;
-}
-
-@media (max-width: 40rem) {
-  .jump { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .jump a { padding-inline: .45rem; min-block-size: 44px; line-height: 1.3; }
 }

@@ -341,9 +341,11 @@ export function StoreSettingsForm({
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
       {status ? <StateMessage kind="success">{status}</StateMessage> : null}
       <MerchantEditRecovery recovery={mutation.recovery} blocked={blocked} copy={common.editRecovery} />
+      <div className="merchant-form-actions">
       <button className="button" type="submit" disabled={!online || disabled || pending || coverPending || blocked}>
         {mutation.label(common, copy.save)}
       </button>
+      </div>
       <p className="form-note">{copy.previewNote}</p>
       {settings.status === "draft" ? <p className="form-notice">{copy.draftNotice}</p> : null}
     </form>

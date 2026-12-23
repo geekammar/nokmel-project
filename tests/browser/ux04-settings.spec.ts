@@ -307,11 +307,16 @@ test("shipping lists groups and fees first and opens the add form on request", a
   await destinations.press("Enter");
   await page.getByRole("button", { name: "Add group" }).click();
 
-  // The group appears in the list with its fee (input values, in DOM order
-  // before the still-open add form).
+  // The group appears as a compact summary with its persisted fee. Edit is explicit.
   await expect(page.locator(".entity-list li")).toHaveCount(1);
-  await expect(page.getByLabel("Group name in English").first()).toHaveValue("Cairo");
-  await expect(page.getByLabel("Shipping fee", { exact: true }).first()).toHaveValue("20.00");
+  const savedGroup = page.locator(".shipping-zone-disclosure").first();
+  await expect(savedGroup.locator("summary")).toContainText("Cairo");
+  await expect(savedGroup.locator("summary")).toContainText("20");
+  await expect(savedGroup.locator(".zone-row")).toBeHidden();
+  await savedGroup.locator("summary").click();
+  await expect(savedGroup.getByLabel("Group name in English")).toHaveValue("Cairo");
+  await expect(savedGroup.getByLabel("Shipping fee", { exact: true })).toHaveValue("20.00");
+  await savedGroup.locator("summary").click();
 
   // A failed add keeps the entered values; the form is still open after the
   // successful add, so the next attempt continues in the same form.
@@ -330,8 +335,14 @@ test("shipping lists groups and fees first and opens the add form on request", a
   await page.reload();
   await waitForHydration(page);
   await page.getByRole("radio", { name: /^Shipping fee by area/ }).check();
-  await expect(page.getByLabel("Group name in English").nth(0)).toHaveValue("Cairo");
-  await expect(page.getByLabel("Group name in English").nth(1)).toHaveValue("Giza");
+  const groups = page.locator(".shipping-zone-disclosure");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0).locator("summary")).toContainText("Cairo");
+  await expect(groups.nth(1).locator("summary")).toContainText("Giza");
+  await groups.nth(0).locator("summary").click();
+  await groups.nth(1).locator("summary").click();
+  await expect(groups.nth(0).getByLabel("Group name in English")).toHaveValue("Cairo");
+  await expect(groups.nth(1).getByLabel("Group name in English")).toHaveValue("Giza");
   await expect(page.locator(".entity-list li .destination-tag").first().locator("span")).toHaveText("القاهرة");
   await expectNoHorizontalScroll(page, 360);
 });
@@ -822,11 +833,10 @@ test("WEB-01: Telegram opens with the store bot and a labelled link state", asyn
 
   await page.goto(`/ar/app/stores/${storeId}/settings`);
   const sections = page.getByRole("navigation", { name: "أقسام الإعدادات" });
-  await expect(sections.getByRole("link")).toHaveCount(4);
-  await expect(sections.getByRole("link", { name: "المساعدة والدعم" })).toHaveAttribute("href", "#section-help");
-  const group = sections.getByRole("link", { name: "الاتصال والتواصل", exact: true });
-  await group.click();
-  await expect(page).toHaveURL(/#section-channels-and-communication$/);
-  await expect(page.getByRole("heading", { name: "الاتصال والتواصل", exact: true })).toBeInViewport();
+  await expect(sections).toHaveCount(0);
+  const group = page.locator("#section-channels-and-communication");
+  await expect(group.getByRole("heading", { name: "الاتصال والتواصل", exact: true })).toBeVisible();
+  await expect(group.getByRole("link")).toHaveCount(2);
+  await expect(page.locator("#section-help").getByRole("heading", { name: "المساعدة والدعم" })).toBeVisible();
   await expectNoHorizontalScroll(page, 360);
 });
