@@ -108,7 +108,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
   let resolvedEvent = originalEvent;
   const now = input.now ?? new Date();
   const scope = and(
-    ...(stage ? [eq(managedBotAttempts.storeId, stage.storeId), eq(managedBotAttempts.ownerId, stage.ownerId)] : []),
+    ...(stage?.storeId && stage.ownerId ? [eq(managedBotAttempts.storeId, stage.storeId), eq(managedBotAttempts.ownerId, stage.ownerId)] : []),
     eq(managedBotAttempts.managerBotId, manager.botId),
     eq(managedBotAttempts.purpose, input.purpose),
     isNull(managedBotAttempts.revokedAt),

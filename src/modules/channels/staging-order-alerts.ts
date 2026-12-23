@@ -20,7 +20,7 @@ type Input = {
 
 function pilotOrder(input: Input) {
   const scope = stagingManagedEnrollment();
-  if (!scope || input.order.paymentMethod !== "cod" || input.order.storeId !== scope.storeId ||
+  if (!scope?.storeId || !scope.ownerId || input.order.paymentMethod !== "cod" || input.order.storeId !== scope.storeId ||
       input.connection.storeId !== scope.storeId || !input.connection.providerBotId ||
       input.chatId !== scope.buyerTelegramId || input.appOrigin !== process.env.APP_ORIGIN ||
       input.connection.webhookUrl !== scope.origin + "/api/channels/telegram/" + input.connection.id + "/webhook") return null;
