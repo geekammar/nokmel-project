@@ -6,6 +6,7 @@ import { conversationsEnabled } from "@/modules/conversations";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listStoresForMerchant } from "@/modules/stores";
+import { MerchantInstallAction } from "@/ui/merchant-platform";
 import { PageHeader } from "@/ui/page-header";
 import { pageCsrfToken, requireUserPage } from "../_lib/page-session";
 
@@ -26,7 +27,7 @@ export async function MerchantStoreChooser({ locale, destination }: {
   const catalog = catalogCopy[locale];
 
   return (
-    <div className="shell auth-shell">
+    <div className="shell auth-shell merchant-chooser">
       <PageHeader
         locale={locale}
         path={path}
@@ -68,6 +69,9 @@ export async function MerchantStoreChooser({ locale, destination }: {
             ))}
           </ul>
         )}
+        {!destination && stores.some(store => store.status === "active") ? (
+          <div className="merchant-install-entry"><MerchantInstallAction locale={locale} /></div>
+        ) : null}
       </main>
     </div>
   );

@@ -52,8 +52,10 @@ if (catalogDatabaseUrl) {
     env: {
       DATABASE_URL: catalogDatabaseUrl,
       APP_ORIGIN: catalogOrigin,
-      BUILD_SHA: "",
-      VERCEL_GIT_COMMIT_SHA: "",
+      // Synthetic known revision enables update/rollback UI coverage.
+      BUILD_SHA: "a".repeat(40),
+      VERCEL_GIT_COMMIT_SHA: "a".repeat(40),
+      RENDER_GIT_COMMIT: "a".repeat(40),
       MEDIA_UPLOAD_MODE: "database-staging",
       MEDIA_STAGING_APPROVED: "true",
       NOKMEL_E2E: "1",

@@ -25,6 +25,7 @@ for (const locale of ["ar", "en"] as const) {
     expect(manifest.icons.some((icon: { purpose: string }) => icon.purpose === "maskable")).toBe(true);
     await page.goto(`/${locale}/login`);
     await expect(page.locator("link[rel=manifest]")).toHaveCount(0);
+    await expect(page.locator("link[rel=apple-touch-icon]")).toHaveCount(0);
     const submit = page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" });
     await expect(submit).toBeEnabled();
     await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill("merchant-a@example.test");
@@ -34,11 +35,40 @@ for (const locale of ["ar", "en"] as const) {
     const link = page.locator("link[rel=manifest]");
     await expect(link).toHaveAttribute("href", manifestPath);
     await expect(link).toHaveAttribute("crossorigin", "use-credentials");
+    await expect(page.locator("link[rel=apple-touch-icon]")).toHaveAttribute("href", "/merchant-install/nokmel-v1-192.png");
+    const chooserInstall = page.locator(".merchant-install-entry");
+    await expect(chooserInstall.getByRole("button", {name: ar ? /تثبيت|طريقة التثبيت/ : /Install merchant|How to install/})).toBeVisible();
     await page.locator(".store-card").filter({ hasText: ar ? "متجر أ" : "Store A" })
       .getByRole("link", { name: ar ? "فتح المتجر" : "Open store" }).click();
     await page.waitForFunction(() => {
       const item = document.querySelector(".store-account-menu");
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
+    });
+    // Inject asymmetric safe-area lengths to verify CSS behavior without
+    // claiming that desktop emulation reproduces a real device cutout.
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      for (const [edge, value] of Object.entries({top: 36, left: 29, right: 41, bottom: 24})) {
+        root.style.setProperty("--merchant-safe-" + edge, value + "px");
+      }
+    });
+    const padding = (selector: string) => page.locator(selector).evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat);
+    });
+    const header = await padding(".store-header");
+    expect(header[0]).toBeGreaterThanOrEqual(36);
+    expect(header[1]).toBeGreaterThanOrEqual(41);
+    expect(header[3]).toBeGreaterThanOrEqual(29);
+    const nav = await padding(".store-nav");
+    expect(nav[2]).toBeGreaterThanOrEqual(24);
+    expect(nav[1]).toBeGreaterThanOrEqual(41);
+    expect(nav[3]).toBeGreaterThanOrEqual(29);
+    const body = await padding(".store-body");
+    expect(body[1]).toBe(41);
+    expect(body[3]).toBe(29);
+    await page.evaluate(() => {
+      for (const edge of ["top", "left", "right", "bottom"]) document.documentElement.style.removeProperty("--merchant-safe-" + edge);
     });
     await page.locator(".store-account-menu > summary").click();
     const help = page.getByRole("button", { name: ar ? "طريقة التثبيت على الهاتف" : "How to install on your phone" });
@@ -276,4 +306,71 @@ test("reconnect retries one failed access HEAD without losing a draft or replayi
   await expect(form).toBeEditable();
   await expect(form).toHaveValue("Unsaved before a transient reconnect");
   expect(navigationOrWrites).toEqual([]);
+});
+
+test("a release change and rollback offer a voluntary reopen without discarding a draft", async ({ page }) => {
+  await page.goto("/en/login");
+  await page.getByLabel("Email").fill("merchant-a@example.test");
+  await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/en\/app$/);
+  const store = await page.locator(".store-card").filter({ hasText: "Store A" })
+    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  if (!store) throw new Error("Missing synthetic store");
+  await page.goto(store + "/settings/storefront");
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some(key => key.startsWith("__reactProps$")));
+  const form = page.locator("#store-name-en");
+  await form.fill("Draft kept across release checks");
+  const opened = (await (await page.request.get("/api/healthz")).json()).sha;
+  expect(opened).toMatch(/^[a-f0-9]{40}$/);
+  let revision = "b".repeat(40);
+  expect(opened).not.toBe(revision);
+  await page.route("**/api/healthz", route => route.fulfill({ json: { sha: revision } }));
+  const reloads: string[] = [];
+  page.on("request", request => {
+    if (request.isNavigationRequest() || request.headers().rsc || !["GET", "HEAD"].includes(request.method())) reloads.push(request.url());
+  });
+  const reopen = page.getByRole("button", { name: "Reopen dashboard" });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(reopen).toBeVisible();
+  await expect(form).toHaveValue("Draft kept across release checks");
+  page.once("dialog", dialog => dialog.dismiss());
+  await reopen.click();
+  await expect(form).toHaveValue("Draft kept across release checks");
+  // The server returns to the original revision. The old offer must clear.
+  revision = opened;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(reopen).toHaveCount(0);
+  await expect(form).toHaveValue("Draft kept across release checks");
+  expect(reloads).toEqual([]);
+});
+
+test("resume releases a hidden native modal so retry is reachable, retaining the category draft", async ({ page }) => {
+  await page.goto("/ar/login");
+  await page.getByLabel("البريد الإلكتروني").fill("merchant-a@example.test");
+  await page.getByLabel("كلمة المرور").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
+  await page.getByRole("button", {name: "تسجيل الدخول"}).click();
+  await expect(page).toHaveURL(/\/ar\/app$/);
+  const store = await page.locator(".store-card").filter({hasText: "متجر أ"})
+    .getByRole("link", {name: "فتح المتجر"}).getAttribute("href");
+  if (!store) throw new Error("Missing synthetic store");
+  await page.goto(store + "/products?new=1");
+  await page.locator(".advanced-options > summary").filter({hasText:"تفاصيل إضافية"}).click();
+  const trigger = page.getByRole("button", {name:"أضف قسمًا هنا"});
+  await trigger.click();
+  const dialog = page.getByRole("dialog", {name:"قسم جديد"});
+  const name = dialog.getByLabel("اسم القسم بالعربية");
+  await name.fill("مسودة قسم للاختبار");
+  const filter = /\/api\/auth\/merchant-access\?storeId=/;
+  await page.route(filter, route => route.fulfill({status:503}));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const retry = page.getByRole("button", {name:"حاول مرة أخرى", exact:true});
+  await expect(retry).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.unroute(filter);
+  await retry.click();
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await expect(name).toHaveValue("مسودة قسم للاختبار");
 });

@@ -10,6 +10,7 @@ export default async function MerchantLayout({ children, params }: LayoutProps<"
     <>
       {/* Send same-origin credentials so the manifest respects protected Staging too. */}
       <link rel="manifest" href={`/${locale}/app/manifest.webmanifest`} crossOrigin="use-credentials" />
+      <link rel="apple-touch-icon" href="/merchant-install/nokmel-v1-192.png" />
       <span hidden data-merchant-appearance-scope />
       <MerchantPlatform locale={locale} revision={deploymentRevision()}>{children}</MerchantPlatform>
     </>
