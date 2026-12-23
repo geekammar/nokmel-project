@@ -467,7 +467,7 @@ test("an enrollment bound to a proven Telegram actor rejects a second actor's we
   const [rejected] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
   expect(rejected.telegramUserId).toBeNull();
   // The proven actor can still resume its own challenge.
-  await f.event("storefront", { message: message(42, { text: start.message.text }) });
+  await f.event("storefront", { message: message(42, { text: start.text }) });
   expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
   const [bound] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
   expect(bound.telegramUserId).toBe("42");
