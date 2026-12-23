@@ -239,3 +239,7 @@ no longer matches, fail closed. Exercise the scoped receipt and reply paths
 with restricted roles and fixture providers before any separately approved
 isolated live test. Protected synthetic staging remains no-egress, and nothing
 here authorizes real Telegram, applying a live migration, or Production rollout.
+
+## Proposed (NOT approved): temporary direct-test Staging Telegram exception
+
+A bounded, reduced-defense direct-ingress exception for the isolated Render Stage Telegram pilot is **proposed only** in [release-policy-amendment-proposal-tg-direct-test.md](release-policy-amendment-proposal-tg-direct-test.md), with its activation/rollback steps in [staging-telegram-direct-test-runbook.md](staging-telegram-direct-test-runbook.md). It changes nothing above until the Lead explicitly approves it; the relay boundary and all existing policy remain in force.
