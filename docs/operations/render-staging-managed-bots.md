@@ -1,5 +1,7 @@
 # Isolated Render Stage managed Telegram pilot
 
+> The temporary **direct-test ingress exception** (relay bypass for bounded, pinned Stage windows) has its own proposed policy amendment and runbook: [staging-telegram-direct-test-runbook.md](staging-telegram-direct-test-runbook.md) and [release-policy-amendment-proposal-tg-direct-test.md](release-policy-amendment-proposal-tg-direct-test.md). This page remains the supported relay configuration.
+
 This protected pilot is opt-in and does not enable production, legacy Vercel routes, a global notification scheduler, direct bot creation, or arbitrary merchant stores. Use only newly created disposable Stage test stores and dedicated Stage manager identities. Do not copy production tokens into Stage. Afnan/other imported stores and any previous Telegram rows are not eligible.
 
 ## Preflight and enable
