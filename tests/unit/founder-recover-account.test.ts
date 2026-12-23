@@ -4,6 +4,12 @@ import {
   assertPrivateOperatorTty,
   parseFounderMfaInvocation,
 } from "../../scripts/founder-mfa";
+import {
+  approvedRecoveryTarget, RECOVERY_STAGING_DATABASE, RECOVERY_STAGING_OPERATOR_ROLE,
+} from "../../src/modules/identity/recover-account";
+
+const CANONICAL_URL =
+  `postgresql://${RECOVERY_STAGING_OPERATOR_ROLE}:secret@ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech/${RECOVERY_STAGING_DATABASE}?sslmode=require`;
 
 test("operator invocation requires a private interactive terminal and rejects CI", () => {
   // CI is rejected by construction.
@@ -48,4 +54,37 @@ test("password confirmation requires two matching private entries", () => {
   // Entries below the password policy are rejected before any comparison.
   expect(() => assertPasswordConfirmation("short", "short")).toThrow(Error);
   expect(() => assertPasswordConfirmation("correct horse battery staple", "correct horse battery staple")).not.toThrow();
+});
+
+test("endpoint guard accepts only the approved canonical Staging target", () => {
+  expect(approvedRecoveryTarget(CANONICAL_URL)).toEqual({
+    database: RECOVERY_STAGING_DATABASE, operatorRole: RECOVERY_STAGING_OPERATOR_ROLE,
+  });
+  expect(approvedRecoveryTarget(CANONICAL_URL.replace("?sslmode=require", "?sslmode=verify-full"))).toBeDefined();
+  expect(approvedRecoveryTarget(CANONICAL_URL + "&channel_binding=require")).toBeDefined();
+
+  // Anything pointing anywhere else — Production-shaped or otherwise — is
+  // rejected with the target error before any connection.
+  const rejected: Array<{ name: string; url: unknown }> = [
+    { name: "pooler endpoint", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2", "ep-restless-paper-123456-pooler.us-east-2") },
+    { name: "plain host", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "db.example.com") },
+    { name: "loopback host", url: CANONICAL_URL.replace("ep-restless-paper-123456.c-9.us-east-2.aws.neon.tech", "127.0.0.1:5432") },
+    { name: "production database", url: CANONICAL_URL.replace(RECOVERY_STAGING_DATABASE, "nokmel_production") },
+    { name: "runtime role", url: CANONICAL_URL.replace(RECOVERY_STAGING_OPERATOR_ROLE, "nokmel_runtime") },
+    { name: "disabled TLS", url: CANONICAL_URL.replace("sslmode=require", "sslmode=disable") },
+    { name: "unexpected parameter", url: CANONICAL_URL + "&options=-c%20search_path%3Dpublic" },
+    { name: "fragment", url: CANONICAL_URL + "#fragment" },
+    { name: "wrong protocol", url: CANONICAL_URL.replace("postgresql:", "http:") },
+    { name: "custom port", url: CANONICAL_URL.replace(".neon.tech/", ".neon.tech:6432/") },
+    { name: "not a URL", url: 42 },
+    { name: "missing URL", url: undefined },
+  ];
+  for (const { name, url } of rejected) {
+    try {
+      approvedRecoveryTarget(url);
+      expect.unreachable(`expected rejection: ${name}`);
+    } catch (error) {
+      expect(error, name).toMatchObject({ code: "wrong_database_target", status: 403 });
+    }
+  }
 });

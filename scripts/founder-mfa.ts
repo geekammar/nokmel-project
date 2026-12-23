@@ -11,7 +11,7 @@ import {
   enrollFounderFromOperator, issueFounderActivationCode, rewrapFounderSeedFromOperator, revokeFounderFromOperator,
 } from "../src/modules/identity/mfa";
 import { newMfaSeed } from "../src/modules/identity/mfa-secrets";
-import { recoverFounderAccount } from "../src/modules/identity/recover-account";
+import { approvedRecoveryTarget, recoverFounderAccount } from "../src/modules/identity/recover-account";
 
 const PLAIN_ACTIONS = ["issue-activation", "enroll", "revoke", "reset", "reset-password", "rewrap"] as const;
 type PlainAction = (typeof PLAIN_ACTIONS)[number];
@@ -64,6 +64,9 @@ async function main() {
   if (!url || !environment) throw new Error("Operator configuration or arguments are invalid.");
   const invocation = parseFounderMfaInvocation(argv, process.env);
   if (!invocation) throw new Error("Operator configuration or arguments are invalid.");
+  // The recovery is bound to the approved canonical Staging endpoint before
+  // any connection or prompt; generic MFA actions keep their own boundaries.
+  const recoveryTarget = invocation.action === "recover-account" ? approvedRecoveryTarget(url) : null;
   const userId = assertUuid(invocation.userId, "userId");
   const connection = createDatabase(url);
   const fd = openSync("/dev/tty", "r+");
@@ -93,10 +96,8 @@ async function main() {
     if (!user?.isPlatformAdmin || user.status !== "active") throw new AppError("forbidden", 403);
     writeSync(fd, `${invocation.action}: ${environment} / ${user.email} / ${userId}\n`);
     if (invocation.action === "recover-account") {
-      const database = process.env.FOUNDER_MFA_DATABASE;
-      const operatorRole = process.env.FOUNDER_MFA_OPERATOR_ROLE;
       writeSync(fd, `New email: ${invocation.newEmail} (expected old email: ${invocation.expectedOldEmail})\n`);
-      writeSync(fd, `Database: ${database} / Operator role: ${operatorRole}\n`);
+      writeSync(fd, `Verified Staging target: ${recoveryTarget?.database} / ${recoveryTarget?.operatorRole}\n`);
     }
     if (await ask("Confirm environment and independent identity verification (type yes): ") !== "yes") return;
 

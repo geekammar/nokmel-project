@@ -20,6 +20,49 @@ export type RecoverFounderAccountInput = {
   operatorRole: unknown;
 };
 
+/**
+ * The canonical Staging target identity this operator action is bound to.
+ * Verified from the approved Neon clean-database record: project
+ * cool-feather-59248255, branch br-noisy-rice-bd4ou915, database
+ * nokmel_staging_clean, migrator role nokmel_migrator, TLSv1.3. These are
+ * fixed constants, never operator-supplied values.
+ */
+export const RECOVERY_STAGING_DATABASE = "nokmel_staging_clean";
+export const RECOVERY_STAGING_OPERATOR_ROLE = "nokmel_migrator";
+
+// Same trusted endpoint patterns as scripts/staging-synthetic-fixture.ts:
+// direct Neon compute host only (never the pooler), TLS-verified connections.
+const NEON_DIRECT_HOST = /^ep-[a-z0-9-]+\.c-[0-9]+\.[a-z0-9-]+\.aws\.neon\.tech$/;
+
+/**
+ * Independent endpoint guard for the recovery connection URL. It accepts only
+ * the approved canonical Staging target shape: a direct Neon compute endpoint
+ * (not a pooler), the canonical Staging database in the path, the approved
+ * migrator role as the username, no port besides 5432, no fragment, and only
+ * sslmode/channel_binding parameters with the trusted values. Operator-supplied
+ * configuration cannot widen this; a URL pointing anywhere else is rejected
+ * before any connection or mutation.
+ */
+export function approvedRecoveryTarget(connectionUrl: unknown): { database: string; operatorRole: string } {
+  const url = typeof connectionUrl === "string" ? URL.parse(connectionUrl) : null;
+  const hostname = url?.hostname ?? "";
+  const database = url?.pathname.slice(1) ?? "";
+  const valid =
+    url !== null
+    && ["postgres:", "postgresql:"].includes(url.protocol)
+    && NEON_DIRECT_HOST.test(hostname)
+    && !hostname.split(".")[0].endsWith("-pooler")
+    && (url.port === "" || url.port === "5432")
+    && database === RECOVERY_STAGING_DATABASE
+    && url.username === RECOVERY_STAGING_OPERATOR_ROLE
+    && !url.hash
+    && [...url.searchParams.keys()].every((key) => key === "sslmode" || key === "channel_binding")
+    && [...url.searchParams.getAll("sslmode")].every((mode) => mode === "require" || mode === "verify-full")
+    && [...url.searchParams.getAll("channel_binding")].every((mode) => mode === "require" || mode === "prefer");
+  if (!valid) throw new AppError("wrong_database_target", 403, { details: { endpoint: hostname || null } });
+  return { database, operatorRole: url.username };
+}
+
 function assertDatabaseName(value: unknown): string {
   if (typeof value !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(value)) {
     throw new AppError("invalid_input", 400, { field: "expectedDatabase" });
@@ -42,7 +85,9 @@ function assertOperatorRole(value: unknown): string {
  * promoted or deleted.
  *
  * Guards, in order:
- *  - the connection must be bound to the approved database and operator role;
+ *  - the operator-supplied database/role configuration must equal the
+ *    canonical Staging target, and the LIVE connection identity (database and
+ *    role) is verified against the same canonical constants before any write;
  *  - both email keys are serialized against every user-creation path;
  *  - the exact expected old identity and active founder status are re-checked
  *    under the account lock;
@@ -71,16 +116,28 @@ export async function recoverFounderAccount(
   const passwordHash = await hashPassword(password);
 
   return db.transaction(async (tx) => {
-    // Bind the operation to the approved target before any write. This rejects
-    // Production and any other database, and any connection not made under the
-    // approved operator role.
+    // Operator-supplied configuration must agree with the canonical Staging
+    // target; it can never widen the approved binding.
+    if (expectedDatabase !== RECOVERY_STAGING_DATABASE) {
+      throw new AppError("wrong_database_target", 403, { details: { database: expectedDatabase } });
+    }
+    if (operatorRole !== RECOVERY_STAGING_OPERATOR_ROLE) {
+      throw new AppError("operator_role_mismatch", 403, { details: { role: operatorRole } });
+    }
+
+    // Independently verify the LIVE connection identity against the canonical
+    // constants before any write: the actual database and the actual role of
+    // this connection must be the approved Staging database and the approved
+    // migrator role. This rejects Production or any other database, any other
+    // role (including the runtime role), and any operator misconfiguration,
+    // regardless of what the operator supplied above.
     const [target] = await tx.execute<{ database: string; role: string }>(
       sql`select current_database() as database, current_user as role`,
     );
-    if (target.database !== expectedDatabase) {
+    if (target.database !== RECOVERY_STAGING_DATABASE) {
       throw new AppError("wrong_database_target", 403, { details: { database: target.database } });
     }
-    if (target.role !== operatorRole) {
+    if (target.role !== RECOVERY_STAGING_OPERATOR_ROLE) {
       throw new AppError("operator_role_mismatch", 403, { details: { role: target.role } });
     }
 
