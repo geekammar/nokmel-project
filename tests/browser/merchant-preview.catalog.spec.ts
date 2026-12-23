@@ -26,6 +26,14 @@ test("Store Preview preserves per-field authored language and direction when the
         storeId, productId: product.id, code: "PREVIEW-LANGUAGE", priceMinor: 12300,
       }).returning({ id: productSkus.id });
       await tx.insert(inventory).values({ storeId, skuId: sku.id, onHand: 1 });
+      const [pausedProduct] = await tx.insert(products).values({
+        storeId, categoryId: category.id, createdBy: store.owner, slug: "paused-rose",
+        status: "published", name: "Paused rose", nameLocale: "en", saleEnabled: false,
+      }).returning({ id: products.id });
+      const [pausedSku] = await tx.insert(productSkus).values({
+        storeId, productId: pausedProduct.id, code: "PREVIEW-PAUSED", priceMinor: 9800,
+      }).returning({ id: productSkus.id });
+      await tx.insert(inventory).values({ storeId, skuId: pausedSku.id, onHand: 2 });
     });
   } finally {
     await close();
@@ -46,6 +54,9 @@ test("Store Preview preserves per-field authored language and direction when the
   const detail = card.locator("p.muted");
   const originalName = title.locator('bdi[lang="ar"][dir="auto"]');
   const originalDescription = detail.locator('bdi[lang="en"][dir="auto"]');
+  const pausedCard = page.locator(".storefront-card-body", { hasText: "Paused rose" });
+  await expect(card.locator(".storefront-price-row .badge")).toHaveText("In stock");
+  await expect(pausedCard.locator(".storefront-price-row .badge")).toHaveText("Not for sale");
   await expect(page.locator(".storefront")).toHaveAttribute("dir", "ltr");
   await expect(originalName).toHaveText(name);
   await expect(originalDescription).toHaveText(description);
@@ -56,6 +67,8 @@ test("Store Preview preserves per-field authored language and direction when the
   await expect(page).toHaveURL(`${previewPath}?lang=ar`);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator(".storefront")).toHaveAttribute("dir", "rtl");
+  await expect(card.locator(".storefront-price-row .badge")).toHaveText("متوفر");
+  await expect(pausedCard.locator(".storefront-price-row .badge")).toHaveText("البيع متوقف");
   await expect(originalName).toHaveText(name);
   await expect(originalDescription).toHaveText(description);
   await expect(title.locator('bdi[lang="ar"][dir="rtl"]')).toHaveCount(0);

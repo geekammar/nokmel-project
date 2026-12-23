@@ -189,6 +189,117 @@ test.each([
   expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 });
 
+const stagingBrandAssets = [
+  "/merchant-install/nokmel-v1-192.png",
+  "/merchant-install/nokmel-v1-512.png",
+  "/nokmel-mark-light-surface.svg",
+  "/nokmel-mark-dark-surface.svg",
+];
+
+test.each(stagingBrandAssets)(
+  "app-auth serves the approved public brand asset %s for GET and HEAD only",
+  (pathname) => {
+    configureAppAuth();
+    for (const method of ["GET", "HEAD"]) {
+      expect(evaluateStagingAccess(pathname, null, "https", undefined, method)).toEqual({
+        required: true, allowed: true, reason: "public_asset",
+      });
+      const result = proxy(new NextRequest("https://" + appAuthHost + pathname, {
+        method,
+        headers: { host: appAuthHost, "x-forwarded-proto": "https" },
+      }));
+      expect(result.status).toBe(200);
+      expect(result.headers.get("x-middleware-next")).toBe("1");
+      expect(result.headers.get("www-authenticate")).toBeNull();
+    }
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      expect(evaluateStagingAccess(pathname, null, "https", undefined, method)).toMatchObject({
+        required: true, allowed: false, reason: "browser_route_disabled",
+      });
+      const result = proxy(new NextRequest("https://" + appAuthHost + pathname, {
+        method,
+        headers: { host: appAuthHost, "x-forwarded-proto": "https" },
+      }));
+      expect(result.status).toBe(404);
+      expect(result.headers.get("x-middleware-next")).toBeNull();
+    }
+  },
+);
+
+test.each([
+  "/merchant-install/",
+  "/merchant-install/nokmel-v1-192.png.bak",
+  "/merchant-install/nokmel-v1-192.svg",
+  "/merchant-install/nokmel-v1-193.png",
+  "/merchant-install/nokmel-v1-512.png/",
+  "/nokmel-mark-light-surface.svg.bak",
+  "/nokmel-mark-light-surface",
+  "/nokmel-mark-light-surface.svg/",
+  "/Nokmel-Mark-Light-Surface.svg",
+  "/nokmel-mark-light-surface.svg%20",
+  "/public/nokmel-mark-light-surface.svg",
+  "/_next/static/media/nokmel-mark-light-surface.svg",
+  "/media/nokmel-mark-light-surface.svg",
+  "/uploads/nokmel-mark-light-surface.svg",
+  "/api/public/catalog",
+])("app-auth keeps nearby or non-asset path %s denied", (pathname) => {
+  configureAppAuth();
+  expect(evaluateStagingAccess(pathname, null, "https", undefined, "GET")).toMatchObject({
+    required: true, allowed: false, reason: "browser_route_disabled",
+  });
+  const result = proxy(browserRequest(pathname));
+  expect(result.status).toBe(404);
+  expect(result.headers.get("x-middleware-next")).toBeNull();
+});
+
+test("the public asset allowance does not bypass Basic Staging credentials", () => {
+  configureStaging();
+  const pathname = "/nokmel-mark-light-surface.svg";
+  expect(evaluateStagingAccess(pathname, null, "https", undefined, "GET")).toMatchObject({
+    required: true, allowed: false, reason: "unauthorized",
+  });
+  expect(evaluateStagingAccess(pathname, basic, "https", undefined, "GET")).toMatchObject({
+    required: true, allowed: true, reason: "authorized",
+  });
+  expect(evaluateStagingAccess(pathname, basic, "https", undefined, "POST")).toMatchObject({
+    required: true, allowed: true, reason: "authorized",
+  });
+});
+
+test.each([
+  ["missing pin", "NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", undefined],
+  ["different service", "RENDER_SERVICE_ID", "srv-different"],
+  ["non-Render origin", "APP_ORIGIN", "https://other.example.test"],
+  ["non-HTTPS origin", "APP_ORIGIN", "http://isolated-stage-fixture.onrender.com"],
+])("the public asset allowance still fails closed on app-auth %s", (_label, key, value) => {
+  configureAppAuth();
+  vi.stubEnv(key, value);
+  expect(evaluateStagingAccess("/merchant-install/nokmel-v1-192.png", null, "https", undefined, "GET")).toMatchObject({
+    required: true, allowed: false, reason: "misconfigured",
+  });
+});
+
+test("the public asset allowance keeps the HTTPS assertion in app-auth mode", () => {
+  configureAppAuth();
+  expect(evaluateStagingAccess("/nokmel-mark-light-surface.svg", null, "http", undefined, "GET")).toMatchObject({
+    required: true, allowed: false, reason: "misconfigured",
+  });
+  // The canonical-host policy rejects a non-HTTPS forwarded scheme before the
+  // Staging gate is even consulted.
+  expect(proxy(browserRequest("/nokmel-mark-light-surface.svg", { "x-forwarded-proto": "http" })).status).toBe(403);
+});
+
+test("the public asset allowance has no effect in Production", () => {
+  configureAppAuth();
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "false");
+  expect(evaluateStagingAccess("/nokmel-mark-light-surface.svg", null, null, undefined, "GET")).toMatchObject({
+    required: false, allowed: true, reason: "disabled",
+  });
+  const result = proxy(browserRequest("/nokmel-mark-light-surface.svg"));
+  expect(result.headers.get("x-robots-tag")).toBeNull();
+});
+
 test.each([
   ["missing pin", "NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", undefined],
   ["different service", "RENDER_SERVICE_ID", "srv-different"],

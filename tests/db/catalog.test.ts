@@ -46,6 +46,7 @@ import {
   updateStoreSettings,
 } from "../../src/modules/stores";
 import { switchPricingMode } from "./shipping-settings";
+import { previewAvailability } from "../../src/app/[locale]/app/stores/[storeId]/preview/availability";
 import {
   createDisposableDatabase,
   openDatabase,
@@ -238,6 +239,53 @@ test("disabled categories hide published products until re-enabled", async () =>
     operationKey: randomUUID(),
   });
   expect((await getBuyerCatalog(db, storeA, { locale: "en" })).items).toHaveLength(1);
+});
+
+test("a sale-paused product with positive stock stays distinct from a genuine out-of-stock item in the buyer preview", async () => {
+  const { storeA, merchantA, categoryA } = await twoTenants();
+  const paused = await createProduct(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: "paused-tea",
+    nameAr: "شاي مؤقت",
+    nameEn: "Paused tea",
+    descriptionAr: "وصف",
+    descriptionEn: "Description",
+    priceMinor: 9000,
+    onHand: 5,
+    saleEnabled: false,
+    operationKey: randomUUID(),
+  });
+  const exhausted = await createProduct(db, merchantA, {
+    storeId: storeA,
+    categoryId: categoryA.id,
+    slug: "empty-tea",
+    nameAr: "شاي نفد",
+    nameEn: "Empty tea",
+    descriptionAr: "وصف",
+    descriptionEn: "Description",
+    priceMinor: 9000,
+    onHand: 0,
+    operationKey: randomUUID(),
+  });
+  for (const product of [paused, exhausted]) {
+    await publishProduct(db, merchantA, {
+      storeId: storeA,
+      productId: product.id,
+      expectedRevision: 0,
+      operationKey: randomUUID(),
+    });
+  }
+
+  const catalog = await getBuyerCatalog(db, storeA, { locale: "en" });
+  const pausedItem = catalog.items.find((item) => item.id === paused.id);
+  const exhaustedItem = catalog.items.find((item) => item.id === exhausted.id);
+  // The catalog projection itself is unchanged: both are unavailable to buy,
+  // but a sale-paused product is not reported as out of stock by the preview.
+  expect(pausedItem).toMatchObject({ saleEnabled: false, inStock: false });
+  expect(exhaustedItem).toMatchObject({ saleEnabled: true, inStock: false });
+  expect(previewAvailability(pausedItem!)).toBe("notForSale");
+  expect(previewAvailability(exhaustedItem!)).toBe("outOfStock");
 });
 
 test("foreign stores, categories and private media are denied", async () => {
