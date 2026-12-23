@@ -114,6 +114,12 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       if (view) {
         view.toggleAttribute("data-merchant-resume-hold", next !== "ready");
         view.inert = next !== "ready";
+        // A native modal escapes ancestor inertness and blocks the retry
+        // outside it even when visually hidden. Close the presentation, not
+        // the mounted form: its draft/operation state remains in memory.
+        if (next !== "ready") {
+          for (const dialog of view.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
+        }
       }
       setResumeState(next);
     };
