@@ -13,7 +13,7 @@ export function hasStageManagedPolicy(): boolean {
   return deploymentRuntime && (process.env.NOKMEL_DEPLOYMENT_ENV === "staging" || isProtectedRenderStaging());
 }
 
-/** A single explicitly enrolled, isolated test store. No wildcard or partial enrollment. */
+/** Isolated Staging transport pins; store authorization is persistent and DB-scoped. */
 export function stagingManagedEnrollment() {
   const e = process.env;
   const storeId = e.NOKMEL_STAGING_MANAGED_STORE_ID;
@@ -29,7 +29,6 @@ export function stagingManagedEnrollment() {
       !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(e.APP_ORIGIN ?? "") ||
       !origin || !/^https:\/\/[a-z0-9.-]+$/.test(origin) || origin === e.APP_ORIGIN ||
       !edgeSecret || !/^[A-Za-z0-9_-]{43,86}$/.test(edgeSecret) ||
-      !storeId || !uuid.test(storeId) || !ownerId || !uuid.test(ownerId) ||
       !ownerTelegramId || !telegramId.test(ownerTelegramId) ||
       !buyerTelegramId || !telegramId.test(buyerTelegramId) || buyerTelegramId === ownerTelegramId ||
       e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" ||
