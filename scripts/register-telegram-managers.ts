@@ -83,7 +83,7 @@ async function main() {
     return;
   }
   const stage = targetsRenderStaging() && stageApply ? stagingManagedEnrollment() : null;
-  if ((targetsRenderStaging() || stageApply) && !stage) {
+  if ((targetsRenderStaging() || stageApply) && (!stage || stage.mode !== "relay" || !stage.edgeSecret)) {
     throw new Error("manager_staging_registration_disabled");
   }
 
@@ -102,7 +102,7 @@ async function main() {
         method: "POST",
         redirect: "error",
         headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret,
-          ...(stage ? { "x-nokmel-staging-telegram-edge": stage.edgeSecret } : {}) },
+          ...(stage ? { "x-nokmel-staging-telegram-edge": stage.edgeSecret! } : {}) },
         body: JSON.stringify({ update_id: 0 }),
         signal: AbortSignal.timeout(15_000),
       });

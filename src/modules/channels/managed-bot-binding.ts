@@ -1,4 +1,4 @@
-import { hasStageManagedPolicy } from "@/shared/staging-managed";
+import { hasStageManagedPolicy, allowsStagingManagedOwner, requestsDirectStagingTelegram, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig } from "./managed-bot-config";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { managedBotAttempts, managedBotEnrollments } from "@/db/schema";
@@ -12,7 +12,7 @@ export async function activeManagedOwner(db: Executor, storeId: string, userId: 
 
 /** An active owner with explicit Founder authorization for managed-bot use. */
 export async function activeEnrolledManagedOwner(db: Executor, storeId: string, userId: string) {
-  if (!await hasLockedActiveOwner(db, storeId, userId)) return false;
+  if (!allowsStagingManagedOwner(storeId, userId) || !await hasLockedActiveOwner(db, storeId, userId)) return false;
   const [enrollment] = await db.select({ status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId, telegramUserId: managedBotEnrollments.telegramUserId })
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
   if (enrollment?.status !== "active" || enrollment.ownerId !== userId) return false;
@@ -20,6 +20,7 @@ export async function activeEnrolledManagedOwner(db: Executor, storeId: string, 
   // to a single environment-provided store/owner pair.
   if (hasStageManagedPolicy()) {
     const actor = process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID;
+    if (requestsDirectStagingTelegram() && enrollment.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId) return false;
     if (actor && enrollment.telegramUserId && enrollment.telegramUserId !== actor) return false;
   }
   return true;

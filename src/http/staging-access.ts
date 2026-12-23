@@ -1,11 +1,11 @@
-import { acceptsStagingTelegramEdge } from "@/shared/staging-managed";
+import { acceptsStagingTelegramEdge, acceptsStagingTelegramDirectCandidate, requestsDirectStagingTelegram } from "@/shared/staging-managed";
 import { timingSafeEqual } from "node:crypto";
 import { isRouteHostRestricted } from "./route-policy";
 
 export type StagingAccessDecision = {
   required: boolean;
   allowed: boolean;
-  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "public_asset" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "telegram_edge" | "misconfigured";
+  reason: "not_protected" | "development" | "disabled" | "authorized" | "app_auth" | "public_asset" | "unauthorized" | "integration_disabled" | "browser_route_disabled" | "telegram_edge" | "telegram_direct_candidate" | "misconfigured";
 };
 
 const DISABLED: StagingAccessDecision = {
@@ -116,7 +116,7 @@ export function evaluateStagingAccess(
   pathname: string,
   authorization: string | null | undefined,
   forwardedProto: string | null | undefined,
-  integration?: { method: string; search: string; proof: string | null },
+  integration?: { method: string; search: string; proof: string | null; telegramSecret?: string | null },
   method?: string,
 ): StagingAccessDecision {
   if (!requiresStagingAccess(pathname)) {
@@ -142,7 +142,7 @@ export function evaluateStagingAccess(
   // Production may never activate the Staging Basic gate. A conflicting
   // setting blocks sensitive routes instead of silently changing behavior.
   if (deploymentEnvironment === "production") {
-    if (enabled !== "false") {
+    if (enabled !== "false" || (requestsDirectStagingTelegram() && isExternalIntegrationRoute(pathname))) {
       return { required: true, allowed: false, reason: "misconfigured" };
     }
     return DISABLED;
@@ -180,6 +180,9 @@ export function evaluateStagingAccess(
   if (isExternalIntegrationRoute(pathname)) {
     if (acceptsStagingTelegramEdge(pathname, integration?.method, integration?.search, integration?.proof)) {
       return { required: true, allowed: true, reason: "telegram_edge" };
+    }
+    if (browserAppAuth && acceptsStagingTelegramDirectCandidate(pathname, integration?.method, integration?.search, integration?.telegramSecret)) {
+      return { required: true, allowed: true, reason: "telegram_direct_candidate" };
     }
     return { required: true, allowed: false, reason: "integration_disabled" };
   }
