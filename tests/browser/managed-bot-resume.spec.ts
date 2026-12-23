@@ -875,9 +875,10 @@ test("AR stale verification copy renders at a narrow viewport without overflow",
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 
     await expect(state).toContainText("تعذّر التحقق من الحالة الحالية.");
-    const retry = page.getByRole("button", { name: "أعد التحقق" });
+    const retry = panel.getByRole("button", { name: "أعد التحقق", exact: true });
+    await expect(retry).toHaveCount(1);
     await expect(retry).toBeVisible();
-    await expect(page.getByRole("button", { name: "إرسال رسالة اختبار" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "إرسال رسالة اختبار", exact: true })).toBeDisabled();
     await expectNoHorizontalScroll(page, 320);
   } finally {
     await removeAssistantFixture(fixture);
