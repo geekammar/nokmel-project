@@ -1,0 +1,167 @@
+name: Isolated Staging migration 0042
+run-name: "0042 ${{ inputs.operation }} | inspect=${{ inputs.inspect_run_id || 'none' }} | plan=${{ inputs.plan_run_id || 'none' }} | digest=${{ inputs.approved_digest || 'none' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect, produce a plan, or apply a separately approved plan (DDL/limited runtime grants only; never issues a permit)
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, plan, apply]
+      inspect_run_id:
+        description: Successful protected Inspect run ID (plan only)
+        type: string
+        required: false
+      plan_run_id:
+        description: Successful protected Plan run ID (apply only)
+        type: string
+        required: false
+      approved_digest:
+        description: Exact full non-secret SHA-256 digest from that Plan (apply only)
+        type: string
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: nokmel-isolated-staging-database-migration
+  cancel-in-progress: false
+
+jobs:
+  environment-check:
+    name: 0042-environment-check
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1476948305' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '194697160' && github.run_attempt == '1'
+    # Deliberately no environment here: never ask GitHub to create a missing one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.contract.outputs.name }}
+      id: ${{ steps.contract.outputs.id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/ops/staging-0042/verify-run.mjs
+          sparse-checkout-cone-mode: false
+      - name: Require an already configured protected environment
+        id: contract
+        env:
+          GATE_GITHUB_TOKEN: ${{ github.token }}
+          # Repository variable only. No environment or secrets are in scope.
+          GATE_ENVIRONMENT_ID: ${{ vars.NOKMEL_STAGE_0042_ENVIRONMENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ops/staging-0042/verify-run.mjs --environment-only
+          printf 'id=%s\nname=nokmel-staging-migration-0042\n' "$GATE_ENVIRONMENT_ID" >> "$GITHUB_OUTPUT"
+
+  operator:
+    name: 0042-operator
+    needs: environment-check
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1476948305' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '194697160' && github.run_attempt == '1'
+    environment:
+      name: ${{ needs.environment-check.outputs.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      plan_digest: ${{ steps.witness.outputs.digest }}
+    steps:
+      - name: Check out exact operator revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Isolate reviewed 0042 migration source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 4c561cdf99fa3f7ae4bb9980ee4049c543145cd2
+          path: reviewed-migration
+          sparse-checkout: /drizzle/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify immutable source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C reviewed-migration rev-parse HEAD)" = '4c561cdf99fa3f7ae4bb9980ee4049c543145cd2'
+          test "$(git -C reviewed-migration rev-parse 'HEAD^{tree}')" = '5f97da730ce1d6ba53912a6d9b67102d146feba1'
+          test "$(git hash-object --no-filters reviewed-migration/drizzle/0042_staging_cod_permits.sql)" = 'c778df099497d168d87885b6e7655d99e59bb2e9'
+          test "$(git hash-object --no-filters reviewed-migration/drizzle/meta/_journal.json)" = '7c986e18d03909bf6d39c4ae815be116d8e368c6'
+          cmp -- reviewed-migration/drizzle/0042_staging_cod_permits.sql drizzle/0042_staging_cod_permits.sql
+          cmp -- reviewed-migration/drizzle/meta/_journal.json drizzle/meta/_journal.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.24.0
+      - name: Verify copied dependency graph before install
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object --no-filters scripts/ops/staging-0041/package-lock.json)" = 'd88f6df677cd0f9f02f4635c0cff4c813945112c'
+          test "$(git hash-object --no-filters scripts/ops/staging-0041/package.json)" = '2711dd4fd1acfbe5e1483923f9ac6a179493f2b2'
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          import { deepStrictEqual } from "node:assert/strict";
+          const load = (version, file) => JSON.parse(readFileSync("scripts/ops/staging-" + version + "/" + file, "utf8"));
+          for (const file of ["package.json", "package-lock.json"]) {
+            const before = load("0041", file), after = load("0042", file);
+            for (const obj of [before, after]) {
+              delete obj.name; delete obj.version;
+              if (file === "package-lock.json") { delete obj.packages[""].name; delete obj.packages[""].version; }
+            }
+            deepStrictEqual(after, before);
+          }
+          JS
+      - name: Install only locked 0042 operator dependencies
+        run: npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --prefix scripts/ops/staging-0042
+      - name: Validate native approval, both Foundation runs and prior protected evidence
+        env:
+          GATE_GITHUB_TOKEN: ${{ github.token }}
+          GATE_ENVIRONMENT_ID: ${{ needs.environment-check.outputs.id }}
+          GATE_OPERATION: ${{ inputs.operation }}
+          GATE_INSPECT_RUN: ${{ inputs.inspect_run_id }}
+          GATE_PLAN_RUN: ${{ inputs.plan_run_id }}
+          GATE_DIGEST: ${{ inputs.approved_digest }}
+        run: node scripts/ops/staging-0042/verify-run.mjs
+      - name: Execute guarded Staging operator
+        id: execute
+        env:
+          NOKMEL_STAGE_0042_OPERATION: ${{ inputs.operation }}
+          NOKMEL_STAGE_0042_PLAN_RUN_ID: ${{ inputs.operation == 'plan' && github.run_id || inputs.plan_run_id }}
+          NOKMEL_STAGE_0042_APPROVED_DIGEST: ${{ inputs.approved_digest }}
+          NOKMEL_STAGE_0042_DB_HOST: ${{ secrets.NOKMEL_STAGE_0042_DB_HOST }}
+          NOKMEL_STAGE_0042_DB_NAME: ${{ secrets.NOKMEL_STAGE_0042_DB_NAME }}
+          NOKMEL_STAGE_0042_MIGRATOR: ${{ secrets.NOKMEL_STAGE_0042_MIGRATOR }}
+          NOKMEL_STAGE_0042_RUNTIME_ROLE: ${{ secrets.NOKMEL_STAGE_0042_RUNTIME_ROLE }}
+          NOKMEL_STAGE_0042_MIGRATION_URL: ${{ secrets.NOKMEL_STAGE_0042_MIGRATION_URL }}
+        run: node scripts/ops/staging-0042/run.mts
+      - name: Validate actionable Plan output for independent confirmation
+        id: witness
+        if: inputs.operation == 'plan'
+        env:
+          DIGEST: ${{ steps.execute.outputs.plan_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A no-op/nonactionable plan publishes no witness; it cannot authorize Apply.
+          if [[ -z "$DIGEST" ]]; then exit 0; fi
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'Native Apply review comment: `APPLY 0042 %s %s`\n' "$GITHUB_RUN_ID" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  plan-witness:
+    name: 0042-plan-${{ needs.operator.outputs.plan_digest }}
+    needs: operator
+    if: inputs.operation == 'plan' && needs.operator.result == 'success' && needs.operator.outputs.plan_digest != ''
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Publish platform-bound plan digest (no credentials or artifact)
+        env:
+          DIGEST: ${{ needs.operator.outputs.plan_digest }}
+        shell: bash
+        run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]'
