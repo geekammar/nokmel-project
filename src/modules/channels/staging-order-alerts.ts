@@ -44,7 +44,7 @@ export function scheduleStagingOrderPlacedAlert(db: Database, input: Input): voi
     input.schedule(async () => {
       try {
         const scope = pilotOrder(input);
-        if (!scope || !await controlledAlertAllowed(db, scope.storeId, input.order.id)) return;
+        if (!scope || !await controlledAlertAllowed(db, scope.storeId, input.order.id, input.connection.id)) return;
         const [connection] = await db.select().from(channelConnections).where(and(
           eq(channelConnections.id, input.connection.id), eq(channelConnections.storeId, scope.storeId),
           eq(channelConnections.status, "active"), eq(channelConnections.providerBotId, input.connection.providerBotId!),
@@ -69,7 +69,7 @@ export function scheduleStagingOrderPlacedAlert(db: Database, input: Input): voi
             async deliverMerchant({event: claimed, target}) {
               const latest = pilotOrder(input);
               if (!latest || claimed.storeId !== latest.storeId || target.storeId !== latest.storeId ||
-                  !await controlledAlertAllowed(db, latest.storeId, order.id, target.id, target.generation)) {
+                  !await controlledAlertAllowed(db, latest.storeId, order.id, input.connection.id, target.id, target.generation)) {
                 return { outcome: "terminal", errorCode: "notification_recipient_unverified" };
               }
               const recipient = await loadMerchantNotificationRecipient(db, {
@@ -78,6 +78,9 @@ export function scheduleStagingOrderPlacedAlert(db: Database, input: Input): voi
               if (!recipient?.managed || recipient.ownerUserId !== latest.ownerId ||
                   recipient.telegramChatId !== latest.ownerTelegramId ||
                   !(await stagingChildProof(db, "merchant", recipient.providerBotId, latest.storeId))) {
+                return { outcome: "terminal", errorCode: "notification_recipient_unverified" };
+              }
+              if (!await controlledAlertAllowed(db, latest.storeId, order.id, input.connection.id, target.id, target.generation)) {
                 return { outcome: "terminal", errorCode: "notification_recipient_unverified" };
               }
               return transport.deliverMerchant({event: claimed, target});

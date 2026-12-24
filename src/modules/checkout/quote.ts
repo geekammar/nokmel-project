@@ -53,6 +53,10 @@ async function prepareQuote(tx: Executor, actorInput: unknown, input: { now?: Da
   const { store, wallet, policy } = await loadCheckoutPolicy(tx, actor.storeId, { lockStore: true });
   const permit = await checkoutIntake(tx, actorInput, actor, store);
   const cart = await ensureOpenCartTx(tx, actor, now);
+  // Normal checkout can derive the only supported payment method. A pilot
+  // must reject rather than silently replace a conflicting persisted choice.
+  if (permit && ((cart.paymentMethod !== null && cart.paymentMethod !== "cod") ||
+      cart.otherAreaSelected || (cart.zoneId !== null && cart.zoneId !== permit.zone_id))) denyControlledCod();
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
 

@@ -235,13 +235,18 @@ async function renderAndDeliverView(
   const contact = needsContact
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
-  let loaded = await loadChannelView(db, storefront, session, contact?.username);
+  const presentationWitness = connection.providerBotId && update.buyerId === session.buyerId &&
+    update.connectionId === connection.id && session.connectionId === connection.id && update.storeId === connection.storeId
+    ? { storeId: connection.storeId, buyerId: session.buyerId, connectionId: connection.id,
+        providerBotId: connection.providerBotId, privateTelegramId: update.telegramChatId }
+    : undefined;
+  let loaded = await loadChannelView(db, storefront, session, contact?.username, presentationWitness);
   const unavailableProduct = loaded.unavailableProduct;
   if (loaded.unavailableProduct) {
     const patch = { view: "home", productId: null } as const;
     if (!(await saveView(patch))) return;
     session = { ...session, ...patch };
-    loaded = await loadChannelView(db, storefront, session, contact?.username);
+    loaded = await loadChannelView(db, storefront, session, contact?.username, presentationWitness);
   }
 
   const presentation = storefrontPresentation({

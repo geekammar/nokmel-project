@@ -172,6 +172,8 @@ async function confirm(tx: Executor, actorInput: unknown, input: {
     .limit(1);
   if (!cart) throw new AppError("not_found", 404);
   if (cart.status !== "open") throw new AppError("checkout_stale", 409);
+  if (permit && ((cart.paymentMethod !== null && cart.paymentMethod !== "cod") ||
+      cart.otherAreaSelected || (cart.zoneId !== null && cart.zoneId !== permit.zone_id))) denyControlledCod();
 
   const [quote] = await tx
     .select()

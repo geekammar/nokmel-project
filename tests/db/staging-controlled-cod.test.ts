@@ -9,7 +9,8 @@ import {
 } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { confirmCheckout, confirmCheckoutTx, prepareCheckoutQuote } from "@/modules/checkout";
-import { authenticatedControlledCodActor } from "@/modules/channels/controlled-cod-witness";
+import { authenticatedControlledCodActor, visibleControlledReview, controlledAlertAllowed } from "@/modules/channels/controlled-cod-witness";
+import { historicalCodScope } from "@/modules/controlled-cod";
 import { handleTelegramWebhook } from "@/modules/channels/webhook";
 import { encodeChannelCallback } from "@/modules/channels/validation";
 import { encryptChannelSecret, hashChannelSecret } from "@/modules/channels/secret-box";
@@ -121,7 +122,7 @@ async function fixture(options: { expiresMs?: number } = {}) {
     providerUserId:buyerTg, displayName:"Fixture", locale:"en"}).returning();
   await db.insert(channelBuyerSessions).values({storeId,buyerId:buyer.id,connectionId,simpleView:true,locale:"en"});
   const [cart] = await db.insert(checkoutCarts).values({storeId,buyerId:buyer.id,zoneId:zone.id,
-    customerName:"Fixture",customerPhone:"+201000000001",addressText:"Synthetic address",paymentMethod:"cod"}).returning();
+    customerName:"Fixture",customerPhone:"+12025550100",addressText:"Synthetic address",paymentMethod:"cod"}).returning();
   await db.insert(checkoutCartItems).values({storeId,cartId:cart.id,skuId:sku.id,quantity:1,addedUnitPriceMinor:12500});
   const expires = options.expiresMs === undefined ? end : new Date(Date.now()+options.expiresMs);
   // Emulate an already separately approved operator issuance solely as the
@@ -314,4 +315,28 @@ test("database time wins: an expired permit cannot be spent with a caller-suppli
     from staging_cod_permits where id=${f.permitId}`);
   await expect(confirmCheckout(db,f.actor,{checkoutKey:q.checkoutKey,expectedVersion:q.version,now:q.createdAt})).rejects.toThrow();
   expect(await outcome()).toEqual(empty);
+});
+
+test("the bound private review needs current scope; old or replaced bindings do not send an alert", async () => {
+  const f = await fixture(), q = await prepareCheckoutQuote(db, f.actor);
+  expect(await visibleControlledReview(db, f.scope, q)).toBe(true);
+  expect(await visibleControlledReview(db, undefined, q)).toBe(false);
+  expect(await visibleControlledReview(db, { ...f.scope, privateTelegramId: ownerTg }, q)).toBe(false);
+  expect(await visibleControlledReview(db, { ...f.scope, connectionId: randomUUID() }, q)).toBe(false);
+  await db.update(notificationTargets).set({active:false}).where(eq(notificationTargets.id,f.target.id));
+  expect(await visibleControlledReview(db, f.scope, q)).toBe(false);
+  await db.update(notificationTargets).set({active:true}).where(eq(notificationTargets.id,f.target.id));
+  const {order} = await confirm(f.actor,q);
+  expect(await visibleControlledReview(db, f.scope, q)).toBe(false);
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(true);
+  expect(await controlledAlertAllowed(db,storeId,order.id,randomUUID(),f.target.id,1)).toBe(false);
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,2)).toBe(false);
+  expect(await controlledAlertAllowed(db,storeId,randomUUID(),f.connection.id)).toBe(false);
+  await db.execute(sql`update public.staging_cod_permits set revoked_at=clock_timestamp() where id=${f.permitId}::uuid`);
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(false);
+  vi.stubEnv("NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID",undefined);
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(false);
+  expect(historicalCodScope(storeId)).toBe(true);
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV","production");
+  expect(historicalCodScope(storeId)).toBe(false);
 });

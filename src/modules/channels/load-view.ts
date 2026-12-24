@@ -71,6 +71,7 @@ export async function loadChannelView(
   storefront: PublicStorefront,
   session: ChannelBuyerSession,
   contactUsername?: string | null,
+  presentationWitness?: { storeId: string; buyerId: string; connectionId: string; providerBotId: string; privateTelegramId: string },
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
   const labels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
@@ -220,7 +221,7 @@ export async function loadChannelView(
       : undefined;
     const pilotReview = controlledCodRequested(storefront.id);
     const admissionCurrent = pilotReview && loadedQuote
-      ? await visibleControlledReview(executor, storefront.id, session.buyerId, session.connectionId, loadedQuote.id)
+      ? await visibleControlledReview(executor, presentationWitness, loadedQuote)
       : !pilotReview && (orderIntakeRevision === undefined || loadedQuote?.orderIntakeRevision === orderIntakeRevision);
     const quote =
       loadedQuote?.status === "pending" &&

@@ -28,6 +28,13 @@ export function controlledCodRequested(storeId: string): boolean {
   return storeId === ROOH_COD_STORE && process.env.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID !== undefined;
 }
 
+export function historicalCodScope(storeId: string) {
+  // These are *service* markers, not temporary activation flags. Never touch a
+  // different environment's schema to classify an ordinary order. The DB
+  // terminal guard remains authoritative even on a rollback/misconfiguration.
+  return storeId === ROOH_COD_STORE && process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
+    process.env.RENDER_SERVICE_ID === COD_STAGE_SERVICE && process.env.APP_ORIGIN === COD_STAGE_ORIGIN;
+}
 function environmentFor(id: string) {
   return process.env.NODE_ENV === "production" && process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
     process.env.RENDER_SERVICE_ID === COD_STAGE_SERVICE && process.env.APP_ORIGIN === COD_STAGE_ORIGIN &&
@@ -76,7 +83,7 @@ export async function consumeControlledPermit(tx: Executor, p: ControlledCodPerm
 
 
 export async function controlledOrderId(tx: Executor, storeId: string): Promise<string | null> {
-  if (storeId !== ROOH_COD_STORE) return null;
+  if (!historicalCodScope(storeId)) return null;
   const [p] = await tx.execute<{ id: string | null }>(sql`select consumed_order_id as id
     from public.staging_cod_permits where store_id=${storeId}::uuid limit 1`);
   return p?.id ?? null;

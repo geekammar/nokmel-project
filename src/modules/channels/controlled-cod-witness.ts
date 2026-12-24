@@ -2,8 +2,9 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import { stagingManagedEnrollment } from "@/shared/staging-managed";
-import { authenticatedPilotWitness, controlledCodRequested, denyControlledCod,
+import { authenticatedPilotWitness, assertControlledQuote, controlledCodRequested, denyControlledCod, historicalCodScope,
   ROOH_COD_STORE, COD_STAGE_SERVICE, COD_STAGE_ORIGIN, type ControlledCodPermit, type PilotBuyer } from "../controlled-cod";
+import { AppError } from "../identity";
 import { stagingChildProof } from "./staging-managed-proof";
 import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
 
@@ -90,31 +91,47 @@ async function verifyBinding(tx: Executor, w: Readonly<Witness>, actor: PilotBuy
       recipient.telegramChatId !== scope.ownerTelegramId || recipient.providerBotId !== p.merchant_provider_id) denyControlledCod();
   return p;
 }
-// Read-model hint only, not purchasing authority. The server still validates
-// the actual authenticated webhook witness and all DB bindings at confirmation.
-export async function visibleControlledReview(tx: Executor, storeId: string, buyerId: string, connectionId: string, quoteId: string) {
-  const scope = scopeFor(storeId);
-  if (!scope) return false;
-  const rows = await tx.execute(sql`select 1 from public.staging_cod_permits p where
-    p.id=${scope.id}::uuid and p.store_id=${storeId}::uuid and p.buyer_id=${buyerId}::uuid
-    and p.storefront_connection_id=${connectionId}::uuid and p.bound_quote_id=${quoteId}::uuid
-    and p.release_sha=${scope.sha} and p.revoked_at is null and p.consumed_order_id is null
-    and p.approved_at<=clock_timestamp() and p.expires_at>clock_timestamp() limit 1`);
-  return rows.length === 1;
+// The review may be rendered later as part of delivery, not during the
+// original request. Only the mapped private recipient may see a live quote.
+export async function visibleControlledReview(db: Executor, w: Witness | undefined, quote: import("@/db/schema").CheckoutQuote) {
+  if (!w || w.storeId !== quote.storeId || w.buyerId !== quote.buyerId) return false;
+  try {
+    return await db.transaction(async (tx) => {
+      const p = await verifyBinding(tx, w, w);
+      if (p.bound_quote_id !== quote.id) return false;
+      assertControlledQuote(p, quote);
+      const rows = await tx.execute(sql`select 1 from public.stores where id=${w.storeId}::uuid
+        and status='active' and not order_intake_enabled and order_intake_revision=${quote.orderIntakeRevision}
+        and inventory_tracking_enabled and fulfillment_method='delivery' and cash_on_delivery_enabled limit 1`);
+      return rows.length === 1;
+    });
+  } catch (error) {
+    if (error instanceof AppError && error.code === "store_orders_paused") return false;
+    throw error;
+  }
 }
 
 // Historical safety classification must outlive pilot opt-in or expiry.
-export async function controlledAlertAllowed(tx: Executor, storeId: string, orderId: string, targetId?: string, generation?: number) {
+export async function controlledAlertAllowed(tx: Executor, storeId: string, orderId: string, connectionId: string, targetId?: string, generation?: number) {
   if (storeId !== ROOH_COD_STORE) return true;
+  if (!historicalCodScope(storeId)) return false;
   const scope = scopeFor(storeId);
   const [marker] = await tx.execute<{ eligible: boolean }>(sql`select (
     id=${scope?.id ?? null}::uuid and release_sha=${scope?.sha ?? null} and service_id=${stageService}
-    and owner_id=${scope?.ownerId ?? null}::uuid and revoked_at is null and expires_at>clock_timestamp()
+    and p.owner_id=${scope?.ownerId ?? null}::uuid and p.revoked_at is null and p.expires_at>clock_timestamp()
+    and p.approved_at >= ${scope?.start ?? null}::timestamptz and p.expires_at <= ${scope?.end ?? null}::timestamptz
+    and p.storefront_connection_id=${connectionId}::uuid and exists (
+      select 1 from public.managed_bot_enrollments e join public.channel_connections c
+        on c.store_id=e.store_id and c.id=p.storefront_connection_id
+      join public.notification_targets t on t.store_id=e.store_id and t.id=p.notification_target_id
+      join public.stores s on s.id=e.store_id and s.status='active' and not s.order_intake_enabled
+      where e.store_id=p.store_id and e.owner_id=p.owner_id and e.status='active' and e.revoked_at is null
+        and e.approved_at=p.enrollment_approved_at and e.telegram_user_id=${scope?.ownerTelegramId ?? null}
+        and c.status='active' and c.activated_at=p.storefront_activated_at and t.active and t.generation=p.target_generation
+    )
     and (${targetId ?? null}::uuid is null or notification_target_id=${targetId ?? null}::uuid)
     and (${generation ?? null}::integer is null or target_generation=${generation ?? null}::integer)
-  ) as eligible from public.staging_cod_permits where store_id=${storeId}::uuid
+  ) as eligible from public.staging_cod_permits p where p.store_id=${storeId}::uuid
     and consumed_order_id=${orderId}::uuid`);
   return marker ? !!scope && marker.eligible === true : !controlledCodRequested(storeId);
 }
-
-
