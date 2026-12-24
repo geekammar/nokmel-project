@@ -94,6 +94,10 @@ describe("0042 native run gate without network or credentials", () => {
       if (change === "main-moved") f.objects.get("/branches/main").commit.sha = source;
       await expect(verifyRun(f.e,f.read,epoch)).rejects.toThrow();
     });
+  it("rechecks prior plan age after API evidence gathering", async () => {
+    const f = fixture(); let calls = 0;
+    await expect(verifyRun(f.e, f.read, () => calls++ ? epoch + 4*3600000 : epoch)).rejects.toThrow("prior evidence expired");
+  });
   it("ignores no unexpected plan/digest fields on Inspect", async () => {
     const f = fixture("inspect"); f.e.GATE_DIGEST = digest;
     await expect(verifyRun(f.e,f.read,epoch)).rejects.toThrow("operation inputs");

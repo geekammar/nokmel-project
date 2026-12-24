@@ -14,7 +14,8 @@ const JOBS = ["catalog", "conversations", "managed-bot", "postgres", "verify"];
 const FOUR_HOURS = 4 * 60 * 60 * 1000;
 const numberId = (s) => typeof s === "string" && /^[1-9]\d{0,15}$/.test(s) && Number.isSafeInteger(Number(s));
 const hex = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
-function demand(ok, reason) { if (!ok) throw new Error(reason); }
+class EvidenceError extends Error {}
+function demand(ok, reason) { if (!ok) throw new EvidenceError(reason); }
 const title = (op, inspect, plan, digest) => `0042 ${op} | inspect=${inspect || "none"} | plan=${plan || "none"} | digest=${digest || "none"}`;
 
 // Called before any job is permitted to bind an Environment by name. Repeat the
@@ -49,7 +50,14 @@ export async function verifyEnvironment(e, read) {
 
 // Each path below is formed only from fixed constants, GitHub-owned metadata or
 // strictly validated numeric IDs/SHAs. Never follow a run-supplied URL.
-export async function verifyRun(e, read, now = Date.now()) {
+export async function verifyRun(e, read, now = Date.now) {
+  const time = () => typeof now === "function" ? now() : now;
+  let evidenceCreatedAt = null;
+  const requireFresh = () => {
+    if (evidenceCreatedAt === null) return;
+    const age = time() - evidenceCreatedAt;
+    demand(Number.isFinite(age) && age >= 0 && age <= FOUR_HOURS, "prior evidence expired");
+  };
   const sha = e.GITHUB_SHA, id = e.GITHUB_RUN_ID, eid = e.GATE_ENVIRONMENT_ID;
   const op = e.GATE_OPERATION, inspect = e.GATE_INSPECT_RUN || "", plan = e.GATE_PLAN_RUN || "", digest = e.GATE_DIGEST || "";
   demand(e.GITHUB_ACTIONS === "true" && e.GITHUB_EVENT_NAME === "workflow_dispatch" &&
@@ -116,8 +124,8 @@ export async function verifyRun(e, read, now = Date.now()) {
     checkRun(r, previous, "workflow_dispatch", sha, WF);
     checkOwner(r);
     demand(r.workflow_id === run.workflow_id && r.status === "completed" && r.conclusion === "success", "prior operator run");
-    const age = now - Date.parse(r.created_at || "");
-    demand(Number.isFinite(age) && age >= 0 && age <= FOUR_HOURS, "prior evidence expired");
+    evidenceCreatedAt = Date.parse(r.created_at || "");
+    requireFresh();
     if (op === "plan") {
       demand(r.display_title === title("inspect", "", "", ""), "prior operation not inspect");
     } else {
@@ -138,6 +146,7 @@ export async function verifyRun(e, read, now = Date.now()) {
   // Last provider-side check before the separate, narrowly scoped DB step.
   const main = await read("/branches/main");
   demand(main?.name === "main" && main.protected === true && main.commit?.sha === sha, "protected main moved");
+  requireFresh();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -156,9 +165,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     else if (process.argv.length === 2) await verifyRun(process.env, read);
     else throw new Error("unsupported native verification mode");
     console.log("0042 native run evidence verified");
-  } catch {
-    // Never emit response bodies, tokens, URLs containing credentials, or environment contents.
-    console.error("0042 native run/approval/source evidence rejected; no database step permitted");
+  } catch (error) {
+    // Only our own constant diagnostic labels are printable; never provider responses/URLs.
+    const reason = error instanceof EvidenceError ? error.message : "GitHub evidence unavailable";
+    console.error("0042 gate refused: " + reason + "; no database step permitted");
     process.exitCode = 1;
   }
 }

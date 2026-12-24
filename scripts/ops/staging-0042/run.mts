@@ -205,7 +205,7 @@ Promise<{phase:"0042-absent"|"0042-ready";planDigest:string|null}&TenantResult> 
   if(ledgerDigest(source.expected.slice(0,-1))!==reviewed.priorLedger||
      ledgerDigest(source.expected)!==reviewed.newLedger||hash(source.sqlSource)!==reviewed.newHash) bad("source mismatch");
   const before=await begin(false,async q=>state(q,t,source));
-  if(before.phase==="0042-ungranted") bad("out-of-band partial state");
+  if(before.phase==="0042-ungranted") return bad("out-of-band partial state");
   if(mode==="inspect") return {...before,phase:before.phase,planDigest:null};
   if(before.phase!=="0042-absent") bad("migration already present; inspect only");
   const witness=planHash(t,run,before.tenantDigest);
