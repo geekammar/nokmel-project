@@ -66,7 +66,7 @@ export default async function MerchantStorefrontSettingsPage({
         labels={copy.labels}
         errors={identity.errors}
         disabled={readOnly}
-        mediaAvailable={!usesStagingMediaPolicy() || mediaUploadsEnabled(storeId)}
+        mediaAvailable={(!usesStagingMediaPolicy() && process.env.NOKMEL_DEPLOYMENT_ENV !== "production") || mediaUploadsEnabled(storeId)}
         openAdvanced={false}
         conversationsEnabled={conversationsEnabled(storeId)}
       />
