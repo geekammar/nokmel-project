@@ -132,15 +132,24 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator("#new-product-category")).toBeVisible();
     const priceLabel = page.locator('label[for="new-product-price"]');
     await expect(priceLabel).toHaveCSS("display", "block");
-    const actions = page.locator(".merchant-form-actions");
-    await expect(actions).toBeInViewport();
-    const [actionBox, navBox] = await Promise.all([actions.boundingBox(), page.locator(".store-nav").boundingBox()]);
-    expect(actionBox!.y + actionBox!.height).toBeLessThan(navBox!.y);
-    const name = page.locator("#new-product-name");
-    await name.focus();
-    await expect(actions).not.toHaveCSS("position", "sticky");
-    await name.blur();
-    await expect(actions).toHaveCSS("position", "sticky");
+    const actions = page.locator(".product-create-actions");
+    const price = page.locator("#new-product-price");
+    for (const { width, height } of [{ width: 320, height: 640 }, { width: 360, height: 640 }, { width: 390, height: 800 }]) {
+      await page.setViewportSize({ width, height });
+      await expect(actions).not.toHaveCSS("position", "sticky");
+      await price.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      // Playwright's trial click verifies that the field actually receives pointer
+      // events, rather than merely intersecting the viewport behind a sticky row.
+      await price.click({ trial: true });
+      await price.focus();
+      await expect(price).toBeFocused();
+      await price.blur();
+      await actions.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(actions).toBeInViewport();
+      const [actionBox, navBox] = await Promise.all([actions.boundingBox(), page.locator(".store-nav").boundingBox()]);
+      expect(actionBox!.y + actionBox!.height).toBeLessThan(navBox!.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
   });
 
   test(`${locale}: one Orders list, filter/count parity across pages and snapshot facts`, async ({ page, context }) => {

@@ -1,9 +1,7 @@
 "use client";
 
 import { useId, useSyncExternalStore } from "react";
-import { appearanceStorageKey } from "./appearance-preference";
-
-const appearanceChanged = "nokmel-merchant-appearance-change";
+import { appearanceChanged, appearanceStorageKey } from "./appearance-preference";
 const choices = ["system", "light", "dark"] as const;
 type Appearance = (typeof choices)[number];
 

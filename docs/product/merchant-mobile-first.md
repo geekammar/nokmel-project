@@ -19,7 +19,12 @@ and Telegram release controls. It makes no schema, API, environment or data chan
   contextual save/publish actions. No mutation paths or allowed actions change.
 - Long product, storefront and shipping forms expose the existing actions above
   the bottom nav on phones. The sticky layout yields when form fields are focused
-  or viewport height is limited; no duplicate submit controls.
+  or viewport height is limited; no duplicate submit controls. Quick product
+  creation is an exception: actions remain in document flow to avoid covering
+  the required price on compact real phones (MUX-02, Android 360 × 640).
+- Device appearance is reconciled at the merchant layout on locale navigation,
+  not only on full document load (MUX-01). The preference remains local and
+  styling remains scoped to the merchant workspace.
 - Shipping keeps one existing settings transaction and the existing independent
   zone operations. The other-area policy exposes its selected value in a
   disclosure; validation opens a hidden invalid field. Existing groups display
