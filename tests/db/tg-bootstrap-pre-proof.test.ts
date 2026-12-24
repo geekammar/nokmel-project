@@ -283,7 +283,7 @@ test("post-proof operations remain inaccessible before identity verification", a
     webhookSecretCiphertext: "fixture-secret", webhookUrl: `${app}/api/channels/telegram/${rowId}/webhook`,
     linkedByUserId: f.owner.userId,
   }).returning();
-  expect(await permitsStagingChildIngress(db, { purpose: "storefront", botId: "52101", rowId: connection.id,
+  expect(await permitsStagingChildIngress(db, { purpose: "storefront", botId: "52101", botUsername: connection.botUsername, rowId: connection.id,
     storeId: f.store.id, webhookUrl: connection.webhookUrl, linking: true, userId: "42" })).toBe(false);
   expect(await stagingChildProof(db, "storefront", "52101", f.store.id)).toBe(false);
   expect(await handleTelegramWebhook(db, {

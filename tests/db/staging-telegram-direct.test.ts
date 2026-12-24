@@ -221,9 +221,11 @@ test("child ingress requires the exact proven attempt, active enrollment and pin
     challengeHash: "direct-ch-a", telegramUserId: "42", childBotId,
     createdAt: now, expiresAt: new Date(now.getTime() + 5 * 60_000),
   });
-  const input = { purpose: "storefront" as const, botId: childBotId, rowId, storeId: f.store.id,
+  const input = { purpose: "storefront" as const, botId: childBotId, botUsername: "direct_sf_a_bot", rowId, storeId: f.store.id,
     webhookUrl, linking: true, userId: "42" };
   expect(await permitsStagingChildIngress(db, input)).toBe(true);
+  expect(await permitsStagingChildIngress(db, { ...input, botUsername: "Nokmelnotif_BOT" })).toBe(false);
+  expect(await permitsStagingChildIngress(db, { ...input, botId: "9140192605" })).toBe(false);
   expect(await permitsStagingChildIngress(db, { ...input, userId: "99" })).toBe(false);
   expect(await permitsStagingChildIngress(db, { ...input, userId: "77" })).toBe(false);
   expect(await permitsStagingChildIngress(db, { ...input, webhookUrl: "https://elsewhere.example.test/x" })).toBe(false);

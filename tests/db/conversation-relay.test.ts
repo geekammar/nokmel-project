@@ -9,6 +9,7 @@ import {
   conversationTelegramPrompts, conversations, inventory, notificationBots, orders, productSkus, stores,
 } from "../../src/db/schema";
 import * as schema from "../../src/db/schema";
+import { hasVerifiedBuyerLink, readStorefrontConnection } from "../../src/modules/founder-read-projections/storefront-readiness";
 import type { Database } from "../../src/db/types";
 import {
   activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook, loadConversationRouteReadiness,
@@ -908,6 +909,8 @@ test("C19/C20: flag off retains Compact My Orders and the existing external cont
 test("historical child records with a reserved identity are unavailable to pairing, ingress and a queued delivery", async () => {
   const { first, second } = fixture;
   vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "false");
+  const founderReady = (storeId: string) => db.transaction(async tx => hasVerifiedBuyerLink(await readStorefrontConnection(tx, storeId), new Date()));
+  expect(await founderReady(first.storeId)).toBe(true);
   // Queue while eligible, then change the synthetic old activation before dispatch.
   scheduled = [];
   await ask(first, "Historical quarantine fixture");
@@ -927,6 +930,7 @@ test("historical child records with a reserved identity are unavailable to pairi
     if (i === 0) {
       const status = await getTelegramChannelStatus(db, actor, first.storeId);
       expect(status.connection).toMatchObject({ id: row.id, buyerLink: null, botUsername: null });
+      expect(await founderReady(first.storeId)).toBe(false);
     } else {
       const status = await getNotificationBotStatus(db, actor, first.storeId);
       expect(status.bot).toMatchObject({ id: row.id, botUsername: null });
@@ -943,6 +947,8 @@ test("historical child records with a reserved identity are unavailable to pairi
     await db.update(table).set({ botUsername: "unreserved_fixture_bot", providerBotId: childIds[index] }).where(eq(table.id, row.id));
     expect(await message(first, merchantId, "/start", { merchantBot: index === 1 })).toBe("ignored");
   }
+  expect(await founderReady(first.storeId)).toBe(false);
+  expect(await founderReady(second.storeId)).toBe(true);
   // Independent ordinary child remains operational on this same non-Stage fixture.
   expect(await message(second, second.buyers[0].providerUserId, "/start")).toBe("processed");
 });
