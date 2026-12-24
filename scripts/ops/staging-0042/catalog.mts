@@ -277,3 +277,71 @@ export async function catalog0042(q:Query, runtime:string, migrator:string, sqlS
     if(r.isolated!==true||r.table_ok!==true||r.cols_ok!==true||r.funcs_ok!==true)fail("unexpected effective permissions");}
   return grant?"ready":"ungranted";
 }
+
+/** Read-only prerequisite, not a repair path. Never downgrade a broad old
+ * enrollment writer, re-issue 0041 grants or treat an unrelated role as runtime. */
+export async function priorAcl0041(q:Query, runtime:string, migrator:string):Promise<void> {
+  if(!runtime||!migrator||runtime===migrator)fail("0041 prerequisite roles");
+  const c=one(await q(`SELECT c.oid::text AS oid,pg_get_userbyid(c.relowner) AS owner,
+      current_setting('server_version_num')::int AS version,
+      (c.relkind='r' AND c.relpersistence='p' AND NOT c.relispartition AND
+       NOT c.relrowsecurity AND NOT c.relforcerowsecurity AND NOT c.relhassubclass AND
+       NOT EXISTS (SELECT FROM pg_inherits i WHERE c.oid IN (i.inhrelid,i.inhparent))) AS plain
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname='managed_bot_enrollments'`),"0041 relation");
+  const v=Number(c.version), oid=c.oid;
+  if(c.owner!==migrator||!c.plain||!Number.isInteger(v)||v<160000||v>=190000)fail("0041 owner or version");
+  const shape=[
+    ["store_id","uuid",true],["owner_id","uuid",true],["telegram_user_id","text",false],
+    ["status","text",true],["approved_by","uuid",true],["approved_at","timestamp with time zone",true],
+    ["revoked_at","timestamp with time zone",false],["reviewed_at","timestamp with time zone",true],
+  ] as const;
+  const cols=await q(`SELECT a.attname AS col,format_type(a.atttypid,a.atttypmod) AS typ,a.attnotnull AS nn,
+      (NOT a.attisdropped AND a.attislocal AND a.attinhcount=0 AND NOT a.atthasdef AND
+       a.attgenerated='' AND a.attidentity='' AND a.attndims=0) AS plain
+    FROM pg_attribute a WHERE a.attrelid=$1::oid AND a.attnum>0 ORDER BY a.attnum`,[oid]);
+  if(!eq(cols.map(r=>[r.col,r.typ,r.nn]),shape)||cols.some(r=>r.plain!==true))fail("0041 columns");
+  const update=shape.slice(1).map(r=>r[0]);
+  const privs=["SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER",...(v>=170000?["MAINTAIN"]:[])];
+  const aclKey=(r:Row)=>[r.grantee,r.grantor,r.priv,r.delegate].join(":");
+  const acl=await q(`SELECT pg_get_userbyid(a.grantee) AS grantee,pg_get_userbyid(a.grantor) AS grantor,
+      a.privilege_type AS priv,a.is_grantable AS delegate FROM pg_class c,
+      LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid=$1::oid`,[oid]);
+  exact(acl.map(aclKey),[...privs.map(p=>[migrator,migrator,p,false].join(":")),
+    ...["SELECT","INSERT"].map(p=>[runtime,migrator,p,false].join(":"))],"0041 table ACL");
+  const ca=await q(`SELECT a.attname AS col,pg_get_userbyid(x.grantee) AS grantee,pg_get_userbyid(x.grantor) AS grantor,
+      x.privilege_type AS priv,x.is_grantable AS delegate FROM pg_attribute a,LATERAL aclexplode(a.attacl) x
+      WHERE a.attrelid=$1::oid AND a.attnum>0`,[oid]);
+  exact(ca.map(r=>r.col+":"+aclKey(r)),update.map(col=>[col,runtime,migrator,"UPDATE",false].join(":")),"0041 column ACL");
+
+  // In addition to the literal ACL above, inspect every ordinary role's
+  // effective rights and its possible SET ROLE targets (including NOINHERIT).
+  // Superusers and built-in NOLOGIN roles are intrinsically privileged; any
+  // ordinary grantee/membership reaching them is still evaluated. The two
+  // reviewed Neon service roles are exempt only by their verified topology.
+  const eff=await q(`SELECT r.rolname AS role,${neonProviderTopology} AS provider,
+      (r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolbypassrls OR r.rolcreaterole OR r.rolreplication)
+       AND NOT has_parameter_privilege(r.oid,'session_replication_role','SET')) AS runtime_identity,
+      NOT pg_has_role(r.oid,$3::name,'SET') AND (r.rolname=$2::name OR NOT pg_has_role(r.oid,$2::name,'SET'))
+      AND NOT EXISTS (SELECT FROM pg_roles g WHERE g.oid<>r.oid AND pg_has_role(r.oid,g.oid,'SET')
+        AND (g.rolsuper OR has_table_privilege(g.oid,$1::oid,$4::text)
+          OR has_any_column_privilege(g.oid,$1::oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS isolated,
+      NOT EXISTS (SELECT FROM unnest(string_to_array($4,',')) p(priv)
+        WHERE has_table_privilege(r.oid,$1::oid,p.priv) IS DISTINCT FROM
+          (r.rolname=$2::name AND p.priv IN ('SELECT','INSERT'))
+          OR has_table_privilege(r.oid,$1::oid,p.priv||' WITH GRANT OPTION')) AS table_ok,
+      NOT EXISTS (SELECT FROM pg_attribute a CROSS JOIN
+        unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p(priv)
+        WHERE a.attrelid=$1::oid AND a.attnum>0 AND NOT a.attisdropped AND
+         (has_column_privilege(r.oid,$1::oid,a.attnum,p.priv) IS DISTINCT FROM
+            (r.rolname=$2::name AND (p.priv IN ('SELECT','INSERT') OR
+              (p.priv='UPDATE' AND a.attname=ANY(string_to_array($5,',')))))
+          OR has_column_privilege(r.oid,$1::oid,a.attnum,p.priv||' WITH GRANT OPTION'))) AS columns_ok
+    FROM pg_roles r WHERE NOT r.rolsuper AND NOT (left(r.rolname,3)='pg_' AND NOT r.rolcanlogin)
+      AND r.rolname<>$3::name`,[oid,runtime,migrator,privs.join(","),update.join(",")]);
+  if(!eff.some(r=>r.role===runtime&&r.runtime_identity===true))fail("0041 runtime identity");
+  for(const r of eff){
+    if(r.provider===true&&r.role!==runtime)continue;
+    if(r.isolated!==true||r.table_ok!==true||r.columns_ok!==true)fail("0041 effective permissions");
+  }
+}

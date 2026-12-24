@@ -209,6 +209,43 @@ test("0042 rejects the wrong target, broad 0041 privileges, unexpected ledger an
     await a.db.unsafe("GRANT DELETE ON public.managed_bot_enrollments TO "+a.quoted);
     await expect(a.run("plan",undefined,real)).rejects.toThrow();
     await a.db.unsafe("REVOKE DELETE ON public.managed_bot_enrollments FROM "+a.quoted);
+
+    // 0041 is a prerequisite only: never recertify it if other roles can write
+    // enrollment, even via column ACLs or SET-only membership with no inherited grants.
+    const otherRole="nokmel_test_extra42_"+randomUUID().replaceAll("-","").slice(0,12);
+    const otherQuoted='"'+otherRole+'"';
+    await a.db.unsafe("CREATE ROLE "+otherQuoted+" NOLOGIN NOINHERIT");
+    try {
+      for (const right of ["UPDATE(owner_id)", "INSERT(store_id)"]) {
+        await a.db.unsafe("GRANT "+right+" ON public.managed_bot_enrollments TO "+otherQuoted);
+        await expect(a.run("inspect",undefined,real)).rejects.toThrow();
+        await expect(a.run("plan",undefined,real)).rejects.toThrow();
+        await a.db.unsafe("REVOKE "+right+" ON public.managed_bot_enrollments FROM "+otherQuoted);
+        expect((await a.run("inspect",undefined,real)).phase).toBe("0042-absent");
+      }
+      await a.db.unsafe("GRANT "+a.quoted+" TO "+otherQuoted+" WITH INHERIT FALSE");
+      try {
+        const [cap]=await a.db`select pg_has_role(${otherRole}::name,${a.target.runtime}::name,'SET') as may_set,
+          pg_has_role(${otherRole}::name,${a.target.runtime}::name,'USAGE') as inherits`;
+        expect(cap).toEqual({may_set:true,inherits:false});
+        await expect(a.run("plan",undefined,real)).rejects.toThrow();
+      } finally { await a.db.unsafe("REVOKE "+a.quoted+" FROM "+otherQuoted); }
+    } finally {
+      await a.db.unsafe("DROP OWNED BY "+otherQuoted);
+      await a.db.unsafe("DROP ROLE "+otherQuoted);
+    }
+    const [server]=await a.db`select current_setting('server_version_num')::integer as version`;
+    if (server.version >= 170000) { // MAINTAIN exists from PG17 (PG18 in Foundation).
+      await a.db.unsafe("GRANT MAINTAIN ON public.managed_bot_enrollments TO "+a.quoted);
+      await expect(a.run("plan",undefined,real)).rejects.toThrow();
+      await a.db.unsafe("REVOKE MAINTAIN ON public.managed_bot_enrollments FROM "+a.quoted);
+    }
+    // A column-only grant option is not visible to a table-level SELECT check.
+    await a.db.unsafe("GRANT SELECT(owner_id) ON public.managed_bot_enrollments TO "+a.quoted+" WITH GRANT OPTION");
+    await expect(a.run("plan",undefined,real)).rejects.toThrow();
+    await a.db.unsafe("REVOKE SELECT(owner_id) ON public.managed_bot_enrollments FROM "+a.quoted);
+    expect((await a.run("plan",undefined,real)).phase).toBe("0042-absent");
+    await a.absent();expect(seen.calls).toBe(0);
     await a.db`update drizzle.__drizzle_migrations set hash=${'0'.repeat(64)} where created_at=1797960000000`;
     await expect(a.run("plan",undefined,real)).rejects.toThrow();
     await a.db`update drizzle.__drizzle_migrations set hash=${a.source.expected[41].hash} where created_at=1797960000000`;

@@ -52,11 +52,13 @@ export async function verifyEnvironment(e, read) {
 // strictly validated numeric IDs/SHAs. Never follow a run-supplied URL.
 export async function verifyRun(e, read, now = Date.now) {
   const time = () => typeof now === "function" ? now() : now;
-  let evidenceCreatedAt = null;
+  const evidenceTimes = [];
   const requireFresh = () => {
-    if (evidenceCreatedAt === null) return;
-    const age = time() - evidenceCreatedAt;
-    demand(Number.isFinite(age) && age >= 0 && age <= FOUR_HOURS, "prior evidence expired");
+    const current = time();
+    for (const created of evidenceTimes) {
+      const age = current - created;
+      demand(Number.isFinite(age) && age >= 0 && age <= FOUR_HOURS, "prior evidence expired");
+    }
   };
   const sha = e.GITHUB_SHA, id = e.GITHUB_RUN_ID, eid = e.GATE_ENVIRONMENT_ID;
   const op = e.GATE_OPERATION, inspect = e.GATE_INSPECT_RUN || "", plan = e.GATE_PLAN_RUN || "", digest = e.GATE_DIGEST || "";
@@ -105,6 +107,8 @@ export async function verifyRun(e, read, now = Date.now) {
   const run = await read(api(id));
   checkRun(run, id, "workflow_dispatch", sha, WF);
   checkOwner(run);
+  evidenceTimes.push(Date.parse(run.created_at || ""));
+  requireFresh();
   demand(Number.isSafeInteger(run.workflow_id) && run.workflow_id > 0 &&
     run.display_title === title(op, inspect, plan, digest), "dispatch title or workflow ID");
   await checkApproval(id, op === "apply" ? `APPLY 0042 ${plan} ${digest}` : null);
@@ -118,30 +122,47 @@ export async function verifyRun(e, read, now = Date.now) {
     await verifyCI(found.workflow_runs[0].id, sha);
   }
 
-  if (op !== "inspect") {
-    const previous = op === "apply" ? plan : inspect;
-    const r = await read(api(previous));
-    checkRun(r, previous, "workflow_dispatch", sha, WF);
+  // Reconstruct the entire chain from GitHub-owned runs on this exact
+  // workflow revision. A fresh Plan does not extend or replace its Inspect.
+  const prior = async (rid, mode, child) => {
+    const r = await read(api(rid));
+    checkRun(r, rid, "workflow_dispatch", sha, WF);
     checkOwner(r);
     demand(r.workflow_id === run.workflow_id && r.status === "completed" && r.conclusion === "success", "prior operator run");
-    evidenceCreatedAt = Date.parse(r.created_at || "");
+    const created = Date.parse(r.created_at || ""), childCreated = Date.parse(child.created_at || "");
+    demand(Number.isFinite(created) && Number.isFinite(childCreated) &&
+      (created < childCreated || (created === childCreated && r.id < child.id)), "prior evidence is not chronological");
+    evidenceTimes.push(created);
     requireFresh();
-    if (op === "plan") {
+    let inspectId = null;
+    if (mode === "inspect") {
       demand(r.display_title === title("inspect", "", "", ""), "prior operation not inspect");
     } else {
       const mt = /^0042 plan \| inspect=([1-9]\d{0,15}) \| plan=none \| digest=none$/.exec(r.display_title || "");
-      demand(mt && numberId(mt[1]) && mt[1] !== previous && mt[1] !== id, "prior operation not a linked plan");
+      demand(mt && numberId(mt[1]) && mt[1] !== rid && mt[1] !== id, "prior operation not a linked plan");
+      inspectId = mt[1];
     }
-    await checkApproval(previous, null);
-    const jobs = await readJobs(previous);
+    await checkApproval(rid, null);
+    const jobs = await readJobs(rid);
     const ok = jobs.filter(j => j.head_sha === sha && j.status === "completed" && j.conclusion === "success");
-    demand(ok.filter(j => j.name === "0042-operator" &&
-      j.steps?.filter(s => s.name === "Execute guarded Staging operator" && s.status === "completed" && s.conclusion === "success").length === 1).length === 1,
-      "prior protected execution not completed");
-    demand(ok.filter(j => j.name === "0042-environment-check").length === 1, "prior environment contract");
-    if (op === "apply") {
-      demand(ok.length === 3 && jobs.length === 3 && ok.filter(j => j.name === "0042-plan-" + digest).length === 1, "protected Plan digest mismatch");
-    } else demand(ok.length === 2, "unexpected Inspect evidence");
+    const completedStep = (job, step) => ok.filter(j => j.name === job &&
+      j.steps?.filter(s => s.name === step && s.status === "completed" && s.conclusion === "success").length === 1).length === 1;
+    demand(completedStep("0042-environment-check", "Require an already configured protected environment"), "prior environment contract");
+    demand(completedStep("0042-operator", "Validate native approval, both Foundation runs and prior protected evidence") &&
+      completedStep("0042-operator", "Execute guarded Staging operator"), "prior protected execution not completed");
+    if (mode === "plan") {
+      demand(ok.length === 3 && jobs.length === 3 && completedStep("0042-plan-" + digest,
+        "Publish platform-bound plan digest (no credentials or artifact)"), "protected Plan digest mismatch");
+    } else {
+      demand(ok.length === 2 && jobs.length <= 3 && jobs.every(j => ok.includes(j) ||
+        (j.head_sha === sha && j.status === "completed" && j.conclusion === "skipped")), "unexpected Inspect evidence");
+    }
+    return { run: r, inspectId };
+  };
+  if (op === "plan") await prior(inspect, "inspect", run);
+  if (op === "apply") {
+    const linked = await prior(plan, "plan", run);
+    await prior(linked.inspectId, "inspect", linked.run);
   }
   // Last provider-side check before the separate, narrowly scoped DB step.
   const main = await read("/branches/main");

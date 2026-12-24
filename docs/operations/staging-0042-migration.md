@@ -65,7 +65,8 @@ The migration requires no new paid service and is not run by application startup
    digest from the verified native workflow result. The digest binds release/CI,
    endpoint identity and runtime role, permitted grants, full pre/post ledger,
    store witness and the unique plan run ID. For human review, compare mode and SHA,
-   scope/target, output, elapsed time, counts and digest; the digest itself is not
+   scope/target, output, elapsed time and digest; a separately authorized private readback
+   may provide counts to the owner. Public job logs do not print tenant counts. The digest itself is not
    proof of human authorization.
 3. **Apply** only after separate instructions for hosted 0042 and its two runtime
    grants. Enter the exact successful plan run ID and digest; follow the workflow's
@@ -99,8 +100,8 @@ The migration requires no new paid service and is not run by application startup
 6. Before commit require complete 0042 state, zero permits, exactly the reviewed
    function bodies/signatures/settings, constraint semantics, enabled triggers,
    FKs/indexes and unchanged Rooh witness. After commit repeat in a fresh read-only
-   transaction; evidence is a sanitized JSON state, allowlisted aggregate counts, plan
-   digest and tenant witness only. Do not deploy from this workflow or treat its green status as provider
+   transaction; evidence in job logs is sanitized state, plan digest and tenant witness
+   only. Aggregate counts are validated internally, not published with merchant data. Do not deploy from this workflow or treat its green status as provider
    acceptance. Preserve the SHA-pinned logs and original owner approvals.
 
 ## Failure is a stop

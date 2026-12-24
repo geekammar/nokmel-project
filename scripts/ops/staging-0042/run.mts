@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 // Node 24 runs the reviewed .mts source directly, without a build or runtime loader.
 const catalogPath = new URL("./catalog.mts", import.meta.url).href;
-const { catalog0042 } = await import(catalogPath) as typeof import("./catalog.mjs");
+const { catalog0042, priorAcl0041 } = await import(catalogPath) as typeof import("./catalog.mjs");
 
 export const reviewed = {
   head: "4c561cdf99fa3f7ae4bb9980ee4049c543145cd2", tree: "5f97da730ce1d6ba53912a6d9b67102d146feba1",
@@ -109,21 +109,7 @@ async function identity(q:Query,t:Target) {
     row.runtime_ok!==true||row.independent!==true||row.runtime_identity!==true||row.clean_defaults!==true||
     row.no_issuer!==true||Number(row.version)<160000||Number(row.version)>=190000||!Number.isInteger(row.version)) bad("database identity or capability");
 
-  const e=one(await q(`select
-    has_table_privilege($1::name,'public.managed_bot_enrollments','SELECT') and
-    has_table_privilege($1::name,'public.managed_bot_enrollments','INSERT') and
-    not has_table_privilege($1::name,'public.managed_bot_enrollments','UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') and
-    not has_table_privilege($1::name,'public.managed_bot_enrollments','SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
-       as tbl, (select count(*)::int from pg_attribute a where a.attrelid='public.managed_bot_enrollments'::regclass
-        and a.attnum>0 and not a.attisdropped and
-        (has_column_privilege($1::name,a.attrelid,a.attnum,'UPDATE') is distinct from
-          (a.attname=any(array['owner_id','telegram_user_id','status','approved_by','approved_at','revoked_at','reviewed_at']))
-        or has_column_privilege($1::name,a.attrelid,a.attnum,'UPDATE WITH GRANT OPTION'))) as wrong,
-       not exists(select 1 from pg_class c,lateral aclexplode(c.relacl) a
-         where c.oid='public.managed_bot_enrollments'::regclass and a.grantee=0)
-       and not exists(select 1 from pg_attribute a,lateral aclexplode(a.attacl) x
-         where a.attrelid='public.managed_bot_enrollments'::regclass and x.grantee=0) as private`,[t.runtime]));
-  if(e.tbl!==true||e.wrong!==0||e.private!==true) bad("0041 prerequisite ACL");
+  await priorAcl0041(q,t.runtime,t.migrator);
 }
 
 // Hash only this store's catalog and identity/config, with stable ordering.
@@ -297,7 +283,10 @@ async function main() {
       });
     stage="guarded "+mode;
     const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined);
-    console.log("NOKMEL_0042_RESULT "+JSON.stringify({mode,...run,...result}));
+    // GitHub job logs can be public. Only attest to the scoped readback and
+    // print digests; do not publish merchant counts, catalog content or IDs.
+    console.log("NOKMEL_0042_RESULT "+JSON.stringify({mode,...run,phase:result.phase,
+      tenantVerified:true,tenantDigest:result.tenantDigest,planDigest:result.planDigest}));
     if(mode==="plan" && result.phase==="0042-absent" && result.planDigest && HEX.test(result.planDigest) && e.GITHUB_OUTPUT)
       appendFileSync(e.GITHUB_OUTPUT,"plan_digest="+result.planDigest+"\n");
   } catch {

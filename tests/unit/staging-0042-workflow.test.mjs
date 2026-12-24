@@ -32,7 +32,10 @@ function fixture(op = "apply") {
     objects.set(prefix + "/approvals", [{ state: "approved", user: role, environments: [{ ...envRef }], comment }]);
     objects.set(prefix + "/attempts/1/jobs?per_page=100", { total_count: jobNames.length, jobs: jobNames.map(name => ({
       name, run_id: id, run_attempt: 1, head_sha: head, status: "completed", conclusion: "success",
-      steps: name === "0042-operator" ? [{ name: "Execute guarded Staging operator", status: "completed", conclusion: "success" }] : [] })) });
+      steps: (name === "0042-operator" ? ["Validate native approval, both Foundation runs and prior protected evidence", "Execute guarded Staging operator"] :
+        name === "0042-environment-check" ? ["Require an already configured protected environment"] :
+        name.startsWith("0042-plan-") ? ["Publish platform-bound plan digest (no credentials or artifact)"] : [])
+        .map(label => ({ name: label, status: "completed", conclusion: "success" })) })) });
   }
   const jobs = ["verify", "managed-bot", "catalog", "conversations", "postgres"];
   run(51658899382, "push", source, ".github/workflows/ci.yml", 434929661, "", "", jobs);
@@ -94,6 +97,41 @@ describe("0042 native run gate without network or credentials", () => {
       if (change === "main-moved") f.objects.get("/branches/main").commit.sha = source;
       await expect(verifyRun(f.e,f.read,epoch)).rejects.toThrow();
     });
+  it.each(["deleted","stale","wrong-native-review","environment-replaced","operator-skipped","precheck-skipped",
+    "other-workflow","other-sha","retried","renamed-inspect","inspect-after-plan","plan-after-apply","same-second-larger-id"])(
+    "independently rejects the Apply chain when its original Inspect is %s", async change => {
+      const f = fixture("apply"), base = "/actions/runs/", iid = base+"30001", pid = base+"30002", aid = base+"30003";
+      const orig = f.objects.get(iid), plan = f.objects.get(pid), apply = f.objects.get(aid);
+      if (change === "deleted") f.objects.delete(iid);
+      if (change === "stale") orig.created_at = new Date(epoch - 4*3600000 - 1000).toISOString();
+      if (change === "wrong-native-review") f.objects.get(iid+"/approvals")[0].state = "rejected";
+      if (change === "environment-replaced") f.objects.get(iid+"/approvals")[0].environments[0].id++;
+      const previousJobs = f.objects.get(iid+"/attempts/1/jobs?per_page=100").jobs;
+      if (change === "operator-skipped") previousJobs[1].steps[1].conclusion = "skipped";
+      if (change === "precheck-skipped") previousJobs[0].steps[0].conclusion = "skipped";
+      if (change === "other-workflow") orig.workflow_id++;
+      if (change === "other-sha") orig.head_sha = source;
+      if (change === "retried") orig.run_attempt = 2;
+      if (change === "renamed-inspect") orig.display_title = plan.display_title;
+      if (change === "inspect-after-plan") orig.created_at = new Date(Date.parse(plan.created_at)+1000).toISOString();
+      if (change === "plan-after-apply") plan.created_at = new Date(Date.parse(apply.created_at)+1000).toISOString();
+      if (change === "same-second-larger-id") {
+        plan.display_title = plan.display_title.replace("30001","30004");
+        f.objects.set(base+"30004", { ...orig, id: 30004 });
+      }
+      await expect(verifyRun(f.e,f.read,epoch)).rejects.toThrow();
+    });
+  it("rejects a recent Plan when its original Inspect reaches expiry during the final evidence check", async () => {
+    const f = fixture(), old = f.objects.get("/actions/runs/30001");
+    old.created_at = new Date(epoch-4*3600000+1000).toISOString();
+    let completed = false;
+    const reader = async path => {
+      const value = await f.read(path);
+      if (path === "/actions/runs/30001/attempts/1/jobs?per_page=100") completed = true;
+      return value;
+    };
+    await expect(verifyRun(f.e,reader,() => completed ? epoch+2000 : epoch)).rejects.toThrow("prior evidence expired");
+  });
   it("rechecks prior plan age after API evidence gathering", async () => {
     const f = fixture(); let calls = 0;
     await expect(verifyRun(f.e, f.read, () => calls++ ? epoch + 4*3600000 : epoch)).rejects.toThrow("prior evidence expired");
