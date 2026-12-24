@@ -1,3 +1,5 @@
+import { assertControlledItems, controlledCodRequested, isControlledOrder } from "../controlled-cod";
+import { checkoutIntake } from "../checkout";
 import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
 import {
@@ -98,7 +100,8 @@ export type RouteResult = {
   paymentProofFileId?: string;
 };
 
-function actorOf(session: ChannelBuyerSession): BuyerActor {
+function actorOf(session: ChannelBuyerSession, scoped?: BuyerActor): BuyerActor {
+  if (scoped && scoped.storeId === session.storeId && scoped.buyerId === session.buyerId) return scoped;
   return { buyerId: session.buyerId, storeId: session.storeId };
 }
 
@@ -432,12 +435,24 @@ async function advanceCheckout(
   now: Date,
 ): Promise<RouteResult> {
   const { store, policy } = await loadCheckoutPolicy(executor, actor.storeId);
-  if (!store.orderIntakeEnabled) return { patch: cartPatch(session), notice: "store_orders_paused" };
+  let permit;
+  try {
+    permit = await checkoutIntake(executor, actor, actor, store);
+  } catch (error) {
+    const failure = checkoutFailure(error, session);
+    if (failure) return failure;
+    throw error;
+  }
   if (policy.delivery.zoneSelection === "unavailable") {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
   }
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
+  if (permit) {
+    try { assertControlledItems(permit, cart.items); } catch (error) {
+      const failure = checkoutFailure(error, session); if (failure) return failure; throw error;
+    }
+  }
   if (cart.items.some((item) => !item.saleEnabled || !item.categoryEnabled || item.productStatus !== "published")) {
     return { patch: cartPatch(session), notice: "checkout_unavailable" };
   }
@@ -511,6 +526,7 @@ export async function routeCallback(
     storeId: string;
     locale: "ar" | "en";
     session: ChannelBuyerSession;
+    checkoutActor?: BuyerActor;
     callback: ChannelCallback;
     messageId: number;
     widgetEnabled: boolean;
@@ -518,13 +534,19 @@ export async function routeCallback(
   },
 ): Promise<RouteResult> {
   const { session, callback } = input;
-  const actor = actorOf(session);
+  const actor = actorOf(session, input.checkoutActor);
   const now = input.now ?? new Date();
 
   if (callback.action === "confirm_cod") {
     if (session.view !== "checkout" || session.checkoutStep !== "review" ||
         callback.revision !== session.navigationRevision || input.messageId !== session.activeMessageId) {
       const existing = await loadOrderByCheckoutKey(executor, actor, callback.key);
+      if (existing && (controlledCodRequested(actor.storeId) || await isControlledOrder(executor, actor.storeId, existing.id))) {
+        try { await confirmCheckoutTx(executor, actor, { checkoutKey: callback.key, expectedVersion: callback.version, now }); }
+        catch (error) {
+          const failure = checkoutFailure(error, session); if (failure) return failure; throw error;
+        }
+      }
       return { patch: {}, notice: existing ? "order_confirmed" : "stale_menu" };
     }
     try {
@@ -947,6 +969,7 @@ export async function routeCallback(
       return advanceCheckout(executor, session, actor, now);
     }
     case "payment_method": {
+      if (controlledCodRequested(actor.storeId) && callback.method !== "cod") return { patch: cartPatch(session), notice: "checkout_payment_unavailable" };
       if (session.view !== "checkout" || session.checkoutStep !== "payment") {
         return { patch: {}, notice: "stale_menu" };
       }
@@ -1044,6 +1067,7 @@ export async function routeText(
   executor: Executor,
   input: {
     storeId: string;
+    checkoutActor?: BuyerActor;
     updateId: number;
     buyer: Pick<ChannelBuyer, "id" | "connectionId" | "username">;
     session: ChannelBuyerSession;
@@ -1052,7 +1076,7 @@ export async function routeText(
   },
 ): Promise<RouteResult> {
   const { session, text } = input;
-  const actor = actorOf(session);
+  const actor = actorOf(session, input.checkoutActor);
 
   if (isCommand(text)) {
     const classic = /^\/(simple|cart|product|orders|checkout)(?:@[A-Za-z0-9_]+)?\s*$/.exec(text.trim())?.[1]

@@ -1,3 +1,4 @@
+import { isControlledOrder } from "../controlled-cod";
 import { and, asc, eq } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import { orderLines, orders } from "@/db/schema";
@@ -158,6 +159,7 @@ export async function executeOrderCommand(
       .for("update")
       .limit(1);
     if (!current) throw new AppError("not_found", 404);
+    if (command.type !== "cancel" && await isControlledOrder(tx, access.storeId, orderId)) throw new AppError("order_state_invalid", 409);
     if (current.revision !== expectedVersion) {
       throw new AppError("stale_revision", 409, { field: "expectedVersion" });
     }

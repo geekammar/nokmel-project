@@ -27,7 +27,9 @@ import {
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
-import { assertOrderIntakeOpen, loadCheckoutPolicy, pickupWalletMatchesQuote } from "./policy";
+import { assertControlledQuote, consumeControlledPermit, controlledCodRequested, denyControlledCod, isControlledOrder } from "../controlled-cod";
+import { checkoutIntake } from "./controlled-cod";
+import { loadCheckoutPolicy, pickupWalletMatchesQuote } from "./policy";
 import {
   assertCheckoutCanConfirm,
   isDeliveryZoneAllowed,
@@ -108,6 +110,18 @@ export async function confirmCheckoutTx(
   input: { checkoutKey: unknown; expectedVersion: unknown; now?: Date },
 ): Promise<ConfirmedCheckout> {
   const actor = assertBuyerActor(actorInput);
+  if (controlledCodRequested(actor.storeId)) {
+    // Nested transaction/savepoint makes late permit/target failure roll back
+    // ALL order effects before an outer route can translate it into a notice.
+    return tx.transaction(async (sp) => confirm(sp, actorInput, input));
+  }
+  return confirm(tx, actorInput, input);
+}
+
+async function confirm(tx: Executor, actorInput: unknown, input: {
+  checkoutKey: unknown; expectedVersion: unknown; now?: Date;
+}): Promise<ConfirmedCheckout> {
+  const actor = assertBuyerActor(actorInput);
   const checkoutKey = assertCheckoutKeyToken(input.checkoutKey);
   const expectedVersion = assertQuoteVersion(input.expectedVersion);
   const now = input.now ?? new Date();
@@ -117,10 +131,19 @@ export async function confirmCheckoutTx(
   );
 
   const existing = await loadOrderByCheckoutKey(tx, actor, checkoutKey);
-  if (existing) return { order: existing, replayed: true };
+  if (existing) {
+    const marked = await isControlledOrder(tx, actor.storeId, existing.id);
+    if (marked || controlledCodRequested(actor.storeId)) {
+      if (!marked || !controlledCodRequested(actor.storeId)) denyControlledCod();
+      const { store } = await loadCheckoutPolicy(tx, actor.storeId, { lock: true });
+      const p = await checkoutIntake(tx, actorInput, actor, store, existing.id);
+      if (!p || p.bound_quote_id !== existing.quoteId || existing.quoteVersion !== expectedVersion) denyControlledCod();
+    }
+    return { order: existing, replayed: true };
+  }
 
   const { store, policy, wallet } = await loadCheckoutPolicy(tx, actor.storeId, { lock: true });
-  assertOrderIntakeOpen(store);
+  const permit = await checkoutIntake(tx, actorInput, actor, store);
 
   const [head] = await tx
     .select({ id: checkoutQuotes.id, cartId: checkoutQuotes.cartId })
@@ -169,6 +192,10 @@ export async function confirmCheckoutTx(
   if (quote.checkoutKey !== checkoutKey || quote.cartRevision !== cart.revision ||
       quote.orderIntakeRevision !== store.orderIntakeRevision) {
     throw new AppError("checkout_stale", 409);
+  }
+  if (permit) {
+    if (permit.bound_quote_id !== quote.id) denyControlledCod();
+    assertControlledQuote(permit, quote);
   }
   assertCheckoutCanConfirm({ cart, quote, policy });
   if (!pickupWalletMatchesQuote(quote, wallet)) throw new AppError("checkout_stale", 409);
@@ -409,7 +436,9 @@ export async function confirmCheckoutTx(
     now,
   });
 
-  await enqueueOrderPlacedTx(tx, { order, now });
+  const placed = await enqueueOrderPlacedTx(tx, { order, now });
+  if (permit && (!placed || placed.targetId !== permit.notification_target_id ||
+      placed.targetGeneration !== permit.target_generation)) denyControlledCod();
 
   await tx
     .update(checkoutQuotes)
@@ -440,6 +469,7 @@ export async function confirmCheckoutTx(
       and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)),
     );
 
+  if (permit) await consumeControlledPermit(tx, permit, quote.id, order.id);
   return { order, replayed: false };
 }
 
@@ -454,7 +484,7 @@ export async function confirmCheckout(
     if (isUniqueViolation(error)) {
       const key = typeof input.checkoutKey === "string" ? input.checkoutKey : "";
       const existing = await loadOrderByCheckoutKey(db, actor, key);
-      if (existing) return { order: existing, replayed: true };
+      if (existing && !controlledCodRequested(existing.storeId) && !await isControlledOrder(db, existing.storeId, existing.id)) return { order: existing, replayed: true };
     }
     throw error;
   }

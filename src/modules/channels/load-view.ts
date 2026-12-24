@@ -1,3 +1,5 @@
+import { controlledCodRequested } from "../controlled-cod";
+import { visibleControlledReview } from "./controlled-cod-witness";
 import { displaySnapshotName, quoteNameSnapshot } from "@/shared/product-name-snapshot";
 import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
@@ -216,10 +218,14 @@ export async function loadChannelView(
     const quotedZone = loadedQuote?.zoneId
       ? zones.find((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
       : undefined;
+    const pilotReview = controlledCodRequested(storefront.id);
+    const admissionCurrent = pilotReview && loadedQuote
+      ? await visibleControlledReview(executor, storefront.id, session.buyerId, session.connectionId, loadedQuote.id)
+      : !pilotReview && (orderIntakeRevision === undefined || loadedQuote?.orderIntakeRevision === orderIntakeRevision);
     const quote =
       loadedQuote?.status === "pending" &&
       loadedQuote.cartRevision === cart.cart?.revision &&
-      (orderIntakeRevision === undefined || loadedQuote.orderIntakeRevision === orderIntakeRevision) &&
+      admissionCurrent &&
       isQuoteCurrent(loadedQuote, policy) &&
       pickupWalletMatchesQuote(loadedQuote, wallet) &&
       (pickup || loadedQuote.otherAreaSelected === true || isDeliveryZoneAllowed(policy, quotedZone ?? null))
@@ -291,7 +297,7 @@ export async function loadChannelView(
               : selectedZone.nameEn
             : null,
         paymentMethod,
-        paymentMethods: [...policy.payments.availableMethods],
+        paymentMethods: pilotReview ? policy.payments.availableMethods.filter((m) => m === "cod") : [...policy.payments.availableMethods],
         quantityLimitExceeded: quantityLimitExceeded(cart.items, policy) !== null,
         hideZoneChooser: !pickup && !buyerChoosesArea,
         otherAreaSelected,
