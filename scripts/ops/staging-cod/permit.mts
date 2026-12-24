@@ -109,7 +109,7 @@ async function main() {
           current_database() as db, (select ssl from pg_stat_ssl where pid=pg_backend_pid()) as tls`;
         if (ident.login!==pin.role || ident.role!==pin.role || ident.db!==pin.database || ident.tls!==true) fail();
         const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,
-          ${JSON.stringify(spec)}::jsonb,${approved}::text) as result`;
+          ${tx.json(spec)}::jsonb,${approved}::text) as result`;
         const x=row.result as { state:string; digest:string };
         if (!x || !digest.test(x.digest) || !["issue","issued","already_issued","revoke","revoked","already_revoked"].includes(x.state)) fail();
         return x;

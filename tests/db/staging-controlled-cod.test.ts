@@ -439,7 +439,7 @@ test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" |
       options=mode.startsWith("plan-")?"isolation level serializable read only":"isolation level serializable read write") =>
       opDb.begin(options, async tx=>{
         const [r]=await tx<{result:Result}[]>`select nokmel_private.stage_cod_operator(
-          ${mode}::text,${JSON.stringify(spec)}::jsonb,${digest}::text) as result`;
+          ${mode}::text,${tx.json(spec)}::jsonb,${digest}::text) as result`;
         return r.result;
       });
     // Even the DB-owning fixture identity may not use the operator entrypoint.
