@@ -181,6 +181,24 @@ test("provisions two encrypted child bots, resumes failed installation and handl
     const status = storefront ? await getTelegramChannelStatus(db, f.owner, req.storeId)
       : await getNotificationBotStatus(db, f.owner, req.storeId);
     const id = ("connection" in status ? status.connection : status.bot)!.id;
+    // A historical child binding must not disclose a confirmation link just
+    // because its prior verification and unexpired challenge are still present.
+    const pendingTable = storefront ? channelConnections : notificationBots;
+    const readPending = () => storefront ? getTelegramChannelStatus(db, f.owner, req.storeId)
+      : getNotificationBotStatus(db, f.owner, req.storeId);
+    for (const stale of [
+      { providerBotId: "9140192605", botUsername: username },
+      { providerBotId: String(botId), botUsername: "Nokmelnotif_Bot" },
+    ]) {
+      await db.update(pendingTable).set(stale).where(eq(pendingTable.id, id));
+      const pending = await readPending();
+      expect(pending.attempt!.deepLink).toBeNull();
+      expect(("connection" in pending ? pending.connection : pending.bot)!.id).toBe(id);
+      expect(("connection" in pending ? pending.connection : pending.bot)!.botUsername).toBeNull();
+      if (!storefront) await expect(resumeManagedNotificationLink(db, f.owner, req.storeId, pending.attempt!.id)).rejects.toMatchObject({ status: 409 });
+    }
+    await db.update(pendingTable).set({ providerBotId: String(botId), botUsername: username }).where(eq(pendingTable.id, id));
+    expect((await readPending()).attempt!.deepLink).toBe(status.attempt!.deepLink);
     const childProof = (sender: number) => ({
       secretHeader: installed.secretToken, rawBody: Buffer.from(JSON.stringify({
         update_id: ++updateId, message: message(sender, { text: `/start ${challenge(status.attempt!.deepLink)}` }),

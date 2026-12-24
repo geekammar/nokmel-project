@@ -1,4 +1,4 @@
-import { isManagerIdentity } from "./manager-identities";
+import { isManagerChildRow, isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
@@ -56,7 +56,7 @@ export type StartedTelegramLink = {
 };
 
 function linkFor(connection: ChannelConnection, attempt: ChannelLinkAttempt): string | null {
-  if (!connection.botUsername || !attempt.secretCiphertext) return null;
+  if (isManagerChildRow(connection) || !connection.botUsername || !attempt.secretCiphertext) return null;
   if (attempt.state !== "awaiting_telegram" && attempt.state !== "candidate_recorded") return null;
   try {
     const secret = decryptChannelSecret(attempt.secretCiphertext);

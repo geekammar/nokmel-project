@@ -94,9 +94,10 @@ async function call(
   payload: Record<string, unknown>,
   photo?: Blob | Blob[],
   classifyDelivery = false,
+  lane: "child" | "manager" = "child",
 ): Promise<unknown> {
   requireTelegramNetwork();
-  await assertStagingTelegramTransport(token, method, payload);
+  await assertStagingTelegramTransport(token, method, payload, lane);
   let form: FormData | undefined;
   if (photo) {
     form = new FormData();
@@ -216,7 +217,7 @@ function sendOptions(input: TelegramSendMessage): Record<string, unknown> {
   };
 }
 
-function sendMessage(input: TelegramSendMessage, classifyDelivery: boolean) {
+function sendMessage(input: TelegramSendMessage, classifyDelivery: boolean, lane: "child" | "manager" = "child") {
   const heading = input.entities?.[0];
   const headingLength = input.text.split("\n", 1)[0].length;
   // Classified delivery accepts one bounded, literal heading. User text remains plain.
@@ -241,13 +242,13 @@ function sendMessage(input: TelegramSendMessage, classifyDelivery: boolean) {
       disable_web_page_preview: true,
     }),
     ...sendOptions(input),
-  }, undefined, classifyDelivery);
+  }, undefined, classifyDelivery, lane);
 }
 
-export function createTelegramProvider(): TelegramProvider {
+function buildTelegramProvider(readAndNoticeLane: "child" | "manager"): TelegramProvider {
   return {
     async getMe(input) {
-      const result = await call(input.token, "getMe", {});
+      const result = await call(input.token, "getMe", {}, undefined, false, readAndNoticeLane);
       if (!result || typeof result !== "object" || Array.isArray(result)) {
         throw new TelegramProviderError("provider_rejected");
       }
@@ -262,7 +263,7 @@ export function createTelegramProvider(): TelegramProvider {
       }
     },
     async getWebhookUrl(input) {
-      const result = await call(input.token, "getWebhookInfo", {});
+      const result = await call(input.token, "getWebhookInfo", {}, undefined, false, readAndNoticeLane);
       if (!result || typeof result !== "object" || !("url" in result) || typeof result.url !== "string") {
         throw new TelegramProviderError("provider_rejected");
       }
@@ -286,7 +287,7 @@ export function createTelegramProvider(): TelegramProvider {
       if (result !== true) throw new TelegramProviderError("ambiguous");
     },
     async sendMessage(input) {
-      const result = await sendMessage(input, false);
+      const result = await sendMessage(input, false, readAndNoticeLane);
       return { messageId: messageIdOf(result) };
     },
     async sendClassifiedMessage(input) {
@@ -378,6 +379,7 @@ export function createTelegramProvider(): TelegramProvider {
         throw new TelegramProviderError("provider_rejected");
       }
       requireTelegramNetwork();
+      await assertStagingTelegramTransport(input.token, "getFile", { file_id: input.fileId });
       let response: Response;
       try {
         response = await fetch(`${API_ORIGIN}/file/bot${input.token}/${filePath}`, {
@@ -419,10 +421,23 @@ export function createTelegramProvider(): TelegramProvider {
   };
 }
 
+/** Default for every stored or supplied child credential. */
+export function createTelegramProvider(): TelegramProvider { return buildTelegramProvider("child"); }
+
+/** Only trusted registrar diagnostics and manager-originated owner notices receive this surface. */
+export function createTelegramManagerAccount() {
+  const { getMe, getWebhookUrl, sendMessage } = buildTelegramProvider("manager");
+  return { getMe, getWebhookUrl, sendMessage };
+}
+
+function managerCall(token: string, method: string, payload: Record<string, unknown>) {
+  return call(token, method, payload, undefined, false, "manager");
+}
+
 export function createTelegramManagerProvider(): TelegramManagerProvider {
   return {
     async setManagerWebhook({ token, url, secretToken }) {
-      const result = await call(token, "setWebhook", {
+      const result = await managerCall(token, "setWebhook", {
         url,
         secret_token: secretToken,
         allowed_updates: ["message", "managed_bot"],
@@ -432,7 +447,7 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
       if (result !== true) throw new TelegramProviderError("ambiguous");
     },
     async requestManagedBot({ token, chatId, text, label, requestId, suggestedName, suggestedUsername }) {
-      const result = await call(token, "sendMessage", {
+      const result = await managerCall(token, "sendMessage", {
         chat_id: chatId,
         text,
         reply_markup: {
@@ -453,11 +468,11 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
     async restrictManagedBotToOwner({ token, botId }) {
       const id = Number(assertTelegramProviderUserId(botId, "botId"));
       if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
-      const changed = await call(token, "setManagedBotAccessSettings", {
+      const changed = await managerCall(token, "setManagedBotAccessSettings", {
         user_id: id, is_access_restricted: true, added_user_ids: [],
       });
       if (changed !== true) throw new TelegramProviderError("ambiguous");
-      const result = await call(token, "getManagedBotAccessSettings", { user_id: id });
+      const result = await managerCall(token, "getManagedBotAccessSettings", { user_id: id });
       const settings = result as { is_access_restricted?: unknown; added_users?: unknown } | null;
       if (!settings || settings.is_access_restricted !== true ||
         (settings.added_users !== undefined && (!Array.isArray(settings.added_users) || settings.added_users.length !== 0))) {
@@ -467,7 +482,7 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
     async getManagedBotToken({ token, botId }) {
       const id = Number(assertTelegramProviderUserId(botId, "botId"));
       if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
-      const result = await call(token, "getManagedBotToken", { user_id: id });
+      const result = await managerCall(token, "getManagedBotToken", { user_id: id });
       try {
         return assertBotToken(result);
       } catch {

@@ -1,4 +1,4 @@
-import { isManagerIdentity } from "./manager-identities";
+import { isManagerChildRow, isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
@@ -129,7 +129,7 @@ function deepLinkFor(
   bot: NotificationBot,
   attempt: NotificationBotAttempt,
 ): string | null {
-  if (!bot.botUsername || !attempt.secretCiphertext) return null;
+  if (isManagerChildRow(bot) || !bot.botUsername || !attempt.secretCiphertext) return null;
   if (attempt.state !== "awaiting_telegram" && attempt.state !== "candidate_recorded") {
     return null;
   }
@@ -203,6 +203,7 @@ export async function loadNotificationBotForTarget(
 }
 
 export function notificationBotToken(bot: NotificationBot): string {
+  if (isManagerChildRow(bot)) throw new AppError("notification_bot_taken", 409);
   return decryptChannelSecret(bot.botTokenCiphertext);
 }
 
@@ -229,7 +230,7 @@ async function botView(
       id: bot.id,
       status: bot.status,
       generation: bot.generation,
-      botUsername: bot.botUsername,
+      botUsername: isManagerChildRow(bot) ? null : bot.botUsername,
       providerBotId: bot.providerBotId,
       linkedTelegramUsername: bot.linkedTelegramUsername,
       activatedAt: bot.activatedAt,

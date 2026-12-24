@@ -1,7 +1,7 @@
 import { stagingManagedEnrollment } from "../src/shared/staging-managed";
 import { registrationIngressProbes, stageRegistrationDecision } from "../src/shared/staging-telegram-registration";
 import { randomBytes } from "node:crypto";
-import { createTelegramManagerProvider, createTelegramProvider } from "../src/modules/channels/telegram-api";
+import { createTelegramManagerProvider, createTelegramManagerAccount } from "../src/modules/channels/telegram-api";
 import { managedBotConfig, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "../src/modules/channels/managed-bot-config";
 import type { TelegramProvider } from "../src/modules/channels/telegram-provider";
 
@@ -79,7 +79,7 @@ async function main() {
   const apply = args[0] === "--apply" || stageApply;
   const diagnose = args[0] === "--diagnose";
   const managerProvider = createTelegramManagerProvider();
-  const provider = createTelegramProvider();
+  const provider = createTelegramManagerAccount();
 
   if (diagnose) {
     printDiagnostic(await diagnoseManagers(provider));

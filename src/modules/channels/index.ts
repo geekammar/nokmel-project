@@ -34,7 +34,7 @@ export {
   type TelegramKeyboard,
 } from "./telegram-provider";
 export { LINK_ATTEMPT_TTL_MS, WEBHOOK_BODY_MAX_BYTES } from "./validation";
-export { createTelegramManagerProvider } from "./telegram-api";
+export { createTelegramManagerProvider, createTelegramManagerAccount } from "./telegram-api";
 export { managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery } from "./managed-bot-provisioning";
 export {
   managedBotPurpose, managedBotUsername, managedBotsEnabled, telegramWebhookOrigin,

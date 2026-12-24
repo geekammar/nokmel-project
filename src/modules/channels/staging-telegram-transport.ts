@@ -1,3 +1,4 @@
+import { isManagerIdentity, isStageManager } from "./manager-identities";
 import { eq } from "drizzle-orm";
 import { channelConnections, notificationBots } from "@/db/schema";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
@@ -10,14 +11,23 @@ const readMethods = new Set(["getMe", "getWebhookInfo"]);
 
 /** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
  * Stage credentials to Telegram, including through a background job. */
-export async function assertStagingTelegramTransport(token: string, method: string, payload: Record<string, unknown>) {
-  // The network boundary does not inherit the local fake-provider fixture
-  // exception: any Stage deployment intent still requires dedicated pins.
-  if (!hasStageManagedPolicy() && process.env.NOKMEL_DEPLOYMENT_ENV !== "staging") return;
+export async function assertStagingTelegramTransport(
+  token: string, method: string, payload: Record<string, unknown>, lane: "child" | "manager" = "child",
+) {
   const deny = () => { throw new TelegramProviderError("provider_unavailable"); };
+  const botId = token.split(":")[0]?.trim();
+  // Credentials loaded from a historical child row are never manager authority.
+  // A manager's numeric provider ID survives token rotation and absent flags.
+  if (lane === "child" && isManagerIdentity(botId)) return deny();
+  if (!hasStageManagedPolicy() && process.env.NOKMEL_DEPLOYMENT_ENV !== "staging") {
+    if (isStageManager(botId)) return deny();
+    return;
+  }
   let managers;
   try { managers = stagingManagerDiagnosticsConfig(); } catch { return deny(); }
   const managerPurpose = (["storefront", "merchant"] as const).find(purpose => managers[purpose].token === token);
+  if (lane === "manager" && !managerPurpose) return deny();
+  if (lane === "child" && managerPurpose) return deny();
   if (managerPurpose && readMethods.has(method)) return;
   const scope = stagingManagedEnrollment();
   if (!scope || !managedBotsEnabled()) return deny();
@@ -37,7 +47,6 @@ export async function assertStagingTelegramTransport(token: string, method: stri
         payload.is_access_restricted !== true || !Array.isArray(payload.added_user_ids) || payload.added_user_ids.length)) return deny();
     return;
   }
-  const botId = token.split(":")[0];
   let purpose: ManagedBotPurpose | undefined;
   for (const candidate of ["storefront", "merchant"] as const) {
     if (await stagingChildProof(db, candidate, botId)) {

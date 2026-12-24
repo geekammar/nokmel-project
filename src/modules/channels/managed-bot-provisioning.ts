@@ -152,6 +152,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     return { kind: "live", attempt: next } as const;
   });
   if (result.kind === "none") return null;
+  if (isManagerIdentity(result.attempt.childBotId, result.attempt.suggestedUsername)) return null;
   if (result.kind === "recover") {
     return { ...ownerView(result.attempt, manager.username), managerLink: null, recover: true };
   }

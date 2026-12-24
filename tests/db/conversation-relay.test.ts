@@ -12,6 +12,7 @@ import * as schema from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import {
   activeNotificationBot, activeStoreBot, handleNotificationBotWebhook, handleTelegramWebhook, loadConversationRouteReadiness,
+  getTelegramChannelStatus, getNotificationBotStatus,
   runTelegramConversationWorker, TelegramProviderError, updateConversationPairing, type TelegramProvider,
 } from "../../src/modules/channels";
 import { conversationTitlePrefix } from "../../src/modules/channels/conversations/relay-copy";
@@ -902,4 +903,46 @@ test("C19/C20: flag off retains Compact My Orders and the existing external cont
   expect(keyboard?.flat().some((button) => button.callbackData?.startsWith("cv:"))).toBe(false);
   expect(await runTelegramConversationWorker(db, provider)).toBeUndefined();
   expect(await db.select().from(conversations)).toEqual([]);
+});
+
+test("historical child records with a reserved identity are unavailable to pairing, ingress and a queued delivery", async () => {
+  const { first, second } = fixture;
+  vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "false");
+  // Queue while eligible, then change the synthetic old activation before dispatch.
+  scheduled = [];
+  await ask(first, "Historical quarantine fixture");
+  expect(scheduled).toHaveLength(1);
+  const childIds = ["9140192605", "9114498103"];
+  const names = ["Nokmelxyz_BOT", "Nokmelnotif_BOT"];
+  for (let i = 0; i < childIds.length; i++) {
+    const purpose = i === 0 ? "store_bot" : "notification_bot";
+    const table = i === 0 ? channelConnections : notificationBots;
+    const row = i === 0 ? first.storeBot : first.merchantBot;
+    // Keep the verified normal ID while a historical reserved username is present.
+    await db.update(table).set({ botUsername: names[i] }).where(eq(table.id, row.id));
+    await expect(updateConversationPairing(db, {
+      storeId: first.storeId, ownerUserId: first.user.id, body: { route: purpose, action: "test" },
+    }, provider)).rejects.toMatchObject({ status: 409 });
+    const actor = { userId: first.user.id, email: "fixture@example.test", isPlatformAdmin: false, sessionId: randomUUID(), csrfTokenHash: "fixture", sessionExpiresAt: new Date(Date.now() + 60_000) };
+    if (i === 0) {
+      const status = await getTelegramChannelStatus(db, actor, first.storeId);
+      expect(status.connection).toMatchObject({ id: row.id, buyerLink: null, botUsername: null });
+    } else {
+      const status = await getNotificationBotStatus(db, actor, first.storeId);
+      expect(status.bot).toMatchObject({ id: row.id, botUsername: null });
+    }
+    const pending = attempts.length;
+    expect(await message(first, merchantId, "/start", { merchantBot: i === 1 })).toBe("ignored");
+    expect(attempts).toHaveLength(pending);
+  }
+  const initial = attempts.length;
+  await scheduled[0]();
+  expect(attempts).toHaveLength(initial);
+  // Renamed historical rows are still quarantined by their immutable numeric ID.
+  for (const [table, row, index] of [[channelConnections, first.storeBot, 0], [notificationBots, first.merchantBot, 1]] as const) {
+    await db.update(table).set({ botUsername: "unreserved_fixture_bot", providerBotId: childIds[index] }).where(eq(table.id, row.id));
+    expect(await message(first, merchantId, "/start", { merchantBot: index === 1 })).toBe("ignored");
+  }
+  // Independent ordinary child remains operational on this same non-Stage fixture.
+  expect(await message(second, second.buyers[0].providerUserId, "/start")).toBe("processed");
 });

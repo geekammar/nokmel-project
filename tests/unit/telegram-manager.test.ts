@@ -1,6 +1,6 @@
 import { managedBotConfig, managedBotUsername, managedBotsEnabled } from "../../src/modules/channels/managed-bot-config";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createTelegramManagerProvider } from "../../src/modules/channels/telegram-api";
+import { createTelegramManagerAccount, createTelegramManagerProvider, createTelegramProvider } from "../../src/modules/channels/telegram-api";
 import { diagnoseManagers } from "../../scripts/register-telegram-managers";
 import { TelegramProviderError } from "../../src/modules/channels/telegram-provider";
 
@@ -237,4 +237,32 @@ it("refuses swapped Stage purposes, a renamed bot with a reserved ID, or any leg
   }
   expect(provider.getMe).not.toHaveBeenCalled();
   expect(provider.getWebhookUrl).not.toHaveBeenCalled();
+});
+
+it("quarantines both reserved credentials at actual physical entry points outside Stage, including disabled-manager reads", async () => {
+  const network = vi.fn(async () => Response.json({ ok: true, result: { message_id: 8 } }));
+  vi.stubGlobal("fetch", network);
+  vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "false");
+  const child = createTelegramProvider();
+  for (const id of ["9140192605", "9114498103"]) {
+    const token = id + ":" + "X".repeat(35);
+    await expect(child.getMe({ token })).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(child.sendMessage({ token, chatId: "42", text: "fixture" })).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(createTelegramManagerAccount().getWebhookUrl({ token })).rejects.toMatchObject({ code: "provider_unavailable" });
+  }
+  expect(network).not.toHaveBeenCalled();
+  await expect(child.sendMessage({ token: "55555:" + "X".repeat(35), chatId: "42", text: "fixture" })).resolves.toEqual({ messageId: 8 });
+  expect(network).toHaveBeenCalledTimes(1);
+});
+
+it("inside protected Stage the same reserved credential is valid only on the explicit manager lane", async () => {
+  const env = stageManagerEnvironment();
+  const token = env.NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN;
+  const fakeNetwork = vi.fn(async () => Response.json({ ok: true, result: { url: "" } }));
+  vi.stubGlobal("fetch", fakeNetwork);
+  await expect(createTelegramProvider().getWebhookUrl({ token })).rejects.toMatchObject({ code: "provider_unavailable" });
+  await expect(createTelegramManagerAccount().getWebhookUrl({ token: "9140192605:" + "Z".repeat(35) })).rejects.toMatchObject({ code: "provider_unavailable" });
+  expect(fakeNetwork).not.toHaveBeenCalled();
+  await expect(createTelegramManagerAccount().getWebhookUrl({token})).resolves.toBe("");
+  expect(fakeNetwork).toHaveBeenCalledTimes(1);
 });

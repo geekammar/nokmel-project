@@ -1,3 +1,4 @@
+import { activeStoreBot } from "./existing-owner-proof";
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
 import {
@@ -42,7 +43,7 @@ async function resolveDestination(tx: Transaction, job: DeliveryClaim) {
   const rows = await loadRelayBots(tx, job.storeId);
   const row = merchant.route === "notification_bot" ? rows?.notificationBot : rows?.storeBot;
   if (!rows || !row || row.id !== merchant.botId) return null;
-  return { ...merchant, ciphertext: row.botTokenCiphertext, locale: rows.store.locale, merchant, storeBotUsername: rows.storeBot?.botUsername };
+  return { ...merchant, ciphertext: row.botTokenCiphertext, locale: rows.store.locale, merchant, storeBotUsername: rows.storeBot ? activeStoreBot(rows.storeBot)?.username : undefined };
 }
 
 async function finishUnavailable(db: Database, job: DeliveryClaim) {

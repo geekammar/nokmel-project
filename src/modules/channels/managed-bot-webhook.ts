@@ -94,6 +94,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
   secretHeader: string | undefined;
   rawBody: Buffer;
   managerProvider: TelegramManagerProvider;
+  managerNotice?: Pick<TelegramProvider, "sendMessage">;
   provider: TelegramProvider;
   now?: Date;
 }) {
@@ -519,7 +520,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const ar = destination.locale === "ar";
       try {
         const origin = assertAppOrigin(process.env.APP_ORIGIN);
-        await input.provider.sendMessage({
+        // A caller without a manager-notice client stays in the default child lane (fail closed).
+        await (input.managerNotice ?? input.provider).sendMessage({
           token: manager.token,
           chatId: event.userId,
           text: ar ? "تم إنشاء البوت. ارجع إلى نكمل لإكمال الربط." : "Bot created. Return to Nokmel to finish linking.",
