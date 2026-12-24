@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
@@ -83,6 +84,7 @@ export async function startTelegramBotLink(
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
   const botToken = assertBotToken(input.botToken);
+  if (isManagerIdentity(botToken.split(":")[0])) throw new AppError("channel_bot_taken", 409);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
   const stage = hasStageManagedPolicy();

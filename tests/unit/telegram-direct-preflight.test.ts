@@ -24,9 +24,9 @@ function stubDirect() {
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
     NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
-    RENDER_SERVICE_ID: "srv-fixture",
-    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-fixture",
-    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-fixture",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
     APP_ORIGIN: origin,
     NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: origin,
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
@@ -39,10 +39,10 @@ function stubDirect() {
     NOKMEL_STAGING_MANAGED_OWNER_ID: owner,
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "111",
     NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "222",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `10001:${"A".repeat(35)}`,
-    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `10002:${"B".repeat(35)}`,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `9140192605:${"A".repeat(35)}`,
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `9114498103:${"B".repeat(35)}`,
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: sf,
     NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: merchant,
     CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -61,8 +61,8 @@ function stubDisabled() {
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
     NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
-    RENDER_SERVICE_ID: "srv-fixture",
-    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-fixture",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "false",
     TELEGRAM_MANAGED_BOTS_ENABLED: "false",
     NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: undefined,
@@ -82,12 +82,12 @@ function providerMock(opts: {
   const getMe = vi.fn<TelegramProvider["getMe"]>(async ({ token }) => {
     const id = token.split(":")[0];
     if (opts.identity) return opts.identity(id);
-    return { id, username: id === "10001" ? "stagesales_bot" : "stageassistant_bot", canManageBots: true };
+    return { id, username: id === "9140192605" ? "nokmelxyz_bot" : "nokmelnotif_bot", canManageBots: true };
   });
   const getWebhookUrl = vi.fn<TelegramProvider["getWebhookUrl"]>(async ({ token }) => {
     const id = token.split(":")[0];
     if (opts.webhookUrl) return opts.webhookUrl(id);
-    return `${origin}/api/channels/managed/telegram/${id === "10001" ? "storefront" : "merchant"}/webhook`;
+    return `${origin}/api/channels/managed/telegram/${id === "9140192605" ? "storefront" : "merchant"}/webhook`;
   });
   return { getMe, getWebhookUrl };
 }
@@ -285,9 +285,9 @@ describe("preflight CLI exit codes and labels", () => {
       NOKMEL_DEPLOYMENT_ENV: "staging",
       NOKMEL_STAGING_ACCESS_ENABLED: "true",
       NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
-      RENDER_SERVICE_ID: "srv-fixture",
-      NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-fixture",
-      NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-fixture",
+      RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+      NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+      NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
       APP_ORIGIN: origin,
       NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: relayOrigin,
       NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
@@ -295,10 +295,10 @@ describe("preflight CLI exit codes and labels", () => {
       NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: edge,
       NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "111",
       NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "222",
-      NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-      NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-      NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `10001:${"A".repeat(35)}`,
-      NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `10002:${"B".repeat(35)}`,
+      NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+      NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+      NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `9140192605:${"A".repeat(35)}`,
+      NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `9114498103:${"B".repeat(35)}`,
       NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: sf,
       NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: merchant,
       CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),

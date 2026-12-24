@@ -18,7 +18,7 @@ import { createDisposableDatabase, openDatabase, type DisposableDatabase } from 
 
 const app = "https://direct-test.onrender.com";
 const secrets = { storefront: "S".repeat(43), merchant: "M".repeat(43) };
-const managers = { storefront: `10001:${"A".repeat(35)}`, merchant: `10002:${"B".repeat(35)}` };
+const managers = { storefront: `9140192605:${"A".repeat(35)}`, merchant: `9114498103:${"B".repeat(35)}` };
 let disposable: DisposableDatabase;
 let db: Database;
 let close: () => Promise<void>;
@@ -57,9 +57,9 @@ function stubDirectStage(storeId: string, ownerId: string) {
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
     NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
-    RENDER_SERVICE_ID: "srv-test",
-    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
-    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-test",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
     APP_ORIGIN: app,
     NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: app,
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
@@ -71,8 +71,8 @@ function stubDirectStage(storeId: string, ownerId: string) {
     NOKMEL_STAGING_MANAGED_OWNER_ID: ownerId,
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "42",
     NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "77",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
     NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: managers.storefront,
     NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managers.merchant,
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,

@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { and, eq, isNull } from "drizzle-orm";
 import { managedBotAttempts } from "@/db/schema";
 import type { Executor } from "@/db/types";
@@ -7,6 +8,7 @@ import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 
 /** Only an authenticated, non-revoked manager challenge binding can admit a Stage child. */
 export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
+  if (isManagerIdentity(botId)) return false;
   const scope = stagingManagedEnrollment();
   if (!scope) return false;
   let manager;

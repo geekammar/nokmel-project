@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { channelConnections, notificationBots, providerBotClaims } from "@/db/schema";
@@ -18,30 +19,6 @@ export type ClaimReservation = {
   priorPhase: ProviderBotClaimPhase | "none";
   priorUnresolved: boolean;
 };
-
-/**
- * Numeric Telegram bot IDs of the configured manager identities.
- *
- * Manager credentials are never fetched through `managedBotConfig` here: manual
- * linking must keep working while managed bots are disabled, and a claim must
- * never fail because of an unrelated configuration error. The IDs are derived
- * defensively from the raw environment tokens.
- */
-export function configuredManagerBotIds(): Set<string> {
-  const ids = new Set<string>();
-  for (const name of [
-    "TELEGRAM_STOREFRONT_MANAGER_TOKEN",
-    "TELEGRAM_MERCHANT_MANAGER_TOKEN",
-    "NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN",
-    "NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN",
-  ] as const) {
-    const token = process.env[name]?.trim();
-    if (!token) continue;
-    const botId = token.split(":")[0];
-    if (/^\d{5,20}$/.test(botId ?? "")) ids.add(botId as string);
-  }
-  return ids;
-}
 
 /**
  * Canonical SHA-256 fingerprint of the complete Telegram `setWebhook` mutation
@@ -132,7 +109,7 @@ export async function prepareTargetRowClaim(
   let canReuseExactConfig = false;
 
   if (input.incomingBotId && /^[0-9]{1,20}$/.test(input.incomingBotId)) {
-    if (configuredManagerBotIds().has(input.incomingBotId)) {
+    if (isManagerIdentity(input.incomingBotId)) {
       throw new AppError(taken, 409);
     }
 
@@ -379,7 +356,7 @@ export async function reserveProviderBotClaim(
     throw new AppError(taken, 409);
   }
   // Neither manager identity may ever be claimed as a child bot.
-  if (configuredManagerBotIds().has(input.providerBotId)) {
+  if (isManagerIdentity(input.providerBotId, input.botUsername)) {
     throw new AppError(taken, 409);
   }
 

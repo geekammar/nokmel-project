@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
@@ -102,7 +103,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     throw new AppError("webhook_unauthorized", 401);
   }
   const originalEvent = parseManagedBotUpdate(input.rawBody);
-  if (!originalEvent) return;
+  if (!originalEvent || (originalEvent.type !== "start" && isManagerIdentity(originalEvent.botId, originalEvent.username))) return;
   const stage = stagingManagedEnrollment();
   if (hasStageManagedPolicy() && (!stage || (originalEvent.type !== "updated" && originalEvent.userId !== stage.ownerTelegramId))) return;
   let resolvedEvent = originalEvent;
@@ -488,7 +489,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           event.createdAt.getTime() >= Math.floor(only.createdAt.getTime() / 1000) * 1000 &&
           event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
       }
-      if (!candidate || event.botId === manager.botId ||
+      if (!candidate ||
           !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
 
       const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
