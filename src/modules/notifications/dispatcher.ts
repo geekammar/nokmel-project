@@ -1,3 +1,4 @@
+import { historicalCodScope, ROOH_COD_STORE } from "../controlled-cod";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Database, Executor, Transaction } from "@/db/types";
 import {
@@ -65,6 +66,9 @@ async function claimEvents(
       .from(notificationEvents)
       .where(
         and(
+          !scope && historicalCodScope(ROOH_COD_STORE)
+            ? sql`not exists (select 1 from public.staging_cod_permits p where p.store_id=${notificationEvents.storeId} and ${notificationEvents.aggregateType}='order' and p.consumed_order_id=${notificationEvents.aggregateId})`
+            : undefined,
           ...(scope ? [eq(notificationEvents.storeId, scope.storeId), eq(notificationEvents.id, scope.eventId),
             eq(notificationEvents.aggregateType, "order"), eq(notificationEvents.aggregateId, scope.orderId),
             eq(notificationEvents.eventType, "order.placed"), eq(notificationEvents.dedupeKey, `order.placed:${scope.orderId}`)] : []),
@@ -328,7 +332,9 @@ export async function dispatchBuyerIntents(
     const candidates = await tx
       .select()
       .from(notificationIntents)
-      .where(buyerIntentReady(input.now))
+      .where(and(buyerIntentReady(input.now), historicalCodScope(ROOH_COD_STORE)
+        ? sql`not exists (select 1 from public.staging_cod_permits p where p.store_id=${notificationIntents.storeId} and p.consumed_order_id=${notificationIntents.orderId})`
+        : undefined))
       .orderBy(asc(notificationIntents.createdAt), asc(notificationIntents.id))
       .limit(limit)
       .for("update", { skipLocked: true });

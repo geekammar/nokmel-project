@@ -1,3 +1,5 @@
+import { controlledCodRequested, isControlledQuote } from "../controlled-cod";
+import { visibleControlledReview } from "./controlled-cod-witness";
 import { displaySnapshotName, quoteNameSnapshot } from "@/shared/product-name-snapshot";
 import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
 import type { Executor } from "@/db/types";
@@ -69,6 +71,7 @@ export async function loadChannelView(
   storefront: PublicStorefront,
   session: ChannelBuyerSession,
   contactUsername?: string | null,
+  presentationWitness?: { storeId: string; buyerId: string; connectionId: string; providerBotId: string; privateTelegramId: string },
 ): Promise<LoadedChannelView> {
   const copy = channelBotCopy[session.locale];
   const labels = resolveStorefrontLabels(storefront.storefrontLabelOverrides, session.locale);
@@ -216,10 +219,15 @@ export async function loadChannelView(
     const quotedZone = loadedQuote?.zoneId
       ? zones.find((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
       : undefined;
+    const pilotReview = controlledCodRequested(storefront.id) ||
+      !!(loadedQuote && await isControlledQuote(executor, storefront.id, loadedQuote.id));
+    const admissionCurrent = pilotReview && loadedQuote
+      ? await visibleControlledReview(executor, presentationWitness, loadedQuote)
+      : !pilotReview && (orderIntakeRevision === undefined || loadedQuote?.orderIntakeRevision === orderIntakeRevision);
     const quote =
       loadedQuote?.status === "pending" &&
       loadedQuote.cartRevision === cart.cart?.revision &&
-      (orderIntakeRevision === undefined || loadedQuote.orderIntakeRevision === orderIntakeRevision) &&
+      admissionCurrent &&
       isQuoteCurrent(loadedQuote, policy) &&
       pickupWalletMatchesQuote(loadedQuote, wallet) &&
       (pickup || loadedQuote.otherAreaSelected === true || isDeliveryZoneAllowed(policy, quotedZone ?? null))
@@ -291,7 +299,7 @@ export async function loadChannelView(
               : selectedZone.nameEn
             : null,
         paymentMethod,
-        paymentMethods: [...policy.payments.availableMethods],
+        paymentMethods: pilotReview ? policy.payments.availableMethods.filter((m) => m === "cod") : [...policy.payments.availableMethods],
         quantityLimitExceeded: quantityLimitExceeded(cart.items, policy) !== null,
         hideZoneChooser: !pickup && !buyerChoosesArea,
         otherAreaSelected,

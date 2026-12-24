@@ -1,3 +1,6 @@
+import { controlledCodRequested, isControlledOrder } from "../controlled-cod";
+import { controlledAlertAllowed } from "./controlled-cod-witness";
+import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { isManagerChildRow } from "./manager-identities";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
@@ -236,13 +239,18 @@ async function renderAndDeliverView(
   const contact = needsContact
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
-  let loaded = await loadChannelView(db, storefront, session, contact?.username);
+  const presentationWitness = connection.providerBotId && update.providerBotId === connection.providerBotId && update.buyerId === session.buyerId &&
+    update.connectionId === connection.id && session.connectionId === connection.id && update.storeId === connection.storeId
+    ? { storeId: connection.storeId, buyerId: session.buyerId, connectionId: connection.id,
+        providerBotId: connection.providerBotId, privateTelegramId: update.telegramChatId }
+    : undefined;
+  let loaded = await loadChannelView(db, storefront, session, contact?.username, presentationWitness);
   const unavailableProduct = loaded.unavailableProduct;
   if (loaded.unavailableProduct) {
     const patch = { view: "home", productId: null } as const;
     if (!(await saveView(patch))) return;
     session = { ...session, ...patch };
-    loaded = await loadChannelView(db, storefront, session, contact?.username);
+    loaded = await loadChannelView(db, storefront, session, contact?.username, presentationWitness);
   }
 
   const presentation = storefrontPresentation({
@@ -624,6 +632,13 @@ async function deliverOrderConfirmed(
     checkoutKey,
   );
   if (!order) throw new Error("Confirmed order was not found.");
+  if (controlledCodRequested(order.storeId) || await isControlledOrder(db, order.storeId, order.id)) {
+    const scope = stagingManagedEnrollment();
+    if (!scope || scope.mode !== "direct-test" || appOrigin !== scope.origin ||
+        scope.buyerTelegramId !== update.telegramChatId || session.buyerId !== order.buyerId ||
+        update.buyerId !== order.buyerId || session.connectionId !== connection.id ||
+        !await controlledAlertAllowed(db, order.storeId, order.id, connection.id)) return;
+  }
   scheduleStagingOrderPlacedAlert(db, { schedule: scheduleMerchantAlert, connection, chatId: update.telegramChatId, order, provider, appOrigin });
   const wallet = order.paymentMethod === "manual_wallet";
   const intent = wallet

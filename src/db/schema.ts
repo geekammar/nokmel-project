@@ -2443,3 +2443,56 @@ export type ManualPaymentAttempt = typeof manualPaymentAttempts.$inferSelect;
 export type ManualPaymentEvidence = typeof manualPaymentEvidence.$inferSelect;
 export type ManualPaymentReview = typeof manualPaymentReviews.$inferSelect;
 export type ManualPaymentEvent = typeof manualPaymentEvents.$inferSelect;
+
+// This is deliberately not a generic checkout override. The one approved Stage
+// permit is never reissued, deleted or auto-seeded. FK/transition/terminal
+// trigger details are defined in drizzle/0042_staging_cod_permits.sql.
+export const stagingCodPermits = pgTable("staging_cod_permits", {
+  id: uuid("id").primaryKey(),
+  storeId: uuid("store_id").notNull().unique().references(() => stores.id, { onDelete: "restrict" }),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  approvedBy: uuid("approved_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  buyerId: uuid("buyer_id").notNull(),
+  skuId: uuid("sku_id").notNull(),
+  zoneId: uuid("zone_id").notNull(),
+  unitPriceMinor: integer("unit_price_minor").notNull(),
+  shippingFeeMinor: integer("shipping_fee_minor").notNull(),
+  serviceId: text("service_id").notNull(),
+  releaseSha: text("release_sha").notNull(),
+  storefrontConnectionId: uuid("storefront_connection_id").notNull(),
+  storefrontActivatedAt: timestamp("storefront_activated_at", { withTimezone: true }).notNull(),
+  notificationTargetId: uuid("notification_target_id").notNull(),
+  targetGeneration: integer("target_generation").notNull(),
+  enrollmentApprovedAt: timestamp("enrollment_approved_at", { withTimezone: true }).notNull(),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  boundQuoteId: uuid("bound_quote_id").unique(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  consumedOrderId: uuid("consumed_order_id").unique(),
+}, (t) => [
+  check("staging_cod_permit_scope", sql`${t.storeId} = '58b86706-ffac-446d-9d2f-c79896bf08df'::uuid
+    and ${t.serviceId} = 'srv-dcj6akuc6qcc73af6skg' and ${t.releaseSha} collate pg_catalog."C" ~ '^[0-9a-f]{40}$'`),
+  check("staging_cod_permit_window", sql`isfinite(${t.approvedAt}) and isfinite(${t.expiresAt})
+    and ${t.expiresAt} > ${t.approvedAt} and ${t.expiresAt} <= ${t.approvedAt} + interval '4 hours'`),
+  check("staging_cod_permit_money", sql`${t.unitPriceMinor} > 0 and ${t.shippingFeeMinor} >= 0
+    and ${t.unitPriceMinor}::bigint + ${t.shippingFeeMinor} <= 2147483647`),
+  check("staging_cod_permit_generation", sql`${t.targetGeneration} > 0`),
+  check("staging_cod_permit_spent_pair", sql`(${t.consumedAt} is null) = (${t.consumedOrderId} is null)
+    and (${t.consumedAt} is null or (${t.boundQuoteId} is not null and
+      ${t.approvedAt} <= ${t.consumedAt} and ${t.consumedAt} < ${t.expiresAt}))`),
+  foreignKey({ name: "staging_cod_permit_buyer_fk", columns: [t.storeId,t.buyerId],
+    foreignColumns: [channelBuyers.storeId,channelBuyers.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_sku_fk", columns: [t.storeId,t.skuId],
+    foreignColumns: [productSkus.storeId,productSkus.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_zone_fk", columns: [t.storeId,t.zoneId],
+    foreignColumns: [storeShippingZones.storeId,storeShippingZones.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_connection_fk", columns: [t.storeId,t.storefrontConnectionId],
+    foreignColumns: [channelConnections.storeId,channelConnections.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_target_fk", columns: [t.storeId,t.notificationTargetId],
+    foreignColumns: [notificationTargets.storeId,notificationTargets.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_quote_fk", columns: [t.storeId,t.boundQuoteId],
+    foreignColumns: [checkoutQuotes.storeId,checkoutQuotes.id] }).onDelete("restrict"),
+  foreignKey({ name: "staging_cod_permit_order_fk", columns: [t.storeId,t.consumedOrderId],
+    foreignColumns: [orders.storeId,orders.id] }).onDelete("restrict"),
+]);

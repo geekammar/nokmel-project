@@ -77,11 +77,11 @@ export default async function MerchantOrderPage({
     primaryCommand && primaryCommand !== "review_transfer" && !commands.includes(primaryCommand) && detail.unavailable,
   ].filter((blocker): blocker is string => typeof blocker === "string");
 
-  const actionLabel = action === "collect"
+  const actionLabel = order.controlledCod && order.fulfillmentStatus === "pending" ? detail.controlledCodNext : action === "collect"
     ? (pickup ? detail.pickupHandover : detail.codCollected)
     : lateNext ? payments.review.lateTitle
       : action ? next.actions[action] : next.none;
-  const actionReason = reason === "awaiting_transfer" || reason === "refund_due"
+  const actionReason = order.controlledCod ? null : reason === "awaiting_transfer" || reason === "refund_due"
     ? null
     : pickup && (reason === "wallet_completed" || reason === "completed")
       ? detail.pickupComplete
@@ -164,6 +164,7 @@ export default async function MerchantOrderPage({
             {common.backToOrders}
           </Link>
           <h1><bdi dir="ltr">{order.orderNumber}</bdi></h1>
+          {order.controlledCod ? <p className="form-notice">{detail.controlledCod}</p> : null}
           <p className={styles.summaryTotal}>
             {common.total}: <strong><bdi>{money(order.totalMinor)}</bdi></strong>
           </p>

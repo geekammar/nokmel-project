@@ -1,3 +1,4 @@
+import { authenticatedControlledCodActor } from "./controlled-cod-witness";
 import { permitsStagingChildIngress } from "./staging-managed-proof";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/types";
@@ -276,6 +277,8 @@ export async function handleTelegramWebhook(
           now,
         );
         buyerId = resolved.buyer.id;
+        const checkoutActor = authenticatedControlledCodActor({ storeId: connection.storeId, buyerId,
+          connectionId: connection.id, providerBotId: connection.providerBotId, privateTelegramId: sender.id });
         const { widget } = storefrontPresentation({
           merchantMode: storefront.telegramStorefrontMode,
           buyerClassic: resolved.session.simpleView,
@@ -294,6 +297,7 @@ export async function handleTelegramWebhook(
             result = { patch: {}, notice: "invalid_input" as const };
           } else {
             result = await routeCallback(tx, {
+              checkoutActor,
               storeId: connection.storeId,
               locale: resolved.session.locale,
               session: resolved.session,
@@ -319,6 +323,7 @@ export async function handleTelegramWebhook(
           }
         } else if (update.message?.text) {
           result = await routeText(tx, {
+            checkoutActor,
             storeId: connection.storeId,
             updateId: update.updateId,
             buyer: resolved.buyer,

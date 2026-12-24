@@ -1,3 +1,4 @@
+import { orderDetailCopy } from "@/i18n/order-detail";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
@@ -180,7 +181,7 @@ function OrderRow({
         {!transferQueue ? (
           <p className="order-next">
             <strong>{copy.common.nextStep}:</strong>{" "}
-            {order.nextAction.action ? copy.next.actions[order.nextAction.action] : copy.next.none}
+            {order.controlledCod ? orderDetailCopy[locale].controlledCod : order.nextAction.action ? copy.next.actions[order.nextAction.action] : copy.next.none}
           </p>
         ) : null}
       </div>
@@ -201,7 +202,7 @@ function OrderRow({
         />
         <details className="order-row-more">
           <summary>{copy.list.whyStatus}</summary>
-          <p className="form-note">{copy.next.reasons[order.nextAction.reason]}</p>
+          <p className="form-note">{order.controlledCod ? orderDetailCopy[locale].controlledCod : copy.next.reasons[order.nextAction.reason]}</p>
         </details>
       </div>
     </li>

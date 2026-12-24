@@ -1,3 +1,4 @@
+import { controlledOrderId, isControlledOrder } from "../controlled-cod";
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "@/db/types";
 import {
@@ -41,6 +42,7 @@ import {
 } from "./state";
 
 export type MerchantOrderListItem = Order & {
+  controlledCod?: boolean;
   nextAction: OrderNextAction;
   needsAttention: boolean;
   paymentException: boolean;
@@ -49,6 +51,7 @@ export type MerchantOrderListItem = Order & {
 export type OrderEventView = OrderEvent & { actorEmail: string };
 
 export type MerchantOrderDetail = Order & {
+  controlledCod?: boolean;
   lines: OrderLine[];
   events: OrderEventView[];
   nextAction: OrderNextAction;
@@ -64,7 +67,7 @@ export type MerchantOrderList = {
   nextCursor: string | null;
 };
 
-function withAction(order: Order, paymentException = false): MerchantOrderListItem {
+function withAction(order: Order, paymentException = false, marker: string | null = null): MerchantOrderListItem {
   const nextAction = nextOrderAction(order.fulfillmentStatus, {
     ...order,
     paymentException,
@@ -74,6 +77,7 @@ function withAction(order: Order, paymentException = false): MerchantOrderListIt
     nextAction,
     needsAttention: nextAction.needsAttention || paymentException,
     paymentException,
+    ...(order.id === marker ? { controlledCod: true, nextAction: { ...nextAction, action: null } } : {}),
   };
 }
 
@@ -167,6 +171,7 @@ export async function loadOrderDetail(
     .where(and(eq(orderEvents.storeId, storeId), eq(orderEvents.orderId, orderId)))
     .orderBy(asc(orderEvents.createdAt), asc(orderEvents.id))
     .limit(ORDER_EVENT_PAGE_LIMIT);
+  const controlledCod = await isControlledOrder(executor, storeId, order.id);
   const payment = await loadManualPaymentSummary(executor, order);
   const nextAction = nextOrderAction(order.fulfillmentStatus, {
     ...order,
@@ -176,10 +181,12 @@ export async function loadOrderDetail(
     ...order,
     lines,
     events,
-    nextAction,
+    nextAction: controlledCod ? { ...nextAction, action: null } : nextAction,
     needsAttention: nextAction.needsAttention,
     canOperate: true,
-    availableCommands: availableOrderCommands(order.fulfillmentStatus, order, order.fulfillmentMethod),
+    controlledCod,
+    availableCommands: availableOrderCommands(order.fulfillmentStatus, order, order.fulfillmentMethod)
+      .filter((command) => !controlledCod || command === "cancel"),
     payment,
     access: { role: "member", storeStatus: "active" },
   };
@@ -257,8 +264,9 @@ export async function listMerchantOrders(
     storeId,
     items.map((order) => order.id),
   );
+  const marker = await controlledOrderId(db, storeId);
   return {
-    items: items.map((order) => withAction(order, lateOrderIds.has(order.id))),
+    items: items.map((order) => withAction(order, lateOrderIds.has(order.id), marker)),
     nextCursor,
   };
 }
@@ -289,13 +297,14 @@ export async function listOrdersNeedingAttention(
       : [];
   const merged = new Map<string, Order>();
   for (const order of [...rows, ...lateRows]) merged.set(order.id, order);
+  const marker = await controlledOrderId(db, storeId);
   return [...merged.values()]
     .sort((left, right) => {
       const time = right.createdAt.getTime() - left.createdAt.getTime();
       return time !== 0 ? time : right.id.localeCompare(left.id);
     })
     .slice(0, limit)
-    .map((order) => withAction(order, lateOrderIds.includes(order.id)));
+    .map((order) => withAction(order, lateOrderIds.includes(order.id), marker));
 }
 
 /**

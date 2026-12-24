@@ -43,7 +43,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 41, tag: "0041_managed_bot_enrollment" } as const;
+const latestMigration = { idx: 42, tag: "0042_staging_cod_permits" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -111,7 +111,7 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
   const viewerAndLocks = journal.entries.slice(38);
-  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment"]);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment", "0042_staging_cod_permits"]);
   const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
     hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
     createdAt: String(when),
@@ -299,6 +299,7 @@ test("migrations create the identity schema once on a clean database", async () 
       "provider_bot_claims",
       "scheduler_leases",
       "sessions",
+      "staging_cod_permits",
       "store_shipping_zones",
       "stores",
       "users",
@@ -412,7 +413,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
-            and table_name <> 'managed_bot_enrollments'
+            and table_name not in ('managed_bot_enrollments', 'staging_cod_permits')
             and not (table_name = 'categories' and column_name = 'display_position')
             and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
             and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
@@ -453,7 +454,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
             and c.relname <> 'provider_bot_claims'
-            and c.relname <> 'managed_bot_enrollments'
+            and c.relname not in ('managed_bot_enrollments', 'staging_cod_permits')
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid',

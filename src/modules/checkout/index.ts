@@ -103,3 +103,5 @@ export {
   confirmCheckoutTx,
   type ConfirmedCheckout,
 } from "./confirm";
+
+export { checkoutIntake } from "./controlled-cod";

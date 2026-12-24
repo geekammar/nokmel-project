@@ -9,8 +9,10 @@ import {
 } from "@/db/schema";
 import { AppError } from "../identity";
 import { assertBuyerActor } from "./actor";
-import { ensureOpenCartTx, loadCartItems } from "./cart";
-import { assertOrderIntakeOpen, loadCheckoutPolicy } from "./policy";
+import { ensureOpenCartTx, getCartStockAvailability, loadCartItems } from "./cart";
+import { assertControlledQuote, bindControlledQuote, controlledCodRequested, denyControlledCod } from "../controlled-cod";
+import { checkoutIntake } from "./controlled-cod";
+import { loadCheckoutPolicy } from "./policy";
 import {
   assertCheckoutCanQuote,
   isDeliveryZoneAllowed,
@@ -36,11 +38,25 @@ export async function prepareCheckoutQuoteTx(
   actorInput: unknown,
   input: { now?: Date } = {},
 ): Promise<CheckoutQuote> {
+  // Route handlers may recover an AppError to show a notice. Keep authorization
+  // failures after a quote write atomic even inside that outer webhook tx.
+  const actor = assertBuyerActor(actorInput);
+  if (controlledCodRequested(actor.storeId)) {
+    return tx.transaction(async (sp) => prepareQuote(sp, actorInput, input));
+  }
+  return prepareQuote(tx, actorInput, input);
+}
+
+async function prepareQuote(tx: Executor, actorInput: unknown, input: { now?: Date }): Promise<CheckoutQuote> {
   const actor = assertBuyerActor(actorInput);
   const now = input.now ?? new Date();
   const { store, wallet, policy } = await loadCheckoutPolicy(tx, actor.storeId, { lockStore: true });
-  assertOrderIntakeOpen(store);
+  const permit = await checkoutIntake(tx, actorInput, actor, store);
   const cart = await ensureOpenCartTx(tx, actor, now);
+  // Normal checkout can derive the only supported payment method. A pilot
+  // must reject rather than silently replace a conflicting persisted choice.
+  if (permit && ((cart.paymentMethod !== null && cart.paymentMethod !== "cod") ||
+      cart.otherAreaSelected || (cart.zoneId !== null && cart.zoneId !== permit.zone_id))) denyControlledCod();
   const items = await loadCartItems(tx, actor.storeId, cart.id);
   if (items.length === 0) throw new AppError("cart_empty", 409);
 
@@ -132,6 +148,22 @@ export async function prepareCheckoutQuoteTx(
   const totalMinor = subtotalMinor + shippingFeeMinor;
   if (!Number.isSafeInteger(totalMinor)) throw new AppError("cart_unavailable", 409);
 
+  if (permit) {
+    assertControlledQuote(permit, { fulfillmentMethod: policy.fulfillment.method, paymentMethod,
+      zoneId: zone?.id ?? null, otherAreaSelected: cart.otherAreaSelected, inventoryTracking: policy.inventory.trackingEnabled,
+      subtotalMinor, shippingFeeMinor, totalMinor, lines });
+    const available = await getCartStockAvailability(tx, actor.storeId, items, { trackingEnabled: true });
+    if ((available.get(permit.sku_id) ?? 0) < 1) throw new AppError("out_of_stock", 409);
+    if (permit.bound_quote_id) {
+      const existing = await getQuoteForBuyer(tx, actor, permit.bound_quote_id);
+      if (!existing || existing.status !== "pending" || existing.cartId !== cart.id ||
+          existing.cartRevision !== cart.revision || existing.orderIntakeRevision !== store.orderIntakeRevision ||
+          existing.customerName !== customerName || existing.customerPhone !== customerPhone || existing.addressText !== addressText) denyControlledCod();
+      assertControlledQuote(permit, existing);
+      return existing;
+    }
+  }
+
   await tx
     .update(checkoutQuotes)
     .set({ status: "superseded", updatedAt: now })
@@ -184,6 +216,7 @@ export async function prepareCheckoutQuoteTx(
     .insert(checkoutQuotes)
     .values(quoteValues)
     .returning();
+  if (permit) await bindControlledQuote(tx, permit, quote.id);
   return quote;
 }
 
