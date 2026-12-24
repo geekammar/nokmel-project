@@ -1,3 +1,4 @@
+import { isManagerChildRow } from "./manager-identities";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { resolveStorefrontLabels } from "@/shared/storefront-labels";
@@ -144,10 +145,10 @@ async function inquiryDestination(
 ) {
   if (mode === "notification") {
     const bot = await loadNotificationBot(db, connection.storeId);
-    if (bot?.status !== "active" || !bot.linkedTelegramChatId) return null;
+    if (bot?.status !== "active" || isManagerChildRow(bot) || !bot.linkedTelegramChatId) return null;
     return { chatId: bot.linkedTelegramChatId, username: bot.linkedTelegramUsername, token: () => notificationBotToken(bot) };
   }
-  if (!connection.linkedTelegramChatId) return null;
+  if (isManagerChildRow(connection) || !connection.linkedTelegramChatId) return null;
   return { chatId: connection.linkedTelegramChatId, username: connection.linkedTelegramUsername, token: () => botTokenFor(connection) };
 }
 

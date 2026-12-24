@@ -1,4 +1,4 @@
-import { createTelegramProvider } from "../src/modules/channels/telegram-api";
+import { createTelegramManagerAccount } from "../src/modules/channels/telegram-api";
 import type { TelegramProvider } from "../src/modules/channels/telegram-provider";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "../src/shared/staging-managed";
 import { stagingManagerDiagnosticsConfig } from "../src/modules/channels/managed-bot-config";
@@ -76,7 +76,7 @@ export async function main(
         ok = false;
         label = "FAIL";
       } else {
-        const lines = await diagnoseManagers(provider ?? createTelegramProvider());
+        const lines = await diagnoseManagers(provider ?? createTelegramManagerAccount());
         const check = providerVerificationFindings(lines);
         findings.push(...check.findings);
         providers = lines;

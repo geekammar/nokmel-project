@@ -11,7 +11,7 @@ import {
 import { managedBotsEnabled } from "../../src/modules/channels/managed-bot-config";
 import { registrationIngressProbes, stageRegistrationDecision } from "../../src/shared/staging-telegram-registration";
 
-const origin = "https://fixture.onrender.com";
+const origin = "https://nokmel-rnd02c-staging.onrender.com";
 const relayOrigin = "https://isolated-relay.example.test";
 const store = "12345678-1234-4123-8123-123456789abc";
 const owner = "12345678-1234-4123-8123-123456789abd";
@@ -25,14 +25,14 @@ const notificationPath = "/api/channels/notification/telegram/" + owner + "/webh
 const shared = {
   NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "staging",
   NOKMEL_STAGING_ACCESS_ENABLED: "true", NOKMEL_STAGING_BROWSER_ACCESS: "app-auth",
-  RENDER_SERVICE_ID: "srv-fixture", NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-fixture",
-  NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-fixture", APP_ORIGIN: origin,
+  RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg", NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+  NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg", APP_ORIGIN: origin,
   NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true", TELEGRAM_MANAGED_BOTS_ENABLED: "true",
   NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "111", NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "222",
-  NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-  NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-  NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `10001:${"A".repeat(35)}`,
-  NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `10002:${"B".repeat(35)}`,
+  NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+  NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+  NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: `9140192605:${"A".repeat(35)}`,
+  NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: `9114498103:${"B".repeat(35)}`,
   NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: sf,
   NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: merchant,
   CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -94,7 +94,7 @@ function request(
   return new NextRequest(origin + p, {
     method,
     headers: {
-      host: "fixture.onrender.com", "x-forwarded-proto": "https",
+      host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https",
       "content-type": "application/json",
       ...(secret !== null ? { "x-telegram-bot-api-secret-token": secret } : {}),
       ...overrides,
@@ -144,7 +144,7 @@ describe("default relay compatibility", () => {
     expect(() => slot()).not.toThrow();
     const lenient = new NextRequest(origin + managerPath, {
       method: "POST",
-      headers: { host: "fixture.onrender.com", "x-forwarded-proto": "https", "content-type": "text/plain" },
+      headers: { host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https", "content-type": "text/plain" },
       body: "relay-body",
     });
     expect((await readTelegramWebhookBody(lenient, 64)).toString()).toBe("relay-body");
@@ -329,7 +329,7 @@ describe("body size, read timeout and admission limits", () => {
     vi.useFakeTimers();
     const stalled = new NextRequest(new Request(origin + managerPath, {
       method: "POST",
-      headers: { host: "fixture.onrender.com", "x-forwarded-proto": "https",
+      headers: { host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https",
         "content-type": "application/json", "x-telegram-bot-api-secret-token": sf },
       body: new ReadableStream({ start() { /* never enqueue or close */ } }),
       duplex: "half",

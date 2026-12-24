@@ -3,12 +3,70 @@ import { AppError } from "../identity";
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import { assertAppOrigin, assertBotToken, assertTelegramUsername, assertWebhookSecretHeader } from "./validation";
 
-export type ManagedBotPurpose = "storefront" | "merchant";
+import { isStageManager, managerFamilies, managerPrefix, managerPurposes, stageManagers, type ManagedBotPurpose, type ManagerFamily } from "./manager-identities";
 
-const managers = {
-  storefront: { username: "Nokmelxyz_bot", env: "TELEGRAM_STOREFRONT_MANAGER" },
-  merchant: { username: "Nokmelnotif_bot", env: "TELEGRAM_MERCHANT_MANAGER" },
-} as const;
+export type { ManagedBotPurpose } from "./manager-identities";
+
+const stageService = "srv-dcj6akuc6qcc73af6skg";
+const stageOrigin = "https://nokmel-rnd02c-staging.onrender.com";
+
+function invalid(): never { throw new AppError("channel_provider_config", 503); }
+
+// Never source a credential from another environment, including the retired
+// TELEGRAM_* family. Presence, not the value of a foreign secret, is enough.
+function assertOnlyFamily(selected: ManagerFamily) {
+  for (const family of managerFamilies) {
+    if (family === selected) continue;
+    for (const purpose of managerPurposes) {
+      const prefix = managerPrefix(family, purpose);
+      for (const field of ["USERNAME", "ID", "TOKEN", "WEBHOOK_SECRET"]) {
+        if (process.env[`${prefix}_${field}`] !== undefined) invalid();
+      }
+    }
+  }
+}
+
+function readManager(family: ManagerFamily, purpose: ManagedBotPurpose, origin: string, direct: boolean) {
+  const env = process.env;
+  const prefix = managerPrefix(family, purpose);
+  const username = assertTelegramUsername(env[`${prefix}_USERNAME`]);
+  const token = assertBotToken(env[`${prefix}_TOKEN`]);
+  const secret = assertWebhookSecretHeader(env[`${prefix}_WEBHOOK_SECRET`]);
+  const botId = token.split(":")[0];
+  const stage = family === "NOKMEL_STAGING";
+  const expectedId = stage ? stageManagers[purpose].id : env[`${prefix}_ID`];
+  if (!username?.endsWith("bot") || !expectedId || !/^[1-9]\d{4,19}$/.test(expectedId) || botId !== expectedId ||
+      (stage ? username !== stageManagers[purpose].username : isStageManager(botId, username)) ||
+      (direct ? !/^[A-Za-z0-9_-]{43,86}$/.test(secret) : secret.length < 32) ||
+      secret === env.NOKMEL_STAGING_TELEGRAM_EDGE_SECRET) invalid();
+  return { username, token, botId, secret, origin };
+}
+
+function pair(family: ManagerFamily, origin: string, direct: boolean) {
+  try {
+    assertOnlyFamily(family);
+    const storefront = readManager(family, "storefront", origin, direct);
+    const merchant = readManager(family, "merchant", origin, direct);
+    if (storefront.botId === merchant.botId || storefront.username === merchant.username || storefront.secret === merchant.secret) invalid();
+    return { storefront, merchant };
+  } catch { return invalid(); }
+}
+
+function independentManagerConfig() {
+  const env = process.env;
+  // The Stage service may never use a non-Stage namespace, even if a marker
+  // was lost. Unknown deployments and old/partial configurations stay closed.
+  if (env.RENDER_SERVICE_ID === stageService || env.APP_ORIGIN === stageOrigin || env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
+      env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID || requestsDirectStagingTelegram()) return invalid();
+  const family = env.NOKMEL_DEPLOYMENT_ENV === "production" && env.NODE_ENV === "production" ? "NOKMEL_PRODUCTION" :
+    env.NOKMEL_DEPLOYMENT_ENV === "test" && env.NODE_ENV !== "production" && !env.RENDER_SERVICE_ID && env.RENDER !== "true" && !env.VERCEL ? "NOKMEL_TEST" : null;
+  if (!family) return invalid();
+  try {
+    const origin = assertAppOrigin(env.TELEGRAM_WEBHOOK_ORIGIN);
+    if (!origin.startsWith("https://") || origin === assertAppOrigin(env.APP_ORIGIN)) return invalid();
+    return pair(family, origin, false);
+  } catch { return invalid(); }
+}
 
 export function managedBotPurpose(value: unknown): ManagedBotPurpose {
   if (value === "storefront" || value === "merchant") return value;
@@ -16,20 +74,20 @@ export function managedBotPurpose(value: unknown): ManagedBotPurpose {
 }
 
 export function managedBotsEnabled(): boolean {
+  if (process.env.TELEGRAM_MANAGED_BOTS_ENABLED !== "true") return false;
   if (requestsDirectStagingTelegram() && stagingTelegramIngressMode() !== "direct-test") return false;
-  if (hasStageManagedPolicy()) {
-    if (!stagingManagedEnrollment()) return false;
-    try { stagingManagerDiagnosticsConfig(); } catch { return false; }
-  }
-  return process.env.TELEGRAM_MANAGED_BOTS_ENABLED === "true";
+  try {
+    if (hasStageManagedPolicy()) {
+      if (!stagingManagedEnrollment()) return false;
+      stagingManagerDiagnosticsConfig();
+    } else independentManagerConfig();
+    return true;
+  } catch { return false; }
 }
 
-/** Public display value only; manager credentials stay inside managedBotConfig. */
+/** No branded fallback, even for a display-only link. */
 export function managedBotUsername(purpose: ManagedBotPurpose): string {
-  if (hasStageManagedPolicy()) {
-    try { return stagingManagerDiagnosticsConfig()[purpose].username; } catch { return ""; }
-  }
-  return managers[purpose].username;
+  try { return managedBotConfig(purpose).username; } catch { return ""; }
 }
 
 export function telegramWebhookOrigin(): string {
@@ -43,68 +101,25 @@ export function telegramWebhookOrigin(): string {
 
 export function managedBotConfig(purpose: ManagedBotPurpose) {
   if (!managedBotsEnabled()) throw new AppError("linking_disabled", 503);
-  if (hasStageManagedPolicy()) return stagingManagerDiagnosticsConfig()[purpose];
-  const { username, env } = managers[purpose];
-  try {
-    const token = assertBotToken(process.env[`${env}_TOKEN`]);
-    const secret = assertWebhookSecretHeader(process.env[`${env}_WEBHOOK_SECRET`]);
-    const other = managers[purpose === "storefront" ? "merchant" : "storefront"];
-    const botId = token.split(":")[0];
-    const origin = assertAppOrigin(process.env.TELEGRAM_WEBHOOK_ORIGIN);
-    if (
-      secret.length < 32 ||
-      secret === process.env[`${other.env}_WEBHOOK_SECRET`] ||
-      botId === process.env[`${other.env}_TOKEN`]?.trim().split(":")[0] ||
-      !origin.startsWith("https://") ||
-      origin === assertAppOrigin(process.env.APP_ORIGIN)
-    ) {
-      throw new Error("manager configuration");
-    }
-    return { username, token, botId, secret, origin };
-  } catch {
-    throw new AppError("channel_provider_config", 503);
-  }
+  return (hasStageManagedPolicy() ? stagingManagerDiagnosticsConfig() : independentManagerConfig())[purpose];
 }
 
-/** Only the read-only operator preflight uses these identities until the
- * managed Staging ingress and storage boundaries are reviewed and released. */
+/** Shared identity validation for protected Stage diagnostics and runtime. */
 export function stagingManagerDiagnosticsConfig() {
   const { env } = process;
   const actualService = env.RENDER_SERVICE_ID;
-  const invalid = () => new AppError("channel_provider_config", 503);
 
   if (env.NODE_ENV !== "production" || !isProtectedRenderStaging() ||
-      !actualService || !/^srv-[a-z0-9]+$/.test(actualService) ||
-      actualService !== env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID) throw invalid();
+      actualService !== stageService ||
+      actualService !== env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID) return invalid();
 
   const mode = stagingTelegramIngressMode();
-  if (!mode) throw invalid();
+  if (!mode) return invalid();
   const appOrigin = assertAppOrigin(env.APP_ORIGIN);
   const origin = assertAppOrigin(env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN);
-  if (appOrigin !== env.APP_ORIGIN || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(appOrigin) ||
+  if (appOrigin !== env.APP_ORIGIN || appOrigin !== stageOrigin ||
       origin !== env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN ||
-      !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) throw invalid();
+      !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) return invalid();
 
-  const readManager = (purpose: ManagedBotPurpose) => {
-    const prefix = `NOKMEL_STAGING_${purpose.toUpperCase()}_MANAGER`;
-    const username = assertTelegramUsername(env[`${prefix}_USERNAME`]);
-    const token = assertBotToken(env[`${prefix}_TOKEN`]);
-    const secret = assertWebhookSecretHeader(env[`${prefix}_WEBHOOK_SECRET`]);
-    const botId = token.split(":")[0];
-    if (!username?.endsWith("bot") || (mode === "direct-test" ? !/^[A-Za-z0-9_-]{43,86}$/.test(secret) : secret.length < 32) || secret === env.NOKMEL_STAGING_TELEGRAM_EDGE_SECRET ||
-        Object.values(managers).some((known) => username === known.username.toLowerCase() ||
-          botId === env[`${known.env}_TOKEN`]?.trim().split(":")[0] ||
-          secret === env[`${known.env}_WEBHOOK_SECRET`])) throw invalid();
-    return { username, token, secret, botId, origin };
-  };
-
-  try {
-    const storefront = readManager("storefront");
-    const merchant = readManager("merchant");
-    if (storefront.username === merchant.username || storefront.botId === merchant.botId ||
-        storefront.secret === merchant.secret) throw invalid();
-    return { storefront, merchant };
-  } catch {
-    throw invalid();
-  }
+  return pair("NOKMEL_STAGING", origin, mode === "direct-test");
 }

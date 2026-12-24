@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { assertManagedConfirmation } from "./managed-bot-binding";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
@@ -82,6 +83,7 @@ export async function confirmTelegramBotLink(
     if (!attempt) throw new AppError("not_found", 404);
 
     await assertManagedConfirmation(tx, attempt.managedProvisioningId, storeId, actor!.userId);
+    if (isManagerIdentity(connection.providerBotId, connection.botUsername)) throw new AppError("channel_bot_taken", 409);
     if (attempt.state === "confirmed") {
       return { replayed: true as const, expired: false as const };
     }

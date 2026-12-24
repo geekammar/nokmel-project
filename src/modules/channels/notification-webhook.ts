@@ -94,7 +94,7 @@ export async function handleNotificationBotWebhook(
   const sender = update.message?.from ?? update.callbackQuery?.from;
   const chat = update.message?.chat ?? update.callbackQuery?.chat;
   if (hasStageManagedPolicy() && (!sender || sender.isBot || chat?.type !== "private" || sender.id !== chat.id)) return "ignored";
-  if (!(await permitsStagingChildIngress(db, { purpose: "merchant", botId: bot.providerBotId,
+  if (!(await permitsStagingChildIngress(db, { purpose: "merchant", botId: bot.providerBotId, botUsername: bot.botUsername,
       rowId: bot.id, storeId: bot.storeId, webhookUrl: bot.webhookUrl, linking: bot.status === "linking",
       userId: sender?.id ?? "" }))) return "ignored";
   const provider = input.provider ?? createTelegramProvider();

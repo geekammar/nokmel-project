@@ -1,3 +1,4 @@
+import { isManagerChildRow, isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
@@ -128,7 +129,7 @@ function deepLinkFor(
   bot: NotificationBot,
   attempt: NotificationBotAttempt,
 ): string | null {
-  if (!bot.botUsername || !attempt.secretCiphertext) return null;
+  if (isManagerChildRow(bot) || !bot.botUsername || !attempt.secretCiphertext) return null;
   if (attempt.state !== "awaiting_telegram" && attempt.state !== "candidate_recorded") {
     return null;
   }
@@ -202,6 +203,7 @@ export async function loadNotificationBotForTarget(
 }
 
 export function notificationBotToken(bot: NotificationBot): string {
+  if (isManagerChildRow(bot)) throw new AppError("notification_bot_taken", 409);
   return decryptChannelSecret(bot.botTokenCiphertext);
 }
 
@@ -228,7 +230,7 @@ async function botView(
       id: bot.id,
       status: bot.status,
       generation: bot.generation,
-      botUsername: bot.botUsername,
+      botUsername: isManagerChildRow(bot) ? null : bot.botUsername,
       providerBotId: bot.providerBotId,
       linkedTelegramUsername: bot.linkedTelegramUsername,
       activatedAt: bot.activatedAt,
@@ -310,6 +312,7 @@ export async function startNotificationBotLink(
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
   const botToken = assertBotToken(input.botToken);
+  if (isManagerIdentity(botToken.split(":")[0])) throw new AppError("notification_bot_taken", 409);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
   const stage = hasStageManagedPolicy();
@@ -357,6 +360,7 @@ export async function startNotificationBotLink(
         )
         .limit(1);
       if (!bot || !attempt) throw new AppError("conflict", 409);
+      if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
       return { bot, attempt, replayed: true };
     }
 
@@ -539,6 +543,7 @@ export async function startNotificationBotLink(
 
   if (!currentBot.providerVerifiedAt) {
     const token = managedInput ? botToken : notificationBotToken(currentBot);
+    if (isManagerIdentity(token.split(":")[0])) throw new AppError("notification_bot_taken", 409);
     const webhookSecret = notificationBotWebhookSecret(currentBot);
     let providerBot: { id: string; username: string };
     try {
@@ -831,6 +836,7 @@ export async function confirmNotificationBotLink(
     if (!attempt) throw new AppError("not_found", 404);
 
     await assertManagedConfirmation(tx, attempt.managedProvisioningId, storeId, actor!.userId);
+    if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
     if (attempt.state === "confirmed") {
       return { replayed: true as const, expired: false as const };
     }

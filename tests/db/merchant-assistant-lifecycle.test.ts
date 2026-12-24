@@ -45,10 +45,15 @@ beforeEach(() => {
   vi.stubEnv("APP_ORIGIN", dashboard);
   vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", ingress);
   vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
-  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", managers.storefront);
-  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", managers.merchant);
-  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", secrets.storefront);
-  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", secrets.merchant);
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "test");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_USERNAME", "fixturestore_bot");
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_USERNAME", "fixturemerchant_bot");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_ID", "10001");
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_ID", "10002");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_TOKEN", managers.storefront);
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_TOKEN", managers.merchant);
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_WEBHOOK_SECRET", secrets.storefront);
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_WEBHOOK_SECRET", secrets.merchant);
   vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
 });
 beforeEach(async () => {
