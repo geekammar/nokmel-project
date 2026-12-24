@@ -295,6 +295,13 @@
       "when": 1797960000000,
       "tag": "0041_managed_bot_enrollment",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798135200000,
+      "tag": "0042_staging_cod_permits",
+      "breakpoints": true
     }
   ]
 }
