@@ -80,7 +80,34 @@ export function usesStagingMediaPolicy(): boolean {
     Boolean(process.env.NOKMEL_STAGING_MEDIA_STORE_ID);
 }
 
-export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-staging" | null {
+export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-staging" | "production-pilot" | null {
+  const env = process.env;
+  if (env.MEDIA_UPLOAD_MODE === "database-production-pilot") {
+    const service = env.RENDER_SERVICE_ID;
+    const stores = (env.NOKMEL_PRODUCTION_MEDIA_STORE_IDS ?? "").toLowerCase().split(",");
+    if (
+      env.NODE_ENV !== "production" ||
+      env.NOKMEL_DEPLOYMENT_ENV !== "production" ||
+      env.NOKMEL_STAGING_ACCESS_ENABLED !== "false" ||
+      usesStagingMediaPolicy() ||
+      env.MEDIA_STAGING_APPROVED === "true" ||
+      env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID ||
+      env.MEDIA_PRODUCTION_PILOT_APPROVED !== "true" ||
+      !service || !/^srv-[a-z0-9]+$/.test(service) ||
+      service === "srv-dcj6akuc6qcc73af6skg" ||
+      service !== env.NOKMEL_PRODUCTION_MEDIA_SERVICE_ID ||
+      stores.length > 3 || !stores.every(id => storeUuid.test(id)) ||
+      new Set(stores).size !== stores.length ||
+      !storeId || !stores.includes(storeId.toLowerCase())
+    ) return null;
+    return "production-pilot";
+  }
+
+  // Explicit Production must never inherit the synthetic legacy approval.
+  if (env.NOKMEL_DEPLOYMENT_ENV === "production" ||
+      (env.NODE_ENV === "production" && (env.RENDER_SERVICE_ID || env.RENDER === "true") &&
+        env.NOKMEL_DEPLOYMENT_ENV !== "staging")) return null;
+
   if (process.env.MEDIA_UPLOAD_MODE !== "database-staging" || process.env.MEDIA_STAGING_APPROVED !== "true") {
     return null;
   }
