@@ -80,3 +80,10 @@ migration, sends a notification, delivers a product, or charges anyone.
    Read back `already_revoked`. Revoke/cancel never rearm. If the service itself is
    inaccessible, expiry still prevents use; retain evidence and escalate, do not bypass
    the target, database or approval checks. Clean up the operator credential afterward.
+
+### Connection proof
+
+The CLI uses the same [per-transaction verified client boundary](staging-0042-migration.md#transport-attestation-and-redacted-failures)
+as the migration operator. Live service health/SHA, direct endpoint, dedicated operator role,
+database, exact manifest/window, out-of-band approval digest and separate readback remain required.
+A passing local TLS test does not authorize or prove hosted permit issuance.

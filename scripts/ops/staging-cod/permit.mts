@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
-import { checkServerIdentity } from "node:tls";
+import type { FailureStage } from "../shared/verified-postgres.mjs";
+const transportPath = new URL("../shared/verified-postgres.mts", import.meta.url).href;
+const { withVerifiedTransaction, safeFailure, checkpoint } = await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
 import postgres from "postgres";
 import { stagingManagedEnrollment } from "@/shared/staging-managed";
 
@@ -81,7 +83,7 @@ export function validateRequest(mode: string, raw: unknown, explicitDigest: stri
 // supplies a bounded nonsecret manifest by path and a dedicated credential only
 // for this invocation. Never print SQL errors, connection strings or request data.
 async function main() {
-  let db: ReturnType<typeof postgres> | undefined;
+  let stage:FailureStage="REQUEST";
   try {
     const [mode, manifestPath, ...extra] = process.argv.slice(2);
     if (extra.length || !mode || !manifestPath) fail();
@@ -90,41 +92,45 @@ async function main() {
     const approval = process.env.NOKMEL_COD_APPROVED_DIGEST;
     const { spec, planning } = validateRequest(mode, JSON.parse(readFileSync(manifestPath,"utf8")), approval,
       process.env, mode.endsWith("issue") ? stagingManagedEnrollment() : null);
+    stage="TARGET";
     const target = validateTransport(process.env.NOKMEL_COD_OPERATOR_URL ?? "");
     delete process.env.NOKMEL_COD_OPERATOR_URL;
+    stage="HEALTH";
     const health = await fetch(pin.origin + "/api/healthz",
       { redirect:"error", cache:"no-store", signal:AbortSignal.timeout(8000) });
     const payload = await health.json();
     if (health.status!==200 || payload.status!=="ok" || payload.service!=="nokmel" ||
         payload.sha!==spec.current_sha) fail();
-    db = postgres(target.url, { max:1, prepare:false, connect_timeout:8, onnotice:()=>{},
-      channel_binding:"require", ssl:{ rejectUnauthorized:true, minVersion:"TLSv1.2",
-        checkServerIdentity:(_name,cert)=>checkServerIdentity(target.host,cert) } });
-    const call = async (m:string, approved:string|null, readOnly:boolean) =>
-      db!.begin(readOnly ? "isolation level serializable read only" : "isolation level serializable read write", async tx => {
-        await tx.unsafe("SET LOCAL statement_timeout = '10000ms'");
-        await tx.unsafe("SET LOCAL lock_timeout = '3000ms'");
-        await tx.unsafe("SET LOCAL search_path TO pg_catalog, pg_temp");
-        const [ident]=await tx`select session_user as login, current_user as role,
-          current_database() as db, (select ssl from pg_stat_ssl where pid=pg_backend_pid()) as tls`;
-        if (ident.login!==pin.role || ident.role!==pin.role || ident.db!==pin.database || ident.tls!==true) fail();
-        const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,
-          ${tx.json(spec)}::jsonb,${approved}::text) as result`;
-        const x=row.result as { state:string; digest:string };
-        if (!x || !digest.test(x.digest) || !["issue","issued","already_issued","revoke","revoked","already_revoked"].includes(x.state)) fail();
-        return x;
-      });
+    const call = async (m:string, approved:string|null, readOnly:boolean) => {
+      stage="TRANSPORT";
+      return withVerifiedTransaction(postgres,target.url,target.host,
+        readOnly ? "isolation level serializable read only" : "isolation level serializable read write",
+        tx=>checkpoint(()=>stage,async()=>{
+          stage="TX_SETUP";
+          await tx.unsafe("SET LOCAL statement_timeout = '10000ms'");
+          await tx.unsafe("SET LOCAL lock_timeout = '3000ms'");
+          await tx.unsafe("SET LOCAL search_path TO pg_catalog, pg_temp");
+          stage="DB_IDENTITY";
+          const [ident]=await tx`select session_user as login, current_user as role, current_database() as db`;
+          if (!ident || ident.login!==pin.role || ident.role!==pin.role || ident.db!==pin.database) fail();
+          stage="PERMIT";
+          const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,
+            ${tx.json(spec)}::jsonb,${approved}::text) as result`;
+          const x=row.result as { state:string; digest:string };
+          if (!x || !digest.test(x.digest) || !["issue","issued","already_issued","revoke","revoked","already_revoked"].includes(x.state)) fail();
+          return x;
+        }));
+    };
     const out=await call(mode,approval ?? null,planning);
     if (!planning) {
       const readback=await call("plan-"+mode,null,true);
+      stage="READBACK";
       if (readback.state!==(mode==="issue"?"already_issued":"already_revoked") || readback.digest!==out.digest) fail();
     }
     console.log(JSON.stringify({ state:out.state, digest:out.digest, readback:!planning }));
-  } catch {
-    console.error("Stage COD operator stopped. No sensitive details printed. Re-plan and inspect before retry.");
+  } catch (error) {
+    console.error("Stage COD operator stopped ["+safeFailure(error,stage)+"]. No private details printed. Re-plan and inspect before retry.");
     process.exitCode=1;
-  } finally {
-    if (db) await db.end({timeout:5}).catch(()=>{ process.exitCode=1; });
   }
 }
 if (import.meta.main) void main();
