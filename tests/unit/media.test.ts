@@ -135,8 +135,62 @@ describe("media contracts", () => {
     expect(mediaUploadsEnabled(target)).toBe(false);
     vi.stubEnv("NOKMEL_STAGING_MEDIA_STORE_ID", undefined);
     vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
-    // Ordinary legacy mode is unchanged when no scoped setting remains.
+    // Production must never inherit the legacy test-only permission.
+    expect(mediaUploadsEnabled(other)).toBe(false);
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", undefined);
     expect(mediaUploadsEnabled(other)).toBe(true);
+  });
+
+  test("production pilot requires explicit isolated Render identity and one to three unique stores", () => {
+    const target = "12345678-abcd-4000-8000-123456789abc";
+    const second = "12345678-abcd-4000-8000-123456789abd";
+    const third = "12345678-abcd-4000-8000-123456789abe";
+    const other = "12345678-abcd-4000-8000-123456789abf";
+    const approved = {
+      NODE_ENV: "production",
+      NOKMEL_DEPLOYMENT_ENV: "production",
+      NOKMEL_STAGING_ACCESS_ENABLED: "false",
+      NOKMEL_STAGING_MEDIA_STORE_ID: undefined,
+      NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: undefined,
+      MEDIA_STAGING_APPROVED: "false",
+      MEDIA_UPLOAD_MODE: "database-production-pilot",
+      MEDIA_PRODUCTION_PILOT_APPROVED: "true",
+      RENDER_SERVICE_ID: "srv-pilot123",
+      NOKMEL_PRODUCTION_MEDIA_SERVICE_ID: "srv-pilot123",
+      NOKMEL_PRODUCTION_MEDIA_STORE_IDS: [target, second, third].join(","),
+    };
+    for (const [key, value] of Object.entries(approved)) vi.stubEnv(key, value);
+    for (const id of [target, second, third, target.toUpperCase()]) expect(mediaUploadsEnabled(id)).toBe(true);
+    expect(mediaUploadsEnabled(other)).toBe(false);
+    expect(mediaUploadsEnabled()).toBe(false);
+    for (const [key, value] of [
+      ["NODE_ENV", "test"],
+      ["NOKMEL_DEPLOYMENT_ENV", "staging"],
+      ["NOKMEL_STAGING_ACCESS_ENABLED", "true"],
+      ["NOKMEL_STAGING_ACCESS_ENABLED", undefined],
+      ["NOKMEL_STAGING_MEDIA_STORE_ID", target],
+      ["NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID", "srv-stage"],
+      ["MEDIA_STAGING_APPROVED", "true"],
+      ["MEDIA_PRODUCTION_PILOT_APPROVED", "false"],
+      ["RENDER_SERVICE_ID", undefined],
+      ["NOKMEL_PRODUCTION_MEDIA_SERVICE_ID", "srv-another"],
+      ["NOKMEL_PRODUCTION_MEDIA_STORE_IDS", "*"],
+      ["NOKMEL_PRODUCTION_MEDIA_STORE_IDS", ""],
+      ["NOKMEL_PRODUCTION_MEDIA_STORE_IDS", target + "," + target.toUpperCase()],
+      ["NOKMEL_PRODUCTION_MEDIA_STORE_IDS", [target, second, third, other].join(",")],
+    ] as const) {
+      vi.stubEnv(key, value);
+      expect(mediaUploadsEnabled(target)).toBe(false);
+      vi.stubEnv(key, approved[key as keyof typeof approved]);
+    }
+    vi.stubEnv("RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+    vi.stubEnv("NOKMEL_PRODUCTION_MEDIA_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("MEDIA_UPLOAD_MODE", "database-staging");
+    vi.stubEnv("MEDIA_STAGING_APPROVED", "true");
+    expect(mediaUploadsEnabled(target)).toBe(false);
+    vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", undefined);
+    expect(mediaUploadsEnabled(target)).toBe(false);
   });
 
   test("product uploads read dimensions from all supported image headers", () => {
