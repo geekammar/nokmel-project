@@ -12,7 +12,7 @@ export async function POST(
   try {
     const { storeId } = await context.params;
     const { db, principal, storeId: authorizedStoreId } = await merchantRequest(request, storeId, "write");
-    if (usesStagingMediaPolicy() && !mediaUploadsEnabled(authorizedStoreId)) {
+    if ((usesStagingMediaPolicy() || process.env.NOKMEL_DEPLOYMENT_ENV === "production") && !mediaUploadsEnabled(authorizedStoreId)) {
       // Authenticate and enforce CSRF first; never parse a large upload for an out-of-scope store.
       throw new AppError("upload_disabled", 503);
     }
