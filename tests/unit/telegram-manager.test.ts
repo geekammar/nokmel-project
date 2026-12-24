@@ -1,3 +1,4 @@
+import { isManagerChildRow } from "../../src/modules/channels/manager-identities";
 import { managedBotConfig, managedBotUsername, managedBotsEnabled } from "../../src/modules/channels/managed-bot-config";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createTelegramManagerAccount, createTelegramManagerProvider, createTelegramProvider } from "../../src/modules/channels/telegram-api";
@@ -265,4 +266,10 @@ it("inside protected Stage the same reserved credential is valid only on the exp
   expect(fakeNetwork).not.toHaveBeenCalled();
   await expect(createTelegramManagerAccount().getWebhookUrl({token})).resolves.toBe("");
   expect(fakeNetwork).toHaveBeenCalledTimes(1);
+});
+
+it("normalizes legacy display forms without trusting an absent or unrelated numeric ID", () => {
+  expect(isManagerChildRow({ providerBotId: null, botUsername: " @NokmelXYZ_Bot " })).toBe(true);
+  expect(isManagerChildRow({ providerBotId: "84444", botUsername: "@NokmelNotif_BOT" })).toBe(true);
+  expect(isManagerChildRow({ providerBotId: "84444", botUsername: "independent_child_bot" })).toBe(false);
 });

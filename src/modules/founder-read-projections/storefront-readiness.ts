@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { channelConnections, stores } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { hasPublishedBuyerCatalogItem } from "@/modules/catalog";
-import { isManagerIdentity, stageManagers } from "@/modules/channels/manager-identities";
+import { isStageManager, stageManagers } from "@/shared/telegram-manager-identities";
 import { AppError } from "@/modules/identity";
 
 // Match the merchant Home setup checklist without selecting contact values.
@@ -32,7 +32,7 @@ export function hasVerifiedBuyerLink(
   connection: Awaited<ReturnType<typeof readStorefrontConnection>> | undefined,
   now: Date,
 ): boolean {
-  return connection?.status === "active" && !!connection.providerBotId && !isManagerIdentity(connection.providerBotId) &&
+  return connection?.status === "active" && !!connection.providerBotId && !isStageManager(connection.providerBotId) &&
     connection.providerVerifiedAt !== null &&
     connection.providerVerifiedAt <= now && connection.hasBuyerUsername;
 }
