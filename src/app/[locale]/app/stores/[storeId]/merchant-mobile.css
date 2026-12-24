@@ -186,11 +186,12 @@
   .store-shell .store-main .product-create-actions .button { inline-size: auto; }
 }
 
-/* Sticky actions are contextual, not a global floating action. Disable while editing
-   a text field or in a short viewport to avoid covering the keyboard/focused control. */
+/* Keep quick-create actions in document flow: pinning the full two-action row
+   over a compact phone obscures the required price before it can be edited.
+   Other contextual sticky actions yield to focused fields and short viewports. */
 @media (max-width: 47.99rem) and (min-height: 32rem) {
-  .store-shell .store-main form:not(:focus-within) .merchant-form-actions:not(:empty),
-  .store-shell .store-main form:has(.merchant-form-actions :focus) .merchant-form-actions:not(:empty) {
+  .store-shell .store-main form:not(:focus-within) .merchant-form-actions:not(:empty):not(.product-create-actions),
+  .store-shell .store-main form:has(.merchant-form-actions :focus) .merchant-form-actions:not(:empty):not(.product-create-actions) {
     position: sticky;
     inset-block-end: calc(var(--store-nav-height, 62px) + .25rem);
     z-index: 10;

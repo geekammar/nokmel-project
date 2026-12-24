@@ -1,4 +1,5 @@
 export const appearanceStorageKey = "nokmel-merchant-appearance";
+export const appearanceChanged = "nokmel-merchant-appearance-change";
 
 export const restoreAppearance = `
 try {

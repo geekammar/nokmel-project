@@ -1,10 +1,11 @@
 "use client";
 
 import {
-  createContext, useContext, useEffect, useId, useRef, useState,
+  createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode,
 } from "react";
 import styles from "./merchant-platform.module.css";
+import { appearanceChanged, appearanceStorageKey } from "./appearance-preference";
 import { useMerchantOnline } from "./merchant-online";
 import { checkMerchantResume } from "./merchant-resume";
 import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
@@ -75,6 +76,24 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
   const [reconnected, setReconnected] = useState(false);
   const [resumeState, setResumeState] = useState<ResumeState>("ready");
   const copy = labels[locale];
+
+  // The localized root may replace its html attributes during a client-side
+  // language switch without executing the initial document restoration script.
+  // Reconcile before paint on merchant entry and on locale changes only.
+  useLayoutEffect(() => {
+    try {
+      const mode = localStorage.getItem(appearanceStorageKey);
+      const root = document.documentElement;
+      const previous = root.dataset.merchantAppearance;
+      if (mode === "light" || mode === "dark") root.dataset.merchantAppearance = mode;
+      else delete root.dataset.merchantAppearance;
+      if (previous !== root.dataset.merchantAppearance) {
+        window.dispatchEvent(new Event(appearanceChanged));
+      }
+    } catch {
+      // Storage may be unavailable. Leave the current page appearance intact.
+    }
+  }, [locale]);
 
   useEffect(() => {
     const display = window.matchMedia("(display-mode: standalone)");

@@ -137,6 +137,44 @@ for (const locale of ["ar", "en"] as const) {
   }
 }
 
+test("appearance follows actual AR/EN client navigation and system reset", async ({ page }) => {
+  test.setTimeout(60_000);
+  const { storeId } = await fixtureStore("active");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await signIn(page, "ar");
+  await page.goto(`/ar/app/stores/${storeId}/settings`);
+  const root = page.locator("html");
+  const summary = page.locator(".store-account-menu > summary");
+  const select = page.locator(".appearance-settings select");
+  let locale: "ar" | "en" = "ar";
+  async function openAccount() {
+    if (!(await page.locator(".store-account-menu").evaluate(el => (el as HTMLDetailsElement).open))) {
+      await summary.click();
+    }
+    await expect(select).toBeVisible();
+  }
+  for (const mode of ["dark", "light", "system"] as const) {
+    await openAccount();
+    await select.selectOption(mode);
+    for (let direction = 0; direction < 2; direction++) {
+      await openAccount();
+      locale = locale === "ar" ? "en" : "ar";
+      await page.locator(`.store-account-menu .locale-link[lang="${locale}"]`).click();
+      await expect(page).toHaveURL(`/${locale}/app/stores/${storeId}/settings`);
+      await expect(root).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      if (mode === "system") await expect(root).not.toHaveAttribute("data-merchant-appearance", /.+/);
+      else {
+        await expect(root).toHaveAttribute("data-merchant-appearance", mode);
+        await expect(root).toHaveCSS("color-scheme", mode);
+      }
+      await openAccount();
+      await expect(select).toHaveValue(mode);
+      expect(await page.evaluate(key => localStorage.getItem(key), appearanceStorageKey))
+        .toBe(mode === "system" ? null : mode);
+    }
+  }
+});
+
 test("pickup eligibility, independent contact fields and inventory re-enable review", async ({ page }) => {
   test.setTimeout(90_000);
   const sales = salesProcessCopy.en;
