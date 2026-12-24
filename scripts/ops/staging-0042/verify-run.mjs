@@ -1,0 +1,164 @@
+// Native platform provenance gate only. No DB client, DB credentials or artifacts.
+// The guarded CLI separately recomputes the plan within its database transaction.
+import { pathToFileURL } from "node:url";
+
+const REPO = "geekammar/nokmel-project";
+const REPO_ID = 1476948305;
+const OWNER = 194697160;
+const ENV = "nokmel-staging-migration-0042";
+const WF = ".github/workflows/staging-0042.yml";
+const SOURCE = "4c561cdf99fa3f7ae4bb9980ee4049c543145cd2";
+const CI_ID = 434929661;
+const SOURCE_CI = 51658899382;
+const JOBS = ["catalog", "conversations", "managed-bot", "postgres", "verify"];
+const FOUR_HOURS = 4 * 60 * 60 * 1000;
+const numberId = (s) => typeof s === "string" && /^[1-9]\d{0,15}$/.test(s) && Number.isSafeInteger(Number(s));
+const hex = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
+function demand(ok, reason) { if (!ok) throw new Error(reason); }
+const title = (op, inspect, plan, digest) => `0042 ${op} | inspect=${inspect || "none"} | plan=${plan || "none"} | digest=${digest || "none"}`;
+
+// Called before any job is permitted to bind an Environment by name. Repeat the
+// same definition check in the protected job; the native approval must name the
+// very same numeric Environment object (not a newly created lookalike).
+export async function verifyEnvironment(e, read) {
+  const eid = e.GATE_ENVIRONMENT_ID;
+  demand(e.GITHUB_EVENT_NAME === "workflow_dispatch" && e.GITHUB_REPOSITORY === REPO &&
+    e.GITHUB_REPOSITORY_ID === String(REPO_ID) && e.GITHUB_REF === "refs/heads/main" &&
+    e.GITHUB_REF_PROTECTED === "true" && e.GITHUB_ACTOR_ID === String(OWNER) &&
+    e.GITHUB_RUN_ATTEMPT === "1" && /^[a-f0-9]{40}$/.test(e.GITHUB_SHA || "") &&
+    e.GITHUB_WORKFLOW_SHA === e.GITHUB_SHA && numberId(eid) && e.RUNNER_DEBUG !== "1",
+    "unprotected environment precheck context or missing repository pin");
+  const env = await read("/environments/" + ENV);
+  demand(env?.id === Number(eid) && env.name === ENV && env.can_admins_bypass === false &&
+    env.deployment_branch_policy?.protected_branches === false &&
+    env.deployment_branch_policy?.custom_branch_policies === true, "existing environment and custom policies");
+  const rules = env.protection_rules;
+  demand(Array.isArray(rules) && rules.every(r => ["required_reviewers", "branch_policy", "wait_timer"].includes(r?.type)) &&
+    rules.filter(r => r.type === "branch_policy").length === 1 && rules.filter(r => r.type === "required_reviewers").length === 1 &&
+    rules.filter(r => r.type === "wait_timer").every(r => r.wait_timer === 0), "reviewer and branch protection rules");
+  const review = rules.find(r => r.type === "required_reviewers");
+  demand(review.prevent_self_review === false && review.reviewers?.length === 1 &&
+    review.reviewers[0]?.type === "User" && review.reviewers[0].reviewer?.type === "User" &&
+    review.reviewers[0].reviewer?.id === OWNER, "sole named owner reviewer");
+  const p = await read("/environments/" + ENV + "/deployment-branch-policies?per_page=100");
+  demand(p?.total_count === 1 && p.branch_policies?.length === 1 &&
+    p.branch_policies[0]?.type === "branch" && p.branch_policies[0]?.name === "main", "exact main-only branch policy");
+  const main = await read("/branches/main");
+  demand(main?.name === "main" && main.protected === true && main.commit?.sha === e.GITHUB_SHA, "protected main moved");
+}
+
+// Each path below is formed only from fixed constants, GitHub-owned metadata or
+// strictly validated numeric IDs/SHAs. Never follow a run-supplied URL.
+export async function verifyRun(e, read, now = Date.now()) {
+  const sha = e.GITHUB_SHA, id = e.GITHUB_RUN_ID, eid = e.GATE_ENVIRONMENT_ID;
+  const op = e.GATE_OPERATION, inspect = e.GATE_INSPECT_RUN || "", plan = e.GATE_PLAN_RUN || "", digest = e.GATE_DIGEST || "";
+  demand(e.GITHUB_ACTIONS === "true" && e.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+    e.GITHUB_REPOSITORY === REPO && e.GITHUB_REPOSITORY_ID === String(REPO_ID) &&
+    e.GITHUB_ACTOR_ID === String(OWNER) && e.GITHUB_REF === "refs/heads/main" &&
+    e.GITHUB_REF_PROTECTED === "true" && e.GITHUB_RUN_ATTEMPT === "1" &&
+    String(e.GITHUB_WORKFLOW_REF) === REPO + "/" + WF + "@refs/heads/main" &&
+    /^[a-f0-9]{40}$/.test(sha || "") && sha === e.GITHUB_WORKFLOW_SHA &&
+    numberId(id) && numberId(eid) && e.RUNNER_DEBUG !== "1", "runner context or native environment pin");
+  demand((op === "inspect" && !inspect && !plan && !digest) ||
+    (op === "plan" && numberId(inspect) && inspect !== id && !plan && !digest) ||
+    (op === "apply" && !inspect && numberId(plan) && plan !== id && hex(digest)), "operation inputs");
+  const api = (id) => "/actions/runs/" + id;
+  const checkRun = (r, wantedId, event, head, path) => demand(r?.id === Number(wantedId) &&
+    r.repository?.id === REPO_ID && r.head_repository?.id === REPO_ID &&
+    r.event === event && r.head_sha === head && r.head_branch === "main" && r.path === path &&
+    r.run_attempt === 1, "workflow identity, ref or attempt");
+  const checkOwner = (r) => demand(r.actor?.id === OWNER && r.actor?.type === "User" &&
+    r.triggering_actor?.id === OWNER && r.triggering_actor?.type === "User", "owner dispatch");
+  const checkApproval = async (rid, comment) => {
+    const a = await read(api(rid) + "/approvals");
+    demand(Array.isArray(a) && a.length === 1 && a[0]?.state === "approved" &&
+      a[0].user?.id === OWNER && a[0].user?.type === "User" &&
+      a[0].environments?.length === 1 && a[0].environments[0]?.id === Number(eid) &&
+      a[0].environments[0]?.name === ENV && a[0].environments[0]?.can_admins_bypass === false &&
+      (comment === null || a[0].comment === comment), "native approval, environment or Apply comment");
+  };
+  const readJobs = async (rid) => {
+    const data = await read(api(rid) + "/attempts/1/jobs?per_page=100");
+    demand(Array.isArray(data?.jobs) && data.total_count === data.jobs.length &&
+      data.jobs.length > 0 && data.jobs.length < 100 &&
+      data.jobs.every(j => j.run_id === Number(rid) && j.run_attempt === 1), "job ownership/pagination");
+    return data.jobs;
+  };
+  const verifyCI = async (rid, head) => {
+    const r = await read(api(rid));
+    checkRun(r, rid, "push", head, ".github/workflows/ci.yml");
+    demand(r.workflow_id === CI_ID && r.name === "Foundation CI" && r.status === "completed" && r.conclusion === "success", "exact Foundation run");
+    const jobs = await readJobs(rid);
+    demand(jobs.length === 5 && jobs.every(j => j.head_sha === head && j.status === "completed" && j.conclusion === "success") &&
+      JSON.stringify(jobs.map(j => j.name).sort()) === JSON.stringify(JOBS), "exact five Foundation jobs");
+  };
+
+  await verifyEnvironment(e, read);
+  const run = await read(api(id));
+  checkRun(run, id, "workflow_dispatch", sha, WF);
+  checkOwner(run);
+  demand(Number.isSafeInteger(run.workflow_id) && run.workflow_id > 0 &&
+    run.display_title === title(op, inspect, plan, digest), "dispatch title or workflow ID");
+  await checkApproval(id, op === "apply" ? `APPLY 0042 ${plan} ${digest}` : null);
+  await verifyCI(SOURCE_CI, SOURCE);
+  const compare = await read("/compare/" + SOURCE + "..." + sha);
+  demand(["identical", "ahead"].includes(compare?.status) && compare.merge_base_commit?.sha === SOURCE, "approved source ancestry");
+  if (sha !== SOURCE) {
+    const found = await read(`/actions/workflows/${CI_ID}/runs?event=push&branch=main&head_sha=${sha}&per_page=100`);
+    demand(Array.isArray(found?.workflow_runs) && found.total_count === 1 && found.workflow_runs.length === 1 &&
+      numberId(String(found.workflow_runs[0].id)), "unique Foundation run for operator");
+    await verifyCI(found.workflow_runs[0].id, sha);
+  }
+
+  if (op !== "inspect") {
+    const previous = op === "apply" ? plan : inspect;
+    const r = await read(api(previous));
+    checkRun(r, previous, "workflow_dispatch", sha, WF);
+    checkOwner(r);
+    demand(r.workflow_id === run.workflow_id && r.status === "completed" && r.conclusion === "success", "prior operator run");
+    const age = now - Date.parse(r.created_at || "");
+    demand(Number.isFinite(age) && age >= 0 && age <= FOUR_HOURS, "prior evidence expired");
+    if (op === "plan") {
+      demand(r.display_title === title("inspect", "", "", ""), "prior operation not inspect");
+    } else {
+      const mt = /^0042 plan \| inspect=([1-9]\d{0,15}) \| plan=none \| digest=none$/.exec(r.display_title || "");
+      demand(mt && numberId(mt[1]) && mt[1] !== previous && mt[1] !== id, "prior operation not a linked plan");
+    }
+    await checkApproval(previous, null);
+    const jobs = await readJobs(previous);
+    const ok = jobs.filter(j => j.head_sha === sha && j.status === "completed" && j.conclusion === "success");
+    demand(ok.filter(j => j.name === "0042-operator" &&
+      j.steps?.filter(s => s.name === "Execute guarded Staging operator" && s.status === "completed" && s.conclusion === "success").length === 1).length === 1,
+      "prior protected execution not completed");
+    demand(ok.filter(j => j.name === "0042-environment-check").length === 1, "prior environment contract");
+    if (op === "apply") {
+      demand(ok.length === 3 && jobs.length === 3 && ok.filter(j => j.name === "0042-plan-" + digest).length === 1, "protected Plan digest mismatch");
+    } else demand(ok.length === 2, "unexpected Inspect evidence");
+  }
+  // Last provider-side check before the separate, narrowly scoped DB step.
+  const main = await read("/branches/main");
+  demand(main?.name === "main" && main.protected === true && main.commit?.sha === sha, "protected main moved");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const token = process.env.GATE_GITHUB_TOKEN;
+    demand(token, "missing read-only GitHub token");
+    const read = async path => {
+      const response = await fetch("https://api.github.com/repos/" + REPO + path, {
+        headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10" },
+        redirect: "error", signal: AbortSignal.timeout(15000),
+      });
+      demand(response.ok, "GitHub evidence unavailable");
+      return response.json();
+    };
+    if (process.argv.length === 3 && process.argv[2] === "--environment-only") await verifyEnvironment(process.env, read);
+    else if (process.argv.length === 2) await verifyRun(process.env, read);
+    else throw new Error("unsupported native verification mode");
+    console.log("0042 native run evidence verified");
+  } catch {
+    // Never emit response bodies, tokens, URLs containing credentials, or environment contents.
+    console.error("0042 native run/approval/source evidence rejected; no database step permitted");
+    process.exitCode = 1;
+  }
+}
