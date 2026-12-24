@@ -107,6 +107,7 @@ export async function prepareTargetRowClaim(
   const own = targetTable(input.role);
   const other = targetTable(input.role === "storefront" ? "merchant" : "storefront");
   let canReuseExactConfig = false;
+  if (isManagerIdentity(input.existingRow?.providerBotId)) throw new AppError(taken, 409);
 
   if (input.incomingBotId && /^[0-9]{1,20}$/.test(input.incomingBotId)) {
     if (isManagerIdentity(input.incomingBotId)) {

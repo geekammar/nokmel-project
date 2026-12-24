@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { channelBuyers, channelConnections, stores } from "@/db/schema";
@@ -148,7 +149,7 @@ export function createNotificationTransport(
           ),
         )
         .limit(1);
-      if (!connection?.providerBotId || connection.status !== "active") {
+      if (!connection?.providerBotId || isManagerIdentity(connection.providerBotId, connection.botUsername) || connection.status !== "active") {
         return { outcome: "terminal", errorCode: "channel_unavailable" };
       }
       const [buyer] = await db

@@ -359,7 +359,7 @@ export async function startNotificationBotLink(
         )
         .limit(1);
       if (!bot || !attempt) throw new AppError("conflict", 409);
-      return { bot, attempt, replayed: true };
+        return { bot, attempt, replayed: true };
     }
 
     await lockActiveStore(tx, access.storeId);
@@ -541,6 +541,7 @@ export async function startNotificationBotLink(
 
   if (!currentBot.providerVerifiedAt) {
     const token = managedInput ? botToken : notificationBotToken(currentBot);
+    if (isManagerIdentity(token.split(":")[0])) throw new AppError("notification_bot_taken", 409);
     const webhookSecret = notificationBotWebhookSecret(currentBot);
     let providerBot: { id: string; username: string };
     try {
@@ -833,6 +834,7 @@ export async function confirmNotificationBotLink(
     if (!attempt) throw new AppError("not_found", 404);
 
     await assertManagedConfirmation(tx, attempt.managedProvisioningId, storeId, actor!.userId);
+    if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
     if (attempt.state === "confirmed") {
       return { replayed: true as const, expired: false as const };
     }
@@ -859,6 +861,7 @@ export async function confirmNotificationBotLink(
     ) {
       throw new AppError("notification_bot_link_pending", 409);
     }
+    if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
     if (!bot.providerVerifiedAt || !bot.providerBotId || !bot.botUsername) {
       throw new AppError("notification_bot_link_pending", 409);
     }

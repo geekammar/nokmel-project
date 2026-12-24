@@ -25,7 +25,7 @@ import { createDisposableDatabase, openDatabase, type DisposableDatabase } from 
 // and the isolated direct-test window must let the pinned merchant prove identity
 // through the authenticated manager challenge without weakening post-proof guards.
 
-const app = "https://direct-test.onrender.com";
+const app = "https://nokmel-rnd02c-staging.onrender.com";
 const secrets = { storefront: "S".repeat(43), merchant: "M".repeat(43) };
 const managers = { storefront: `9140192605:${"A".repeat(35)}`, merchant: `9114498103:${"B".repeat(35)}` };
 const tokenFor = (id: number, letter = "C") => `${id}:${letter.repeat(35)}`;
@@ -166,7 +166,7 @@ test("the authorized merchant initiates the challenge for both purposes and stat
   for (const purpose of ["storefront", "merchant"] as const) {
     const attempt = await managedBotAttempt(db, { ...f.request(purpose), start: true });
     expect(attempt).toMatchObject({ telegramUserId: null });
-    expect(attempt?.managerLink).toMatch(/^https:\/\/t\.me\/stage/);
+    expect(new URL(attempt!.managerLink!).pathname).toBe(purpose === "storefront" ? "/nokmelxyz_bot" : "/nokmelnotif_bot");
     const again = await managedBotAttempt(db, { ...f.request(purpose), start: false });
     expect(again?.id).toBe(attempt?.id);
     expect(again?.managerLink).toBe(attempt?.managerLink);

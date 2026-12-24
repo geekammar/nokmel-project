@@ -34,6 +34,7 @@ export async function permitsStagingChildIngress(db: Executor, input: {
   purpose: ManagedBotPurpose; botId: string | null; rowId: string; storeId: string;
   webhookUrl: string; linking: boolean; userId: string;
 }) {
+  if (isManagerIdentity(input.botId)) return false;
   if (!hasStageManagedPolicy()) return true;
   const scope = stagingManagedEnrollment();
   if (!scope || !input.botId ||

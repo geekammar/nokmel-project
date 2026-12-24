@@ -131,6 +131,7 @@ export async function startTelegramBotLink(
         )
         .limit(1);
       if (!connection || !attempt) throw new AppError("conflict", 409);
+      if (isManagerIdentity(connection.providerBotId, connection.botUsername)) throw new AppError("channel_bot_taken", 409);
       return { connection, attempt, replayed: true };
     }
 
@@ -299,6 +300,7 @@ export async function startTelegramBotLink(
 
   if (!currentConnection.providerVerifiedAt) {
     const token = managedInput ? botToken : decryptChannelSecret(currentConnection.botTokenCiphertext);
+    if (isManagerIdentity(token.split(":")[0])) throw new AppError("channel_bot_taken", 409);
     const webhookSecret = decryptChannelSecret(currentConnection.webhookSecretCiphertext);
     let bot: { id: string; username: string };
     try {

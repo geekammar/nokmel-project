@@ -7,6 +7,9 @@ import { isStageManager, managerFamilies, managerPrefix, managerPurposes, stageM
 
 export type { ManagedBotPurpose } from "./manager-identities";
 
+const stageService = "srv-dcj6akuc6qcc73af6skg";
+const stageOrigin = "https://nokmel-rnd02c-staging.onrender.com";
+
 function invalid(): never { throw new AppError("channel_provider_config", 503); }
 
 // Never source a credential from another environment, including the retired
@@ -53,7 +56,7 @@ function independentManagerConfig() {
   const env = process.env;
   // The Stage service may never use a non-Stage namespace, even if a marker
   // was lost. Unknown deployments and old/partial configurations stay closed.
-  if (env.RENDER_SERVICE_ID === "srv-dcj6akuc6qcc73af6skg" || env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
+  if (env.RENDER_SERVICE_ID === stageService || env.APP_ORIGIN === stageOrigin || env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
       env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID || requestsDirectStagingTelegram()) return invalid();
   const family = env.NOKMEL_DEPLOYMENT_ENV === "production" && env.NODE_ENV === "production" ? "NOKMEL_PRODUCTION" :
     env.NOKMEL_DEPLOYMENT_ENV === "test" && env.NODE_ENV !== "production" && !env.RENDER_SERVICE_ID && env.RENDER !== "true" && !env.VERCEL ? "NOKMEL_TEST" : null;
@@ -107,14 +110,14 @@ export function stagingManagerDiagnosticsConfig() {
   const actualService = env.RENDER_SERVICE_ID;
 
   if (env.NODE_ENV !== "production" || !isProtectedRenderStaging() ||
-      actualService !== "srv-dcj6akuc6qcc73af6skg" ||
+      actualService !== stageService ||
       actualService !== env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID) return invalid();
 
   const mode = stagingTelegramIngressMode();
   if (!mode) return invalid();
   const appOrigin = assertAppOrigin(env.APP_ORIGIN);
   const origin = assertAppOrigin(env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN);
-  if (appOrigin !== env.APP_ORIGIN || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(appOrigin) ||
+  if (appOrigin !== env.APP_ORIGIN || appOrigin !== stageOrigin ||
       origin !== env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN ||
       !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) return invalid();
 

@@ -6,7 +6,7 @@ import {
   type ProviderCheckLine,
 } from "../../src/shared/telegram-direct-preflight";
 
-const origin = "https://fixture.onrender.com";
+const origin = "https://nokmel-rnd02c-staging.onrender.com";
 const relayOrigin = "https://isolated-relay.example.test";
 const store = "12345678-1234-4123-8123-123456789abc";
 const owner = "12345678-1234-4123-8123-123456789abd";

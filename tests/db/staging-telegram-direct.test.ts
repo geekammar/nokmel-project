@@ -16,7 +16,7 @@ import type { ManagedBotPurpose } from "@/modules/channels/managed-bot-config";
 import type { TelegramManagerProvider, TelegramProvider } from "@/modules/channels/telegram-provider";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
-const app = "https://direct-test.onrender.com";
+const app = "https://nokmel-rnd02c-staging.onrender.com";
 const secrets = { storefront: "S".repeat(43), merchant: "M".repeat(43) };
 const managers = { storefront: `9140192605:${"A".repeat(35)}`, merchant: `9114498103:${"B".repeat(35)}` };
 let disposable: DisposableDatabase;

@@ -11,7 +11,7 @@ import {
 import { managedBotsEnabled } from "../../src/modules/channels/managed-bot-config";
 import { registrationIngressProbes, stageRegistrationDecision } from "../../src/shared/staging-telegram-registration";
 
-const origin = "https://fixture.onrender.com";
+const origin = "https://nokmel-rnd02c-staging.onrender.com";
 const relayOrigin = "https://isolated-relay.example.test";
 const store = "12345678-1234-4123-8123-123456789abc";
 const owner = "12345678-1234-4123-8123-123456789abd";
@@ -94,7 +94,7 @@ function request(
   return new NextRequest(origin + p, {
     method,
     headers: {
-      host: "fixture.onrender.com", "x-forwarded-proto": "https",
+      host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https",
       "content-type": "application/json",
       ...(secret !== null ? { "x-telegram-bot-api-secret-token": secret } : {}),
       ...overrides,
@@ -144,7 +144,7 @@ describe("default relay compatibility", () => {
     expect(() => slot()).not.toThrow();
     const lenient = new NextRequest(origin + managerPath, {
       method: "POST",
-      headers: { host: "fixture.onrender.com", "x-forwarded-proto": "https", "content-type": "text/plain" },
+      headers: { host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https", "content-type": "text/plain" },
       body: "relay-body",
     });
     expect((await readTelegramWebhookBody(lenient, 64)).toString()).toBe("relay-body");
@@ -329,7 +329,7 @@ describe("body size, read timeout and admission limits", () => {
     vi.useFakeTimers();
     const stalled = new NextRequest(new Request(origin + managerPath, {
       method: "POST",
-      headers: { host: "fixture.onrender.com", "x-forwarded-proto": "https",
+      headers: { host: "nokmel-rnd02c-staging.onrender.com", "x-forwarded-proto": "https",
         "content-type": "application/json", "x-telegram-bot-api-secret-token": sf },
       body: new ReadableStream({ start() { /* never enqueue or close */ } }),
       duplex: "half",
