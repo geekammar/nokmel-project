@@ -115,7 +115,7 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
 
   await expect(page.getByRole("heading", { level: 1, name: "إنشاء بوت مباشرة من Telegram" })).toBeVisible();
   await expect(page.locator(".detail-list dd").filter({ hasText: "Store A" })).toBeVisible();
-  await expect(page.getByText("@Nokmelxyz_bot")).toBeVisible();
+  await expect(page.getByText("@fixturestore_bot")).toBeVisible();
   await expect(page.getByText("بوت المتجر", { exact: true })).toBeVisible();
   await expect(page.getByText("تجربة مغلقة — لا تربط البوت")).toBeVisible();
 
@@ -127,7 +127,7 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
   await expect(button).toBeEnabled();
   await expect(button).toHaveAttribute(
     "data-direct-link",
-    `https://t.me/newbot/Nokmelxyz_bot/${initialUsername}?name=Store+A`,
+    `https://t.me/newbot/fixturestore_bot/${initialUsername}?name=Store+A`,
   );
 
   // Uppercase and the @ prefix normalize locally; no server call is needed.
@@ -137,7 +137,7 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
   await expect(button).toBeEnabled();
   await expect(button).toHaveAttribute(
     "data-direct-link",
-    "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
+    "https://t.me/newbot/fixturestore_bot/nkd_ab12cd34s_bot?name=Store+A",
   );
 
   const managedBotRequests: string[] = [];
@@ -148,7 +148,7 @@ test("owner opens the spike from Telegram settings and one tap builds the docume
   await button.click();
   await expect.poll(() => openedLinks(page)).toEqual([
     "about:blank",
-    "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
+    "https://t.me/newbot/fixturestore_bot/nkd_ab12cd34s_bot?name=Store+A",
   ]);
   await page.waitForTimeout(250);
   expect(managedBotRequests).toHaveLength(0);
@@ -190,7 +190,7 @@ test("invalid usernames stay local and a blocked popup exposes the direct fallba
   await expect(page.getByText(/Telegram did not open automatically/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Open the link directly" })).toHaveAttribute(
     "href",
-    "https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A",
+    "https://t.me/newbot/fixturestore_bot/nkd_ab12cd34s_bot?name=Store+A",
   );
   // The blocked window still counts the single user tap; the fallback is an anchor.
   await expect.poll(() => openedLinks(page)).toEqual(["about:blank"]);
@@ -208,7 +208,7 @@ test("merchant purpose keeps its manager, username suffix and return section", a
   await waitForHydration(page);
 
   await expect(page.locator(".detail-list dd").filter({ hasText: "Store A" })).toBeVisible();
-  await expect(page.getByText("@Nokmelnotif_bot")).toBeVisible();
+  await expect(page.getByText("@fixturemerchant_bot")).toBeVisible();
   await expect(page.getByText("بوت الإشعارات", { exact: true })).toBeVisible();
   const input = page.getByLabel("اسم مستخدم البوت");
   await expect(input).toHaveValue(/^nkd_[0-9a-f]{16}m_bot$/);
@@ -216,7 +216,7 @@ test("merchant purpose keeps its manager, username suffix and return section", a
   expect(username).not.toContain(storeId.slice(0, 8));
   await expect(page.getByRole("button", { name: "إنشاء في Telegram" })).toHaveAttribute(
     "data-direct-link",
-    `https://t.me/newbot/Nokmelnotif_bot/${username}?name=Store+A`,
+    `https://t.me/newbot/fixturemerchant_bot/${username}?name=Store+A`,
   );
   await expect(page.getByRole("link", { name: "فتح مسار الربط الحالي" })).toHaveAttribute(
     "href",

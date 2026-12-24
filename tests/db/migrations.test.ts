@@ -1044,10 +1044,15 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", "https://telegram.nokmel.test");
       vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
       vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
-      vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", `10001:${"A".repeat(35)}`);
-      vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", `10002:${"B".repeat(35)}`);
-      vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", "S".repeat(43));
-      vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", "M".repeat(43));
+      vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "test");
+      vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_USERNAME", "fixturestore_bot");
+      vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_USERNAME", "fixturemerchant_bot");
+      vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_ID", "10001");
+      vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_ID", "10002");
+      vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_TOKEN", `10001:${"A".repeat(35)}`);
+      vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_TOKEN", `10002:${"B".repeat(35)}`);
+      vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_WEBHOOK_SECRET", "S".repeat(43));
+      vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_WEBHOOK_SECRET", "M".repeat(43));
 
       const fixture = await seedConversationFixture(db);
       const ownerPrincipal = {

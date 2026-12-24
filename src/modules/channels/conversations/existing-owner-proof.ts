@@ -1,3 +1,4 @@
+import { isManagerChildRow } from "../manager-identities";
 import { and, eq } from "drizzle-orm";
 import { channelLinkAttempts, managedBotAttempts, notificationBotAttempts, type ChannelConnection, type NotificationBot } from "@/db/schema";
 import type { Executor } from "@/db/types";
@@ -18,7 +19,7 @@ function activation(
   route: RecipientRoute,
   generation: number | null,
 ): (BotActivation & { username: string }) | null {
-  if (row.status !== "active" || !row.activatedAt || !row.providerBotId || !row.botUsername ||
+  if (isManagerChildRow(row) || row.status !== "active" || !row.activatedAt || !row.providerBotId || !row.botUsername ||
     !row.providerVerifiedAt || row.providerVerifiedAt > row.activatedAt) {
     return null;
   }

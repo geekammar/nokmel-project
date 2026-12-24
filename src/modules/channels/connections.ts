@@ -1,3 +1,4 @@
+import { isManagerChildRow } from "./manager-identities";
 import { and, desc, eq } from "drizzle-orm";
 import type { Database, Executor } from "@/db/types";
 import {
@@ -68,6 +69,7 @@ export async function lockConnectionForStore(
 }
 
 export function botTokenFor(connection: ChannelConnection): string {
+  if (isManagerChildRow(connection)) throw new AppError("channel_bot_taken", 409);
   return decryptChannelSecret(connection.botTokenCiphertext);
 }
 
@@ -83,9 +85,9 @@ const BOT_USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
  * the merchant area.
  */
 export function buyerStoreLink(
-  connection: Pick<ChannelConnection, "status" | "providerVerifiedAt" | "botUsername">,
+  connection: Pick<ChannelConnection, "status" | "providerVerifiedAt" | "botUsername" | "providerBotId">,
 ): string | null {
-  if (connection.status !== "active" || !connection.providerVerifiedAt) return null;
+  if (!connection.providerBotId || isManagerChildRow(connection) || connection.status !== "active" || !connection.providerVerifiedAt) return null;
   if (!connection.botUsername || !BOT_USERNAME_PATTERN.test(connection.botUsername)) return null;
   return `https://t.me/${connection.botUsername}`;
 }
@@ -117,7 +119,7 @@ function attemptStatus(
   const state: ChannelAttemptState = effectiveAttemptState(attempt, now);
   let deepLink: string | null = null;
   if (
-    canManageLink &&
+    canManageLink && !isManagerChildRow(connection) &&
     (state === "awaiting_telegram" || state === "candidate_recorded") &&
     attempt.secretCiphertext &&
     connection.botUsername
@@ -173,7 +175,7 @@ export async function getTelegramChannelStatus(
     connection: {
       id: connection.id,
       status: connection.status,
-      botUsername: connection.botUsername,
+      botUsername: isManagerChildRow(connection) ? null : connection.botUsername,
       providerBotId: connection.providerBotId,
       activatedAt: connection.activatedAt,
       linkedTelegramUsername: connection.linkedTelegramUsername,

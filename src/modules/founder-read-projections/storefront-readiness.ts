@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { channelConnections, stores } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { hasPublishedBuyerCatalogItem } from "@/modules/catalog";
+import { isStageManager, stageManagers } from "@/shared/telegram-manager-identities";
 import { AppError } from "@/modules/identity";
 
 // Match the merchant Home setup checklist without selecting contact values.
@@ -18,7 +19,8 @@ export async function readStorefrontConnection(tx: Transaction, storeId: string,
     providerVerifiedAt: channelConnections.providerVerifiedAt,
     activatedAt: channelConnections.activatedAt,
     // Same username predicate as the buyer-link builder; select only its boolean.
-    hasBuyerUsername: sql<boolean>`coalesce(${channelConnections.botUsername} ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$', false)`,
+    hasBuyerUsername: sql<boolean>`coalesce(${channelConnections.botUsername} ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$'
+      and lower(${channelConnections.botUsername}) not in (${stageManagers.storefront.username}, ${stageManagers.merchant.username}), false)`,
   }).from(channelConnections).where(and(
     eq(channelConnections.storeId, storeId), eq(channelConnections.provider, "telegram"),
   )).limit(1);
@@ -30,7 +32,8 @@ export function hasVerifiedBuyerLink(
   connection: Awaited<ReturnType<typeof readStorefrontConnection>> | undefined,
   now: Date,
 ): boolean {
-  return connection?.status === "active" && connection.providerVerifiedAt !== null &&
+  return connection?.status === "active" && !!connection.providerBotId && !isStageManager(connection.providerBotId) &&
+    connection.providerVerifiedAt !== null &&
     connection.providerVerifiedAt <= now && connection.hasBuyerUsername;
 }
 

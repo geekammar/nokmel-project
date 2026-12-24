@@ -1,5 +1,6 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import { stageManagers } from "@/shared/telegram-manager-identities";
 import type { Executor } from "@/db/types";
 import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { authenticatedPilotWitness, assertControlledQuote, controlledCodRequested, denyControlledCod, historicalCodScope,
@@ -12,6 +13,14 @@ const stageService = COD_STAGE_SERVICE, stageOrigin = COD_STAGE_ORIGIN;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 type BoundPermit = ControlledCodPermit & { merchant_bot_id: string; merchant_provider_id: string };
 type Witness = PilotBuyer & { connectionId: string; providerBotId: string; privateTelegramId: string };
+// Controlled acceptance requires a canonical, verified child record at every
+// transaction, not just when its webhook first authenticated. Reject noncanonical
+// legacy names (including @-prefixed/space-padded forms) and both manager pins.
+function ordinaryStageChild(id: SQL, name: SQL) {
+  return sql`(${id} not in (${stageManagers.storefront.id}, ${stageManagers.merchant.id})
+    and ${name} ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$'
+    and lower(${name}) not in (${stageManagers.storefront.username}, ${stageManagers.merchant.username}))`;
+}
 function scopeFor(storeId: string) {
   if (!controlledCodRequested(storeId)) return null;
   const scope = stagingManagedEnrollment(), id = process.env.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID;
@@ -78,7 +87,9 @@ async function verifyBinding(tx: Executor, w: Readonly<Witness>, actor: PilotBuy
          and mc.store_id=p.store_id and mc.role='merchant' and mc.target_row_id=b.id and mc.phase='completed'
          and not mc.unresolved_external_effect and mc.allow_widget_queries is false
          and mc.webhook_url=b.webhook_url and mc.webhook_secret_hash=b.webhook_secret_hash
-    where p.id=${scope.id}::uuid and p.store_id=${actor.storeId}::uuid and p.owner_id=${scope.ownerId}::uuid
+    where ${ordinaryStageChild(sql`c.provider_bot_id`, sql`c.bot_username`)}
+      and ${ordinaryStageChild(sql`b.provider_bot_id`, sql`b.bot_username`)}
+      and p.id=${scope.id}::uuid and p.store_id=${actor.storeId}::uuid and p.owner_id=${scope.ownerId}::uuid
       and p.buyer_id=${actor.buyerId}::uuid and c.id=${w.connectionId}::uuid
       and p.service_id=${stageService} and p.release_sha=${scope.sha}
       and p.approved_at >= ${scope.start}::timestamptz and p.expires_at <= ${scope.end}::timestamptz
@@ -154,7 +165,9 @@ export async function controlledAlertAllowed(tx: Executor, storeId: string, orde
         and mc.store_id=p.store_id and mc.role='merchant' and mc.target_row_id=b.id and mc.phase='completed'
         and not mc.unresolved_external_effect and mc.allow_widget_queries is false and mc.webhook_url=b.webhook_url
         and mc.webhook_secret_hash=b.webhook_secret_hash
-      where e.store_id=p.store_id and e.owner_id=p.owner_id and e.status='active' and e.revoked_at is null
+      where ${ordinaryStageChild(sql`c.provider_bot_id`, sql`c.bot_username`)}
+      and ${ordinaryStageChild(sql`b.provider_bot_id`, sql`b.bot_username`)}
+        and e.store_id=p.store_id and e.owner_id=p.owner_id and e.status='active' and e.revoked_at is null
         and e.approved_at=p.enrollment_approved_at and e.telegram_user_id=${scope?.ownerTelegramId ?? null}
         and c.status='active' and c.activated_at=p.storefront_activated_at and t.active and t.generation=p.target_generation
     )

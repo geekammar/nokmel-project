@@ -207,7 +207,7 @@ export async function handleTelegramWebhook(
     return "ignored";
   }
   assertTelegramProviderUserId(sender.id, "from");
-  if (!(await permitsStagingChildIngress(db, { purpose: "storefront", botId: connection.providerBotId,
+  if (!(await permitsStagingChildIngress(db, { purpose: "storefront", botId: connection.providerBotId, botUsername: connection.botUsername,
       rowId: connection.id, storeId: connection.storeId, webhookUrl: connection.webhookUrl,
       linking: connection.status === "linking", userId: sender.id }))) return "ignored";
 

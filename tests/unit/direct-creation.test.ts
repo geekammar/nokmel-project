@@ -25,18 +25,18 @@ describe("direct creation spike", () => {
 
   it("builds the documented t.me/newbot link without any token or store id", () => {
     expect(buildDirectCreationLink({
-      managerUsername: "Nokmelxyz_bot",
+      managerUsername: "fixturestore_bot",
       username: "@NKD_AB12CD34S_BOT",
       name: "  Store   A  ",
-    })).toBe("https://t.me/newbot/Nokmelxyz_bot/nkd_ab12cd34s_bot?name=Store+A");
+    })).toBe("https://t.me/newbot/fixturestore_bot/nkd_ab12cd34s_bot?name=Store+A");
     const arabic = buildDirectCreationLink({
-      managerUsername: "Nokmelnotif_bot",
+      managerUsername: "fixturemerchant_bot",
       username: "nkd_ab12cd34m_bot",
       name: "متجر أ",
     });
     expect(arabic).not.toBeNull();
     const arabicUrl = new URL(arabic!);
-    expect(arabicUrl.pathname).toBe("/newbot/Nokmelnotif_bot/nkd_ab12cd34m_bot");
+    expect(arabicUrl.pathname).toBe("/newbot/fixturemerchant_bot/nkd_ab12cd34m_bot");
     expect(arabicUrl.searchParams.get("name")).toBe("متجر أ");
     expect(buildDirectCreationLink({
       managerUsername: "bad manager",
@@ -44,7 +44,7 @@ describe("direct creation spike", () => {
       name: "Store A",
     })).toBeNull();
     expect(buildDirectCreationLink({
-      managerUsername: "Nokmelxyz_bot",
+      managerUsername: "fixturestore_bot",
       username: "not a username",
       name: "Store A",
     })).toBeNull();

@@ -342,7 +342,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   await openTelegramSettings(page, "ar");
 
   await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toBeVisible();
-  const openLink = page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']");
+  const openLink = page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']");
   await expect(openLink).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
   await expect(page.getByText("اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.")).toBeVisible();
@@ -358,7 +358,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   await secondTab.setViewportSize({ width: 360, height: 800 });
   await secondTab.goto(page.url());
   await waitForHydration(secondTab);
-  await expect(secondTab.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']"))
+  await expect(secondTab.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']"))
     .toHaveAttribute("href", firstHref);
   await expectNoHorizontalScroll(secondTab, 360);
   await secondTab.close();
@@ -370,7 +370,7 @@ test("focus and visibility resume with a single server read and no overlapping o
   await openStore(page, "Store A", "en");
   await openTelegramSettings(page, "en");
   const statusReads = countStatusReads(page);
-  await expect(page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']")).toBeVisible();
+  await expect(page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']")).toBeVisible();
 
   // Stop the poll chain, let any in-flight read settle, then take the baseline.
   await setVisibility(page, "hidden");
@@ -420,7 +420,7 @@ test("an expired attempt offers an explicit new attempt with steps and starts cl
 
   await newAttempt.click();
   await expect(page.getByText("This attempt expired and the bot was not linked.")).toHaveCount(0);
-  await expect(page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']")).toBeVisible();
+  await expect(page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create storefront bot" })).toHaveCount(0);
 });
 
@@ -511,7 +511,7 @@ test("a session-less return link passes through the trusted login path and resto
     const rect = element.getBoundingClientRect();
     return rect.top >= 0 && rect.top < window.innerHeight;
   })).toBe(true);
-  await expect(page.locator(".channel-state a.button[href^='https://t.me/Nokmelxyz_bot']")).toBeVisible();
+  await expect(page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']")).toBeVisible();
   await expectNoHorizontalScroll(page, 390);
   await context.close();
 });

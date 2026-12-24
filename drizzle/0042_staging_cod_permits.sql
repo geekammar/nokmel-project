@@ -358,6 +358,12 @@ BEGIN
           JOIN public.store_shipping_zones z ON z.store_id=s.id AND z.id=r.zone_id AND z.enabled AND z.fee_minor=r.shipping_fee_minor
           WHERE s.id=pin_store AND s.status='active' AND NOT s.order_intake_enabled
             AND s.cash_on_delivery_enabled AND s.fulfillment_method='delivery' AND s.inventory_tracking_enabled
+            -- The protected operator also fences stale name-only manager rows before
+            -- issuing a permit. Never treat a manager-renamed child as its own actor.
+            AND c.bot_username ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$'
+            AND b.bot_username ~ '^[A-Za-z][A-Za-z0-9_]{4,31}$'
+            AND lower(c.bot_username) NOT IN ('nokmelxyz_bot','nokmelnotif_bot')
+            AND lower(b.bot_username) NOT IN ('nokmelxyz_bot','nokmelnotif_bot')
             AND c.provider_bot_id<>b.provider_bot_id AND c.provider_bot_id NOT IN ('9140192605','9114498103')
             AND b.provider_bot_id NOT IN ('9140192605','9114498103')
             AND stock.on_hand > coalesce((SELECT sum(ir.quantity) FROM public.inventory_reservations ir

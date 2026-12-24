@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { and, desc, eq } from "drizzle-orm";
 import {
   managedBotAttempts,
@@ -86,7 +87,7 @@ async function verifyConfirmedBotRecipient(
   if (
     bot.status !== "active" ||
     bot.generation !== generation ||
-    !bot.providerBotId ||
+    !bot.providerBotId || isManagerIdentity(bot.providerBotId, bot.botUsername) ||
     !bot.botUsername ||
     !bot.providerVerifiedAt ||
     !bot.activatedAt ||

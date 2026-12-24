@@ -1,3 +1,4 @@
+import { isManagerIdentity } from "./manager-identities";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
@@ -151,6 +152,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     return { kind: "live", attempt: next } as const;
   });
   if (result.kind === "none") return null;
+  if (isManagerIdentity(result.attempt.childBotId, result.attempt.suggestedUsername)) return null;
   if (result.kind === "recover") {
     return { ...ownerView(result.attempt, manager.username), managerLink: null, recover: true };
   }
@@ -167,7 +169,7 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
   const now = input.now ?? new Date();
   const attemptId = assertUuid(input.attemptId, "attemptId");
   const username = typeof input.username === "string" ? input.username.trim().replace(/^@/, "").toLowerCase() : "";
-  if (!/^[a-z][a-z0-9_]{1,28}bot$/.test(username)) throw new AppError("invalid_input", 400);
+  if (!/^[a-z][a-z0-9_]{1,28}bot$/.test(username) || isManagerIdentity(null, username)) throw new AppError("invalid_input", 400);
   const attempt = await db.transaction(async (tx) => {
     const [store] = await tx.select({ status: stores.status }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
@@ -203,6 +205,7 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   const attemptId = assertUuid(input.attemptId, "attemptId");
   const attempt = await db.transaction(async (tx) => {
     const [live] = await findAttempt(tx, input, manager.botId, now, attemptId);
+    if (live && isManagerIdentity(live.childBotId, live.suggestedUsername)) throw new AppError("conflict", 409);
     if (live && !live.provisionedAt) return live;
     // A known child resumes the same bot for either role across expiry,
     // interrupted installation and reopened dashboards. The renewal revalidates
@@ -217,6 +220,7 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
       isNull(managedBotAttempts.revokedAt),
     )).for("update").limit(1);
     if (!existing?.childBotId || !existing.telegramUserId) return undefined;
+    if (isManagerIdentity(existing.childBotId, existing.suggestedUsername)) throw new AppError("conflict", 409);
     if (!(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) {
       throw new AppError("forbidden", 403);
     }

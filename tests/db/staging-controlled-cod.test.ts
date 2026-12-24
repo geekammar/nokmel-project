@@ -63,10 +63,10 @@ function arm(permitId: string, ownerId: string) {
     NOKMEL_STAGING_MANAGED_STORE_ID: storeId, NOKMEL_STAGING_MANAGED_OWNER_ID: ownerId,
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: ownerTg, NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: buyerTg,
     NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID: permitId, TELEGRAM_MANAGED_BOTS_ENABLED: "true",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: "10001:" + "A".repeat(35),
-    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: "10002:" + "B".repeat(35),
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: "9140192605:" + "A".repeat(35),
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: "9114498103:" + "B".repeat(35),
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: "S".repeat(43),
     NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: "M".repeat(43),
     CHANNEL_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -136,8 +136,8 @@ async function fixture(options: { expiresMs?: number; operator?: boolean } = {})
       configFingerprint:webhookConfigFingerprint({role,storeId,targetRowId,webhookUrl,webhookSecretHash:secretHash,allowWidgetQueries:false})});
   }
   const [sfAttempt, maAttempt] = await db.insert(managedBotAttempts).values([
-    { purpose:"storefront" as const, managerBotId:options.operator ? "9140192605" : "10001", childBotId:storefrontChild, suggestedUsername:"child_sf_bot" },
-    { purpose:"merchant" as const, managerBotId:options.operator ? "9114498103" : "10002", childBotId:merchantChild, suggestedUsername:"child_ma_bot" },
+    { purpose:"storefront" as const, managerBotId:"9140192605", childBotId:storefrontChild, suggestedUsername:"child_sf_bot" },
+    { purpose:"merchant" as const, managerBotId:"9114498103", childBotId:merchantChild, suggestedUsername:"child_ma_bot" },
   ].map(a=>({...a, storeId, ownerId:owner.id, telegramUserId:ownerTg, challengeHash:randomUUID(),
     createdAt:active, expiresAt:end, provisionedAt:active}))).returning();
   const linked = {storeId, state:"confirmed" as const, expectedTelegramUserId:ownerTg, candidateTelegramUserId:ownerTg,
@@ -200,6 +200,13 @@ test("private buyer webhook reaches review and commits once with intake still cl
   const start = encodeChannelCallback({action:"checkout_start",revision:4});
   await expect(click(1,start,100,buyerTg,"Y".repeat(43))).rejects.toMatchObject({code:"webhook_unauthorized"});
   expect(await click(2,start,100,"999")).toBe("ignored");
+  // A historical reserved name cannot enter this COD path under a valid buyer
+  // and valid secret, even with an otherwise legitimate numeric storefront ID.
+  await db.update(channelConnections).set({botUsername:"NokmelNotif_BOT"}).where(eq(channelConnections.id,f.connection.id));
+  expect(await click(300,start,100)).toBe("ignored");
+  expect(await db.select({id:checkoutQuotes.id}).from(checkoutQuotes)).toHaveLength(0);
+  expect(await outcome()).toEqual(empty);
+  await db.update(channelConnections).set({botUsername:f.connection.botUsername}).where(eq(channelConnections.id,f.connection.id));
   expect(await click(3,start,100)).toBe("processed");
   const [session] = await db.select().from(channelBuyerSessions).where(eq(channelBuyerSessions.buyerId,f.buyer.id));
   expect(session).toMatchObject({checkoutStep:"review",view:"checkout"});
@@ -222,6 +229,8 @@ test("private buyer webhook reaches review and commits once with intake still cl
   expect(event).toMatchObject({status:"sent",eventType:"order.placed",targetId:f.target.id,targetGeneration:1,aggregateId:o.id,attempts:1});
   const merchantAlerts = sends.mock.calls.filter(([x])=>x.chatId===ownerTg);
   expect(merchantAlerts).toHaveLength(1);
+  expect(merchantAlerts[0][0].token.split(":")[0]).toBe(merchantChild);
+  expect(sends.mock.calls.every(([x])=>x.token.split(":")[0] === (x.chatId===ownerTg ? merchantChild : storefrontChild))).toBe(true);
   expect(merchantAlerts[0][0].text).toContain(o.orderNumber);
   expect((await db.select().from(orderLines))[0]).toMatchObject({orderId:o.id,skuId:f.sku.id,quantity:1});
   expect((await db.select().from(inventoryReservations))[0]).toMatchObject({orderId:o.id,status:"active",quantity:1});
@@ -353,6 +362,12 @@ test("database time wins: an expired permit cannot be spent with a caller-suppli
 test("the bound private review needs current scope; old or replaced bindings do not send an alert", async () => {
   const f = await fixture(), q = await prepareCheckoutQuote(db, f.actor);
   expect(await visibleControlledReview(db, f.scope, q)).toBe(true);
+  await db.update(channelConnections).set({botUsername:"NokmelNotif_BOT"}).where(eq(channelConnections.id,f.connection.id));
+  expect(await visibleControlledReview(db, f.scope, q)).toBe(false);
+  await expect(confirm(f.actor,q)).rejects.toThrow();
+  expect(await outcome()).toEqual(empty);
+  await db.update(channelConnections).set({botUsername:f.connection.botUsername}).where(eq(channelConnections.id,f.connection.id));
+  expect(await visibleControlledReview(db, f.scope, q)).toBe(true);
   expect(await visibleControlledReview(db, undefined, q)).toBe(false);
   expect(await visibleControlledReview(db, { ...f.scope, privateTelegramId: ownerTg }, q)).toBe(false);
   expect(await visibleControlledReview(db, { ...f.scope, connectionId: randomUUID() }, q)).toBe(false);
@@ -361,6 +376,13 @@ test("the bound private review needs current scope; old or replaced bindings do 
   await db.update(notificationTargets).set({active:true}).where(eq(notificationTargets.id,f.target.id));
   const {order} = await confirm(f.actor,q);
   expect(await visibleControlledReview(db, f.scope, q)).toBe(false);
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(true);
+  await db.update(channelConnections).set({botUsername:"NokmelNotif_BOT"}).where(eq(channelConnections.id,f.connection.id));
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(false);
+  await db.update(channelConnections).set({botUsername:f.connection.botUsername}).where(eq(channelConnections.id,f.connection.id));
+  await db.update(notificationBots).set({botUsername:"NokmelXyz_BOT"}).where(eq(notificationBots.id,f.target.botId!));
+  expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(false);
+  await db.update(notificationBots).set({botUsername:"child_ma_bot"}).where(eq(notificationBots.id,f.target.botId!));
   expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(true);
   const send = vi.fn(async () => ({ outcome:"sent" as const, providerMessageId:999 }));
   const batch = await dispatchAllNotifications(db, { now:new Date(), transport:{ deliverMerchant:send, deliverBuyer:send } });
@@ -463,6 +485,10 @@ test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" |
     await expect(invoke("plan-issue",spec)).rejects.toMatchObject({code:"42501"});
     await opAdmin.unsafe("REVOKE SELECT ON TABLE public.stores FROM "+qrole);
 
+    await opAdmin`update public.channel_connections set bot_username='NokmelNotif_BOT' where id=${f.connection.id}`;
+    await expect(invoke("plan-issue",spec)).rejects.toThrow();
+    expect(await opAdmin`select id from public.staging_cod_permits`).toHaveLength(0);
+    await opAdmin`update public.channel_connections set bot_username=${f.connection.botUsername} where id=${f.connection.id}`;
     const first=await invoke("plan-issue",spec);
     expect(first).toEqual({state:"issue",digest:expect.stringMatching(/^[0-9a-f]{64}$/)});
     expect(await opAdmin`select id from public.staging_cod_permits`).toHaveLength(0);

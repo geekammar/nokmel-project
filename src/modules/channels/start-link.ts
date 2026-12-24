@@ -1,3 +1,4 @@
+import { isManagerChildRow, isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { lockManagedBinding } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
@@ -55,7 +56,7 @@ export type StartedTelegramLink = {
 };
 
 function linkFor(connection: ChannelConnection, attempt: ChannelLinkAttempt): string | null {
-  if (!connection.botUsername || !attempt.secretCiphertext) return null;
+  if (isManagerChildRow(connection) || !connection.botUsername || !attempt.secretCiphertext) return null;
   if (attempt.state !== "awaiting_telegram" && attempt.state !== "candidate_recorded") return null;
   try {
     const secret = decryptChannelSecret(attempt.secretCiphertext);
@@ -83,6 +84,7 @@ export async function startTelegramBotLink(
   const storeId = assertUuid(input.storeId, "storeId");
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "write");
   const botToken = assertBotToken(input.botToken);
+  if (isManagerIdentity(botToken.split(":")[0])) throw new AppError("channel_bot_taken", 409);
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const appOrigin = assertAppOrigin(input.appOrigin);
   const stage = hasStageManagedPolicy();
@@ -129,6 +131,7 @@ export async function startTelegramBotLink(
         )
         .limit(1);
       if (!connection || !attempt) throw new AppError("conflict", 409);
+      if (isManagerIdentity(connection.providerBotId, connection.botUsername)) throw new AppError("channel_bot_taken", 409);
       return { connection, attempt, replayed: true };
     }
 
@@ -297,6 +300,7 @@ export async function startTelegramBotLink(
 
   if (!currentConnection.providerVerifiedAt) {
     const token = managedInput ? botToken : decryptChannelSecret(currentConnection.botTokenCiphertext);
+    if (isManagerIdentity(token.split(":")[0])) throw new AppError("channel_bot_taken", 409);
     const webhookSecret = decryptChannelSecret(currentConnection.webhookSecretCiphertext);
     let bot: { id: string; username: string };
     try {

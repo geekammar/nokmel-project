@@ -16,6 +16,14 @@ Do not run any `--stage-apply` step from a PR branch, CI, or an agent session wi
 - Pins exactly one store/owner pair (`NOKMEL_STAGING_MANAGED_STORE_ID`, `NOKMEL_STAGING_MANAGED_OWNER_ID`) and the two private Telegram actors.
 - Direct mode removes the relay first-hop source-IP trust boundary; the application instead enforces: exact route/host/HTTPS admission, purpose-bound manager secret headers, DB-bound child webhook secrets, pinned store/owner, enrollment checks, bounded body and admission limits.
 
+### Identity allocation (configuration contract, not approval to activate)
+
+Only the existing protected Render Stage service `srv-dcj6akuc6qcc73af6skg` at the exact app origin `https://nokmel-rnd02c-staging.onrender.com` owns this fixed pair. Storefront: `@Nokmelxyz_bot` / `9140192605`; Merchant Assistant: `@Nokmelnotif_bot` / `9114498103`. These public IDs are independent identity pins, not authorization or credentials. Stage validates each configured normalized username and token's bot ID against its purpose before constructing either manager. Older `TELEGRAM_*_MANAGER_*` keys, foreign manager configuration, duplicate identities or webhook secrets, and an incorrect service fail closed. Both usernames and numeric IDs are permanently excluded from child claims, including recovery and manual links. Persisted child records whose ID or normalized username names a manager are quarantined, not erased: they cannot issue child/pairing links, dispatch conversation traffic or enter a child webhook. The provider client distinguishes manager diagnostics/operations from child calls, even if a stale child token survives. No database migration/backfill is involved.
+
+Other deployments do not inherit a manager name, token, or secret. An enabled production deployment would require two **different**, separately reviewed bot identities explicitly configured under `NOKMEL_PRODUCTION_{STOREFRONT,MERCHANT}_MANAGER_{ID,USERNAME,TOKEN,WEBHOOK_SECRET}`. This change does not authorize configuring or accessing Production. Isolated tests use `NOKMEL_DEPLOYMENT_ENV=test` with the separate `NOKMEL_TEST_*` family; that family is unavailable to deployed production runtimes. Never copy credentials between families. Provide Stage credentials only via approved protected storage; no tokens, webhook secrets, or session data in CI, logs, issues or chat.
+
+Before any separate live authorization the operator must confirm, via the relevant custodian, that old consumers no longer control these two IDs; older deployed builds do not inherit this code change. Verify bot identity, capability and existing webhook ownership through the trusted approved Stage lane. An unset webhook is pending; external or uncertain ownership is a stop. Do not overwrite or drop pending updates. Gate and record the store scope separately; this identity change does **not** approve a store, an exception window, provider registration or an infrastructure charge.
+
 ### Existing Rooh store is an exception only with its own approvals
 
 The normal [managed-bot relay runbook](render-staging-managed-bots.md) remains limited to newly created disposable test stores. Do not repin that path or use an existing merchant store under its authority. For existing Rooh on **direct-test only** (`58b86706-ffac-446d-9d2f-c79896bf08df`), see the separate [controlled COD plan](staging-controlled-cod-acceptance.md) and [0042 protected release gates](staging-cod-permit-migration.md). A Draft PR, a deployed app, a valid enrollment or a successful dashboard notification test is not authorization for a real COD. Keep persisted and effective store order intake **false**; never resume it temporarily. Without separately approved DDL, selective grants, trusted operator, private actors and a verified, unspent permit, do not request a Rooh COD at all.
@@ -103,6 +111,10 @@ Order matters: **disable ingress first, verify denial on the deployed runtime, t
 2. Fix the blocking condition, then re-run the same `--stage-apply` command. The already-registered manager re-passes its ownership check (same expected URL) and may be registered again at that same exact URL, and the remaining manager is completed.
 3. If the second manager's webhook is externally owned, stop and investigate before any further registration; that URL belongs to another service.
 4. Keep pending Telegram updates intact throughout; the script never drops updates.
+
+### Rolling back the identity migration
+
+Disable admission first and verify the hosted denial plus disabled-state preflight as above. Keep the two Stage manager identities quarantined from old builds: do not restore old generic manager credentials or enable legacy providers when reverting the application. Provider cleanup is separate, owner-authorized and verified, with pending updates preserved. Keep enrollment, claims, orders and audit history intact. A code rollback does not undo provider-side changes.
 
 ## 6. Verification evidence
 

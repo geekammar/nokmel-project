@@ -37,10 +37,15 @@ beforeEach(() => {
   vi.stubEnv("APP_ORIGIN", dashboard);
   vi.stubEnv("TELEGRAM_WEBHOOK_ORIGIN", ingress);
   vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
-  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", managers.storefront);
-  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", managers.merchant);
-  vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", secrets.storefront);
-  vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_WEBHOOK_SECRET", secrets.merchant);
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "test");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_USERNAME", "fixturestore_bot");
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_USERNAME", "fixturemerchant_bot");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_ID", "10001");
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_ID", "10002");
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_TOKEN", managers.storefront);
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_TOKEN", managers.merchant);
+  vi.stubEnv("NOKMEL_TEST_STOREFRONT_MANAGER_WEBHOOK_SECRET", secrets.storefront);
+  vi.stubEnv("NOKMEL_TEST_MERCHANT_MANAGER_WEBHOOK_SECRET", secrets.merchant);
   vi.stubEnv("CHANNEL_SECRET_KEY", Buffer.alloc(32, 7).toString("base64"));
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -111,7 +116,7 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
     managedBotAttempt(db, { ...req, start: true }),
   ]);
   expect(a?.id).toBe(b?.id);
-  expect(a?.managerLink).toMatch(/^https:\/\/t\.me\/Nokmelxyz_bot\?start=/);
+  expect(a?.managerLink).toMatch(/^https:\/\/t\.me\/fixturestore_bot\?start=/);
   const start = { update_id: 500, message: message(42, { text: `/start ${challenge(a!.managerLink)}` }) };
   await expect(f.event("storefront", start, { secret: secrets.merchant })).rejects.toMatchObject({ status: 401 });
   await f.event("merchant", start);
@@ -176,6 +181,24 @@ test("provisions two encrypted child bots, resumes failed installation and handl
     const status = storefront ? await getTelegramChannelStatus(db, f.owner, req.storeId)
       : await getNotificationBotStatus(db, f.owner, req.storeId);
     const id = ("connection" in status ? status.connection : status.bot)!.id;
+    // A historical child binding must not disclose a confirmation link just
+    // because its prior verification and unexpired challenge are still present.
+    const pendingTable = storefront ? channelConnections : notificationBots;
+    const readPending = () => storefront ? getTelegramChannelStatus(db, f.owner, req.storeId)
+      : getNotificationBotStatus(db, f.owner, req.storeId);
+    for (const stale of [
+      { providerBotId: "9140192605", botUsername: username },
+      { providerBotId: String(botId), botUsername: "Nokmelnotif_Bot" },
+    ]) {
+      await db.update(pendingTable).set(stale).where(eq(pendingTable.id, id));
+      const pending = await readPending();
+      expect(pending.attempt!.deepLink).toBeNull();
+      expect(("connection" in pending ? pending.connection : pending.bot)!.id).toBe(id);
+      expect(("connection" in pending ? pending.connection : pending.bot)!.botUsername).toBeNull();
+      if (!storefront) await expect(resumeManagedNotificationLink(db, f.owner, req.storeId, pending.attempt!.id)).rejects.toMatchObject({ status: 409 });
+    }
+    await db.update(pendingTable).set({ providerBotId: String(botId), botUsername: username }).where(eq(pendingTable.id, id));
+    expect((await readPending()).attempt!.deepLink).toBe(status.attempt!.deepLink);
     const childProof = (sender: number) => ({
       secretHeader: installed.secretToken, rawBody: Buffer.from(JSON.stringify({
         update_id: ++updateId, message: message(sender, { text: `/start ${challenge(status.attempt!.deepLink)}` }),
@@ -497,21 +520,24 @@ test("staging child proof admits only the exact verified attempt and fails close
     NODE_ENV: "production",
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
-    RENDER_SERVICE_ID: "srv-test",
-    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
-    APP_ORIGIN: "https://test.onrender.com",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    APP_ORIGIN: "https://nokmel-rnd02c-staging.onrender.com",
     NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: ingress,
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
     NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "q".repeat(48),
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "42",
     NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "77",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: managers.storefront,
-    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: tokenFor(9140192605),
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: tokenFor(9114498103),
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
     NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
   };
+  for (const purpose of ["STOREFRONT", "MERCHANT"]) {
+    for (const field of ["ID", "USERNAME", "TOKEN", "WEBHOOK_SECRET"]) vi.stubEnv(`NOKMEL_TEST_${purpose}_MANAGER_${field}`, undefined);
+  }
   vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", undefined);
   vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", undefined);
   vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", undefined);
@@ -520,7 +546,7 @@ test("staging child proof admits only the exact verified attempt and fails close
 
   const botId = "99123";
   const now = new Date();
-  const managerBotId = managers.storefront.split(":")[0];
+  const managerBotId = "9140192605";
   // The transient cross-store duplicate child ID flagged in review is
   // unreachable while the global unique index stands; drop it to prove the
   // proof fails closed instead of picking an unrelated store's attempt row.
@@ -553,9 +579,9 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
     NODE_ENV: "production",
     NOKMEL_DEPLOYMENT_ENV: "staging",
     NOKMEL_STAGING_ACCESS_ENABLED: "true",
-    RENDER_SERVICE_ID: "srv-test",
-    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
-    APP_ORIGIN: "https://test.onrender.com",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
+    APP_ORIGIN: "https://nokmel-rnd02c-staging.onrender.com",
     NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: ingress,
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
     NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "q".repeat(48),
@@ -563,13 +589,16 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
     NOKMEL_STAGING_MANAGED_OWNER_ID: f.owner.userId,
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: "42",
     NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: "77",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: managers.storefront,
-    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: tokenFor(9140192605),
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: tokenFor(9114498103),
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
     NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
   };
+  for (const purpose of ["STOREFRONT", "MERCHANT"]) {
+    for (const field of ["ID", "USERNAME", "TOKEN", "WEBHOOK_SECRET"]) vi.stubEnv(`NOKMEL_TEST_${purpose}_MANAGER_${field}`, undefined);
+  }
   vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_TOKEN", undefined);
   vi.stubEnv("TELEGRAM_MERCHANT_MANAGER_TOKEN", undefined);
   vi.stubEnv("TELEGRAM_STOREFRONT_MANAGER_WEBHOOK_SECRET", undefined);
@@ -582,7 +611,7 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
   await expect(managedBotAttempt(db, { ...other.request("storefront"), owner: f.owner, start: true })).rejects.toMatchObject({status: 403});
   for (const [purpose, botId] of [["storefront", 99401], ["merchant", 99402]] as const) {
     const attempt = (await managedBotAttempt(db, { ...f.request(purpose), start: true }))!;
-    expect(attempt.managerLink).toMatch(/https:\/\/t\.me\/stage/);
+    expect(new URL(attempt.managerLink!).pathname).toBe(purpose === "storefront" ? "/nokmelxyz_bot" : "/nokmelnotif_bot");
     const start = `/start ${challenge(attempt.managerLink)}`;
     const before = f.managerProvider.requestManagedBot.mock.calls.length;
     await f.event(purpose, {message: message(77, {text: start})});
@@ -618,4 +647,35 @@ test("protected Stage enrolls one new store and provisions both manager-proven c
   await expect(testNotificationBot(db, f.owner, { storeId: f.store.id, operationKey: randomUUID(), provider: f.provider })).resolves.toMatchObject({status: "sent"});
   vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_ENABLED", "false");
   await expect(managedBotAttempt(db, {...f.request("merchant"), start: false})).rejects.toMatchObject({code: "linking_disabled"});
+});
+
+test("creation, token updates and recovery refuse either permanently reserved manager as a child", async () => {
+  const f = await fixture();
+  const attempts = new Map<ManagedBotPurpose, string>();
+  for (const purpose of ["storefront", "merchant"] as const) {
+    const req = f.request(purpose);
+    const a = (await managedBotAttempt(db, { ...req, start: true }))!;
+    attempts.set(purpose, a.id);
+    await f.event(purpose, { message: message(42, { text: `/start ${challenge(a.managerLink)}` }) });
+    const name = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+    for (const id of [9140192605, 9114498103]) {
+      const bot = { id, username: name, is_bot: true };
+      await f.event(purpose, { message: message(42, { managed_bot_created: { bot } }) });
+      await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } });
+      const [row] = await db.select({ child: managedBotAttempts.childBotId }).from(managedBotAttempts).where(eq(managedBotAttempts.id, a.id));
+      expect(row.child).toBeNull();
+    }
+  }
+  const req = f.request("merchant");
+  const attemptId = attempts.get("merchant")!;
+  for (const username of ["@NokmelXYZ_bot", "@Nokmelnotif_bot"]) {
+    await expect(prepareManagedMerchantRecovery(db, { ...req, attemptId, username })).rejects.toMatchObject({ code: "invalid_input" });
+  }
+  for (const id of ["9140192605", "9114498103"]) {
+    // Simulated older persisted state. Recovery must refuse before provider I/O.
+    await db.update(managedBotAttempts).set({ childBotId: id }).where(eq(managedBotAttempts.id, attemptId));
+    await expect(provisionManagedBot(db, { ...req, attemptId, managerProvider: f.managerProvider, provider: f.provider })).rejects.toMatchObject({ code: "conflict" });
+  }
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
 });
