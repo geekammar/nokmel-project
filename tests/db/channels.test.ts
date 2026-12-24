@@ -3715,11 +3715,11 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B], [merchantToken, merchantChild]]));
   const pilot = await checkoutTenant(admin, provider);
   const other = await activeTenant(admin, "other", TOKEN_B, BOT_B, provider);
-  const stageOrigin = "https://isolated-test.onrender.com";
+  const stageOrigin = "https://nokmel-rnd02c-staging.onrender.com";
   const edgeOrigin = "https://edge.example.test";
   const ownerActor = "700001";
   const buyerActor = "500001";
-  const managerId = "987654";
+  const managerId = "9114498103";
   const managerSecret = "M".repeat(43);
   // Seed the already accepted storefront binding in the disposable fixture.
   // The merchant child is provisioned below through the actual managed workflow.
@@ -3730,7 +3730,7 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   });
   await db.insert(managedBotAttempts).values({
     storeId: pilot.storeId, ownerId: pilot.merchant.userId, purpose: "storefront",
-    managerBotId: "987653", childBotId: BOT_A.id, telegramUserId: ownerActor,
+    managerBotId: "9140192605", childBotId: BOT_A.id, telegramUserId: ownerActor,
     suggestedUsername: BOT_A.username, challengeHash: "fixture-" + randomUUID(),
     createdAt: now, expiresAt: new Date(now.getTime() + 60_000), provisionedAt: now,
   });
@@ -3739,14 +3739,14 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   }).where(eq(channelConnections.id, pilot.connectionId));
   Object.entries({
     NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "staging", NOKMEL_STAGING_ACCESS_ENABLED: "true",
-    RENDER_SERVICE_ID: "srv-test", APP_ORIGIN: stageOrigin, NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-test",
+    RENDER_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg", APP_ORIGIN: stageOrigin, NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: "srv-dcj6akuc6qcc73af6skg",
     NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true", NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: edgeOrigin,
     NOKMEL_STAGING_TELEGRAM_EDGE_SECRET: "e".repeat(48),
     NOKMEL_STAGING_MANAGED_STORE_ID: pilot.storeId, NOKMEL_STAGING_MANAGED_OWNER_ID: pilot.merchant.userId,
     NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID: ownerActor, NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID: buyerActor,
-    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "stagesales_bot",
-    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "stageassistant_bot",
-    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: "987653:" + "A".repeat(35),
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: "9140192605:" + "A".repeat(35),
     NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: managerId + ":" + "B".repeat(35),
     NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: "S".repeat(43),
     NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: managerSecret,

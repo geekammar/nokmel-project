@@ -359,7 +359,8 @@ export async function startNotificationBotLink(
         )
         .limit(1);
       if (!bot || !attempt) throw new AppError("conflict", 409);
-        return { bot, attempt, replayed: true };
+      if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
+      return { bot, attempt, replayed: true };
     }
 
     await lockActiveStore(tx, access.storeId);
@@ -861,7 +862,6 @@ export async function confirmNotificationBotLink(
     ) {
       throw new AppError("notification_bot_link_pending", 409);
     }
-    if (isManagerIdentity(bot.providerBotId, bot.botUsername)) throw new AppError("notification_bot_taken", 409);
     if (!bot.providerVerifiedAt || !bot.providerBotId || !bot.botUsername) {
       throw new AppError("notification_bot_link_pending", 409);
     }

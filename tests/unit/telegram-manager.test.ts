@@ -154,7 +154,7 @@ it.each([
   ["NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN", `20002:${"B".repeat(35)}`],
   ["NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET", "U".repeat(43)],
   ["NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET", undefined],
-])("fails closed before any provider call when %s is %s", async (key, value) => {
+])("fails closed before any provider call for %s", async (key, value) => {
   stageManagerEnvironment();
   vi.stubEnv(key, value);
   const provider = { getMe: vi.fn(), getWebhookUrl: vi.fn() };
