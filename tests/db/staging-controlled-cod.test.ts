@@ -15,6 +15,7 @@ import { handleTelegramWebhook } from "@/modules/channels/webhook";
 import { encodeChannelCallback } from "@/modules/channels/validation";
 import { encryptChannelSecret, hashChannelSecret } from "@/modules/channels/secret-box";
 import type { TelegramProvider } from "@/modules/channels/telegram-provider";
+import { dispatchAllNotifications } from "@/modules/notifications";
 import { executeOrderCommand } from "@/modules/orders";
 import type { Principal } from "@/modules/identity";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
@@ -215,6 +216,7 @@ test("private buyer webhook reaches review and commits once with intake still cl
     select consumed_order_id,bound_quote_id from staging_cod_permits where id=${f.permitId}`);
   expect(permit).toMatchObject({consumed_order_id:o.id,bound_quote_id:q.id});
   arm(f.permitId,f.principal.userId);
+  await expect(confirm(f.actor,q)).rejects.toThrow();
   await expect(prepareCheckoutQuote(db,f.actor)).rejects.toThrow();
   expect(await outcome()).toEqual({orders:1,lines:1,reservations:1,receipts:1,events:1});
 });
@@ -329,6 +331,10 @@ test("the bound private review needs current scope; old or replaced bindings do 
   const {order} = await confirm(f.actor,q);
   expect(await visibleControlledReview(db, f.scope, q)).toBe(false);
   expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,1)).toBe(true);
+  const send = vi.fn(async () => ({ outcome:"sent" as const, providerMessageId:999 }));
+  const batch = await dispatchAllNotifications(db, { now:new Date(), transport:{ deliverMerchant:send, deliverBuyer:send } });
+  expect(batch).toMatchObject({eventsExamined:0, intentsExamined:0});
+  expect(send).not.toHaveBeenCalled();
   expect(await controlledAlertAllowed(db,storeId,order.id,randomUUID(),f.target.id,1)).toBe(false);
   expect(await controlledAlertAllowed(db,storeId,order.id,f.connection.id,f.target.id,2)).toBe(false);
   expect(await controlledAlertAllowed(db,storeId,randomUUID(),f.connection.id)).toBe(false);

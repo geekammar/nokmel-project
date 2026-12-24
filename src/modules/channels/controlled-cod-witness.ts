@@ -10,6 +10,7 @@ import { loadMerchantNotificationRecipient } from "./merchant-notification-recip
 
 const stageService = COD_STAGE_SERVICE, stageOrigin = COD_STAGE_ORIGIN;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+type BoundPermit = ControlledCodPermit & { merchant_bot_id: string; merchant_provider_id: string };
 type Witness = PilotBuyer & { connectionId: string; providerBotId: string; privateTelegramId: string };
 function scopeFor(storeId: string) {
   if (!controlledCodRequested(storeId)) return null;
@@ -41,7 +42,7 @@ async function verifyBinding(tx: Executor, w: Readonly<Witness>, actor: PilotBuy
   // SELECTs return identifiers/booleans only, never tokens or contact details.
   // Lock the run, enrollment, current binding and target on the SAME transaction
   // as the quote/order. Runtime only needs selective column UPDATE privileges.
-  const [p] = await tx.execute<ControlledCodPermit>(sql`
+  const [p] = await tx.execute<BoundPermit>(sql`
     select p.id, p.sku_id, p.zone_id, p.unit_price_minor, p.shipping_fee_minor, p.bound_quote_id,
            p.notification_target_id, p.target_generation, b.id as merchant_bot_id,
            b.provider_bot_id as merchant_provider_id
@@ -125,6 +126,8 @@ export async function controlledAlertAllowed(tx: Executor, storeId: string, orde
         on c.store_id=e.store_id and c.id=p.storefront_connection_id
       join public.notification_targets t on t.store_id=e.store_id and t.id=p.notification_target_id
       join public.stores s on s.id=e.store_id and s.status='active' and not s.order_intake_enabled
+      join public.orders o on o.id=p.consumed_order_id and o.store_id=p.store_id and o.buyer_id=p.buyer_id
+        and o.fulfillment_status='pending' and o.payment_status='cod_pending'
       where e.store_id=p.store_id and e.owner_id=p.owner_id and e.status='active' and e.revoked_at is null
         and e.approved_at=p.enrollment_approved_at and e.telegram_user_id=${scope?.ownerTelegramId ?? null}
         and c.status='active' and c.activated_at=p.storefront_activated_at and t.active and t.generation=p.target_generation

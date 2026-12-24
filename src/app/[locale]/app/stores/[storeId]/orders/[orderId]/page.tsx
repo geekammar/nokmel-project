@@ -77,7 +77,7 @@ export default async function MerchantOrderPage({
     primaryCommand && primaryCommand !== "review_transfer" && !commands.includes(primaryCommand) && detail.unavailable,
   ].filter((blocker): blocker is string => typeof blocker === "string");
 
-  const actionLabel = action === "collect"
+  const actionLabel = order.controlledCod && order.fulfillmentStatus === "pending" ? detail.controlledCodNext : action === "collect"
     ? (pickup ? detail.pickupHandover : detail.codCollected)
     : lateNext ? payments.review.lateTitle
       : action ? next.actions[action] : next.none;

@@ -134,7 +134,8 @@ async function confirm(tx: Executor, actorInput: unknown, input: {
   if (existing) {
     const marked = await isControlledOrder(tx, actor.storeId, existing.id);
     if (marked || controlledCodRequested(actor.storeId)) {
-      if (!marked || !controlledCodRequested(actor.storeId)) denyControlledCod();
+      if (!marked || !controlledCodRequested(actor.storeId) || existing.paymentMethod !== "cod" ||
+          existing.fulfillmentStatus !== "pending" || existing.paymentStatus !== "cod_pending") denyControlledCod();
       const { store } = await loadCheckoutPolicy(tx, actor.storeId, { lock: true });
       const p = await checkoutIntake(tx, actorInput, actor, store, existing.id);
       if (!p || p.bound_quote_id !== existing.quoteId || existing.quoteVersion !== expectedVersion) denyControlledCod();

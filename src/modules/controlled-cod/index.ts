@@ -12,7 +12,7 @@ export type PilotBuyer = { storeId: string; buyerId: string };
 export type ControlledCodPermit = {
   id: string; sku_id: string; zone_id: string; unit_price_minor: number;
   shipping_fee_minor: number; bound_quote_id: string | null; notification_target_id: string;
-  target_generation: number; merchant_bot_id: string; merchant_provider_id: string;
+  target_generation: number;
 };
 export function denyControlledCod(): never { throw new AppError("store_orders_paused", 409); }
 

@@ -1,3 +1,6 @@
+import { controlledCodRequested, isControlledOrder } from "../controlled-cod";
+import { controlledAlertAllowed } from "./controlled-cod-witness";
+import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { resolveStorefrontLabels } from "@/shared/storefront-labels";
@@ -235,7 +238,7 @@ async function renderAndDeliverView(
   const contact = needsContact
     ? await inquiryDestination(db, connection, storefront.inquiryRecipient)
     : null;
-  const presentationWitness = connection.providerBotId && update.buyerId === session.buyerId &&
+  const presentationWitness = connection.providerBotId && update.providerBotId === connection.providerBotId && update.buyerId === session.buyerId &&
     update.connectionId === connection.id && session.connectionId === connection.id && update.storeId === connection.storeId
     ? { storeId: connection.storeId, buyerId: session.buyerId, connectionId: connection.id,
         providerBotId: connection.providerBotId, privateTelegramId: update.telegramChatId }
@@ -628,6 +631,13 @@ async function deliverOrderConfirmed(
     checkoutKey,
   );
   if (!order) throw new Error("Confirmed order was not found.");
+  if (controlledCodRequested(order.storeId) || await isControlledOrder(db, order.storeId, order.id)) {
+    const scope = stagingManagedEnrollment();
+    if (!scope || scope.mode !== "direct-test" || appOrigin !== scope.origin ||
+        scope.buyerTelegramId !== update.telegramChatId || session.buyerId !== order.buyerId ||
+        update.buyerId !== order.buyerId || session.connectionId !== connection.id ||
+        !await controlledAlertAllowed(db, order.storeId, order.id, connection.id)) return;
+  }
   scheduleStagingOrderPlacedAlert(db, { schedule: scheduleMerchantAlert, connection, chatId: update.telegramChatId, order, provider, appOrigin });
   const wallet = order.paymentMethod === "manual_wallet";
   const intent = wallet
