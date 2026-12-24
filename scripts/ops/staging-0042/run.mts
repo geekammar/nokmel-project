@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Codecs, FailureStage, TxMode } from "../shared/verified-postgres.mjs";
+import type { Codecs, FailureStage, FailureTrail as Trail, TxMode } from "../shared/verified-postgres.mjs";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 // Node 24 runs the reviewed .mts source directly, without a build or runtime loader.
 const transportPath = new URL("../shared/verified-postgres.mts", import.meta.url).href;
-const { withVerifiedTransaction, safeFailure, checkpoint } = await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
+const { withVerifiedTransaction, safeFailure, checkpoint, FailureTrail } = await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
 type Mark = (stage:FailureStage)=>void;
 const quiet:Mark=()=>{};
 const catalogPath = new URL("./catalog.mts", import.meta.url).href;
@@ -243,8 +243,11 @@ Promise<{phase:"0042-absent"|"0042-ready";planDigest:string|null}&TenantResult> 
 const txMode=(write:boolean):TxMode=>write?"isolation level read committed read write":"isolation level repeatable read read only";
 
 async function migrationTransaction<T>(client:postgres.TransactionSql,codecs:Codecs,migrationFolder:string,write:boolean,
-  fn:(q:Query,migrateReviewed:()=>Promise<void>)=>Promise<T>):Promise<T>{
-  const q:Query=async(s,params=[])=>await client.unsafe(s,params as never) as unknown as Row[];
+  fn:(q:Query,migrateReviewed:()=>Promise<void>)=>Promise<T>,trail?:Trail):Promise<T>{
+  const q:Query=(s,params=[])=>{
+    const run=async()=>await client.unsafe(s,params as never) as unknown as Row[];
+    return trail?trail.query(run):run();
+  };
   await q("SET LOCAL statement_timeout = '15000ms'");
   await q("SET LOCAL lock_timeout = '5000ms'");
   await q("SET LOCAL search_path TO pg_catalog, pg_temp");
@@ -278,7 +281,8 @@ export function operatorBegin(db:ReturnType<typeof postgres>,migrationFolder:str
 
 async function main() {
   let stage:FailureStage="RUNNER_SOURCE";
-  const mark:Mark=s=>{stage=s;};
+  let trail:Trail|undefined;
+  const mark:Mark=s=>{stage=s; trail?.mark(s);};
   try {
     const e=process.env;
     if(process.argv.length!==2||e.GITHUB_EVENT_NAME!=="workflow_dispatch"||e.GITHUB_REPOSITORY_ID!=="1476948305"||
@@ -301,12 +305,14 @@ async function main() {
     if(mode==="apply"&&run.planRunId===e.GITHUB_RUN_ID) bad("separate plan run required");
     const folder=resolve(sourceDir,"drizzle");
     const begin:Begin=<T,>(write:boolean,fn:(q:Query,apply:()=>Promise<void>)=>Promise<T>)=>{
+      const current=new FailureTrail();
+      trail=current;
       mark("TRANSPORT");
       return withVerifiedTransaction(postgres,url,host,txMode(write),(tx,codecs)=>
-        checkpoint(()=>stage,async()=>{
+        checkpoint(()=>stage,()=>current.work(async()=>{
           mark("TX_SETUP");
-          return migrationTransaction(tx,codecs,folder,write,fn);
-        }));
+          return migrationTransaction(tx,codecs,folder,write,fn,current);
+        })),current);
     };
     mark("MIGRATION");
     const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined,mark);
@@ -317,6 +323,8 @@ async function main() {
     if(mode==="plan" && result.phase==="0042-absent" && result.planDigest && HEX.test(result.planDigest) && e.GITHUB_OUTPUT)
       appendFileSync(e.GITHUB_OUTPUT,"plan_digest="+result.planDigest+"\n");
   } catch (error) {
+    const diagnostic=trail?.report();
+    if(diagnostic) console.error("NOKMEL_0042_FAILURE "+JSON.stringify(diagnostic));
     console.error("Staging 0042 stopped ["+safeFailure(error,stage)+"]. No private details printed; inspect before any retry.");
     process.exitCode=1;
   }
