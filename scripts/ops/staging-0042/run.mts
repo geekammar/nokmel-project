@@ -2,11 +2,15 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { checkServerIdentity } from "node:tls";
+import type { Codecs, FailureStage, TxMode } from "../shared/verified-postgres.mjs";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 // Node 24 runs the reviewed .mts source directly, without a build or runtime loader.
+const transportPath = new URL("../shared/verified-postgres.mts", import.meta.url).href;
+const { withVerifiedTransaction, safeFailure, checkpoint } = await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
+type Mark = (stage:FailureStage)=>void;
+const quiet:Mark=()=>{};
 const catalogPath = new URL("./catalog.mts", import.meta.url).href;
 const { catalog0042, priorAcl0041 } = await import(catalogPath) as typeof import("./catalog.mjs");
 
@@ -84,7 +88,8 @@ export function validate0042Transport(url:string,host:string) {
   return url;
 }
 
-async function identity(q:Query,t:Target) {
+async function identity(q:Query,t:Target,mark:Mark) {
+  mark("DB_IDENTITY");
   const row=one(await q(`select current_database() as db,current_user as actor, session_user as login,
       current_setting('server_version_num')::int AS version, pg_is_in_recovery() as replica,
       (select pg_get_userbyid(relowner) from pg_class where oid='public.memberships'::regclass) as owner,
@@ -109,6 +114,7 @@ async function identity(q:Query,t:Target) {
     row.runtime_ok!==true||row.independent!==true||row.runtime_identity!==true||row.clean_defaults!==true||
     row.no_issuer!==true||Number(row.version)<160000||Number(row.version)>=190000||!Number.isInteger(row.version)) bad("database identity or capability");
 
+  mark("PRIOR_ACL");
   await priorAcl0041(q,t.runtime,t.migrator);
 }
 
@@ -160,18 +166,23 @@ async function rooh(q:Query):Promise<TenantResult> {
   return {tenantDigest:d.witness as string,roohCounts};
 }
 
-async function state(q:Query,t:Target,source:Source):Promise<{phase:Phase}&TenantResult> {
-  await identity(q,t);
+async function state(q:Query,t:Target,source:Source,mark:Mark):Promise<{phase:Phase}&TenantResult> {
+  await identity(q,t,mark);
+  mark("LEDGER");
   const ledger=await q("SELECT hash,created_at::text AS created_at FROM drizzle.__drizzle_migrations ORDER BY created_at,id");
   const matches=(expected:Ledger[])=>ledger.length===expected.length && ledger.every((r,i)=>
     r.hash===expected[i].hash && r.created_at===expected[i].created_at);
+  mark("CATALOG");
   const phase=await catalog0042(q,t.runtime,t.migrator,source.sqlSource);
+  mark("LEDGER");
   if((phase==="absent"&&!matches(source.expected.slice(0,-1)))||
      (phase!=="absent"&&!matches(source.expected))) bad("ledger or catalog mismatch");
+  mark("CATALOG");
   if(phase!=="absent") {
     const row=one(await q("select count(*)::int as n from public.staging_cod_permits"));
     if(row.n!==0) bad("nonempty permit table");
   }
+  mark("TENANT");
   return {phase:`0042-${phase}`,...await rooh(q)};
 }
 function planHash(t:Target,run:PlanRun,witness:string) {
@@ -183,17 +194,19 @@ function planHash(t:Target,run:PlanRun,witness:string) {
     reviewed.head,reviewed.tree,reviewed.ciRun,reviewed.journal,reviewed.newHash,
     reviewed.priorLedger,reviewed.newLedger,["SELECT","UPDATE(bound_quote_id,consumed_at,consumed_order_id)"],witness]));
 }
-export async function operate0042(begin:Begin,t:Target,source:Source,mode:Mode,run:PlanRun,approvedDigest?:string):
+export async function operate0042(begin:Begin,t:Target,source:Source,mode:Mode,run:PlanRun,approvedDigest?:string,mark:Mark=quiet):
 Promise<{phase:"0042-absent"|"0042-ready";planDigest:string|null}&TenantResult> {
   if(!["inspect","plan","apply"].includes(mode)||!/^[a-f0-9]{40}$/.test(run.operatorSha)||
      !/^[1-9][0-9]{0,19}$/.test(run.planRunId)||!/^[a-z][a-z0-9_]{0,62}$/.test(t.runtime)||
      (mode==="apply" ? !HEX.test(approvedDigest??"") : approvedDigest!==undefined)) bad("operation or required plan");
   if(ledgerDigest(source.expected.slice(0,-1))!==reviewed.priorLedger||
      ledgerDigest(source.expected)!==reviewed.newLedger||hash(source.sqlSource)!==reviewed.newHash) bad("source mismatch");
-  const before=await begin(false,async q=>state(q,t,source));
+  const before=await begin(false,async q=>state(q,t,source,mark));
+  mark("CATALOG");
   if(before.phase==="0042-ungranted") return bad("out-of-band partial state");
   if(mode==="inspect") return {...before,phase:before.phase,planDigest:null};
   if(before.phase!=="0042-absent") bad("migration already present; inspect only");
+  mark("PLAN_DIGEST");
   const witness=planHash(t,run,before.tenantDigest);
   if(mode==="plan") return {...before,phase:"0042-absent",planDigest:witness};
   if(witness!==approvedDigest) bad("stale or incorrect plan");
@@ -201,57 +214,71 @@ Promise<{phase:"0042-absent"|"0042-ready";planDigest:string|null}&TenantResult> 
     // All existing reviewed migration operators use this ledger lock. Recheck
     // inside the transaction: even overlapping/external applications cannot
     // replay the stale pre-state or race an unrelated migration.
+    mark("LEDGER");
     await q("LOCK TABLE drizzle.__drizzle_migrations IN EXCLUSIVE MODE");
-    const locked=await state(q,t,source);
+    const locked=await state(q,t,source,mark);
+    mark("PLAN_DIGEST");
     if(locked.phase!=="0042-absent"||planHash(t,run,locked.tenantDigest)!==approvedDigest) bad("plan changed at lock");
     // 0042 explicitly qualifies all application objects. Unlike 0041 this
     // migration needs no public schema in the caller search path.
+    mark("MIGRATION");
     await apply();
-    const ungranted=await state(q,t,source);
+    const ungranted=await state(q,t,source,mark);
+    mark("READBACK");
     if(ungranted.phase!=="0042-ungranted"||ungranted.tenantDigest!==before.tenantDigest) bad("migration readback");
+    mark("GRANTS");
     const role='"'+t.runtime+'"';
     await q("GRANT SELECT ON TABLE public.staging_cod_permits TO "+role);
     await q("GRANT UPDATE (bound_quote_id, consumed_at, consumed_order_id) ON TABLE public.staging_cod_permits TO "+role);
-    const ready=await state(q,t,source);
+    const ready=await state(q,t,source,mark);
+    mark("READBACK");
     if(ready.phase!=="0042-ready"||ready.tenantDigest!==before.tenantDigest) bad("grant or store readback");
   });
-  const durable=await begin(false,async q=>state(q,t,source));
+  const durable=await begin(false,async q=>state(q,t,source,mark));
+  mark("READBACK");
   if(durable.phase!=="0042-ready"||durable.tenantDigest!==before.tenantDigest) bad("durable readback: inspect before retry");
   return {...durable,phase:"0042-ready",planDigest:witness};
 }
 
+const txMode=(write:boolean):TxMode=>write?"isolation level read committed read write":"isolation level repeatable read read only";
+
+async function migrationTransaction<T>(client:postgres.TransactionSql,codecs:Codecs,migrationFolder:string,write:boolean,
+  fn:(q:Query,migrateReviewed:()=>Promise<void>)=>Promise<T>):Promise<T>{
+  const q:Query=async(s,params=[])=>await client.unsafe(s,params as never) as unknown as Row[];
+  await q("SET LOCAL statement_timeout = '15000ms'");
+  await q("SET LOCAL lock_timeout = '5000ms'");
+  await q("SET LOCAL search_path TO pg_catalog, pg_temp");
+  await q("SET LOCAL timezone TO 'UTC'");
+  await q("SET LOCAL DateStyle TO 'ISO, YMD'");
+  const migrateReviewed=async()=>{
+    if(!write) bad("read-only mode");
+    // Drizzle's migrator uses db.transaction internally. Never allow a
+    // second pool connection: map its begin() to a native named savepoint
+    // on this already locked transaction, including DDL and ledger insert.
+    const options={parsers:{...codecs.parsers},serializers:{...codecs.serializers}};
+    const scoped=(tx:typeof client):ReturnType<typeof postgres>=>new Proxy(tx,{
+      get(target,key,receiver) {
+        if(key==="options") return options;
+        if(key==="begin") return (nested:(sub:ReturnType<typeof postgres>)=>Promise<unknown>)=>
+          tx.savepoint(sp=>nested(scoped(sp as unknown as typeof client)));
+        return Reflect.get(target,key,receiver);
+      },
+    }) as unknown as ReturnType<typeof postgres>;
+    await migrate(drizzle(scoped(client)),{migrationsFolder:migrationFolder});
+  };
+  return fn(q,migrateReviewed);
+}
+
+// Existing disposable-DB entry point. The hosted main below always constructs
+// an independently verified client for each transaction and post-commit readback.
 export function operatorBegin(db:ReturnType<typeof postgres>,migrationFolder:string):Begin {
   return <T,>(write:boolean,fn:(q:Query,migrateReviewed:()=>Promise<void>)=>Promise<T>)=>
-    db.begin(write?"isolation level read committed read write":"isolation level repeatable read read only",async client=>{
-      const q:Query=async(s,params=[])=>await client.unsafe(s,params as never) as unknown as Row[];
-      await q("SET LOCAL statement_timeout = '15000ms'");
-      await q("SET LOCAL lock_timeout = '5000ms'");
-      await q("SET LOCAL search_path TO pg_catalog, pg_temp");
-      await q("SET LOCAL timezone TO 'UTC'");
-      await q("SET LOCAL DateStyle TO 'ISO, YMD'");
-      const migrateReviewed=async()=>{
-        if(!write) bad("read-only mode");
-        // Drizzle's migrator uses db.transaction internally. Never allow a
-        // second pool connection: map its begin() to a native named savepoint
-        // on this already locked transaction, including DDL and ledger insert.
-        const options={...db.options,parsers:{...db.options.parsers},serializers:{...db.options.serializers}};
-        const scoped=(tx:typeof client):ReturnType<typeof postgres>=>new Proxy(tx,{
-          get(target,key,receiver) {
-            if(key==="options") return options;
-            if(key==="begin") return (nested:(sub:ReturnType<typeof postgres>)=>Promise<unknown>)=>
-              tx.savepoint(sp=>nested(scoped(sp as unknown as typeof client)));
-            return Reflect.get(target,key,receiver);
-          },
-        }) as unknown as ReturnType<typeof postgres>;
-        await migrate(drizzle(scoped(client)),{migrationsFolder:migrationFolder});
-      };
-      return fn(q,migrateReviewed);
-    }) as Promise<T>;
+    db.begin(txMode(write),client=>migrationTransaction(client,db.options,migrationFolder,write,fn)) as Promise<T>;
 }
 
 async function main() {
-  let db:ReturnType<typeof postgres>|undefined;
-  let stage="runner/source";
+  let stage:FailureStage="RUNNER_SOURCE";
+  const mark:Mark=s=>{stage=s;};
   try {
     const e=process.env;
     if(process.argv.length!==2||e.GITHUB_EVENT_NAME!=="workflow_dispatch"||e.GITHUB_REPOSITORY_ID!=="1476948305"||
@@ -262,7 +289,7 @@ async function main() {
     const mode=e.NOKMEL_STAGE_0042_OPERATION;
     if(mode!=="inspect"&&mode!=="plan"&&mode!=="apply") throw new Error("operation");
     const sourceDir=resolve("reviewed-migration"),source=checkedSource(sourceDir);
-    stage="target";
+    stage="TARGET";
     if(e.NODE_TLS_REJECT_UNAUTHORIZED==="0"||e.NODE_OPTIONS||e.NODE_EXTRA_CA_CERTS||e.SSL_CERT_FILE||e.SSL_CERT_DIR||
        Object.keys(e).some(k=>/^PG[A-Z_]/.test(k))) bad("transport overrides");
     const host=e.NOKMEL_STAGE_0042_DB_HOST??"";
@@ -272,26 +299,26 @@ async function main() {
     delete e.NOKMEL_STAGE_0042_MIGRATION_URL;
     const run={operatorSha:e.GITHUB_SHA!,planRunId:mode==="apply"?(e.NOKMEL_STAGE_0042_PLAN_RUN_ID??""):(e.GITHUB_RUN_ID??"")};
     if(mode==="apply"&&run.planRunId===e.GITHUB_RUN_ID) bad("separate plan run required");
-    db=postgres(url,{max:1,connect_timeout:8,prepare:false,onnotice:()=>{},channel_binding:"require",
-      ssl:{rejectUnauthorized:true,minVersion:"TLSv1.2",checkServerIdentity:(_name,cert)=>checkServerIdentity(host,cert)}});
-    const adapter=operatorBegin(db,resolve(sourceDir,"drizzle"));
-    const begin:Begin=<T,>(write:boolean,fn:(q:Query,apply:()=>Promise<void>)=>Promise<T>)=>
-      adapter(write,async(q,apply)=>{
-        const tls=one(await q("select ssl from pg_stat_ssl where pid=pg_backend_pid()"));
-        if(tls.ssl!==true) bad("TLS readback");
-        return fn(q,apply);
-      });
-    stage="guarded "+mode;
-    const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined);
+    const folder=resolve(sourceDir,"drizzle");
+    const begin:Begin=<T,>(write:boolean,fn:(q:Query,apply:()=>Promise<void>)=>Promise<T>)=>{
+      mark("TRANSPORT");
+      return withVerifiedTransaction(postgres,url,host,txMode(write),(tx,codecs)=>
+        checkpoint(()=>stage,async()=>{
+          mark("TX_SETUP");
+          return migrationTransaction(tx,codecs,folder,write,fn);
+        }));
+    };
+    mark("MIGRATION");
+    const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined,mark);
     // GitHub job logs can be public. Only attest to the scoped readback and
     // print digests; do not publish merchant counts, catalog content or IDs.
     console.log("NOKMEL_0042_RESULT "+JSON.stringify({mode,...run,phase:result.phase,
       tenantVerified:true,tenantDigest:result.tenantDigest,planDigest:result.planDigest}));
     if(mode==="plan" && result.phase==="0042-absent" && result.planDigest && HEX.test(result.planDigest) && e.GITHUB_OUTPUT)
       appendFileSync(e.GITHUB_OUTPUT,"plan_digest="+result.planDigest+"\n");
-  } catch {
-    console.error("Staging 0042 stopped at "+stage+". No private details printed; inspect before any retry.");
+  } catch (error) {
+    console.error("Staging 0042 stopped ["+safeFailure(error,stage)+"]. No private details printed; inspect before any retry.");
     process.exitCode=1;
-  } finally { if(db) await db.end({timeout:5}).catch(()=>{process.exitCode=1;}); }
+  }
 }
 if(import.meta.main) void main();

@@ -104,6 +104,32 @@ The migration requires no new paid service and is not run by application startup
    only. Aggregate counts are validated internally, not published with merchant data. Do not deploy from this workflow or treat its green status as provider
    acceptance. Preserve the SHA-pinned logs and original owner approvals.
 
+
+## Transport attestation and redacted failures
+
+[Neon terminates client TLS at its proxy](https://neon.com/docs/connect/connect-securely#check-that-a-connection-is-encrypted),
+including on a direct compute endpoint. PostgreSQL's own SSL statistics describe the other hop,
+not the session between the operator and Neon. A successful read of those statistics (true or
+false), a separate TLS probe, or a prior connection is **not** proof for a privileged transaction.
+
+Both protected CLIs instead use the same pinned Postgres.js 4.1.1 transport helper. Each
+transaction, including independent postcommit readback, gets a fresh single-connection client.
+The driver receives the exact already-validated DNS target/SNI, Node's default trusted certificate authorities, TLS 1.2+
+and mandatory certificate verification. Node verifies the certificate chain; the peer callback
+checks the pinned hostname against the leaf certificate. Driver-effective host, port, SSL
+options, role, database and mandatory SCRAM-PLUS channel binding are checked. The callback's
+single-use witness and an authenticated query are verified on the same leased transaction
+before guarded operations are reachable. No raw socket-introspection API, new CA, fallback
+credential, alternate hostname, globally latched proof or provider call is used. Production
+callers still reject trust/environment overrides. A missing or mismatching witness, failed
+handshake or authentication, or ambiguous transaction end stops the run.
+
+Only a fixed diagnostic label is logged on failure (for example TLS_PEER, CHANNEL_BINDING,
+AUTHENTICATION, DB_IDENTITY, PRIOR_ACL, LEDGER, CATALOG or TENANT); never log exception text,
+SQL, certificate data, connection URL, credentials or tenant rows. The label narrows triage;
+it is neither authorization to retry nor evidence that a mutation committed. If a guarded
+operation or durable readback is uncertain, inspect before any further change.
+
 ## Failure is a stop
 
 Partial schema or rights, dirty or extended ledger, unreviewed default ACLs,

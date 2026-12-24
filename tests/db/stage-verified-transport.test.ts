@@ -1,0 +1,110 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, it } from "vitest";
+
+// This is part of the normal Foundation postgres job, NOT a protected workflow. Never touch
+// TEST_DATABASE_URL or even its service container. Use the already-local CI image; no pulls,
+// remote Docker contexts or inherited connection parameters. Outside that job, explicitly skip.
+const job=process.env.GITHUB_ACTIONS==="true" && process.env.GITHUB_JOB==="postgres";
+it.skipIf(!job)("proves verified TLS + required channel binding using the real locked driver and a private disposable PG18", async () => {
+  expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
+  expect(JSON.parse(readFileSync("node_modules/postgres/package.json","utf8")).version).toBe("4.1.1");
+  const dir=mkdtempSync(join(tmpdir(),"nk-client-transport-"));
+  const label="nokmel.fixture="+randomUUID();
+  const env:NodeJS.ProcessEnv={NODE_ENV:"test",PATH:process.env.PATH!,LC_ALL:"C",HOME:dir};
+  let id="";
+  const run=(bin:string,args:string[],input?:string,extraEnv:Record<string,string>={})=>{
+    const r=spawnSync(bin,args,{encoding:"utf8",input,env:{...env,...extraEnv},timeout:20_000});
+    if(r.error || r.status!==0) throw Error("disposable transport fixture: "+bin+" failed");
+    return r.stdout.trim();
+  };
+  const docker=(...args:string[])=>run("docker",["--host","unix:///var/run/docker.sock",...args]);
+  const sql=(query:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
+    "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d","postgres"],query);
+  try {
+    // Use a unique container ID for every action and publish its only port on IPv4 loopback.
+    const ca=join(dir,"ca.pem"), key=join(dir,"server.key"), cert=join(dir,"server.pem");
+    run("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-sha256","-days","1",
+      "-subj","/CN=Disposable transport CA","-addext","basicConstraints=critical,CA:TRUE",
+      "-addext","keyUsage=critical,keyCertSign,cRLSign","-keyout",join(dir,"ca.key"),"-out",ca]);
+    run("openssl",["req","-new","-newkey","rsa:2048","-nodes","-sha256","-subj","/CN=localhost",
+      "-keyout",key,"-out",join(dir,"server.csr")]);
+    writeFileSync(join(dir,"leaf.ext"),"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n",{mode:0o600});
+    run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),
+      "-CA",ca,"-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",join(dir,"leaf.ext"),"-out",cert]);
+    const created=docker("create","--pull=never","--label",label,"--publish","127.0.0.1::5432",
+      "--env","POSTGRES_USER=ci_admin","--env","POSTGRES_PASSWORD=disposable-admin","--env","POSTGRES_DB=postgres",
+      "postgres:18");
+    if(!/^[a-f0-9]{64}$/.test(created)) throw Error("no owned fixture container ID");
+    id=created;
+    docker("start",id);
+    let ready=false;
+    for(let i=0;i<100;i++){
+      try{ docker("exec",id,"pg_isready","-h","127.0.0.1","-U","ci_admin","-d","postgres"); ready=true; break; }
+      catch { await delay(200); }
+    }
+    expect(ready).toBe(true);
+    expect(sql("show server_version_num;")).toMatch(/^18[0-9]{4}$/);
+    const port=/^127\.0\.0\.1:([0-9]+)$/.exec(docker("port",id,"5432/tcp"))?.[1];
+    if (!port) throw Error("fixture is not loopback-only");
+    const probe=(scenario:string,trust:boolean,mode="verify-full")=>run(process.execPath,
+      ["--dns-result-order=ipv4first","tests/support/stage-tls-client.mts",scenario,port,mode],undefined,
+      trust ? {NODE_EXTRA_CA_CERTS:ca} : {});
+    sql(`create role ci_transport login password 'disposable-transport-fixture';
+      create role ci_no_binding login password 'disposable-transport-fixture';
+      create schema ci_telemetry;
+      create view ci_telemetry.pg_stat_ssl as select pg_backend_pid() as pid,false as ssl;
+      grant usage on schema ci_telemetry to ci_transport,ci_no_binding;
+      grant select on ci_telemetry.pg_stat_ssl to ci_transport,ci_no_binding;
+      alter role ci_transport set search_path=ci_telemetry,pg_catalog;
+      alter role ci_no_binding set search_path=ci_telemetry,pg_catalog;`);
+    // SSL is physically unavailable. Even sslmode=require must not downgrade to plain SQL.
+    expect(sql("show ssl;")).toBe("off");
+    expect(probe("plain",true,"require")).toBe("DENIED:TLS_PEER");
+    // All regular sessions below use the stock server's SCRAM auth. A separate fixture login
+    // is offered ordinary password auth *inside* TLS only, so it cannot establish SCRAM-PLUS.
+    const hba=sql("show hba_file;");
+    if(!/^\/var\/lib\/postgresql\/(?:18\/docker|data)\/pg_hba\.conf$/.test(hba)) throw Error("unexpected fixture HBA");
+    const hbaSrc=join(dir,"pg_hba.conf");
+    writeFileSync(hbaSrc,["local all ci_admin trust","hostssl postgres ci_transport all scram-sha-256",
+      "hostssl postgres ci_no_binding all password","host all all all reject",""].join("\n"),{mode:0o644});
+    docker("cp",cert,id+":/tmp/transport.pem");
+    docker("cp",key,id+":/tmp/transport.key");
+    docker("cp",hbaSrc,id+":"+hba);
+    docker("exec",id,"chown","postgres:postgres","/tmp/transport.pem","/tmp/transport.key",hba);
+    docker("exec",id,"chmod","0600","/tmp/transport.key");
+    sql("alter system set ssl_cert_file='/tmp/transport.pem';\nalter system set ssl_key_file='/tmp/transport.key';\nalter system set ssl='on';\nselect pg_reload_conf();");
+    for(let i=0;i<40 && sql("show ssl;")!=="on";i++) await delay(100);
+    expect(sql("show ssl;")).toBe("on");
+    expect(sql("select count(*) from pg_hba_file_rules where error is not null;")).toBe("0");
+    expect(probe("success",true,"require")).toBe("WORK_OK");
+    expect(probe("untrusted",false)).toBe("DENIED:TLS_PEER");
+    expect(probe("no-binding",true)).toBe("DENIED:CHANNEL_BINDING");
+    // Same CA, key, URI, role, host and HBA; only the server certificate SAN changes.
+    const wrong=join(dir,"wrong.pem"), wrongExt=join(dir,"wrong.ext");
+    writeFileSync(wrongExt,readFileSync(join(dir,"leaf.ext"),"utf8").replace("DNS:localhost","DNS:unused.invalid"));
+    run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),"-CA",ca,
+      "-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",wrongExt,"-out",wrong]);
+    docker("cp",wrong,id+":/tmp/wrong.pem");
+    docker("exec",id,"chown","postgres:postgres","/tmp/wrong.pem");
+    for(const active of ["wrong.pem","transport.pem"]){
+      sql("alter system set ssl_cert_file='/tmp/"+active+"';\nselect pg_reload_conf();");
+      for(let i=0;i<40 && sql("show ssl_cert_file;")!=="/tmp/"+active;i++) await delay(100);
+      expect(sql("show ssl_cert_file;")).toBe("/tmp/"+active);
+      if(active==="wrong.pem") expect(probe("wrong-name",true)).toBe("DENIED:TLS_PEER");
+      else expect(probe("success",true,"verify-full")).toBe("WORK_OK");
+    }
+  } finally {
+    try {
+      if(id) {
+        if (docker("inspect","--format","{{index .Config.Labels \"nokmel.fixture\"}}",id)!==label.slice("nokmel.fixture=".length))
+          throw Error("fixture ownership mismatch");
+        docker("rm","--force","--volumes",id);
+      }
+    } finally { rmSync(dir,{force:true,recursive:true}); }
+  }
+},180_000);
