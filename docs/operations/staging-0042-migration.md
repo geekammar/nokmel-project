@@ -114,7 +114,7 @@ false), a separate TLS probe, or a prior connection is **not** proof for a privi
 
 Both protected CLIs instead use the same pinned Postgres.js 4.1.1 transport helper. Each
 transaction, including independent postcommit readback, gets a fresh single-connection client.
-The driver receives the exact already-validated DNS target/SNI, system trust store, TLS 1.2+
+The driver receives the exact already-validated DNS target/SNI, Node's default trusted certificate authorities, TLS 1.2+
 and mandatory certificate verification. Node verifies the certificate chain; the peer callback
 checks the pinned hostname against the leaf certificate. Driver-effective host, port, SSL
 options, role, database and mandatory SCRAM-PLUS channel binding are checked. The callback's

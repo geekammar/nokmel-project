@@ -15,7 +15,7 @@ it.skipIf(!job)("proves verified TLS + required channel binding using the real l
   expect(JSON.parse(readFileSync("node_modules/postgres/package.json","utf8")).version).toBe("4.1.1");
   const dir=mkdtempSync(join(tmpdir(),"nk-client-transport-"));
   const label="nokmel.fixture="+randomUUID();
-  const env={PATH:process.env.PATH!,LC_ALL:"C",HOME:dir};
+  const env:NodeJS.ProcessEnv={NODE_ENV:"test",PATH:process.env.PATH!,LC_ALL:"C",HOME:dir};
   let id="";
   const run=(bin:string,args:string[],input?:string,extraEnv:Record<string,string>={})=>{
     const r=spawnSync(bin,args,{encoding:"utf8",input,env:{...env,...extraEnv},timeout:20_000});
