@@ -14,6 +14,11 @@ import {
 // Only protected Staging uses this small synthetic checkout/photo budget.
 const STAGING_MEDIA_ASSET_LIMIT = 32;
 const STAGING_MEDIA_BYTE_LIMIT = 10_000_000;
+// Deliberately small pilot budget; counts orphaned assets too.
+const PILOT_STORE_ASSET_LIMIT = 200;
+const PILOT_STORE_BYTE_LIMIT = 50_000_000;
+const PILOT_TOTAL_ASSET_LIMIT = 600;
+const PILOT_TOTAL_BYTE_LIMIT = 150_000_000;
 
 export type UploadedMedia = {
   id: string;
@@ -87,6 +92,22 @@ export async function uploadMedia(
       if (usage.items >= STAGING_MEDIA_ASSET_LIMIT || Number(usage.bytes ?? 0) + file.bytes.length > STAGING_MEDIA_BYTE_LIMIT) {
         throw new AppError("media_quota_reached", 409);
       }
+    }
+
+    if (policy === "production-pilot") {
+      // One database-wide transaction lock covers all pilot stores, including
+      // allowlist changes. No extra tables or external coordination required.
+      await lockOperation(tx, "production-pilot", "media.pilot-quota", "global");
+      const [storeUsage] = await tx.select({ items: count(), bytes: sum(mediaAssets.byteSize) })
+        .from(mediaAssets).where(eq(mediaAssets.storeId, access.storeId));
+      const [totalUsage] = await tx.select({ items: count(), bytes: sum(mediaAssets.byteSize) })
+        .from(mediaAssets);
+      if (
+        storeUsage.items >= PILOT_STORE_ASSET_LIMIT ||
+        Number(storeUsage.bytes ?? 0) + file.bytes.length > PILOT_STORE_BYTE_LIMIT ||
+        totalUsage.items >= PILOT_TOTAL_ASSET_LIMIT ||
+        Number(totalUsage.bytes ?? 0) + file.bytes.length > PILOT_TOTAL_BYTE_LIMIT
+      ) throw new AppError("media_quota_reached", 409);
     }
 
     const [created] = await tx
