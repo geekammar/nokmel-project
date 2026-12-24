@@ -1,4 +1,4 @@
-import { controlledCodRequested } from "../controlled-cod";
+import { controlledCodRequested, isControlledQuote } from "../controlled-cod";
 import { visibleControlledReview } from "./controlled-cod-witness";
 import { displaySnapshotName, quoteNameSnapshot } from "@/shared/product-name-snapshot";
 import { isStagingOptionalDeliveryAreaEnabled } from "@/shared/staging-delivery";
@@ -219,7 +219,8 @@ export async function loadChannelView(
     const quotedZone = loadedQuote?.zoneId
       ? zones.find((zone) => zone.id === loadedQuote.zoneId && zone.feeMinor === loadedQuote.shippingFeeMinor)
       : undefined;
-    const pilotReview = controlledCodRequested(storefront.id);
+    const pilotReview = controlledCodRequested(storefront.id) ||
+      !!(loadedQuote && await isControlledQuote(executor, storefront.id, loadedQuote.id));
     const admissionCurrent = pilotReview && loadedQuote
       ? await visibleControlledReview(executor, presentationWitness, loadedQuote)
       : !pilotReview && (orderIntakeRevision === undefined || loadedQuote?.orderIntakeRevision === orderIntakeRevision);

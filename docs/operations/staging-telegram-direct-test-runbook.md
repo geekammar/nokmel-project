@@ -16,6 +16,10 @@ Do not run any `--stage-apply` step from a PR branch, CI, or an agent session wi
 - Pins exactly one store/owner pair (`NOKMEL_STAGING_MANAGED_STORE_ID`, `NOKMEL_STAGING_MANAGED_OWNER_ID`) and the two private Telegram actors.
 - Direct mode removes the relay first-hop source-IP trust boundary; the application instead enforces: exact route/host/HTTPS admission, purpose-bound manager secret headers, DB-bound child webhook secrets, pinned store/owner, enrollment checks, bounded body and admission limits.
 
+### Existing Rooh store is an exception only with its own approvals
+
+The normal [managed-bot relay runbook](render-staging-managed-bots.md) remains limited to newly created disposable test stores. Do not repin that path or use an existing merchant store under its authority. For existing Rooh on **direct-test only** (`58b86706-ffac-446d-9d2f-c79896bf08df`), see the separate [controlled COD plan](staging-controlled-cod-acceptance.md) and [0042 protected release gates](staging-cod-permit-migration.md). A Draft PR, a deployed app, a valid enrollment or a successful dashboard notification test is not authorization for a real COD. Keep persisted and effective store order intake **false**; never resume it temporarily. Without separately approved DDL, selective grants, trusted operator, private actors and a verified, unspent permit, do not request a Rooh COD at all.
+
 ## 2. Preflight (READ-ONLY)
 
 Run from a trusted shell with the Stage environment injected. No credentials are printed.
@@ -67,7 +71,7 @@ Provider notes: `--provider` performs **zero** Telegram network calls unless the
    ```
    The script refuses overwriting externally owned webhooks, verifies both manager identities/capabilities, proves wrong-secret/missing-secret rejection and valid-secret admission through the app boundary, then registers and reads back both exact webhooks without dropping pending updates. Re-run `--provider`; require `provider-verified PASS` before proceeding.
 4. **OWNER** Enroll the pinned test store from the Founder store page (fresh-MFA platform-admin approval). Enrollment is database-scoped and persistent; it is never implied by the environment pins.
-5. **OWNER** Provision both child purposes through the dashboard (manager proof, child creation, confirmation). Verify each child's token identity, provider claim, exact webhook and the dashboard notification test; browse with the separate buyer actor and confirm exactly one COD order alert.
+5. **OWNER** Provision both child purposes through the dashboard (manager proof, child creation, confirmation). Verify each child's token identity, provider claim, exact webhook and the dashboard notification test; browse with the separate buyer actor. Only if the separate COD-specific scope and applicable gates are approved, confirm exactly one order and its alert. For existing Rooh the single 0042 permit and closed-intake rules above are mandatory; otherwise stop at browsing and the independent notification test.
 6. **OWNER** Run the isolation negatives: unrelated store/owner, unrelated Telegram actor, old secrets, wrong purpose secret, wrong method/query, oversized body, duplicate/replayed updates. Record the deployed SHA and the exact window separately.
 
 ## 4. Stop conditions (immediate disable first)

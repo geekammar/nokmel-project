@@ -449,6 +449,7 @@ async function advanceCheckout(
   const cart = await getBuyerCart(executor, actor);
   if (!cart.cart || !cart.items.length) return { patch: cartPatch(session), notice: "checkout_unavailable" };
   if (permit) {
+    if (!policy.payments.availableMethods.includes("cod")) return { patch: cartPatch(session), notice: "checkout_payment_unavailable" };
     try { assertControlledItems(permit, cart.items); } catch (error) {
       const failure = checkoutFailure(error, session); if (failure) return failure; throw error;
     }

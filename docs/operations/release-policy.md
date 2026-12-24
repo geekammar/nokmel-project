@@ -243,3 +243,8 @@ here authorizes real Telegram, applying a live migration, or Production rollout.
 ## Proposed (NOT approved): temporary direct-test Staging Telegram exception
 
 A bounded, reduced-defense direct-ingress exception for the isolated Render Stage Telegram pilot is **proposed only** in [release-policy-amendment-proposal-tg-direct-test.md](release-policy-amendment-proposal-tg-direct-test.md), with its activation/rollback steps in [staging-telegram-direct-test-runbook.md](staging-telegram-direct-test-runbook.md). It changes nothing above until the Lead explicitly approves it; the relay boundary and all existing policy remain in force.
+
+
+### Proposed controlled COD migration 0042 — no rollout authorization
+
+The [controlled COD acceptance design](staging-controlled-cod-acceptance.md) for the one expressly named existing Stage store is not the disposable-store relay policy and does not amend general order intake. It requires a separately approved **direct-test** window, protected [0042 migration and grants](staging-cod-permit-migration.md), an approved trusted operator, and independent approval of one retained test order; none is implied by merging a Draft or by Foundation CI. Do not run the 0041 workflow against 0042, add secrets to CI, or temporarily resume the store. No Production/relay exception is authorized.

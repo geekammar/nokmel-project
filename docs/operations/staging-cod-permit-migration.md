@@ -37,15 +37,12 @@ future window would require another permit it needs a new explicit design decisi
    uses definer rights to perform a static indexed existence check. No trigger on
    insert or scan of other stores' orders. Read back unchanged store intake=false and
    unchanged revision. A failed check is a stop, not a reason to skip the trigger.
-4. A **separate**, identity-pinned privileged operator, with its own explicit authorization,
-   may issue a row or revoke it. No route for issuing, restoring or extending is granted
-   to buyer, merchant or ordinary web runtime. A supported protected operator and its
-   reviewed target/ACL checks are a prerequisite to live rollout, not implied by a DB
-   grant or an administrator's ability to run ad-hoc SQL.
-   If granting a narrowly scoped issuer role, only INSERT approved immutable issuance
-   columns and UPDATE(revoked_at), never table-wide UPDATE, DELETE, TRUNCATE or any
-   grant option; inspect inherited privilege and object ownership. An issue retry must
-   read back the same immutable permit ID and bindings, not replace the row.
+4. The reviewed source-only [protected permit operator](staging-cod-operator.md) is the
+   only proposed application-facing issuance lane. An independently authorized, dedicated
+   login may EXECUTE only its narrowly scoped capability; it must not have table/column
+   access to the permit or to private evidence. No raw issuer INSERT/UPDATE grant, no
+   runtime issuance endpoint, and no migration or grant is performed by the CLI. See the
+   operator document for out-of-band approval and the separate live provisioning gates.
 5. The future dedicated Stage runtime's *maximum* permit privileges are SELECT and
    UPDATE(bound_quote_id, consumed_at, consumed_order_id) only. Check table **and**
    column ACLs plus inherited memberships/PUBLIC/default privileges. Explicitly verify

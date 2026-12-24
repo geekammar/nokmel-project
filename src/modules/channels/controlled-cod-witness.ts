@@ -42,7 +42,7 @@ async function verifyBinding(tx: Executor, w: Readonly<Witness>, actor: PilotBuy
   // SELECTs return identifiers/booleans only, never tokens or contact details.
   // Lock the run, enrollment, current binding and target on the SAME transaction
   // as the quote/order. Runtime only needs selective column UPDATE privileges.
-  const [p] = await tx.execute<BoundPermit>(sql`
+  const matches = await tx.execute<BoundPermit>(sql`
     select p.id, p.sku_id, p.zone_id, p.unit_price_minor, p.shipping_fee_minor, p.bound_quote_id,
            p.notification_target_id, p.target_generation, b.id as merchant_bot_id,
            b.provider_bot_id as merchant_provider_id
@@ -58,20 +58,36 @@ async function verifyBinding(tx: Executor, w: Readonly<Witness>, actor: PilotBuy
          and c.linked_by_user_id=p.owner_id
          and c.linked_telegram_user_id=${scope.ownerTelegramId} and c.linked_telegram_chat_id=${scope.ownerTelegramId}
          and c.webhook_url=${scope.origin + "/api/channels/telegram/" + w.connectionId + "/webhook"}
+    join public.channel_link_attempts sl on sl.store_id=c.store_id and sl.connection_id=c.id
+         and sl.state='confirmed' and sl.confirmed_at=c.activated_at and sl.confirmed_by_user_id=p.owner_id
+         and sl.expected_telegram_user_id=${scope.ownerTelegramId} and sl.candidate_telegram_user_id=${scope.ownerTelegramId}
+         and sl.candidate_chat_id=${scope.ownerTelegramId}
+    join public.managed_bot_attempts sf on sf.id=sl.managed_provisioning_id and sf.store_id=p.store_id
+         and sf.owner_id=p.owner_id and sf.purpose='storefront' and sf.child_bot_id=c.provider_bot_id
+         and sf.telegram_user_id=${scope.ownerTelegramId} and sf.provisioned_at is not null and sf.revoked_at is null
+    join public.provider_bot_claims sc on sc.provider='telegram' and sc.provider_bot_id=c.provider_bot_id
+         and sc.store_id=p.store_id and sc.role='storefront' and sc.target_row_id=c.id and sc.phase='completed'
+         and not sc.unresolved_external_effect and sc.allow_widget_queries is false
+         and sc.webhook_url=c.webhook_url and sc.webhook_secret_hash=c.webhook_secret_hash
     join public.notification_targets t on t.id=p.notification_target_id and t.store_id=p.store_id
          and t.active and t.generation=p.target_generation and t.provider='telegram'
     join public.notification_bots b on b.id=t.bot_id and b.store_id=t.store_id and b.status='active'
          and b.generation=t.generation and b.provider='telegram'
          and b.webhook_url=(${scope.origin} || '/api/channels/notification/telegram/' || b.id::text || '/webhook')
+    join public.provider_bot_claims mc on mc.provider='telegram' and mc.provider_bot_id=b.provider_bot_id
+         and mc.store_id=p.store_id and mc.role='merchant' and mc.target_row_id=b.id and mc.phase='completed'
+         and not mc.unresolved_external_effect and mc.allow_widget_queries is false
+         and mc.webhook_url=b.webhook_url and mc.webhook_secret_hash=b.webhook_secret_hash
     where p.id=${scope.id}::uuid and p.store_id=${actor.storeId}::uuid and p.owner_id=${scope.ownerId}::uuid
       and p.buyer_id=${actor.buyerId}::uuid and c.id=${w.connectionId}::uuid
       and p.service_id=${stageService} and p.release_sha=${scope.sha}
       and p.approved_at >= ${scope.start}::timestamptz and p.expires_at <= ${scope.end}::timestamptz
       and p.approved_at<=clock_timestamp() and p.expires_at>clock_timestamp()
       and p.revoked_at is null and p.consumed_order_id is not distinct from ${replayOrderId ?? null}::uuid
-    for update of p for share of c,t,b,e,owner_user,approver
+    for update of p for share of c,t,b,e,owner_user,approver,sl,sf,sc,mc
   `);
-  if (!p || !scopeFor(actor.storeId)) denyControlledCod();
+  if (matches.length !== 1 || !scopeFor(actor.storeId)) denyControlledCod();
+  const p = matches[0];
   const [buyer] = await tx.execute<{ matches: boolean }>(sql`
     select (connection_id=${w.connectionId}::uuid and provider_bot_id=${w.providerBotId}
        and provider_user_id=${scope.buyerTelegramId}) as matches
@@ -128,6 +144,16 @@ export async function controlledAlertAllowed(tx: Executor, storeId: string, orde
       join public.stores s on s.id=e.store_id and s.status='active' and not s.order_intake_enabled
       join public.orders o on o.id=p.consumed_order_id and o.store_id=p.store_id and o.buyer_id=p.buyer_id
         and o.fulfillment_status='pending' and o.payment_status='cod_pending'
+      join public.notification_bots b on b.id=t.bot_id and b.store_id=t.store_id
+        and b.status='active' and b.generation=t.generation
+      join public.provider_bot_claims sc on sc.provider='telegram' and sc.provider_bot_id=c.provider_bot_id
+        and sc.store_id=p.store_id and sc.role='storefront' and sc.target_row_id=c.id and sc.phase='completed'
+        and not sc.unresolved_external_effect and sc.allow_widget_queries is false and sc.webhook_url=c.webhook_url
+        and sc.webhook_secret_hash=c.webhook_secret_hash
+      join public.provider_bot_claims mc on mc.provider='telegram' and mc.provider_bot_id=b.provider_bot_id
+        and mc.store_id=p.store_id and mc.role='merchant' and mc.target_row_id=b.id and mc.phase='completed'
+        and not mc.unresolved_external_effect and mc.allow_widget_queries is false and mc.webhook_url=b.webhook_url
+        and mc.webhook_secret_hash=b.webhook_secret_hash
       where e.store_id=p.store_id and e.owner_id=p.owner_id and e.status='active' and e.revoked_at is null
         and e.approved_at=p.enrollment_approved_at and e.telegram_user_id=${scope?.ownerTelegramId ?? null}
         and c.status='active' and c.activated_at=p.storefront_activated_at and t.active and t.generation=p.target_generation

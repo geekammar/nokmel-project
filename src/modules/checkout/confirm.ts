@@ -27,7 +27,7 @@ import {
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { assertBuyerActor } from "./actor";
 import { loadCartItems } from "./cart";
-import { assertControlledQuote, consumeControlledPermit, controlledCodRequested, denyControlledCod, isControlledOrder } from "../controlled-cod";
+import { assertControlledQuote, consumeControlledPermit, controlledCodRequested, denyControlledCod, isControlledOrder, isControlledQuote } from "../controlled-cod";
 import { checkoutIntake } from "./controlled-cod";
 import { loadCheckoutPolicy, pickupWalletMatchesQuote } from "./policy";
 import {
@@ -196,6 +196,7 @@ async function confirm(tx: Executor, actorInput: unknown, input: {
       quote.orderIntakeRevision !== store.orderIntakeRevision) {
     throw new AppError("checkout_stale", 409);
   }
+  if (!permit && await isControlledQuote(tx, actor.storeId, quote.id)) denyControlledCod();
   if (permit) {
     if (permit.bound_quote_id !== quote.id) denyControlledCod();
     assertControlledQuote(permit, quote);

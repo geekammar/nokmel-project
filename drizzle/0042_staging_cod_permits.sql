@@ -202,3 +202,189 @@ FOR EACH ROW WHEN (OLD.store_id = '58b86706-ffac-446d-9d2f-c79896bf08df'::uuid)
 EXECUTE FUNCTION public.staging_cod_order_terminal_guard();
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION public.staging_cod_order_terminal_guard() FROM PUBLIC;
+--> statement-breakpoint
+-- Only a future separately provisioned operator can call this bounded routine.
+-- It neither returns sensitive bindings nor grants caller access to the tables.
+CREATE FUNCTION nokmel_private.stage_cod_operator(mode text, spec jsonb, approved_digest text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp SET timezone = 'UTC'
+AS $op$
+DECLARE
+    pin_store constant uuid := '58b86706-ffac-446d-9d2f-c79896bf08df';
+    pin_service constant text := 'srv-dcj6akuc6qcc73af6skg';
+    origin constant text := 'https://nokmel-rnd02c-staging.onrender.com';
+    op text; planning boolean; r public.staging_cod_permits%ROWTYPE;
+    old_row public.staging_cod_permits%ROWTYPE; present boolean; d text; witness jsonb;
+    n timestamptz := clock_timestamp(); result_state text;
+    common_keys text[] := ARRAY['id','store_id','service_id','release_sha','current_sha'];
+    issue_keys text[] := ARRAY['owner_id','approved_by','sku_id','zone_id','unit_price_minor',
+        'shipping_fee_minor','approved_at','expires_at','owner_telegram_id','buyer_telegram_id','enrollment_operation_id'];
+BEGIN
+    IF session_user <> 'nokmel_stage_cod_operator' OR current_database() <> 'nokmel_staging_clean'
+       OR current_user = session_user OR current_setting('transaction_isolation') <> 'serializable'
+       OR mode IS NULL OR mode NOT IN ('plan-issue','issue','plan-revoke','revoke') THEN
+        RAISE EXCEPTION 'Invalid Stage operator boundary' USING ERRCODE='42501';
+    END IF;
+    -- The dedicated login is a capability holder, never a DB reader/writer.
+    -- Check effective privileges, including PUBLIC, not just direct table ACLs.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles pr WHERE pr.rolname=session_user AND pr.rolcanlogin
+           AND NOT (pr.rolsuper OR pr.rolbypassrls OR pr.rolcreaterole OR pr.rolcreatedb OR pr.rolreplication))
+       OR EXISTS (SELECT 1 FROM pg_auth_members am WHERE am.member=session_user::regrole OR am.roleid=session_user::regrole)
+       -- Owning an object confers ALTER/GRANT power even after revoking one's own DML ACL.
+       OR EXISTS (SELECT 1 FROM pg_shdepend sd WHERE sd.refclassid='pg_catalog.pg_authid'::regclass
+                    AND sd.refobjid=session_user::regrole::oid AND sd.deptype='o')
+       OR has_database_privilege(session_user,current_database(),'CREATE,TEMP')
+       OR EXISTS (SELECT 1 FROM pg_namespace ns WHERE ns.nspname NOT LIKE 'pg_%' AND ns.nspname<>'information_schema'
+                    AND has_schema_privilege(session_user,ns.oid,'CREATE'))
+       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
+                  WHERE ns.nspname NOT LIKE 'pg_%' AND ns.nspname <> 'information_schema'
+                    AND c.relkind IN ('r','p','v','m','f') AND (
+                      has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+                      OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
+                  WHERE ns.nspname NOT LIKE 'pg_%' AND ns.nspname <> 'information_schema' AND c.relkind='S'
+                    AND has_sequence_privilege(session_user,c.oid,'USAGE,SELECT,UPDATE'))
+       OR EXISTS (SELECT 1 FROM pg_proc fn JOIN pg_namespace ns ON ns.oid=fn.pronamespace
+                  WHERE ns.nspname NOT LIKE 'pg_%' AND ns.nspname <> 'information_schema'
+                    AND has_schema_privilege(session_user,ns.oid,'USAGE')
+                    AND fn.oid <> 'nokmel_private.stage_cod_operator(text,jsonb,text)'::regprocedure
+                    AND has_function_privilege(session_user,fn.oid,'EXECUTE'))
+       OR has_function_privilege(session_user,'nokmel_private.stage_cod_operator(text,jsonb,text)','EXECUTE WITH GRANT OPTION')
+       OR EXISTS (SELECT 1 FROM pg_proc fn, LATERAL aclexplode(fn.proacl) a
+                  WHERE fn.oid='nokmel_private.stage_cod_operator(text,jsonb,text)'::regprocedure
+                    AND a.grantee NOT IN (fn.proowner,session_user::regrole::oid)) THEN
+        RAISE EXCEPTION 'Operator privileges exceed the approved capability' USING ERRCODE='42501';
+    END IF;
+    planning := mode LIKE 'plan-%'; op := replace(mode,'plan-','');
+    IF planning <> (current_setting('transaction_read_only')='on') THEN
+        RAISE EXCEPTION 'Unexpected operator transaction mode' USING ERRCODE='25006';
+    END IF;
+    IF spec IS NULL OR jsonb_typeof(spec) <> 'object' OR octet_length(spec::text)>4096
+       OR NOT (spec ?& common_keys)
+       OR spec - (CASE WHEN op='issue' THEN common_keys||issue_keys ELSE common_keys END) <> '{}'::jsonb
+       OR EXISTS (SELECT 1 FROM jsonb_each(spec) kv WHERE jsonb_typeof(kv.value) NOT IN ('string','number'))
+       OR (op='issue' AND NOT (spec ?& issue_keys)) THEN
+        RAISE EXCEPTION 'Invalid operator manifest' USING ERRCODE='22023';
+    END IF;
+    SELECT * INTO r FROM jsonb_populate_record(NULL::public.staging_cod_permits,spec);
+    IF r.id IS NULL OR r.store_id IS DISTINCT FROM pin_store OR r.service_id IS DISTINCT FROM pin_service
+       OR r.release_sha COLLATE pg_catalog."C" !~ '^[0-9a-f]{40}$' OR (spec->>'current_sha') COLLATE pg_catalog."C" !~ '^[0-9a-f]{40}$'
+       OR (op='issue' AND spec->>'current_sha' <> r.release_sha) THEN
+        RAISE EXCEPTION 'Invalid scope or release' USING ERRCODE='22023';
+    END IF;
+    SELECT * INTO old_row FROM public.staging_cod_permits p WHERE p.store_id = pin_store;
+    present := FOUND;
+    IF op='revoke' THEN
+        IF NOT present OR old_row.id <> r.id OR old_row.release_sha <> r.release_sha
+           OR old_row.service_id <> pin_service THEN RAISE EXCEPTION 'Revocation scope not found'; END IF;
+        -- No dependency on a live enrollment, stock or an unexpired test window.
+        -- Include consumed/bound state in the plan; if checkout wins first, re-plan.
+        witness := to_jsonb(old_row) - 'revoked_at';
+        result_state := CASE WHEN old_row.revoked_at IS NULL THEN 'revoke' ELSE 'already_revoked' END;
+    ELSE
+        IF r.approved_at IS NULL OR r.expires_at IS NULL OR NOT isfinite(r.approved_at) OR NOT isfinite(r.expires_at)
+           OR r.approved_at>n OR r.expires_at<=n OR r.expires_at>r.approved_at+interval '4 hours'
+           OR r.unit_price_minor <= 0 OR r.shipping_fee_minor < 0
+           OR spec->>'owner_telegram_id'=spec->>'buyer_telegram_id'
+           OR (spec->>'owner_telegram_id') COLLATE pg_catalog."C" !~ '^[1-9][0-9]{0,15}$'
+           OR (spec->>'buyer_telegram_id') COLLATE pg_catalog."C" !~ '^[1-9][0-9]{0,15}$' THEN
+            RAISE EXCEPTION 'Invalid issue window, actors or amount';
+        END IF;
+        -- Exact standing Founder approval for managed enrollment + *current*
+        -- step-up on the same Founder account. This is NOT COD-specific consent:
+        -- the separate protected approval for the exact manifest digest is mandatory.
+        IF NOT EXISTS (
+          SELECT 1 FROM public.users u JOIN public.founder_mfa_factors f ON f.user_id=u.id
+          JOIN public.sessions se ON se.user_id=u.id AND se.mfa_generation=f.generation
+          JOIN public.administrative_audit_events a ON a.actor_user_id=u.id
+          WHERE u.id=r.approved_by AND u.status='active' AND u.is_platform_admin
+            AND f.last_accepted_step IS NOT NULL AND se.revoked_at IS NULL AND se.expires_at>n
+            AND se.mfa_verified_at>n-interval '5 minutes' AND se.mfa_verified_at<=n
+            AND a.operation_id=(spec->>'enrollment_operation_id')::uuid AND a.outcome='succeeded'
+            AND a.store_id=pin_store AND a.target_id=pin_store
+            AND a.action IN ('store.managed_bots.approve','store.managed_bots.restore')
+            AND NOT EXISTS (SELECT 1 FROM public.administrative_audit_events newer
+              WHERE newer.store_id=a.store_id AND newer.action IN ('store.managed_bots.approve','store.managed_bots.restore','store.managed_bots.revoke')
+                AND newer.outcome='succeeded' AND newer.id<>a.id AND newer.occurred_at>=a.occurred_at)
+        ) THEN RAISE EXCEPTION 'Missing existing Founder evidence'; END IF;
+        -- INTO STRICT rejects both absent and ambiguous matches. No caller-supplied
+        -- target ID, generation, activation timestamp or enrollment revision is trusted.
+        SELECT cb.id,c.id,c.activated_at,t.id,t.generation,e.approved_at,
+               jsonb_build_array(ma.id,mb.id,c.provider_bot_id,b.provider_bot_id,
+                   pc.claim_nonce,mc.claim_nonce,la.id,na.id,s.order_intake_revision,z.revision,prod.revision)
+          INTO STRICT r.buyer_id,r.storefront_connection_id,r.storefront_activated_at,
+            r.notification_target_id,r.target_generation,r.enrollment_approved_at,witness
+          FROM public.stores s
+          JOIN public.memberships m ON m.store_id=s.id AND m.user_id=r.owner_id AND m.role='owner' AND m.status='active'
+          JOIN public.users owner_u ON owner_u.id=m.user_id AND owner_u.status='active' AND NOT owner_u.is_platform_admin
+          JOIN public.managed_bot_enrollments e ON e.store_id=s.id AND e.owner_id=m.user_id AND e.approved_by=r.approved_by
+             AND e.status='active' AND e.revoked_at IS NULL AND e.telegram_user_id=spec->>'owner_telegram_id'
+          JOIN public.channel_connections c ON c.store_id=s.id AND c.provider='telegram' AND c.status='active'
+             AND c.linked_by_user_id=m.user_id AND c.provider_verified_at<=c.activated_at
+             AND c.linked_telegram_user_id=e.telegram_user_id AND c.linked_telegram_chat_id=e.telegram_user_id
+             AND c.webhook_url=(origin||'/api/channels/telegram/'||c.id::text||'/webhook')
+          JOIN public.channel_buyers cb ON (cb.store_id,cb.connection_id,cb.provider_bot_id)=(s.id,c.id,c.provider_bot_id)
+             AND cb.provider_user_id=spec->>'buyer_telegram_id'
+          JOIN public.managed_bot_attempts ma ON ma.store_id=s.id AND ma.owner_id=m.user_id AND ma.purpose='storefront'
+             AND ma.manager_bot_id='9140192605' AND ma.child_bot_id=c.provider_bot_id AND ma.telegram_user_id=e.telegram_user_id
+             AND ma.provisioned_at IS NOT NULL AND ma.revoked_at IS NULL
+          JOIN public.channel_link_attempts la ON la.store_id=s.id AND la.connection_id=c.id AND la.state='confirmed'
+             AND la.managed_provisioning_id=ma.id AND la.confirmed_by_user_id=m.user_id AND la.confirmed_at=c.activated_at
+             AND la.expected_telegram_user_id=e.telegram_user_id AND la.candidate_telegram_user_id=e.telegram_user_id
+             AND la.candidate_chat_id=e.telegram_user_id
+          JOIN public.provider_bot_claims pc ON pc.store_id=s.id AND pc.target_row_id=c.id AND pc.role='storefront'
+             AND pc.provider='telegram' AND pc.provider_bot_id=c.provider_bot_id AND pc.phase='completed'
+             AND NOT pc.unresolved_external_effect AND pc.allow_widget_queries IS FALSE AND pc.webhook_url=c.webhook_url AND pc.webhook_secret_hash=c.webhook_secret_hash
+          JOIN public.notification_targets t ON t.store_id=s.id AND t.active AND t.provider='telegram' AND t.kind='merchant'
+          JOIN public.notification_bots b ON b.store_id=s.id AND b.id=t.bot_id AND b.status='active' AND b.provider='telegram'
+             AND b.generation=t.generation AND b.created_by_user_id=m.user_id AND b.provider_verified_at<=b.activated_at
+             AND b.linked_telegram_user_id=e.telegram_user_id AND b.linked_telegram_chat_id=e.telegram_user_id
+             AND b.last_test_status='sent' AND b.last_test_at>=b.activated_at
+             AND b.webhook_url=(origin||'/api/channels/notification/telegram/'||b.id::text||'/webhook')
+          JOIN public.managed_bot_attempts mb ON mb.store_id=s.id AND mb.owner_id=m.user_id AND mb.purpose='merchant'
+             AND mb.manager_bot_id='9114498103' AND mb.child_bot_id=b.provider_bot_id AND mb.telegram_user_id=e.telegram_user_id
+             AND mb.provisioned_at IS NOT NULL AND mb.revoked_at IS NULL
+          JOIN public.notification_bot_attempts na ON na.store_id=s.id AND na.bot_id=b.id AND na.state='confirmed'
+             AND na.managed_provisioning_id=mb.id AND na.confirmed_by_user_id=m.user_id AND na.confirmed_at=b.activated_at
+             AND na.expected_telegram_user_id=e.telegram_user_id AND na.candidate_telegram_user_id=e.telegram_user_id
+             AND na.candidate_chat_id=e.telegram_user_id
+          JOIN public.provider_bot_claims mc ON mc.store_id=s.id AND mc.target_row_id=b.id AND mc.role='merchant'
+             AND mc.provider='telegram' AND mc.provider_bot_id=b.provider_bot_id AND mc.phase='completed'
+             AND NOT mc.unresolved_external_effect AND mc.allow_widget_queries IS FALSE AND mc.webhook_url=b.webhook_url AND mc.webhook_secret_hash=b.webhook_secret_hash
+          JOIN public.product_skus sku ON sku.store_id=s.id AND sku.id=r.sku_id AND sku.price_minor=r.unit_price_minor
+          JOIN public.products prod ON prod.store_id=s.id AND prod.id=sku.product_id AND prod.sale_enabled AND prod.status='published'
+          JOIN public.categories cat ON cat.store_id=s.id AND cat.id=prod.category_id AND cat.enabled
+          JOIN public.inventory stock ON stock.store_id=s.id AND stock.sku_id=sku.id
+          JOIN public.store_shipping_zones z ON z.store_id=s.id AND z.id=r.zone_id AND z.enabled AND z.fee_minor=r.shipping_fee_minor
+          WHERE s.id=pin_store AND s.status='active' AND NOT s.order_intake_enabled
+            AND s.cash_on_delivery_enabled AND s.fulfillment_method='delivery' AND s.inventory_tracking_enabled
+            AND c.provider_bot_id<>b.provider_bot_id AND c.provider_bot_id NOT IN ('9140192605','9114498103')
+            AND b.provider_bot_id NOT IN ('9140192605','9114498103')
+            AND stock.on_hand > coalesce((SELECT sum(ir.quantity) FROM public.inventory_reservations ir
+                WHERE ir.store_id=s.id AND ir.sku_id=sku.id AND ir.status='active'),0);
+        IF present AND (to_jsonb(old_row) IS DISTINCT FROM to_jsonb(r)) THEN
+            RAISE EXCEPTION 'An incompatible, bound, revoked or spent permit already exists';
+        END IF;
+        witness := jsonb_build_array(to_jsonb(r),witness);
+        result_state := CASE WHEN present THEN 'already_issued' ELSE 'issue' END;
+    END IF;
+    d := encode(sha256(convert_to(jsonb_build_array('nokmel.cod.operator.v1',op,spec,witness)::text,'UTF8')),'hex');
+    IF planning THEN
+        IF approved_digest IS NOT NULL THEN RAISE EXCEPTION 'Unexpected plan input'; END IF;
+        RETURN jsonb_build_object('state',result_state,'digest',d);
+    END IF;
+    IF approved_digest IS NULL OR approved_digest IS DISTINCT FROM d THEN RAISE EXCEPTION 'Plan differs from approval'; END IF;
+    IF op='issue' AND NOT present THEN
+        INSERT INTO public.staging_cod_permits SELECT (r).*;
+        result_state := 'issued';
+    ELSIF op='revoke' AND old_row.revoked_at IS NULL THEN
+        UPDATE public.staging_cod_permits SET revoked_at=clock_timestamp()
+          WHERE id=r.id AND store_id=pin_store AND revoked_at IS NULL;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Revocation raced; re-plan'; END IF;
+        result_state := 'revoked';
+    END IF;
+    RETURN jsonb_build_object('state',result_state,'digest',d);
+END;
+$op$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION nokmel_private.stage_cod_operator(text,jsonb,text) FROM PUBLIC;

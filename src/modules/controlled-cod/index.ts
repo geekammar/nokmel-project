@@ -91,3 +91,12 @@ export async function controlledOrderId(tx: Executor, storeId: string): Promise<
 export async function isControlledOrder(tx: Executor, storeId: string, orderId: string) {
   return (await controlledOrderId(tx, storeId)) === orderId;
 }
+
+/** Pending reviews are historical markers too: turning off the one-time
+ * selector must not display their controls as an ordinary shopper's review. */
+export async function isControlledQuote(tx: Executor, storeId: string, quoteId: string) {
+  if (!historicalCodScope(storeId)) return false;
+  const rows = await tx.execute(sql`select 1 from public.staging_cod_permits
+    where store_id=${storeId}::uuid and bound_quote_id=${quoteId}::uuid limit 1`);
+  return rows.length === 1;
+}
