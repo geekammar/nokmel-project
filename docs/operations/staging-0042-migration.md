@@ -149,3 +149,24 @@ approval requirements. The data-plane operator
 [`scripts/ops/staging-cod/permit.mts`](../../scripts/ops/staging-cod/permit.mts)
 is not the schema operator and must not use a migrator credential. See
 [permit migration](staging-cod-permit-migration.md) and [issuer boundary](staging-cod-operator.md).
+
+
+### Tenant query protocol isolation (proposed)
+
+Protected Inspect run 51723774452 lost the connection at TENANT query 1 on
+both attempts, including the warm second connection. Separately, the same SQL
+with the same Stage migrator role in a Neon read-only repeatable-read transaction
+returned the expected closed-intake/untouched witness; EXPLAIN ANALYZE reported
+0.87 ms planning and 1.546 ms execution. This rules out a generally invalid or
+slow query in that observed provider-side path, not the root cause of the
+GitHub wire failure.
+
+The one source-pinned tenant statement is now parameterless, so the locked
+Postgres.js driver uses its simple query protocol instead of Parse/Bind.
+Only the fixed reviewed UUID literal replaces the bound value; the statement's
+scope, checks, aggregates and digest remain identical. A disposable PostgreSQL
+regression compares complete results, including the digest, using both protocols
+in the same snapshot. Existing bounded read-only recovery, TLS/channel binding,
+source/target pins, native approvals, SQL migration, runtime grants and Apply
+transaction semantics remain unchanged. This is a testable transport hypothesis,
+not authorization to run or a claim of hosted success.
