@@ -78,3 +78,19 @@ an application version. Re-read intake=false, permit state, order status, availa
 stock and absence of duplicate committed effects. If these cannot be established, stop
 and escalate. Webhook changes, token rotation, hosting changes and provider cleanup
 remain separate approvals.
+
+
+### Limited read-only transport recovery (proposed)
+
+Inspect run 51693149196 reached the first TENANT query after the catalog checks,
+then lost the connection. Provider operations show a compute start at the
+beginning of that run and the prior failed run; this correlation is **not** a
+confirmed root cause. A reviewed operator may make one complete fresh verified
+transaction inside the same native-approved Inspect/Plan run only when the
+sealed diagnostic identifies that specific TENANT query and connection loss.
+Record the first allowlisted diagnostic, discard its connection and any
+incomplete result, run every check again in a new read-only snapshot, and stop
+if the second attempt fails. No automatic retries for Apply, including its
+precheck or durable readback; no retry for other failure classes, no changes to
+SQL, TLS, roles, targets, timeouts, grants, workflow approvals or provider
+settings. This is not deployment or migration authorization.
