@@ -7,7 +7,7 @@ import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { myStoreCopy } from "@/i18n/my-store";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
-import { mediaUploadsEnabled, usesStagingMediaPolicy } from "@/modules/media";
+import { mediaUploadsEnabled, usesScopedMediaPolicy } from "@/modules/media";
 import { isMerchantWriter } from "@/modules/identity";
 import { conversationsEnabled } from "@/modules/conversations";
 import { getStoreSettings } from "@/modules/stores";
@@ -66,7 +66,7 @@ export default async function MerchantStorefrontSettingsPage({
         labels={copy.labels}
         errors={identity.errors}
         disabled={readOnly}
-        mediaAvailable={!usesStagingMediaPolicy() || mediaUploadsEnabled(storeId)}
+        mediaAvailable={!usesScopedMediaPolicy() || mediaUploadsEnabled(storeId)}
         openAdvanced={false}
         conversationsEnabled={conversationsEnabled(storeId)}
       />

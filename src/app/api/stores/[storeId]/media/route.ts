@@ -3,7 +3,7 @@ import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
-import { MEDIA_BASE64_MAX_LENGTH, mediaUploadsEnabled, uploadMedia, usesStagingMediaPolicy } from "@/modules/media";
+import { MEDIA_BASE64_MAX_LENGTH, mediaUploadsEnabled, uploadMedia, usesScopedMediaPolicy } from "@/modules/media";
 
 export async function POST(
   request: NextRequest,
@@ -12,7 +12,7 @@ export async function POST(
   try {
     const { storeId } = await context.params;
     const { db, principal, storeId: authorizedStoreId } = await merchantRequest(request, storeId, "write");
-    if (usesStagingMediaPolicy() && !mediaUploadsEnabled(authorizedStoreId)) {
+    if (usesScopedMediaPolicy() && !mediaUploadsEnabled(authorizedStoreId)) {
       // Authenticate and enforce CSRF first; never parse a large upload for an out-of-scope store.
       throw new AppError("upload_disabled", 503);
     }
