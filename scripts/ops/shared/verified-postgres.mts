@@ -27,6 +27,74 @@ export function safeFailure(error:unknown, fallback:FailureStage):FailureStage {
 export async function checkpoint<T>(stage:FailureStage|(()=>FailureStage), f:()=>Promise<T>):Promise<T> {
   try { return await f(); } catch (error) { throw failure(safeFailure(error,typeof stage==='function'?stage():stage)); }
 }
+type Cause = "NONE" | "OPERATOR" | "DENIED" | "CANCELLED" | "LOCK_BUSY" | "ABORTED" | "ADMIN_TERMINATED" | "IDLE_TRANSACTION_TIMEOUT" | "CONNECTION_LOST" | "OTHER";
+function causeClass(error:unknown):Cause {
+  // Only compare explicitly allowlisted own data values. Never read message,
+  // nested cause, SQL, target, backend fields or properties implemented as getters.
+  try {
+    if(error instanceof OperatorFailure) return "OPERATOR";
+    if(!error || typeof error!=="object") return "OTHER";
+    switch(Object.getOwnPropertyDescriptor(error,"code")?.value) {
+      case "42501": return "DENIED";
+      case "57014": return "CANCELLED";
+      case "55P03": return "LOCK_BUSY";
+      case "25P02": return "ABORTED";
+      case "57P01": return "ADMIN_TERMINATED";
+      case "25P03": return "IDLE_TRANSACTION_TIMEOUT";
+      case "08003": case "08006": case "57P02": case "57P03":
+      case "ECONNRESET": case "EPIPE": case "CONNECTION_CLOSED": case "CONNECTION_DESTROYED":
+        return "CONNECTION_LOST";
+      default: return "OTHER";
+    }
+  } catch { return "OTHER"; }
+}
+type TrailReport=Readonly<{stage:FailureStage;query:number|"OTHER";lastDoneStage:FailureStage|"NONE";
+  lastDoneQuery:number|"OTHER";worker:Cause;driver:Cause;exit:"AFTER_RETURN"|"WORKER_REJECTED"|"DRIVER_FIRST"}>;
+
+// Optional observation only. Create one per physical transaction, never reuse
+// across retries/readbacks. The 0 marker denotes JS between queries; 1..16 are
+// fixed query positions in the marked source stage, never row counts or DB data.
+export class FailureTrail {
+  #stage:FailureStage="TX_SETUP";
+  #seq=0;
+  #query:number|"OTHER"=0;
+  #done:FailureStage|"NONE"="NONE";
+  #doneQuery:number|"OTHER"=0;
+  #worker:Cause="NONE";
+  #report:TrailReport|null=null;
+  mark(stage:FailureStage):void {
+    if(this.#report || this.#worker!=="NONE") return;
+    this.#stage=stages.has(stage)?stage:"DATABASE";
+    this.#seq=0; this.#query=0;
+  }
+  async query<T>(f:()=>Promise<T>):Promise<T> {
+    if(this.#report || this.#worker!=="NONE") return f();
+    this.#seq=Math.min(this.#seq+1,17);
+    const n=this.#seq>16?"OTHER":this.#seq, stage=this.#stage;
+    this.#query=n;
+    try {
+      const value=await f();
+      if(!this.#report && this.#worker==="NONE") {
+        this.#done=stage; this.#doneQuery=n; this.#query=0;
+      }
+      return value;
+    } catch(e) {
+      if(!this.#report && this.#worker==="NONE") this.#worker=causeClass(e);
+      throw e;
+    }
+  }
+  async work<T>(f:()=>Promise<T>):Promise<T> {
+    try { return await f(); }
+    catch(e) { if(!this.#report && this.#worker==="NONE") this.#worker=causeClass(e); throw e; }
+  }
+  exit(error:unknown,returned:boolean):void {
+    if(!this.#report) this.#report=Object.freeze({stage:this.#stage,query:this.#query,
+      lastDoneStage:this.#done,lastDoneQuery:this.#doneQuery,worker:this.#worker,driver:causeClass(error),
+      exit:returned?"AFTER_RETURN":this.#worker!=="NONE"?"WORKER_REJECTED":"DRIVER_FIRST"});
+  }
+  report():TrailReport|null { return this.#report; }
+}
+
 function transportFailure(e:unknown):OperatorFailure {
   const code=e && typeof e==="object" && "code" in e ? e.code : null;
   if (typeof code!=="string") return failure(safeFailure(e,"TRANSPORT"));
@@ -46,7 +114,7 @@ function transportFailure(e:unknown):OperatorFailure {
 // below are checked on THAT lease, never a second probe/client or a global flag.
 export async function withVerifiedTransaction<T>(
   driver:typeof postgres, url:string, pinnedHost:string, mode:TxMode,
-  work:(tx:postgres.TransactionSql, codecs:Codecs)=>Promise<T>,
+  work:(tx:postgres.TransactionSql, codecs:Codecs)=>Promise<T>, trail?:FailureTrail,
 ):Promise<T> {
   let db:ReturnType<typeof postgres>|undefined;
   let verified=0, closed=false, entered=false, returned=false, failed=false;
@@ -96,10 +164,11 @@ export async function withVerifiedTransaction<T>(
     return result;
   } catch(e) {
     failed=true;
+    if(entered) trail?.exit(e,returned);
     throw entered ? failure(safeFailure(e,returned?"TRANSACTION_END":"DATABASE")) : transportFailure(e);
   } finally {
-    if(db) try { await db.end({timeout:5}); } catch {
-      if(!failed) throw failure("TRANSACTION_END");
+    if(db) try { await db.end({timeout:5}); } catch(e) {
+      if(!failed) { if(entered) trail?.exit(e,returned); throw failure("TRANSACTION_END"); }
     }
   }
 }

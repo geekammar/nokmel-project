@@ -4,28 +4,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // This is part of the normal Foundation postgres job, NOT a protected workflow. Never touch
 // TEST_DATABASE_URL or even its service container. Use the already-local CI image; no pulls,
 // remote Docker contexts or inherited connection parameters. Outside that job, explicitly skip.
 const job=process.env.GITHUB_ACTIONS==="true" && process.env.GITHUB_JOB==="postgres";
-it.skipIf(!job)("proves verified TLS + required channel binding using the real locked driver and a private disposable PG18", async () => {
-  expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
-  expect(JSON.parse(readFileSync("node_modules/postgres/package.json","utf8")).version).toBe("4.1.1");
-  const dir=mkdtempSync(join(tmpdir(),"nk-client-transport-"));
-  const label="nokmel.fixture="+randomUUID();
-  const env:NodeJS.ProcessEnv={NODE_ENV:"test",PATH:process.env.PATH!,LC_ALL:"C",HOME:dir};
-  let id="";
-  const run=(bin:string,args:string[],input?:string,extraEnv:Record<string,string>={})=>{
-    const r=spawnSync(bin,args,{encoding:"utf8",input,env:{...env,...extraEnv},timeout:20_000});
-    if(r.error || r.status!==0) throw Error("disposable transport fixture: "+bin+" failed");
-    return r.stdout.trim();
-  };
-  const docker=(...args:string[])=>run("docker",["--host","unix:///var/run/docker.sock",...args]);
-  const sql=(query:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
-    "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d","postgres"],query);
-  try {
+describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
+  let cleanup:undefined|(()=>void);
+  let checkTls:()=>Promise<void>;
+  let diagnose:(kind:string)=>string;
+  let checkRole:()=>void;
+  afterAll(()=>cleanup?.());
+  beforeAll(async()=>{
+    expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
+    expect(JSON.parse(readFileSync("node_modules/postgres/package.json","utf8")).version).toBe("4.1.1");
+    const dir=mkdtempSync(join(tmpdir(),"nk-client-transport-"));
+    const label="nokmel.fixture="+randomUUID();
+    const env:NodeJS.ProcessEnv={NODE_ENV:"test",PATH:process.env.PATH!,LC_ALL:"C",HOME:dir};
+    let id="";
+    const run=(bin:string,args:string[],input?:string,extraEnv:Record<string,string>={})=>{
+      const r=spawnSync(bin,args,{encoding:"utf8",input,env:{...env,...extraEnv},timeout:20_000});
+      if(r.error || r.status!==0) throw Error("disposable transport fixture: "+bin+" failed");
+      return r.stdout.trim();
+    };
+    const docker=(...args:string[])=>run("docker",["--host","unix:///var/run/docker.sock",...args]);
+    const sql=(query:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
+      "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d","postgres"],query);
+    cleanup=()=>{
+      try {
+        if(id) {
+          if (docker("inspect","--format","{{index .Config.Labels \"nokmel.fixture\"}}",id)!==label.slice("nokmel.fixture=".length))
+            throw Error("fixture ownership mismatch");
+          docker("rm","--force","--volumes",id);
+        }
+      } finally { rmSync(dir,{force:true,recursive:true}); }
+    };
     // Use a unique container ID for every action and publish its only port on IPv4 loopback.
     const ca=join(dir,"ca.pem"), key=join(dir,"server.key"), cert=join(dir,"server.pem");
     run("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-sha256","-days","1",
@@ -64,14 +78,15 @@ it.skipIf(!job)("proves verified TLS + required channel binding using the real l
       alter role ci_no_binding set search_path=ci_telemetry,pg_catalog;`);
     // SSL is physically unavailable. Even sslmode=require must not downgrade to plain SQL.
     expect(sql("show ssl;")).toBe("off");
-    expect(probe("plain",true,"require")).toBe("DENIED:TLS_PEER");
+    const plain=probe("plain",true,"require");
     // All regular sessions below use the stock server's SCRAM auth. A separate fixture login
     // is offered ordinary password auth *inside* TLS only, so it cannot establish SCRAM-PLUS.
     const hba=sql("show hba_file;");
     if(!/^\/var\/lib\/postgresql\/(?:18\/docker|data)\/pg_hba\.conf$/.test(hba)) throw Error("unexpected fixture HBA");
     const hbaSrc=join(dir,"pg_hba.conf");
     writeFileSync(hbaSrc,["local all ci_admin trust","hostssl postgres ci_transport all scram-sha-256",
-      "hostssl postgres ci_no_binding all password","host all all all reject",""].join("\n"),{mode:0o644});
+      "hostssl postgres ci_no_binding all password","hostssl nokmel_staging_clean nokmel_stage_cod_operator all scram-sha-256",
+      "host all all all reject",""].join("\n"),{mode:0o644});
     docker("cp",cert,id+":/tmp/transport.pem");
     docker("cp",key,id+":/tmp/transport.key");
     docker("cp",hbaSrc,id+":"+hba);
@@ -81,30 +96,91 @@ it.skipIf(!job)("proves verified TLS + required channel binding using the real l
     for(let i=0;i<40 && sql("show ssl;")!=="on";i++) await delay(100);
     expect(sql("show ssl;")).toBe("on");
     expect(sql("select count(*) from pg_hba_file_rules where error is not null;")).toBe("0");
-    expect(probe("success",true,"require")).toBe("WORK_OK");
-    expect(probe("untrusted",false)).toBe("DENIED:TLS_PEER");
-    expect(probe("no-binding",true)).toBe("DENIED:CHANNEL_BINDING");
-    // Same CA, key, URI, role, host and HBA; only the server certificate SAN changes.
-    const wrong=join(dir,"wrong.pem"), wrongExt=join(dir,"wrong.ext");
-    writeFileSync(wrongExt,readFileSync(join(dir,"leaf.ext"),"utf8").replace("DNS:localhost","DNS:unused.invalid"));
-    run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),"-CA",ca,
-      "-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",wrongExt,"-out",wrong]);
-    docker("cp",wrong,id+":/tmp/wrong.pem");
-    docker("exec",id,"chown","postgres:postgres","/tmp/wrong.pem");
-    for(const active of ["wrong.pem","transport.pem"]){
-      sql("alter system set ssl_cert_file='/tmp/"+active+"';\nselect pg_reload_conf();");
-      for(let i=0;i<40 && sql("show ssl_cert_file;")!=="/tmp/"+active;i++) await delay(100);
-      expect(sql("show ssl_cert_file;")).toBe("/tmp/"+active);
-      if(active==="wrong.pem") expect(probe("wrong-name",true)).toBe("DENIED:TLS_PEER");
-      else expect(probe("success",true,"verify-full")).toBe("WORK_OK");
-    }
-  } finally {
-    try {
-      if(id) {
-        if (docker("inspect","--format","{{index .Config.Labels \"nokmel.fixture\"}}",id)!==label.slice("nokmel.fixture=".length))
-          throw Error("fixture ownership mismatch");
-        docker("rm","--force","--volumes",id);
-      }
-    } finally { rmSync(dir,{force:true,recursive:true}); }
-  }
-},180_000);
+    diagnose=kind=>run(process.execPath,["--dns-result-order=ipv4first","tests/support/stage-failure-client.mts",kind,port],undefined,{NODE_EXTRA_CA_CERTS:ca});
+    checkRole=()=>{
+      // This container belongs only to this test file. Do NOT change the shared DB service's
+      // sibling/public privileges. No existing real/hosted DBs, accounts, permits or secrets.
+      const name="nokmel_staging_clean", role="nokmel_stage_cod_operator", migrator="nokmel_migrator";
+      const fn="nokmel_private.stage_cod_operator(text,jsonb,text)";
+      const canonical=(statement:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
+        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d",name],statement);
+      const asOwner=(statement:string)=>canonical("set role "+migrator+";\n"+statement+"\nreset role;");
+      const validity=(minutes:number)=>new Date(Date.now()+minutes*60_000).toISOString();
+      const until=validity(30);
+      const probeRole=(phase:"issue"|"revoke"|"too-short")=>run(process.execPath,["--dns-result-order=ipv4first",
+        "tests/support/free-cod-role-probe.mts",port,phase],undefined,{NODE_EXTRA_CA_CERTS:ca});
+      // CREATE fails on any collision; these canonical names exist only in the owned container.
+      sql("create role "+migrator+" nologin;\ncreate database "+name+" owner "+migrator+";");
+      sql("create role "+role+" login noinherit nocreatedb nocreaterole noreplication nobypassrls "+
+        "password 'disposable-role-fixture' valid until '"+until+"';");
+      // Preserve earlier physical transport scenarios on postgres (their existing login roles
+      // still have CONNECT). No other test suite connects to this private throwaway cluster.
+      sql("revoke all on database postgres,template1 from public;\ngrant connect on database postgres to ci_transport,ci_no_binding;");
+      const journal=JSON.parse(readFileSync("drizzle/meta/_journal.json","utf8")) as {entries:{idx:number;tag:string}[]};
+      const selected=journal.entries.filter(x=>x.idx<=42);
+      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:43},(_v,i)=>i));
+      const source=selected.map(x=>{
+        if(!/^\d{4}_[a-z0-9_]+$/.test(x.tag))throw Error("unexpected fixture migration");
+        return readFileSync(join("drizzle",x.tag+".sql"),"utf8");
+      }).join("\n");
+      // Install real reviewed DDL up to 0042; never replace the code/owner/hash with a stub.
+      canonical("begin;\nset local role "+migrator+";\nset local client_min_messages=error;\n"+source+"\ncommit;");
+      asOwner("revoke all on schema public from public;\nrevoke all on database "+name+" from public;\n"+
+        "grant connect on database "+name+" to "+role+";\ngrant usage on schema nokmel_private to "+role+";\n"+
+        "grant execute on function "+fn+" to "+role+";");
+      expect(probeRole("issue")).toBe("ROLE_ALLOWED");expect(probeRole("revoke")).toBe("ROLE_ALLOWED");
+      expect(probeRole("too-short")).toBe("ROLE_DENIED");
+      // A usable sibling, maintenance, delegation, or excessive validity is not a narrow capability.
+      sql("grant connect on database postgres to "+role+";");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      sql("revoke connect on database postgres from "+role+";");
+      asOwner("grant maintain on public.stores to "+role+";");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      asOwner("revoke maintain on public.stores from "+role+";");
+      asOwner("grant usage on schema nokmel_private to "+role+" with grant option;");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      asOwner("revoke grant option for usage on schema nokmel_private from "+role+";");
+      sql("alter role "+role+" valid until '"+validity(300)+"';");expect(probeRole("revoke")).toBe("ROLE_DENIED");
+      sql("alter role "+role+" valid until '"+until+"';");expect(probeRole("issue")).toBe("ROLE_ALLOWED");
+      expect(canonical("select count(*) from public.staging_cod_permits;")).toBe("0");
+    };
+    checkTls=async()=>{
+      expect(plain).toBe("DENIED:TLS_PEER");
+      expect(probe("success",true,"require")).toBe("WORK_OK");
+      expect(probe("untrusted",false)).toBe("DENIED:TLS_PEER");
+      expect(probe("no-binding",true)).toBe("DENIED:CHANNEL_BINDING");
+      // Same CA, key, URI, role, host and HBA; only the server certificate SAN changes.
+      const wrong=join(dir,"wrong.pem"), wrongExt=join(dir,"wrong.ext");
+      writeFileSync(wrongExt,readFileSync(join(dir,"leaf.ext"),"utf8").replace("DNS:localhost","DNS:unused.invalid"));
+      run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),"-CA",ca,
+        "-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",wrongExt,"-out",wrong]);
+      docker("cp",wrong,id+":/tmp/wrong.pem");
+      docker("exec",id,"chown","postgres:postgres","/tmp/wrong.pem");
+      const setCert=async(active:"wrong.pem"|"transport.pem")=>{
+        sql("alter system set ssl_cert_file='/tmp/"+active+"';\nselect pg_reload_conf();");
+        for(let i=0;i<40 && sql("show ssl_cert_file;")!=="/tmp/"+active;i++) await delay(100);
+        expect(sql("show ssl_cert_file;")).toBe("/tmp/"+active);
+      };
+      try {
+        await setCert("wrong.pem");
+        expect(probe("wrong-name",true)).toBe("DENIED:TLS_PEER");
+      } finally { await setCert("transport.pem"); }
+      expect(probe("success",true,"verify-full")).toBe("WORK_OK");
+    };
+  },180_000);
+  it("proves verified TLS and required channel binding",()=>checkTls());
+  it("requires a finite isolated capability on the actual 0042 function (including PG18 MAINTAIN)",()=>checkRole(),90_000);
+  // Separate named cases, each mandatory in Foundation's postgres job. Each transaction
+  // uses its own private connection to this throwaway container and has no store data.
+  it.each([
+    ["57P01","ADMIN_TERMINATED","DRIVER_FIRST",1,0],
+    ["25P03","IDLE_TRANSACTION_TIMEOUT","DRIVER_FIRST",2,0],
+    ["57014","CANCELLED","WORKER_REJECTED",2,3],
+  ] as const)("preserves real SQLSTATE %s during a verified transaction", (kind,reason,phase,last,active)=>{
+    // The child only emits scalar allowlisted fields, never raw driver errors or SQL text.
+    const actual=JSON.parse(diagnose(kind));
+    expect(actual.observed).toEqual([kind]);
+    expect(actual.entered).toBe(true);
+    expect(actual.outcome).toBe("REJECTED");
+    expect(actual.report).toMatchObject({stage:"PRIOR_ACL",query:active,lastDoneStage:"PRIOR_ACL",lastDoneQuery:last,exit:phase});
+    if (phase==="DRIVER_FIRST") expect(actual.report).toMatchObject({worker:"NONE",driver:reason});
+    else expect(actual.report).toMatchObject({worker:reason,driver:"OPERATOR"});
+  });
+});
