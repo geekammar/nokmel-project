@@ -279,10 +279,28 @@ export function operatorBegin(db:ReturnType<typeof postgres>,migrationFolder:str
     db.begin(txMode(write),client=>migrationTransaction(client,db.options,migrationFolder,write,fn)) as Promise<T>;
 }
 
+// One bounded recovery for the exact observed read-only TENANT transport loss.
+// Do not retry an Apply, even its initial read-only precheck or durable readback.
+// A retry is a complete new verified transaction and rechecks the whole state;
+// no intermediate witness, plan digest, or result can be published.
+type Diagnostic=NonNullable<ReturnType<Trail["report"]>>;
+export async function retryReadOnly0042<T>(mode:Mode, runAttempt:()=>Promise<T>,
+  report:()=>Diagnostic|null, onRetry:(diagnostic:Diagnostic)=>void):Promise<T> {
+  try { return await runAttempt(); }
+  catch(error) {
+    const d=report();
+    if((mode!=="inspect"&&mode!=="plan")||!d||d.stage!=="TENANT"||d.query!==1||
+      d.driver!=="CONNECTION_LOST"||
+      !((d.exit==="WORKER_REJECTED"&&d.worker==="CONNECTION_LOST")||
+        (d.exit==="DRIVER_FIRST"&&d.worker==="NONE"))) throw error;
+    onRetry(d);
+    return await runAttempt(); // no loop; a second failure is terminal
+  }
+}
+
 async function main() {
-  let stage:FailureStage="RUNNER_SOURCE";
+  let failureStage:FailureStage="RUNNER_SOURCE";
   let trail:Trail|undefined;
-  const mark:Mark=s=>{stage=s; trail?.mark(s);};
   try {
     const e=process.env;
     if(process.argv.length!==2||e.GITHUB_EVENT_NAME!=="workflow_dispatch"||e.GITHUB_REPOSITORY_ID!=="1476948305"||
@@ -293,7 +311,7 @@ async function main() {
     const mode=e.NOKMEL_STAGE_0042_OPERATION;
     if(mode!=="inspect"&&mode!=="plan"&&mode!=="apply") throw new Error("operation");
     const sourceDir=resolve("reviewed-migration"),source=checkedSource(sourceDir);
-    stage="TARGET";
+    failureStage="TARGET";
     if(e.NODE_TLS_REJECT_UNAUTHORIZED==="0"||e.NODE_OPTIONS||e.NODE_EXTRA_CA_CERTS||e.SSL_CERT_FILE||e.SSL_CERT_DIR||
        Object.keys(e).some(k=>/^PG[A-Z_]/.test(k))) bad("transport overrides");
     const host=e.NOKMEL_STAGE_0042_DB_HOST??"";
@@ -304,18 +322,36 @@ async function main() {
     const run={operatorSha:e.GITHUB_SHA!,planRunId:mode==="apply"?(e.NOKMEL_STAGE_0042_PLAN_RUN_ID??""):(e.GITHUB_RUN_ID??"")};
     if(mode==="apply"&&run.planRunId===e.GITHUB_RUN_ID) bad("separate plan run required");
     const folder=resolve(sourceDir,"drizzle");
-    const begin:Begin=<T,>(write:boolean,fn:(q:Query,apply:()=>Promise<void>)=>Promise<T>)=>{
-      const current=new FailureTrail();
-      trail=current;
-      mark("TRANSPORT");
-      return withVerifiedTransaction(postgres,url,host,txMode(write),(tx,codecs)=>
-        checkpoint(()=>stage,()=>current.work(async()=>{
-          mark("TX_SETUP");
-          return migrationTransaction(tx,codecs,folder,write,fn,current);
-        })),current);
+    const runAttempt=async()=>{
+      // A late callback from an abandoned lease cannot mark the new attempt.
+      // withVerifiedTransaction closes the old pool before another is created.
+      let stage:FailureStage="MIGRATION";
+      let attemptTrail:Trail|undefined;
+      trail=undefined;
+      const mark:Mark=s=>{stage=s; attemptTrail?.mark(s);};
+      const begin:Begin=<T,>(write:boolean,fn:(q:Query,apply:()=>Promise<void>)=>Promise<T>)=>{
+        const current=new FailureTrail();
+        attemptTrail=current;
+        trail=current;
+        mark("TRANSPORT");
+        return withVerifiedTransaction(postgres,url,host,txMode(write),(tx,codecs)=>
+          checkpoint(()=>stage,()=>current.work(async()=>{
+            mark("TX_SETUP");
+            return migrationTransaction(tx,codecs,folder,write,fn,current);
+          })),current);
+      };
+      try {
+        const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined,mark);
+        failureStage=stage;
+        return result;
+      } catch(error) {
+        failureStage=stage;
+        throw error;
+      }
     };
-    mark("MIGRATION");
-    const result=await operate0042(begin,{host,...targetPin},source,mode,run,e.NOKMEL_STAGE_0042_APPROVED_DIGEST||undefined,mark);
+    const result=await retryReadOnly0042(mode,runAttempt,()=>trail?.report()??null,diagnostic=>{
+      console.error("NOKMEL_0042_READ_ONLY_RETRY "+JSON.stringify(diagnostic));
+    });
     // GitHub job logs can be public. Only attest to the scoped readback and
     // print digests; do not publish merchant counts, catalog content or IDs.
     console.log("NOKMEL_0042_RESULT "+JSON.stringify({mode,...run,phase:result.phase,
@@ -325,7 +361,7 @@ async function main() {
   } catch (error) {
     const diagnostic=trail?.report();
     if(diagnostic) console.error("NOKMEL_0042_FAILURE "+JSON.stringify(diagnostic));
-    console.error("Staging 0042 stopped ["+safeFailure(error,stage)+"]. No private details printed; inspect before any retry.");
+    console.error("Staging 0042 stopped ["+safeFailure(error,failureStage)+"]. No private details printed; inspect before any retry.");
     process.exitCode=1;
   }
 }

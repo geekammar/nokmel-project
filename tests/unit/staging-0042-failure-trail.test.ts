@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
+import { retryReadOnly0042 } from "../../scripts/ops/staging-0042/run.mjs";
 import { checkpoint, FailureTrail, safeFailure, withVerifiedTransaction } from "../../scripts/ops/shared/verified-postgres.mjs";
 
 const url="postgresql://fixture:disposable@localhost:64321/postgres?sslmode=verify-full&channel_binding=require";
@@ -115,4 +116,62 @@ it("successful output has no error witness and a subsequent transaction has its 
   for(let i=0;i<16;i++)await b.query(async()=>1);
   const e=error("08006");await expect(b.work(()=>b.query(async()=>{throw e;}))).rejects.toBe(e);b.exit(e,false);
   expect(b.report()?.query).toBe("OTHER");expect(b.report()?.lastDoneQuery).toBe(16);expect(a.report()).toBeNull();
+});
+
+
+const lostTenant=Object.freeze({
+  stage:"TENANT",query:1,lastDoneStage:"CATALOG",lastDoneQuery:5,
+  worker:"CONNECTION_LOST",driver:"CONNECTION_LOST",exit:"WORKER_REJECTED",
+} as const);
+type RetryReport=NonNullable<ReturnType<FailureTrail["report"]>>;
+
+it.each(["inspect","plan"] as const)("restarts the entire %s only once after the observed read-only loss",async mode=>{
+  const first=error("CONNECTION_CLOSED"), events:string[]=[];
+  let attempt=0;
+  const result=await retryReadOnly0042(mode,async()=>{
+    events.push("attempt:"+ ++attempt);
+    if(attempt===1) throw first;
+    return "new complete witness";
+  },()=>lostTenant,d=>{expect(d).toBe(lostTenant);events.push("reported");});
+  expect(result).toBe("new complete witness");
+  expect(events).toEqual(["attempt:1","reported","attempt:2"]);
+});
+
+it("never retries Apply including a read-only-looking denial",async()=>{
+  const first=error("CONNECTION_CLOSED");let attempts=0;
+  await expect(retryReadOnly0042("apply",async()=>{attempts++;throw first;},()=>lostTenant,
+    ()=>{throw Error("unexpected retry");})).rejects.toBe(first);
+  expect(attempts).toBe(1);
+});
+
+it.each([
+  null,
+  {...lostTenant,stage:"DB_IDENTITY"},
+  {...lostTenant,query:2},
+  {...lostTenant,driver:"OPERATOR",worker:"DENIED"},
+  {...lostTenant,driver:"CANCELLED",worker:"CANCELLED"},
+  {...lostTenant,driver:"ADMIN_TERMINATED",worker:"ADMIN_TERMINATED"},
+  {...lostTenant,driver:"IDLE_TRANSACTION_TIMEOUT",worker:"IDLE_TRANSACTION_TIMEOUT"},
+  {...lostTenant,exit:"AFTER_RETURN",worker:"NONE"},
+  {...lostTenant,worker:"DENIED"},
+] satisfies (RetryReport|null)[])("does not retry any unrelated or uncertain failure %#",async report=>{
+  const first=error("CONNECTION_CLOSED");let attempts=0;
+  await expect(retryReadOnly0042("inspect",async()=>{attempts++;throw first;},()=>report,
+    ()=>{throw Error("unexpected retry");})).rejects.toBe(first);
+  expect(attempts).toBe(1);
+});
+
+it("retries a driver-first TENANT connection loss, then stops on any second failure",async()=>{
+  const first=error("CONNECTION_CLOSED"),second=error("42501");
+  let attempts=0,reports=0;
+  await expect(retryReadOnly0042("inspect",async()=>{if(++attempts===1)throw first;throw second;},
+    ()=>({...lostTenant,worker:"NONE",exit:"DRIVER_FIRST"}),()=>{reports++;})).rejects.toBe(second);
+  expect(attempts).toBe(2);expect(reports).toBe(1);
+});
+
+it("does not retry successful runs or publish an intermediate result",async()=>{
+  let attempts=0;
+  expect(await retryReadOnly0042("inspect",async()=>{attempts++;return "verified";},
+    ()=>{throw Error("unexpected report");},()=>{throw Error("unexpected retry");})).toBe("verified");
+  expect(attempts).toBe(1);
 });
