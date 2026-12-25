@@ -137,8 +137,11 @@ const metrics=[
   ["activeTargets","notification_targets","active"],
 ] as const;
 type TenantResult={tenantDigest:string;roohCounts:Record<string,number>};
-async function rooh(q:Query):Promise<TenantResult> {
-  const d=one(await q(`SELECT s.status, s.order_intake_enabled as intake,s.order_intake_revision as rev,
+// Fixed source-only Stage store, never from environment/input. Postgres.js
+// 4.1.1 uses the simple query protocol for unsafe(sql, []) by design. Keep
+// this witness a single statement with its original scope, casts, aggregates,
+// ordering and hash encoding; change only the protocol from bind to literal.
+export const tenantWitnessSql=`SELECT s.status, s.order_intake_enabled as intake,s.order_intake_revision as rev,
     (select count(*)::int from public.memberships m join public.users u on u.id=m.user_id
        where m.store_id=s.id and m.status='active' and m.role='owner' and u.status='active'
          and not u.is_platform_admin) as owners,
@@ -153,7 +156,10 @@ async function rooh(q:Query):Promise<TenantResult> {
       (select coalesce(jsonb_agg(jsonb_build_array(b.media_id,octet_length(b.bytes),encode(sha256(b.bytes),'hex'))
          order by b.media_id),'[]'::jsonb) from public.media_blobs b where b.store_id=s.id)
     )::text,'UTF8')),'hex') AS witness
-    FROM public.stores s WHERE s.id=$1::uuid`,[targetPin.store]));
+    FROM public.stores s WHERE s.id='${targetPin.store}'::uuid`;
+
+async function rooh(q:Query):Promise<TenantResult> {
+  const d=one(await q(tenantWitnessSql));
   if(d.status!=="active"||d.intake!==false||d.rev!==0||d.owners!==1||d.untouched!==true||
      typeof d.witness!=="string"||!HEX.test(d.witness)) bad("isolated store invariants");
   const safeKeys=[...metrics.map(([key])=>key),'mediaBytes','settingsRevision','intakeRevision'];
