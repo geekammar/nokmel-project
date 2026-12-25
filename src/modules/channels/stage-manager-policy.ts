@@ -1,0 +1,48 @@
+import "server-only";
+import { isProtectedRenderStaging, blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
+import { stagingManagedEnrollment, requestsDirectStagingTelegram, strictDirectTimestamp } from "@/shared/staging-managed";
+import { AppError } from "../identity";
+
+export const managerStage = {
+  store: "58b86706-ffac-446d-9d2f-c79896bf08df",
+  service: "srv-dcj6akuc6qcc73af6skg",
+  origin: "https://nokmel-rnd02c-staging.onrender.com",
+} as const;
+export type ManagerOperation = "register" | "cleanup";
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const deny = ():never => { throw new AppError("not_found", 404); };
+
+export function operatorWindow(now = Date.now()) {
+  const e = process.env, mode = e.NOKMEL_STAGING_MANAGER_OPERATOR_MODE;
+  const approved = strictDirectTimestamp(e.NOKMEL_STAGING_MANAGER_OPERATOR_APPROVED_AT);
+  const end = strictDirectTimestamp(e.NOKMEL_STAGING_MANAGER_OPERATOR_EXPIRES_AT);
+  const founder = e.NOKMEL_STAGING_MANAGER_OPERATOR_FOUNDER_ID;
+  const owner = e.NOKMEL_STAGING_MANAGER_OPERATOR_OWNER_ID;
+  const sha = e.RENDER_GIT_COMMIT;
+  if ((mode !== "register" && mode !== "cleanup") || e.NODE_ENV !== "production" ||
+      !isProtectedRenderStaging() || e.RENDER !== "true" || e.CI || e.VERCEL || e.GITHUB_ACTIONS ||
+      e.NOKMEL_STAGING_BROWSER_ACCESS !== "app-auth" || e.APP_ORIGIN !== managerStage.origin ||
+      e.RENDER_SERVICE_ID !== managerStage.service || e.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID !== managerStage.service ||
+      e.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID !== managerStage.service ||
+      e.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN !== managerStage.origin ||
+      !sha || !/^[a-f0-9]{40}$/.test(sha) || e.NOKMEL_STAGING_MANAGER_OPERATOR_SHA !== sha ||
+      !founder || !uuid.test(founder) || !owner || !uuid.test(owner) || founder === owner ||
+      approved === null || end === null || approved > performance.timeOrigin || approved > now ||
+      end <= now || end <= approved || end - approved > 14_400_000 || blocksTelegramDuringStagingSimulation() ||
+      e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true") return deny();
+  if (mode === "register") {
+    const scope = stagingManagedEnrollment();
+    if (scope?.mode !== "direct-test" || scope.storeId !== managerStage.store || scope.ownerId !== owner ||
+        e.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" || scope.origin !== managerStage.origin ||
+        approved < Number(strictDirectTimestamp(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT)) ||
+        end > Number(strictDirectTimestamp(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT))) return deny();
+  } else if (requestsDirectStagingTelegram() || e.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE !== undefined ||
+      e.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID !== undefined || e.NOKMEL_STAGING_MANAGED_BOTS_ENABLED !== "false" ||
+      e.TELEGRAM_MANAGED_BOTS_ENABLED !== "false" || stagingManagedEnrollment()) return deny();
+  return { mode: mode as ManagerOperation, sha, approved, end, founder, owner };
+}
+
+export function activeOperatorForPage(storeId:string, founderId:string) {
+  try { const w=operatorWindow(); return storeId===managerStage.store && founderId===w.founder ? w.mode : null; }
+  catch { return null; }
+}

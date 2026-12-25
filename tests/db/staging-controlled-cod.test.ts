@@ -477,6 +477,38 @@ test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" |
     const spec={...common,owner_id:f.principal.userId,approved_by:f.founderId,sku_id:f.sku.id,zone_id:f.zone.id,
       unit_price_minor:12500,shipping_fee_minor:4500,owner_telegram_id:ownerTg,buyer_telegram_id:buyerTg,
       enrollment_operation_id:f.enrollmentOperationId,approved_at:approvalTime,expires_at:expires};
+    // The separately approved Free executor must not turn a successful managed enrollment
+    // or its previous exact plan into current Founder step-up. Only this CI clone is changed.
+    // Give this separate proof manifest a fresh window; the original short expiry exercise
+    // starts afterwards. Never read token hashes, factors, seed ciphertext or session cookies.
+    const mfaSpec={...spec,expires_at:new Date(Date.now()+60_000).toISOString()};
+    const trustedPlan=await invoke("plan-issue",mfaSpec);
+    expect(trustedPlan.state).toBe("issue");
+    const existing=await opAdmin`select id,mfa_generation::text as gen,mfa_verified_at::text as stepped
+      from public.sessions where user_id=${f.founderId} and revoked_at is null`;
+    expect(existing).toHaveLength(1);
+    const enrolled=existing[0];
+    const requireEvidence=()=>expect(invoke("issue",mfaSpec,trustedPlan.digest))
+      .rejects.toMatchObject({code:"P0001",message:"Missing existing Founder evidence"});
+    await expect(invoke("plan-issue",{...mfaSpec,approved_by:f.principal.userId}))
+      .rejects.toMatchObject({code:"P0001",message:"Missing existing Founder evidence"});
+    try {
+      await opAdmin`update public.sessions set mfa_generation=null,mfa_verified_at=null where id=${enrolled.id}`;
+      await requireEvidence();
+      await opAdmin`update public.sessions set mfa_generation=${enrolled.gen}::uuid,
+        mfa_verified_at=clock_timestamp()-interval '6 minutes' where id=${enrolled.id}`;
+      await requireEvidence();
+      // Current verification timestamp under a different factor generation is not proof.
+      await opAdmin`update public.sessions set mfa_generation=${randomUUID()}::uuid,
+        mfa_verified_at=clock_timestamp() where id=${enrolled.id}`;
+      await requireEvidence();
+    } finally {
+      await opAdmin`update public.sessions set mfa_generation=${enrolled.gen}::uuid,
+        mfa_verified_at=${enrolled.stepped}::timestamptz where id=${enrolled.id}`;
+    }
+    expect(await invoke("plan-issue",mfaSpec)).toEqual(trustedPlan);
+    expect(await opAdmin`select id from public.staging_cod_permits`).toHaveLength(0);
+    spec.expires_at=new Date(Date.now()+5000).toISOString();
     await expect(invoke("plan-issue",{...spec,current_sha:"c".repeat(40)})).rejects.toThrow();
     await expect(invoke("plan-issue",{...spec,enrollment_operation_id:randomUUID()})).rejects.toThrow();
     await expect(invoke("plan-issue",spec,null,"isolation level serializable read write")).rejects.toThrow();

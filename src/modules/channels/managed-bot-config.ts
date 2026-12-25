@@ -1,5 +1,6 @@
 import { hasStageManagedPolicy, stagingManagedEnrollment, stagingTelegramIngressMode, requestsDirectStagingTelegram } from "@/shared/staging-managed";
 import { AppError } from "../identity";
+import { managerStage, operatorWindow } from "./stage-manager-policy";
 import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import { assertAppOrigin, assertBotToken, assertTelegramUsername, assertWebhookSecretHeader } from "./validation";
 
@@ -122,4 +123,12 @@ export function stagingManagerDiagnosticsConfig() {
       !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) return invalid();
 
   return pair("NOKMEL_STAGING", origin, mode === "direct-test");
+}
+
+/** A separate, explicitly approved cleanup window may only read the fixed pair
+ * for getMe/getWebhookInfo/deleteWebhook after direct ingress is fully disabled. */
+export function founderStageManagerPair(mode:"register"|"cleanup") {
+  if (operatorWindow().mode !== mode) return invalid();
+  if (mode === "register") return stagingManagerDiagnosticsConfig();
+  return pair("NOKMEL_STAGING", managerStage.origin, true);
 }

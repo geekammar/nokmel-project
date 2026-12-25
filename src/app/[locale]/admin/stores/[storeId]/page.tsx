@@ -18,6 +18,9 @@ import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/founder-store-badges";
 import { FounderStoreControl } from "@/ui/founder-store-control";
+import { currentCodStage } from "@/modules/staging-cod";
+import { activeOperatorForPage } from "@/modules/channels";
+import { FounderStageManagerOperator } from "@/ui/founder-stage-manager-operator";
 import { FounderManagedBotEnrollment } from "@/ui/founder-managed-bot-enrollment";
 import { getManagedBotEnrollment } from "@/modules/managed-bot-enrollment";
 import { effectiveAcceptance, missingReadiness } from "@/ui/founder-console-view";
@@ -97,6 +100,7 @@ export default async function AdminStorePage({
     auditUnavailable = true;
   }
 
+  const managerMode = activeOperatorForPage(store.id, principal.userId);
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
   const auditItems: FounderAuditItemView[] = recentAudit?.items.map((item) => ({
@@ -206,6 +210,8 @@ export default async function AdminStorePage({
             </section>
           )}
 
+          {managerMode && <FounderStageManagerOperator storeId={store.id} mode={managerMode} locale={locale} csrf={csrf} errors={copy.errors}/>}
+          {store.id === "58b86706-ffac-446d-9d2f-c79896bf08df" && currentCodStage() && <Link href={`/${locale}/admin/stores/${store.id}/cod-operator`}>{locale === "ar" ? "اعتماد تصريح COD التجريبي" : "Pilot COD permit approval"}</Link>}
           <FounderManagedBotEnrollment
             storeId={store.id}
             locale={locale}

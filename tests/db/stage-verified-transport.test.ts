@@ -14,6 +14,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
   let cleanup:undefined|(()=>void);
   let checkTls:()=>Promise<void>;
   let diagnose:(kind:string)=>string;
+  let checkRole:()=>void;
   afterAll(()=>cleanup?.());
   beforeAll(async()=>{
     expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
@@ -84,7 +85,8 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     if(!/^\/var\/lib\/postgresql\/(?:18\/docker|data)\/pg_hba\.conf$/.test(hba)) throw Error("unexpected fixture HBA");
     const hbaSrc=join(dir,"pg_hba.conf");
     writeFileSync(hbaSrc,["local all ci_admin trust","hostssl postgres ci_transport all scram-sha-256",
-      "hostssl postgres ci_no_binding all password","host all all all reject",""].join("\n"),{mode:0o644});
+      "hostssl postgres ci_no_binding all password","hostssl nokmel_staging_clean nokmel_stage_cod_operator all scram-sha-256",
+      "host all all all reject",""].join("\n"),{mode:0o644});
     docker("cp",cert,id+":/tmp/transport.pem");
     docker("cp",key,id+":/tmp/transport.key");
     docker("cp",hbaSrc,id+":"+hba);
@@ -95,6 +97,50 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     expect(sql("show ssl;")).toBe("on");
     expect(sql("select count(*) from pg_hba_file_rules where error is not null;")).toBe("0");
     diagnose=kind=>run(process.execPath,["--dns-result-order=ipv4first","tests/support/stage-failure-client.mts",kind,port],undefined,{NODE_EXTRA_CA_CERTS:ca});
+    checkRole=()=>{
+      // This container belongs only to this test file. Do NOT change the shared DB service's
+      // sibling/public privileges. No existing real/hosted DBs, accounts, permits or secrets.
+      const name="nokmel_staging_clean", role="nokmel_stage_cod_operator", migrator="nokmel_migrator";
+      const fn="nokmel_private.stage_cod_operator(text,jsonb,text)";
+      const canonical=(statement:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
+        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d",name],statement);
+      const asOwner=(statement:string)=>canonical("set role "+migrator+";\n"+statement+"\nreset role;");
+      const validity=(minutes:number)=>new Date(Date.now()+minutes*60_000).toISOString();
+      const until=validity(30);
+      const probeRole=(phase:"issue"|"revoke"|"too-short")=>run(process.execPath,["--dns-result-order=ipv4first",
+        "tests/support/free-cod-role-probe.mts",port,phase],undefined,{NODE_EXTRA_CA_CERTS:ca});
+      // CREATE fails on any collision; these canonical names exist only in the owned container.
+      sql("create role "+migrator+" nologin;\ncreate database "+name+" owner "+migrator+";");
+      sql("create role "+role+" login noinherit nocreatedb nocreaterole noreplication nobypassrls "+
+        "password 'disposable-role-fixture' valid until '"+until+"';");
+      // Preserve earlier physical transport scenarios on postgres (their existing login roles
+      // still have CONNECT). No other test suite connects to this private throwaway cluster.
+      sql("revoke all on database postgres,template1 from public;\ngrant connect on database postgres to ci_transport,ci_no_binding;");
+      const journal=JSON.parse(readFileSync("drizzle/meta/_journal.json","utf8")) as {entries:{idx:number;tag:string}[]};
+      const selected=journal.entries.filter(x=>x.idx<=42);
+      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:43},(_v,i)=>i));
+      const source=selected.map(x=>{
+        if(!/^\d{4}_[a-z0-9_]+$/.test(x.tag))throw Error("unexpected fixture migration");
+        return readFileSync(join("drizzle",x.tag+".sql"),"utf8");
+      }).join("\n");
+      // Install real reviewed DDL up to 0042; never replace the code/owner/hash with a stub.
+      canonical("begin;\nset local role "+migrator+";\nset local client_min_messages=error;\n"+source+"\ncommit;");
+      asOwner("revoke all on schema public from public;\nrevoke all on database "+name+" from public;\n"+
+        "grant connect on database "+name+" to "+role+";\ngrant usage on schema nokmel_private to "+role+";\n"+
+        "grant execute on function "+fn+" to "+role+";");
+      expect(probeRole("issue")).toBe("ROLE_ALLOWED");expect(probeRole("revoke")).toBe("ROLE_ALLOWED");
+      expect(probeRole("too-short")).toBe("ROLE_DENIED");
+      // A usable sibling, maintenance, delegation, or excessive validity is not a narrow capability.
+      sql("grant connect on database postgres to "+role+";");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      sql("revoke connect on database postgres from "+role+";");
+      asOwner("grant maintain on public.stores to "+role+";");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      asOwner("revoke maintain on public.stores from "+role+";");
+      asOwner("grant usage on schema nokmel_private to "+role+" with grant option;");expect(probeRole("issue")).toBe("ROLE_DENIED");
+      asOwner("revoke grant option for usage on schema nokmel_private from "+role+";");
+      sql("alter role "+role+" valid until '"+validity(300)+"';");expect(probeRole("revoke")).toBe("ROLE_DENIED");
+      sql("alter role "+role+" valid until '"+until+"';");expect(probeRole("issue")).toBe("ROLE_ALLOWED");
+      expect(canonical("select count(*) from public.staging_cod_permits;")).toBe("0");
+    };
     checkTls=async()=>{
       expect(plain).toBe("DENIED:TLS_PEER");
       expect(probe("success",true,"require")).toBe("WORK_OK");
@@ -120,6 +166,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
   },180_000);
   it("proves verified TLS and required channel binding",()=>checkTls());
+  it("requires a finite isolated capability on the actual 0042 function (including PG18 MAINTAIN)",()=>checkRole(),90_000);
   // Separate named cases, each mandatory in Foundation's postgres job. Each transaction
   // uses its own private connection to this throwaway container and has no store data.
   it.each([
