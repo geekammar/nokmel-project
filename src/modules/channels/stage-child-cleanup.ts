@@ -61,7 +61,8 @@ export async function resolveChildTarget(tx:Transaction,w:W,p:ManagedBotPurpose)
   if(!username || !botId || !/^[1-9]\d{0,15}$/.test(botId) || a.actor!==tg || !a.update || isManagerIdentity(botId,username)) return refuse();
   const [c]=await tx.select().from(providerBotClaims).where(and(eq(providerBotClaims.provider,"telegram"),
     eq(providerBotClaims.providerBotId,botId))).for("share");
-  if(!c || c.storeId!==id || c.role!==p || !["completed","uncertain","mutating"].includes(c.phase)) return refuse();
+  if(!c || c.storeId!==id || c.role!==p || !["completed","uncertain","mutating"].includes(c.phase) ||
+    (c.phase!=="completed" && +c.leaseUntil>Date.now())) return refuse();
   const [row]=p==="storefront"?await tx.select().from(channelConnections).where(and(eq(channelConnections.storeId,id),
     eq(channelConnections.provider,"telegram"),eq(channelConnections.id,c.targetRowId))).for("share"):
     await tx.select().from(notificationBots).where(and(eq(notificationBots.storeId,id),
