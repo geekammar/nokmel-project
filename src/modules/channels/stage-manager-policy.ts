@@ -46,3 +46,13 @@ export function activeOperatorForPage(storeId:string, founderId:string) {
   try { const w=operatorWindow(); return storeId===managerStage.store && founderId===w.founder ? w.mode : null; }
   catch { return null; }
 }
+
+/** Read-only local identity/last-attempt evidence; never accesses manager secrets. */
+export function isManagerReadbackStage(storeId:string) {
+  const e=process.env;
+  return storeId===managerStage.store && e.NODE_ENV==="production" && e.RENDER==="true" &&
+    isProtectedRenderStaging() && e.RENDER_SERVICE_ID===managerStage.service &&
+    e.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID===managerStage.service && e.NOKMEL_STAGING_BROWSER_ACCESS==="app-auth" &&
+    e.APP_ORIGIN===managerStage.origin && /^[a-f0-9]{40}$/.test(e.RENDER_GIT_COMMIT??"") &&
+    !e.CI && !e.VERCEL && !e.GITHUB_ACTIONS;
+}

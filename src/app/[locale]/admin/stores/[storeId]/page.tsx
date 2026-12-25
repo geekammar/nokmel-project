@@ -19,7 +19,7 @@ import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/founder-store-badges";
 import { FounderStoreControl } from "@/ui/founder-store-control";
 import { currentCodStage } from "@/modules/staging-cod";
-import { activeOperatorForPage } from "@/modules/channels";
+import { activeOperatorForPage, isManagerReadbackStage } from "@/modules/channels";
 import { FounderStageManagerOperator } from "@/ui/founder-stage-manager-operator";
 import { FounderManagedBotEnrollment } from "@/ui/founder-managed-bot-enrollment";
 import { getManagedBotEnrollment } from "@/modules/managed-bot-enrollment";
@@ -100,7 +100,7 @@ export default async function AdminStorePage({
     auditUnavailable = true;
   }
 
-  const managerMode = activeOperatorForPage(store.id, principal.userId);
+  const managerMode = activeOperatorForPage(store.id, principal.userId) ?? (isManagerReadbackStage(store.id) ? "status" : null);
   const copy = identityCopy[locale];
   const founder = founderConsoleCopy[locale];
   const auditItems: FounderAuditItemView[] = recentAudit?.items.map((item) => ({

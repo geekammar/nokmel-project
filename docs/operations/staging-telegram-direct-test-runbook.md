@@ -162,10 +162,14 @@ particular secret or that a real message has been delivered.
 **Cleanup:** disable both managed flags explicitly, remove the direct variables
 and COD selector, retain only the correct Stage identity configuration for
 the dedicated cleanup, and deploy with its separately approved bounded
-cleanup opt-in. Both manager routes must return the real disabled application
+cleanup opt-in. The selected manager route must return the real disabled application
 response (404/503) to valid, missing and wrong headers. The same protected
-Founder flow can then remove only an exactly owned callback with no pending
-updates, with `drop_pending_updates=false`; require readback of unset.
+Founder flow can then remove only its exactly owned callback, always with
+`drop_pending_updates=false`; require readback of unset. A backlog does not
+block removal: report independent pending counts before/after without assuming
+no intervening arrivals or retention beyond Telegram’s own policy. A foreign
+or unreachable sibling does not block this per-purpose cleanup and is never
+mutated; stop on any ambiguity about the selected manager itself.
 Neither child callbacks nor any other bot are changed. Remove the operator
 opt-in afterward and verify the normal disabled gate on the deployed SHA.
 Any child cleanup needs its own established ownership-verification lane.
@@ -179,3 +183,17 @@ require exclusive custody/external writers frozen throughout the window.
 The verified result records only public scope, a digest, time and bounded
 provider status/count, never the bot token, webhook secret, payload or raw
 upstream error. Keep the store history and order intake unchanged.
+
+A non-mutating **Status and history** action on the same protected Rooh
+Founder page remains available after the operational opt-in is removed. It
+returns only the fixed manager identity, most recent recorded attempt for
+this Founder and purpose (or no record), its outcome/time/release and safe
+queue counts. This is **historical provider evidence**, not a new call to
+Telegram. On the exact disabled runtime it also checks the local policy,
+absence of operator settings, canonical no-store health SHA and the real
+application denial with missing/inert valid-format headers. If those hosted
+reads fail, the report says unverified, not PASS. The in-window cleanup
+probes additionally require denial with the actual selected manager secret.
+Freeze configuration/deploys/external writers throughout each operation;
+the registrar checks canonical hosted health against the bound SHA before
+the plan/write and again before acknowledging verified readback.

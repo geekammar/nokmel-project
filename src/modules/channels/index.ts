@@ -79,5 +79,5 @@ export {
 } from "./merchant-notification-recipient";
 export { updateConversationPairing } from "./conversations/pairing-settings";
 
-export { activeOperatorForPage } from "./stage-manager-policy";
+export { activeOperatorForPage, isManagerReadbackStage } from "./stage-manager-policy";
 export { parseManagerOperation, runStageManagerOperation } from "./stage-manager-operator";

@@ -19,16 +19,20 @@ beforeEach(async()=>{await truncateIdentityTables(c.db);
 });
 afterEach(()=>vi.unstubAllEnvs());
 afterAll(async()=>{await c?.close();await d?.drop();});
+function planned(r: Awaited<ReturnType<typeof runStageManagerOperation>>) {
+  if (!("nonce" in r)) throw new Error("expected an explicit plan");
+  return r;
+}
 function fixture(mode:ManagerOperation) {
   setManagerWindow(mode,f.principal.userId,owner);
   const hooks={storefront:mode==="cleanup",merchant:mode==="cleanup"};
-  const port={observe:vi.fn(async(p:ManagedBotPurpose)=>({owned:hooks[p],pending:0})),
+  const port={health:vi.fn(async()=>{}),closed:vi.fn(async()=>{}),observe:vi.fn(async(p:ManagedBotPurpose)=>({owned:hooks[p],pending:0})),
     mutate:vi.fn(async(p:ManagedBotPurpose)=>{hooks[p]=mode==="register";}),probe:vi.fn(async()=>{})};
   const run=(input:Partial<Input>)=>runStageManagerOperation(c.db,f.principal,managerStage.store,{action:"plan",mode,purpose:"storefront",...input},port);
   return {port,run,hooks};
 }
 test.each(["register","cleanup"] as const)("one explicit %s approval, no double-click/replay or cross-purpose consent",async mode=>{
-  const {port,run}=fixture(mode),plan=await run({});
+  const {port,run}=fixture(mode),plan=planned(await run({}));
   expect(plan.status).toBe("planned");expect(port.mutate).not.toHaveBeenCalled();
   const apply:Partial<Input>={action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation};
   await expect(run({...apply,purpose:"merchant"})).rejects.toThrow();
@@ -41,7 +45,7 @@ test.each(["register","cleanup"] as const)("one explicit %s approval, no double-
   await expect(run(apply)).rejects.toThrow();expect(port.mutate).toHaveBeenCalledTimes(1);
 });
 test("uncertain provider result preserves durable claim and never retries",async()=>{
-  const {run,port}=fixture("cleanup"),plan=await run({});port.mutate.mockRejectedValue(new Error("private provider detail"));
+  const {run,port}=fixture("cleanup"),plan=planned(await run({}));port.mutate.mockRejectedValue(new Error("private provider detail"));
   const apply:Partial<Input>={action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation};
   await expect(run(apply)).rejects.toMatchObject({code:"channel_provider_config"});
   await expect(run(apply)).rejects.toThrow();expect(port.mutate).toHaveBeenCalledTimes(1);
@@ -53,11 +57,48 @@ test("no writes with wrong owner/store, unknown hook, failed probe, queued updat
   port.observe.mockRejectedValueOnce(new Error("unknown webhook"));await expect(run({})).rejects.toThrow();
   port.probe.mockRejectedValueOnce(new Error("denial probe failed"));await expect(run({})).rejects.toThrow();
   port.observe.mockResolvedValueOnce({owned:false,pending:1});await expect(run({})).rejects.toThrow();
-  const plan=await run({});hooks.storefront=true;
+  const plan=planned(await run({}));hooks.storefront=true;
   const apply:Partial<Input>={action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation};
   await expect(run(apply)).rejects.toThrow();hooks.storefront=false;
   vi.stubEnv("NOKMEL_STAGING_MANAGER_OPERATOR_OWNER_ID",randomUUID());await expect(run(apply)).rejects.toThrow();
   setManagerWindow("register",f.principal.userId,owner);
   await c.db.update(sessions).set({mfaVerifiedAt:new Date(Date.now()-310000)}).where(eq(sessions.id,f.principal.sessionId));
   await expect(run(apply)).rejects.toThrow();expect(port.mutate).not.toHaveBeenCalled();
+});
+
+test("disabled cleanup is purpose-local, preserves backlog and reports independent counts",async()=>{
+  const {run,port,hooks}=fixture("cleanup");
+  port.observe.mockImplementation(async(p)=>{
+    if(p!=="storefront") throw new Error("foreign or unreachable sibling");
+    return {owned:hooks[p],pending:hooks[p]?8:9};
+  });
+  const plan=planned(await run({}));
+  expect(plan.pending).toBe(8);
+  const result=await run({action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation});
+  expect(result).toMatchObject({status:"verified",dropPendingUpdates:false,webhook:"unset",pendingBefore:8,pendingAfter:9});
+  expect(port.mutate).toHaveBeenCalledTimes(1);expect(port.mutate).toHaveBeenCalledWith("storefront","cleanup");
+  expect(port.probe).not.toHaveBeenCalledWith("merchant","cleanup");
+  await expect(run({purpose:"merchant"})).rejects.toThrow();
+  expect(port.mutate).toHaveBeenCalledTimes(1);
+});
+
+test("status reads the durable uncertain receipt and disabled evidence with opt-in removed; no Telegram read or write",async()=>{
+  const {run,port}=fixture("cleanup"),plan=planned(await run({}));
+  port.mutate.mockRejectedValueOnce(new Error("synthetic uncertainty"));
+  await expect(run({action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation})).rejects.toThrow();
+  for(const k of Object.keys(process.env).filter(k=>k.startsWith("NOKMEL_STAGING_MANAGER_OPERATOR_"))) vi.stubEnv(k,undefined);
+  port.observe.mockClear();port.probe.mockClear();port.mutate.mockClear();
+  expect(await run({action:"status"})).toMatchObject({status:"recorded",disabled:true,operatorDisarmed:true,hosted:"denied",
+    provider:"not_contacted",last:{outcome:"claimed_outcome_unknown",operation:"cleanup"}});
+  expect(port.closed).toHaveBeenCalledWith("storefront");expect(port.observe).not.toHaveBeenCalled();expect(port.probe).not.toHaveBeenCalled();expect(port.mutate).not.toHaveBeenCalled();
+  await expect(run({})).rejects.toThrow();
+});
+test("health SHA disagreement stops writes; a bad post-write health readback does not report verified",async()=>{
+  const {run,port}=fixture("cleanup"),plan=planned(await run({}));
+  const apply:Partial<Input>={action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation};
+  port.health.mockRejectedValueOnce(new Error("bad health"));
+  await expect(run(apply)).rejects.toThrow();expect(port.mutate).not.toHaveBeenCalled();
+  port.health.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("changed release"));
+  await expect(run(apply)).rejects.toThrow();expect(port.mutate).toHaveBeenCalledTimes(1);
+  expect(await run({action:"status"})).toMatchObject({last:{outcome:"claimed_outcome_unknown"}});
 });

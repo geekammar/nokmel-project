@@ -31,6 +31,12 @@ query/target, job dispatcher or additional service. Ordinary users/merchants do 
    on PG17+, privileged parameter rights, and the reviewed SECURITY DEFINER body's hash,
    owner and configuration. The 0042 function independently enforces its existing effective
    privileges, issuer legality and commercial/tenant checks; no preflight supplants them.
+   The current operational review found PUBLIC CONNECT on connectable sibling DBs (and
+   PUBLIC TEMP on some). With that topology an operator login inherits forbidden rights,
+   even if it has no explicit grants of its own. **Live issuance is blocked**; keep this
+   check. Revoking a grant on the named login alone cannot cancel one granted to PUBLIC.
+   Any sibling-wide privilege redesign requires its own impact review and approval,
+   not this PR; do not create a login merely to discover this known blocker.
    Deny is not authority to edit public defaults. The login is capable of invoking its
    one function directly: per-invocation credential custody, and later disabling/ending
    access, are mandatory independent controls; a digest is not authority.

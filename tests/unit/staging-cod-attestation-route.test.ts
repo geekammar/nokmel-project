@@ -46,8 +46,11 @@ describe("pinned Stage COD attestation route",()=>{
     "?mode=revoke&challenge="+challenge+"&actor=extra"])("rejects malformed/extra GET input",async q=>{
     expect((await GET(request("GET",q),context)).status).toBe(400);expect(stubs.pub).not.toHaveBeenCalled();
   });
-  it.each([{host:"other.invalid"},{"x-forwarded-host":"other.invalid"},{"x-forwarded-proto":"http"}])("rejects noncanonical transport",async hdr=>{
-    expect((await POST(request("POST","",hdr as Record<string,string>),context)).status).toBe(404);expect(stubs.auth).not.toHaveBeenCalled();
+  const alternateHeaders: Record<string,string>[] = [
+    {host:"other.invalid"}, {"x-forwarded-host":"other.invalid"}, {"x-forwarded-proto":"http"},
+  ];
+  it.each(alternateHeaders)("rejects noncanonical transport",async hdr=>{
+    expect((await POST(request("POST","",hdr),context)).status).toBe(404);expect(stubs.auth).not.toHaveBeenCalled();
   });
   it("rejects wrong store and non-Stage before looking up a session or key",async()=>{
     expect((await POST(request("POST"),{params:Promise.resolve({storeId:"different"})})).status).toBe(404);

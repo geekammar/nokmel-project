@@ -6,40 +6,57 @@ import { FounderStepUp } from "./founder-step-up";
 import type { IdentityCopy } from "@/i18n/identity";
 
 type Plan={status:"planned";mode:"register"|"cleanup";purpose:"storefront"|"merchant";username:string;
-  botId:string;sha:string;url:string;expiresAt:string;windowEnd:string;digest:string;nonce:string;confirmation:string};
+  pending:number;botId:string;sha:string;url:string;expiresAt:string;windowEnd:string;digest:string;nonce:string;confirmation:string};
 export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
-  storeId:string;mode:"register"|"cleanup";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];
+  storeId:string;mode:"register"|"cleanup"|"status";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];
 }) {
   const ar=locale==="ar", [plan,setPlan]=useState<Plan|null>(null),[confirmation,setConfirmation]=useState("");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[mfa,setMfa]=useState(false);
   const endpoint="/api/admin/stores/"+storeId+"/telegram-operator";
   async function submit(purpose:Plan["purpose"],action:"preflight"|"plan"|"apply") {
-    if(busy) return;
+    if(busy || mode==="status") return;
     const previous=plan;
     setPlan(null);setConfirmation("");setBusy(true);setNotice("");setMfa(false);
     try {
       if(action==="apply" && (!previous || previous.purpose!==purpose || previous.mode!==mode ||
           confirmation!==previous.confirmation)) return;
       const details=action==="apply" && previous ? {nonce:previous.nonce,digest:previous.digest,confirmation} : {};
-      const result=await postJson<Plan|{status:"observed"|"verified";webhook:"expected"|"unset";pending:number}>(
+      const result=await postJson<Plan|{status:"observed"|"verified";webhook:"expected"|"unset";pending:number;pendingBefore?:number;pendingAfter?:number}>(
         endpoint,{action,mode,purpose,...details},{csrf});
       if(result.status==="planned") setPlan(result);
-      else setNotice((ar?"قراءة Telegram: ":"Provider readback: ")+result.webhook+" · "+result.status+" · "+result.pending);
+      else setNotice((ar?"قراءة Telegram: ":"Provider readback: ")+result.webhook+" · "+result.status+" · pending: "+(result.pendingBefore===undefined?result.pending:result.pendingBefore+" → "+result.pendingAfter));
     } catch(e) {
       const code=e && typeof e==="object" && "code" in e ? e.code : null;
       if(code==="mfa_step_up_required") setMfa(true);
       setNotice(ar?"توقف. افحص حالة المدير قبل أي قرار؛ لا تعد الإرسال تلقائيًا.":"Stopped. Inspect the manager before deciding; do not repeat a write.");
     } finally {setBusy(false);}
   }
+  async function readStatus(purpose:Plan["purpose"]) {
+    if(busy) return;
+    setBusy(true);setPlan(null);setConfirmation("");setMfa(false);setNotice("");
+    try {
+      const r=await postJson<{disabled:boolean;operatorDisarmed:boolean;hosted:string;sha:string;username:string;last:null|{
+        outcome:string;operation:string;observedAt:string;release:string;pendingAtClaim:number|null;pendingBefore:number|null;pendingAfter:number|null
+      }}>(endpoint,{action:"status",purpose},{csrf});
+      const recorded=r.last ? [r.last.operation,r.last.outcome,r.last.observedAt,r.last.release,
+        "pending: "+(r.last.pendingBefore??r.last.pendingAtClaim??"?")+" → "+(r.last.pendingAfter??"?")].join(" · ") : (ar?"لا توجد محاولة سابقة":"No previous attempt");
+      setNotice((ar?"لم نتصل بـTelegram. آخر سجل: ":"No Telegram call. Last recorded: ")+recorded+" · "+
+        (ar?"الحالة الحالية: ":"Current state: ")+r.sha+" · ingress disabled="+r.disabled+" · operator disarmed="+r.operatorDisarmed+" · hosted="+r.hosted);
+    } catch(e) {
+      if(e && typeof e==="object" && "code" in e && e.code==="mfa_step_up_required") setMfa(true);
+      setNotice(ar?"لا توجد نتيجة مؤكدة.":"No verified readback.");
+    } finally { setBusy(false); }
+  }
   return <section className="panel" aria-labelledby="stage-telegram-ops"><h2 id="stage-telegram-ops">
     {ar?"عمليات مديري Telegram على Staging":"Staging Telegram manager operations"}
-  </h2><p>{mode==="register"?(ar?"نافذة تسجيل معتمدة":"Approved registration window"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
+  </h2><p>{mode==="status"?(ar?"عرض الحالة فقط":"Status only"):mode==="register"?(ar?"نافذة تسجيل معتمدة":"Approved registration window"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
   {(["storefront","merchant"] as const).map(p=><div key={p}><h3>{p==="storefront"?"@Nokmelxyz_bot":"@Nokmelnotif_bot"}</h3>
-    <button type="button" disabled={busy} onClick={()=>void submit(p,"preflight")}>{ar?"افحص فقط":"Inspect only"}</button>
-    <button type="button" disabled={busy} onClick={()=>void submit(p,"plan")}>{ar?"جهّز خطة دون تنفيذ":"Prepare without applying"}</button>
+    <button type="button" disabled={busy} onClick={()=>void readStatus(p)}>{ar?"الحالة والسجل":"Status and history"}</button>
+    {mode!=="status" && <><button type="button" disabled={busy} onClick={()=>void submit(p,"preflight")}>{ar?"افحص فقط":"Inspect only"}</button>
+    <button type="button" disabled={busy} onClick={()=>void submit(p,"plan")}>{ar?"جهّز خطة دون تنفيذ":"Prepare without applying"}</button></>}
   </div>)}
   {plan&&<div><p>{ar?"راجع العملية والهدف والنسخة وانتهاء الموافقة:":"Review operation, target, release and approval expiry:"}</p>
-    <p dir="ltr">{plan.mode} · @{plan.username} ({plan.botId})<br/>{plan.url}<br/>{plan.sha}<br/>{plan.expiresAt} · {plan.windowEnd}<br/>{plan.digest}</p>
+    <p dir="ltr">{plan.mode} · @{plan.username} ({plan.botId})<br/>{plan.url}<br/>{plan.sha}<br/>{plan.expiresAt} · {plan.windowEnd} · pending: {plan.pending} · drop pending: false<br/>{plan.digest}</p>
     <label>{ar?"اكتب للتأكيد: ":"Type to confirm: "}<bdi>{plan.confirmation}</bdi>
       <input value={confirmation} autoComplete="off" spellCheck={false} onChange={e=>setConfirmation(e.target.value)}/></label>
     <button type="button" disabled={busy||confirmation!==plan.confirmation} onClick={()=>void submit(plan.purpose,"apply")}>{ar?"اعتمد ونفّذ هذه العملية فقط":"Approve and execute this operation only"}</button>
