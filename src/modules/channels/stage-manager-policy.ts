@@ -9,6 +9,7 @@ export const managerStage = {
   origin: "https://nokmel-rnd02c-staging.onrender.com",
 } as const;
 export type ManagerOperation = "register" | "cleanup";
+export type StageOperation = ManagerOperation | "child-cleanup";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const deny = ():never => { throw new AppError("not_found", 404); };
 
@@ -19,7 +20,7 @@ export function operatorWindow(now = Date.now()) {
   const founder = e.NOKMEL_STAGING_MANAGER_OPERATOR_FOUNDER_ID;
   const owner = e.NOKMEL_STAGING_MANAGER_OPERATOR_OWNER_ID;
   const sha = e.RENDER_GIT_COMMIT;
-  if ((mode !== "register" && mode !== "cleanup") || e.NODE_ENV !== "production" ||
+  if ((mode !== "register" && mode !== "cleanup" && mode !== "child-cleanup") || e.NODE_ENV !== "production" ||
       !isProtectedRenderStaging() || e.RENDER !== "true" || e.CI || e.VERCEL || e.GITHUB_ACTIONS ||
       e.NOKMEL_STAGING_BROWSER_ACCESS !== "app-auth" || e.APP_ORIGIN !== managerStage.origin ||
       e.RENDER_SERVICE_ID !== managerStage.service || e.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID !== managerStage.service ||
@@ -39,7 +40,19 @@ export function operatorWindow(now = Date.now()) {
   } else if (requestsDirectStagingTelegram() || e.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE !== undefined ||
       e.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID !== undefined || e.NOKMEL_STAGING_MANAGED_BOTS_ENABLED !== "false" ||
       e.TELEGRAM_MANAGED_BOTS_ENABLED !== "false" || stagingManagedEnrollment()) return deny();
-  return { mode: mode as ManagerOperation, sha, approved, end, founder, owner };
+  let source: {approved:number;end:number} | null=null;
+  if(mode==="child-cleanup") {
+    const from=strictDirectTimestamp(e.NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_APPROVED_AT);
+    const to=strictDirectTimestamp(e.NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_EXPIRES_AT);
+    if(from===null || to===null || from>=approved || to<=from || to-from>14_400_000 ||
+       e.NOKMEL_STAGING_MANAGED_STORE_ID!==managerStage.store || e.NOKMEL_STAGING_MANAGED_OWNER_ID!==owner ||
+       !/^[1-9]\d{0,19}$/.test(e.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID??"") ||
+       !/^[1-9]\d{0,19}$/.test(e.NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID??"") ||
+       e.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID===e.NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID ||
+       Object.keys(e).some(k=>k.startsWith("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_"))) return deny();
+    source={approved:from,end:to};
+  }
+  return { mode: mode as StageOperation, sha, approved, end, founder, owner,source };
 }
 
 export function activeOperatorForPage(storeId:string, founderId:string) {

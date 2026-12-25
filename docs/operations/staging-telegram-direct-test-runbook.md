@@ -197,3 +197,52 @@ probes additionally require denial with the actual selected manager secret.
 Freeze configuration/deploys/external writers throughout each operation;
 the registrar checks canonical hosted health against the bound SHA before
 the plan/write and again before acknowledging verified readback.
+
+### Rooh child cleanup on the same Founder surface (cleanup only, requires a separate approval)
+
+The manager `cleanup` mode still operates on **managers only**. The additional,
+mutually exclusive `child-cleanup` mode has no child registration, relink,
+disconnect, token replacement, new bot or order operation. Never open a live
+provisioning window unless the complete closure sequence for that release was
+reviewed and each approval custodian is available. The source window must use
+the protected Founder manager registrar in this same release, not the legacy CLI.
+Provision children only **after** each corresponding verified registration and
+inside that registrar's time bounds. Use only the pinned owner and buyer. Keep
+the two source UTC values in the privately approved operating record.
+
+1. Stop activity, keep public order intake false. Remove direct ingress/COD
+   selectors, all direct-test approval keys, set **both** managed flags false.
+   Preserve local bot rows, ongoing enrollment, existing owner/actor pins,
+   claims, history and protected Stage secrets. No unlink or revocation first.
+   Close the shopper/merchant flow; no other writer may touch configurations.
+2. With new, separate UTC approval for closure, deploy the same Stage SHA
+   using `NOKMEL_STAGING_MANAGER_OPERATOR_MODE=child-cleanup`. Use the normal
+   Founder/owner, SHA, interval and Stage pins. Additionally set
+   `NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_APPROVED_AT` and
+   `NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_EXPIRES_AT` to the **exact original
+   manager registration approval interval**. These are not a renewed ingress
+   window. Gate operates after source expiry only with currently valid cleanup
+   approval (early closure is allowed). Do not copy secrets to the browser.
+3. Fresh Founder MFA → select one purpose → Inspect → Prepare. Confirm the
+   displayed child ID and canonical callback, release, window, digest and
+   explicit typed confirmation for precisely this child. The server derives
+   the target from the manager's verified operation receipt, the same-window
+   Rooh managed attempt, same actor/enrollment/linked owner, link row, persisted
+   provider claim/generation, URL and encrypted child credentials. Multiple
+   candidates, revoked/missing evidence, a foreign URL, or a manager identity
+   stop with no deletion. A partially provisioned child can be inspected only
+   with its already-admitted claim and corresponding durable target; a bare
+   Telegram ID, orphan, or just a reserved claim is **not enough**.
+4. The deployed child route must deny real/missing/wrong header probes while
+   disabled. Verify provider child identity and owned URL before removing the
+   hook, with `drop_pending_updates=false`, and require empty URL in independent
+   readback. Counts are samples. Already unset needs no write. A timeout or
+   uncertain effect leaves a durable, no-retry intent; reconcile read-only
+   before any subsequent separately approved action. Keep the bot itself,
+   the DB history and credentials intact. No credential is emitted. Verified
+   removal is not verification of real delivery or COD acceptance.
+5. Repeat for the other *bound child*, then disarm child cleanup, use the
+   separately approved `cleanup` window for the two managers, and remove all
+   operator/source settings. Verify final hosted denial/disarmed state.
+   No automatic re-enrollment, reopening, re-registration or reuse of a former
+   window. If no children are in scope, skip this entire child window.

@@ -1,3 +1,4 @@
+import { allowChildCleanupCall,type ChildTarget } from "./stage-child-cleanup";
 import { isManagerIdentity, isStageManager } from "./manager-identities";
 import { eq } from "drizzle-orm";
 import { channelConnections, notificationBots } from "@/db/schema";
@@ -12,9 +13,13 @@ const readMethods = new Set(["getMe", "getWebhookInfo"]);
 /** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
  * Stage credentials to Telegram, including through a background job. */
 export async function assertStagingTelegramTransport(
-  token: string, method: string, payload: Record<string, unknown>, lane: "child" | "manager" | "operator-cleanup" = "child",
+  token: string, method: string, payload: Record<string, unknown>, lane: "child" | "manager" | "operator-cleanup" | ChildTarget = "child",
 ) {
   const deny = () => { throw new TelegramProviderError("provider_unavailable"); };
+  if(typeof lane==="object") {
+    try { if(allowChildCleanupCall(lane,token,method,payload)) return; } catch { /* denied below */ }
+    return deny();
+  }
   // Cleanup is not an authorization for ordinary transport, child credentials,
   // alternate targets, or provider-supplied commands. Its mode is mutually
   // exclusive with the registrar and both live ingress flags.

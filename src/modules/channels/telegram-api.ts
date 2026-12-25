@@ -1,3 +1,4 @@
+import { childCredential,type ChildTarget } from "./stage-child-cleanup";
 import { founderStageManagerPair, type ManagedBotPurpose } from "./managed-bot-config";
 import { operatorWindow, type ManagerOperation } from "./stage-manager-policy";
 import { assertStagingTelegramTransport } from "./staging-telegram-transport";
@@ -96,7 +97,7 @@ async function call(
   payload: Record<string, unknown>,
   photo?: Blob | Blob[],
   classifyDelivery = false,
-  lane: "child" | "manager" | "operator-cleanup" = "child",
+  lane: "child" | "manager" | "operator-cleanup" | ChildTarget = "child",
 ): Promise<unknown> {
   requireTelegramNetwork();
   await assertStagingTelegramTransport(token, method, payload, lane);
@@ -529,3 +530,32 @@ export function founderManagerApi(purpose: ManagedBotPurpose, mode:ManagerOperat
     },
   };
 }
+
+/** Internal DB-minted capability. It only permits no-drop removal of one exact child callback. */
+export const founderChildCleanupApi={
+  async observe(c:ChildTarget) {
+    const token=childCredential(c).token;
+    const me=await call(token,"getMe",{},undefined,false,c) as {id?:unknown;is_bot?:unknown;username?:unknown}|null;
+    if(me?.is_bot!==true || !Number.isSafeInteger(me.id) || String(me.id)!==c.botId ||
+      typeof me.username!=="string" || me.username.toLowerCase()!==c.username) throw new TelegramProviderError("provider_rejected");
+    const info=await call(token,"getWebhookInfo",{},undefined,false,c) as {url?:unknown;pending_update_count?:unknown}|null;
+    if(!info || (info.url!=="" && info.url!==c.url) || typeof info.pending_update_count!=="number" ||
+      !Number.isSafeInteger(info.pending_update_count) || info.pending_update_count<0) throw new TelegramProviderError("ambiguous");
+    return {owned:info.url===c.url,pending:info.pending_update_count};
+  },
+  async mutate(c:ChildTarget) {
+    if(await call(childCredential(c).token,"deleteWebhook",{drop_pending_updates:false},undefined,false,c)!==true)
+      throw new TelegramProviderError("ambiguous");
+  },
+  async probe(c:ChildTarget) {
+    const {secret}=childCredential(c);
+    for(const header of [null,secret==="x".repeat(43)?"y".repeat(43):"x".repeat(43),secret]) {
+      childCredential(c);
+      const r=await fetch(c.url,{method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(8000),
+        headers:{"content-type":"application/json",...(header?{"x-telegram-bot-api-secret-token":header}:{})},body:'{"update_id":0}'});
+      const code=(r.status===404 || r.status===503)?(await r.json())?.error?.code:null;
+      if(!(r.status===404&&code==="staging_integration_disabled" || r.status===503&&code==="staging_access_unavailable"))
+        throw new TelegramProviderError("provider_rejected");
+    }
+  },
+};
