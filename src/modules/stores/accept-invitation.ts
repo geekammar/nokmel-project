@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { invitationRecipientProofs, invitations, memberships, stores, users } from "@/db/schema";
+import { invitationRecipientProofs, invitations, managedBotEnrollments, memberships, stores, users } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
+import { isDiscoveryStagingService } from "@/shared/staging-discovery";
 import {
   AppError,
   assertOpaqueToken,
@@ -63,6 +64,7 @@ export async function acceptInvitation(
           storeId: invitations.storeId,
           email: invitations.email,
           role: invitations.role,
+          createdBy: invitations.createdBy,
           expiresAt: invitations.expiresAt,
           acceptedAt: invitations.acceptedAt,
           revokedAt: invitations.revokedAt,
@@ -136,6 +138,16 @@ export async function acceptInvitation(
         .update(invitations)
         .set({ acceptedAt: now, acceptedBy: user.id })
         .where(eq(invitations.id, invitation.id));
+
+      // A verified Founder owner invitation is the authorization for managed
+      // bots on the isolated discovery Stage. This does not enable Telegram,
+      // bind an actor, activate a store or restore a revoked enrollment.
+      if (invitation.role === "owner" && isDiscoveryStagingService()) {
+        await tx.insert(managedBotEnrollments).values({
+          storeId: store.id, ownerId: user.id, status: "active",
+          approvedBy: invitation.createdBy, approvedAt: now, reviewedAt: now,
+        }).onConflictDoNothing({ target: managedBotEnrollments.storeId });
+      }
 
       await tx.delete(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, invitation.id));
       const session = await issueSession(tx, user.id, now);
