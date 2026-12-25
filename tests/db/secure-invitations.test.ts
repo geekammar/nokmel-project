@@ -4,9 +4,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../../src/db/schema";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
-  administrativeAuditEvents, invitationRecipientProofs, invitations, memberships, operationKeys, sessions, users,
+  administrativeAuditEvents, invitationRecipientProofs, invitations, managedBotEnrollments, memberships, operationKeys, sessions, users,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
 import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword } from "../../src/modules/identity";
@@ -272,4 +272,70 @@ test("invitation lifecycle works under least-privilege runtime grants", async ()
     await db.execute(sql`drop owned by ${role}`);
     await db.execute(sql`drop role ${role}`);
   }
+});
+
+function useDiscoveryStage() {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "staging");
+  vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", "true");
+  vi.stubEnv("RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+  vi.stubEnv("APP_ORIGIN", "https://nokmel-rnd02c-staging.onrender.com");
+}
+
+test("a verified Founder owner invitation enrolls this store on discovery Stage without binding a Telegram actor", async () => {
+  const { founder, issue, store } = await setup();
+  const invite = await issue();
+  useDiscoveryStage();
+  try {
+    await expect(acceptInvitation(db, { ...invite, password, verificationCode: "wrong" }))
+      .rejects.toMatchObject({ code: "invitation_proof_invalid" });
+    expect(await db.select().from(managedBotEnrollments)).toEqual([]);
+    const accepted = await acceptInvitation(db, { ...invite, password });
+    expect(await db.select().from(managedBotEnrollments)).toMatchObject([{
+      storeId: store.id, ownerId: accepted.user.id, approvedBy: founder.id, status: "active",
+      telegramUserId: null, revokedAt: null,
+    }]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test("a member invitation never grants managed bot enrollment on discovery Stage", async () => {
+  const { principal, store } = await setup();
+  const invite = await issueInvitation(db, principal, {
+    storeId: store.id, email, role: "member", operationKey: randomUUID(),
+  });
+  useDiscoveryStage();
+  try {
+    await acceptInvitation(db, { ...invite, password });
+    expect(await db.select().from(managedBotEnrollments)).toEqual([]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test.each(["wrong service", "Production", "wrong origin"] as const)("automatic enrollment is isolated: %s", async (variant) => {
+  const { issue } = await setup();
+  const invite = await issue();
+  useDiscoveryStage();
+  if (variant === "wrong service") vi.stubEnv("RENDER_SERVICE_ID", "srv-other");
+  if (variant === "Production") vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
+  if (variant === "wrong origin") vi.stubEnv("APP_ORIGIN", "https://other.onrender.com");
+  try {
+    await acceptInvitation(db, { ...invite, password });
+    expect(await db.select().from(managedBotEnrollments)).toEqual([]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test("an owner invitation does not restore an explicitly revoked enrollment", async () => {
+  const { founder, issue, store } = await setup();
+  const invite = await issue();
+  const now = new Date();
+  await db.insert(managedBotEnrollments).values({
+    storeId: store.id, ownerId: founder.id, approvedBy: founder.id,
+    status: "revoked", approvedAt: now, reviewedAt: now, revokedAt: now,
+  });
+  useDiscoveryStage();
+  try {
+    await acceptInvitation(db, { ...invite, password });
+    expect(await db.select().from(managedBotEnrollments)).toMatchObject([{
+      storeId: store.id, ownerId: founder.id, status: "revoked",
+    }]);
+  } finally { vi.unstubAllEnvs(); }
 });
