@@ -8,8 +8,8 @@ Staging and Neon stay on Free. Keep Rooh public intake closed. This does not cha
 
 - Direct pinned TLS/verified identity/SCRAM channel binding and short owner approval remain.
   Issuer is exactly `nokmel_stage_cod_operator`, NOINHERIT, no ownership, no elevation,
-  no incoming role it can assume, no role settings, finite login validity ≤4h, named
-  non-grantable CONNECT/USAGE/EXECUTE; only one application database and one routine.
+  no incoming role it can assume, no role settings, finite password validity ≤15 minutes and connection limit 3, named
+  non-grantable CONNECT/USAGE/EXECUTE; only one application database and one application routine, plus the exact provider-built-in residual below.
   Effective CONNECT, CREATE **or** TEMP on any other application database denies,
   including disabled databases, inherited/public privileges and any future database.
   The shared predicate checks effective application table/column/sequence/routine rights,
@@ -41,34 +41,46 @@ Staging and Neon stay on Free. Keep Rooh public intake closed. This does not cha
   [Neon system privileges](https://neon.com/docs/security/security-overview) ·
   [Creator membership](https://neon.com/docs/manage/roles#why-you-cant-revoke-the-creators-membership).
 
-### Additional target blocker: persistent large objects
+### Accepted design residual: three provider LO creators on the exact Stage target
 
-On the **application** database, absent table grants do not rule out reading/writing
-a pre-existing PostgreSQL large object or creating a new one with a core function.
-The SQL and CLI both deny if any target large-object metadata exists or if the issuer
-can execute any `pg_catalog.lo_create`, `lo_creat`, `lo_from_bytea` or `lo_import`
-overload (including effective PUBLIC rights). No LO contents or provider routine
-are read/executed by this guard. This is not a system database exemption.
+**Acceptance of this PR design is not approval to provision, issue, merge, apply or deploy.**
+In the existing Neon topology (including the exact creator edge, system DB pins and
+two catalog proofs), and only in `nokmel_staging_clean` / OID 311296 on the previously pinned
+Stage endpoint, permit the following immutable PUBLIC EXECUTE defaults owned by
+`cloud_admin` OID 10, with no grant option:
 
-Stage catalog-only evidence (2026-12-25 21:01 UTC, no LO calls or data reads):
-zero existing LO metadata rows, but three creators (`lo_creat`, `lo_create`,
-`lo_from_bytea`) are cloud_admin-owned with PUBLIC EXECUTE on the *clean target*.
-[Neon builtin function privileges](https://neon.com/docs/manage/database-access#built-in-function-privileges)
-are not tenant-revocable. **NO-GO for
-provisioning or any live credential release while an unapproved creator is reachable.**
-Closing the old database ACL alone does not solve this. Stronger hypothetical fixture
-ACLs are not evidence for a hosted role. Do not attempt global revocation, a Neon
-upgrade or automatic fallback. An alternative custody design or explicit change
-of the approved application-risk boundary requires a separate Lead/owner decision.
-The guard does not claim to prohibit all ordinary PostgreSQL session/builtin activity.
+| Builtin | OID | Internal symbol |
+|---|---:|---|
+| `pg_catalog.lo_create(oid)` | 715 | `be_lo_create` |
+| `pg_catalog.lo_creat(integer)` | 957 | `be_lo_creat` |
+| `pg_catalog.lo_from_bytea(oid, bytea)` | 3457 | `be_lo_from_bytea` |
+
+The two non-public `lo_import` overloads are pinned and must remain inaccessible;
+server-side `lo_export` must also be inaccessible. No additional overload, custom ACL,
+owner, grantor, delegated grant, SECURITY DEFINER, schema or implementation substitution.
+The zero-edge/non-Neon branch still rejects *all* executable LO creators. No exceptions
+for legacy application database rights. This is **not** absolute EXECUTE-only SQL.
+Stage inventory used catalog rows only, not LO contents or calls to any of these routines.
+
+A holder of a raw login can create and modify its own persistent LO, consume quota, and
+leave storage behind after expiry/NOLOGIN. The client never invokes a creator. The
+CLI and database check empty target LO metadata before the fixed operation, and every
+completed or failed invocation that opened a validated target performs a fresh independent
+read-only LO postflight before reporting success. Freeze DDL, start from zero and
+close before giving another invocation access. A clean snapshot does not prove that
+nothing was created and removed between snapshots. Unexpected LO or unreadable postflight:
+**stop, disarm, retire access, preserve evidence; never read contents or auto-delete**.
+Any investigation or targeted removal requires separate approval. There is no guarantee
+of a byte cap or damage-free execution if the credential is stolen.
+[Neon builtin function privileges](https://neon.com/docs/manage/database-access#built-in-function-privileges).
 
 ## Release gates and stopping conditions
 
 1. Inspect the target, release, immutable 0042 ledger row and old function body first.
    0042 migration file SHA-256: `dd92e16ff9f328424f8c703cf58f540714e04ebe8b58302b6d9f819215e77be2`.
-   0043 migration file SHA-256: `95bba8d71bb1540e010288ab38a7b4edcb742ea45de70fdcf111cb9a9c8a69b8`. The migration validates the
+   0043 migration file SHA-256: `98a99dcbe6bdedb883e1e36ed25448d8d9e2393df4a8fe05f471d94bece5890f`. The migration validates the
    old body before replacing only authorization checks on the same function. Postcheck:
-   new body SHA-256 `e2618ce7de3ff0b954f283b93ef3c285424970f1f6aba4a48992898270cc911a`, same OID, owner, arguments,
+   new body SHA-256 `ed28e23ea224ec53277e094825d9925303ff3a989ca3ed36d243a91e2aa95ddf`, same OID, owner, arguments,
    SECURITY DEFINER, fixed search_path/TimeZone and ACL; exactly one new ledger row,
    no permit, issuer, grant, schema, store/intake, order or stock changes. Use the
    same non-sensitive tenant witnesses used for 0042. The existing 0042-only protected
@@ -109,3 +121,35 @@ The guard does not claim to prohibit all ordinary PostgreSQL session/builtin act
    to the observed function/ledger state; the older binary intentionally rejects
    the 0043 body. A live permit, if any, needs separately authorized controlled
    cleanup, not deletion of rows or re-opening public intake.
+
+## One invocation, one credential release
+
+Prepare and rehearse independent closure *before* enabling a login. Use only the
+proved, owner-controlled non-root Linux executor and the separate Founder browser/MFA
+session. No CI/Actions runner, shared agent host, web runtime, argv, environment,
+temporary credential file, shell history, chat, recording, cache or artifact may
+carry the issuer secret. Verify the clean SHA, binaries/dependencies and absence of
+higher-privileged agent access. The independent custodian—not the CLI—checks the exact
+approval, hands off only this isolated credential on a private anonymous FD3, and
+does not disclose the administrator credential. If host, custody or emergency closure
+are unproved, no issuance. Do not use native Android or pretend PRoot is isolation.
+
+Each plan/issue/plan-revoke/revoke gets its own random password release, normally 10
+and never more than 15 minutes, no later than permit end for issue. A still-fresh
+60-second Founder receipt and separate approval of the mutation's *exact* plan digest
+remain mandatory. Cap at three normal connections (one target + two simultaneous
+read-only system proofs). A session count cap is not a resource/byte cap.
+No automatic renewal; an authorized post-window revoke-only operation needs a fresh
+release and cleanup receipt. The maximum Telegram/permit window is not the password TTL.
+
+On completion, failure, expiry or uncertainty: the independent authorized custodian
+first sets this exact issuer NOLOGIN and invalidates its password, commits and verifies
+both controls without exposing password hashes. Then terminate only sessions matching
+this exact role OID on the pinned Stage compute, across *all* databases, accounting
+for races; re-read to confirm zero sessions and no new login. Password expiry alone
+does not end existing sessions. Before giving another release, independently re-read
+target LO metadata (zero), permit state and closed public intake; do not touch business
+rows. Unproved termination/unknown write or LO drift: keep disarmed, retain evidence,
+alert the owner/Lead; never auto-retry a mutation, delete LOs or re-enable the login.
+Logical postflight and credential retirement are separate evidence; to establish complete
+rollback also verify the Telegram/provider and normal test order/cancellation gates.

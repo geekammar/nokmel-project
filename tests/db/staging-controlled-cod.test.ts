@@ -73,18 +73,20 @@ async function privateOperatorDatabase(): Promise<DisposableDatabase> {
   };
   try {
     const created = docker("create", "--pull=never", "--label", "nokmel.cod-business=" + label,
-      "--publish", "127.0.0.1::5432", "--env", "POSTGRES_DB=" + name,
+      "--publish", "127.0.0.1::5432", "--env", "POSTGRES_DB=postgres",
       "--env", "POSTGRES_USER=nokmel_migrator", "--env", "POSTGRES_PASSWORD=" + password, "postgres:18");
     if (!/^[0-9a-f]{64}$/.test(created)) throw new Error("invalid fixture id");
     id = created;
     docker("start", id);
     let ready = false;
     for (let i = 0; i < 100; i++) {
-      try { docker("exec", id, "pg_isready", "-h", "127.0.0.1", "-U", "nokmel_migrator", "-d", name); ready = true; break; }
+      try { docker("exec", id, "pg_isready", "-h", "127.0.0.1", "-U", "nokmel_migrator", "-d", "postgres"); ready = true; break; }
       catch { await delay(200); }
     }
     const port = /^127\.0\.0\.1:([1-9][0-9]*)$/.exec(docker("port", id, "5432/tcp"))?.[1];
     if (!ready || !port) throw new Error("private fixture not ready on loopback");
+    docker("exec", id, "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "nokmel_migrator", "-d", "postgres",
+      "-c", "CREATE DATABASE nokmel_staging_clean OWNER nokmel_migrator OID 311296");
     const url = "postgresql://nokmel_migrator:" + password + "@127.0.0.1:" + port + "/" + name;
     await migrateDatabase(url, fileURLToPath(new URL("../../drizzle", import.meta.url)));
     return { name, url, drop };
@@ -486,7 +488,7 @@ test.skipIf(!operatorJob)(operatorTest, async () => {
       [canonical,"postgres","template0","template1"].map(datname => ({datname})));
     expect(await opAdmin`select oid from pg_roles where rolname=${role}`).toHaveLength(0);
     const validUntil = new Date(Date.now()+180_000).toISOString();
-    await opAdmin.unsafe("CREATE ROLE "+qrole+" LOGIN NOSUPERUSER NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS VALID UNTIL '"+validUntil+"' PASSWORD '"+password+"'");
+    await opAdmin.unsafe("CREATE ROLE "+qrole+" LOGIN NOSUPERUSER NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 3 VALID UNTIL '"+validUntil+"' PASSWORD '"+password+"'");
     // Strict zero-edge fixture, not a bypass or altered version of the operator function.
     // All four database ACLs belong exclusively to the new loopback server; even the
     // closed template must not have latent privileges. No shared service is touched.

@@ -27,13 +27,14 @@ query/target, job dispatcher or additional service. Ordinary users/merchants do 
    The only application database accessible by this short-lived issuer may be
    `nokmel_staging_clean`. The original “no sibling privilege at all”
    rule is retained for isolated clusters with no memberships. On the pinned Stage
-   endpoint only the exact reviewed immutable provider baseline and one mandatory
+   endpoint only the exact reviewed provider system baseline, three pinned target LO built-in defaults and one mandatory
    creator edge may satisfy the alternative rule; see [proof, custody, rollback and
    remaining release gates](staging-cod-0043.md). Any accessible other application
    database (including the old `nokmel_staging`) blocks the operation. Do not create
    a login, change billing, change system/legacy ACLs or use the previous CLI to work
    around a refusal. The role can invoke its function directly: custody, cancellation
-   and eventual termination of access are independent mandatory controls.
+   and verified termination of access are independent mandatory controls. Use a distinct 10–15 minute
+   credential per operation; no CI execution or automatic renewal. The target LO risk is accepted for this design only.
 3. The isolated executor and authenticated Founder use **separate sessions**. Prepare a
    fresh owner-only (0700) local exchange directory outside the checkout and a regular
    owner-only JSON manifest (≤4 KiB, no links). Common exact fields:

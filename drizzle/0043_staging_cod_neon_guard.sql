@@ -10,11 +10,11 @@ DECLARE
       SELECT actor_role.oid FROM pg_roles actor_role WHERE actor_role.rolname=session_user AND actor_role.rolcanlogin AND NOT actor_role.rolinherit
         AND NOT (actor_role.rolsuper OR actor_role.rolbypassrls OR actor_role.rolcreaterole OR actor_role.rolcreatedb OR actor_role.rolreplication)
         AND isfinite(actor_role.rolvaliduntil) AND actor_role.rolvaliduntil>clock_timestamp()
-        AND actor_role.rolvaliduntil<=clock_timestamp()+interval '4 hours'
-        AND actor_role.rolconfig IS NULL
+        AND actor_role.rolvaliduntil<=clock_timestamp()+interval '15 minutes'
+        AND actor_role.rolconnlimit=3 AND actor_role.rolconfig IS NULL
     ), target AS (
       SELECT catalog_db.* FROM pg_database catalog_db WHERE catalog_db.datname=current_database()
-        AND catalog_db.datname='nokmel_staging_clean' AND catalog_db.datallowconn AND NOT catalog_db.datistemplate
+        AND catalog_db.datname='nokmel_staging_clean' AND catalog_db.oid=311296 AND catalog_db.datallowconn AND NOT catalog_db.datistemplate
     ), edges AS (
       SELECT m.* FROM pg_auth_members m, actor a WHERE a.oid IN (m.roleid,m.member,m.grantor)
     ), siblings AS (
@@ -61,12 +61,10 @@ DECLARE
         WHERE grant_entry.grantee IN (0,a.oid))
       AND NOT EXISTS (SELECT FROM pg_default_acl defs,LATERAL aclexplode(defs.defaclacl) grant_entry
         WHERE grant_entry.grantee IN (0,a.oid) AND defs.defaclobjtype IN ('r','S','f','n','L'))
-      -- A grantless application login still normally has PUBLIC access to core LO creators.
-      -- This is NOT one of the provider-system-database exceptions. Read metadata only.
+      -- Existing business/storage objects are never part of the provider exception.
       AND NOT EXISTS (SELECT FROM pg_largeobject_metadata)
       AND NOT EXISTS (SELECT FROM pg_proc lo WHERE lo.pronamespace='pg_catalog'::regnamespace
-        AND lo.proname IN ('lo_create','lo_creat','lo_from_bytea','lo_import')
-        AND has_function_privilege(a.oid,lo.oid,'EXECUTE'))
+        AND lo.proname IN ('lo_import','lo_export') AND has_function_privilege(a.oid,lo.oid,'EXECUTE'))
       AND NOT EXISTS (SELECT FROM pg_shdepend dep WHERE dep.refclassid='pg_catalog.pg_authid'::regclass
         AND dep.refobjid=a.oid AND (dep.deptype='o' OR (dep.deptype IN ('a','i','r') AND NOT (
           (dep.dbid=0 AND dep.classid='pg_catalog.pg_database'::regclass AND dep.objid=t.oid)
@@ -82,9 +80,34 @@ DECLARE
         WHERE c.relkind IN ('r','p','v','m','f') AND left(ns.nspname,3)<>'pg_' AND ns.nspname<>'information_schema'
           AND has_table_privilege(a.oid,c.oid,'MAINTAIN')) ELSE true END
       AND (
-        (NOT EXISTS (SELECT FROM siblings) AND NOT EXISTS (SELECT FROM edges))
+        (NOT EXISTS (SELECT FROM siblings) AND NOT EXISTS (SELECT FROM edges)
+         AND NOT EXISTS (SELECT FROM pg_proc lo WHERE lo.pronamespace='pg_catalog'::regnamespace
+           AND lo.proname IN ('lo_create','lo_creat','lo_from_bytea') AND has_function_privilege(a.oid,lo.oid,'EXECUTE')))
         OR (
           NOT EXISTS (SELECT FROM siblings WHERE oid NOT IN (1,4,5))
+          -- Exact observed Stage target catalog. NULL function ACL means owner + PUBLIC
+          -- EXECUTE by default; never accept an expanded custom ACL, a new overload,
+          -- a textual look-alike, a definer, or PUBLIC import. System catalogs are
+          -- independently fingerprinted on the CLI; no application row is inspected.
+          AND (SELECT count(*) FROM pg_proc lo WHERE lo.pronamespace=11
+            AND lo.proname IN ('lo_create','lo_creat','lo_from_bytea','lo_import'))=5
+          AND (SELECT count(*) FROM pg_proc lo JOIN (VALUES
+              (715::oid,'lo_create','26','be_lo_create',true),
+              (957::oid,'lo_creat','23','be_lo_creat',true),
+              (3457::oid,'lo_from_bytea','26 17','be_lo_from_bytea',true),
+              (764::oid,'lo_import','25','be_lo_import',false),
+              (767::oid,'lo_import','25 26','be_lo_import_with_oid',false)
+            ) AS approved_lo(proc_oid,proc_name,arg_ids,internal_symbol,actor_execute)
+              ON lo.oid=approved_lo.proc_oid AND lo.proname=approved_lo.proc_name
+               AND lo.proargtypes::text=approved_lo.arg_ids AND lo.prosrc=approved_lo.internal_symbol
+            WHERE lo.pronamespace=11 AND lo.proowner=10 AND lo.prolang=12 AND lo.prokind='f'
+              AND lo.prorettype=26 AND NOT lo.proretset AND NOT lo.prosecdef AND lo.proconfig IS NULL
+              AND lo.proisstrict AND lo.provolatile='v' AND lo.proparallel='u' AND NOT lo.proleakproof
+              AND lo.provariadic=0 AND lo.pronargdefaults=0
+              AND CASE WHEN approved_lo.actor_execute THEN lo.proacl IS NULL
+                   ELSE lo.proacl::text='{cloud_admin=X/cloud_admin}' END
+              AND has_function_privilege(a.oid,lo.oid,'EXECUTE')=approved_lo.actor_execute
+              AND NOT has_function_privilege(a.oid,lo.oid,'EXECUTE WITH GRANT OPTION'))=5
           AND (SELECT count(*) FROM pg_database catalog_db JOIN
             (VALUES (1::oid,'template1',true,true),(4::oid,'template0',true,false),(5::oid,'postgres',false,true))
               AS pin(id,name,tmpl,connectable) ON catalog_db.oid=pin.id AND catalog_db.datname=pin.name
@@ -120,7 +143,7 @@ BEGIN
     revised:=pg_catalog.replace(pg_catalog.replace(original,old_guard,new_guard),
         $prev$ns.nspname NOT LIKE 'pg_%'$prev$,$literal$left(ns.nspname,3)<>'pg_'$literal$);
     IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(revised,'UTF8')),'hex')
-       <> 'e2618ce7de3ff0b954f283b93ef3c285424970f1f6aba4a48992898270cc911a' THEN
+       <> 'ed28e23ea224ec53277e094825d9925303ff3a989ca3ed36d243a91e2aa95ddf' THEN
       RAISE EXCEPTION '0043 operator predicate does not match reviewed source';
     END IF;
     EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION nokmel_private.stage_cod_operator(mode text,spec jsonb,approved_digest text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET timezone=''UTC'' AS %L',revised);

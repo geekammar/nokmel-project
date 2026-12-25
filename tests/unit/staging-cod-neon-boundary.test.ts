@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { requireSystemCatalogs } from "../../scripts/ops/staging-cod/permit.mjs";
+import { requireSystemCatalogs,withTargetLOPostflight } from "../../scripts/ops/staging-cod/permit.mjs";
 import { isolationBoundarySQL,operatorRoleCheckSQL } from "../../scripts/ops/staging-cod/role.mjs";
 import { systemCatalogHashes } from "../../scripts/ops/staging-cod/neon-system-catalog.mjs";
 
@@ -17,7 +17,7 @@ test("0043 pins the immutable 0042 source and revises only the reviewed authoriz
   expect(body.split(old)).toHaveLength(2);
   const reviewed=body.replace(old,next).replaceAll("ns.nspname NOT LIKE 'pg_%'","left(ns.nspname,3)<>'pg_'");
   expect(reviewed.slice(reviewed.indexOf("    planning :="))).toBe(body.slice(body.indexOf("    planning :=")));
-  expect(hash(reviewed)).toBe("e2618ce7de3ff0b954f283b93ef3c285424970f1f6aba4a48992898270cc911a");
+  expect(hash(reviewed)).toBe("ed28e23ea224ec53277e094825d9925303ff3a989ca3ed36d243a91e2aa95ddf");
   expect(migration).toContain(hash(reviewed));expect(operatorRoleCheckSQL).toContain(hash(reviewed));
 });
 
@@ -42,4 +42,15 @@ test("freshness still applies after a slow Founder recheck immediately before SQ
   let elapsed=0;
   const requireFresh=await requireSystemCatalogs(async db=>systemCatalogHashes[db],()=>elapsed);
   elapsed=10_001;expect(requireFresh).toThrow();
+});
+
+test("only a successful fresh LO postflight permits a successful result, including read-only planning",async()=>{
+  const order:string[]=[];
+  const run=async()=>{order.push("fixed SQL");return "settled";};
+  const checked=await withTargetLOPostflight(run,async()=>{order.push("fresh read");});
+  expect(checked).toBe("settled");
+  await expect(withTargetLOPostflight(run,async()=>{order.push("drift");throw Error("postflight rejected");})).rejects.toThrow("postflight rejected");
+  await expect(withTargetLOPostflight(async()=>{order.push("unknown");throw Error("unknown");},
+    async()=>{order.push("audit only");})).rejects.toThrow("unknown");
+  expect(order).toEqual(["fixed SQL","fresh read","fixed SQL","drift","unknown","audit only"]);
 });

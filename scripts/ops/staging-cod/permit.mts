@@ -11,7 +11,7 @@ export { pin,validateRequest } from "@/shared/staging-cod-attestation";
 const transportPath=new URL("../shared/verified-postgres.mts",import.meta.url).href;
 const {withVerifiedTransaction,safeFailure,checkpoint}=await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
 const rolePath=new URL("./role.mts",import.meta.url).href;
-const {operatorRoleCheckSQL}=await import(rolePath) as typeof import("./role.mjs");
+const {operatorRoleCheckSQL,targetLOPostflightSQL}=await import(rolePath) as typeof import("./role.mjs");
 export {operatorRoleCheckSQL};
 const catalogPath=new URL("./neon-system-catalog.mts",import.meta.url).href;
 const {systemCatalogSQL,systemCatalogHashes}=await import(catalogPath) as typeof import("./neon-system-catalog.mjs");
@@ -43,6 +43,9 @@ async function verifySystemCatalogs(target:ReturnType<typeof validateTransport>)
       return rows[0].digest;
     });
   });
+}
+export async function withTargetLOPostflight<T>(operation:()=>Promise<T>, verify:()=>Promise<void>):Promise<T>{
+  try {return await operation();} finally {await verify();}
 }
 function fail():never {throw new Error("Stage COD operator denied");}
 export function validateTransport(value: string) {
@@ -173,7 +176,18 @@ async function main(){
           return row?.result as Result;
         }));
     };
-    const out=await executeFreeCod(r,signed,readKey,call);console.log(JSON.stringify(out));
+    const out=await withTargetLOPostflight(()=>executeFreeCod(r,signed,readKey,call),async()=>{
+      if(!target)return; // Founder proof failed before any credential was released.
+      const originalStage=stage;stage="DB_IDENTITY";
+      await withVerifiedTransaction(postgres,target.url,target.host,"isolation level repeatable read read only",async tx=>{
+        await tx.unsafe("SET LOCAL search_path=pg_catalog");
+        await tx.unsafe("SET LOCAL statement_timeout='6000ms'");
+        const rows=await tx.unsafe(targetLOPostflightSQL);
+        if(rows.length!==1 || rows[0].ok!==true)fail();
+      });
+      stage=originalStage;
+    });
+    console.log(JSON.stringify(out));
   }catch(e){console.error("Stage COD operator stopped ["+safeFailure(e,stage)+"]. No private details printed. Re-plan and inspect before retry.");process.exitCode=1;}
 }
 if(import.meta.main)void main();
