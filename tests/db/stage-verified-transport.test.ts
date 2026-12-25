@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { proveNeonCatalogDrift } from "../support/neon-catalog-drift.mjs";
 
 // This is part of the normal Foundation postgres job, NOT a protected workflow. Never touch
 // TEST_DATABASE_URL or even its service container. Use the already-local CI image; no pulls,
@@ -15,6 +16,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
   let checkTls:()=>Promise<void>;
   let diagnose:(kind:string)=>string;
   let checkRole:()=>void;
+  let checkCatalog:()=>void;
   afterAll(()=>cleanup?.());
   beforeAll(async()=>{
     expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
@@ -97,6 +99,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     expect(sql("show ssl;")).toBe("on");
     expect(sql("select count(*) from pg_hba_file_rules where error is not null;")).toBe("0");
     diagnose=kind=>run(process.execPath,["--dns-result-order=ipv4first","tests/support/stage-failure-client.mts",kind,port],undefined,{NODE_EXTRA_CA_CERTS:ca});
+    checkCatalog=()=>proveNeonCatalogDrift(sql);
     checkRole=()=>{
       // This container belongs only to this test file. Do NOT change the shared DB service's
       // sibling/public privileges. No existing real/hosted DBs, accounts, permits or secrets.
@@ -130,6 +133,11 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
       asOwner("revoke all on schema public from public;\nrevoke all on database "+name+" from public;\n"+
         "grant connect on database "+name+" to "+role+";\ngrant usage on schema nokmel_private to "+role+";\n"+
         "grant execute on function "+fn+" to "+role+";");
+      // On this disposable application DB only, model the closed target's callable
+      // surface. No vendor/system DB grants or live data/roles are involved.
+      const loCreators="pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), "+
+        "pg_catalog.lo_from_bytea(oid,bytea), pg_catalog.lo_import(text), pg_catalog.lo_import(text,oid)";
+      canonical("revoke execute on function "+loCreators+" from public;");
       const boundary=()=>probeRole("boundary"),denied="BLOCKED:42501",provider="NEON_PROOF_REQUIRED:22023";
       // This is the shared-catalog boundary only. This local server is NOT Neon and
       // intentionally cannot supply a reviewed vendor-specific per-system-DB digest.
@@ -168,6 +176,39 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
       for(const opt of ["set","inherit"]){
         rejectDrift("grant "+role+" to "+migrator+" with "+opt+" true;",
           "grant "+role+" to "+migrator+" with "+opt+" false;");
+      }
+      // Inert fixture-only membership, no LOGIN/SET/INHERIT/ADMIN: even an extra
+      // bootstrap-role edge must not be normalized into the approved vendor shape.
+      rejectDrift("grant cloud_admin to fixture_observer with admin false, inherit false, set false;",
+        "revoke cloud_admin from fixture_observer;");
+      // PUBLIC ACLs don't create a shared dependency on each individual grantee.
+      // An empty target large object is sufficient to prove this case; no bytea
+      // content is written/read and the dedicated login never touches the object.
+      const oid=canonical("select pg_catalog.lo_create(0);");
+      if(!/^[1-9][0-9]{0,9}$/.test(oid))throw Error("invalid fixture large object ID");
+      try {
+        canonical("grant select on large object "+oid+" to public;");
+        expect(canonical("select count(*) from pg_catalog.pg_largeobject_metadata m, "+
+          "lateral pg_catalog.aclexplode(m.lomacl) a where m.oid="+oid+
+          " and a.grantee=0 and a.privilege_type='SELECT';")).toBe("1");
+        expect(boundary()).toBe(denied);
+      } finally {canonical("select pg_catalog.lo_unlink("+oid+"::oid);");}
+      // Effective column grants via PUBLIC have no shared dependency on this
+      // issuer. Both layers must reject them before any application data is read.
+      asOwner("grant select (id) on table public.stores to public;");
+      try {expect(boundary()).toBe(denied);}
+      finally {asOwner("revoke select (id) on table public.stores from public;");}
+      // Even with zero local objects, a PUBLIC creator capability must be denied.
+      canonical("grant execute on function pg_catalog.lo_create(oid) to public;");
+      try {expect(boundary()).toBe(denied);}
+      finally {canonical("revoke execute on function pg_catalog.lo_create(oid) from public;");}
+      asOwner("revoke usage on schema nokmel_private from "+role+";");
+      try {
+        expect(boundary()).toBe(denied);
+        asOwner("grant usage on schema nokmel_private to public;");
+        expect(boundary()).toBe(denied); // PUBLIC-only is not an owner-issued grant.
+      } finally {
+        asOwner("revoke usage on schema nokmel_private from public; grant usage on schema nokmel_private to "+role+";");
       }
       rejectDrift("grant "+migrator+" to fixture_observer with set true, inherit false;",
         "revoke "+migrator+" from fixture_observer;");
@@ -215,6 +256,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
   },180_000);
   it("proves verified TLS and required channel binding",()=>checkTls());
+  it("detects fixed-signature routine body drift via real read-only catalog fingerprints",()=>checkCatalog(),30_000);
   it("checks the 0043 SQL and CLI boundaries against real PG18 grants, memberships and sibling logins",()=>checkRole(),120_000);
   // Separate named cases, each mandatory in Foundation's postgres job. Each transaction
   // uses its own private connection to this throwaway container and has no store data.

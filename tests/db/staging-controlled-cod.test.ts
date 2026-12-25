@@ -56,7 +56,7 @@ async function privateOperatorDatabase(): Promise<DisposableDatabase> {
   const label = randomUUID(), password = randomUUID(), name = "nokmel_staging_clean";
   const docker = (...args: string[]) => {
     const r = spawnSync("docker", ["--host", "unix:///var/run/docker.sock", ...args], {
-      encoding: "utf8", timeout: 20_000, env: { PATH: process.env.PATH, HOME: dir, LC_ALL: "C" },
+      encoding: "utf8", timeout: 20_000, env: { NODE_ENV:"test", PATH:process.env.PATH ?? "/usr/bin:/bin", HOME:dir, LC_ALL:"C" },
     });
     if (r.error || r.status !== 0) throw new Error("private operator PG18 fixture command failed");
     return r.stdout.trim();
@@ -494,6 +494,9 @@ test.skipIf(!operatorJob)(operatorTest, async () => {
       await opAdmin.unsafe('REVOKE ALL ON DATABASE "'+name+'" FROM PUBLIC');
     await opAdmin.unsafe('GRANT CONNECT ON DATABASE "'+canonical+'" TO '+qrole);
     await opAdmin.unsafe("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+    // This target is ours: remove PUBLIC creation rights on large objects so the
+    // positive fixture models an EXECUTE-only capability; never alter a hosted DB.
+    await opAdmin.unsafe("REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), pg_catalog.lo_from_bytea(oid,bytea), pg_catalog.lo_import(text), pg_catalog.lo_import(text,oid) FROM PUBLIC");
     await opAdmin.unsafe("GRANT USAGE ON SCHEMA nokmel_private TO "+qrole);
     await opAdmin.unsafe("GRANT EXECUTE ON FUNCTION "+fn+" TO "+qrole);
     endpoint.username=role;endpoint.password=password;

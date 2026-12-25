@@ -21,12 +21,13 @@ type ProviderDatabase=keyof typeof systemCatalogHashes;
 // selector, trust-on-first-use, cross-host credential release, global cache or caller hash.
 export async function requireSystemCatalogs(
   fetchDigest:(database:ProviderDatabase)=>Promise<unknown>,now=()=>performance.now(),
-):Promise<void>{
+):Promise<()=>void>{
   const start=now();
+  const requireFresh=()=>{if(now()-start>10_000)fail();};
   await Promise.all((["postgres","template1"] as const).map(async database=>{
     if(await fetchDigest(database)!==systemCatalogHashes[database])fail();
   }));
-  if(now()-start>10_000)fail();
+  requireFresh();return requireFresh;
 }
 async function verifySystemCatalogs(target:ReturnType<typeof validateTransport>){
   return requireSystemCatalogs(async database=>{
@@ -166,8 +167,8 @@ async function main(){
           stage="DB_IDENTITY";
           const [acl]=await tx.unsafe(operatorRoleCheckSQL,[r.mode.endsWith("issue")?String(r.manifest.expires_at):null]);
           if(acl?.ok!==true || typeof acl.provider_proof_required!=="boolean")fail();
-          if(acl.provider_proof_required)await verifySystemCatalogs(target!);
-          await check();stage="PERMIT";
+          const requireFresh=acl.provider_proof_required?await verifySystemCatalogs(target!):undefined;
+          await check();requireFresh?.();stage="PERMIT";
           const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,${tx.json(r.manifest)}::jsonb,${approved}::text) as result`;
           return row?.result as Result;
         }));

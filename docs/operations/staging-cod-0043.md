@@ -12,7 +12,9 @@ Staging and Neon stay on Free. Keep Rooh public intake closed. This does not cha
   non-grantable CONNECT/USAGE/EXECUTE; only one application database and one routine.
   Effective CONNECT, CREATE **or** TEMP on any other application database denies,
   including disabled databases, inherited/public privileges and any future database.
-  Named privilege/ownership dependencies outside its narrow capability also deny.
+  The shared predicate checks effective application table/column/sequence/routine rights,
+  named grants, grant options, foreign server/wrapper access and explicit PUBLIC parameter
+  or application default ACLs. It reads catalog metadata, not business rows.
 - The strict, no-exception topology requires no sibling privileges **and** no role edges.
   Otherwise all three builtin databases must match their name, fixed OID, flags,
   cloud_admin/OID 10 ownership and exact ACL: `postgres/5` default (PUBLIC CONNECT/TEMP);
@@ -25,7 +27,8 @@ Staging and Neon stay on Free. Keep Rooh public intake closed. This does not cha
   reviewed definer function, and has CREATEROLE. The grantor is bootstrap
   `cloud_admin` OID 10/SUPERUSER. ADMIN=true, INHERIT=false, SET=false. Any other
   issuer edge, or another principal granted membership in the custodian (except
-  cloud_admin), denies. **ADMIN remains material authority**: the custodian can manage
+  cloud_admin), or any non-bootstrap member of the bootstrap role, denies.
+  **ADMIN remains material authority**: the custodian can manage
   the login and delegate authority. Approve its actual human/credential custody and
   effective cloud administrators, CI access and privilege paths before provisioning;
   matching catalog names is not a custody attestation. No console/API default elevated
@@ -38,13 +41,34 @@ Staging and Neon stay on Free. Keep Rooh public intake closed. This does not cha
   [Neon system privileges](https://neon.com/docs/security/security-overview) ·
   [Creator membership](https://neon.com/docs/manage/roles#why-you-cant-revoke-the-creators-membership).
 
+### Additional target blocker: persistent large objects
+
+On the **application** database, absent table grants do not rule out reading/writing
+a pre-existing PostgreSQL large object or creating a new one with a core function.
+The SQL and CLI both deny if any target large-object metadata exists or if the issuer
+can execute any `pg_catalog.lo_create`, `lo_creat`, `lo_from_bytea` or `lo_import`
+overload (including effective PUBLIC rights). No LO contents or provider routine
+are read/executed by this guard. This is not a system database exemption.
+
+Stage catalog-only evidence (2026-12-25 21:01 UTC, no LO calls or data reads):
+zero existing LO metadata rows, but three creators (`lo_creat`, `lo_create`,
+`lo_from_bytea`) are cloud_admin-owned with PUBLIC EXECUTE on the *clean target*.
+[Neon builtin function privileges](https://neon.com/docs/manage/database-access#built-in-function-privileges)
+are not tenant-revocable. **NO-GO for
+provisioning or any live credential release while an unapproved creator is reachable.**
+Closing the old database ACL alone does not solve this. Stronger hypothetical fixture
+ACLs are not evidence for a hosted role. Do not attempt global revocation, a Neon
+upgrade or automatic fallback. An alternative custody design or explicit change
+of the approved application-risk boundary requires a separate Lead/owner decision.
+The guard does not claim to prohibit all ordinary PostgreSQL session/builtin activity.
+
 ## Release gates and stopping conditions
 
 1. Inspect the target, release, immutable 0042 ledger row and old function body first.
    0042 migration file SHA-256: `dd92e16ff9f328424f8c703cf58f540714e04ebe8b58302b6d9f819215e77be2`.
-   0043 migration file SHA-256: `7304cdbe479b3dd2c3d84b816e7f76c9fd138ebd51a8c6ad6d1a91aa5a218dae`. The migration validates the
+   0043 migration file SHA-256: `95bba8d71bb1540e010288ab38a7b4edcb742ea45de70fdcf111cb9a9c8a69b8`. The migration validates the
    old body before replacing only authorization checks on the same function. Postcheck:
-   new body SHA-256 `da1a39c6b8089831523a487a8505dfa3163a75e65c7a74e1c1b20204eebe917b`, same OID, owner, arguments,
+   new body SHA-256 `e2618ce7de3ff0b954f283b93ef3c285424970f1f6aba4a48992898270cc911a`, same OID, owner, arguments,
    SECURITY DEFINER, fixed search_path/TimeZone and ACL; exactly one new ledger row,
    no permit, issuer, grant, schema, store/intake, order or stock changes. Use the
    same non-sensitive tenant witnesses used for 0042. The existing 0042-only protected

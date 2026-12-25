@@ -17,7 +17,7 @@ test("0043 pins the immutable 0042 source and revises only the reviewed authoriz
   expect(body.split(old)).toHaveLength(2);
   const reviewed=body.replace(old,next).replaceAll("ns.nspname NOT LIKE 'pg_%'","left(ns.nspname,3)<>'pg_'");
   expect(reviewed.slice(reviewed.indexOf("    planning :="))).toBe(body.slice(body.indexOf("    planning :=")));
-  expect(hash(reviewed)).toBe("da1a39c6b8089831523a487a8505dfa3163a75e65c7a74e1c1b20204eebe917b");
+  expect(hash(reviewed)).toBe("e2618ce7de3ff0b954f283b93ef3c285424970f1f6aba4a48992898270cc911a");
   expect(migration).toContain(hash(reviewed));expect(operatorRoleCheckSQL).toContain(hash(reviewed));
 });
 
@@ -37,3 +37,9 @@ test.each(["missing","mismatch","swapped","unreadable","stale"] as const)(
       return systemCatalogHashes[db];
     },()=>++calls===1?0:kind==="stale"?10_001:100)).rejects.toThrow();
   });
+
+test("freshness still applies after a slow Founder recheck immediately before SQL",async()=>{
+  let elapsed=0;
+  const requireFresh=await requireSystemCatalogs(async db=>systemCatalogHashes[db],()=>elapsed);
+  elapsed=10_001;expect(requireFresh).toThrow();
+});

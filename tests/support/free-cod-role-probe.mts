@@ -13,7 +13,14 @@ const url="postgresql://nokmel_stage_cod_operator:disposable-role-fixture@localh
 try {
   const label=await withVerifiedTransaction(postgres,url,"localhost","isolation level serializable read only",async tx=>{
     const end=ceiling==="revoke"?null:new Date(Date.now()+(ceiling==="too-short"?1:45)*60_000).toISOString();
-    const rows=await tx.unsafe(operatorRoleCheckSQL,[end]);
+    const rows=await tx.savepoint(sp=>sp.unsafe(operatorRoleCheckSQL,[end])).catch((e:unknown)=>{
+      // A missing schema-USAGE grant may reject the regprocedure lookup itself,
+      // before SQL can return ok=false. Require the precise privilege SQLSTATE.
+      if(ceiling==="boundary"&&e&&typeof e==="object"&&Object.getOwnPropertyDescriptor(e,"code")?.value==="42501"){
+        return [{ok:false,provider_proof_required:false}];
+      }
+      throw e;
+    });
     if(rows.length!==1 || typeof rows[0].ok!=="boolean") throw Error("unexpected guard shape");
     if(ceiling!=="boundary")return rows[0].ok?"ROLE_ALLOWED":"ROLE_DENIED";
     const lane=rows[0].ok===false?"BLOCKED":
