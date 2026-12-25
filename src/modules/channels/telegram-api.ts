@@ -535,8 +535,8 @@ export function founderManagerApi(purpose: ManagedBotPurpose, mode:ManagerOperat
 export const founderChildCleanupApi={
   async observe(c:ChildTarget) {
     const token=childCredential(c).token;
-    const me=await call(token,"getMe",{},undefined,false,c) as {id?:unknown;is_bot?:unknown;username?:unknown}|null;
-    if(me?.is_bot!==true || !Number.isSafeInteger(me.id) || String(me.id)!==c.botId ||
+    const me=await call(token,"getMe",{},undefined,false,c) as {id?:unknown;is_bot?:unknown;username?:unknown;can_manage_bots?:unknown}|null;
+    if(me?.is_bot!==true || (me.can_manage_bots!==undefined && me.can_manage_bots!==false) || !Number.isSafeInteger(me.id) || String(me.id)!==c.botId ||
       typeof me.username!=="string" || me.username.toLowerCase()!==c.username) throw new TelegramProviderError("provider_rejected");
     const info=await call(token,"getWebhookInfo",{},undefined,false,c) as {url?:unknown;pending_update_count?:unknown}|null;
     if(!info || (info.url!=="" && info.url!==c.url) || typeof info.pending_update_count!=="number" ||

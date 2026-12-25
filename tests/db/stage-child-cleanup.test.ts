@@ -80,7 +80,7 @@ async function seed(p:ManagedBotPurpose, partial=false){
 }
 type Fixture=Awaited<ReturnType<typeof seed>>;
 function provider(x:Fixture){
-  const state={url:x.hook,reportedId:x.botId,unknown:false,deletes:0,reads:0,failAfterDelete:false};
+  const state={url:x.hook,reportedId:x.botId,unknown:false,capable:false,deletes:0,reads:0,failAfterDelete:false};
   const fetchMock=vi.fn(async(input:string|URL|Request,init?:RequestInit)=>{
     const url=String(input);
     if(url===origin+"/api/healthz")return Response.json({service:"nokmel",status:"ok",sha},{headers:{"cache-control":"no-store"}});
@@ -89,7 +89,7 @@ function provider(x:Fixture){
     const base="https://api.telegram.org/bot"+x.token+"/";
     if(!url.startsWith(base))throw new Error("unexpected test destination");
     const method=url.slice(base.length),reply=(result:unknown)=>Response.json({ok:true,result});
-    if(method==="getMe"){state.reads++;return reply({is_bot:true,id:Number(state.reportedId),username:x.username});}
+    if(method==="getMe"){state.reads++;return reply({is_bot:true,id:Number(state.reportedId),username:x.username,can_manage_bots:state.capable});}
     if(method==="getWebhookInfo"){state.reads++;return reply({url:state.url,pending_update_count:state.url?7:8});}
     if(method==="deleteWebhook"){
       state.deletes++;expect(JSON.parse(String(init?.body))).toEqual({drop_pending_updates:false});
@@ -154,7 +154,8 @@ test("foreign callback, wrong provider identity or unset callback cannot trigger
   const p="merchant",x=await seed(p),s=provider(x);
   s.url="https://unowned.invalid/callback";expect((await post(p,"plan")).ok).toBe(false);
   s.url=x.hook;s.reportedId=stageManagers.merchant.id;expect((await post(p,"plan")).ok).toBe(false);
-  s.reportedId=x.botId;s.url="";
+  s.reportedId=x.botId;s.capable=true;expect((await post(p,"plan")).ok).toBe(false);expect(s.deletes).toBe(0);
+  s.capable=false;s.url="";
   const read=await post(p,"preflight");expect(read.status).toBe(200);expect(await read.json()).toMatchObject({webhook:"unset"});
   expect(s.deletes).toBe(0);
 });
@@ -180,6 +181,13 @@ test("an uncertain provisioning claim with its complete local witness can be cle
   const [target]=await c.db.select({status:notificationBots.status,verifiedAt:notificationBots.providerVerifiedAt,
     cipher:notificationBots.botTokenCiphertext}).from(notificationBots).where(eq(notificationBots.id,x.id));
   expect(target).toEqual({status:"linking",verifiedAt:null,cipher:x.cipher});
+});
+test.each(["uncertain","mutating"] as const)("an active %s provisioning lease stops BEFORE provider I/O",async phase=>{
+  const p="merchant",x=await seed(p,true),s=provider(x);
+  await c.db.update(providerBotClaims).set({phase,leaseUntil:new Date(Date.now()+60_000)})
+    .where(eq(providerBotClaims.providerBotId,x.botId));
+  expect((await post(p,"plan")).ok).toBe(false);
+  expect(s.reads).toBe(0);expect(s.deletes).toBe(0);
 });
 test("partial provisioning without a matching durable link cannot be used for cleanup",async()=>{
   const p="merchant",x=await seed(p,true),s=provider(x);

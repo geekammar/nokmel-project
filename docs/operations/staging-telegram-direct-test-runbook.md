@@ -207,7 +207,7 @@ provisioning window unless the complete closure sequence for that release was
 reviewed and each approval custodian is available. The source window must use
 the protected Founder manager registrar in this same release, not the legacy CLI.
 Provision children only **after** each corresponding verified registration and
-inside that registrar's time bounds. Use only the pinned owner and buyer. Keep
+inside that registrar's time bounds. The managed attempt, link and claim must be recorded, including the claim's last update, inside that original interval, not merely the potentially longer direct ingress window. Reserve time for provider completion; stop early if it will not fit. Even one ambiguous or late claim remains blocked for custodian reconciliation, never guessed. Wait out any partial mutation lease and freeze writers before deletion. Use only the pinned owner and buyer. Keep
 the two source UTC values in the privately approved operating record.
 
 1. Stop activity, keep public order intake false. Remove direct ingress/COD

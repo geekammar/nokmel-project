@@ -42,7 +42,8 @@ export async function resolveChildTarget(tx:Transaction,w:W,p:ManagedBotPurpose)
   const manager=stageManagers[p],registrationKey=hash([w.sha,src.approved,src.end,"register",p,w.founder,w.owner,id]);
   const receipt=await findOperation(tx,w.founder,"stage.tg.manager.attempt",registrationKey);
   if(!receipt || receipt.status!=="verified" || receipt.mode!=="register" || receipt.purpose!==p ||
-     receipt.store!==id || receipt.botId!==manager.id || receipt.service!==managerStage.service ||
+     receipt.store!==id || receipt.botId!==manager.id || receipt.username!==manager.username || receipt.service!==managerStage.service ||
+     receipt.dropPendingUpdates!==false || receipt.pendingBefore!==0 || typeof receipt.digest!=="string" || !/^[0-9a-f]{64}$/.test(receipt.digest) ||
      receipt.url!==managerStage.origin+"/api/channels/managed/telegram/"+p+"/webhook" ||
      receipt.sha!==w.sha || receipt.windowEnd!==new Date(src.end).toISOString() ||
      typeof receipt.at!=="string") return refuse();
@@ -62,7 +63,7 @@ export async function resolveChildTarget(tx:Transaction,w:W,p:ManagedBotPurpose)
   const [c]=await tx.select().from(providerBotClaims).where(and(eq(providerBotClaims.provider,"telegram"),
     eq(providerBotClaims.providerBotId,botId))).for("share");
   if(!c || c.storeId!==id || c.role!==p || !["completed","uncertain","mutating"].includes(c.phase) ||
-    (c.phase!=="completed" && +c.leaseUntil>Date.now())) return refuse();
+    (c.phase==="completed" && c.unresolvedExternalEffect) || (c.phase!=="completed" && +c.leaseUntil>Date.now())) return refuse();
   const [row]=p==="storefront"?await tx.select().from(channelConnections).where(and(eq(channelConnections.storeId,id),
     eq(channelConnections.provider,"telegram"),eq(channelConnections.id,c.targetRowId))).for("share"):
     await tx.select().from(notificationBots).where(and(eq(notificationBots.storeId,id),
