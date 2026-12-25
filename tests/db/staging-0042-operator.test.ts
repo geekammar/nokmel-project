@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { operate0042, operatorBegin, parseSource, type Begin, type Query, type Target } from "../../scripts/ops/staging-0042/run.mjs";
+import { operate0042, operatorBegin, parseSource, tenantWitnessSql, type Begin, type Query, type Target } from "../../scripts/ops/staging-0042/run.mjs";
 import { createDisposableDatabase, testDatabaseUrl, type DisposableDatabase } from "./support";
 
 const root=fileURLToPath(new URL("../../drizzle/", import.meta.url));
@@ -105,6 +105,33 @@ function countMigrations(base:Begin,counter:{calls:number},after?:(q:Query)=>Pro
 // Independent fixtures isolate partial states and intentionally reverted synthetic data.
 describe("0042 protected migration operator (disposable loopback Postgres only)",()=>{
   let a:Fixture;beforeAll(async()=>{a=await setup();},60000);afterAll(async()=>{await a?.cleanup();});
+  test("fixed-scope tenant witness is byte-identical on simple and original extended protocol in one snapshot",async()=>{
+    const literal="'"+rooh+"'::uuid";
+    expect(tenantWitnessSql).toContain("WHERE s.id="+literal);
+    const original=tenantWitnessSql.replace(literal,"$1::uuid");
+    expect(original).not.toBe(tenantWitnessSql);
+    // Same actual postgres@4.1.1 driver and transaction settings. No SQL
+    // interpolation from input, no changes to the witness or tenant data.
+    await a.begin(false,async(q)=>{
+      const simple=await q(tenantWitnessSql);
+      const extended=await q(original,[rooh]);
+      expect(simple).toEqual(extended);
+      expect(simple).toHaveLength(1);
+      expect(simple[0]).toMatchObject({status:"active",intake:false,rev:0,owners:1,untouched:true,
+        witness:expect.stringMatching(/^[a-f0-9]{64}$/)});
+    });
+    let witnessed=0;
+    const observe:Begin=<T,>(write:boolean,fn:(q:Query,migrate:()=>Promise<void>)=>Promise<T>)=>
+      a.begin(write,(q,migrate)=>fn((text,args=[])=>{
+        if(text===tenantWitnessSql){expect(args).toEqual([]);witnessed++;}
+        return q(text,args);
+      },migrate));
+    const inspect=await a.run("inspect",undefined,observe);
+    expect(inspect.phase).toBe("0042-absent");
+    expect(witnessed).toBe(1);
+    await a.absent();
+  });
+
   test("inspect/plan cannot write; one reviewed apply commits exactly 0042 with no change to tenant data or public/operator access",async()=>{
     const seen={calls:0}, real=countMigrations(a.begin,seen);
     const i=await a.run("inspect",undefined,real);
