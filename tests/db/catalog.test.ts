@@ -492,7 +492,7 @@ test("protected Staging media quota counts unattached assets and serializes conc
 });
 
 test("production pilot serializes the storage cap, replays receipts and preserves tenant isolation", async () => {
-  const { storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const { admin, storeA, storeB, merchantA, merchantB } = await twoTenants();
   const image = { kind: "store_cover", contentType: "image/png", filename: "pilot.png", dataBase64: PNG };
   for (const [key, value] of Object.entries({
     NODE_ENV: "production",
@@ -534,6 +534,15 @@ test("production pilot serializes the storage cap, replays receipts and preserve
     .rejects.toMatchObject({ code: "media_quota_reached" });
   await db.update(mediaAssets).set({ byteSize: 1 }).where(eq(mediaAssets.storeId, storeB));
   await db.update(mediaAssets).set({ byteSize: 1_000_000 }).where(eq(mediaAssets.storeId, storeA));
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "media_quota_reached" });
+  // Total asset count cap (600) blocks a store well below its per-store caps.
+  await db.update(mediaAssets).set({ byteSize: 1 });
+  const storeC = (await createDraftStore(db, admin, { name: "C", operationKey: randomUUID() })).store.id;
+  await db.insert(mediaAssets).values(Array.from({ length: 375 }, (_, index) => ({
+    storeId: storeC, ownerUserId: merchantA.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: 1, originalName: `pilot-total-c-${index}.png`,
+  })));
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
     .rejects.toMatchObject({ code: "media_quota_reached" });
   expect(await db.select().from(mediaBlobs).where(eq(mediaBlobs.storeId, storeB))).toHaveLength(0);

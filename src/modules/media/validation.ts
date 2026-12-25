@@ -73,11 +73,26 @@ export function detectContentType(bytes: Buffer): MediaContentType | null {
 }
 
 const storeUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const STAGE_SERVICE_ID = "srv-dcj6akuc6qcc73af6skg";
+const STAGE_APP_ORIGIN = "https://nokmel-rnd02c-staging.onrender.com";
 
 export function usesStagingMediaPolicy(): boolean {
   return process.env.NOKMEL_DEPLOYMENT_ENV === "staging" ||
     process.env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
     Boolean(process.env.NOKMEL_STAGING_MEDIA_STORE_ID);
+}
+
+export function usesScopedMediaPolicy(): boolean {
+  const env = process.env;
+  return usesStagingMediaPolicy() ||
+    env.NOKMEL_DEPLOYMENT_ENV === "production" ||
+    (env.NODE_ENV === "production" && (Boolean(env.RENDER_SERVICE_ID) || env.RENDER === "true"));
+}
+
+function hasOtherStagingEnvFlag(env: NodeJS.ProcessEnv): boolean {
+  return Object.keys(env).some(
+    (key) => key.startsWith("NOKMEL_STAGING_") && key !== "NOKMEL_STAGING_ACCESS_ENABLED" && env[key] !== undefined,
+  );
 }
 
 export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-staging" | "production-pilot" | null {
@@ -89,12 +104,13 @@ export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-stagi
       env.NODE_ENV !== "production" ||
       env.NOKMEL_DEPLOYMENT_ENV !== "production" ||
       env.NOKMEL_STAGING_ACCESS_ENABLED !== "false" ||
+      env.APP_ORIGIN === STAGE_APP_ORIGIN ||
       usesStagingMediaPolicy() ||
+      hasOtherStagingEnvFlag(env) ||
       env.MEDIA_STAGING_APPROVED === "true" ||
-      env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID ||
       env.MEDIA_PRODUCTION_PILOT_APPROVED !== "true" ||
       !service || !/^srv-[a-z0-9]+$/.test(service) ||
-      service === "srv-dcj6akuc6qcc73af6skg" ||
+      service === STAGE_SERVICE_ID ||
       service !== env.NOKMEL_PRODUCTION_MEDIA_SERVICE_ID ||
       stores.length > 3 || !stores.every(id => storeUuid.test(id)) ||
       new Set(stores).size !== stores.length ||

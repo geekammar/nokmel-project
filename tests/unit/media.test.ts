@@ -3,6 +3,7 @@ import {
   assertMediaUpload,
   detectContentType,
   mediaUploadsEnabled,
+  usesScopedMediaPolicy,
 } from "../../src/modules/media";
 import { assertProductImageDimensions } from "../../src/modules/media/product-image-dimensions";
 
@@ -137,8 +138,14 @@ describe("media contracts", () => {
     vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
     // Production must never inherit the legacy test-only permission.
     expect(mediaUploadsEnabled(other)).toBe(false);
+    expect(usesScopedMediaPolicy()).toBe(true);
     vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", undefined);
+    expect(usesScopedMediaPolicy()).toBe(false);
     expect(mediaUploadsEnabled(other)).toBe(true);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RENDER_SERVICE_ID", "srv-unlabelled");
+    expect(usesScopedMediaPolicy()).toBe(true);
+    expect(mediaUploadsEnabled(other)).toBe(false);
   });
 
   test("production pilot requires explicit isolated Render identity and one to three unique stores", () => {
@@ -170,6 +177,11 @@ describe("media contracts", () => {
       ["NOKMEL_STAGING_ACCESS_ENABLED", undefined],
       ["NOKMEL_STAGING_MEDIA_STORE_ID", target],
       ["NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID", "srv-stage"],
+      ["NOKMEL_STAGING_BROWSER_ACCESS", "app-auth"],
+      ["NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true"],
+      ["NOKMEL_STAGING_OPTIONAL_DELIVERY_AREA", "true"],
+      ["NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "direct-test"],
+      ["APP_ORIGIN", "https://nokmel-rnd02c-staging.onrender.com"],
       ["MEDIA_STAGING_APPROVED", "true"],
       ["MEDIA_PRODUCTION_PILOT_APPROVED", "false"],
       ["RENDER_SERVICE_ID", undefined],
