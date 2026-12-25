@@ -11,8 +11,42 @@ export { pin,validateRequest } from "@/shared/staging-cod-attestation";
 const transportPath=new URL("../shared/verified-postgres.mts",import.meta.url).href;
 const {withVerifiedTransaction,safeFailure,checkpoint}=await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
 const rolePath=new URL("./role.mts",import.meta.url).href;
-const {operatorRoleCheckSQL}=await import(rolePath) as typeof import("./role.mjs");
+const {operatorRoleCheckSQL,targetLOPostflightSQL}=await import(rolePath) as typeof import("./role.mjs");
 export {operatorRoleCheckSQL};
+const catalogPath=new URL("./neon-system-catalog.mts",import.meta.url).href;
+const {systemCatalogSQL,systemCatalogHashes}=await import(catalogPath) as typeof import("./neon-system-catalog.mjs");
+type ProviderDatabase=keyof typeof systemCatalogHashes;
+
+// Fixed, freshly measured, independently authenticated catalogs. No arbitrary query, database
+// selector, trust-on-first-use, cross-host credential release, global cache or caller hash.
+export async function requireSystemCatalogs(
+  fetchDigest:(database:ProviderDatabase)=>Promise<unknown>,now=()=>performance.now(),
+):Promise<()=>void>{
+  const start=now();
+  const requireFresh=()=>{if(now()-start>10_000)fail();};
+  await Promise.all((["postgres","template1"] as const).map(async database=>{
+    if(await fetchDigest(database)!==systemCatalogHashes[database])fail();
+  }));
+  requireFresh();return requireFresh;
+}
+async function verifySystemCatalogs(target:ReturnType<typeof validateTransport>){
+  return requireSystemCatalogs(async database=>{
+    const url=new URL(target.url);url.pathname="/"+database;
+    return withVerifiedTransaction(postgres,url.toString(),target.host,"isolation level repeatable read read only",async tx=>{
+      await tx.unsafe("SET LOCAL search_path=pg_catalog");
+      await tx.unsafe("SET LOCAL statement_timeout='6000ms'");
+      const [identity]=await tx`select current_database() as db, session_user as login, current_user=session_user as unchanged,
+        not pg_is_in_recovery() as primary_server, pg_my_temp_schema()=0 as fresh_session`;
+      if(identity?.db!==database || identity.login!==pin.role || identity.unchanged!==true || identity.primary_server!==true || identity.fresh_session!==true)fail();
+      const rows=await tx.unsafe(systemCatalogSQL);
+      if(rows.length!==1 || Object.keys(rows[0]).join(",")!=="digest")fail();
+      return rows[0].digest;
+    });
+  });
+}
+export async function withTargetLOPostflight<T>(operation:()=>Promise<T>, verify:()=>Promise<void>):Promise<T>{
+  try {return await operation();} finally {await verify();}
+}
 function fail():never {throw new Error("Stage COD operator denied");}
 export function validateTransport(value: string) {
   const u = new URL(value), host = u.hostname, keys = [...u.searchParams.keys()];
@@ -135,13 +169,25 @@ async function main(){
           await tx.unsafe("SET LOCAL search_path TO pg_catalog, pg_temp");
           stage="DB_IDENTITY";
           const [acl]=await tx.unsafe(operatorRoleCheckSQL,[r.mode.endsWith("issue")?String(r.manifest.expires_at):null]);
-          if(acl?.ok!==true)fail();
-          await check();stage="PERMIT";
+          if(acl?.ok!==true || typeof acl.provider_proof_required!=="boolean")fail();
+          const requireFresh=acl.provider_proof_required?await verifySystemCatalogs(target!):undefined;
+          await check();requireFresh?.();stage="PERMIT";
           const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,${tx.json(r.manifest)}::jsonb,${approved}::text) as result`;
           return row?.result as Result;
         }));
     };
-    const out=await executeFreeCod(r,signed,readKey,call);console.log(JSON.stringify(out));
+    const out=await withTargetLOPostflight(()=>executeFreeCod(r,signed,readKey,call),async()=>{
+      if(!target)return; // Founder proof failed before any credential was released.
+      const originalStage=stage;stage="DB_IDENTITY";
+      await withVerifiedTransaction(postgres,target.url,target.host,"isolation level repeatable read read only",async tx=>{
+        await tx.unsafe("SET LOCAL search_path=pg_catalog");
+        await tx.unsafe("SET LOCAL statement_timeout='6000ms'");
+        const rows=await tx.unsafe(targetLOPostflightSQL);
+        if(rows.length!==1 || rows[0].ok!==true)fail();
+      });
+      stage=originalStage;
+    });
+    console.log(JSON.stringify(out));
   }catch(e){console.error("Stage COD operator stopped ["+safeFailure(e,stage)+"]. No private details printed. Re-plan and inspect before retry.");process.exitCode=1;}
 }
 if(import.meta.main)void main();

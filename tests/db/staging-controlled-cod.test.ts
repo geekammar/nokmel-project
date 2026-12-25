@@ -2,6 +2,13 @@ import postgres from "postgres";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { changeManagedBotEnrollment } from "@/modules/managed-bot-enrollment";
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { migrateDatabase } from "../../src/db/migrate";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -37,15 +44,64 @@ const secret = "W".repeat(43);
 // These identifiers are pins only. All fixture rows, payloads and generated tokens
 // are synthetic. The harness rejects non-loopback PostgreSQL addresses before
 // creating a fresh isolated DB; no transport method can reach the network.
-let isolated: DisposableDatabase, db: Database, close: () => Promise<void>;
-beforeEach(async () => {
-  isolated = await createDisposableDatabase("controlled_cod");
+const operatorTest = "protected operator plans and applies one exact manifest; pin drift fails closed and emergency revoke survives expiry";
+const operatorJob = process.env.CI === "true" && process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_JOB === "postgres";
+
+// The operator's exact DB name and cluster-wide ACL checks cannot be simulated on a
+// shared server. Create one owned PG18 server for this test only with the CI-cached image.
+async function privateOperatorDatabase(): Promise<DisposableDatabase> {
+  if (!operatorJob || testDatabaseUrl() !== "postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci")
+    throw new Error("private operator fixture outside Foundation CI");
+  const dir = mkdtempSync(join(tmpdir(), "nk-cod-business-"));
+  const label = randomUUID(), password = randomUUID(), name = "nokmel_staging_clean";
+  const docker = (...args: string[]) => {
+    const r = spawnSync("docker", ["--host", "unix:///var/run/docker.sock", ...args], {
+      encoding: "utf8", timeout: 20_000, env: { NODE_ENV:"test", PATH:process.env.PATH ?? "/usr/bin:/bin", HOME:dir, LC_ALL:"C" },
+    });
+    if (r.error || r.status !== 0) throw new Error("private operator PG18 fixture command failed");
+    return r.stdout.trim();
+  };
+  let id = "";
+  const drop = async () => {
+    try {
+      if (id) {
+        if (docker("inspect", "--format", '{{index .Config.Labels "nokmel.cod-business"}}', id) !== label)
+          throw new Error("fixture identity changed");
+        docker("rm", "--force", "--volumes", id);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  try {
+    const created = docker("create", "--pull=never", "--label", "nokmel.cod-business=" + label,
+      "--publish", "127.0.0.1::5432", "--env", "POSTGRES_DB=postgres",
+      "--env", "POSTGRES_USER=nokmel_migrator", "--env", "POSTGRES_PASSWORD=" + password, "postgres:18");
+    if (!/^[0-9a-f]{64}$/.test(created)) throw new Error("invalid fixture id");
+    id = created;
+    docker("start", id);
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      try { docker("exec", id, "pg_isready", "-h", "127.0.0.1", "-U", "nokmel_migrator", "-d", "postgres"); ready = true; break; }
+      catch { await delay(200); }
+    }
+    const port = /^127\.0\.0\.1:([1-9][0-9]*)$/.exec(docker("port", id, "5432/tcp"))?.[1];
+    if (!ready || !port) throw new Error("private fixture not ready on loopback");
+    docker("exec", id, "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "nokmel_migrator", "-d", "postgres",
+      "-c", "CREATE DATABASE nokmel_staging_clean OWNER nokmel_migrator OID 311296");
+    const url = "postgresql://nokmel_migrator:" + password + "@127.0.0.1:" + port + "/" + name;
+    await migrateDatabase(url, fileURLToPath(new URL("../../drizzle", import.meta.url)));
+    return { name, url, drop };
+  } catch (error) { await drop(); throw error; }
+}
+
+let isolated: DisposableDatabase | undefined, db: Database, close: (() => Promise<void>) | undefined;
+beforeEach(async ({ task }) => {
+  isolated = undefined; close = undefined;
+  isolated = task.name === operatorTest ? await privateOperatorDatabase() : await createDisposableDatabase("controlled_cod");
   ({ db, close } = openDatabase(isolated.url));
-});
+}, 120_000);
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await close?.();
-  await isolated?.drop();
+  try { await close?.(); } finally { await isolated?.drop(); }
 });
 
 function arm(permitId: string, ownerId: string) {
@@ -415,41 +471,34 @@ test("removing selector hides the pending bound review with optional delivery of
   expect(await outcome()).toEqual(empty);
 });
 
-test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" || process.env.GITHUB_JOB !== "postgres")("protected operator plans and applies one exact manifest; pin drift fails closed and emergency revoke survives expiry", async () => {
-  // Only the repository's ephemeral Foundation CI postgres service is eligible.
-  // No production function replacement, no alternate identity or settings hook.
-  const base=new URL(testDatabaseUrl());
-  expect([base.hostname,base.port,base.username,base.pathname]).toEqual(["127.0.0.1","5432","nokmel_ci","/nokmel_ci"]);
-  expect(isolated.name).toMatch(/^nokmel_controlled_cod_[a-f0-9]{12}$/);
-  const f=await fixture({operator:true});
-  const ctl=postgres(base.toString(),{max:1,ssl:false,prepare:false,idle_timeout:0});
-  const role="nokmel_stage_cod_operator", canonical="nokmel_staging_clean";
-  const fn="nokmel_private.stage_cod_operator(text,jsonb,text)";
-  const password=randomUUID();
-  const qrole='"'+role+'"', qdb='"'+canonical+'"';
-  let admin: ReturnType<typeof postgres>|undefined, restricted: ReturnType<typeof postgres>|undefined;
-  let lock=false;
+test.skipIf(!operatorJob)(operatorTest, async () => {
+  const role = "nokmel_stage_cod_operator", canonical = "nokmel_staging_clean";
+  const fn = "nokmel_private.stage_cod_operator(text,jsonb,text)", qrole = '"' + role + '"';
+  if (!isolated || isolated.name !== canonical) throw new Error("private PG18 operator fixture required");
+  const endpoint = new URL(isolated.url), password = randomUUID();
+  expect([endpoint.hostname, endpoint.username, endpoint.pathname]).toEqual(["127.0.0.1", "nokmel_migrator", "/" + canonical]);
+  const f = await fixture({operator:true});
+  const opAdmin = postgres(endpoint.toString(), {max:1, ssl:false, prepare:false});
+  let restricted: ReturnType<typeof postgres> | undefined;
   try {
-    const [ok]=await ctl`select current_database() as db,session_user as who,
-      pg_try_advisory_lock(hashtext('nokmel-ci-exact-staging-cod-operator')) as lock`;
-    lock=ok.lock===true;
-    expect(ok).toEqual({db:"nokmel_ci",who:"nokmel_ci",lock:true});
-    // Both exact names must be unused. Refuse to adopt, rename, empty or
-    // terminate anything pre-existing, even if it has seemingly suitable data.
-    expect(await ctl`select oid from pg_database where datname=${canonical}`).toHaveLength(0);
-    expect(await ctl`select oid from pg_roles where rolname=${role}`).toHaveLength(0);
-    expect(await ctl`select oid from pg_database where datname=${isolated.name} and datdba=session_user::regrole`).toHaveLength(1);
-    await close();close=async()=>{};
-    // Clone only this test's uniquely generated, closed disposable fixture into
-    // a new DB under the real expected name. No hosted state or function changes.
-    await ctl.unsafe("CREATE DATABASE "+qdb+' TEMPLATE "'+isolated.name+'"');
-    await ctl.unsafe("CREATE ROLE "+qrole+" LOGIN NOSUPERUSER NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+password+"'");
-    const endpoint=new URL(base.toString());endpoint.pathname="/"+canonical;
-    admin=postgres(endpoint.toString(),{max:1,ssl:false,prepare:false});
-    const opAdmin=admin;
-    // These infrastructure preparations apply only on the new, owned clone.
-    await opAdmin.unsafe("REVOKE TEMP, CREATE ON DATABASE "+qdb+" FROM PUBLIC");
+    const [identity] = await opAdmin`select current_database() as db,session_user as who,
+      current_setting('server_version_num')::int / 10000 as major`;
+    expect(identity).toEqual({db:canonical,who:"nokmel_migrator",major:18});
+    expect(await opAdmin`select datname from pg_database order by datname`).toEqual(
+      [canonical,"postgres","template0","template1"].map(datname => ({datname})));
+    expect(await opAdmin`select oid from pg_roles where rolname=${role}`).toHaveLength(0);
+    const validUntil = new Date(Date.now()+180_000).toISOString();
+    await opAdmin.unsafe("CREATE ROLE "+qrole+" LOGIN NOSUPERUSER NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 3 VALID UNTIL '"+validUntil+"' PASSWORD '"+password+"'");
+    // Strict zero-edge fixture, not a bypass or altered version of the operator function.
+    // All four database ACLs belong exclusively to the new loopback server; even the
+    // closed template must not have latent privileges. No shared service is touched.
+    for (const name of [canonical, "postgres", "template0", "template1"])
+      await opAdmin.unsafe('REVOKE ALL ON DATABASE "'+name+'" FROM PUBLIC');
+    await opAdmin.unsafe('GRANT CONNECT ON DATABASE "'+canonical+'" TO '+qrole);
     await opAdmin.unsafe("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+    // This target is ours: remove PUBLIC creation rights on large objects so the
+    // positive fixture models an EXECUTE-only capability; never alter a hosted DB.
+    await opAdmin.unsafe("REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), pg_catalog.lo_from_bytea(oid,bytea), pg_catalog.lo_import(text), pg_catalog.lo_import(text,oid) FROM PUBLIC");
     await opAdmin.unsafe("GRANT USAGE ON SCHEMA nokmel_private TO "+qrole);
     await opAdmin.unsafe("GRANT EXECUTE ON FUNCTION "+fn+" TO "+qrole);
     endpoint.username=role;endpoint.password=password;
@@ -478,12 +527,20 @@ test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" |
       unit_price_minor:12500,shipping_fee_minor:4500,owner_telegram_id:ownerTg,buyer_telegram_id:buyerTg,
       enrollment_operation_id:f.enrollmentOperationId,approved_at:approvalTime,expires_at:expires};
     // The separately approved Free executor must not turn a successful managed enrollment
-    // or its previous exact plan into current Founder step-up. Only this CI clone is changed.
+    // or its previous exact plan into current Founder step-up. Only this owned CI server is changed.
     // Give this separate proof manifest a fresh window; the original short expiry exercise
     // starts afterwards. Never read token hashes, factors, seed ciphertext or session cookies.
     const mfaSpec={...spec,expires_at:new Date(Date.now()+60_000).toISOString()};
     const trustedPlan=await invoke("plan-issue",mfaSpec);
     expect(trustedPlan.state).toBe("issue");
+    // Exercise the new database-side guard directly, not just the CLI. A grant
+    // on a closed template still counts; a pre-approved digest cannot override drift.
+    await opAdmin.unsafe("GRANT TEMP ON DATABASE template0 TO "+qrole);
+    try {
+      await expect(invoke("issue",mfaSpec,trustedPlan.digest)).rejects.toMatchObject({code:"42501"});
+      expect(await opAdmin`select id from public.staging_cod_permits`).toHaveLength(0);
+    } finally { await opAdmin.unsafe("REVOKE TEMP ON DATABASE template0 FROM "+qrole); }
+    expect(await invoke("plan-issue",mfaSpec)).toEqual(trustedPlan);
     const existing=await opAdmin`select id,mfa_generation::text as gen,mfa_verified_at::text as stepped
       from public.sessions where user_id=${f.founderId} and revoked_at is null`;
     expect(existing).toHaveLength(1);
@@ -553,15 +610,6 @@ test.skipIf(process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" |
     expect(await opAdmin`select s.order_intake_enabled, (select count(*)::int from public.orders) as orders from public.stores s where id=${storeId}`)
       .toEqual([{order_intake_enabled:false,orders:0}]);
   } finally {
-    try {
-      await restricted?.end();
-      await admin?.end();
-      // No DROP/rename of either canonical name, no forced disconnect, cleanup
-      // or adoption on collisions. The isolated Actions service container is
-      // destroyed by GitHub at the end of this job.
-    } finally {
-      if (lock) await ctl`select pg_advisory_unlock(hashtext('nokmel-ci-exact-staging-cod-operator'))`;
-      await ctl.end();
-    }
+    try { await restricted?.end(); } finally { await opAdmin.end(); }
   }
-}, 30000);
+}, 60_000);

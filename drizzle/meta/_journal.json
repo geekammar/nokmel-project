@@ -302,6 +302,13 @@
       "when": 1798135200000,
       "tag": "0042_staging_cod_permits",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798221600000,
+      "tag": "0043_staging_cod_neon_guard",
+      "breakpoints": true
     }
   ]
 }

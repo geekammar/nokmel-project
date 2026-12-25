@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { proveNeonCatalogDrift } from "../support/neon-catalog-drift.mjs";
 
 // This is part of the normal Foundation postgres job, NOT a protected workflow. Never touch
 // TEST_DATABASE_URL or even its service container. Use the already-local CI image; no pulls,
@@ -15,6 +16,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
   let checkTls:()=>Promise<void>;
   let diagnose:(kind:string)=>string;
   let checkRole:()=>void;
+  let checkCatalog:()=>void;
   afterAll(()=>cleanup?.());
   beforeAll(async()=>{
     expect(process.env.TEST_DATABASE_URL).toBe("postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci");
@@ -30,7 +32,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
     const docker=(...args:string[])=>run("docker",["--host","unix:///var/run/docker.sock",...args]);
     const sql=(query:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
-      "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d","postgres"],query);
+      "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","cloud_admin","-d","postgres"],query);
     cleanup=()=>{
       try {
         if(id) {
@@ -51,14 +53,14 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),
       "-CA",ca,"-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",join(dir,"leaf.ext"),"-out",cert]);
     const created=docker("create","--pull=never","--label",label,"--publish","127.0.0.1::5432",
-      "--env","POSTGRES_USER=ci_admin","--env","POSTGRES_PASSWORD=disposable-admin","--env","POSTGRES_DB=postgres",
+      "--env","POSTGRES_USER=cloud_admin","--env","POSTGRES_PASSWORD=disposable-admin","--env","POSTGRES_DB=postgres",
       "postgres:18");
     if(!/^[a-f0-9]{64}$/.test(created)) throw Error("no owned fixture container ID");
     id=created;
     docker("start",id);
     let ready=false;
     for(let i=0;i<100;i++){
-      try{ docker("exec",id,"pg_isready","-h","127.0.0.1","-U","ci_admin","-d","postgres"); ready=true; break; }
+      try{ docker("exec",id,"pg_isready","-h","127.0.0.1","-U","cloud_admin","-d","postgres"); ready=true; break; }
       catch { await delay(200); }
     }
     expect(ready).toBe(true);
@@ -84,7 +86,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     const hba=sql("show hba_file;");
     if(!/^\/var\/lib\/postgresql\/(?:18\/docker|data)\/pg_hba\.conf$/.test(hba)) throw Error("unexpected fixture HBA");
     const hbaSrc=join(dir,"pg_hba.conf");
-    writeFileSync(hbaSrc,["local all ci_admin trust","hostssl postgres ci_transport all scram-sha-256",
+    writeFileSync(hbaSrc,["local all cloud_admin trust","local nokmel_staging nokmel_stage_cod_operator trust","hostssl postgres ci_transport all scram-sha-256",
       "hostssl postgres ci_no_binding all password","hostssl nokmel_staging_clean nokmel_stage_cod_operator all scram-sha-256",
       "host all all all reject",""].join("\n"),{mode:0o644});
     docker("cp",cert,id+":/tmp/transport.pem");
@@ -97,37 +99,140 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     expect(sql("show ssl;")).toBe("on");
     expect(sql("select count(*) from pg_hba_file_rules where error is not null;")).toBe("0");
     diagnose=kind=>run(process.execPath,["--dns-result-order=ipv4first","tests/support/stage-failure-client.mts",kind,port],undefined,{NODE_EXTRA_CA_CERTS:ca});
+    checkCatalog=()=>proveNeonCatalogDrift(sql);
     checkRole=()=>{
       // This container belongs only to this test file. Do NOT change the shared DB service's
       // sibling/public privileges. No existing real/hosted DBs, accounts, permits or secrets.
       const name="nokmel_staging_clean", role="nokmel_stage_cod_operator", migrator="nokmel_migrator";
       const fn="nokmel_private.stage_cod_operator(text,jsonb,text)";
       const canonical=(statement:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
-        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d",name],statement);
+        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","cloud_admin","-d",name],statement);
       const asOwner=(statement:string)=>canonical("set role "+migrator+";\n"+statement+"\nreset role;");
       const validity=(minutes:number)=>new Date(Date.now()+minutes*60_000).toISOString();
-      const until=validity(30);
-      const probeRole=(phase:"issue"|"revoke"|"too-short")=>run(process.execPath,["--dns-result-order=ipv4first",
+      const until=validity(12);
+      const probeRole=(phase:"issue"|"revoke"|"too-short"|"boundary"|"lo-post")=>run(process.execPath,["--dns-result-order=ipv4first",
         "tests/support/free-cod-role-probe.mts",port,phase],undefined,{NODE_EXTRA_CA_CERTS:ca});
       // CREATE fails on any collision; these canonical names exist only in the owned container.
-      sql("create role "+migrator+" nologin;\ncreate database "+name+" owner "+migrator+";");
-      sql("create role "+role+" login noinherit nocreatedb nocreaterole noreplication nobypassrls "+
-        "password 'disposable-role-fixture' valid until '"+until+"';");
-      // Preserve earlier physical transport scenarios on postgres (their existing login roles
-      // still have CONNECT). No other test suite connects to this private throwaway cluster.
-      sql("revoke all on database postgres,template1 from public;\ngrant connect on database postgres to ci_transport,ci_no_binding;");
+      // Model a real PG16+ non-superuser-created login: a bootstrap-granted, inbound
+      // ADMIN-only edge exists even if the issuer itself has no memberships or role powers.
+      sql("create role "+migrator+" nologin createrole;\ncreate database "+name+" owner "+migrator+" oid 311296;");
+      sql("set role "+migrator+"; create role "+role+" login noinherit connection limit 3 "+
+        "password 'disposable-role-fixture' valid until '"+until+"'; reset role;");
+      expect(sql("select (roleid='nokmel_stage_cod_operator'::regrole and member='nokmel_migrator'::regrole "+
+        "and grantor=10 and admin_option and not inherit_option and not set_option)::text "+
+        "from pg_auth_members where roleid='nokmel_stage_cod_operator'::regrole or member='nokmel_stage_cod_operator'::regrole;")).toBe("true");
       const journal=JSON.parse(readFileSync("drizzle/meta/_journal.json","utf8")) as {entries:{idx:number;tag:string}[]};
-      const selected=journal.entries.filter(x=>x.idx<=42);
-      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:43},(_v,i)=>i));
+      const selected=journal.entries.filter(x=>x.idx<=43);
+      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:44},(_v,i)=>i));
       const source=selected.map(x=>{
         if(!/^\d{4}_[a-z0-9_]+$/.test(x.tag))throw Error("unexpected fixture migration");
         return readFileSync(join("drizzle",x.tag+".sql"),"utf8");
       }).join("\n");
-      // Install real reviewed DDL up to 0042; never replace the code/owner/hash with a stub.
+      // Install real reviewed DDL up to 0043; never replace the code/owner/hash with a stub.
       canonical("begin;\nset local role "+migrator+";\nset local client_min_messages=error;\n"+source+"\ncommit;");
       asOwner("revoke all on schema public from public;\nrevoke all on database "+name+" from public;\n"+
         "grant connect on database "+name+" to "+role+";\ngrant usage on schema nokmel_private to "+role+";\n"+
         "grant execute on function "+fn+" to "+role+";");
+      // The private PG18 database is created with the reviewed Stage OID and stock
+      // core LO defaults, owned by its bootstrap cloud_admin. No hosted DB is touched.
+      const loCreators="pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), "+
+        "pg_catalog.lo_from_bytea(oid,bytea), pg_catalog.lo_import(text), pg_catalog.lo_import(text,oid)";
+      const boundary=()=>probeRole("boundary"),denied="BLOCKED:42501",provider="NEON_PROOF_REQUIRED:22023";
+      // This is the shared-catalog boundary only. This local server is NOT Neon and
+      // intentionally cannot supply a reviewed vendor-specific per-system-DB digest.
+      expect(boundary()).toBe(provider);
+      const rejectDrift=(apply:string,undo:string)=>{
+        sql(apply);
+        try {expect(boundary()).toBe(denied);} finally {sql(undo);}
+      };
+      // A sibling with ordinary defaults is an application, even if taken offline,
+      // even if its creator is cloud_admin, and even if only one grant remains.
+      sql("create database nokmel_staging;");
+      expect(boundary()).toBe(denied);
+      const asLegacyLogin=()=>spawnSync("docker",["--host","unix:///var/run/docker.sock","exec",id,
+        "psql","-XqwAt","-U",role,"-d","nokmel_staging","-c","select 1"],{encoding:"utf8",env,timeout:5000});
+      const exposed=asLegacyLogin();expect(exposed.status).toBe(0);expect(exposed.stdout.trim()).toBe("1");
+      sql("revoke all on database nokmel_staging from public;");
+      const closed=asLegacyLogin();expect(closed.status).toBe(2);
+      expect(closed.stderr).toContain('permission denied for database "nokmel_staging"');
+      expect(boundary()).toBe(provider);
+      for(const priv of ["connect","temp","create"]) {
+        rejectDrift("grant "+priv+" on database nokmel_staging to "+role+";",
+          "revoke "+priv+" on database nokmel_staging from "+role+";");
+      }
+      sql("create database fixture_unknown with allow_connections=false;");
+      expect(boundary()).toBe(denied);
+      sql("revoke all on database fixture_unknown from public;");
+      expect(boundary()).toBe(provider);
+      rejectDrift("alter database template0 allow_connections true;", "alter database template0 allow_connections false;");
+      // No other grant to or from the issuer, including transitive custody. Option
+      // changes to the single bootstrap-granted edge must not be confused with it.
+      sql("create role fixture_observer nologin;");
+      rejectDrift("grant "+role+" to fixture_observer with admin true, inherit false, set false;",
+        "revoke "+role+" from fixture_observer;");
+      rejectDrift("grant fixture_observer to "+role+" with inherit false, set false;",
+        "revoke fixture_observer from "+role+";");
+      for(const opt of ["set","inherit"]){
+        rejectDrift("grant "+role+" to "+migrator+" with "+opt+" true;",
+          "grant "+role+" to "+migrator+" with "+opt+" false;");
+      }
+      // Inert fixture-only membership, no LOGIN/SET/INHERIT/ADMIN: even an extra
+      // bootstrap-role edge must not be normalized into the approved vendor shape.
+      rejectDrift("grant cloud_admin to fixture_observer with admin false, inherit false, set false;",
+        "revoke cloud_admin from fixture_observer;");
+      // PUBLIC ACLs don't create a shared dependency on each individual grantee.
+      // An empty target large object is sufficient to prove this case; no bytea
+      // content is written/read and the dedicated login never touches the object.
+      expect(probeRole("lo-post")).toBe("LO_ZERO");
+      const oid=canonical("select pg_catalog.lo_create(0);");
+      if(!/^[1-9][0-9]{0,9}$/.test(oid))throw Error("invalid fixture large object ID");
+      try {
+        expect(probeRole("lo-post")).toBe("LO_BLOCKED");
+        canonical("grant select on large object "+oid+" to public;");
+        expect(canonical("select count(*) from pg_catalog.pg_largeobject_metadata m, "+
+          "lateral pg_catalog.aclexplode(m.lomacl) a where m.oid="+oid+
+          " and a.grantee=0 and a.privilege_type='SELECT';")).toBe("1");
+        expect(boundary()).toBe(denied);
+      } finally {canonical("select pg_catalog.lo_unlink("+oid+"::oid);");}
+      expect(probeRole("lo-post")).toBe("LO_ZERO");
+      // Effective column grants via PUBLIC have no shared dependency on this
+      // issuer. Both layers must reject them before any application data is read.
+      asOwner("grant select (id) on table public.stores to public;");
+      try {expect(boundary()).toBe(denied);}
+      finally {asOwner("revoke select (id) on table public.stores from public;");}
+      // Only the three stock OID/signature/default PUBLIC ACLs are accepted, only
+      // in the Neon-shaped branch. Even a grant to an unrelated role changes this
+      // reviewed surface. Roll back each ACL mutation instead of normalizing ACLs.
+      for(const sig of ["lo_import(text)","lo_import(text,oid)","lo_export(oid,text)"]) {
+        canonical("grant execute on function pg_catalog."+sig+" to public;");
+        try {expect(boundary()).toBe(denied);}
+        finally {canonical("revoke execute on function pg_catalog."+sig+" from public;");}
+      }
+      canonical("create function pg_catalog.lo_create(bigint) returns oid language sql as 'select 0::oid';");
+      try {expect(boundary()).toBe(denied);}
+      finally {canonical("drop function pg_catalog.lo_create(bigint);");}
+      expect(boundary()).toBe(provider);
+      asOwner("revoke usage on schema nokmel_private from "+role+";");
+      try {
+        expect(boundary()).toBe(denied);
+        asOwner("grant usage on schema nokmel_private to public;");
+        expect(boundary()).toBe(denied); // PUBLIC-only is not an owner-issued grant.
+      } finally {
+        asOwner("revoke usage on schema nokmel_private from public; grant usage on schema nokmel_private to "+role+";");
+      }
+      rejectDrift("grant "+migrator+" to fixture_observer with set true, inherit false;",
+        "revoke "+migrator+" from fixture_observer;");
+      expect(boundary()).toBe(provider);
+      canonical("grant execute on function pg_catalog.lo_create(oid) to fixture_observer;");
+      try {expect(boundary()).toBe(denied);}
+      finally {canonical("revoke execute on function pg_catalog.lo_create(oid) from fixture_observer;");}
+      // Now reproduce the original strictly isolated (no exceptions) setup. Keep
+      // the two existing synthetic transport logins available for unrelated checks.
+      sql("revoke "+role+" from "+migrator+"; revoke all on database postgres,template0,template1 from public; "+
+        "grant connect on database postgres to ci_transport,ci_no_binding;");
+      expect(boundary()).toBe(denied); // zero-edge topology does not authorize LO creators
+      canonical("revoke execute on function "+loCreators+" from public;");
+      expect(boundary()).toBe("STRICT:22023");
       expect(probeRole("issue")).toBe("ROLE_ALLOWED");expect(probeRole("revoke")).toBe("ROLE_ALLOWED");
       expect(probeRole("too-short")).toBe("ROLE_DENIED");
       // A usable sibling, maintenance, delegation, or excessive validity is not a narrow capability.
@@ -137,9 +242,40 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
       asOwner("revoke maintain on public.stores from "+role+";");
       asOwner("grant usage on schema nokmel_private to "+role+" with grant option;");expect(probeRole("issue")).toBe("ROLE_DENIED");
       asOwner("revoke grant option for usage on schema nokmel_private from "+role+";");
-      sql("alter role "+role+" valid until '"+validity(300)+"';");expect(probeRole("revoke")).toBe("ROLE_DENIED");
+      sql("alter role "+role+" valid until '"+validity(16)+"';");expect(probeRole("revoke")).toBe("ROLE_DENIED");
       sql("alter role "+role+" valid until '"+until+"';");expect(probeRole("issue")).toBe("ROLE_ALLOWED");
       expect(canonical("select count(*) from public.staging_cod_permits;")).toBe("0");
+      // Same SQL/owners/function/role and same DB name, but a recreated database
+      // with a different OID. Reject before the 0042 manifest validator (both layers).
+      sql("alter database "+name+" rename to ci_old_target;");
+      sql("create database "+name+" template ci_old_target owner "+migrator+" oid 311297;");
+      sql("drop database ci_old_target; revoke all on database "+name+" from public;");
+      asOwner("grant connect on database "+name+" to "+role+";");
+      expect(boundary()).toBe(denied);
+      expect(probeRole("lo-post")).toBe("LO_BLOCKED");
+      // Rehearse the *custodian* boundary on the owned disposable server, not in
+      // the application/CLI: NOLOGIN plus removing the verifier is not session
+      // cancellation. Only signal the exact test role after checking its identity.
+      docker("exec","-d","-e","PGPASSWORD=disposable-role-fixture","-e","PGAPPNAME=ci_issuer_retirement",
+        id,"psql","-XqwAt","postgresql://"+role+"@127.0.0.1/"+name+"?sslmode=require",
+        "-c","select pg_sleep(40)");
+      const live="select count(*) from pg_stat_activity where usesysid='"+role+"'::regrole::oid";
+      const owned=live+" and datname='"+name+"' and application_name='ci_issuer_retirement'";
+      let active=false;
+      for(let i=0;i<30;i++){if(sql(owned)==="1"){active=true;break;}sql("select pg_sleep(0.05);");}
+      expect(active).toBe(true);expect(sql(live)).toBe("1");
+      sql("alter role "+role+" nologin password null;");
+      expect(sql("select (not rolcanlogin and rolpassword is null)::text from pg_authid where rolname='"+role+"';")).toBe("true");
+      expect(sql(owned)).toBe("1"); // The previous authenticated backend still exists.
+      const fresh=spawnSync("docker",["--host","unix:///var/run/docker.sock","exec","-e",
+        "PGPASSWORD=disposable-role-fixture",id,"psql","-XqwAt",
+        "postgresql://"+role+"@127.0.0.1/"+name+"?sslmode=require","-c","select 1"],
+        {encoding:"utf8",env,timeout:5000});
+      expect(fresh.status).toBe(2);
+      expect(sql("select pg_terminate_backend(pid,3000)::text from pg_stat_activity "+
+        "where usesysid='"+role+"'::regrole::oid;")).toBe("true");
+      expect(sql(live)).toBe("0");
+      expect(canonical("select count(*) from pg_largeobject_metadata;")).toBe("0");
     };
     checkTls=async()=>{
       expect(plain).toBe("DENIED:TLS_PEER");
@@ -166,7 +302,8 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
   },180_000);
   it("proves verified TLS and required channel binding",()=>checkTls());
-  it("requires a finite isolated capability on the actual 0042 function (including PG18 MAINTAIN)",()=>checkRole(),90_000);
+  it("detects fixed-signature routine body drift via real read-only catalog fingerprints",()=>checkCatalog(),30_000);
+  it("checks the 0043 SQL and CLI boundaries against real PG18 grants, memberships and sibling logins",()=>checkRole(),120_000);
   // Separate named cases, each mandatory in Foundation's postgres job. Each transaction
   // uses its own private connection to this throwaway container and has no store data.
   it.each([

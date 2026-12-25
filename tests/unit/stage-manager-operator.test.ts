@@ -49,3 +49,27 @@ test("physical observations fail closed for foreign route/id/capability/pending 
     return Response.json({ok:true,result:true});});
   vi.stubGlobal("fetch",f);await api.mutate();expect(f).toHaveBeenCalledTimes(1);
 });
+
+test("cleanup of a child requires its own closed window and two pinned source times",()=>{
+  setManagerWindow("cleanup");
+  vi.stubEnv("NOKMEL_STAGING_MANAGER_OPERATOR_MODE","child-cleanup");
+  expect(()=>operatorWindow()).toThrow();
+  vi.stubEnv("NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_APPROVED_AT",new Date(performance.timeOrigin-7200000).toISOString());
+  vi.stubEnv("NOKMEL_STAGING_MANAGER_OPERATOR_SOURCE_EXPIRES_AT",new Date(performance.timeOrigin-3600000).toISOString());
+  expect(operatorWindow().mode).toBe("child-cleanup");
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED","false");expect(()=>operatorWindow()).toThrow();
+});
+test("HTTP cannot supply a child selector or a manager confirmation for a child operation",()=>{
+  const b={action:"plan",purpose:"storefront",mode:"child-cleanup"};
+  expect(parseManagerOperation(b).mode).toBe("child-cleanup");
+  for(const extra of [{botId:"123456"},{url:managerStage.origin},{token:"injected"},{generation:2}])
+    expect(()=>parseManagerOperation({...b,...extra})).toThrow();
+  expect(()=>parseManagerOperation({...b,action:"apply",nonce:"47ad00a5-ae92-4e90-84e2-c355f593ed95",
+    digest:"a".repeat(64),confirmation:"CLEANUP @Nokmelxyz_bot"})).toThrow();
+});
+test("a caller-constructed child target is not transport authority, regardless of the token", async()=>{
+  setManagerWindow("cleanup");
+  const forged=Object.freeze({purpose:"storefront",botId:"123456"}) as unknown as import("../../src/modules/channels/stage-child-cleanup").ChildTarget;
+  for(const method of ["getMe","getWebhookInfo","deleteWebhook","setWebhook"])
+    await expect(assertStagingTelegramTransport("123456:"+"X".repeat(35),method,{},forged)).rejects.toThrow();
+});

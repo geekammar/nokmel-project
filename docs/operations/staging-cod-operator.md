@@ -22,24 +22,19 @@ query/target, job dispatcher or additional service. Ordinary users/merchants do 
    personal uncontrolled shell, an app shell, CI, Telegram, tickets or shared files for
    credentials. If these gates cannot be evidenced, STOP. The runtime can attest to its
    service, SHA and configuration, **not billing tier or human control of the executor**.
-2. Confirm applied 0042 and its validated ACLs. The purpose login must connect only to
-   `nokmel_staging_clean`, have an explicit finite password validity no more than
-   four hours out (for issue not later than the permit expiry), and inherit no authority
-   other than CONNECT, private schema USAGE and the one exact EXECUTE capability.
-   Per transaction the CLI checks direct end-to-end client TLS/SCRAM binding, actual
-   session/DB, sibling database access, memberships, ownership, grant options, MAINTAIN
-   on PG17+, privileged parameter rights, and the reviewed SECURITY DEFINER body's hash,
-   owner and configuration. The 0042 function independently enforces its existing effective
-   privileges, issuer legality and commercial/tenant checks; no preflight supplants them.
-   The current operational review found PUBLIC CONNECT on connectable sibling DBs (and
-   PUBLIC TEMP on some). With that topology an operator login inherits forbidden rights,
-   even if it has no explicit grants of its own. **Live issuance is blocked**; keep this
-   check. Revoking a grant on the named login alone cannot cancel one granted to PUBLIC.
-   Any sibling-wide privilege redesign requires its own impact review and approval,
-   not this PR; do not create a login merely to discover this known blocker.
-   Deny is not authority to edit public defaults. The login is capable of invoking its
-   one function directly: per-invocation credential custody, and later disabling/ending
-   access, are mandatory independent controls; a digest is not authority.
+2. **0043 Neon boundary:** 0042 must remain in the ledger with its original source
+   and hash, and the separately approved additive 0043 must be applied and validated.
+   The only application database accessible by this short-lived issuer may be
+   `nokmel_staging_clean`. The original “no sibling privilege at all”
+   rule is retained for isolated clusters with no memberships. On the pinned Stage
+   endpoint only the exact reviewed provider system baseline, three pinned target LO built-in defaults and one mandatory
+   creator edge may satisfy the alternative rule; see [proof, custody, rollback and
+   remaining release gates](staging-cod-0043.md). Any accessible other application
+   database (including the old `nokmel_staging`) blocks the operation. Do not create
+   a login, change billing, change system/legacy ACLs or use the previous CLI to work
+   around a refusal. The role can invoke its function directly: custody, cancellation
+   and verified termination of access are independent mandatory controls. Use a distinct 10–15 minute
+   credential per operation; no CI execution or automatic renewal. The target LO risk is accepted for this design only.
 3. The isolated executor and authenticated Founder use **separate sessions**. Prepare a
    fresh owner-only (0700) local exchange directory outside the checkout and a regular
    owner-only JSON manifest (≤4 KiB, no links). Common exact fields:

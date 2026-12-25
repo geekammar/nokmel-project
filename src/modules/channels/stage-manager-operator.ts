@@ -10,8 +10,9 @@ import { evaluateTelegramDisabledState } from "@/shared/telegram-direct-prefligh
 import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { founderStageManagerPair, type ManagedBotPurpose } from "./managed-bot-config";
 import { managerPurposes, stageManagers } from "./manager-identities";
-import { founderManagerApi } from "./telegram-api";
-import { isManagerReadbackStage,managerStage, operatorWindow, type ManagerOperation } from "./stage-manager-policy";
+import { resolveChildTarget,type ChildTarget } from "./stage-child-cleanup";
+import { founderChildCleanupApi,founderManagerApi } from "./telegram-api";
+import { isManagerReadbackStage,managerStage, operatorWindow, type ManagerOperation,type StageOperation } from "./stage-manager-policy";
 
 const P="stage.tg.manager.plan", A="stage.tg.manager.attempt", L="stage.tg.manager.latest";
 const hash=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -21,7 +22,7 @@ const bad=():never=>{throw new AppError("invalid_input",400);};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const planBoot=randomUUID(); // a plan never survives a configuration-only restart.
 type Window=ReturnType<typeof operatorWindow>;
-export type Input={action:"status"|"preflight"|"plan"|"apply"; mode:ManagerOperation; purpose:ManagedBotPurpose;
+export type Input={action:"status"|"preflight"|"plan"|"apply"; mode:StageOperation; purpose:ManagedBotPurpose;
   nonce?:string; digest?:string; confirmation?:string};
 export function parseManagerOperation(raw:Record<string,unknown>):Input {
   const {action,mode,purpose}=raw;
@@ -29,7 +30,7 @@ export function parseManagerOperation(raw:Record<string,unknown>):Input {
     if(Object.keys(raw).sort().join(",")!=="action,purpose" || (purpose!=="storefront" && purpose!=="merchant")) return bad();
     return {action,mode:"cleanup",purpose}; // no provider capability; mode unused on this branch
   }
-  if((action!=="preflight"&&action!=="plan"&&action!=="apply") || (mode!=="register"&&mode!=="cleanup") ||
+  if((action!=="preflight"&&action!=="plan"&&action!=="apply") || (mode!=="register"&&mode!=="cleanup"&&mode!=="child-cleanup") ||
       (purpose!=="storefront"&&purpose!=="merchant")) return bad();
   const keys=Object.keys(raw).sort().join(",");
   if(action!=="apply") {
@@ -38,8 +39,8 @@ export function parseManagerOperation(raw:Record<string,unknown>):Input {
   }
   if(keys!=="action,confirmation,digest,mode,nonce,purpose" || typeof raw.nonce!=="string" || !uuid.test(raw.nonce) ||
       typeof raw.digest!=="string" || !/^[a-f0-9]{64}$/.test(raw.digest) ||
-      raw.confirmation!==mode.toUpperCase()+" @"+stageManagers[purpose].username) return bad();
-  return {action,mode,purpose,nonce:raw.nonce,digest:raw.digest,confirmation:raw.confirmation};
+      (mode==="child-cleanup"?typeof raw.confirmation!=="string" || !/^CLEANUP CHILD [1-9]\d{4,15}$/.test(raw.confirmation):raw.confirmation!==mode.toUpperCase()+" @"+stageManagers[purpose].username)) return bad();
+  return {action,mode,purpose,nonce:raw.nonce,digest:raw.digest,confirmation:String(raw.confirmation)};
 }
 
 type Observed={owned:boolean;pending:number};
@@ -92,12 +93,12 @@ const live:Port={
   },
 };
 
-function scope(storeId:string,actor:Principal,mode:ManagerOperation) {
+function scope(storeId:string,actor:Principal,mode:StageOperation) {
   const w=operatorWindow();
   if(storeId!==managerStage.store || w.founder!==actor.userId || w.mode!==mode) throw new AppError("not_found",404);
   return w;
 }
-async function authorize(tx:Transaction,storeId:string,actor:Principal,mode:ManagerOperation) {
+async function authorize(tx:Transaction,storeId:string,actor:Principal,mode:StageOperation) {
   const w=scope(storeId,actor,mode);
   await lockFounder(tx,actor.userId);
   const [store]=await tx.select({state:stores.status,intake:stores.orderIntakeEnabled}).from(stores)
@@ -113,8 +114,8 @@ function summary(w:Window,p:ManagedBotPurpose) {
     service:managerStage.service,store:managerStage.store,sha:w.sha,windowEnd:new Date(w.end).toISOString()};
 }
 const slot=(w:Window,p:ManagedBotPurpose)=>hash([w.sha,w.approved,w.end,w.mode,p,w.founder,w.owner,managerStage.store]);
-function planDigest(w:Window,actor:Principal,p:ManagedBotPurpose,nonce:string,until:number) {
-  return hash(["stage-manager-plan-v1",planBoot,slot(w,p),actor.sessionId,nonce,until,summary(w,p)]);
+function planDigest(w:Window,actor:Principal,p:ManagedBotPurpose,nonce:string,until:number,child:ChildTarget|null) {
+  return hash(["stage-manager-plan-v1",planBoot,slot(w,p),actor.sessionId,nonce,until,summary(w,p),child?.binding??null]);
 }
 async function observeBoth(port:Port,m:ManagerOperation) {
   const a=await port.observe("storefront",m),b=await port.observe("merchant",m);
@@ -129,8 +130,8 @@ async function inspect(port:Port,p:ManagedBotPurpose,m:ManagerOperation) {
   for(const purpose of managerPurposes) await port.probe(purpose,m);
   return both[p];
 }
-function eligible(observed:Observed,m:ManagerOperation) {
-  if((m==="register" && observed.pending!==0) || observed.owned!==(m==="cleanup")) return conflict();
+function eligible(observed:Observed,m:StageOperation) {
+  if((m==="register" && observed.pending!==0) || observed.owned!==(m!=="register")) return conflict();
 }
 
 
@@ -164,66 +165,75 @@ async function recordedStatus(db:Database,actor:Principal,storeId:string,p:Manag
     disabled,operatorDisarmed,hosted,provider:"not_contacted" as const,last};
 }
 
-/** Provider I/O is limited to two hard-coded identities. Test injection is
- * internal to the server module; no port or target can arrive over HTTP. */
-export async function runStageManagerOperation(db:Database,principal:Principal|null,storeId:string,input:Input,port:Port=live) {
+/** Reuse the same protected one-intent protocol. Only a server-resolved immutable child
+ * capability can enter child-cleanup. No port, child selector, token or URL arrives over HTTP. */
+export async function runStageManagerOperation(db:Database,principal:Principal|null,storeId:string,input:Input,
+  port:Port=live,childPort:typeof founderChildCleanupApi=founderChildCleanupApi) {
   const actor=requirePlatformAdmin(principal),{purpose:p,mode:m}=input;
   if(input.action==="status") return recordedStatus(db,actor,storeId,p,port);
-  const initial=await db.transaction(tx=>authorize(tx,storeId,actor,m));
-  const w=initial.w,s=summary(w,p),key=slot(w,p);
-  // Read-only phase performs full ownership checks + hosted probes; bad
-  // provider/network payloads are never passed to clients or loggers.
+  async function locked(tx:Transaction) {
+    const auth=await authorize(tx,storeId,actor,m);
+    return {...auth,child:m==="child-cleanup"?await resolveChildTarget(tx,auth.w,p):null};
+  }
+  const {w,child}=await db.transaction(locked);
+  const s={...summary(w,p),...(child?{botId:child.botId,username:child.username,url:child.url,
+    targetRow:child.rowId,generation:child.generation,sourceAttempt:child.attemptId}: {})};
+  const key=child?.key??slot(w,p), attemptOp=child?"stage.tg.child.cleanup.attempt":A;
+  const confirmation=child?"CLEANUP CHILD "+child.botId:m.toUpperCase()+" @"+stageManagers[p].username;
+  const same=(c:ChildTarget|null)=>{if(c?.binding!==child?.binding) return conflict();};
+  const observe=(c:ChildTarget|null)=>c?childPort.observe(c):m!=="child-cleanup"?port.observe(p,m):conflict();
   let state:Observed;
-  try {await port.health(w.sha);state=await inspect(port,p,m);} catch {return unavailable();}
+  try {
+    await port.health(w.sha);
+    if(child){await childPort.probe(child);state=await childPort.observe(child);}
+    else if(m!=="child-cleanup") state=await inspect(port,p,m);
+    else return conflict();
+  } catch {return unavailable();}
   if(input.action==="preflight") return {status:"observed",...s,webhook:state.owned?"expected":"unset",pending:state.pending};
   eligible(state,m);
   if(input.action==="plan") {
     const nonce=randomUUID(),nonceKey=hash(nonce);
     return db.transaction(async tx=>{
-      const {now}=await authorize(tx,storeId,actor,m);
-      if(await findOperation(tx,actor.userId,A,key)) return conflict();
-      const until=Math.min(now+120_000,w.end),digest=planDigest(w,actor,p,nonce,until);
+      const {now,child:bound}=await locked(tx);same(bound);
+      if(await findOperation(tx,actor.userId,attemptOp,key)) return conflict();
+      const until=Math.min(now+120_000,w.end),digest=planDigest(w,actor,p,nonce,until,bound);
       if(!await claimOperation(tx,actor.userId,P,nonceKey,{slot:key,digest,until,pendingAtPlan:state.pending,status:"planned"})) return conflict();
-      return {status:"planned",...s,nonce,digest,expiresAt:new Date(until).toISOString(),pending:state.pending,
-        confirmation:m.toUpperCase()+" @"+stageManagers[p].username};
+      return {status:"planned",...s,nonce,digest,expiresAt:new Date(until).toISOString(),pending:state.pending,confirmation};
     });
   }
-  if(input.action!=="apply" || !input.nonce || !input.digest ||
-      input.confirmation!==m.toUpperCase()+" @"+stageManagers[p].username) return bad();
+  if(input.action!=="apply" || !input.nonce || !input.digest || input.confirmation!==confirmation) return bad();
   const nonce=input.nonce,nonceKey=hash(nonce),approved=input.digest;
-  // Commit the single-use claim BEFORE external I/O. A process crash, uncertain
-  // commit/rollback or a second button click can never replay this slot.
+  // An uncertain provider outcome retains the durable slot, even in a new child cleanup window.
   const until=await db.transaction(async tx=>{
-    const {now}=await authorize(tx,storeId,actor,m);
+    const {now,child:bound}=await locked(tx);same(bound);
     await lockOperation(tx,actor.userId,P,nonceKey);
     const plan=await findOperation(tx,actor.userId,P,nonceKey);
     if(!plan || plan.status!=="planned" || plan.slot!==key || plan.digest!==approved ||
-        typeof plan.until!=="number" || now>=plan.until || approved!==planDigest(w,actor,p,nonce,plan.until)) return conflict();
-    if(!await claimOperation(tx,actor.userId,A,key,{...s,status:"claimed_outcome_unknown",digest:approved,pendingAtClaim:state.pending,at:new Date(now).toISOString()}))
+        typeof plan.until!=="number" || now>=plan.until || approved!==planDigest(w,actor,p,nonce,plan.until,bound)) return conflict();
+    if(!await claimOperation(tx,actor.userId,attemptOp,key,{...s,status:"claimed_outcome_unknown",digest:approved,pendingAtClaim:state.pending,at:new Date(now).toISOString()}))
       return conflict();
-    if(!await claimOperation(tx,actor.userId,L,p,{slot:key})) await updateOperation(tx,actor.userId,L,p,{slot:key});
+    if(!child && !await claimOperation(tx,actor.userId,L,p,{slot:key})) await updateOperation(tx,actor.userId,L,p,{slot:key});
     await updateOperation(tx,actor.userId,P,nonceKey,{status:"consumed",digest:approved});
     return plan.until;
   });
   try {
-    // No database transaction retry around external I/O. Recheck the pair
-    // and selected webhook (including zero pending updates) immediately before
-    // the single call, with fresh locked Founder/session/store authorization.
     const pendingBefore=await db.transaction(async tx=>{
-      await authorize(tx,storeId,actor,m);
+      const {child:bound}=await locked(tx);same(bound);
       await port.health(w.sha);
       if(m==="register") await port.observe(p==="storefront"?"merchant":"storefront",m);
-      const before=await port.observe(p,m);
+      const before=await observe(bound);
       eligible(before,m);
-      const check=await authorize(tx,storeId,actor,m);
-      if(check.now>=until || slot(check.w,p)!==key) return conflict();
-      await port.mutate(p,m);
+      const check=await locked(tx);same(check.child);
+      if(check.now>=until || slot(check.w,p)!==slot(w,p)) return conflict();
+      if(check.child) await childPort.mutate(check.child);
+      else if(m!=="child-cleanup") await port.mutate(p,m);
+      else return conflict();
       return before.pending;
     });
-    const observed=await port.observe(p,m);
-    await port.health(w.sha);
+    const after=child?(await db.transaction(locked)).child:null;same(after);
+    const observed=await observe(after);await port.health(w.sha);
     if(observed.owned!==(m==="register")) return unavailable();
-    await updateOperation(db,actor.userId,A,key,{...s,status:"verified",digest:approved,
+    await updateOperation(db,actor.userId,attemptOp,key,{...s,status:"verified",digest:approved,
       pendingBefore,pendingAfter:observed.pending,at:new Date().toISOString()});
     return {status:"verified",...s,webhook:observed.owned?"expected":"unset",pending:observed.pending,pendingBefore,pendingAfter:observed.pending};
   } catch {return unavailable();}

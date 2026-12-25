@@ -5,10 +5,10 @@ import { postJson } from "./api";
 import { FounderStepUp } from "./founder-step-up";
 import type { IdentityCopy } from "@/i18n/identity";
 
-type Plan={status:"planned";mode:"register"|"cleanup";purpose:"storefront"|"merchant";username:string;
+type Plan={status:"planned";mode:"register"|"cleanup"|"child-cleanup";purpose:"storefront"|"merchant";username:string;
   pending:number;botId:string;sha:string;url:string;expiresAt:string;windowEnd:string;digest:string;nonce:string;confirmation:string};
 export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
-  storeId:string;mode:"register"|"cleanup"|"status";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];
+  storeId:string;mode:"register"|"cleanup"|"child-cleanup"|"status";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];
 }) {
   const ar=locale==="ar", [plan,setPlan]=useState<Plan|null>(null),[confirmation,setConfirmation]=useState("");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[mfa,setMfa]=useState(false);
@@ -28,7 +28,7 @@ export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
     } catch(e) {
       const code=e && typeof e==="object" && "code" in e ? e.code : null;
       if(code==="mfa_step_up_required") setMfa(true);
-      setNotice(ar?"توقف. افحص حالة المدير قبل أي قرار؛ لا تعد الإرسال تلقائيًا.":"Stopped. Inspect the manager before deciding; do not repeat a write.");
+      setNotice(ar?"توقف. افحص حالة البوت قبل أي قرار؛ لا تعد الإرسال تلقائيًا.":"Stopped. Inspect the bot before deciding; do not repeat a write.");
     } finally {setBusy(false);}
   }
   async function readStatus(purpose:Plan["purpose"]) {
@@ -49,9 +49,9 @@ export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
   }
   return <section className="panel" aria-labelledby="stage-telegram-ops"><h2 id="stage-telegram-ops">
     {ar?"عمليات مديري Telegram على Staging":"Staging Telegram manager operations"}
-  </h2><p>{mode==="status"?(ar?"عرض الحالة فقط":"Status only"):mode==="register"?(ar?"نافذة تسجيل معتمدة":"Approved registration window"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
-  {(["storefront","merchant"] as const).map(p=><div key={p}><h3>{p==="storefront"?"@Nokmelxyz_bot":"@Nokmelnotif_bot"}</h3>
-    <button type="button" disabled={busy} onClick={()=>void readStatus(p)}>{ar?"الحالة والسجل":"Status and history"}</button>
+  </h2><p>{mode==="status"?(ar?"عرض الحالة فقط":"Status only"):mode==="register"?(ar?"نافذة تسجيل معتمدة":"Approved registration window") :mode==="child-cleanup"?(ar?"تنظيف Webhook البوت الفرعي المحدد فقط؛ الاستقبال مغلق":"Child webhook cleanup only; ingress disabled"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
+  {(["storefront","merchant"] as const).map(p=><div key={p}><h3>{mode==="child-cleanup"?(p==="storefront"?(ar?"بوت المتجر الفرعي":"Storefront child"):(ar?"بوت مساعد التاجر الفرعي":"Merchant assistant child")):p==="storefront"?"@Nokmelxyz_bot":"@Nokmelnotif_bot"}</h3>
+    {mode!=="child-cleanup" && <button type="button" disabled={busy} onClick={()=>void readStatus(p)}>{ar?"الحالة والسجل":"Status and history"}</button>}
     {mode!=="status" && <><button type="button" disabled={busy} onClick={()=>void submit(p,"preflight")}>{ar?"افحص فقط":"Inspect only"}</button>
     <button type="button" disabled={busy} onClick={()=>void submit(p,"plan")}>{ar?"جهّز خطة دون تنفيذ":"Prepare without applying"}</button></>}
   </div>)}
