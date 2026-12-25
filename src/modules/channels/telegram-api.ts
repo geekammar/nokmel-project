@@ -1,3 +1,5 @@
+import { founderStageManagerPair, type ManagedBotPurpose } from "./managed-bot-config";
+import { operatorWindow, type ManagerOperation } from "./stage-manager-policy";
 import { assertStagingTelegramTransport } from "./staging-telegram-transport";
 import { blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
 import {
@@ -94,7 +96,7 @@ async function call(
   payload: Record<string, unknown>,
   photo?: Blob | Blob[],
   classifyDelivery = false,
-  lane: "child" | "manager" = "child",
+  lane: "child" | "manager" | "operator-cleanup" = "child",
 ): Promise<unknown> {
   requireTelegramNetwork();
   await assertStagingTelegramTransport(token, method, payload, lane);
@@ -117,7 +119,7 @@ async function call(
       headers: form ? undefined : { "Content-Type": "application/json" },
       body: form ?? JSON.stringify(payload),
       cache: "no-store",
-      ...(classifyDelivery ? { redirect: "error" as const } : {}),
+      ...(classifyDelivery || lane !== "child" ? { redirect: "error" as const } : {}),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
@@ -488,6 +490,42 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
       } catch {
         throw new TelegramProviderError("provider_rejected");
       }
+    },
+  };
+}
+
+/** Only fixed Stage manager identities from approved runtime storage. The
+ * caller cannot supply provider methods, credentials, identifiers or URLs. */
+export function founderManagerApi(purpose: ManagedBotPurpose, mode:ManagerOperation) {
+  const config = () => founderStageManagerPair(mode)[purpose];
+  const lane = mode === "cleanup" ? "operator-cleanup" : "manager";
+  return {
+    async observe() {
+      const manager=config();
+      const me=await call(manager.token,"getMe",{},undefined,false,lane) as {
+        id?:unknown; is_bot?:unknown; username?:unknown; can_manage_bots?:unknown;
+      } | null;
+      if (!me || me.is_bot !== true || me.can_manage_bots !== true || !Number.isSafeInteger(me.id) ||
+          String(me.id) !== manager.botId || typeof me.username !== "string" ||
+          me.username.toLowerCase() !== manager.username) throw new TelegramProviderError("provider_rejected");
+      const info=await call(config().token,"getWebhookInfo",{},undefined,false,lane) as {
+        url?:unknown; pending_update_count?:unknown;
+      } | null;
+      if (!info || typeof info.url !== "string" || typeof info.pending_update_count !== "number" ||
+          !Number.isSafeInteger(info.pending_update_count) || info.pending_update_count < 0)
+        throw new TelegramProviderError("ambiguous");
+      const expected=manager.origin+"/api/channels/managed/telegram/"+purpose+"/webhook";
+      if(info.url!=="" && info.url!==expected) throw new TelegramProviderError("provider_rejected");
+      return {owned:info.url===expected, pending:info.pending_update_count};
+    },
+    async mutate() {
+      const m=config();
+      if (operatorWindow().mode !== mode) throw new TelegramProviderError("provider_rejected");
+      if (mode==="register") {
+        await createTelegramManagerProvider().setManagerWebhook({token:m.token,
+          url:m.origin+"/api/channels/managed/telegram/"+purpose+"/webhook",secretToken:m.secret});
+      } else if (await call(m.token,"deleteWebhook",{drop_pending_updates:false},undefined,false,"operator-cleanup") !== true)
+        throw new TelegramProviderError("ambiguous");
     },
   };
 }

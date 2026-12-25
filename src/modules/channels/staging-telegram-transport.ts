@@ -2,7 +2,7 @@ import { isManagerIdentity, isStageManager } from "./manager-identities";
 import { eq } from "drizzle-orm";
 import { channelConnections, notificationBots } from "@/db/schema";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
-import { managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
+import { founderStageManagerPair, managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { TelegramProviderError } from "./telegram-provider";
 import { stagingChildProof } from "./staging-managed-proof";
 
@@ -12,9 +12,20 @@ const readMethods = new Set(["getMe", "getWebhookInfo"]);
 /** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
  * Stage credentials to Telegram, including through a background job. */
 export async function assertStagingTelegramTransport(
-  token: string, method: string, payload: Record<string, unknown>, lane: "child" | "manager" = "child",
+  token: string, method: string, payload: Record<string, unknown>, lane: "child" | "manager" | "operator-cleanup" = "child",
 ) {
   const deny = () => { throw new TelegramProviderError("provider_unavailable"); };
+  // Cleanup is not an authorization for ordinary transport, child credentials,
+  // alternate targets, or provider-supplied commands. Its mode is mutually
+  // exclusive with the registrar and both live ingress flags.
+  if (lane === "operator-cleanup") {
+    let pair;
+    try { pair = founderStageManagerPair("cleanup"); } catch { return deny(); }
+    if (!Object.values(pair).some(manager => manager.token === token)) return deny();
+    if (readMethods.has(method) && !Object.keys(payload).length) return;
+    if (method === "deleteWebhook" && Object.keys(payload).length === 1 && payload.drop_pending_updates === false) return;
+    return deny();
+  }
   const botId = token.split(":")[0]?.trim();
   // Credentials loaded from a historical child row are never manager authority.
   // A manager's numeric provider ID survives token rotation and absent flags.

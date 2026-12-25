@@ -123,3 +123,77 @@ Disable admission first and verify the hosted denial plus disabled-state preflig
 - The five Foundation CI jobs (verify, postgres, catalog, managed-bot, conversations) run on the PR head SHA.
 
 Telegram live acceptance and Android physical acceptance remain owner-led field gates and are not marked PASS here.
+
+## Render Free: bounded Founder manager operations (code only; default OFF)
+
+This is an alternative **only for the two pinned manager callbacks**. It is not
+a shell, an environment editor, or an issuer for COD. No approval, flag, secret,
+window, enrollment, child, order or provider change follows from merging or
+deploying this code. Keep direct ingress disabled until separately authorized.
+The existing CLI remains unchanged. No token is ever accepted by the browser.
+
+After approval, configure only the canonical Stage service using protected
+Stage storage. Independently pin the exact deployed `RENDER_GIT_COMMIT` in
+`NOKMEL_STAGING_MANAGER_OPERATOR_SHA`, the actual Founder and current Rooh
+owner UUIDs in `NOKMEL_STAGING_MANAGER_OPERATOR_FOUNDER_ID` and
+`NOKMEL_STAGING_MANAGER_OPERATOR_OWNER_ID`, and the separately reviewed
+`NOKMEL_STAGING_MANAGER_OPERATOR_MODE=register` **or** `cleanup`.
+`NOKMEL_STAGING_MANAGER_OPERATOR_APPROVED_AT` and
+`NOKMEL_STAGING_MANAGER_OPERATOR_EXPIRES_AT` are strict UTC ISO timestamps:
+approval precedes process startup, expiry is at most four hours after approval.
+Removal of the opt-in or expiration denies *all* operator actions.
+The separate registration window must fit entirely inside the approved direct
+window. Do not combine registration and cleanup into a wildcard approval.
+Never use the legacy relay, CI, local or another hosting environment for this API.
+
+On the existing Founder store page for Rooh, fresh-MFA Founder only:
+**Inspect** both identities / purpose-specific ownership and the selected state
+(no mutation), then **Prepare**, review exact ID, purpose, callback, release,
+expiry and digest, and type the displayed confirmation for **one** selected
+manager. Same-origin, CSRF, the actual active Founder/session/factor, active
+Rooh, its current owner and intake=false are rechecked on the server. The
+one-use random nonce expires in at most two minutes and is bound to this
+session, boot, window, mode, purpose and digest. Registration is allowed *only*
+from unset/zero pending after the expected wrong/missing/valid-secret probes.
+First register and read back one manager, then explicitly approve the other.
+A matching URL is an ownership signal, not proof Telegram currently knows a
+particular secret or that a real message has been delivered.
+
+**Cleanup:** disable both managed flags explicitly, remove the direct variables
+and COD selector, retain only the correct Stage identity configuration for
+the dedicated cleanup, and deploy with its separately approved bounded
+cleanup opt-in. The selected manager route must return the real disabled application
+response (404/503) to valid, missing and wrong headers. The same protected
+Founder flow can then remove only its exactly owned callback, always with
+`drop_pending_updates=false`; require readback of unset. A backlog does not
+block removal: report independent pending counts before/after without assuming
+no intervening arrivals or retention beyond Telegram’s own policy. A foreign
+or unreachable sibling does not block this per-purpose cleanup and is never
+mutated; stop on any ambiguity about the selected manager itself.
+Neither child callbacks nor any other bot are changed. Remove the operator
+opt-in afterward and verify the normal disabled gate on the deployed SHA.
+Any child cleanup needs its own established ownership-verification lane.
+
+A durable intent in the existing `operation_keys` is committed before the
+provider write. A timeout, crash, failed readback or incomplete second change
+does **not** release it: inspect the provider/intent before reconciliation;
+do not retry, grant a new window automatically, delete a marker, or send
+updates to a former consumer. The provider API is not compare-and-swap:
+require exclusive custody/external writers frozen throughout the window.
+The verified result records only public scope, a digest, time and bounded
+provider status/count, never the bot token, webhook secret, payload or raw
+upstream error. Keep the store history and order intake unchanged.
+
+A non-mutating **Status and history** action on the same protected Rooh
+Founder page remains available after the operational opt-in is removed. It
+returns only the fixed manager identity, most recent recorded attempt for
+this Founder and purpose (or no record), its outcome/time/release and safe
+queue counts. This is **historical provider evidence**, not a new call to
+Telegram. On the exact disabled runtime it also checks the local policy,
+absence of operator settings, canonical no-store health SHA and the real
+application denial with missing/inert valid-format headers. If those hosted
+reads fail, the report says unverified, not PASS. The in-window cleanup
+probes additionally require denial with the actual selected manager secret.
+Freeze configuration/deploys/external writers throughout each operation;
+the registrar checks canonical hosted health against the bound SHA before
+the plan/write and again before acknowledging verified readback.

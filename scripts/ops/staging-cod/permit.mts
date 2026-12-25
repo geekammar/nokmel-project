@@ -1,35 +1,19 @@
-import { createHash } from "node:crypto";
-import { readFileSync, lstatSync } from "node:fs";
-import type { FailureStage } from "../shared/verified-postgres.mjs";
-const transportPath = new URL("../shared/verified-postgres.mts", import.meta.url).href;
-const { withVerifiedTransaction, safeFailure, checkpoint } = await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
+import { createHash,randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { constants,openSync,closeSync,fstatSync,readFileSync,readlinkSync,lstatSync,realpathSync,writeFileSync,existsSync } from "node:fs";
+import { join,resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import postgres from "postgres";
-import { stagingManagedEnrollment } from "@/shared/staging-managed";
-
-export const pin = {
-  role: "nokmel_stage_cod_operator", database: "nokmel_staging_clean",
-  service: "srv-dcj6akuc6qcc73af6skg", origin: "https://nokmel-rnd02c-staging.onrender.com",
-  store: "58b86706-ffac-446d-9d2f-c79896bf08df",
-  // Same direct endpoint pin as the reviewed 0041 operator. These two names
-  // identify the digest only; neither of those roles is ever accepted here.
-  hostFingerprint: "ef49c48c60c81315fdb67a5e52c712db16c68727b4cbc31c30c75096c547abb4",
-} as const;
-const fail = (): never => { throw new Error("Stage COD operator denied"); };
-const sha = /^[0-9a-f]{40}$/, digest = /^[0-9a-f]{64}$/;
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const modes = ["plan-issue", "issue", "plan-revoke", "revoke"] as const;
-type Mode = typeof modes[number];
-type Manifest = Record<string, string | number>;
-type Scope = ReturnType<typeof stagingManagedEnrollment>;
-const common = ["id","store_id","service_id","release_sha","current_sha"];
-const issue = ["owner_id","approved_by","sku_id","zone_id","unit_price_minor","shipping_fee_minor",
-  "approved_at","expires_at","owner_telegram_id","buyer_telegram_id","enrollment_operation_id"];
-const iso = (v: unknown): number => {
-  if (typeof v !== "string") return NaN;
-  const n = Date.parse(v);
-  return Number.isFinite(n) && new Date(n).toISOString() === v ? n : NaN;
-};
-
+import type { FailureStage } from "../shared/verified-postgres.mjs";
+import { codRequest,pin,confirmationFor,verifyCodReceipt } from "@/shared/staging-cod-attestation";
+export { pin,validateRequest } from "@/shared/staging-cod-attestation";
+const transportPath=new URL("../shared/verified-postgres.mts",import.meta.url).href;
+const {withVerifiedTransaction,safeFailure,checkpoint}=await import(transportPath) as typeof import("../shared/verified-postgres.mjs");
+const rolePath=new URL("./role.mts",import.meta.url).href;
+const {operatorRoleCheckSQL}=await import(rolePath) as typeof import("./role.mjs");
+export {operatorRoleCheckSQL};
+function fail():never {throw new Error("Stage COD operator denied");}
 export function validateTransport(value: string) {
   const u = new URL(value), host = u.hostname, keys = [...u.searchParams.keys()];
   if (!/^ep-[a-z0-9-]+\.c-[0-9]+\.[a-z0-9-]+\.aws\.neon\.tech$/.test(host) ||
@@ -44,93 +28,120 @@ export function validateTransport(value: string) {
   return { url:value, host };
 }
 
-// No env fallback to a runtime, migrator, CI or Production database credential.
-// Revocation deliberately does not depend on temporary flags/pins still being live.
-export function validateRequest(mode: string, raw: unknown, explicitDigest: string | undefined,
-  e: NodeJS.ProcessEnv, scoped: Scope, now = Date.now()) {
-  if (!modes.includes(mode as Mode) || !raw || typeof raw !== "object" || Array.isArray(raw)) fail();
-  const spec = raw as Manifest, needsIssue = mode.endsWith("issue"), planning = mode.startsWith("plan-");
-  const fields = needsIssue ? [...common,...issue] : common;
-  if (Object.keys(spec).length !== fields.length || fields.some(k => !Object.hasOwn(spec,k)) ||
-      Object.values(spec).some(v => typeof v !== "string" && !Number.isSafeInteger(v)) ||
-      !uuid.test(String(spec.id)) || spec.store_id !== pin.store || spec.service_id !== pin.service ||
-      !sha.test(String(spec.release_sha)) || !sha.test(String(spec.current_sha)) ||
-      e.NODE_ENV !== "production" || e.NOKMEL_DEPLOYMENT_ENV !== "staging" ||
-      e.RENDER_SERVICE_ID !== pin.service || e.APP_ORIGIN !== pin.origin || e.RENDER_GIT_COMMIT !== spec.current_sha ||
-      e.CI || e.GITHUB_ACTIONS || e.GITHUB_WORKFLOW || e.VERCEL ||
-      e.NODE_TLS_REJECT_UNAUTHORIZED === "0" || e.NODE_OPTIONS || e.NODE_EXTRA_CA_CERTS || e.SSL_CERT_FILE || e.SSL_CERT_DIR ||
-      Object.keys(e).some(k=>/^PG[A-Z_]/.test(k)) ||
-      (planning ? explicitDigest !== undefined : !digest.test(explicitDigest ?? ""))) fail();
-  if (needsIssue) {
-    const start=iso(spec.approved_at), end=iso(spec.expires_at), outerStart=iso(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT),
-      outerEnd=iso(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT);
-    if (!scoped || scoped.mode !== "direct-test" || scoped.origin !== pin.origin || scoped.storeId !== pin.store ||
-        scoped.ownerId !== spec.owner_id || scoped.ownerTelegramId !== spec.owner_telegram_id ||
-        scoped.buyerTelegramId !== spec.buyer_telegram_id || scoped.buyerTelegramId === scoped.ownerTelegramId ||
-        e.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" || e.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID !== spec.id ||
-        spec.release_sha !== spec.current_sha ||
-        ![start,end,outerStart,outerEnd,now].every(Number.isFinite) || start < outerStart || end > outerEnd ||
-        start > now || end <= now || end <= start || end-start > 14_400_000 ||
-        ["owner_id","approved_by","sku_id","zone_id","enrollment_operation_id"].some(k=>!uuid.test(String(spec[k]))) ||
-        !Number.isSafeInteger(spec.unit_price_minor) || !Number.isSafeInteger(spec.shipping_fee_minor) ||
-        Number(spec.unit_price_minor)<=0 || Number(spec.shipping_fee_minor)<0 ||
-        Number(spec.unit_price_minor)+Number(spec.shipping_fee_minor)>2147483647) fail();
-  }
-  return { mode:mode as Mode, spec, planning };
-}
 
-// The native, independently verified operator (not a process in the web app)
-// supplies a bounded nonsecret manifest by path and a dedicated credential only
-// for this invocation. Never print SQL errors, connection strings or request data.
-async function main() {
+export function validateFreeExecutor(e:NodeJS.ProcessEnv):void {
+  const allowed=new Set(["NODE_ENV","PATH","HOME","LANG","LC_ALL","TZ","NOKMEL_COD_APPROVED_DIGEST"]);
+  // Launch directly with a clean environment, not a web container/npm shim.
+  // Unknown keys (including DB URL, tokens, NODE_/LD_/GIT_ overrides and CI) deny.
+  if(e.NODE_ENV!=="production"||Object.keys(e).some(k=>!allowed.has(k)))fail();
+}
+type Result={state:string;digest:string};
+type Call=(mode:string,digest:string|null,readOnly:boolean,immediatelyBeforeSQL:()=>Promise<void>)=>Promise<Result>;
+export async function executeFreeCod(raw:unknown,receipt:unknown,readKey:()=>Promise<unknown>,call:Call,now=Date.now):Promise<Result & {readback:boolean}> {
+  const r=codRequest(raw),planning=r.mode.startsWith("plan-"),op=r.mode.endsWith("issue")?"issue":"revoke";
+  const check=async()=>{ const k=await readKey();if(!verifyCodReceipt(r,receipt,k,now())) fail(); };
+  const read=(x:Result,states:string[])=>{
+    if(!x||typeof x!=="object"||Object.keys(x).sort().join(",")!=="digest,state"||!states.includes(x.state)||
+      typeof x.digest!=="string"||!/^[a-f0-9]{64}$/.test(x.digest))fail();return x;
+  };
+  // No credential retrieval or DB call before the first independent HTTPS verification.
+  await check();
+  const done=op==="issue"?"issued":"revoked", already="already_"+done;
+  const out=read(await call(r.mode,r.planDigest,planning,check),planning?[op,already]:[done,already]);
+  if(!planning) {
+    // No mutation retry on rejection, connection loss or uncertain COMMIT. The next invocation must
+    // be a fresh reviewed read-only plan, not a replay. The 0042 single-row rule remains decisive.
+    if(out.digest!==r.planDigest)fail();
+    const after=read(await call("plan-"+op,null,true,check),[already]);if(after.digest!==out.digest)fail();
+  }
+  return {state:out.state,digest:out.digest,readback:!planning};
+}
+async function smallJson(url:string,max:number):Promise<unknown>{
+  const r=await fetch(url,{method:"GET",redirect:"error",cache:"no-store",credentials:"omit",
+    headers:{Accept:"application/json"},signal:AbortSignal.timeout(6000)});
+  if(!r.ok||r.status!==200||r.url!==url||!r.body||
+    !/^application\/json(?:;|$)/i.test(r.headers.get("content-type")??"")||
+    !/\bno-store\b/i.test(r.headers.get("cache-control")??""))return fail();
+  const reader=r.body.getReader(), chunks:Buffer[]=[];let size=0;
+  try {for(;;){const p=await reader.read();if(p.done)break;size+=p.value.byteLength;
+    if(size>max){await reader.cancel();return fail();}chunks.push(Buffer.from(p.value));}}
+  finally {reader.releaseLock();}
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+function privateFile(path:string,max:number):unknown {
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const m=fstatSync(fd);if(!m.isFile()||m.size<2||m.size>max||(m.mode&0o077)!==0||m.uid!==process.getuid?.()||m.nlink!==1)fail();
+    const bytes=readFileSync(fd);if(bytes.length!==m.size||bytes.length>max)fail();
+    return JSON.parse(bytes.toString("utf8"));
+  }finally{closeSync(fd);}
+}
+function reviewedExecutor(expected:string):void {
+  const folder=process.cwd();
+  const env={PATH:process.env.PATH??"",LANG:"C",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",NODE_ENV:"production" as const};
+  const git=(...args:string[])=>execFileSync("git",["-c","core.fsmonitor=false",...args],
+    {cwd:folder,encoding:"utf8",stdio:["ignore","pipe","ignore"],env,timeout:5000});
+  if(realpathSync(fileURLToPath(import.meta.url))!==realpathSync(resolve(folder,"scripts/ops/staging-cod/permit.mts"))||
+     git("rev-parse","HEAD").trim()!==expected || git("status","--porcelain","--untracked-files=all",
+       "--","scripts/ops","src/shared","package.json","pnpm-lock.yaml","tsconfig.json"))fail();
+}
+// Linux-only, independently released password over a private anonymous pipe after
+// exact signed approval. No operator credential in web runtime, CI, argv or env.
+async function readCredential():Promise<string>{
+  if(!fstatSync(3).isFIFO()||!/^pipe:\[\d+\]$/.test(readlinkSync("/proc/self/fd/3")))return fail();
+  const {createReadStream}=await import("node:fs");
+  const stream=createReadStream("",{fd:3,autoClose:true,highWaterMark:2048,signal:AbortSignal.timeout(10_000)});
+  const parts:Buffer[]=[];let size=0;
+  try{for await(const c of stream){const b=Buffer.from(c);size+=b.length;
+    if(size>2048)fail();parts.push(b);}const s=Buffer.concat(parts).toString("utf8").replace(/\n$/,"");
+    if(!s||/[\s\0]/.test(s))fail();return s;}
+  finally{for(const b of parts)b.fill(0);stream.destroy();}
+}
+async function main(){
   let stage:FailureStage="REQUEST";
-  try {
-    const [mode, manifestPath, ...extra] = process.argv.slice(2);
-    if (extra.length || !mode || !manifestPath) fail();
-    const meta = lstatSync(manifestPath);
-    if (!meta.isFile() || meta.size < 2 || meta.size > 4096 || (meta.mode & 0o022) !== 0) fail();
-    const approval = process.env.NOKMEL_COD_APPROVED_DIGEST;
-    const { spec, planning } = validateRequest(mode, JSON.parse(readFileSync(manifestPath,"utf8")), approval,
-      process.env, mode.endsWith("issue") ? stagingManagedEnrollment() : null);
-    stage="TARGET";
-    const target = validateTransport(process.env.NOKMEL_COD_OPERATOR_URL ?? "");
-    delete process.env.NOKMEL_COD_OPERATOR_URL;
-    stage="HEALTH";
-    const health = await fetch(pin.origin + "/api/healthz",
-      { redirect:"error", cache:"no-store", signal:AbortSignal.timeout(8000) });
-    const payload = await health.json();
-    if (health.status!==200 || payload.status!=="ok" || payload.service!=="nokmel" ||
-        payload.sha!==spec.current_sha) fail();
-    const call = async (m:string, approved:string|null, readOnly:boolean) => {
-      stage="TRANSPORT";
-      return withVerifiedTransaction(postgres,target.url,target.host,
-        readOnly ? "isolation level serializable read only" : "isolation level serializable read write",
+  try{
+    const [mode,manifestPath,exchange,...extra]=process.argv.slice(2);
+    if(extra.length||!mode||!manifestPath||!exchange||process.platform!=="linux"||
+      !process.getuid||process.getuid()===0)fail();
+    validateFreeExecutor(process.env);
+    const manifest=privateFile(manifestPath,4096),challenge=randomBytes(32).toString("hex");
+    const r=codRequest({v:1,mode,manifest,challenge,planDigest:process.env.NOKMEL_COD_APPROVED_DIGEST??null});
+    reviewedExecutor(String(r.manifest.current_sha));
+    const dir=resolve(exchange),d=lstatSync(dir);
+    if(realpathSync(dir)!==dir||!d.isDirectory()||(d.mode&0o077)!==0||d.uid!==process.getuid())fail();
+    const request=join(dir,"request.json"),receipt=join(dir,"receipt.json");
+    if(existsSync(request)||existsSync(receipt))fail();
+    writeFileSync(request,JSON.stringify({request:r,confirmation:confirmationFor(r)})+"\n",{flag:"wx",mode:0o600});
+    // Short-lived private local transfer; the live process owns a single random challenge.
+    // Never print request/receipt, paths, actor IDs or credentials.
+    console.error("Private request.json ready. Obtain fresh Founder confirmation; supply receipt.json in the same private directory.");
+    const deadline=Date.now()+300_000;while(!existsSync(receipt)&&Date.now()<deadline)await delay(200);
+    if(Date.now()>=deadline)fail();const signed=privateFile(receipt,1024);
+    const keyURL=pin.origin+"/api/admin/stores/"+pin.store+"/cod-operator-attestation?"+new URLSearchParams({mode:r.mode,challenge:r.challenge});
+    const readKey=async()=>{
+      stage="HEALTH";
+      const h=await smallJson(pin.origin+"/api/healthz",1024) as {service?:unknown;status?:unknown;sha?:unknown};
+      if(!h||h.service!=="nokmel"||h.status!=="ok"||h.sha!==r.manifest.current_sha)fail();
+      return smallJson(keyURL,1024);
+    };
+    let target:ReturnType<typeof validateTransport>|undefined;
+    const call:Call=async(m,approved,ro,check)=>{
+      stage="TARGET";
+      target??=validateTransport(await readCredential());stage="TRANSPORT";
+      return withVerifiedTransaction(postgres,target.url,target.host,ro?"isolation level serializable read only":"isolation level serializable read write",
         tx=>checkpoint(()=>stage,async()=>{
           stage="TX_SETUP";
-          await tx.unsafe("SET LOCAL statement_timeout = '10000ms'");
-          await tx.unsafe("SET LOCAL lock_timeout = '3000ms'");
+          await tx.unsafe("SET LOCAL statement_timeout = '10000ms'");await tx.unsafe("SET LOCAL lock_timeout = '3000ms'");
           await tx.unsafe("SET LOCAL search_path TO pg_catalog, pg_temp");
           stage="DB_IDENTITY";
-          const [ident]=await tx`select session_user as login, current_user as role, current_database() as db`;
-          if (!ident || ident.login!==pin.role || ident.role!==pin.role || ident.db!==pin.database) fail();
-          stage="PERMIT";
-          const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,
-            ${tx.json(spec)}::jsonb,${approved}::text) as result`;
-          const x=row.result as { state:string; digest:string };
-          if (!x || !digest.test(x.digest) || !["issue","issued","already_issued","revoke","revoked","already_revoked"].includes(x.state)) fail();
-          return x;
+          const [acl]=await tx.unsafe(operatorRoleCheckSQL,[r.mode.endsWith("issue")?String(r.manifest.expires_at):null]);
+          if(acl?.ok!==true)fail();
+          await check();stage="PERMIT";
+          const [row]=await tx`select nokmel_private.stage_cod_operator(${m}::text,${tx.json(r.manifest)}::jsonb,${approved}::text) as result`;
+          return row?.result as Result;
         }));
     };
-    const out=await call(mode,approval ?? null,planning);
-    if (!planning) {
-      const readback=await call("plan-"+mode,null,true);
-      stage="READBACK";
-      if (readback.state!==(mode==="issue"?"already_issued":"already_revoked") || readback.digest!==out.digest) fail();
-    }
-    console.log(JSON.stringify({ state:out.state, digest:out.digest, readback:!planning }));
-  } catch (error) {
-    console.error("Stage COD operator stopped ["+safeFailure(error,stage)+"]. No private details printed. Re-plan and inspect before retry.");
-    process.exitCode=1;
-  }
+    const out=await executeFreeCod(r,signed,readKey,call);console.log(JSON.stringify(out));
+  }catch(e){console.error("Stage COD operator stopped ["+safeFailure(e,stage)+"]. No private details printed. Re-plan and inspect before retry.");process.exitCode=1;}
 }
-if (import.meta.main) void main();
+if(import.meta.main)void main();
