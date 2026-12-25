@@ -30,7 +30,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
     const docker=(...args:string[])=>run("docker",["--host","unix:///var/run/docker.sock",...args]);
     const sql=(query:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
-      "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d","postgres"],query);
+      "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","cloud_admin","-d","postgres"],query);
     cleanup=()=>{
       try {
         if(id) {
@@ -51,14 +51,14 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     run("openssl",["x509","-req","-sha256","-days","1","-in",join(dir,"server.csr"),
       "-CA",ca,"-CAkey",join(dir,"ca.key"),"-CAcreateserial","-extfile",join(dir,"leaf.ext"),"-out",cert]);
     const created=docker("create","--pull=never","--label",label,"--publish","127.0.0.1::5432",
-      "--env","POSTGRES_USER=ci_admin","--env","POSTGRES_PASSWORD=disposable-admin","--env","POSTGRES_DB=postgres",
+      "--env","POSTGRES_USER=cloud_admin","--env","POSTGRES_PASSWORD=disposable-admin","--env","POSTGRES_DB=postgres",
       "postgres:18");
     if(!/^[a-f0-9]{64}$/.test(created)) throw Error("no owned fixture container ID");
     id=created;
     docker("start",id);
     let ready=false;
     for(let i=0;i<100;i++){
-      try{ docker("exec",id,"pg_isready","-h","127.0.0.1","-U","ci_admin","-d","postgres"); ready=true; break; }
+      try{ docker("exec",id,"pg_isready","-h","127.0.0.1","-U","cloud_admin","-d","postgres"); ready=true; break; }
       catch { await delay(200); }
     }
     expect(ready).toBe(true);
@@ -84,7 +84,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     const hba=sql("show hba_file;");
     if(!/^\/var\/lib\/postgresql\/(?:18\/docker|data)\/pg_hba\.conf$/.test(hba)) throw Error("unexpected fixture HBA");
     const hbaSrc=join(dir,"pg_hba.conf");
-    writeFileSync(hbaSrc,["local all ci_admin trust","hostssl postgres ci_transport all scram-sha-256",
+    writeFileSync(hbaSrc,["local all cloud_admin trust","local nokmel_staging nokmel_stage_cod_operator trust","hostssl postgres ci_transport all scram-sha-256",
       "hostssl postgres ci_no_binding all password","hostssl nokmel_staging_clean nokmel_stage_cod_operator all scram-sha-256",
       "host all all all reject",""].join("\n"),{mode:0o644});
     docker("cp",cert,id+":/tmp/transport.pem");
@@ -103,31 +103,80 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
       const name="nokmel_staging_clean", role="nokmel_stage_cod_operator", migrator="nokmel_migrator";
       const fn="nokmel_private.stage_cod_operator(text,jsonb,text)";
       const canonical=(statement:string)=>run("docker",["--host","unix:///var/run/docker.sock","exec","-i",id,
-        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","ci_admin","-d",name],statement);
+        "psql","-XqAt","-v","ON_ERROR_STOP=1","-U","cloud_admin","-d",name],statement);
       const asOwner=(statement:string)=>canonical("set role "+migrator+";\n"+statement+"\nreset role;");
       const validity=(minutes:number)=>new Date(Date.now()+minutes*60_000).toISOString();
       const until=validity(30);
-      const probeRole=(phase:"issue"|"revoke"|"too-short")=>run(process.execPath,["--dns-result-order=ipv4first",
+      const probeRole=(phase:"issue"|"revoke"|"too-short"|"boundary")=>run(process.execPath,["--dns-result-order=ipv4first",
         "tests/support/free-cod-role-probe.mts",port,phase],undefined,{NODE_EXTRA_CA_CERTS:ca});
       // CREATE fails on any collision; these canonical names exist only in the owned container.
-      sql("create role "+migrator+" nologin;\ncreate database "+name+" owner "+migrator+";");
-      sql("create role "+role+" login noinherit nocreatedb nocreaterole noreplication nobypassrls "+
-        "password 'disposable-role-fixture' valid until '"+until+"';");
-      // Preserve earlier physical transport scenarios on postgres (their existing login roles
-      // still have CONNECT). No other test suite connects to this private throwaway cluster.
-      sql("revoke all on database postgres,template1 from public;\ngrant connect on database postgres to ci_transport,ci_no_binding;");
+      // Model a real PG16+ non-superuser-created login: a bootstrap-granted, inbound
+      // ADMIN-only edge exists even if the issuer itself has no memberships or role powers.
+      sql("create role "+migrator+" nologin createrole;\ncreate database "+name+" owner "+migrator+";");
+      sql("set role "+migrator+"; create role "+role+" login noinherit "+
+        "password 'disposable-role-fixture' valid until '"+until+"'; reset role;");
+      expect(sql("select (roleid='nokmel_stage_cod_operator'::regrole and member='nokmel_migrator'::regrole "+
+        "and grantor=10 and admin_option and not inherit_option and not set_option)::text "+
+        "from pg_auth_members where roleid='nokmel_stage_cod_operator'::regrole or member='nokmel_stage_cod_operator'::regrole;")).toBe("true");
       const journal=JSON.parse(readFileSync("drizzle/meta/_journal.json","utf8")) as {entries:{idx:number;tag:string}[]};
-      const selected=journal.entries.filter(x=>x.idx<=42);
-      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:43},(_v,i)=>i));
+      const selected=journal.entries.filter(x=>x.idx<=43);
+      expect(selected.map(x=>x.idx)).toEqual(Array.from({length:44},(_v,i)=>i));
       const source=selected.map(x=>{
         if(!/^\d{4}_[a-z0-9_]+$/.test(x.tag))throw Error("unexpected fixture migration");
         return readFileSync(join("drizzle",x.tag+".sql"),"utf8");
       }).join("\n");
-      // Install real reviewed DDL up to 0042; never replace the code/owner/hash with a stub.
+      // Install real reviewed DDL up to 0043; never replace the code/owner/hash with a stub.
       canonical("begin;\nset local role "+migrator+";\nset local client_min_messages=error;\n"+source+"\ncommit;");
       asOwner("revoke all on schema public from public;\nrevoke all on database "+name+" from public;\n"+
         "grant connect on database "+name+" to "+role+";\ngrant usage on schema nokmel_private to "+role+";\n"+
         "grant execute on function "+fn+" to "+role+";");
+      const boundary=()=>probeRole("boundary"),denied="BLOCKED:42501",provider="NEON_PROOF_REQUIRED:22023";
+      // This is the shared-catalog boundary only. This local server is NOT Neon and
+      // intentionally cannot supply a reviewed vendor-specific per-system-DB digest.
+      expect(boundary()).toBe(provider);
+      const rejectDrift=(apply:string,undo:string)=>{
+        sql(apply);
+        try {expect(boundary()).toBe(denied);} finally {sql(undo);}
+      };
+      // A sibling with ordinary defaults is an application, even if taken offline,
+      // even if its creator is cloud_admin, and even if only one grant remains.
+      sql("create database nokmel_staging;");
+      expect(boundary()).toBe(denied);
+      const asLegacyLogin=()=>spawnSync("docker",["--host","unix:///var/run/docker.sock","exec",id,
+        "psql","-XqwAt","-U",role,"-d","nokmel_staging","-c","select 1"],{encoding:"utf8",env,timeout:5000});
+      const exposed=asLegacyLogin();expect(exposed.status).toBe(0);expect(exposed.stdout.trim()).toBe("1");
+      sql("revoke all on database nokmel_staging from public;");
+      const closed=asLegacyLogin();expect(closed.status).toBe(2);
+      expect(closed.stderr).toContain('permission denied for database "nokmel_staging"');
+      expect(boundary()).toBe(provider);
+      for(const priv of ["connect","temp","create"]) {
+        rejectDrift("grant "+priv+" on database nokmel_staging to "+role+";",
+          "revoke "+priv+" on database nokmel_staging from "+role+";");
+      }
+      sql("create database fixture_unknown with allow_connections=false;");
+      expect(boundary()).toBe(denied);
+      sql("revoke all on database fixture_unknown from public;");
+      expect(boundary()).toBe(provider);
+      rejectDrift("alter database template0 allow_connections true;", "alter database template0 allow_connections false;");
+      // No other grant to or from the issuer, including transitive custody. Option
+      // changes to the single bootstrap-granted edge must not be confused with it.
+      sql("create role fixture_observer nologin;");
+      rejectDrift("grant "+role+" to fixture_observer with admin true, inherit false, set false;",
+        "revoke "+role+" from fixture_observer;");
+      rejectDrift("grant fixture_observer to "+role+" with inherit false, set false;",
+        "revoke fixture_observer from "+role+";");
+      for(const opt of ["set","inherit"]){
+        rejectDrift("grant "+role+" to "+migrator+" with "+opt+" true;",
+          "grant "+role+" to "+migrator+" with "+opt+" false;");
+      }
+      rejectDrift("grant "+migrator+" to fixture_observer with set true, inherit false;",
+        "revoke "+migrator+" from fixture_observer;");
+      expect(boundary()).toBe(provider);
+      // Now reproduce the original strictly isolated (no exceptions) setup. Keep
+      // the two existing synthetic transport logins available for unrelated checks.
+      sql("revoke "+role+" from "+migrator+"; revoke all on database postgres,template0,template1 from public; "+
+        "grant connect on database postgres to ci_transport,ci_no_binding;");
+      expect(boundary()).toBe("STRICT:22023");
       expect(probeRole("issue")).toBe("ROLE_ALLOWED");expect(probeRole("revoke")).toBe("ROLE_ALLOWED");
       expect(probeRole("too-short")).toBe("ROLE_DENIED");
       // A usable sibling, maintenance, delegation, or excessive validity is not a narrow capability.
@@ -166,7 +215,7 @@ describe.skipIf(!job)("private PostgreSQL 18 / Postgres.js 4.1.1",()=>{
     };
   },180_000);
   it("proves verified TLS and required channel binding",()=>checkTls());
-  it("requires a finite isolated capability on the actual 0042 function (including PG18 MAINTAIN)",()=>checkRole(),90_000);
+  it("checks the 0043 SQL and CLI boundaries against real PG18 grants, memberships and sibling logins",()=>checkRole(),120_000);
   // Separate named cases, each mandatory in Foundation's postgres job. Each transaction
   // uses its own private connection to this throwaway container and has no store data.
   it.each([
