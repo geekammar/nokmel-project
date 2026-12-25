@@ -7,7 +7,7 @@ import {
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
-import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "../stores/staging-invite-enrollment";
+import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "./staging-invite-enrollment";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
 import { allowsStagingManagedOwner, hasStageManagedPolicy } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
