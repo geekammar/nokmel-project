@@ -13,7 +13,7 @@ import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword } fro
 import {
   acceptInvitation, createDraftStore, inspectInvitation, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
 } from "../../src/modules/stores";
-import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "../../src/modules/stores/staging-invite-enrollment";
+import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "../../src/modules/channels/staging-invite-enrollment";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, truncateIdentityTables, type DisposableDatabase } from "./support";
 
@@ -283,7 +283,7 @@ function useDiscoveryStage() {
   vi.stubEnv("APP_ORIGIN", "https://nokmel-rnd02c-staging.onrender.com");
 }
 
-test("a verified Founder owner invitation enrolls this store on discovery Stage without binding a Telegram actor", async () => {
+test("a verified Founder owner invitation permits lazy enrollment without binding a Telegram actor", async () => {
   const { founder, issue, store } = await setup();
   const invite = await issue();
   useDiscoveryStage();
@@ -292,6 +292,8 @@ test("a verified Founder owner invitation enrolls this store on discovery Stage 
       .rejects.toMatchObject({ code: "invitation_proof_invalid" });
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
     const accepted = await acceptInvitation(db, { ...invite, password });
+    expect(await db.select().from(managedBotEnrollments)).toEqual([]);
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toMatchObject([{
       storeId: store.id, ownerId: accepted.user.id, approvedBy: founder.id, status: "active",
       telegramUserId: null, revokedAt: null,
@@ -306,7 +308,8 @@ test("a member invitation never grants managed bot enrollment on discovery Stage
   });
   useDiscoveryStage();
   try {
-    await acceptInvitation(db, { ...invite, password });
+    const accepted = await acceptInvitation(db, { ...invite, password });
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
   } finally { vi.unstubAllEnvs(); }
 });
@@ -319,7 +322,8 @@ test.each(["wrong service", "Production", "wrong origin"] as const)("automatic e
   if (variant === "Production") vi.stubEnv("NOKMEL_DEPLOYMENT_ENV", "production");
   if (variant === "wrong origin") vi.stubEnv("APP_ORIGIN", "https://other.onrender.com");
   try {
-    await acceptInvitation(db, { ...invite, password });
+    const accepted = await acceptInvitation(db, { ...invite, password });
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
   } finally { vi.unstubAllEnvs(); }
 });
@@ -334,7 +338,8 @@ test("an owner invitation does not restore an explicitly revoked enrollment", as
   });
   useDiscoveryStage();
   try {
-    await acceptInvitation(db, { ...invite, password });
+    const accepted = await acceptInvitation(db, { ...invite, password });
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toMatchObject([{
       storeId: store.id, ownerId: founder.id, status: "revoked",
     }]);
@@ -351,14 +356,14 @@ test("an owner who accepted a Founder invitation before the change can enroll on
     await expect(db.transaction(tx => pendingStagingInviteEnrollment(tx, store.id, accepted.user.id)))
       .resolves.toMatchObject({ createdBy: founder.id });
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
-    await db.transaction(tx => ensureStagingInviteEnrollment(tx, store.id, accepted.user.id, new Date()));
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toMatchObject([{
       storeId: store.id, ownerId: accepted.user.id, approvedBy: founder.id,
       status: "active", telegramUserId: null,
     }]);
     await db.update(managedBotEnrollments).set({ status: "revoked", revokedAt: new Date() })
       .where(eq(managedBotEnrollments.storeId, store.id));
-    await db.transaction(tx => ensureStagingInviteEnrollment(tx, store.id, accepted.user.id, new Date()));
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toMatchObject([{ status: "revoked" }]);
   } finally { vi.unstubAllEnvs(); }
 });
@@ -369,11 +374,11 @@ test("a member or an uninvited owner cannot grandfather a managed bot enrollment
   const accepted = await acceptInvitation(db, { ...invite, password });
   useDiscoveryStage();
   try {
-    await db.transaction(tx => ensureStagingInviteEnrollment(tx, store.id, accepted.user.id, new Date()));
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
     // Even an owner membership alone is not proof of an accepted owner invitation.
     await db.update(memberships).set({ role: "owner" }).where(eq(memberships.userId, accepted.user.id));
-    await db.transaction(tx => ensureStagingInviteEnrollment(tx, store.id, accepted.user.id, new Date()));
+    await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
   } finally { vi.unstubAllEnvs(); }
 });
