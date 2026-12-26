@@ -121,3 +121,15 @@ test.each([
   expect(stagingManagedEnrollment()).toBeNull();
   expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", sf)).toBe(false);
 });
+
+
+test("discovery manager setup uses the existing direct ingress probes", async () => {
+  configureDiscovery();
+  const { stageRegistrationDecision, registrationIngressProbes } = await import("../../src/shared/staging-telegram-registration");
+  const scope = stagingManagedEnrollment();
+  expect(stageRegistrationDecision(scope)).toEqual({ allowed: true, mode: "discovery" });
+  expect(registrationIngressProbes(scope, {purpose:"storefront", origin:process.env.APP_ORIGIN!, secret:sf})
+    .map(p => [p.name, p.expectStatus, p.edgeProof])).toEqual([
+    ["wrong-secret-hidden",404,null], ["missing-secret-hidden",404,null], ["valid-secret-admitted",200,null],
+  ]);
+});
