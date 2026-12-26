@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNull, ne } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { invitationRecipientProofs, invitations, stores } from "@/db/schema";
+import { invitationRecipientProofs, invitations, memberships, stores, users } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
   AppError,
@@ -133,6 +133,13 @@ async function writeInvitation(
     const recipient = replacing ? previous : intent;
     if (!recipient || !isMerchantWriter(recipient.role)) throw new AppError("not_found", 404);
     const { email, role } = recipient;
+    // Early feedback for the Founder. Acceptance repeats the check under the
+    // recipient email lock; another pending invitation alone grants no access.
+    const [otherActiveStore] = await tx.select({ id: memberships.id }).from(memberships)
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(and(eq(users.email, email), eq(memberships.status, "active"), ne(memberships.storeId, storeId)))
+      .limit(1);
+    if (otherActiveStore) throw new AppError("starter_store_limit", 409);
     const [pending] = await tx.select({ id: invitations.id }).from(invitations).where(and(
       eq(invitations.storeId, storeId), eq(invitations.email, email),
       isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, now),
