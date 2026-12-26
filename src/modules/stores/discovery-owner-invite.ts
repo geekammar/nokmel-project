@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { stores } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryOnboardingEnabled, isDiscoveryStagingService } from "@/shared/staging-discovery";
 import { AppError, normalizeEmail, requirePlatformAdmin, type Principal } from "../identity";
 import { findOperation, recordOperation } from "../operations";
 import { createDraftStore } from "./create-draft-store";
@@ -18,7 +18,7 @@ export async function isDiscoveryOwnerDraft(db: Executor, storeId: string, creat
 export async function inviteDiscoveryOwner(db: Database, actor: Principal | null, input: {
   email: unknown; operationKey: unknown;
 }) {
-  if (!isDiscoveryStagingService()) throw new AppError("not_found", 404);
+  if (!isDiscoveryOnboardingEnabled()) throw new AppError("not_found", 404);
   const admin = requirePlatformAdmin(actor);
   const email = normalizeEmail(input.email);
   const operationKey = assertOperationKey(input.operationKey);

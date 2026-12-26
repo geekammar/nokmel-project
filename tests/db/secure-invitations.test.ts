@@ -390,6 +390,8 @@ test("Discovery one-step invitation, merchant-owned setup/launch and Founder sus
   await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
   useDiscoveryStage();
   try{
+    await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE","discovery");
     const first=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
     const replay=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
     expect(replay).toMatchObject({replayed:true,token:null,store:{id:first.store.id}});

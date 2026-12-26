@@ -10,3 +10,9 @@ export function isDiscoveryStagingService(): boolean {
     process.env.RENDER_SERVICE_ID === "srv-dcj6akuc6qcc73af6skg" &&
     process.env.APP_ORIGIN === "https://nokmel-rnd02c-staging.onrender.com";
 }
+
+/** Self-serve selling is only for the explicit Discovery ingress profile, never
+ * the legacy controlled-test window or an unlabelled staging deployment. */
+export function isDiscoveryOnboardingEnabled(): boolean {
+  return isDiscoveryStagingService() && process.env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE === "discovery";
+}

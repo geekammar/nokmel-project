@@ -5,10 +5,10 @@ import type { Database } from "@/db/types";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { assertStorefrontReady, storefrontIdentityConfigured } from "@/modules/founder-read-projections";
 import { AppError, assertUuid, databaseTime, hasLockedActiveOwner, type Principal } from "@/modules/identity";
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryOnboardingEnabled } from "@/shared/staging-discovery";
 
 export async function canLaunchDiscoveryStore(db: Database, actor: Principal, storeId: string) {
-  if (!isDiscoveryStagingService() || actor.isPlatformAdmin) return false;
+  if (!isDiscoveryOnboardingEnabled() || actor.isPlatformAdmin) return false;
   const [row] = await db.select({ id: invitations.id }).from(invitations).innerJoin(memberships,and(
     eq(memberships.storeId,invitations.storeId),eq(memberships.userId,actor.userId),eq(memberships.role,"owner"),eq(memberships.status,"active")))
     .where(and(eq(invitations.storeId,storeId),eq(invitations.acceptedBy,actor.userId),eq(invitations.role,"owner"),
@@ -19,7 +19,7 @@ export async function canLaunchDiscoveryStore(db: Database, actor: Principal, st
 /** The owner can launch only a ready draft admitted via a Founder owner invitation.
  * This is not a resume operation; a pause or suspension is never undone here. */
 export async function launchDiscoveryStore(db: Database, actor: Principal, storeIdValue: unknown, operationKeyValue: unknown) {
-  if (!isDiscoveryStagingService() || actor.isPlatformAdmin) throw new AppError("forbidden", 403);
+  if (!isDiscoveryOnboardingEnabled() || actor.isPlatformAdmin) throw new AppError("forbidden", 403);
   const storeId = assertUuid(storeIdValue, "storeId");
   const operationKey = assertUuid(operationKeyValue, "operationKey");
   return db.transaction(async tx=>{

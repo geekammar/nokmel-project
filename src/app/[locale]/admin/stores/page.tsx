@@ -7,7 +7,7 @@ import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
 import { AppError } from "@/modules/identity";
 import { listStoresForAdmin } from "@/modules/stores";
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryOnboardingEnabled } from "@/shared/staging-discovery";
 import { DiscoveryInviteOwner } from "@/ui/discovery-invite-owner";
 import { CreateStoreForm } from "@/ui/create-store-form";
 import { FounderList } from "@/ui/founder-list";
@@ -71,7 +71,7 @@ export default async function AdminStoresPage({
         actions={
           <>
             <a className="button button-small" href="#create-store-panel">
-              {isDiscoveryStagingService() ? (locale === "ar" ? "دعوة تاجر" : "Invite merchant") : founder.list.newDraftStore}
+              {isDiscoveryOnboardingEnabled() ? (locale === "ar" ? "دعوة تاجر" : "Invite merchant") : founder.list.newDraftStore}
             </a>
             <Link className="text-link" href={`/${locale}/admin/audit?scope=platform`}>
               {founder.list.auditLink}
@@ -148,7 +148,7 @@ export default async function AdminStoresPage({
         </FounderSection>
 
         <div id="create-store-panel">
-          {isDiscoveryStagingService() ? <DiscoveryInviteOwner locale={locale} csrf={csrf} errors={copy.errors}/> : <CreateStoreForm locale={locale} csrf={csrf} copy={copy.admin} errors={copy.errors} />}
+          {isDiscoveryOnboardingEnabled() ? <DiscoveryInviteOwner locale={locale} csrf={csrf} errors={copy.errors}/> : <CreateStoreForm locale={locale} csrf={csrf} copy={copy.admin} errors={copy.errors} />}
         </div>
       </div>
     </FounderShell>
