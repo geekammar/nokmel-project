@@ -679,3 +679,61 @@ test("creation, token updates and recovery refuse either permanently reserved ma
   expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
 });
+
+function discoveryManagerEnv() {
+  const service = "srv-dcj6akuc6qcc73af6skg";
+  const origin = "https://nokmel-rnd02c-staging.onrender.com";
+  for (const purpose of ["STOREFRONT", "MERCHANT"]) {
+    for (const field of ["USERNAME", "ID", "TOKEN", "WEBHOOK_SECRET"])
+      vi.stubEnv(`NOKMEL_TEST_${purpose}_MANAGER_${field}`, undefined);
+  }
+  for (const [key, value] of Object.entries({
+    NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "staging",
+    NOKMEL_STAGING_ACCESS_ENABLED: "true", RENDER_SERVICE_ID: service, APP_ORIGIN: origin,
+    NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID: service, NOKMEL_STAGING_MANAGED_BOTS_ENABLED: "true",
+    NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN: origin, NOKMEL_STAGING_TELEGRAM_INGRESS_MODE: "discovery",
+    NOKMEL_STAGING_BROWSER_ACCESS: "app-auth", NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID: service,
+    NOKMEL_STAGING_STOREFRONT_MANAGER_USERNAME: "nokmelxyz_bot",
+    NOKMEL_STAGING_STOREFRONT_MANAGER_TOKEN: tokenFor(9140192605, "A"),
+    NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
+    NOKMEL_STAGING_MERCHANT_MANAGER_USERNAME: "nokmelnotif_bot",
+    NOKMEL_STAGING_MERCHANT_MANAGER_TOKEN: tokenFor(9114498103, "B"),
+    NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
+  })) vi.stubEnv(key, value);
+}
+
+test.each(["storefront", "merchant"] as const)("Discovery %s correlates managed_bot creation after owner challenge", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = f.managerProvider.requestManagedBot.mock.calls[0][0].suggestedUsername;
+  const bot = { id: purpose === "storefront" ? 45101 : 45102, is_bot: true, username };
+  const update = (id: number, name: string) => ({ managed_bot: { user: { id, is_bot: false }, bot: { ...bot, username: name } } });
+  await f.event(purpose, update(99, username));
+  await f.event(purpose, update(42, "unrelated_existing_bot"));
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event(purpose, update(42, username));
+  await f.event(purpose, update(42, username)); // repeated provider update
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  expect(f.provider.sendMessage).toHaveBeenCalledOnce();
+});
+
+test("Discovery storefront can recover the existing bot without starting another attempt", async () => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = "discovery_existing_store_bot";
+  await expect(prepareManagedMerchantRecovery(db, { ...req, owner: f.member, attemptId: attempt.id, username })).rejects.toMatchObject({ status: 403 });
+  await expect(prepareManagedMerchantRecovery(db, { ...req, attemptId: attempt.id, username })).resolves.toMatchObject({ recoveryPending: true, managerLink: null });
+  const bot = { id: 45103, is_bot: true, username };
+  await f.event("storefront", { managed_bot: { user: { id: 99, is_bot: false }, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+});
