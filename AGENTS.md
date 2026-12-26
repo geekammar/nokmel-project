@@ -2,6 +2,8 @@
 
 Start with the [task reading map](docs/README.md). Open only the docs and code relevant to the task. Treat archived reports as dated evidence.
 
+For every release, Staging or operational task, read the binding **2026-12-26 Discovery Starter owner decision** in [release policy](docs/operations/release-policy.md#binding-owner-decision-discovery-starter-2026-12-26) before applying historical instructions. The owner authorized the Lead to review (including self-review) and merge after green CI, without a separate independent reviewer or routine owner approval. Render Staging auto-deploy is After CI Checks Pass. Preserve Production isolation and explicit Production approval; prefer a lean single-store invited pilot, not additional operational machinery.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
