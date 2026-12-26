@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
       role: invitation.role,
       expiresAt: invitation.expiresAt.toISOString(),
       accountExists: invitation.accountExists,
+      ...(invitation.selfSetup ? { selfSetup: true } : {}),
     });
   } catch (error) {
     return apiError(error);

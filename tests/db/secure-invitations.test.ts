@@ -6,14 +6,15 @@ import postgres from "postgres";
 import * as schema from "../../src/db/schema";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
-  administrativeAuditEvents, invitationRecipientProofs, invitations, managedBotEnrollments, memberships, operationKeys, sessions, users,
+  administrativeAuditEvents, invitationRecipientProofs, invitations, managedBotEnrollments, memberships, operationKeys, sessions, users, stores, categories, channelConnections, products, productSkus, inventory,
 } from "../../src/db/schema";
 import type { Database } from "../../src/db/types";
-import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword } from "../../src/modules/identity";
+import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword, authenticateSession } from "../../src/modules/identity";
 import {
-  acceptInvitation, createDraftStore, inspectInvitation, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
+  acceptInvitation, createDraftStore, inspectInvitation, inviteDiscoveryOwner, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
 } from "../../src/modules/stores";
 import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "../../src/modules/channels/staging-invite-enrollment";
+import { launchDiscoveryStore, changeStoreControl } from "../../src/modules/founder-store-control";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, truncateIdentityTables, type DisposableDatabase } from "./support";
 
@@ -381,4 +382,43 @@ test("a member or an uninvited owner cannot grandfather a managed bot enrollment
     await db.transaction(tx => ensureStagingInviteEnrollment(tx, accepted.store.id, accepted.user.id, new Date()));
     expect(await db.select().from(managedBotEnrollments)).toEqual([]);
   } finally { vi.unstubAllEnvs(); }
+});
+
+test("Discovery one-step invitation, merchant-owned setup/launch and Founder suspension", async()=>{
+  const {principal} = await setup();
+  const key=randomUUID();
+  await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
+  useDiscoveryStage();
+  try{
+    const first=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
+    const replay=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
+    expect(replay).toMatchObject({replayed:true,token:null,store:{id:first.store.id}});
+    expect(await inspectInvitation(db,first.token)).toMatchObject({selfSetup:true});
+    await expect(acceptInvitation(db,{...first,password})).rejects.toMatchObject({code:"invalid_input"});
+    const accepted=await acceptInvitation(db,{...first,password,storeName:"My own store"});
+    expect(accepted.store).toEqual({id:first.store.id,name:"My own store"});
+    const merchant=await authenticateSession(db,accepted.session.sessionToken);
+    expect(merchant).not.toBeNull();
+    const storeId=first.store.id;
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).rejects.toMatchObject({code:"store_not_ready"});
+    // The accepted invitation already grants lazy managed enrollment; no second approval.
+    await db.transaction(async tx=>ensureStagingInviteEnrollment(tx,storeId,accepted.user.id,new Date()));
+    expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId,storeId)))
+      .toMatchObject([{ownerId:accepted.user.id,status:"active"}]);
+    await db.update(stores).set({greetingAr:"أهلًا",greetingEn:"Hello",supportPhone:"+201000000001"}).where(eq(stores.id,storeId));
+    await db.insert(channelConnections).values({storeId,linkedByUserId:accepted.user.id,providerBotId:"900011",botUsername:"fixture_store_bot",status:"active",botTokenCiphertext:"fixture",webhookSecretHash:"fixture",webhookSecretCiphertext:"fixture",webhookUrl:"https://example.test/fixture",activatedAt:new Date(),providerVerifiedAt:new Date()});
+    const [category]=await db.insert(categories).values({storeId,slug:"tea",nameAr:"شاي",nameEn:"Tea"}).returning();
+    const [product]=await db.insert(products).values({storeId,categoryId:category.id,slug:"tea",nameAr:"شاي",nameEn:"Tea",status:"published",createdBy:accepted.user.id}).returning();
+    const [sku]=await db.insert(productSkus).values({storeId,productId:product.id,code:"tea",priceMinor:100}).returning();
+    await db.insert(inventory).values({storeId,skuId:sku.id,onHand:2});
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).resolves.toEqual({status:"active",changed:true});
+    await expect(changeStoreControl(db,principal,{storeId,command:"pause",expectedRevision:1,operationKey:randomUUID()})).resolves.toMatchObject({store:{acceptingNewOrders:false}});
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).rejects.toMatchObject({code:"forbidden"});
+    await expect(changeStoreControl(db,principal,{storeId,command:"suspend",expectedRevision:2,operationKey:randomUUID()})).resolves.toMatchObject({store:{lifecycleStatus:"suspended",acceptingNewOrders:false}});
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).rejects.toMatchObject({code:"forbidden"});
+    await expect(changeStoreControl(db,principal,{storeId,command:"restore",expectedRevision:3,operationKey:randomUUID()})).resolves.toMatchObject({store:{lifecycleStatus:"draft",acceptingNewOrders:false}});
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).resolves.toEqual({status:"active",changed:true});
+    await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:randomUUID()})).rejects.toMatchObject({code:"starter_store_limit"});
+    expect((await db.select().from(stores)).length).toBe(2); // setup's old store + accepted store; failed invitation rolled back.
+  }finally{vi.unstubAllEnvs();}
 });

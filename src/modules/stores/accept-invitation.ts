@@ -16,6 +16,8 @@ import {
   type IssuedSession,
 } from "../identity";
 import { checkRecipientProof } from "./invitation-recipient-proof";
+import { isDiscoveryOwnerDraft } from "./discovery-owner-invite";
+import { assertStoreName } from "./validation";
 import { assertPendingInvitation } from "./issue-invitation";
 import type { MemberRole } from "./validation";
 
@@ -38,7 +40,7 @@ function isUniqueViolation(error: unknown): boolean {
 
 export async function acceptInvitation(
   db: Database,
-  input: { token: unknown; password: unknown; verificationCode: unknown },
+  input: { token: unknown; password: unknown; verificationCode: unknown; storeName?: unknown },
 ): Promise<AcceptedInvitation> {
   const token = assertOpaqueToken(input.token, "token");
   const password = assertPassword(input.password);
@@ -46,8 +48,8 @@ export async function acceptInvitation(
 
   try {
     const result = await db.transaction(async (tx) => {
-      const [recipient] = await tx.select({ email: invitations.email }).from(invitations)
-        .where(eq(invitations.tokenHash, tokenHash));
+      const [recipient] = await tx.select({ email: invitations.email, storeId: invitations.storeId, creatorId: stores.createdBy }).from(invitations)
+        .innerJoin(stores, eq(stores.id, invitations.storeId)).where(eq(invitations.tokenHash, tokenHash));
       if (!recipient) throw new AppError("invitation_invalid", 404);
       // Serialize this normalized email against the operator account recovery
       // and bootstrap paths before any availability check or insert.
@@ -57,6 +59,11 @@ export async function acceptInvitation(
       const [existingUser] = await tx.select().from(users).where(eq(users.email, recipient.email)).for("update");
       if (existingUser?.isPlatformAdmin) throw new AppError("forbidden", 403);
 
+      // For the self-setup workspace, take the store lock before the invitation
+      // lock, matching Founder reissue/suspension order.
+      if (await isDiscoveryOwnerDraft(tx, recipient.storeId, recipient.creatorId)) {
+        await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, recipient.storeId)).for("no key update");
+      }
       const [invitation] = await tx
         .select({
           id: invitations.id,
@@ -83,11 +90,20 @@ export async function acceptInvitation(
       }
 
       const [store] = await tx
-        .select({ id: stores.id, name: stores.name })
+        .select({ id: stores.id, name: stores.name, status: stores.status, createdBy: stores.createdBy })
         .from(stores)
         .where(eq(stores.id, invitation.storeId))
         .limit(1);
       if (!store) throw new AppError("invitation_invalid", 404);
+      const selfSetup = invitation.role === "owner" && await isDiscoveryOwnerDraft(tx, store.id, store.createdBy);
+      let name = store.name;
+      if (selfSetup) {
+        if (store.status !== "draft") throw new AppError("store_inactive", 409);
+        const [member] = await tx.select({ id: memberships.id }).from(memberships)
+          .where(eq(memberships.storeId, store.id)).limit(1);
+        if (member) throw new AppError("membership_exists", 409);
+        name = assertStoreName(input.storeName);
+      }
 
       if (existingUser) {
         const valid = await verifyPassword(existingUser.passwordHash, password);
@@ -137,6 +153,11 @@ export async function acceptInvitation(
         createdAt: writeStartedAt,
       });
 
+      if (selfSetup) {
+        await tx.update(stores).set({ name, nameAr: name, nameEn: name, updatedAt: writeStartedAt })
+          .where(eq(stores.id, store.id));
+      }
+
       // A concurrent account insert can make the unique index wait even when
       // there was no user row to lock at the start of acceptance.
       const now = await databaseTime(tx);
@@ -160,7 +181,7 @@ export async function acceptInvitation(
       return {
         session,
         user,
-        store,
+        store: { id: store.id, name },
         role: invitation.role,
         newAccount: !existingUser,
       };

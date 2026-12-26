@@ -11,6 +11,7 @@ type Inspection = {
   email: string;
   expiresAt: string;
   accountExists: boolean;
+  selfSetup?: boolean;
 };
 
 type InviteProps = {
@@ -39,6 +40,7 @@ function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { to
   const [state, setState] = useState<"checking" | "ready" | "error">("checking");
   const [error, setError] = useState<string>(copy.missingToken);
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [storeName, setStoreName] = useState("");
   const [password, setPassword] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -88,7 +90,7 @@ function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { to
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<{ redirectTo: string }>(
         "/api/invitations/accept",
-        { token, password, verificationCode, locale },
+        { token, password, verificationCode, locale, ...(inspection.selfSetup ? { storeName } : {}) },
         { csrf },
       );
       window.location.replace(result.redirectTo);
@@ -120,10 +122,10 @@ function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { to
     <form className="form-card" method="post" onSubmit={submit} noValidate>
       {inspection ? (
         <dl className="detail-list">
-          <div>
+          {!inspection.selfSetup && <div>
             <dt>{copy.store}</dt>
             <dd>{inspection.storeName}</dd>
-          </div>
+          </div>}
           <div>
             <dt>{copy.email}</dt>
             <dd dir="ltr">{inspection.email}</dd>
@@ -134,6 +136,10 @@ function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { to
           </div>
         </dl>
       ) : null}
+      {inspection?.selfSetup && <div className="field">
+        <label htmlFor="invite-store-name">{locale === "ar" ? "اسم متجرك" : "Your store name"}</label>
+        <input id="invite-store-name" required maxLength={80} value={storeName} onChange={event=>setStoreName(event.target.value)} />
+      </div>}
       <div className="field">
         <label htmlFor="recipient-code">{copy.verificationCode}</label>
         <input
