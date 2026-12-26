@@ -33,7 +33,7 @@ export async function POST(
       }
       return apiJson({ attempt });
     }
-    if (body.action === "recover-existing" && purpose === "merchant") {
+    if (body.action === "recover-existing" && (purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery")) {
       const attempt = await prepareManagedMerchantRecovery(db, { ...input, attemptId: body.attemptId, username: body.username });
       return apiJson({ attempt });
     }

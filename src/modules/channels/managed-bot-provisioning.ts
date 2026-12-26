@@ -39,6 +39,10 @@ function findAttempt(db: Executor, input: ManagedRequest, managerBotId: string, 
   )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
 }
 
+function supportsExistingRecovery(purpose: ManagedBotPurpose) {
+  return purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery";
+}
+
 function ownerView(attempt: ManagedBotAttempt, username: string) {
   return {
     id: attempt.id,
@@ -46,8 +50,8 @@ function ownerView(attempt: ManagedBotAttempt, username: string) {
     telegramUserId: attempt.telegramUserId,
     telegramUsername: attempt.telegramUsername,
     botUsername: attempt.childBotId ? attempt.suggestedUsername : null,
-    canRecover: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
-    recoveryPending: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
+    canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
+    recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
     recoveryUsername: attempt.suggestedUsername,
     managerLink: attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
@@ -65,7 +69,7 @@ function expiredView(attempt: ManagedBotAttempt) {
     botUsername: null,
     managerLink: null,
     expired: true,
-    canRecover: attempt.purpose === "merchant" && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
+    canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
   };
 }
 
@@ -171,10 +175,10 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     : ownerView(result.attempt, manager.username);
 }
 
-// Re-arm an already proven merchant request for an exact existing bot username.
+// Re-arm an already proven request for an exact existing bot username.
  // This is never a creation request; a new manager-authenticated update must prove the child ID and original Telegram owner.
 export async function prepareManagedMerchantRecovery(db: Database, input: ManagedRequest & { attemptId: unknown; username: unknown }) {
-  if (input.purpose !== "merchant") throw new AppError("invalid_input", 400);
+  if (!supportsExistingRecovery(input.purpose)) throw new AppError("invalid_input", 400);
   const manager = managedBotConfig(input.purpose);
   const now = input.now ?? new Date();
   const attemptId = assertUuid(input.attemptId, "attemptId");
@@ -184,11 +188,12 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     const [store] = await tx.select({ status: stores.status }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
     if (!store || store.status === "suspended" || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
-    const [bot] = await tx.select({ status: notificationBots.status }).from(notificationBots)
-      .where(eq(notificationBots.storeId, input.storeId)).limit(1);
+    const bots = input.purpose === "merchant" ? notificationBots : channelConnections;
+    const [bot] = await tx.select({ status: bots.status }).from(bots)
+      .where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).limit(1);
     if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
     const [latest] = await tx.select().from(managedBotAttempts).where(and(
-      eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, "merchant"),
+      eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, input.purpose),
       eq(managedBotAttempts.managerBotId, manager.botId), isNull(managedBotAttempts.revokedAt),
     )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
     if (!latest || latest.id !== attemptId || latest.ownerId !== input.owner.userId ||

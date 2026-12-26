@@ -8,7 +8,7 @@ import type { Database, Transaction } from "@/db/types";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
-import { activeEnrolledManagedOwner, preProofManagedOwnerEligible } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
@@ -116,26 +116,33 @@ export async function handleManagedBotWebhook(db: Database, input: {
     isNull(managedBotAttempts.revokedAt),
   );
 
+  const discovery = stage?.mode === "discovery";
   let recoveryUpdate = false;
-  // The explicit dashboard recovery stores the exact username on the original
-  // challenge-proven attempt. A fresh authenticated manager update can then
-  // recover the existing numeric child without creating another bot.
-  if (originalEvent.type === "updated" && input.purpose === "merchant" && originalEvent.username) {
-    const [recovering] = await db.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+  let discoveryCreationUpdate = false;
+  // Discovery also accepts Telegram’s managed_bot creation update, but only
+  // for a uniquely matching owner-proven live request. Explicit recovery
+  // requires the exact username and a fresh authenticated manager update.
+  if (originalEvent.type === "updated" && (input.purpose === "merchant" || discovery) && originalEvent.username) {
+    const possible = await db.select({ id: managedBotAttempts.id, challenge: managedBotAttempts.challengeCiphertext }).from(managedBotAttempts).where(and(
       scope, gt(managedBotAttempts.expiresAt, now),
       eq(managedBotAttempts.telegramUserId, originalEvent.userId), eq(managedBotAttempts.suggestedUsername, originalEvent.username),
-      isNull(managedBotAttempts.childBotId), isNull(managedBotAttempts.challengeCiphertext),
+      isNull(managedBotAttempts.childBotId),
+      discovery ? undefined : isNull(managedBotAttempts.challengeCiphertext),
       isNotNull(managedBotAttempts.managerStartUpdateId),
-    )).limit(1);
-    if (recovering) {
-      recoveryUpdate = true;
+    )).limit(2);
+    const recovering = possible.length === 1 ? possible[0] : undefined;
+    const [knownChild] = recovering ? await db.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
+      .where(eq(managedBotAttempts.childBotId, originalEvent.botId)).limit(1) : [];
+    if (recovering && !knownChild) {
+      recoveryUpdate = recovering.challenge === null;
+      discoveryCreationUpdate = !recoveryUpdate && discovery;
       resolvedEvent = { type: "created", userId: originalEvent.userId, botId: originalEvent.botId, username: originalEvent.username, createdAt: null };
     }
   }
   const event = resolvedEvent;
   if (event.type === "updated") {
-    // These updates are also emitted on creation. Only the separate private
-    // managed_bot_created service message may establish a new binding.
+    // Without a uniquely correlated Discovery creation or explicit recovery,
+    // manager updates can only refresh an already known child.
     const match = or(
       eq(managedBotAttempts.childBotId, event.botId),
       event.username ? and(
@@ -476,12 +483,23 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const eligible = and(scope, gt(managedBotAttempts.expiresAt, now),
         eq(managedBotAttempts.telegramUserId, event.userId),
         isNull(managedBotAttempts.childBotId));
-      const [exact] = await tx.select().from(managedBotAttempts).where(and(
-        eligible, eq(managedBotAttempts.suggestedUsername, event.username),
-        recoveryUpdate ? isNull(managedBotAttempts.challengeCiphertext) : undefined,
-      )).limit(1);
-      let candidate = exact;
-      if (!candidate && input.purpose === "merchant" && event.createdAt) {
+      // Never let a new attempt adopt a bot already bound to any store or role.
+      const [knownChild] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
+        .where(eq(managedBotAttempts.childBotId, event.botId)).limit(1);
+      const [claim] = await tx.select({ id: providerBotClaims.providerBotId }).from(providerBotClaims)
+        .where(and(eq(providerBotClaims.provider, "telegram"), eq(providerBotClaims.providerBotId, event.botId))).limit(1);
+      if (knownChild || claim) return;
+      const updateProof = recoveryUpdate
+        ? and(isNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId))
+        : discoveryCreationUpdate
+          ? and(isNotNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId))
+          : undefined;
+      const exactMatches = await tx.select().from(managedBotAttempts).where(and(
+        eligible, eq(managedBotAttempts.suggestedUsername, event.username), updateProof,
+      )).limit(2);
+      if (exactMatches.length > 1) return;
+      let candidate = exactMatches[0];
+      if (!candidate && (input.purpose === "merchant" || discovery) && event.createdAt) {
         const possible = await tx.select().from(managedBotAttempts).where(and(
           eligible, isNotNull(managedBotAttempts.managerStartUpdateId), isNotNull(managedBotAttempts.challengeCiphertext),
         )).limit(2);
@@ -491,7 +509,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
           event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
       }
       if (!candidate ||
-          !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId))) return;
+          !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId)) ||
+          (discovery && !(await managedTelegramIdentityMatches(tx, candidate.storeId, candidate.ownerId, event.userId)))) return;
 
       const [result] = await tx.select({ attempt: managedBotAttempts, locale: stores.defaultLocale })
         .from(managedBotAttempts)
@@ -501,7 +520,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           gt(managedBotAttempts.expiresAt, now),
           eq(managedBotAttempts.telegramUserId, event.userId),
           eq(managedBotAttempts.suggestedUsername, candidate.suggestedUsername),
-          recoveryUpdate ? isNull(managedBotAttempts.challengeCiphertext) : undefined,
+          updateProof,
           isNull(managedBotAttempts.childBotId),
         )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;
@@ -515,6 +534,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     }).catch((error: unknown) => {
       if (!isUniqueViolation(error)) throw error;
     });
+    if (!destination && discovery) console.info("Managed bot creation not correlated.", { purpose: input.purpose });
     if (destination) {
       const anchor = input.purpose === "storefront" ? "channel-title" : "notifications-title";
       const ar = destination.locale === "ar";

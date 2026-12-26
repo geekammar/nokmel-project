@@ -47,12 +47,14 @@ async function main() {
   const ownerA = await acceptMerchant(admin, storeA.store.id, "owner-a@example.test", "owner");
   const ownerB = await acceptMerchant(admin, storeB.store.id, "owner-b@example.test", "owner");
   const ownerC = await acceptMerchant(admin, storeC.store.id, "owner-c@example.test", "owner");
-  await acceptMerchant(admin, storeD.store.id, "owner-d@example.test", "owner");
+  const ownerD = await acceptMerchant(admin, storeD.store.id, "owner-d@example.test", "owner");
   // Member fixture for the TG-01 owner-only read check.
   await acceptMerchant(admin, storeA.store.id, "member-a@example.test", "member");
   await db.insert(managedBotEnrollments).values([
     { storeId: storeA.store.id, ownerId: ownerA.userId, status: "active", approvedBy: admin.userId, approvedAt: new Date(), reviewedAt: new Date() },
     { storeId: storeB.store.id, ownerId: ownerB.userId, status: "active", approvedBy: admin.userId, approvedAt: new Date(), reviewedAt: new Date() },
+    // Store D exercises an eligible owner with no bot or pending attempt in the independent test environment.
+    { storeId: storeD.store.id, ownerId: ownerD.userId, status: "active", approvedBy: admin.userId, approvedAt: new Date(), reviewedAt: new Date() },
   ]);
 
   // Store C represents an active storefront with a provider-verified bot.
