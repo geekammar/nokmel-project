@@ -20,6 +20,7 @@ import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/found
 import { FounderStoreControl } from "@/ui/founder-store-control";
 import { currentCodStage } from "@/modules/staging-cod";
 import { activeOperatorForPage, isManagerReadbackStage } from "@/modules/channels";
+import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { FounderStageManagerOperator } from "@/ui/founder-stage-manager-operator";
 import { FounderManagedBotEnrollment } from "@/ui/founder-managed-bot-enrollment";
 import { getManagedBotEnrollment } from "@/modules/managed-bot-enrollment";
@@ -210,7 +211,7 @@ export default async function AdminStorePage({
             </section>
           )}
 
-          {managerMode && <FounderStageManagerOperator storeId={store.id} mode={managerMode} locale={locale} csrf={csrf} errors={copy.errors}/>}
+          {managerMode && <FounderStageManagerOperator storeId={store.id} mode={managerMode} discoverySetup={stagingManagedEnrollment()?.mode === "discovery"} locale={locale} csrf={csrf} errors={copy.errors}/>}
           {store.id === "58b86706-ffac-446d-9d2f-c79896bf08df" && currentCodStage() && <Link href={`/${locale}/admin/stores/${store.id}/cod-operator`}>{locale === "ar" ? "اعتماد تصريح COD التجريبي" : "Pilot COD permit approval"}</Link>}
           <FounderManagedBotEnrollment
             storeId={store.id}
