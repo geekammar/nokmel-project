@@ -964,6 +964,8 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     // the store list behind the shared switcher disclosure on workspace pages.
     await page.locator("details.store-switcher > summary").click();
     await page.locator(".store-switcher-list").getByRole("link", { name: "My stores", exact: true }).click();
+    await page.waitForURL("**/en/app");
+    await expect(page.locator(".store-card", {hasText: "Store D"})).toBeVisible();
     await openStore(page, "Store D", "en");
     await openTelegramSettings(page, "en");
     await expect(state).toContainText("Not set up (optional)");
