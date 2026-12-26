@@ -30,7 +30,7 @@ export type IngressProbe = {
 };
 
 export type StageRegistrationDecision =
-  | { allowed: true; mode: "relay" | "direct-test" }
+  | { allowed: true; mode: "relay" | "direct-test" | "discovery" }
   | { allowed: false; reason: "manager_staging_registration_disabled" | "manager_staging_registration_expired" };
 
 type EnrollmentScope = NonNullable<ReturnType<typeof stagingManagedEnrollment>>;
@@ -47,10 +47,10 @@ export function stageRegistrationDecision(scope: EnrollmentScope | null): StageR
     if (!scope.edgeSecret) return { allowed: false, reason: "manager_staging_registration_disabled" };
     return { allowed: true, mode: "relay" };
   }
-  if (scope.mode === "direct-test") {
+  if (scope.mode === "direct-test" || scope.mode === "discovery") {
     // stagingManagedEnrollment already re-validates approval and expiry
     // window on every call; a null scope never reaches this branch.
-    return { allowed: true, mode: "direct-test" };
+    return { allowed: true, mode: scope.mode };
   }
   return { allowed: false, reason: "manager_staging_registration_disabled" };
 }
@@ -83,7 +83,7 @@ export function registrationIngressProbes(
       { name: "direct-access-without-proof", origin: "app", path, secret: manager.secret, edgeProof: null, expectStatus: 404 },
     ];
   }
-  if (scope.mode === "direct-test") {
+  if (scope.mode === "direct-test" || scope.mode === "discovery") {
     return [
       { name: "wrong-secret-hidden", origin: "app", path, secret: wrong, edgeProof: null, expectStatus: 404 },
       { name: "missing-secret-hidden", origin: "app", path, secret: null, edgeProof: null, expectStatus: 404 },
