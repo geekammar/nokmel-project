@@ -27,55 +27,51 @@ const labels = {
     storefront: "إنشاء بوت المتجر",
     merchant: "ربط مساعد متجرك",
     open: "متابعة في Telegram",
-    waiting: "اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح. احتفظ باسم المستخدم المقترح دون تعديله.",
+    waiting: "اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.",
     link: "فتح البوت وتأكيد الربط",
     recover: "استكمال ربط البوت الموجود",
     recoverMerchant: "استكمال ربط المساعد الموجود",
-    recoverHint: "تستأنف هذه الخطوة البوت نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
-    recoverHintMerchant: "تستأنف هذه الخطوة المساعد نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
-    returnHint: "ارجع هنا بعد الإنشاء. إذا لم يفتح التطبيق، اضغط متابعة في Telegram.",
-    androidReturnHint: "ارجع هنا بعد الإنشاء، وسنتحقق من الربط تلقائيًا.",
+
+
+
+
     retryOpen: "لم يفتح Telegram؟",
-    accountHint: "أكد الحساب المعروض أدناه. اسم المستخدم وحده ليس إثباتًا للربط.",
-    confirm: "اضغط «بدء» في Telegram بنفس حسابك، ثم ارجع لتأكيد الربط.",
+    accountHint: "أكد حساب Telegram:",
+    confirm: "افتح البوت واضغط بدء لإكمال الربط.",
     created: "البوت جاهز للتأكيد",
     createdMerchant: "المساعد جاهز للتأكيد",
-    expired: "انتهت صلاحية المحاولة ولم يُربط البوت.",
-    steps:
-      "ابدأ محاولة جديدة ثم اتبع الخطوات: افتح البوت المدير في Telegram، اضغط «بدء»، أنشئ البوت بالاسم المقترح دون تعديله، ثم ارجع إلى هذه الشاشة لإكمال الربط.",
-    newAttempt: "ابدأ محاولة جديدة",
+    expired: "لم يكتمل الربط.",
+    newAttempt: "إعادة المحاولة",
     checking: "جارٍ التحقق من حالة الربط…",
-    checkingReason: "يتاح الزر بعد انتهاء التحقق من حالة الربط.",
-    checkFailed: "تعذّر التحقق من حالة الربط، لذلك لم نبدأ محاولة جديدة.",
+
+    checkFailed: "تعذّر التحقق من الربط.",
     retryCheck: "أعد التحقق",
-    officialApp: "استخدم تطبيق Telegram الرسمي، وليس Telegram X.",
+
   },
   en: {
     storefront: "Create storefront bot",
     merchant: "Connect Merchant Assistant",
     open: "Continue in Telegram",
-    waiting: "Tap Start in Telegram, then create the bot using the suggested username. Keep the suggested username unchanged.",
+    waiting: "Tap Start in Telegram, create the bot with the suggested username, then return here.",
     link: "Open bot and verify",
     recover: "Resume linking the existing bot",
     recoverMerchant: "Resume linking the existing assistant",
-    recoverHint: "This resumes the same bot already recorded for this store. It will not create a second bot.",
-    recoverHintMerchant: "This resumes the same assistant already recorded for this store. It will not create a second bot.",
-    returnHint: "Return here after creation. If the app did not open, tap Continue in Telegram.",
-    androidReturnHint: "Return here after creation; we will check the connection automatically.",
+
+
+
+
     retryOpen: "Telegram did not open?",
-    accountHint: "Confirm the account shown below. A username alone is not proof of the connection.",
-    confirm: "Tap Start in Telegram using the same account, then return to confirm.",
+    accountHint: "Confirm Telegram account:",
+    confirm: "Open the bot and tap Start to finish linking.",
     created: "Bot ready to verify",
     createdMerchant: "Assistant ready to verify",
-    expired: "This attempt expired and the bot was not linked.",
-    steps:
-      "Start a new attempt, then: open the manager bot in Telegram, tap Start, create the bot with the suggested username unchanged, and come back here to finish linking.",
-    newAttempt: "Start a new attempt",
+    expired: "Linking was not completed.",
+    newAttempt: "Try again",
     checking: "Checking the link status…",
-    checkingReason: "The button becomes available once the link status check finishes.",
-    checkFailed: "We couldn't check the link status, so no new attempt was started.",
+
+    checkFailed: "Could not check the connection.",
     retryCheck: "Check again",
-    officialApp: "Use the official Telegram app, not Telegram X.",
+
   },
 };
 
@@ -89,7 +85,6 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
   const copy = labels[locale];
   const createdLabel = purpose === "merchant" ? copy.createdMerchant : copy.created;
   const recoverLabel = purpose === "merchant" ? copy.recoverMerchant : copy.recover;
-  const recoverHint = purpose === "merchant" ? copy.recoverHintMerchant : copy.recoverHint;
   const endpoint = `/api/stores/${storeId}/managed-bots/${purpose}`;
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [ready, setReady] = useState(false);
@@ -292,19 +287,13 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       {attempt?.recoveryPending && !attempt.expired && !checkFailed ? (
         <>
           <p className="form-note" dir="ltr">@{attempt.recoveryUsername}</p>
-          <p className="form-note">{locale === "ar" ? "لا تنشئ بوتًا جديدًا. افتح BotFather من الحساب الذي أنشأ المساعد غير المرتبط، وجدّد التوكن لهذا البوت فقط لإرسال تحديث الملكية. لا ترسل التوكن إلى أحد. ثم ارجع هنا." : "Do not create another bot. From the original account, open BotFather and regenerate the token only for this unlinked bot to trigger a manager update. Do not share the token. Then return here."}</p>
+          <p className="form-note">{locale === "ar" ? "جدّد توكن هذا البوت فقط في BotFather، ثم عد هنا. لا تشارك التوكن." : "Regenerate only this bot’s token in BotFather, then return here. Never share the token."}</p>
           <button className="button button-secondary" type="button" disabled={pending} onClick={retryCheck}>{copy.retryCheck}</button>
         </>
       ) : attempt?.managerLink && !checkFailed && !attempt.expired ? (
         <>
-          <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "اضغط بدء في Telegram ثم إنشاء البوت." : "Tap Start in Telegram, then Create Bot.") : copy.waiting}</p>
-          <p className="form-note">{managerHref?.startsWith("intent:") ? copy.androidReturnHint : copy.returnHint}</p>
-          {purpose === "merchant" ? <>
-            {attempt.telegramUsername ? <p className="form-note" dir="ltr">@{attempt.telegramUsername}</p> : null}
-            <p className="form-note">{locale === "ar" ? "يمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء عد إلى نكمل لتأكيد الحساب والبوت." : "You may edit the name and username. Return to Nokmel to confirm the account and bot."}</p>
-            {!managerHref?.startsWith("intent:") ? <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button> : null}
-          </> : null}
-          <p className="form-note">{copy.officialApp}</p>
+          <p className="form-note" role="status">{copy.waiting}</p>
+          <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{copy.retryCheck}</button>
           {managerHref?.startsWith("intent:") ? (
             <details key={attempt.id}>
               <summary>{copy.retryOpen}</summary>
@@ -323,24 +312,19 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
               <p className="form-success">
                 {createdLabel} <span dir="ltr">@{attempt.botUsername}</span>
               </p>
-              {attempt.recover ? <p className="form-note">{recoverHint}</p> : null}
               <p className="form-note">{copy.confirm}</p>
-              <p className="form-note" dir="ltr">
-                {attempt.telegramUsername ? `@${attempt.telegramUsername} · ` : ""}
-                {attempt.telegramUserId}
-              </p>
-              <p className="form-note">{copy.accountHint}</p>
+              <p className="form-note">{copy.accountHint} <bdi>{attempt.telegramUsername ? `@${attempt.telegramUsername}` : attempt.telegramUserId}</bdi></p>
             </>
           ) : null}
           {showExpired ? (
             <>
               <p className="form-error">{copy.expired}</p>
-              <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "إذا كنت أنشأت مساعدًا بالفعل، استعده من الخيار أدناه. أو ابدأ محاولة جديدة إن لم تنشئ بوتًا." : "If you already created an assistant, recover it below. Otherwise start a new attempt.") : copy.steps}</p>
+              {attempt?.canRecover ? <p className="form-note">{locale === "ar" ? "أنشأت البوت بالفعل؟ استعده من الخيار أدناه." : "Already created the bot? Recover it below."}</p> : null}
             </>
           ) : null}
           {!ready ? (
             <p className="form-note" id={`managed-${purpose}-checking`} role="status" aria-busy="true">
-              {copy.checking} {copy.checkingReason}
+              {copy.checking}
             </p>
           ) : null}
           {ready && checkFailed ? (
@@ -370,12 +354,12 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           )}
         </>
       )}
-      {purpose === "merchant" && attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
+      {attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
         <details>
-          <summary>{locale === "ar" ? "أنشأت مساعدًا بالفعل ولم يظهر؟" : "Already created an assistant that is missing?"}</summary>
-          <label className="form-note" htmlFor="merchant-recovery-username">{locale === "ar" ? "اسم المستخدم الحالي للبوت" : "Current bot username"}</label>
-          <input id="merchant-recovery-username" dir="ltr" value={recoveryUsername} onChange={(event) => setRecoveryUsername(event.target.value)} placeholder="@my_assistant_bot" />
-          <button className="button button-secondary" type="button" disabled={pending || !recoveryUsername.trim()} onClick={recoverExisting}>{locale === "ar" ? "استعادة المساعد الموجود" : "Recover existing assistant"}</button>
+          <summary>{locale === "ar" ? "أنشأت البوت ولم يظهر؟" : "Already created the bot?"}</summary>
+          <label className="form-note" htmlFor={`${purpose}-recovery-username`}>{locale === "ar" ? "اسم المستخدم الحالي للبوت" : "Current bot username"}</label>
+          <input id={`${purpose}-recovery-username`} dir="ltr" value={recoveryUsername} onChange={(event) => setRecoveryUsername(event.target.value)} placeholder="@my_bot" />
+          <button className="button button-secondary" type="button" disabled={pending || !recoveryUsername.trim()} onClick={recoverExisting}>{locale === "ar" ? "استعادة البوت" : "Recover bot"}</button>
         </details>
       ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
