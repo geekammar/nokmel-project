@@ -19,7 +19,7 @@ export type PreflightFinding = {
 
 export type DirectPreflightResult = {
   /** Resolved ingress mode as computed by the runtime. */
-  mode: "relay" | "direct-test" | "unconfigured" | "invalid";
+  mode: "relay" | "direct-test" | "discovery" | "unconfigured" | "invalid";
   /** True when the runtime currently admits the direct-test exception. */
   directActive: boolean;
   /** Redacted findings; never contains credential values. */
@@ -53,7 +53,7 @@ export function evaluateTelegramDirectPreflight(
   const scope = stagingManagedEnrollment();
   const result: DirectPreflightResult = {
     mode: mode ?? (requestsDirectStagingTelegram() ? "invalid" : "unconfigured"),
-    directActive: mode === "direct-test",
+    directActive: mode === "direct-test" || mode === "discovery",
     findings,
     ok: false,
   };
@@ -61,8 +61,8 @@ export function evaluateTelegramDirectPreflight(
   // ---- Arming semantics -------------------------------------------------
   const ingressModeRaw = env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE;
   const approvedRaw = env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED;
-  if (ingressModeRaw !== undefined && ingressModeRaw !== "relay" && ingressModeRaw !== "direct-test") {
-    add(findings, "fail", "ingress_mode_invalid", "NOKMEL_STAGING_TELEGRAM_INGRESS_MODE must be 'relay' or 'direct-test' when set.");
+  if (ingressModeRaw !== undefined && ingressModeRaw !== "relay" && ingressModeRaw !== "direct-test" && ingressModeRaw !== "discovery") {
+    add(findings, "fail", "ingress_mode_invalid", "NOKMEL_STAGING_TELEGRAM_INGRESS_MODE must be 'relay', 'direct-test' or 'discovery' when set.");
   }
   if (approvedRaw !== undefined && approvedRaw !== "true") {
     // requestsDirectStagingTelegram() arms on ANY defined value, so a defined
@@ -81,7 +81,10 @@ export function evaluateTelegramDirectPreflight(
   }
 
   // ---- Runtime guard mirror ----------------------------------------------
-  if (mode === "direct-test" || requestsDirectStagingTelegram()) {
+  if (ingressModeRaw === "discovery") {
+    add(findings, mode === "discovery" && scope ? "pass" : "fail", "discovery_scope",
+      "Discovery requires the exact isolated Stage service, app-auth and absent legacy actor/window pins.");
+  } else if (mode === "direct-test" || requestsDirectStagingTelegram()) {
     const check = (condition: boolean, code: string, detail: string) =>
       add(findings, condition ? "pass" : "fail", code, detail);
 
@@ -131,7 +134,7 @@ export function evaluateTelegramDirectPreflight(
     const secret = env[`${prefix}_WEBHOOK_SECRET`];
     const label = purpose.toLowerCase();
     if (!secret) {
-      add(findings, mode === "direct-test" ? "fail" : "warn", `manager_${label}_secret_missing`, `Manager webhook secret for ${label} is not configured.`);
+      add(findings, (mode === "direct-test" || mode === "discovery") ? "fail" : "warn", `manager_${label}_secret_missing`, `Manager webhook secret for ${label} is not configured.`);
       continue;
     }
     if (!secretPattern.test(secret)) {
@@ -267,7 +270,7 @@ export function providerVerificationFindings(lines: ProviderCheckLine[]): Provid
  */
 export function evaluateTelegramDisabledState(
   env: NodeJS.ProcessEnv = process.env,
-): { mode: "relay" | "direct-test" | "unconfigured" | "invalid"; findings: PreflightFinding[]; ok: boolean } {
+): { mode: "relay" | "direct-test" | "discovery" | "unconfigured" | "invalid"; findings: PreflightFinding[]; ok: boolean } {
   const findings: PreflightFinding[] = [];
   const mode = stagingTelegramIngressMode();
   const scope = stagingManagedEnrollment();
