@@ -434,7 +434,7 @@ test("an unlinked store points to the existing creation action and offers no sha
   await expect(page.getByText("غير مُعدّ (اختياري)")).toBeVisible();
   await expect(page.getByText("الربط اختياري، ومتجرك يعمل بدونه.")).toBeVisible();
   await expect(page.getByRole("button", { name: "إنشاء بوت المتجر" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "ربط مساعد متجرك" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "إنشاء بوت مساعد التاجر" })).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
   await expect(page.locator("#storefront-buyer-link")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
@@ -464,7 +464,7 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await login(page, "owner-d@example.test", "en");
     await openStore(page, "Store D", "en");
     await openTelegramSettings(page, "en");
-    const create = page.getByRole("button", { name: purpose === "storefront" ? "Create storefront bot" : "Connect Merchant Assistant" });
+    const create = page.getByRole("button", { name: purpose === "storefront" ? "Create storefront bot" : "Create Merchant Assistant" });
     await create.click();
     const fallback = page.locator(`a.button[href^="intent://resolve?domain=${username}&start=${challenge}"]`);
     const retry = fallback.locator("..").locator("summary");
@@ -683,8 +683,8 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
 test("AR/EN mobile and desktop distinguish optional setup and unknown test evidence", async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   const optional = {
-    ar: { state: "غير مُعدّ (اختياري)", create: "ربط مساعد متجرك" },
-    en: { state: "Not set up (optional)", create: "Connect Merchant Assistant" },
+    ar: { state: "غير مُعدّ (اختياري)", create: "إنشاء بوت مساعد التاجر" },
+    en: { state: "Not set up (optional)", create: "Create Merchant Assistant" },
   } as const;
 
   for (const locale of ["ar", "en"] as const) {
