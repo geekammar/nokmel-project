@@ -76,3 +76,5 @@ export { normalizeDestination } from "./destination-normalize";
 
 export { classifyShippingPricing } from "./shipping-pricing";
 export { getEditableSettingsRevision } from "./settings-edit-revision";
+
+export { inviteDiscoveryOwner } from "./discovery-owner-invite";

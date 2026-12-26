@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import type { Executor } from "@/db/types";
 import { stores, storeShippingZones } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import { AppError, lockAdminSession, lockFounder, requirePlatformAdmin, type Principal } from "../identity";
@@ -12,7 +12,7 @@ export type CreatedStore = {
 };
 
 export async function createDraftStore(
-  db: Database,
+  db: Executor,
   actor: Principal | null,
   input: { name: unknown; operationKey: unknown; now?: Date },
 ): Promise<CreatedStore> {

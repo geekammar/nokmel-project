@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNull, ne } from "drizzle-orm";
-import type { Database } from "@/db/types";
+import type { Executor } from "@/db/types";
 import { invitationRecipientProofs, invitations, memberships, stores, users } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
 import {
@@ -58,7 +58,7 @@ type InvitationInput = { storeId: unknown; ttlHours?: unknown; operationKey: unk
 type IssueIntent = { email: string; role: MemberRole };
 
 export async function issueInvitation(
-  db: Database,
+  db: Executor,
   actor: Principal | null,
   input: InvitationInput & { email: unknown; role: unknown },
 ): Promise<IssuedInvitation> {
@@ -70,7 +70,7 @@ export async function issueInvitation(
 }
 
 export async function reissueInvitation(
-  db: Database,
+  db: Executor,
   actor: Principal | null,
   input: InvitationInput & { invitationId: unknown },
 ): Promise<IssuedInvitation> {
@@ -79,7 +79,7 @@ export async function reissueInvitation(
 }
 
 async function writeInvitation(
-  db: Database,
+  db: Executor,
   admin: Principal,
   input: InvitationInput,
   intent: IssueIntent | { previousInvitationId: string },

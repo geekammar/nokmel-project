@@ -110,8 +110,10 @@ export function DraftSetupSection({
   copy,
   locale,
   storeId,
+  selfLaunch = false,
 }: {
   model: DraftHome;
+  selfLaunch?: boolean;
   copy: DashboardCopy;
   locale: "ar" | "en";
   storeId: string;
@@ -247,7 +249,7 @@ export function DraftSetupSection({
         </details>
         {model.allRequiredDone ? (
           <p className="home-completion" role="status">
-            {setup.allRequiredDone} {setup.activationNote}
+            {setup.allRequiredDone} {selfLaunch ? (locale === "ar" ? "يمكنك الآن تشغيل متجرك بنفسك." : "You can now launch your own store.") : setup.activationNote}
           </p>
         ) : null}
       </section>

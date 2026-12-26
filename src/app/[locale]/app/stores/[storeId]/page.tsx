@@ -4,7 +4,10 @@ import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { isStoreRouteUnavailable } from "../../../_lib/store-route-unavailable";
-import { requireUserPage } from "../../../_lib/page-session";
+import { canLaunchDiscoveryStore } from "@/modules/founder-store-control";
+import { identityCopy } from "@/i18n/identity";
+import { DiscoveryLaunchStore } from "@/ui/discovery-launch-store";
+import { pageCsrfToken, requireUserPage } from "../../../_lib/page-session";
 import { AttentionSection, DraftSetupSection, HomeQuickActions } from "./home-sections";
 import { loadHomeViewModel } from "./home-view-model";
 import { PageHeading } from "@/ui/dashboard-primitives";
@@ -49,6 +52,8 @@ export default async function StoreHomePage({
   const copy = catalogCopy[locale];
   const dashboard = dashboardCopy[locale];
   const readOnly = model.kind === "suspended";
+  const selfLaunch = model.kind === "draft" && model.canWrite && await canLaunchDiscoveryStore(database(), principal, storeId);
+  const csrf = selfLaunch && model.kind === "draft" && model.canWrite && model.allRequiredDone ? await pageCsrfToken(locale) : null;
 
   return (
     <div className="workspace-main home-main">
@@ -66,8 +71,9 @@ export default async function StoreHomePage({
       />
 
       {model.kind === "draft" && model.canWrite ? (
-        <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} />
+        <DraftSetupSection model={model} copy={dashboard} locale={locale} storeId={storeId} selfLaunch={selfLaunch} />
       ) : null}
+      {csrf && <DiscoveryLaunchStore locale={locale} storeId={storeId} csrf={csrf} errors={identityCopy[locale].errors}/>}
       {model.kind === "active" ? (
         <>
           {model.orderIntakePaused ? (

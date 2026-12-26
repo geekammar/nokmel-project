@@ -3,6 +3,7 @@ import type { Database } from "@/db/types";
 import { invitations, stores, users } from "@/db/schema";
 import { AppError, assertOpaqueToken, hashToken, isMerchantWriter } from "../identity";
 
+import { isDiscoveryOwnerDraft } from "./discovery-owner-invite";
 import type { InvitableMerchantRole } from "./validation";
 
 export type InvitationInspection = {
@@ -13,6 +14,7 @@ export type InvitationInspection = {
   role: InvitableMerchantRole;
   expiresAt: Date;
   accountExists: boolean;
+  selfSetup?: boolean;
 };
 
 export async function inspectInvitation(
@@ -25,6 +27,7 @@ export async function inspectInvitation(
       id: invitations.id,
       storeId: invitations.storeId,
       storeName: stores.name,
+      creatorId: stores.createdBy,
       email: invitations.email,
       role: invitations.role,
       expiresAt: invitations.expiresAt,
@@ -56,5 +59,6 @@ export async function inspectInvitation(
     role: row.role,
     expiresAt: row.expiresAt,
     accountExists: Boolean(account),
+    ...(row.role === "owner" && await isDiscoveryOwnerDraft(db, row.storeId, row.creatorId) ? { selfSetup: true } : {}),
   };
 }

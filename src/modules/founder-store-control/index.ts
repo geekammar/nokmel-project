@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isDiscoveryStagingService } from "@/shared/staging-discovery";
 import { eq } from "drizzle-orm";
 import { stores } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
@@ -14,6 +15,8 @@ const auditActions = {
   activate: "store.activate",
   pause: "store.orders.pause",
   resume: "store.orders.resume",
+  suspend: "store.orders.pause",
+  restore: "store.orders.resume",
 } as const;
 
 const controlFields = {
@@ -61,9 +64,10 @@ export async function changeStoreControl(
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
   const { command } = input;
-  if (command !== "activate" && command !== "pause" && command !== "resume") {
+  if (command !== "activate" && command !== "pause" && command !== "resume" && command !== "suspend" && command !== "restore") {
     throw new AppError("invalid_input", 400, { field: "command" });
   }
+  if ((command === "suspend" || command === "restore") && !isDiscoveryStagingService()) throw new AppError("not_found", 404);
   if (typeof input.expectedRevision !== "number") {
     throw new AppError("invalid_input", 400, { field: "expectedRevision" });
   }
@@ -86,16 +90,17 @@ export async function changeStoreControl(
     const { now } = await lockAdminSession(tx, admin, true);
     if (!current) throw new AppError("not_found", 404);
     if (current.orderIntakeRevision !== expectedRevision) throw new AppError("stale_revision", 409);
-    if (current.lifecycleStatus === "suspended") throw new AppError("store_suspended", 409);
-    if (command !== "activate" && current.lifecycleStatus !== "active") {
+    if (current.lifecycleStatus === "suspended" && command !== "restore") throw new AppError("store_suspended", 409);
+    if (command === "restore" && current.lifecycleStatus !== "suspended") throw new AppError("store_inactive", 409);
+    if ((command === "pause" || command === "resume") && current.lifecycleStatus !== "active") {
       throw new AppError("store_inactive", 409);
     }
 
-    const lifecycleStatus = command === "activate" ? "active" : current.lifecycleStatus;
-    const orderIntakeEnabled = command === "activate" ? current.orderIntakeEnabled : command === "resume";
-    const activating = lifecycleStatus !== current.lifecycleStatus;
+    const lifecycleStatus = command === "suspend" ? "suspended" : command === "restore" ? "draft" : command === "activate" ? "active" : current.lifecycleStatus;
+    const orderIntakeEnabled = command === "activate" ? current.orderIntakeEnabled : command === "resume" || command === "restore";
+    const activating = command === "activate" && lifecycleStatus !== current.lifecycleStatus;
     if (activating) await assertStorefrontReady(tx, storeId, current.identityConfigured, now);
-    const changed = activating || orderIntakeEnabled !== current.orderIntakeEnabled;
+    const changed = lifecycleStatus !== current.lifecycleStatus || orderIntakeEnabled !== current.orderIntakeEnabled;
     let store = storeControlView(current);
     if (changed) {
       // Readiness checks can wait on concurrent setup changes. Refresh step-up
@@ -119,3 +124,5 @@ export async function changeStoreControl(
     return { store, changed, replayed: false };
   });
 }
+
+export { launchDiscoveryStore, canLaunchDiscoveryStore } from "./discovery-launch";
