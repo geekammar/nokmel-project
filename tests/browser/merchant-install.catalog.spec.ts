@@ -1,3 +1,4 @@
+import { merchantLanding, merchantStorePath, openMerchantStore } from "./fixtures/merchant-landing";
 import { expect, test } from "@playwright/test";
 import { SESSION_COOKIE } from "../../src/shared/cookies";
 
@@ -31,15 +32,13 @@ for (const locale of ["ar", "en"] as const) {
     await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill("merchant-a@example.test");
     await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
     await submit.click();
-    await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+    await expect(page).toHaveURL(merchantLanding(locale));
     const link = page.locator("link[rel=manifest]");
     await expect(link).toHaveAttribute("href", manifestPath);
     await expect(link).toHaveAttribute("crossorigin", "use-credentials");
     await expect(page.locator("link[rel=apple-touch-icon]")).toHaveAttribute("href", "/merchant-install/nokmel-v1-192.png");
-    const chooserInstall = page.locator(".merchant-install-entry");
-    await expect(chooserInstall.getByRole("button", {name: ar ? /تثبيت|طريقة التثبيت/ : /Install merchant|How to install/})).toBeVisible();
-    await page.locator(".store-card").filter({ hasText: ar ? "متجر أ" : "Store A" })
-      .getByRole("link", { name: ar ? "فتح المتجر" : "Open store" }).click();
+    await openMerchantStore(page, ar ? "متجر أ" : "Store A");
+    await expect(page.locator(".store-switcher")).toHaveCount(0);
     await page.waitForFunction(() => {
       const item = document.querySelector(".store-account-menu");
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
@@ -156,9 +155,8 @@ test("a failed resume recheck masks the workspace without losing unsaved input, 
   await page.getByLabel("Email").fill("merchant-a@example.test");
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/en\/app$/);
-  const href = await page.locator(".store-card").filter({ hasText: "Store A" })
-    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  await expect(page).toHaveURL(merchantLanding("en"));
+  const href = await merchantStorePath(page, "Store A");
   if (!href || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(href)) throw new Error("Missing synthetic store link");
   await page.goto(href + "/settings/storefront");
   const form = page.locator("#store-name-en");
@@ -195,9 +193,8 @@ test("merchant restore shields an offline or unchecked snapshot, preserving the 
   await page.getByLabel("Email").fill("merchant-a@example.test");
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/en\/app$/);
-  const href = await page.locator(".store-card").filter({ hasText: "Store A" })
-    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  await expect(page).toHaveURL(merchantLanding("en"));
+  const href = await merchantStorePath(page, "Store A");
   if (!href || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(href)) throw new Error("Missing synthetic store link");
   await page.goto(href + "/settings/storefront");
   const form = page.locator("#store-name-en");
@@ -264,9 +261,8 @@ test("reconnect retries one failed access HEAD without losing a draft or replayi
   await page.getByLabel("Email").fill("merchant-a@example.test");
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/en\/app$/);
-  const store = await page.locator(".store-card").filter({ hasText: "Store A" })
-    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  await expect(page).toHaveURL(merchantLanding("en"));
+  const store = await merchantStorePath(page, "Store A");
   if (!store || !/^\/en\/app\/stores\/[a-f0-9-]+$/.test(store)) throw new Error("Missing synthetic store link");
   await page.goto(store + "/settings/storefront");
   await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
@@ -313,9 +309,8 @@ test("a release change and rollback offer a voluntary reopen without discarding 
   await page.getByLabel("Email").fill("merchant-a@example.test");
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/en\/app$/);
-  const store = await page.locator(".store-card").filter({ hasText: "Store A" })
-    .getByRole("link", { name: "Open store" }).getAttribute("href");
+  await expect(page).toHaveURL(merchantLanding("en"));
+  const store = await merchantStorePath(page, "Store A");
   if (!store) throw new Error("Missing synthetic store");
   await page.goto(store + "/settings/storefront");
   await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
@@ -351,9 +346,8 @@ test("resume releases a hidden native modal so retry is reachable, retaining the
   await page.getByLabel("البريد الإلكتروني").fill("merchant-a@example.test");
   await page.getByLabel("كلمة المرور").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", {name: "تسجيل الدخول"}).click();
-  await expect(page).toHaveURL(/\/ar\/app$/);
-  const store = await page.locator(".store-card").filter({hasText: "متجر أ"})
-    .getByRole("link", {name: "فتح المتجر"}).getAttribute("href");
+  await expect(page).toHaveURL(merchantLanding("ar"));
+  const store = await merchantStorePath(page, "متجر أ");
   if (!store) throw new Error("Missing synthetic store");
   await page.goto(store + "/products?new=1");
   await page.locator(".advanced-options > summary").filter({hasText:"تفاصيل إضافية"}).click();
