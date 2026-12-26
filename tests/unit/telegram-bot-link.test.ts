@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { telegramBotDestination } from "../../src/ui/telegram-bot-link";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openNewManagedBotAttempt, openTelegramBot, telegramBotDestination, telegramBotHref } from "../../src/ui/telegram-bot-link";
 
 const fallback = "https://merchant.example/settings/telegram#notifications-title";
 const link = "https://t.me/fixturemerchant_bot?start=abc_123";
@@ -22,5 +22,30 @@ describe("Telegram bot links", () => {
     "https://name@t.me/fixturemerchant_bot",
   ])("rejects invalid link %s", (value) => {
     expect(telegramBotDestination(value, "Android", fallback)).toBeNull();
+  });
+});
+
+describe("managed bot handoff", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each(["fixturestore_bot", "fixturemerchant_bot"])("uses the official package for %s on creation, continuation and confirmation", (username) => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { href: "https://merchant.example/settings/telegram?return=storefront#channel-title", assign } });
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 15)" });
+    const manager = `https://t.me/${username}?start=abc_123`;
+    const expected = `intent://resolve?domain=${username}&start=abc_123#Intent;scheme=tg;package=org.telegram.messenger;S.browser_fallback_url=${encodeURIComponent("https://merchant.example/settings/telegram#channel-title")};end`;
+    expect(telegramBotHref(manager)).toBe(expected);
+    expect(openNewManagedBotAttempt(manager)).toBe(true);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(expected);
+    assign.mockClear();
+    const confirmed = `https://t.me/${username}?start=confirm_123`;
+    expect(openTelegramBot(confirmed)).toBe(true);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(expected.replace("abc_123", "confirm_123"));
+    expect(openTelegramBot("https://example.com/unsafe")).toBe(false);
+    expect(assign).toHaveBeenCalledTimes(1);
+    vi.stubGlobal("navigator", { userAgent: "Linux desktop" });
+    assign.mockClear();
+    expect(openNewManagedBotAttempt(manager)).toBe(false);
+    expect(telegramBotHref(manager)).toBe(manager);
+    expect(assign).not.toHaveBeenCalled();
   });
 });
