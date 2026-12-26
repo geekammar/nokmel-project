@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { reconnectMerchant } from "./fixtures/merchant-offline";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync } from "node:fs";
@@ -30,7 +31,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
   await submit.click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(merchantLanding(locale));
 }
 
 const arabicStoreNames: Record<string, string> = {
@@ -47,8 +48,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   // the base name; seeded Arabic names map from the English ones.
   const arabic = arabicStoreNames[name];
   const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
-  await page.locator(".store-card", { hasText: label })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await openMerchantStore(page, label);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForNav(page);
 }
@@ -79,8 +79,7 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
 
   // The wordmark switches to Geist Semibold on the English shell.
   await page.goto("/en/app");
-  await page.locator(".store-card", { hasText: "Store C" })
-    .getByRole("link", { name: "Open store" }).click();
+  await openMerchantStore(page, "Store C");
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
   await expect(page.locator(".store-header-wordmark")).toHaveText("Nokmel");
   const weight = await page.locator(".store-header-wordmark").evaluate(
@@ -809,7 +808,7 @@ test("WEB-01: unknown and other merchants' stores share one localized 404 with a
   }
   expect(bodies[0]).toBe(bodies[1]);
   await page.getByRole("link", { name: "العودة إلى متاجري" }).click();
-  await expect(page).toHaveURL(/\/ar\/app$/);
+  await expect(page).toHaveURL(merchantLanding("ar"));
 
   const response = await page.goto(`/en/app/stores/${otherStoreId}`);
   expect(response?.status()).toBe(404);
@@ -817,16 +816,16 @@ test("WEB-01: unknown and other merchants' stores share one localized 404 with a
   await context.close();
 });
 
-test("WEB-01: the store list uses the localized store name with a fallback", async ({ page }) => {
+test("Starter: direct home uses the localized store name with a fallback", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-f@example.test", "ar");
-  await expect(page.locator(".store-card h2")).toHaveText("متجر و");
+  await expect(page.locator(".store-header-name")).toHaveText("متجر و");
   await page.goto("/en/app");
-  await expect(page.locator(".store-card h2")).toHaveText("Store F");
+  await expect(page.locator(".store-header-name")).toHaveText("Store F");
   // A brand-new store without localized names falls back to the base name.
   await page.context().clearCookies();
   await login(page, "merchant-c@example.test", "ar");
-  await expect(page.locator(".store-card h2")).toHaveText(/Store C|متجر ج/);
+  await expect(page.locator(".store-header-name")).toHaveText(/Store C|متجر ج/);
 });
 
 test("WEB-01: Telegram opens with the store bot and a labelled link state", async ({ page }) => {

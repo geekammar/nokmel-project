@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { merchantReadCopy } from "../../src/i18n/merchant-read";
@@ -26,7 +27,7 @@ async function waitForHydration(page: Page) {
 async function login(page: Page, email: string, locale: "ar" | "en") {
   await page.goto(`/${locale}/login`);
   await submitLogin(page, email, locale);
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(merchantLanding(locale));
 }
 
 async function submitLogin(page: Page, email: string, locale: "ar" | "en") {
@@ -55,8 +56,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   // the base name; seeded Arabic names map from the English ones.
   const arabic = arabicStoreNames[name];
   const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
-  await page.locator(".store-card", { hasText: label })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await openMerchantStore(page, label);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForNav(page);
 }
@@ -77,6 +77,7 @@ async function expectNoHorizontalScroll(page: Page, width: number) {
 test("the shell shows store identity and four named destinations with aria-current", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-a@example.test", "en");
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[a-f0-9-]+$/);
   await openStore(page, "Store A", "en");
 
   // Store identity stays in the shell; the route heading names the destination.
@@ -91,17 +92,9 @@ test("the shell shows store identity and four named destinations with aria-curre
   }
   await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByText("Switch store", { exact: true })).toBeVisible();
-  await expect(page.locator(".store-switcher-list")).toBeHidden();
+  await expect(page.locator(".store-switcher")).toHaveCount(0);
   await expect(page.locator(".store-account-actions")).toBeHidden();
-  const storeSwitcher = page.locator(".store-switcher summary");
-  await storeSwitcher.focus();
-  await storeSwitcher.press("Enter");
-  const currentStoreLink = page.locator(".store-switcher-list a[aria-current=page]");
-  await expect(currentStoreLink).toContainText("Store A");
-  await expect(currentStoreLink).toContainText("Active");
-  await expect(currentStoreLink).toHaveAttribute("href", new RegExp(`/app/stores/${storeIdOf(page)}$`));
-  await expect(page.locator(".store-switcher-list .store-switcher-back")).toHaveAttribute("href", "/en/app");
+  await expect(page.locator(".store-card")).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");
 
   // Navigation moves aria-current and the destination renders its own heading.

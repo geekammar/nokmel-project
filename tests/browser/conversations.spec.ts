@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
@@ -63,12 +64,11 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   const submit = page.getByRole("button", { name: copy.signIn });
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expectSettled(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expectSettled(page).toHaveURL(merchantLanding(locale));
 }
 
 async function openStore(page: Page, name: string, locale: "ar" | "en") {
-  const card = page.locator(".store-card", { hasText: name });
-  await card.getByRole("link", { name: labels[locale].openStore }).click();
+  await openMerchantStore(page, name);
   await expectSettled(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await page.waitForFunction(() => {
     const root = document.querySelector(".store-nav");
@@ -536,9 +536,8 @@ test("R08: the Conversations shortcut stays private and resolves only eligible s
     });
     expect((await (await page.request.get(arabic)).json()).shortcuts).toEqual(arOrders);
     await page.goto(shortcut);
-    await expectSettled(page).toHaveURL("/ar/app");
-    await expect(page.locator(".store-card")).toHaveCount(1);
-    await expect(page.locator(".store-card")).toContainText("Outside shortcut pilot fixture");
+    await expectSettled(page).toHaveURL(`/ar/app/stores/${outside}`);
+    await expect(page.locator(".store-header-name")).toHaveText("Outside shortcut pilot fixture");
     await page.goto(`/ar/app/stores/${outside}/conversations`);
     await expect(page.getByRole("heading", { name: "المحادثات غير مفعّلة لهذا المتجر." })).toBeVisible();
     expect((await page.request.get(`/api/stores/${outside}/conversations`)).status()).toBe(404);

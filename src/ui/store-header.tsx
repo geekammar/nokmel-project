@@ -47,6 +47,7 @@ export function StoreHeader({
   accountLabel: string;
   switchStoreLabel: string;
 }) {
+  const canSwitchStore = storeName !== null && stores.length > 1;
   const other = locale === "ar" ? "en" : "ar";
   const accountActions = (
     <>
@@ -71,7 +72,7 @@ export function StoreHeader({
     </>
   );
   return (
-    <header className="store-header">
+    <header className={canSwitchStore ? "store-header" : "store-header store-header-single"}>
       <StoreHeaderMenuBehavior />
       <Link className="store-header-brand" href={`/${locale}/app`} aria-label={copy.brand}>
         <span className="store-header-mark" aria-hidden="true">
@@ -95,7 +96,7 @@ export function StoreHeader({
           </span>
         ) : <Link className="store-header-back" href={`/${locale}/app`}>{backToStores}</Link>}
       </p>
-      {storeName !== null ? (
+      {canSwitchStore ? (
         <details className="store-switcher">
           <summary aria-label={switchStoreLabel} title={switchStoreLabel}><span className="store-switcher-label">{switchStoreLabel}</span><span className="store-switcher-chevron" aria-hidden="true" /></summary>
           <nav className="store-switcher-list" aria-label={switchStoreLabel}>

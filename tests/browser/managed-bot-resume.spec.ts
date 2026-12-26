@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Request } from "@playwright/test";
@@ -31,7 +32,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
   await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(merchantLanding(locale));
 }
 
 const arabicStoreNames: Record<string, string> = {
@@ -48,8 +49,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   // the base name; seeded Arabic names map from the English ones.
   const arabic = arabicStoreNames[name];
   const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
-  await page.locator(".store-card", { hasText: label })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await openMerchantStore(page, label);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   // The home destination has no channel panel anymore (UX-02); wait for the
   // shared shell instead.
@@ -526,7 +526,7 @@ test("a crafted next parameter never opens an external destination", async ({ br
     await page.getByLabel("Email").fill("owner-a@example.test");
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/en\/app$/);
+    await expect(page).toHaveURL(merchantLanding("en"));
     await context.close();
   }
 });
@@ -964,6 +964,8 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     // the store list behind the shared switcher disclosure on workspace pages.
     await page.locator("details.store-switcher > summary").click();
     await page.locator(".store-switcher-list").getByRole("link", { name: "My stores", exact: true }).click();
+    await page.waitForURL("**/en/app");
+    await expect(page.locator(".store-card", {hasText: "Store D"})).toBeVisible();
     await openStore(page, "Store D", "en");
     await openTelegramSettings(page, "en");
     await expect(state).toContainText("Not set up (optional)");

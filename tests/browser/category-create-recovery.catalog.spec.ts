@@ -1,3 +1,4 @@
+import { merchantStorePath } from "./fixtures/merchant-landing";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { CATEGORY_CREATE_EXPECTED_HEADER, CATEGORY_CREATE_RECEIPT_HEADER, CATEGORY_CREATE_TAB_PREFIX } from "../../src/shared/category-create-recovery";
@@ -17,9 +18,7 @@ async function enterStore(page: Page, locale: "en" | "ar") {
     data: { email: "merchant-h@example.test", password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple", locale },
   })).status()).toBe(200);
   await page.goto(`/${locale}/app`, { waitUntil: "domcontentloaded" });
-  const link = page.locator(".store-card").filter({ hasText: /Store H|متجر ح/ })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" });
-  const path = await link.getAttribute("href");
+  const path = await merchantStorePath(page, /Store H|متجر ح/);
   expect(path).toMatch(/\/app\/stores\/[a-f\d-]+$/);
   return { path: path!, endpoint: `/api/stores/${path!.split("/").at(-1)}/categories` };
 }

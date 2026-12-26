@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { Database } from "@/db/types";
 import { invitationRecipientProofs, invitations, memberships, stores, users } from "@/db/schema";
 import { appendAdministrativeAudit } from "@/modules/administrative-audit";
@@ -119,6 +119,15 @@ export async function acceptInvitation(
         .where(and(eq(memberships.storeId, store.id), eq(memberships.userId, user.id)))
         .limit(1);
       if (existingMembership) throw new AppError("membership_exists", 409);
+
+      // The normalized email lock above serializes every invitation redemption for
+      // this account, including two invitations to different stores. Existing
+      // store data is not changed. An active membership in a suspended or draft
+      // store also occupies the single Starter slot.
+      const [otherActiveStore] = await tx.select({ id: memberships.id }).from(memberships)
+        .where(and(eq(memberships.userId, user.id), eq(memberships.status, "active"), ne(memberships.storeId, store.id)))
+        .limit(1);
+      if (otherActiveStore) throw new AppError("starter_store_limit", 409);
 
       await tx.insert(memberships).values({
         storeId: store.id,

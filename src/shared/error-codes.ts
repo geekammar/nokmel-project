@@ -19,6 +19,7 @@ export const errorCodes = [
   "invitation_proof_invalid",
   "invitation_proof_unavailable",
   "membership_exists",
+  "starter_store_limit",
   "store_inactive",
   "store_suspended",
   "store_not_ready",

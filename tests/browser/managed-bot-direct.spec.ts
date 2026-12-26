@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { mkdirSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
@@ -22,7 +23,7 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   await page.getByLabel(ar ? "البريد الإلكتروني" : "Email").fill(email);
   await page.getByLabel(ar ? "كلمة المرور" : "Password").fill(password);
   await page.getByRole("button", { name: ar ? "تسجيل الدخول" : "Sign in" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(merchantLanding(locale));
 }
 
 const arabicStoreNames: Record<string, string> = {
@@ -39,8 +40,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   // the base name; seeded Arabic names map from the English ones.
   const arabic = arabicStoreNames[name];
   const label = locale === "ar" && arabic ? new RegExp(`${name}|${arabic}`) : name;
-  await page.locator(".store-card", { hasText: label })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" }).click();
+  await openMerchantStore(page, label);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await waitForHydration(page);
 }

@@ -149,3 +149,13 @@
 @media (max-width: 21rem) {
   [lang="en"] .store-header-wordmark { display: none; }
 }
+
+/* Starter: a single store needs no switcher column or compressed wordmark. */
+.store-header-single { grid-template-columns: auto minmax(0, 1fr) auto; }
+@media (max-width: 47.99rem) {
+  .store-header-single { grid-template-columns: minmax(0, 1fr) max-content; }
+  .store-header-single .store-account-menu { grid-column: 2; }
+}
+@media (max-width: 21rem) {
+  [lang="en"] .store-header-single .store-header-wordmark { display: inline; }
+}
