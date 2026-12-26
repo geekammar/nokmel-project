@@ -40,7 +40,6 @@ import {
   renderChannelView,
   renderQuantityNavigation,
   renderPaymentAcknowledgement,
-  renderWalletInstructions,
   truncateTelegramText,
   type RenderedChannelView,
 } from "./render-telegram";
@@ -754,19 +753,13 @@ async function deliverPaymentInstructions(
     await markUpdate(db, update, "processed", undefined, now);
     return;
   }
-  const order = await paymentOrderForUpdate(db, connection, update);
-  const storefront = await getPublicStorefront(db, connection.storeId);
-  const rendered = renderWalletInstructions(order, {
-    locale: buyerSession.locale,
-    revision: buyerSession.navigationRevision,
-    labels: resolveStorefrontLabels(storefront.storefrontLabelOverrides, buyerSession.locale),
-  });
+  // The durable wallet instructions were sent on order confirmation.
+  // Starting proof entry (including from an older receipt) only needs a prompt.
+  await paymentOrderForUpdate(db, connection, update);
   await provider.sendMessage({
     token: botTokenFor(connection),
     chatId: update.telegramChatId,
-    text: rendered.text,
-    entities: rendered.entities,
-    keyboard: rendered.keyboard,
+    text: copy.senderPhonePrompt,
   });
   await markUpdate(db, update, "processed", undefined, now);
 }
