@@ -1,6 +1,5 @@
-import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import type { Database } from "@/db/types";
-import { conversationsEnabled } from "@/modules/conversations";
+import { blocksConversationTransport, conversationsEnabled } from "@/modules/conversations";
 import { AppError, assertUuid } from "@/modules/identity";
 import { activeManagedOwner } from "../managed-bot-binding";
 import { decryptChannelSecret } from "../secret-box";
@@ -20,7 +19,7 @@ export async function updateConversationPairing(
 ) {
   const { storeId, ownerUserId, body } = input;
   if (!conversationsEnabled(storeId)) throw new AppError("not_found", 404);
-  if (isProtectedRenderStaging()) throw new AppError("linking_disabled", 503);
+  if (blocksConversationTransport()) throw new AppError("linking_disabled", 503);
   if (!(await activeManagedOwner(db, storeId, ownerUserId))) throw new AppError("forbidden", 403);
   const owner = { storeId, ownerUserId };
   const action = body.action;

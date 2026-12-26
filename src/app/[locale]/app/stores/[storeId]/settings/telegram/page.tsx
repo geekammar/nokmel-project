@@ -1,5 +1,4 @@
 import { allowsStagingManagedOwner, hasStageManagedPolicy } from "@/shared/staging-managed";
-import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -16,7 +15,7 @@ import {
   loadConversationRouteReadiness,
   managedBotsEnabled,
 } from "@/modules/channels";
-import { conversationsEnabled } from "@/modules/conversations";
+import { blocksConversationTransport, conversationsEnabled } from "@/modules/conversations";
 import { ConversationPairing } from "@/ui/conversation-pairing";
 import { SettingsNavigationRow } from "@/ui/dashboard-primitives";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
@@ -67,7 +66,7 @@ export default async function MerchantTelegramSettingsPage({
     storeStatus = settings.access.storeStatus;
     viewer = !isMerchantWriter(settings.access.role);
     const conversationsApplicable =
-      !isProtectedRenderStaging() && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
+      !blocksConversationTransport() && isStoreOwner && storeStatus === "active" && conversationsEnabled(storeId);
     const [nextChannelStatus, nextConversationReadiness] = await Promise.all([
       getTelegramChannelStatus(db, principal, storeId),
       conversationsApplicable ? loadConversationRouteReadiness(db, storeId, undefined, principal.userId) : Promise.resolve(null),
