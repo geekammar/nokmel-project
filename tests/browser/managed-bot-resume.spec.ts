@@ -440,6 +440,43 @@ test("an unlinked store points to the existing creation action and offers no sha
   await expectNoHorizontalScroll(page, 360);
 });
 
+// An Android UA is enough to test the actual app-targeted retry link in the
+// ordinary desktop CI browser. No real provider or Telegram app is invoked.
+for (const purpose of ["storefront", "merchant"] as const) {
+  test(`Android ${purpose} start keeps a single resumable official-app link`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 15)" });
+    });
+    const username = purpose === "storefront" ? "fixturestore_bot" : "fixturemerchant_bot";
+    const challenge = "android_fixture_123";
+    const attempt = {
+      id: randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      managerLink: `https://t.me/${username}?start=${challenge}`,
+      telegramUserId: null, telegramUsername: null, botUsername: null,
+    };
+    let starts = 0;
+    await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const { action } = route.request().postDataJSON();
+      if (action === "start") starts += 1;
+      await route.fulfill({ json: { attempt: starts > 0 ? attempt : null } });
+    });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, "Store D", "en");
+    await openTelegramSettings(page, "en");
+    const create = page.getByRole("button", { name: purpose === "storefront" ? "Create storefront bot" : "Connect Merchant Assistant" });
+    await create.click();
+    const fallback = page.locator(`a.button[href^="intent://resolve?domain=${username}&start=${challenge}"]`);
+    await expect(fallback).toBeVisible();
+    await expect(fallback).toHaveAttribute("href", /#Intent;scheme=tg;package=org\.telegram\.messenger;S\.browser_fallback_url=/);
+    expect(starts).toBe(1);
+    await page.reload();
+    await waitForHydration(page);
+    await expect(fallback).toBeVisible();
+    expect(starts).toBe(1);
+  });
+}
+
 test("a created merchant bot shows the next linking step, not a connection", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "owner-a@example.test", "ar");
