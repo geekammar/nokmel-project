@@ -1,3 +1,4 @@
+import { merchantStorePath } from "./fixtures/merchant-landing";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
@@ -18,10 +19,7 @@ async function openQuickProduct(page: Page, locale: "ar" | "en" = "ar") {
   });
   expect(result.ok()).toBe(true);
   await page.goto(`/${locale}/app`);
-  const href = await page
-    .locator(".store-card", { hasText: /Store A|متجر أ/ })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" })
-    .getAttribute("href");
+  const href = await merchantStorePath(page, /Store A|متجر أ/);
   if (!href) throw Error("Missing synthetic store");
   await page.goto(href + "/products?new=1");
 }
