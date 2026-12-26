@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { allDiscoveryStoresEnabled, blocksConversationTransport, conversationsEnabled } from "../../src/modules/conversations/availability";
 import { NextRequest } from "next/server";
 import { proxy } from "../../src/proxy";
 import { acceptsStagingTelegramDirectCandidate, allowsStagingManagedOwner, stagingManagedEnrollment } from "../../src/shared/staging-managed";
@@ -132,4 +133,32 @@ test("discovery manager setup uses the existing direct ingress probes", async ()
     .map(p => [p.name, p.expectStatus, p.edgeProof])).toEqual([
     ["wrong-secret-hidden",404,null], ["missing-secret-hidden",404,null], ["valid-secret-admitted",200,null],
   ]);
+});
+
+test("Discovery conversations are self-serve for both stores; legacy pilot flags are not required", () => {
+  configureDiscovery();
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", "");
+  expect(allDiscoveryStoresEnabled()).toBe(true);
+  expect(blocksConversationTransport()).toBe(false);
+  expect(conversationsEnabled(store)).toBe(true);
+  expect(conversationsEnabled(owner)).toBe(true);
+  expect(conversationsEnabled("invalid")).toBe(false);
+});
+test.each([
+  ["NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "direct-test"],
+  ["NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true"],
+  ["NOKMEL_STAGING_SYNTHETIC_CONVERSATION_STORE_ID", store],
+  ["RENDER_SERVICE_ID", "srv-other"],
+  ["NOKMEL_STAGING_MANAGED_BOTS_ENABLED", "false"],
+  ["TELEGRAM_MANAGED_BOTS_ENABLED", "false"],
+  ["NOKMEL_STAGING_MANAGED_STORE_ID", store],
+])("Conversation transport rejects non-Discovery Stage configuration: %s", (key, value) => {
+  configureDiscovery();
+  vi.stubEnv("CONVERSATIONS_ENABLED", "false");
+  vi.stubEnv("CONVERSATIONS_PILOT_STORE_IDS", "");
+  vi.stubEnv(key, value);
+  expect(allDiscoveryStoresEnabled()).toBe(false);
+  expect(blocksConversationTransport()).toBe(true);
+  expect(conversationsEnabled(store)).toBe(false);
 });

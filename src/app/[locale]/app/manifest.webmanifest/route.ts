@@ -1,5 +1,5 @@
 import { database } from "@/db/client";
-import { allPreviewStoresEnabled, conversationPilotStores, conversationsEnabled } from "@/modules/conversations";
+import { allDiscoveryStoresEnabled, allPreviewStoresEnabled, conversationPilotStores, conversationsEnabled } from "@/modules/conversations";
 import { listStoresForMerchant } from "@/modules/stores";
 import { optionalPageSession } from "../../_lib/page-session";
 import { isLocale } from "@/i18n/locale";
@@ -16,7 +16,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/[locale]
   ];
   // Shortcuts never contain an account or store ID. Even if an OS retains an
   // old shortcut across signout, its destination rechecks current eligibility.
-  if (allPreviewStoresEnabled() || conversationPilotStores().length > 0) {
+  if (allDiscoveryStoresEnabled() || allPreviewStoresEnabled() || conversationPilotStores().length > 0) {
     const actor = await optionalPageSession();
     if (actor && (await listStoresForMerchant(database(), actor)).some(store => conversationsEnabled(store.id))) {
       shortcuts.push({ name: locale === "ar" ? "المحادثات" : "Conversations", url: scope + "/shortcuts/conversations" });

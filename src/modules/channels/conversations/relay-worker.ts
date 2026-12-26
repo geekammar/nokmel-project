@@ -6,7 +6,7 @@ import {
 } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import {
-  allPreviewStoresEnabled, claimDelivery, completeDelivery, conversationPilotStores, conversationsEnabled,
+  allPreviewStoresEnabled, blocksConversationTransport, claimDelivery, completeDelivery, conversationPilotStores, conversationsEnabled,
   listStoresWithDueDeliveries, startDelivery, type DeliveryClaim,
 } from "@/modules/conversations";
 import { loadBuyerSession } from "../buyer-session";
@@ -181,7 +181,7 @@ export type ScheduleConversationDelivery = (task: () => Promise<void>) => void;
 export async function deliverTelegramConversationMessage(
   db: Database, provider: TelegramProvider, storeId: string, messageId: string,
 ) {
-  if (isProtectedRenderStaging() || !conversationsEnabled(storeId)) return;
+  if (blocksConversationTransport() || !conversationsEnabled(storeId)) return;
   try {
     for (let index = 0; index < 2; index++) {
       const job = await claimDelivery(db, { storeId, messageId });

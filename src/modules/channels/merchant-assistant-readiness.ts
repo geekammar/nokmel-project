@@ -1,8 +1,7 @@
-import { isProtectedRenderStaging } from "@/shared/staging-conversations";
 import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { managedBotAttempts } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { conversationsEnabled } from "@/modules/conversations";
+import { blocksConversationTransport, conversationsEnabled } from "@/modules/conversations";
 import { assertUuid, requireMerchantWorkspaceAccess, type Principal } from "../identity";
 import { getNotificationDeliveryOverview, type NotificationDeliveryOverview } from "../notifications";
 import {
@@ -108,7 +107,7 @@ export async function getMerchantAssistantOverview(
   const access = await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
   const featureEnabled = conversationsEnabled(storeId);
   const conversationsApplicable =
-    !isProtectedRenderStaging() && access.role === "owner" && access.storeStatus === "active" && featureEnabled;
+    !blocksConversationTransport() && access.role === "owner" && access.storeStatus === "active" && featureEnabled;
 
   const [overview, eligibility, liveManagedRows, conversationReadiness] = await Promise.all([
     getNotificationDeliveryOverview(db, actor, storeId, now),
