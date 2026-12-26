@@ -15,11 +15,25 @@ export function telegramBotDestination(raw: string, userAgent: string, returnUrl
   return `intent://resolve?${query}#Intent;scheme=tg;package=org.telegram.messenger;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
 }
 
-export function openTelegramBot(raw: string): boolean {
+/** Use the same validated destination for both automatic navigation and the
+ * actual fallback anchor, so even a direct tap never hands Android a generic
+ * t.me URL that Telegram X can claim. */
+export function telegramBotHref(raw: string): string | null {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return null;
   const fallback = new URL(window.location.href);
   fallback.searchParams.delete("return");
-  const destination = telegramBotDestination(raw, navigator.userAgent, fallback.href);
+  return telegramBotDestination(raw, navigator.userAgent, fallback.href);
+}
+
+export function openTelegramBot(raw: string): boolean {
+  const destination = telegramBotHref(raw);
   if (!destination) return false;
   window.location.assign(destination);
   return true;
+}
+
+/** A user-initiated start opens the Android app immediately. Desktop retains
+ * the continuation link; status reads never call this function. */
+export function openNewManagedBotAttempt(raw: string | null): boolean {
+  return !!raw && typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent) && openTelegramBot(raw);
 }
