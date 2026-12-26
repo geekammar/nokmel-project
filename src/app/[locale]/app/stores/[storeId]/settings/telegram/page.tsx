@@ -138,10 +138,10 @@ export default async function MerchantTelegramSettingsPage({
         owner={isStoreOwner}
         approved={notificationBotApproved}
         disabled={readOnly}
+        conversationSettings={conversationReadiness ? (
+          <ConversationPairing key={storeId} csrf={csrf} locale={locale} readiness={conversationReadiness} storeId={storeId} />
+        ) : null}
       />
-      {conversationReadiness ? (
-        <ConversationPairing csrf={csrf} locale={locale} readiness={conversationReadiness} storeId={storeId} />
-      ) : null}
       {/* The closed TG-01 experiment stays available but after the expected
           linking actions, so each destination opens with its main action. */}
       {directStorefront || directMerchant ? (

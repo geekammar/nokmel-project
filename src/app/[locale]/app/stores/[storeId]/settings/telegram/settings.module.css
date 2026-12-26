@@ -36,3 +36,23 @@
 .page :global(.notification-panel .notification-details[open] summary::after) {
   content: "⌃";
 }
+
+.page :global(#conversation-pairing) {
+  scroll-margin-block-start: 1rem;
+}
+.page :global(.conversation-pairing > summary::after) {
+  content: "⌄";
+  margin-inline-start: auto;
+}
+.page :global(.conversation-pairing[open] > summary::after) {
+  content: "⌃";
+}
+.page :global(.conversation-route) {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.85rem;
+  min-inline-size: 0;
+}
+.page :global(.conversation-route h3),
+.page :global(.conversation-route p) {
+  margin: 0;
+}

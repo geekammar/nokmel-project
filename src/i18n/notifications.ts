@@ -171,7 +171,7 @@ export type NotificationsCopy = {
 
 const ar: NotificationsCopy = {
   title: "إشعارات المتجر",
-  description: "تنبيهات الطلبات والتحويلات ورسائل العملاء على تيليجرام.",
+  description: "استقبل تنبيهات الطلبات والتحويلات على تيليجرام، ويمكنك تفعيل رسائل العملاء.",
   assistantLabel: "مساعد متجرك",
   optionalNote: "الربط اختياري، ومتجرك يعمل بدونه.",
   dashboardNote: "ربط البوت أو اختبار سابق لا يؤكد وحده جاهزية تسليم الإشعارات. يعرض هذا القسم ما يثبته رد الخادم فقط.",
@@ -251,7 +251,7 @@ const ar: NotificationsCopy = {
   conversationsTesting: "جارٍ الإرسال…",
   conversationsUntestedNote: "يلزم اختبار محادثات ناجح على النسخة الحالية قبل استقبال المحادثات.",
   conversationsReuseHint: "الربط الحالي الموثّق والاختبار الأخير الناجح يكفيان لتفعيل المحادثات بخطوة واحدة.",
-  conversationsPairHint: "أكمل الاقتران الآمن للمساعد من إعدادات «استقبال محادثات العملاء» بالأسفل.",
+  conversationsPairHint: "إعداد استقبال رسائل العملاء",
   conversationsFailed: "تعذّر الحفظ. تحقق من الربط الحالي أو استخدم الاقتران الآمن بالأسفل.",
   conversationsHints: {
     not_configured: "اربط مساعد التاجر أولًا ثم عدّ إلى هنا.",
@@ -354,7 +354,7 @@ const ar: NotificationsCopy = {
 
 const en: NotificationsCopy = {
   title: "Store notifications",
-  description: "Order and payment alerts, plus customer messages, in Telegram.",
+  description: "Receive order and payment alerts in Telegram. You can also enable customer messages.",
   assistantLabel: "Merchant Assistant",
   optionalNote: "Optional — your store works without it.",
   dashboardNote: "A connected bot or a past test does not by itself confirm notification delivery. This panel reports only the evidence returned by the server.",
@@ -434,7 +434,7 @@ const en: NotificationsCopy = {
   conversationsTesting: "Sending…",
   conversationsUntestedNote: "A successful conversation test on the current generation is required before conversations are delivered.",
   conversationsReuseHint: "Your current verified link and the latest successful test are enough to enable conversations in one step.",
-  conversationsPairHint: "Finish secure assistant pairing from the customer conversation settings below.",
+  conversationsPairHint: "Set up customer message delivery",
   conversationsFailed: "Could not save the change. Check the current link or use secure pairing below.",
   conversationsHints: {
     not_configured: "Connect the merchant assistant first, then return here.",

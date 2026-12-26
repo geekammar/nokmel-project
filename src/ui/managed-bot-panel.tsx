@@ -25,7 +25,7 @@ const STATUS_TIMEOUT_MS = 15_000;
 const labels = {
   ar: {
     storefront: "إنشاء بوت المتجر",
-    merchant: "ربط مساعد متجرك",
+    merchant: "إنشاء بوت مساعد التاجر",
     open: "متابعة في Telegram",
     waiting: "اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.",
     link: "فتح البوت وتأكيد الربط",
@@ -50,7 +50,7 @@ const labels = {
   },
   en: {
     storefront: "Create storefront bot",
-    merchant: "Connect Merchant Assistant",
+    merchant: "Create Merchant Assistant",
     open: "Continue in Telegram",
     waiting: "Tap Start in Telegram, create the bot with the suggested username, then return here.",
     link: "Open bot and verify",
