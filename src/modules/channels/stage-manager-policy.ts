@@ -33,10 +33,13 @@ export function operatorWindow(now = Date.now()) {
       e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true") return deny();
   if (mode === "register") {
     const scope = stagingManagedEnrollment();
-    if (scope?.mode !== "direct-test" || scope.storeId !== managerStage.store || scope.ownerId !== owner ||
-        e.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" || scope.origin !== managerStage.origin ||
+    if (!scope || e.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" || scope.origin !== managerStage.origin) return deny();
+    // Discovery has persistent ingress. This short Founder window authorizes
+    // only initial manager setup, never individual merchant/buyer activity.
+    if (scope.mode !== "discovery" && (scope.mode !== "direct-test" ||
+        scope.storeId !== managerStage.store || scope.ownerId !== owner ||
         approved < Number(strictDirectTimestamp(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT)) ||
-        end > Number(strictDirectTimestamp(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT))) return deny();
+        end > Number(strictDirectTimestamp(e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT)))) return deny();
   } else if (requestsDirectStagingTelegram() || e.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE !== undefined ||
       e.NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID !== undefined || e.NOKMEL_STAGING_MANAGED_BOTS_ENABLED !== "false" ||
       e.TELEGRAM_MANAGED_BOTS_ENABLED !== "false" || stagingManagedEnrollment()) return deny();
