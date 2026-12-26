@@ -78,6 +78,7 @@ import {
 import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
 import { enqueueMerchantEventTx } from "../../src/modules/notifications";
+import { canDownloadDiscoveryPaymentProof } from "../../src/modules/channels/staging-telegram-transport";
 import { scheduleStagingOrderPlacedAlert } from "../../src/modules/channels/staging-order-alerts";
 import { closeDatabase } from "../../src/db/client";
 import { POST as webhookRoute } from "../../src/app/api/channels/telegram/[connectionId]/webhook/route";
@@ -3049,12 +3050,24 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(buyer.session.paymentStep).toBe("proof");
 
   const proofUpdate = nextUpdateId();
+  const download = provider.downloadFile.bind(provider);
+  const downloadProof = vi.spyOn(provider, "downloadFile").mockImplementation(async input => {
+    const botId = BOT_A.id;
+    expect(await canDownloadDiscoveryPaymentProof(db, tenant.storeId, botId, input.fileId)).toBe(true);
+    expect(await canDownloadDiscoveryPaymentProof(db, randomUUID(), botId, input.fileId)).toBe(false);
+    expect(await canDownloadDiscoveryPaymentProof(db, tenant.storeId, BOT_B.id, input.fileId)).toBe(false);
+    expect(await canDownloadDiscoveryPaymentProof(db, tenant.storeId, botId, "unrelated-file")).toBe(false);
+    return download(input);
+  });
   expect(await webhook(
     tenant.connectionId,
     tenant.secret,
     privateMessage({ updateId: proofUpdate, from: "500002", media: true }),
     provider,
   )).toBe("processed");
+  expect(downloadProof).toHaveBeenCalledTimes(1);
+  downloadProof.mockRestore();
+  expect(await canDownloadDiscoveryPaymentProof(db, tenant.storeId, BOT_A.id, "fixture-photo")).toBe(false);
   const [shot] = await db
     .select()
     .from(manualPaymentEvidence)

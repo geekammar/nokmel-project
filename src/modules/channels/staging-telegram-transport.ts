@@ -1,7 +1,8 @@
 import { allowChildCleanupCall,type ChildTarget } from "./stage-child-cleanup";
 import { isManagerIdentity, isStageManager } from "./manager-identities";
 import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
-import { channelBuyers, channelConnections, managedBotAttempts, notificationBots } from "@/db/schema";
+import { channelBuyers, channelConnections, channelUpdates, managedBotAttempts, notificationBots, orders } from "@/db/schema";
+import type { Executor } from "@/db/types";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { founderStageManagerPair, managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
@@ -10,6 +11,45 @@ import { stagingChildBinding, stagingChildProof } from "./staging-managed-proof"
 
 const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "editMessageMedia", "deleteMessage"]);
 const readMethods = new Set(["getMe", "getWebhookInfo"]);
+
+/** Only an authenticated, currently leased wallet-proof update may authorize
+ * downloading its exact Telegram file from its active storefront bot. The
+ * normal payment service still validates and deduplicates the evidence. */
+export async function canDownloadDiscoveryPaymentProof(
+  db: Executor, storeId: string, botId: string, fileId: unknown,
+): Promise<boolean> {
+  if (typeof fileId !== "string" || !fileId || fileId.length > 512) return false;
+  const [proof] = await db.select({ updateId: channelUpdates.updateId }).from(channelUpdates)
+    .innerJoin(channelConnections, and(
+      eq(channelConnections.id, channelUpdates.connectionId),
+      eq(channelConnections.storeId, channelUpdates.storeId),
+      eq(channelConnections.providerBotId, channelUpdates.providerBotId),
+      eq(channelConnections.status, "active"),
+    ))
+    .innerJoin(channelBuyers, and(
+      eq(channelBuyers.id, channelUpdates.buyerId),
+      eq(channelBuyers.storeId, channelUpdates.storeId),
+      eq(channelBuyers.connectionId, channelUpdates.connectionId),
+      eq(channelBuyers.providerBotId, channelUpdates.providerBotId),
+      eq(channelBuyers.providerUserId, channelUpdates.telegramChatId),
+    ))
+    .innerJoin(orders, and(
+      eq(orders.id, channelUpdates.paymentOrderId),
+      eq(orders.storeId, channelUpdates.storeId),
+      eq(orders.buyerId, channelBuyers.id),
+      eq(orders.paymentMethod, "manual_wallet"),
+    ))
+    .where(and(
+      eq(channelUpdates.storeId, storeId),
+      eq(channelUpdates.providerBotId, botId),
+      eq(channelUpdates.kind, "browse"),
+      eq(channelUpdates.status, "delivering"),
+      eq(channelUpdates.notice, "payment_proof_media"),
+      eq(channelUpdates.paymentProofFileId, fileId),
+      gt(channelUpdates.leaseUntil, new Date()),
+    )).limit(1);
+  return Boolean(proof);
+}
 
 /** Last-mile enforcement: even mistaken callers cannot send old or out-of-scope
  * Stage credentials to Telegram, including through a background job. */
@@ -99,6 +139,9 @@ export async function assertStagingTelegramTransport(
     if (row && row.webhookUrl === scope.origin + prefix + row.id + "/webhook" &&
         payload.url === row.webhookUrl && payload.drop_pending_updates === false) return;
   }
+  if (method === "getFile" && scope.mode === "discovery" && purpose === "storefront" &&
+      Object.keys(payload).length === 1 &&
+      await canDownloadDiscoveryPaymentProof(db, binding.storeId, botId, payload.file_id)) return;
   if (childChatMethods.has(method)) {
     const actor = String(payload.chat_id);
     if (scope.mode !== "discovery") {
