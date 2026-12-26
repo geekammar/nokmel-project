@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { openProductDetails } from "./fixtures/product-details";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -32,14 +33,11 @@ async function login(page: Page, email: string) {
   });
   expect(response.status()).toBe(200);
   await page.goto("/en/app");
-  await expect(page).toHaveURL(/\/en\/app$/);
+  await expect(page).toHaveURL(merchantLanding("en"));
 }
 
 async function openStore(page: Page, name: string) {
-  const link = page.locator(".store-card", { hasText: name }).getByRole("link", { name: "Open store" });
-  const href = await link.getAttribute("href");
-  if (!href) throw new Error("The store card did not expose a destination.");
-  await page.goto(new URL(href, page.url()).toString(), { waitUntil: "domcontentloaded" });
+  await openMerchantStore(page, name);
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
   await page.waitForFunction(() => {
     const root = document.querySelector(".store-nav");
