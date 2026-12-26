@@ -81,3 +81,5 @@ export { updateConversationPairing } from "./conversations/pairing-settings";
 
 export { activeOperatorForPage, isManagerReadbackStage } from "./stage-manager-policy";
 export { parseManagerOperation, runStageManagerOperation } from "./stage-manager-operator";
+
+export { ensureDiscoveryManagerWebhook } from "./discovery-manager-webhook";

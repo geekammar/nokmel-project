@@ -34,6 +34,8 @@ const labels = {
     recoverHint: "تستأنف هذه الخطوة البوت نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
     recoverHintMerchant: "تستأنف هذه الخطوة المساعد نفسه المسجّل لهذا المتجر. لن يُنشأ بوت ثانٍ.",
     returnHint: "ارجع هنا بعد الإنشاء. إذا لم يفتح التطبيق، اضغط متابعة في Telegram.",
+    androidReturnHint: "ارجع هنا بعد الإنشاء، وسنتحقق من الربط تلقائيًا.",
+    retryOpen: "لم يفتح Telegram؟",
     accountHint: "أكد الحساب المعروض أدناه. اسم المستخدم وحده ليس إثباتًا للربط.",
     confirm: "اضغط «بدء» في Telegram بنفس حسابك، ثم ارجع لتأكيد الربط.",
     created: "البوت جاهز للتأكيد",
@@ -59,6 +61,8 @@ const labels = {
     recoverHint: "This resumes the same bot already recorded for this store. It will not create a second bot.",
     recoverHintMerchant: "This resumes the same assistant already recorded for this store. It will not create a second bot.",
     returnHint: "Return here after creation. If the app did not open, tap Continue in Telegram.",
+    androidReturnHint: "Return here after creation; we will check the connection automatically.",
+    retryOpen: "Telegram did not open?",
     accountHint: "Confirm the account shown below. A username alone is not proof of the connection.",
     confirm: "Tap Start in Telegram using the same account, then return to confirm.",
     created: "Bot ready to verify",
@@ -294,15 +298,20 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
       ) : attempt?.managerLink && !checkFailed && !attempt.expired ? (
         <>
           <p className="form-note">{purpose === "merchant" ? (locale === "ar" ? "اضغط بدء في Telegram ثم إنشاء البوت." : "Tap Start in Telegram, then Create Bot.") : copy.waiting}</p>
-          <p className="form-note">{copy.returnHint}</p>
+          <p className="form-note">{managerHref?.startsWith("intent:") ? copy.androidReturnHint : copy.returnHint}</p>
           {purpose === "merchant" ? <>
             {attempt.telegramUsername ? <p className="form-note" dir="ltr">@{attempt.telegramUsername}</p> : null}
             <p className="form-note">{locale === "ar" ? "يمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء عد إلى نكمل لتأكيد الحساب والبوت." : "You may edit the name and username. Return to Nokmel to confirm the account and bot."}</p>
-            <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button>
+            {!managerHref?.startsWith("intent:") ? <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button> : null}
           </> : null}
           <p className="form-note">{copy.officialApp}</p>
-          {managerHref ? (
-            <a className="button" href={managerHref} target={purpose === "storefront" && managerHref.startsWith("https://") ? "_blank" : undefined} rel="noreferrer">
+          {managerHref?.startsWith("intent:") ? (
+            <details key={attempt.id}>
+              <summary>{copy.retryOpen}</summary>
+              <a className="button button-secondary" href={managerHref} rel="noreferrer">{copy.open}</a>
+            </details>
+          ) : managerHref ? (
+            <a className="button" href={managerHref} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer">
               {copy.open}
             </a>
           ) : <p className="form-error" role="alert">{copy.checkFailed}</p>}

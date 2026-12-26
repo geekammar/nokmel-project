@@ -1,11 +1,11 @@
-import { allowsStagingManagedOwner } from "@/shared/staging-managed";
+import { allowsStagingManagedOwner, stagingManagedEnrollment } from "@/shared/staging-managed";
 import type { NextRequest } from "next/server";
 import { apiError, apiJson } from "@/http/api-response";
 import { merchantRequest } from "@/http/merchant-request";
 import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
-  createTelegramManagerProvider, createTelegramProvider, managedBotAttempt,
+  createTelegramManagerProvider, createTelegramProvider, managedBotAttempt, ensureDiscoveryManagerWebhook,
   managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink, prepareManagedMerchantRecovery,
 } from "@/modules/channels";
 
@@ -26,6 +26,11 @@ export async function POST(
     const input = { storeId, owner: principal, purpose };
     if (body.action === "status" || body.action === "start") {
       const attempt = await managedBotAttempt(db, { ...input, start: body.action === "start" });
+      // Only a successful, eligible owner's explicit start may restore a missing
+      // Discovery manager webhook. Status polling never contacts Telegram.
+      if (body.action === "start" && attempt?.managerLink && stagingManagedEnrollment()?.mode === "discovery") {
+        await ensureDiscoveryManagerWebhook(purpose);
+      }
       return apiJson({ attempt });
     }
     if (body.action === "recover-existing" && purpose === "merchant") {
