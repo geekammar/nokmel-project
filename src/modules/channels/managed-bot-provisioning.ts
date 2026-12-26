@@ -9,7 +9,7 @@ import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
 import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "./staging-invite-enrollment";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
-import { allowsStagingManagedOwner, hasStageManagedPolicy } from "@/shared/staging-managed";
+import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { startNotificationBotLink } from "./notification-bot";
 import {
@@ -257,7 +257,7 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   if (!attempt) throw new AppError("not_found", 404);
   assertOwner(attempt, input.owner.userId);
   if (!attempt.childBotId || !attempt.telegramUserId) throw new AppError("conflict", 409);
-  if (hasStageManagedPolicy() && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID) throw new AppError("forbidden", 403);
+  if (hasStageManagedPolicy() && stagingManagedEnrollment()?.mode !== "discovery" && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID) throw new AppError("forbidden", 403);
   if (!(await activeEnrolledManagedOwner(db, input.storeId, input.owner.userId))) {
     throw new AppError("forbidden", 403);
   }
