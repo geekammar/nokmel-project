@@ -2,17 +2,32 @@
 
 import { useState } from "react";
 import { postJson } from "./api";
+import { setupDiscoveryManagers } from "./discovery-manager-setup";
 import { FounderStepUp } from "./founder-step-up";
 import type { IdentityCopy } from "@/i18n/identity";
 
 type Plan={status:"planned";mode:"register"|"cleanup"|"child-cleanup";purpose:"storefront"|"merchant";username:string;
   pending:number;botId:string;sha:string;url:string;expiresAt:string;windowEnd:string;digest:string;nonce:string;confirmation:string};
-export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
-  storeId:string;mode:"register"|"cleanup"|"child-cleanup"|"status";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];
+export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors,discoverySetup=false}:{
+  storeId:string;mode:"register"|"cleanup"|"child-cleanup"|"status";locale:"ar"|"en";csrf:string;errors:IdentityCopy["errors"];discoverySetup?:boolean;
 }) {
   const ar=locale==="ar", [plan,setPlan]=useState<Plan|null>(null),[confirmation,setConfirmation]=useState("");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[mfa,setMfa]=useState(false);
   const endpoint="/api/admin/stores/"+storeId+"/telegram-operator";
+  const simpleSetup=discoverySetup && mode==="register";
+  const [verifiedManagers,setVerifiedManagers]=useState<Plan["purpose"][]>([]);
+  async function setup() {
+    if(busy || !simpleSetup) return;
+    setBusy(true);setNotice("");setMfa(false);setVerifiedManagers([]);
+    try {
+      await setupDiscoveryManagers(input=>postJson(endpoint,input,{csrf}),
+        purpose=>setVerifiedManagers(previous=>[...previous,purpose]));
+      setNotice(ar?"تمت تهيئة مديري Telegram والتحقق منهما.":"Both Telegram managers are configured and verified.");
+    } catch(e) {
+      if(e && typeof e==="object" && "code" in e && e.code==="mfa_step_up_required") setMfa(true);
+      setNotice(ar?"توقفت التهيئة. افحص الحالة قبل إعادة المحاولة.":"Setup stopped. Inspect status before retrying.");
+    } finally {setBusy(false);}
+  }
   async function submit(purpose:Plan["purpose"],action:"preflight"|"plan"|"apply") {
     if(busy || mode==="status") return;
     const previous=plan;
@@ -49,13 +64,17 @@ export function FounderStageManagerOperator({storeId,mode,locale,csrf,errors}:{
   }
   return <section className="panel" aria-labelledby="stage-telegram-ops"><h2 id="stage-telegram-ops">
     {ar?"عمليات مديري Telegram على Staging":"Staging Telegram manager operations"}
-  </h2><p>{mode==="status"?(ar?"عرض الحالة فقط":"Status only"):mode==="register"?(ar?"نافذة تسجيل معتمدة":"Approved registration window") :mode==="child-cleanup"?(ar?"تنظيف Webhook البوت الفرعي المحدد فقط؛ الاستقبال مغلق":"Child webhook cleanup only; ingress disabled"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
+  </h2><p>{mode==="status"?(ar?"عرض الحالة فقط":"Status only"):mode==="register"?(simpleSetup?(ar?"تهيئة للمنصة مرة واحدة؛ لا يحتاج كل متجر إلى هذا الإجراء.":"One-time platform setup; not required for each store."):(ar?"نافذة تسجيل معتمدة":"Approved registration window")) :mode==="child-cleanup"?(ar?"تنظيف Webhook البوت الفرعي المحدد فقط؛ الاستقبال مغلق":"Child webhook cleanup only; ingress disabled"):(ar?"تنظيف فقط؛ الاستقبال مغلق":"Cleanup only; ingress disabled")}</p>
+  {simpleSetup&&<div>
+    <button type="button" disabled={busy||verifiedManagers.length===2} onClick={()=>void setup()}>{busy?(ar?"جارٍ التحقق…":"Verifying…"):(ar?"تهيئة Telegram":"Set up Telegram")}</button>
+    {verifiedManagers.length>0&&<p role="status">{ar?"تم التحقق من ":"Verified "}{verifiedManagers.length}/2</p>}
+  </div>}
   {(["storefront","merchant"] as const).map(p=><div key={p}><h3>{mode==="child-cleanup"?(p==="storefront"?(ar?"بوت المتجر الفرعي":"Storefront child"):(ar?"بوت مساعد التاجر الفرعي":"Merchant assistant child")):p==="storefront"?"@Nokmelxyz_bot":"@Nokmelnotif_bot"}</h3>
     {mode!=="child-cleanup" && <button type="button" disabled={busy} onClick={()=>void readStatus(p)}>{ar?"الحالة والسجل":"Status and history"}</button>}
-    {mode!=="status" && <><button type="button" disabled={busy} onClick={()=>void submit(p,"preflight")}>{ar?"افحص فقط":"Inspect only"}</button>
+    {mode!=="status" && !simpleSetup && <><button type="button" disabled={busy} onClick={()=>void submit(p,"preflight")}>{ar?"افحص فقط":"Inspect only"}</button>
     <button type="button" disabled={busy} onClick={()=>void submit(p,"plan")}>{ar?"جهّز خطة دون تنفيذ":"Prepare without applying"}</button></>}
   </div>)}
-  {plan&&<div><p>{ar?"راجع العملية والهدف والنسخة وانتهاء الموافقة:":"Review operation, target, release and approval expiry:"}</p>
+  {!simpleSetup&&plan&&<div><p>{ar?"راجع العملية والهدف والنسخة وانتهاء الموافقة:":"Review operation, target, release and approval expiry:"}</p>
     <p dir="ltr">{plan.mode} · @{plan.username} ({plan.botId})<br/>{plan.url}<br/>{plan.sha}<br/>{plan.expiresAt} · {plan.windowEnd} · pending: {plan.pending} · drop pending: false<br/>{plan.digest}</p>
     <label>{ar?"اكتب للتأكيد: ":"Type to confirm: "}<bdi>{plan.confirmation}</bdi>
       <input value={confirmation} autoComplete="off" spellCheck={false} onChange={e=>setConfirmation(e.target.value)}/></label>
