@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { isDiscoveryStagingService } from "./staging-discovery";
 import { blocksTelegramDuringStagingSimulation, isProtectedRenderStaging } from "./staging-conversations";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -15,7 +16,8 @@ export function hasStageManagedPolicy(): boolean {
 
 /** A configured direct exception must never silently fall back to relay. */
 export function requestsDirectStagingTelegram(): boolean {
-  return process.env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE === "direct-test" ||
+  return process.env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE === "discovery" ||
+    process.env.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE === "direct-test" ||
     process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED !== undefined ||
     process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT !== undefined ||
     process.env.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT !== undefined;
@@ -40,10 +42,26 @@ export function validDirectApprovalWindow(env: NodeJS.ProcessEnv = process.env, 
     expires > now && expires > approvedAt && expires - approvedAt <= directMaxWindowMs;
 }
 
-export function stagingTelegramIngressMode(): "relay" | "direct-test" | null {
+export function stagingTelegramIngressMode(): "relay" | "direct-test" | "discovery" | null {
   const e = process.env;
   const mode = e.NOKMEL_STAGING_TELEGRAM_INGRESS_MODE ?? "relay";
   if (mode === "relay" && !requestsDirectStagingTelegram()) return mode;
+  if (mode === "discovery") {
+    // Discovery is an explicit Stage-only replacement, never a way to extend
+    // the old window or reuse a controlled checkout permit.
+    const legacyScope = [
+      "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED",
+      "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT",
+      "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT",
+      "NOKMEL_STAGING_MANAGED_STORE_ID", "NOKMEL_STAGING_MANAGED_OWNER_ID",
+      "NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID", "NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID",
+      "NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID", "NOKMEL_STAGING_TELEGRAM_EDGE_SECRET",
+    ];
+    return isDiscoveryStagingService() &&
+      e.NOKMEL_STAGING_BROWSER_ACCESS === "app-auth" &&
+      e.RENDER_SERVICE_ID === e.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID &&
+      legacyScope.every(key => e[key] === undefined) ? mode : null;
+  }
   if (mode !== "direct-test" || e.NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED !== "true" ||
       e.NODE_ENV !== "production" || !isProtectedRenderStaging() ||
       e.NOKMEL_STAGING_BROWSER_ACCESS !== "app-auth" ||
@@ -71,14 +89,16 @@ export function stagingManagedEnrollment() {
       !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(e.APP_ORIGIN ?? "") ||
       !origin || !/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
       (mode === "relay" ? (origin === e.APP_ORIGIN || !edgeSecret || !/^[A-Za-z0-9_-]{43,86}$/.test(edgeSecret)) : origin !== e.APP_ORIGIN) ||
-      !ownerTelegramId || !telegramId.test(ownerTelegramId) ||
-      !buyerTelegramId || !telegramId.test(buyerTelegramId) || buyerTelegramId === ownerTelegramId ||
+      (mode !== "discovery" && (!ownerTelegramId || !telegramId.test(ownerTelegramId) ||
+        !buyerTelegramId || !telegramId.test(buyerTelegramId) || buyerTelegramId === ownerTelegramId)) ||
       e.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true" ||
       e.TELEGRAM_STOREFRONT_MANAGER_TOKEN || e.TELEGRAM_MERCHANT_MANAGER_TOKEN ||
       (storeId && !uuid.test(storeId)) || (ownerId && !uuid.test(ownerId)) || Boolean(storeId) !== Boolean(ownerId)) return null;
+  if (mode === "discovery") return { storeId: undefined, ownerId: undefined, ownerTelegramId: undefined,
+    buyerTelegramId: undefined, origin, edgeSecret: undefined, mode } as const;
   // storeId/ownerId remain optional legacy pins for the isolated order-alert
   // fixture only. Enrollment and provisioning are database-scoped.
-  return {storeId, ownerId, ownerTelegramId, buyerTelegramId, origin, edgeSecret, mode};
+  return {storeId, ownerId, ownerTelegramId: ownerTelegramId!, buyerTelegramId: buyerTelegramId!, origin, edgeSecret, mode};
 }
 
 export function allowsStagingManagedOwner(storeId: string, ownerId: string): boolean {
@@ -88,6 +108,7 @@ export function allowsStagingManagedOwner(storeId: string, ownerId: string): boo
   // pin as enrollment (or require every eligible store to be added to Render).
   if (requestsDirectStagingTelegram()) {
     const scope = stagingManagedEnrollment();
+    if (scope?.mode === "discovery") return uuid.test(storeId) && uuid.test(ownerId);
     return scope?.mode === "direct-test" && scope.storeId === storeId && scope.ownerId === ownerId;
   }
   void storeId;
@@ -113,7 +134,7 @@ export function acceptsStagingTelegramEdge(path: string, method?: string, search
  * by the route handler before any update processing. No source-IP assertion. */
 export function acceptsStagingTelegramDirectCandidate(path: string, method?: string, search?: string, secret?: string | null): boolean {
   const scope = stagingManagedEnrollment();
-  if (scope?.mode !== "direct-test" || process.env.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" ||
+  if ((scope?.mode !== "direct-test" && scope?.mode !== "discovery") || process.env.TELEGRAM_MANAGED_BOTS_ENABLED !== "true" ||
       method !== "POST" || search !== "" || !secret || !/^[A-Za-z0-9_-]{43,86}$/.test(secret)) return false;
   const child = childPath.exec(path);
   if (child && uuid.test(child[1])) return true;
