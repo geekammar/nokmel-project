@@ -404,41 +404,57 @@ test("admin store listing is paginated and clamped", async () => {
   });
 });
 
-test("existing accounts join another store only with their current password", async () => {
+test("Starter denies a second store after authenticating the existing account", async () => {
   const admin = await bootstrapAdmin();
   const storeA = await createStore(admin, "Store A");
   const storeB = await createStore(admin, "Store B");
   const firstInvite = await invite(admin, storeA.store.id, "multi@example.com");
+  // An invitation issued before first redemption must not bypass the limit.
+  const secondInvite = await invite(admin, storeB.store.id, "multi@example.com", "member");
   const first = await acceptInvitation(db, { ...firstInvite, password: PASSWORD });
   const [credentials] = await db.select().from(users).where(eq(users.id, first.user.id));
-
-  const secondInvite = await invite(admin, storeB.store.id, "multi@example.com", "member");
   const inspection = await inspectInvitation(db, secondInvite.token);
   expect(inspection.accountExists).toBe(true);
-
-  await expect(
-    acceptInvitation(db, { ...secondInvite, verificationCode: undefined, password: PASSWORD }),
-  ).rejects.toMatchObject({ code: "invitation_proof_invalid" });
-  await expect(
-    acceptInvitation(db, { ...secondInvite, password: WRONG_PASSWORD }),
-  ).rejects.toMatchObject({ code: "invalid_credentials" });
-  const [stillPending] = await db
-    .select()
-    .from(invitations)
-    .where(eq(invitations.id, secondInvite.invitation.id));
+  await expect(invite(admin, storeB.store.id, "multi@example.com")).rejects.toMatchObject({code: "starter_store_limit"});
+  await expect(acceptInvitation(db, { ...secondInvite, verificationCode: undefined, password: PASSWORD }))
+    .rejects.toMatchObject({code: "invitation_proof_invalid"});
+  await expect(acceptInvitation(db, { ...secondInvite, password: WRONG_PASSWORD }))
+    .rejects.toMatchObject({code: "invalid_credentials"});
+  await expect(acceptInvitation(db, { ...secondInvite, password: PASSWORD }))
+    .rejects.toMatchObject({code: "starter_store_limit"});
+  const [stillPending] = await db.select().from(invitations).where(eq(invitations.id, secondInvite.invitation.id));
   expect(stillPending.acceptedAt).toBeNull();
-
-  const second = await acceptInvitation(db, { ...secondInvite, password: PASSWORD });
-  expect(second.newAccount).toBe(false);
-  expect(second.user.id).toBe(first.user.id);
-  expect(second.role).toBe("member");
   expect(await db.select().from(users).where(eq(users.id, first.user.id))).toEqual([credentials]);
+  const merchant = await authenticateSession(db, first.session.sessionToken);
+  expect(await listStoresForMerchant(db, merchant)).toMatchObject([{id:storeA.store.id}]);
+  expect(await db.select().from(memberships)).toHaveLength(1);
+});
 
-  const merchant = await authenticateSession(db, second.session.sessionToken);
-  const storesForMerchant = await listStoresForMerchant(db, merchant);
-  expect(storesForMerchant).toHaveLength(2);
-  const userCount = await db.select({ count: sql<number>`count(*)::int` }).from(users);
-  expect(userCount[0].count).toBe(2);
+test("concurrent redemption of two Starter invitations allows exactly one membership and session", async () => {
+  const admin = await bootstrapAdmin();
+  const storeA = await createStore(admin, "Race A");
+  const storeB = await createStore(admin, "Race B");
+  const a = await invite(admin, storeA.store.id, "race-starter@example.com");
+  const b = await invite(admin, storeB.store.id, "RACE-STARTER@example.com");
+  const results = await Promise.allSettled([a,b].map(issued => acceptInvitation(db, {...issued,password:PASSWORD})));
+  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  expect(results.find(r => r.status === "rejected")).toMatchObject({reason:{code:"starter_store_limit"}});
+  expect(await db.select().from(memberships)).toHaveLength(1);
+  const invites = await db.select().from(invitations);
+  expect(invites.filter(row => row.acceptedAt !== null)).toHaveLength(1);
+});
+
+test("a suspended store still occupies the Starter slot; a revoked membership grants no store access", async () => {
+  const admin = await bootstrapAdmin();
+  const a = await createStore(admin, "Suspended A");
+  const b = await createStore(admin, "Next B");
+  const first = await acceptInvitation(db, {...await invite(admin, a.store.id, "revoked@example.com"),password:PASSWORD});
+  await db.update(stores).set({status:"suspended"}).where(eq(stores.id,a.store.id));
+  await expect(invite(admin,b.store.id,"revoked@example.com")).rejects.toMatchObject({code:"starter_store_limit"});
+  await db.update(memberships).set({status:"revoked",revokedAt:new Date()}).where(eq(memberships.userId,first.user.id));
+  const next = await acceptInvitation(db,{...await invite(admin,b.store.id,"revoked@example.com"),password:PASSWORD});
+  const merchant = await authenticateSession(db,next.session.sessionToken);
+  expect(await listStoresForMerchant(db,merchant)).toMatchObject([{id:b.store.id}]);
 });
 
 test("a duplicate membership rolls back without consuming the invitation", async () => {
