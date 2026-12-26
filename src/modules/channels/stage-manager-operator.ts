@@ -131,6 +131,10 @@ async function inspect(port:Port,p:ManagedBotPurpose,m:ManagerOperation) {
   return both[p];
 }
 function eligible(observed:Observed,m:StageOperation) {
+  // observe() already rejects every foreign webhook URL. Discovery may
+  // register an empty URL or restore the exact owned URL/secret in place,
+  // preserving the provider queue. Legacy temporary tests stay unchanged.
+  if(m==="register" && stagingManagedEnrollment()?.mode==="discovery") return;
   if((m==="register" && observed.pending!==0) || observed.owned!==(m!=="register")) return conflict();
 }
 

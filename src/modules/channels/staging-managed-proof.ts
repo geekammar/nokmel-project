@@ -4,15 +4,15 @@ import { managedBotAttempts } from "@/db/schema";
 import type { Executor } from "@/db/types";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
-import { activeEnrolledManagedOwner } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 
 /** Only an authenticated, non-revoked manager challenge binding can admit a Stage child. */
-export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
-  if (isManagerIdentity(botId)) return false;
+export async function stagingChildBinding(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
+  if (isManagerIdentity(botId)) return null;
   const scope = stagingManagedEnrollment();
-  if (!scope) return false;
+  if (!scope) return null;
   let manager;
-  try { manager = managedBotConfig(purpose); } catch { return false; }
+  try { manager = managedBotConfig(purpose); } catch { return null; }
   // The exact verified attempt is the sole authority for the admitted store and
   // owner. Never re-resolve the binding through a second lookup that could
   // match an unrelated non-revoked attempt sharing the child bot ID, and treat
@@ -20,14 +20,24 @@ export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose
   const attempts = await db.select({
     storeId: managedBotAttempts.storeId,
     ownerId: managedBotAttempts.ownerId,
+    telegramUserId: managedBotAttempts.telegramUserId,
   }).from(managedBotAttempts).where(and(
     ...(storeId ? [eq(managedBotAttempts.storeId, storeId)] : []),
     eq(managedBotAttempts.purpose, purpose), eq(managedBotAttempts.managerBotId, manager.botId),
-    eq(managedBotAttempts.childBotId, botId), eq(managedBotAttempts.telegramUserId, scope.ownerTelegramId),
+    eq(managedBotAttempts.childBotId, botId),
+    ...(scope.mode === "discovery" ? [] : [eq(managedBotAttempts.telegramUserId, scope.ownerTelegramId)]),
     isNull(managedBotAttempts.revokedAt),
   )).limit(2);
-  if (attempts.length !== 1) return false;
-  return await activeEnrolledManagedOwner(db, attempts[0].storeId, attempts[0].ownerId);
+  const attempt = attempts[0];
+  if (attempts.length !== 1 || !attempt?.telegramUserId ||
+      !await activeEnrolledManagedOwner(db, attempt.storeId, attempt.ownerId)) return null;
+  if (scope.mode === "discovery" &&
+      !await managedTelegramIdentityMatches(db, attempt.storeId, attempt.ownerId, attempt.telegramUserId)) return null;
+  return { ...attempt, telegramUserId: attempt.telegramUserId };
+}
+
+export async function stagingChildProof(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
+  return !!await stagingChildBinding(db, purpose, botId, storeId);
 }
 
 export async function permitsStagingChildIngress(db: Executor, input: {
@@ -37,10 +47,16 @@ export async function permitsStagingChildIngress(db: Executor, input: {
   if (isManagerIdentity(input.botId, input.botUsername)) return false;
   if (!hasStageManagedPolicy()) return true;
   const scope = stagingManagedEnrollment();
-  if (!scope || !input.botId ||
-      (input.userId !== scope.ownerTelegramId &&
-       (input.purpose !== "storefront" || input.linking || input.userId !== scope.buyerTelegramId))) return false;
+  if (!scope || !input.botId) return false;
+  if (scope.mode !== "discovery" && input.userId !== scope.ownerTelegramId &&
+      (input.purpose !== "storefront" || input.linking || input.userId !== scope.buyerTelegramId)) return false;
   const prefix = input.purpose === "merchant" ? "/api/channels/notification/telegram/" : "/api/channels/telegram/";
   if (input.webhookUrl !== scope.origin + prefix + input.rowId + "/webhook") return false;
-  return stagingChildProof(db, input.purpose, input.botId, input.storeId);
+  const binding = await stagingChildBinding(db, input.purpose, input.botId, input.storeId);
+  if (!binding) return false;
+  if (scope.mode !== "discovery") return true;
+  // Only the storefront's already-authenticated private buyers become public.
+  // Owner linking and all assistant conversations stay private to the proven actor.
+  return /^[1-9]\d{0,19}$/.test(input.userId) &&
+    (input.userId === binding.telegramUserId || (input.purpose === "storefront" && !input.linking));
 }

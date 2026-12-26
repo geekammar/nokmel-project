@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { proxy } from "../../src/proxy";
-import { allowsStagingManagedOwner, stagingManagedEnrollment } from "../../src/shared/staging-managed";
+import { acceptsStagingTelegramDirectCandidate, allowsStagingManagedOwner, stagingManagedEnrollment } from "../../src/shared/staging-managed";
 import { acquireDirectTelegramSlot, readTelegramWebhookBody } from "../../src/http/staging-telegram-direct";
 
 const origin = "https://fixture.onrender.com";
@@ -83,4 +83,53 @@ test("strict bounded body rejects malformed headers and oversized content", asyn
   await expect(readTelegramWebhookBody(request(path, sf, "POST", {"content-type": "text/plain"}), 2)).rejects.toThrow();
   await expect(readTelegramWebhookBody(request(path, sf, "POST", {"content-length": "abc"}), 2)).rejects.toThrow();
   await expect(readTelegramWebhookBody(request(path, sf, "POST", {}, "123"), 2)).rejects.toThrow();
+});
+
+function configureDiscovery() {
+  configure();
+  const app = "https://nokmel-rnd02c-staging.onrender.com";
+  for (const key of ["RENDER_SERVICE_ID", "NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID"])
+    vi.stubEnv(key, "srv-dcj6akuc6qcc73af6skg");
+  vi.stubEnv("APP_ORIGIN", app);
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN", app);
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+  for (const key of ["NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED", "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT",
+    "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT", "NOKMEL_STAGING_MANAGED_STORE_ID", "NOKMEL_STAGING_MANAGED_OWNER_ID",
+    "NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID", "NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID",
+    "NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID", "NOKMEL_STAGING_TELEGRAM_EDGE_SECRET"]) vi.stubEnv(key, undefined);
+}
+test("discovery admits multiple store candidates, not arbitrary manager requests", () => {
+  configureDiscovery();
+  expect(stagingManagedEnrollment()?.mode).toBe("discovery");
+  expect(allowsStagingManagedOwner(store, owner)).toBe(true);
+  expect(allowsStagingManagedOwner(owner, store)).toBe(true);
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", sf)).toBe(true);
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", merchant)).toBe(false);
+  expect(acceptsStagingTelegramDirectCandidate(path, "GET", "", sf)).toBe(false);
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "?x=1", sf)).toBe(false);
+});
+test.each([
+  ["NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID", "123"],
+  ["NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID", "fixture"],
+  ["NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED", "false"],
+  ["NOKMEL_STAGING_MANAGED_BOTS_ENABLED", "false"],
+  ["RENDER_SERVICE_ID", "srv-elsewhere"],
+  ["NOKMEL_DEPLOYMENT_ENV", "production"],
+])("discovery denies invalid environment %s", (key, value) => {
+  configureDiscovery();
+  vi.stubEnv(key, value);
+  expect(stagingManagedEnrollment()).toBeNull();
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", sf)).toBe(false);
+});
+
+
+test("discovery manager setup uses the existing direct ingress probes", async () => {
+  configureDiscovery();
+  const { stageRegistrationDecision, registrationIngressProbes } = await import("../../src/shared/staging-telegram-registration");
+  const scope = stagingManagedEnrollment();
+  expect(stageRegistrationDecision(scope)).toEqual({ allowed: true, mode: "discovery" });
+  expect(registrationIngressProbes(scope, {purpose:"storefront", origin:process.env.APP_ORIGIN!, secret:sf})
+    .map(p => [p.name, p.expectStatus, p.edgeProof])).toEqual([
+    ["wrong-secret-hidden",404,null], ["missing-secret-hidden",404,null], ["valid-secret-admitted",200,null],
+  ]);
 });

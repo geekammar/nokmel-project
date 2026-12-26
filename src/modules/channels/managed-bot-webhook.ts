@@ -106,7 +106,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
   const originalEvent = parseManagedBotUpdate(input.rawBody);
   if (!originalEvent || (originalEvent.type !== "start" && isManagerIdentity(originalEvent.botId, originalEvent.username))) return;
   const stage = stagingManagedEnrollment();
-  if (hasStageManagedPolicy() && (!stage || (originalEvent.type !== "updated" && originalEvent.userId !== stage.ownerTelegramId))) return;
+  if (hasStageManagedPolicy() && (!stage || (stage.mode !== "discovery" && originalEvent.type !== "updated" && originalEvent.userId !== stage.ownerTelegramId))) return;
   let resolvedEvent = originalEvent;
   const now = input.now ?? new Date();
   const scope = and(
