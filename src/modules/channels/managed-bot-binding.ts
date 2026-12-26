@@ -19,6 +19,7 @@ export async function activeEnrolledManagedOwner(db: Executor, storeId: string, 
   // Keep the private Staging Telegram test actor pin, but do not bind enrollment
   // to a single environment-provided store/owner pair.
   if (hasStageManagedPolicy()) {
+    if (stagingManagedEnrollment()?.mode === "discovery") return /^[1-9]\d{0,19}$/.test(enrollment.telegramUserId ?? "");
     const actor = process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID;
     if (requestsDirectStagingTelegram() && enrollment.telegramUserId !== stagingManagedEnrollment()?.ownerTelegramId) return false;
     if (actor && enrollment.telegramUserId && enrollment.telegramUserId !== actor) return false;
@@ -45,6 +46,7 @@ export async function preProofManagedOwnerEligible(db: Executor, storeId: string
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
   if (enrollment?.status !== "active" || enrollment.ownerId !== userId) return false;
   if (hasStageManagedPolicy()) {
+    if (stagingManagedEnrollment()?.mode === "discovery") return enrollment.telegramUserId === null || /^[1-9]\d{0,19}$/.test(enrollment.telegramUserId);
     const actor = process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID;
     if (requestsDirectStagingTelegram()) {
       // Fail closed unless the isolated direct-test scope fully resolves: an
@@ -84,7 +86,7 @@ export async function lockManagedBinding(
   if (!attempt?.childBotId || !attempt.telegramUserId ||
       !(await managedTelegramIdentityMatches(tx, input.storeId, input.ownerId, attempt.telegramUserId))) throw new AppError("conflict", 409);
   if (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(input.purpose).botId ||
-      attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID)) throw new AppError("forbidden", 403);
+      (stagingManagedEnrollment()?.mode !== "discovery" && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID))) throw new AppError("forbidden", 403);
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
 }
 
@@ -109,7 +111,7 @@ export async function assertManagedConfirmation(
     )).limit(1);
   if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeEnrolledManagedOwner(tx, storeId, ownerId)) ||
       (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
-      attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID))) {
+      (stagingManagedEnrollment()?.mode !== "discovery" && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID)))) {
     throw new AppError("forbidden", 403);
   }
 }
