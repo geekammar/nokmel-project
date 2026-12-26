@@ -458,9 +458,10 @@ async function main() {
         stage = `${locale} independent code creates the recipient membership`;
         await invitePage.locator("#recipient-code").fill(code);
         await accept.click();
-        await invitePage.waitForURL(`**/${locale}/app`);
+        await invitePage.waitForURL(`**/${locale}/app/stores/${createdStore.id}`);
         expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(true);
-        await expect(invitePage.locator(`main a[href="/${locale}/app/stores/${createdStore.id}"]`)).toBeVisible();
+        await expect(invitePage.locator(".store-header-name")).toBeVisible();
+        await expect(invitePage.locator("details.store-switcher")).toHaveCount(0);
       } finally {
         await recipient.close();
       }
