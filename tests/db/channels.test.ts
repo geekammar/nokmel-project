@@ -2984,6 +2984,7 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
     .filter((message) => message.text?.includes("Vodafone Cash transfer instructions")))
     .toEqual([instructions]);
 
+  const orderMessageIdsBeforeProof = orderMessages(provider, "500001", walletOrder.orderNumber).map(({ id }) => id);
   const beforeProofClick = provider.state.nextMessageId;
   expect(await clickButton(tenant, provider, "500001", instructions!.id, (text) =>
     text === "Send transfer proof",
@@ -2995,7 +2996,11 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(newPrompts[0].text).toBe("Send the phone number you transferred from.");
   expect(newPrompts[0].keyboard ?? []).toHaveLength(0);
   expect(provider.message(instructions!.id)?.deleted).toBe(false);
-  expect(orderMessages(provider, "500001", walletOrder.orderNumber)).toEqual([instructions]);
+  expect(orderMessages(provider, "500001", walletOrder.orderNumber).map(({ id }) => id))
+    .toEqual(orderMessageIdsBeforeProof);
+  expect(orderMessages(provider, "500001", walletOrder.orderNumber)
+    .filter((message) => message.text?.includes("Vodafone Cash transfer instructions")))
+    .toEqual([instructions]);
   expect(await sendText(tenant, provider, "500001", "not-a-phone")).toBe("processed");
   expect((await buyerSession(tenant.connectionId, "500001")).session.paymentStep).toBe("sender_phone");
   expect(await sendText(tenant, provider, "500001", "01100000007")).toBe("processed");
