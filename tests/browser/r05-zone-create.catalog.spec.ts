@@ -1,3 +1,4 @@
+import { merchantStorePath } from "./fixtures/merchant-landing";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
@@ -36,8 +37,8 @@ async function openShipping(page: Page, locale: "ar" | "en") {
     data: { email: "merchant-d@example.test", password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple", locale },
   });
   expect(login.status()).toBe(200);
-  await navigateToMerchantPage(page, `/${locale}/app`);
-  const href = await page.locator(".store-card", { hasText: /Store D|متجر د/ }).getByRole("link").getAttribute("href");
+  await page.goto(`/${locale}/app`, {waitUntil:"domcontentloaded"});
+  const href = await merchantStorePath(page, /Store D|متجر د/);
   if (!href) throw new Error("Expected an authorized store.");
   const store = new URL(href, page.url()).pathname;
   const endpoint = `/api/stores/${store.split("/")[4]}/zones`;
