@@ -1091,14 +1091,10 @@ export function renderWalletInstructions(
     const pickup = input.locale === "ar" ? order.pickupInstructionsAr : order.pickupInstructionsEn;
     if (pickup) lines.push(`${copy.pickupInstructionsTitle}: ${pickup}`);
   }
-  lines.push("", copy.senderPhonePrompt);
   return {
     entities: boldTitle(title),
     text: truncateTelegramText(lines.join("\n"), 3_800),
     keyboard: [
-      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
-        action: "receipt_order", revision: input.revision, id: order.id,
-      })],
       [
         button(copy.sendTransferProof, {
           action: "pay_start",
@@ -1106,6 +1102,9 @@ export function renderWalletInstructions(
           id: order.id,
         }),
       ],
+      [button(input.locale === "ar" ? "متابعة الطلب" : "Track order", {
+        action: "receipt_order", revision: input.revision, id: order.id,
+      })],
       [
         button(storefrontLabelOr(labels, input.locale, "orders", copy.viewOrders), { action: "receipt_orders", revision: input.revision }),
         button(copy.home, { action: "receipt_home", revision: input.revision }),
@@ -1125,10 +1124,7 @@ export function renderPaymentAcknowledgement(
   const lines = [
     title,
     "",
-    copy.paymentAckBody(
-      order.orderNumber,
-      formatChannelPrice(order.totalMinor, input.locale),
-    ),
+    copy.paymentAckBody(order.orderNumber),
   ];
   if (evidence.late) {
     lines.push("", copy.paymentLateAck);

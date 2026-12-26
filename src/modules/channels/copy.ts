@@ -117,7 +117,7 @@ export type ChannelBotCopy = {
   proofPrompt: string;
   proofInvalid: string;
   paymentAckTitle: string;
-  paymentAckBody: (orderNumber: string, amount: string) => string;
+  paymentAckBody: (orderNumber: string) => string;
   paymentLateAck: string;
   paymentAlreadySubmitted: string;
   paymentAlreadyVerified: string;
@@ -243,13 +243,13 @@ const ar: ChannelBotCopy = {
   walletCustomInstructions: "تعليمات المتجر",
   sendTransferProof: "إرسال إثبات التحويل",
   returnAction: "رجوع",
-  senderPhonePrompt: "أرسل رقم الهاتف الذي أرسلت منه التحويل.",
+  senderPhonePrompt: "ما رقم الهاتف الذي حوّلت منه المبلغ؟",
   senderPhoneInvalid: "رقم الهاتف غير صالح. أرسل رقمًا صحيحًا للتحويل.",
-  proofPrompt: "أرسل رقم عملية التحويل أو صورة لشاشة التحويل.",
+  proofPrompt: "أرسل صورة إيصال التحويل أو رقم العملية.",
   proofInvalid: "لم نتمكن من قراءة إثبات التحويل. أرسل رقمًا أو صورة واضحة.",
   paymentAckTitle: "استلمنا إثبات التحويل",
-  paymentAckBody: (orderNumber, amount) =>
-    `رقم الطلب: ${orderNumber}\nإجمالي الطلب: ${amount}\n\nالمتجر هيراجع إثبات التحويل. تقدر تتابع حالة طلبك من زر «متابعة الطلب».`,
+  paymentAckBody: (orderNumber) =>
+    `طلب ${orderNumber} — في انتظار مراجعة التاجر.`,
   paymentLateAck: "وصل الإثبات بعد إغلاق الطلب. سيراجعه المتجر كاستثناء مالي دون إعادة فتح الطلب.",
   paymentAlreadySubmitted: "أرسلت إثباتًا لهذا الطلب بالفعل وهو بانتظار المراجعة.",
   paymentAlreadyVerified: "تم التحقق من تحويل هذا الطلب بالفعل.",
@@ -380,8 +380,8 @@ const en: ChannelBotCopy = {
   proofPrompt: "Send the transfer reference or a screenshot of the transfer.",
   proofInvalid: "We could not read that transfer proof. Send a reference or a clear screenshot.",
   paymentAckTitle: "Transfer proof received",
-  paymentAckBody: (orderNumber, amount) =>
-    `Order number: ${orderNumber}\nOrder total: ${amount}\n\nThe store will review your transfer proof. Use Track order to check the status.`,
+  paymentAckBody: (orderNumber) =>
+    `Order ${orderNumber} — The store will review your transfer proof.`,
   paymentLateAck: "The proof arrived after the order closed. The store will review it as a financial exception without reopening the order.",
   paymentAlreadySubmitted: "You already submitted proof for this order and it is waiting for review.",
   paymentAlreadyVerified: "The transfer for this order is already verified.",
