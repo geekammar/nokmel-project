@@ -3708,7 +3708,7 @@ test("custom storefront labels reach Classic and Smart surfaces without changing
   }
 });
 
-test("protected Stage actual COD checkout sends its exact committed alert to the proven managed merchant once", async () => {
+test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends its exact committed alert to the proven managed merchant once", async (mode) => {
   const admin = await adminPrincipal();
   const merchantChild = { id: "900003", username: "stage_merchant_child_bot" };
   const merchantToken = merchantChild.id + ":" + "C".repeat(35);
@@ -3716,7 +3716,7 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   const pilot = await checkoutTenant(admin, provider);
   const other = await activeTenant(admin, "other", TOKEN_B, BOT_B, provider);
   const stageOrigin = "https://nokmel-rnd02c-staging.onrender.com";
-  const edgeOrigin = "https://edge.example.test";
+  const edgeOrigin = mode === "discovery" ? stageOrigin : "https://edge.example.test";
   const ownerActor = "700001";
   const buyerActor = "500001";
   const managerId = "9114498103";
@@ -3753,6 +3753,14 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
     TELEGRAM_MANAGED_BOTS_ENABLED: "true", TELEGRAM_LINKING_APPROVED: "true", TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
     NOTIFICATION_SCHEDULER_APPROVED: "false",
   }).forEach(([k,v]) => vi.stubEnv(k,v));
+  if (mode === "discovery") {
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+    vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", "app-auth");
+    vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+    for (const key of ["NOKMEL_STAGING_TELEGRAM_EDGE_SECRET", "NOKMEL_STAGING_MANAGED_STORE_ID",
+      "NOKMEL_STAGING_MANAGED_OWNER_ID", "NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID", "NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID"])
+      vi.stubEnv(key, undefined);
+  }
   let requestedUsername = "";
   const managerProvider = {
     setManagerWebhook: vi.fn(async () => undefined),
@@ -3798,7 +3806,7 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   const sentCount = () => provider.calls("sendMessage").filter(call => call.chatId === ownerActor).length;
   const initial = sentCount();
   expect(await send(privateMessage({updateId: nextUpdateId(), from: buyerActor, text: "/start"}), other.connectionId, other.secret)).toBe("ignored");
-  expect(await send(privateMessage({updateId: nextUpdateId(), from: "500002", text: "/start"}))).toBe("ignored");
+  expect(await send(privateMessage({updateId: nextUpdateId(), from: "500002", text: "/start"}))).toBe(mode === "discovery" ? "processed" : "ignored");
   expect(queued).toHaveLength(0);
   expect(await send(confirmRaw)).toBe("processed");
   const [order] = await db.select().from(orders).where(eq(orders.storeId, pilot.storeId));
@@ -3810,7 +3818,12 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   const [connection] = await db.select().from(channelConnections).where(eq(channelConnections.id, pilot.connectionId));
   scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: ownerActor, order, provider, appOrigin: stageOrigin});
   scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: buyerActor, order: {...order, storeId: other.storeId}, provider, appOrigin: stageOrigin});
-  expect(queued).toHaveLength(1);
+  expect(queued).toHaveLength(mode === "discovery" ? 2 : 1);
+  if (mode === "discovery") {
+    // An arbitrary buyer may browse, but cannot dispatch another buyer's order.
+    await queued[1]!();
+    expect(sentCount()).toBe(initial);
+  }
   await Promise.all([queued[0]!(), queued[0]!()]);
   expect(sentCount()).toBe(initial + 1);
   expect(provider.lastMessageFor(ownerActor)?.text).toContain(order.orderNumber);
@@ -3819,6 +3832,6 @@ test("protected Stage actual COD checkout sends its exact committed alert to the
   const [untouched] = await db.select().from(notificationEvents).where(eq(notificationEvents.id, older!.id));
   expect(untouched).toEqual(older);
   expect(await send(confirmRaw)).toBe("duplicate");
-  expect(queued).toHaveLength(1);
+  expect(queued).toHaveLength(mode === "discovery" ? 2 : 1);
   expect(sentCount()).toBe(initial + 1);
 });
