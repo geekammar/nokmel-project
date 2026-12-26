@@ -1,8 +1,11 @@
 # Render Staging route and deployment contract
 
 This guide records the owner-approved Render prelaunch Staging design. It does
-not authorize a database, Telegram or Vercel change. The release and migration
-authority remains [release and migrations](release-policy.md).
+not itself authorize a database, Telegram or Vercel change. The release and migration
+authority remains [release and migrations](release-policy.md), particularly its binding
+2026-12-26 Discovery Starter decision. Historical synthetic-only modes and
+fixed actor/test-window requirements below are not prerequisites for ordinary
+Discovery merchant onboarding, child-bot linking or test checkout.
 
 ## Route policy
 
@@ -120,11 +123,11 @@ to the legacy adapter.
 ## Render service contract
 
 The target is one stable native Node web service for
-`geekammar/nokmel-project`, initially deployed manually from the exact reviewed
-PR candidate. Keep automatic deployment disabled for that initial bring-up.
-After PR #135 receives Lead review, owner merge, and all five Foundation CI jobs
-pass on the exact merged `main` SHA, enable the single Render deployment path
-with automatic deploy after CI checks pass. Keep Preview environments,
+`geekammar/nokmel-project`. Initial manual bring-up is historical. Keep the
+single Render auto-deploy path enabled with After CI Checks Pass on `main`.
+The authorized Lead may review and merge after exact-head CI; no separate
+independent human review or routine owner deployment approval is required.
+Verify all five Foundation CI jobs and compatible migration ledger/grants. Keep Preview environments,
 workers, cron services, Docker image and Render database disabled. Use the
 repository's `.node-version` (`24.22.3`) and `packageManager` (`pnpm@11.25.0`):
 
@@ -132,7 +135,7 @@ repository's `.node-version` (`24.22.3`) and `packageManager` (`pnpm@11.25.0`):
 Build:  corepack enable && corepack prepare pnpm@11.25.0 --activate && pnpm install --frozen-lockfile --prod=false && pnpm build
 Start:  pnpm start --hostname 0.0.0.0 --port $PORT
 Health: /api/healthz
-Initial auto deploy: Off; later After CI Checks Pass on reviewed main only
+Auto deploy: After CI Checks Pass on reviewed main only
 Previews: disabled
 Plan: Free native Node web service, isolated development Staging only
 ```
