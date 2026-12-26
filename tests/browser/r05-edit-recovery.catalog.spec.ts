@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
@@ -28,15 +29,11 @@ async function login(page: Page, email: string, locale: "ar" | "en") {
   });
   expect(response.status()).toBe(200);
   await page.goto(`/${locale}/app`);
-  await expect(page).toHaveURL(new RegExp(`/${locale}/app$`));
+  await expect(page).toHaveURL(merchantLanding(locale));
 }
 
 async function openStore(page: Page, name: RegExp, locale: "ar" | "en") {
-  const link = page.locator(".store-card", { hasText: name })
-    .getByRole("link", { name: locale === "ar" ? "فتح المتجر" : "Open store" });
-  const href = await link.getAttribute("href");
-  if (!href) throw new Error("The store card did not expose a destination.");
-  await page.goto(new URL(href, page.url()).toString(), { waitUntil: "domcontentloaded" });
+  await openMerchantStore(page, name);
   await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
 }
 
