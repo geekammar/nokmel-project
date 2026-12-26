@@ -273,3 +273,39 @@ test("cross-store and cross-tenant rejection under the direct store/owner pins",
     await db.execute(sql`create unique index if not exists "managed_bot_attempts_child_unique" on "managed_bot_attempts" (child_bot_id)`);
   }
 });
+
+function useDiscovery() {
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+  for (const key of ["NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED", "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT",
+    "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT", "NOKMEL_STAGING_MANAGED_STORE_ID", "NOKMEL_STAGING_MANAGED_OWNER_ID",
+    "NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID", "NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID",
+    "NOKMEL_STAGING_CONTROLLED_COD_PERMIT_ID", "NOKMEL_STAGING_TELEGRAM_EDGE_SECRET"]) vi.stubEnv(key, undefined);
+}
+
+test("discovery uses independent owner challenge bindings and admits public storefront buyers only", async () => {
+  const f = await fixture();
+  const other = await fixture();
+  useDiscovery();
+  await db.update(managedBotEnrollments).set({telegramUserId: null}).where(eq(managedBotEnrollments.storeId, other.store.id));
+  const first = (await managedBotAttempt(db, {...f.request("storefront"), start: true}))!;
+  const second = (await managedBotAttempt(db, {...other.request("merchant"), start: true}))!;
+  await expect(managedBotAttempt(db, {...other.request("merchant"), owner: f.owner, start: true})).rejects.toMatchObject({status: 403});
+  await f.event("storefront", {message: message(42, {text: `/start ${challenge(first.managerLink)}`})});
+  await other.event("merchant", {message: message(43, {text: `/start ${challenge(second.managerLink)}`})});
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  expect(other.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await db.update(managedBotAttempts).set({childBotId: "51001"}).where(eq(managedBotAttempts.id, first.id));
+  await db.update(managedBotAttempts).set({childBotId: "51002"}).where(eq(managedBotAttempts.id, second.id));
+  const rowId = randomUUID();
+  const input = {purpose: "storefront" as const, botId: "51001", botUsername: null, rowId, storeId: f.store.id,
+    webhookUrl: `${app}/api/channels/telegram/${rowId}/webhook`, linking: false, userId: "999"};
+  expect(await permitsStagingChildIngress(db, input)).toBe(true);
+  expect(await permitsStagingChildIngress(db, {...input, linking: true})).toBe(false);
+  expect(await permitsStagingChildIngress(db, {...input, storeId: other.store.id})).toBe(false);
+  const assistant = {...input, purpose: "merchant" as const, botId: "51002", storeId: other.store.id,
+    webhookUrl: `${app}/api/channels/notification/telegram/${rowId}/webhook`};
+  expect(await permitsStagingChildIngress(db, assistant)).toBe(false);
+  expect(await permitsStagingChildIngress(db, {...assistant, userId: "43"})).toBe(true);
+  await db.update(managedBotEnrollments).set({status: "revoked", revokedAt: new Date()}).where(eq(managedBotEnrollments.storeId, f.store.id));
+  expect(await permitsStagingChildIngress(db, input)).toBe(false);
+});
