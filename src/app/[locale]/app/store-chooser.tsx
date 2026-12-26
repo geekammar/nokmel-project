@@ -19,7 +19,7 @@ export async function MerchantStoreChooser({ locale, destination }: {
   const allStores = await listStoresForMerchant(database(), principal);
   const stores = destination === "conversations" ? allStores.filter(store => conversationsEnabled(store.id)) : allStores;
   function href(id: string) { return `/${locale}/app/stores/${id}${destination ? "/" + destination : ""}`; }
-  if (destination && stores.length === 1) redirect(href(stores[0].id));
+  if (stores.length === 1) redirect(href(stores[0].id));
   if (destination && !stores.length) redirect(`/${locale}/app`);
   const destinationTitle = destination === "orders" ? (locale === "ar" ? "الطلبات" : "Orders")
     : (locale === "ar" ? "المحادثات" : "Conversations");
