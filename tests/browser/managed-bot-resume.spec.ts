@@ -467,11 +467,18 @@ for (const purpose of ["storefront", "merchant"] as const) {
     const create = page.getByRole("button", { name: purpose === "storefront" ? "Create storefront bot" : "Connect Merchant Assistant" });
     await create.click();
     const fallback = page.locator(`a.button[href^="intent://resolve?domain=${username}&start=${challenge}"]`);
+    const retry = fallback.locator("..").locator("summary");
+    await expect(retry).toBeVisible();
+    await expect(fallback).toBeHidden();
+    await retry.click();
     await expect(fallback).toBeVisible();
     await expect(fallback).toHaveAttribute("href", /#Intent;scheme=tg;package=org\.telegram\.messenger;S\.browser_fallback_url=/);
     expect(starts).toBe(1);
     await page.reload();
     await waitForHydration(page);
+    await expect(retry).toBeVisible();
+    await expect(fallback).toBeHidden();
+    await retry.click();
     await expect(fallback).toBeVisible();
     expect(starts).toBe(1);
   });
