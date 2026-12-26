@@ -19,11 +19,10 @@ type Input = {
   appOrigin: string;
 };
 
-type StagingOrderScope = NonNullable<ReturnType<typeof stagingManagedEnrollment>> & {
-  storeId: string;
-};
-
-function pilotOrder(input: Input): StagingOrderScope | null {
+// Infer the union from the narrowed enrollment branches. Intersecting the
+// enrollment return type with a required storeId eliminates discovery, whose
+// enrollment intentionally has no environment-pinned storeId.
+function pilotOrder(input: Input) {
   const scope = stagingManagedEnrollment();
   if (!scope || input.order.storeId !== input.connection.storeId || !input.connection.providerBotId ||
       input.appOrigin !== process.env.APP_ORIGIN ||
