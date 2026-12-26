@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, postJson } from "./api";
 import { errorMessage } from "./error-message";
-import { openTelegramBot } from "./telegram-bot-link";
+import { openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "./telegram-bot-link";
 
 type Attempt = {
   id: string;
@@ -239,22 +239,16 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           endpoint, { action: "provision", attemptId: attempt.id }, { csrf },
         );
         if (!mountedRef.current || fence !== mutationRef.current) return;
-        if (purpose === "merchant") {
-          if (!deepLink || !openTelegramBot(deepLink)) window.location.reload();
-        } else {
-          const link = deepLink ? URL.parse(deepLink) : null;
-          if (link?.origin === "https://t.me") window.location.assign(link.href);
-          else window.location.reload();
-        }
+        if (!deepLink || !openTelegramBot(deepLink)) window.location.reload();
         return;
       }
       const result = await postJson<{ attempt: Attempt }>(endpoint, { action: "start" }, { csrf });
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       setAttempt(result.attempt);
-      if (purpose === "merchant" && result.attempt.managerLink && /Android/i.test(navigator.userAgent)) {
-        openTelegramBot(result.attempt.managerLink);
-      }
+      // Both roles use the same official-app handoff on the initial Android tap.
+      // The existing attempt remains resumable if Android blocks the launch.
+      openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
@@ -285,6 +279,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
     }
   }
 
+  const managerHref = attempt?.managerLink ? telegramBotHref(attempt.managerLink) : null;
   const serverExpired = attempt?.expired === true;
   const showExpired = serverExpired || (expired && !attempt);
 
@@ -303,16 +298,14 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
           {purpose === "merchant" ? <>
             {attempt.telegramUsername ? <p className="form-note" dir="ltr">@{attempt.telegramUsername}</p> : null}
             <p className="form-note">{locale === "ar" ? "يمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء عد إلى نكمل لتأكيد الحساب والبوت." : "You may edit the name and username. Return to Nokmel to confirm the account and bot."}</p>
-            <p className="form-note">{copy.officialApp}</p>
             <button type="button" className="button button-secondary" disabled={pending} onClick={retryCheck}>{locale === "ar" ? "أنشأت البوت — تحقق الآن" : "I've created the bot — check now"}</button>
           </> : null}
-          <a className="button" href={attempt.managerLink} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer" onClick={(event) => {
-            if (purpose !== "merchant") return;
-            event.preventDefault();
-            if (attempt.managerLink) openTelegramBot(attempt.managerLink);
-          }}>
-            {copy.open}
-          </a>
+          <p className="form-note">{copy.officialApp}</p>
+          {managerHref ? (
+            <a className="button" href={managerHref} target={purpose === "storefront" && managerHref.startsWith("https://") ? "_blank" : undefined} rel="noreferrer">
+              {copy.open}
+            </a>
+          ) : <p className="form-error" role="alert">{copy.checkFailed}</p>}
         </>
       ) : (
         <>
