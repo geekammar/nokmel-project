@@ -875,18 +875,21 @@ test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
   await openConversations(page, "en");
   await page.locator('a[href$="#conversation-pairing"]').click();
   const settings = page.locator("#conversation-pairing");
-  await expectSettled(settings.getByRole("heading", { name: "Customer conversations" })).toBeVisible();
-  await expect(settings.getByText(/customer conversations only/)).toBeVisible();
-  await expect(settings.getByText(/not used for order or transfer alerts/)).toBeVisible();
-  await expect(settings.getByText(/optional and separate from store notification readiness/)).toBeVisible();
-  const storeBot = settings.getByRole("group", { name: "Store Bot", exact: true });
-  // Without a confirmed owner link there is no one-action reuse; only the
-  // secure pairing journey is offered.
-  await expect(storeBot.getByRole("button", { name: "Use existing link" })).toHaveCount(0);
-  await storeBot.getByRole("button", { name: "Pair through Telegram" }).click();
+  await expectSettled(settings).toHaveAttribute("open", "");
+  await expect(settings.getByText("Additional conversation settings", { exact: true })).toBeVisible();
+  await expect(settings.getByText(/customer messages only/)).toBeVisible();
+  await expect(settings.getByText(/Order and transfer alerts go to your Merchant Assistant/)).toBeVisible();
+  const assistant = settings.getByRole("group", { name: "Merchant Assistant", exact: true });
+  await expect(assistant.getByRole("button", { name: "Link receiving account" })).toHaveCount(0);
+  await expect(assistant.getByRole("button", { name: "Stop receiving messages here" })).toHaveCount(0);
+  const storeBot = settings.getByRole("group", { name: "Store Bot (fallback)", exact: true });
+  // No confirmed owner link: the secure pairing flow is only revealed on demand.
+  await expect(storeBot.getByRole("button", { name: "Enable message delivery" })).toHaveCount(0);
+  await expect(storeBot.getByLabel("Confirmation code from the bot")).toHaveCount(0);
+  await storeBot.getByRole("button", { name: "Link receiving account" }).click();
   await expectSettled(storeBot.getByRole("link", { name: "Open Telegram" }))
     .toHaveAttribute("href", /^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=conv_/);
-  await expect(storeBot.getByRole("button", { name: "Confirm pairing and consent" })).toBeDisabled();
+  await expect(storeBot.getByRole("button", { name: "Confirm pairing" })).toBeDisabled();
 });
 
 test("the Merchant Assistant card states the server-computed conversation destination and consent state", async ({ page }) => {
@@ -920,6 +923,10 @@ test("a store without a conversation-ready assistant shows the honest destinatio
   await expectSettled(panel.getByRole("heading", { name: "Merchant Assistant" })).toBeVisible();
   await expect(panel.getByText(/Customer conversations currently go to/)).toBeVisible();
   await expect(panel.getByText(/Dashboard only — Assistant: Not configured/)).toBeVisible();
+  const additional = panel.locator("#conversation-pairing");
+  await expect(additional).not.toHaveAttribute("open", "");
+  await expect(additional.getByRole("group", { name: "Store Bot (fallback)" })).toBeHidden();
+  await expect(additional.getByLabel("Confirmation code from the bot")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 });
 
