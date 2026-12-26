@@ -2,7 +2,7 @@
 
 import { ManagedBotPanel } from "./managed-bot-panel";
 import { openTelegramBot } from "./telegram-bot-link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { getJson, postJson } from "./api";
 import { errorMessage } from "./error-message";
 import { StateMessage } from "./state-message";
@@ -152,6 +152,7 @@ export function NotificationBotPanel({
   locale,
   initialOverview,
   showDeliveryDetails = false,
+  conversationSettings,
   csrf,
   copy,
   errors,
@@ -164,6 +165,7 @@ export function NotificationBotPanel({
   locale: "ar" | "en";
   initialOverview: Overview;
   showDeliveryDetails?: boolean;
+  conversationSettings?: ReactNode;
   csrf: string;
   copy: NotificationsCopy;
   errors: Record<string, string>;
@@ -173,6 +175,7 @@ export function NotificationBotPanel({
   owner: boolean;
 }) {
   const [overview, setOverview] = useState(initialOverview);
+  const initialOverviewRef = useRef(initialOverview);
   const [token, setToken] = useState("");
   const [setupKey, setSetupKey] = useState(() => newKey());
   const [rotateKey, setRotateKey] = useState(() => newKey());
@@ -270,6 +273,15 @@ export function NotificationBotPanel({
       }
     })();
   }, [readOnce]);
+
+  // The additional conversation settings refresh the server page after a write.
+  // Re-read the assistant projection instead of retaining the old destination.
+  useEffect(() => {
+    if (initialOverviewRef.current === initialOverview) return;
+    initialOverviewRef.current = initialOverview;
+    fenceRef.current += 1;
+    scheduleRead();
+  }, [initialOverview, scheduleRead]);
 
   const bot = overview.bot;
   const settingsCopy = myStoreCopy[locale];
@@ -601,8 +613,8 @@ export function NotificationBotPanel({
   return (
     <section className="panel notification-panel" aria-labelledby="notifications-title">
       <h2 id="notifications-title">{copy.assistantLabel}</h2>
-      {!managedPanelVisible ? <p className="muted">{copy.description}</p> : null}
-      <p className="form-note">{copy.optionalNote}</p>
+      <p className="muted">{copy.description}</p>
+      {!active ? <p className="form-note">{copy.optionalNote}</p> : null}
 
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
 
@@ -638,58 +650,6 @@ export function NotificationBotPanel({
         <p className="assistant-identity" dir="ltr">@{bot.botUsername}</p>
       ) : null}
 
-      {conversationsApplicable ? (
-        <div className="assistant-conversations workspace-stack">
-          <p className="form-note" role="status">
-            <strong>{copy.conversationsDestination}:</strong> {copy.conversationsPrimary[conversationPrimary]}
-            {assistantConversationStatus ? ` — ${copy.conversationsAssistantLabel}: ${copy.conversationsEndpoint[assistantConversationStatus]}` : ""}
-          </p>
-          {assistantConversationStatus === "ready" ? (
-            <p className="form-notice" role="status">{copy.conversationsEnabledNote}</p>
-          ) : (
-            <>
-              <p className="form-note">
-                {bot?.status === "active" && assistantConversationStatus !== "not_configured" &&
-                assistantConversationStatus !== "inactive" && assistantConversationStatus !== "disabled"
-                  ? `${copy.conversationsNotifyOnly} `
-                  : ""}
-                {conversationHint}
-              </p>
-              {conversationEnableable ? (
-                <div className="workspace-stack">
-                  <p className="form-note">{copy.conversationsReuseHint}</p>
-                  <label>
-                    <input type="checkbox" checked={conversationConsent} disabled={pending !== null || actionsBlocked}
-                      onChange={(event) => setConversationConsent(event.target.checked)} /> {copy.conversationsConsent}
-                  </label>
-                  <div className="inline-action">
-                    <button type="button" className="button"
-                      disabled={!conversationConsent || pending !== null || actionsBlocked}
-                      onClick={() => void submitConversationPairing("reuse")}>
-                      {pending === "conversation_enable" ? copy.conversationsEnabling : copy.conversationsEnable}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {conversationUntested ? (
-                <div className="workspace-stack">
-                  <p className="form-note">{copy.conversationsUntestedNote}</p>
-                  <div className="inline-action">
-                    <button type="button" className="button button-secondary"
-                      disabled={pending !== null || actionsBlocked}
-                      onClick={() => void submitConversationPairing("test")}>
-                      {pending === "conversation_test" ? copy.conversationsTesting : copy.conversationsTest}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {assistantConversationStatus === "unpaired" && !conversationEnableable ? (
-                <p className="form-note">{copy.conversationsPairHint}</p>
-              ) : null}
-            </>
-          )}
-        </div>
-      ) : null}
       {!disabled && !approved && !active ? (
         <p className="form-notice">{settingsCopy.linkingUnavailable}</p>
       ) : null}
@@ -761,8 +721,14 @@ export function NotificationBotPanel({
 
           {active ? (
             <div className="top-actions notification-actions">
+              {!actionsBlocked && bot.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot.botUsername) ? (
+                <a className="button" href={`https://t.me/${bot.botUsername}`} rel="noreferrer"
+                  onClick={(event) => { if (openTelegramBot(event.currentTarget.href)) event.preventDefault(); }}>
+                  {locale === "ar" ? "فتح مساعدي في تيليجرام" : "Open my assistant in Telegram"}
+                </a>
+              ) : null}
               {bot.botUsername ? <button
-                className="button"
+                className="button button-secondary"
                 type="button"
                 onClick={sendTest}
                 disabled={pending !== null || actionsBlocked}
@@ -878,9 +844,61 @@ export function NotificationBotPanel({
         </>
       ) : null}
 
+      {conversationsApplicable ? (
+        <div className="assistant-conversations workspace-stack">
+          <p className="form-note" role="status">
+            <strong>{copy.conversationsDestination}:</strong> {copy.conversationsPrimary[conversationPrimary]}
+            {assistantConversationStatus ? ` — ${copy.conversationsAssistantLabel}: ${copy.conversationsEndpoint[assistantConversationStatus]}` : ""}
+          </p>
+          {!active ? null : assistantConversationStatus === "ready" ? (
+            <p className="form-notice" role="status">{copy.conversationsEnabledNote}</p>
+          ) : (
+            <>
+              <p className="form-note">
+                {bot?.status === "active" && assistantConversationStatus !== "not_configured" &&
+                assistantConversationStatus !== "inactive" && assistantConversationStatus !== "disabled"
+                  ? `${copy.conversationsNotifyOnly} `
+                  : ""}
+                {conversationHint}
+              </p>
+              {conversationEnableable ? (
+                <div className="workspace-stack">
+                  <label className="check-field">
+                    <input type="checkbox" checked={conversationConsent} disabled={pending !== null || actionsBlocked}
+                      onChange={(event) => setConversationConsent(event.target.checked)} /> {copy.conversationsConsent}
+                  </label>
+                  <div className="inline-action">
+                    <button type="button" className="button"
+                      disabled={!conversationConsent || pending !== null || actionsBlocked}
+                      onClick={() => void submitConversationPairing("reuse")}>
+                      {pending === "conversation_enable" ? copy.conversationsEnabling : copy.conversationsEnable}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {conversationUntested ? (
+                <div className="workspace-stack">
+                  <p className="form-note">{copy.conversationsUntestedNote}</p>
+                  <div className="inline-action">
+                    <button type="button" className="button button-secondary"
+                      disabled={pending !== null || actionsBlocked}
+                      onClick={() => void submitConversationPairing("test")}>
+                      {pending === "conversation_test" ? copy.conversationsTesting : copy.conversationsTest}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {assistantConversationStatus === "unpaired" && !conversationEnableable ? (
+                <a className="text-link" href="#conversation-pairing">{copy.conversationsPairHint}</a>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
       {notice ? <StateMessage kind="success">{notice}</StateMessage> : null}
       {error ? <StateMessage kind="error">{error}</StateMessage> : null}
 
+      {conversationSettings}
       <details className="notification-details" open={showDeliveryDetails || undefined}>
         <summary>{copy.detailsTitle}</summary>
         <p className="form-note">{copy.dashboardNote}</p>
