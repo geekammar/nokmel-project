@@ -1,11 +1,12 @@
 import { allowChildCleanupCall,type ChildTarget } from "./stage-child-cleanup";
 import { isManagerIdentity, isStageManager } from "./manager-identities";
-import { eq } from "drizzle-orm";
-import { channelConnections, notificationBots } from "@/db/schema";
+import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { channelBuyers, channelConnections, managedBotAttempts, notificationBots } from "@/db/schema";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { founderStageManagerPair, managedBotsEnabled, stagingManagerDiagnosticsConfig, type ManagedBotPurpose } from "./managed-bot-config";
+import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 import { TelegramProviderError } from "./telegram-provider";
-import { stagingChildProof } from "./staging-managed-proof";
+import { stagingChildBinding, stagingChildProof } from "./staging-managed-proof";
 
 const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "editMessageMedia", "deleteMessage"]);
 const readMethods = new Set(["getMe", "getWebhookInfo"]);
@@ -51,12 +52,28 @@ export async function assertStagingTelegramTransport(
     const manager = managers[managerPurpose];
     if (method === "setWebhook" && payload.url === scope.origin + "/api/channels/managed/telegram/" + managerPurpose + "/webhook" &&
         payload.secret_token === manager.secret && payload.drop_pending_updates === false) return;
-    if (method === "sendMessage" && String(payload.chat_id) === scope.ownerTelegramId) return;
+    if (scope.mode !== "discovery" && method === "sendMessage" && String(payload.chat_id) === scope.ownerTelegramId) return;
   }
   // A valid DB-bound challenge is required even for child getMe.
   const { database } = await import("@/db/client");
   const db = database();
   if (managerPurpose) {
+    if (scope.mode === "discovery" && method === "sendMessage") {
+      const actor = String(payload.chat_id);
+      if (!/^[1-9]\d{0,19}$/.test(actor)) return deny();
+      const attempts = await db.select({ storeId: managedBotAttempts.storeId, ownerId: managedBotAttempts.ownerId })
+        .from(managedBotAttempts).where(and(
+          eq(managedBotAttempts.managerBotId, managers[managerPurpose].botId),
+          eq(managedBotAttempts.purpose, managerPurpose), eq(managedBotAttempts.telegramUserId, actor),
+          isNotNull(managedBotAttempts.managerStartUpdateId), isNull(managedBotAttempts.revokedAt),
+          gt(managedBotAttempts.expiresAt, new Date()),
+        ));
+      for (const attempt of attempts) {
+        if (await activeEnrolledManagedOwner(db, attempt.storeId, attempt.ownerId) &&
+            await managedTelegramIdentityMatches(db, attempt.storeId, attempt.ownerId, actor)) return;
+      }
+      return deny();
+    }
     if (!["getManagedBotToken", "setManagedBotAccessSettings", "getManagedBotAccessSettings"].includes(method) ||
         !(await stagingChildProof(db, managerPurpose, String(payload.user_id)))) return deny();
     if (method === "setManagedBotAccessSettings" && (managerPurpose !== "merchant" ||
@@ -64,23 +81,43 @@ export async function assertStagingTelegramTransport(
     return;
   }
   let purpose: ManagedBotPurpose | undefined;
+  let binding: Awaited<ReturnType<typeof stagingChildBinding>> = null;
   for (const candidate of ["storefront", "merchant"] as const) {
-    if (await stagingChildProof(db, candidate, botId)) {
+    const proof = await stagingChildBinding(db, candidate, botId);
+    if (proof) {
       if (purpose) return deny();
       purpose = candidate;
+      binding = proof;
     }
   }
-  if (!purpose) return deny();
+  if (!purpose || !binding) return deny();
   if (readMethods.has(method) || method === "setMyCommands" || method === "answerCallbackQuery") return;
   if (method === "setWebhook") {
     const table = purpose === "merchant" ? notificationBots : channelConnections;
-    const [row] = await db.select({ webhookUrl: table.webhookUrl, id: table.id }).from(table).where(eq(table.providerBotId, botId)).limit(1);
+    const [row] = await db.select({ webhookUrl: table.webhookUrl, id: table.id }).from(table).where(and(eq(table.providerBotId, botId), eq(table.storeId, binding.storeId))).limit(1);
     const prefix = purpose === "merchant" ? "/api/channels/notification/telegram/" : "/api/channels/telegram/";
     if (row && row.webhookUrl === scope.origin + prefix + row.id + "/webhook" &&
         payload.url === row.webhookUrl && payload.drop_pending_updates === false) return;
   }
-  if (childChatMethods.has(method) && (String(payload.chat_id) === scope.ownerTelegramId ||
-      (purpose === "storefront" && String(payload.chat_id) === scope.buyerTelegramId))) return;
+  if (childChatMethods.has(method)) {
+    const actor = String(payload.chat_id);
+    if (scope.mode !== "discovery") {
+      if (actor === scope.ownerTelegramId || (purpose === "storefront" && actor === scope.buyerTelegramId)) return;
+    } else if (/^[1-9]\d{0,19}$/.test(actor)) {
+      if (actor === binding.telegramUserId) return;
+      if (purpose === "storefront") {
+        const [recipient] = await db.select({id: channelBuyers.id}).from(channelBuyers)
+          .innerJoin(channelConnections, and(
+            eq(channelConnections.id, channelBuyers.connectionId), eq(channelConnections.storeId, channelBuyers.storeId),
+            eq(channelConnections.providerBotId, channelBuyers.providerBotId), eq(channelConnections.status, "active"),
+          )).where(and(
+            eq(channelBuyers.storeId, binding.storeId), eq(channelBuyers.providerBotId, botId),
+            eq(channelBuyers.providerUserId, actor),
+          )).limit(1);
+        if (recipient) return;
+      }
+    }
+  }
   // No scheduler bypass, widget calls or arbitrary file download in this pilot.
   return deny();
 }
