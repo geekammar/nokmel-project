@@ -1,3 +1,4 @@
+import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
 import { openProductDetails } from "./fixtures/product-details";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -21,9 +22,8 @@ async function signIn(page: Page, tenant: "a" | "b") {
   await page.getByLabel("Email").fill(`merchant-${tenant}@example.test`);
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/en\/app$/);
-  const store = page.locator(".store-card", { hasText: `Store ${tenant.toUpperCase()}` });
-  await store.getByRole("link", { name: "Open store" }).click();
+  await expect(page).toHaveURL(merchantLanding("en"));
+  await openMerchantStore(page, `Store ${tenant.toUpperCase()}`);
   await expect(page).toHaveURL(/\/en\/app\/stores\/[^/]+$/);
   return new URL(page.url()).pathname;
 }
