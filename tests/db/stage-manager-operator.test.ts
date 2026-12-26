@@ -102,3 +102,26 @@ test("health SHA disagreement stops writes; a bad post-write health readback doe
   await expect(run(apply)).rejects.toThrow();expect(port.mutate).toHaveBeenCalledTimes(1);
   expect(await run({action:"status"})).toMatchObject({last:{outcome:"claimed_outcome_unknown"}});
 });
+
+test("discovery bootstrap can restore an exact owned manager without dropping updates; expiry only disarms setup",async()=>{
+  const {run,port,hooks}=fixture("register");
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE","discovery");
+  for(const k of ["NOKMEL_STAGING_MANAGED_STORE_ID","NOKMEL_STAGING_MANAGED_OWNER_ID",
+    "NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID","NOKMEL_STAGING_MANAGED_BUYER_TELEGRAM_ID",
+    "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED","NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_APPROVED_AT",
+    "NOKMEL_STAGING_TELEGRAM_DIRECT_TEST_EXPIRES_AT"]) vi.stubEnv(k,undefined);
+  hooks.storefront=true;
+  port.observe.mockRejectedValueOnce(new Error("foreign webhook"));
+  await expect(run({})).rejects.toThrow();
+  port.observe.mockImplementation(async p=>({owned:hooks[p],pending:3}));
+  const plan=planned(await run({}));
+  expect(plan).toMatchObject({pending:3,dropPendingUpdates:false});
+  expect(port.mutate).not.toHaveBeenCalled();
+  const result=await run({action:"apply",nonce:plan.nonce,digest:plan.digest,confirmation:plan.confirmation});
+  expect(result).toMatchObject({status:"verified",webhook:"expected",pendingBefore:3,pendingAfter:3});
+  expect(port.mutate).toHaveBeenCalledTimes(1);
+  vi.stubEnv("NOKMEL_STAGING_MANAGER_OPERATOR_EXPIRES_AT",new Date(Date.now()-1000).toISOString());
+  await expect(run({purpose:"merchant"})).rejects.toThrow();
+  const {stagingManagedEnrollment}=await import("../../src/shared/staging-managed");
+  expect(stagingManagedEnrollment()?.mode).toBe("discovery");
+});
