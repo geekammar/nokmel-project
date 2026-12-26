@@ -241,8 +241,8 @@ export function TelegramChannelPanel({
   return (
     <section className="panel channel-panel" aria-labelledby="channel-title">
       <h2 id="channel-title">{copy.title}</h2>
-      <p className="muted">{copy.description}</p>
-      <ConnectionState
+      {!managed ? <p className="muted">{copy.description}</p> : null}
+      {(!managed || active || polling || !approved || disabled || !owner) ? <ConnectionState
         kind={status.connection?.buyerLink ? "connected" : status.connection?.status === "linking" || polling ? "linking" : "unlinked"}
         label={copy.state.label}
         text={
@@ -254,7 +254,7 @@ export function TelegramChannelPanel({
                 ? copy.state.linking
                 : status.connection?.status === "suspended" ? settingsCopy.connectionSuspended : copy.state.unlinked
         }
-      />
+      /> : null}
 
       {active ? (
         <div className="channel-state">
