@@ -76,7 +76,7 @@ export function managedBotPurpose(value: unknown): ManagedBotPurpose {
 
 export function managedBotsEnabled(): boolean {
   if (process.env.TELEGRAM_MANAGED_BOTS_ENABLED !== "true") return false;
-  if (requestsDirectStagingTelegram() && stagingTelegramIngressMode() !== "direct-test") return false;
+  if (requestsDirectStagingTelegram() && !["direct-test", "discovery"].includes(stagingTelegramIngressMode() ?? "")) return false;
   try {
     if (hasStageManagedPolicy()) {
       if (!stagingManagedEnrollment()) return false;
@@ -122,7 +122,7 @@ export function stagingManagerDiagnosticsConfig() {
       origin !== env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN ||
       !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) return invalid();
 
-  return pair("NOKMEL_STAGING", origin, mode === "direct-test");
+  return pair("NOKMEL_STAGING", origin, mode !== "relay");
 }
 
 /** A separate, explicitly approved cleanup window may only read the fixed pair
