@@ -1,3 +1,4 @@
+import { merchantLanding } from "./fixtures/merchant-landing";
 import { expect, test, type Page } from "@playwright/test";
 import { createOrderStore } from "./fixtures/merchant-order-store";
 
@@ -23,7 +24,7 @@ async function signIn(page: Page, locale: "ar" | "en", merchant: "d" | "e", dest
     submit.click(),
   ]);
   expect(login.status()).toBe(200);
-  await expect(page).toHaveURL(destination ?? `/${locale}/app`);
+  await expect(page).toHaveURL(destination ?? merchantLanding(locale));
 }
 
 const copy = {
