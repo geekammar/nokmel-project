@@ -601,7 +601,7 @@ export function NotificationBotPanel({
   return (
     <section className="panel notification-panel" aria-labelledby="notifications-title">
       <h2 id="notifications-title">{copy.assistantLabel}</h2>
-      <p className="muted">{copy.description}</p>
+      {!managedPanelVisible ? <p className="muted">{copy.description}</p> : null}
       <p className="form-note">{copy.optionalNote}</p>
 
       {disabled ? <p className="form-notice">{copy.readOnly}</p> : null}
