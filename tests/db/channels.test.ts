@@ -2956,6 +2956,8 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(instructions?.text).toContain("Nokmel Wallet");
   expect(instructions?.text).toContain("01000000000");
   expect(instructions?.text).toContain("We received your order");
+  expect(instructions?.text).not.toContain("Send the phone number");
+  expect(instructions?.keyboard?.[0]?.[0]?.text).toBe("💳 Send transfer proof");
   expect([...provider.state.messages.values()].filter((message) =>
     message.chatId === "500001" && message.id >= beforeConfirm && !message.deleted,
   )).toEqual([instructions]);
@@ -2982,6 +2984,20 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
     .filter((message) => message.text?.includes("Vodafone Cash transfer instructions")))
     .toEqual([instructions]);
 
+  const beforeProofClick = provider.state.nextMessageId;
+  expect(await clickButton(tenant, provider, "500001", instructions!.id, (text) =>
+    text === "Send transfer proof",
+  )).toBe("processed");
+  const newPrompts = [...provider.state.messages.values()].filter((message) =>
+    message.chatId === "500001" && message.id >= beforeProofClick && !message.deleted,
+  );
+  expect(newPrompts).toHaveLength(1);
+  expect(newPrompts[0].text).toBe("Send the phone number you transferred from.");
+  expect(newPrompts[0].keyboard ?? []).toHaveLength(0);
+  expect(provider.message(instructions!.id)?.deleted).toBe(false);
+  expect(orderMessages(provider, "500001", walletOrder.orderNumber)).toEqual([instructions]);
+  expect(await sendText(tenant, provider, "500001", "not-a-phone")).toBe("processed");
+  expect((await buyerSession(tenant.connectionId, "500001")).session.paymentStep).toBe("sender_phone");
   expect(await sendText(tenant, provider, "500001", "01100000007")).toBe("processed");
   let buyer = await buyerSession(tenant.connectionId, "500001");
   expect(buyer.session.paymentStep).toBe("proof");
@@ -3004,6 +3020,8 @@ test("handles both wallet proof paths, private screenshots and an interrupted re
   expect(ack).toBeTruthy();
   expect(ack?.keyboard?.flat().map((button) => button.text)).toContain("Return");
   expect(ack?.text).toContain("The store will review your transfer proof.");
+  expect(ack?.text).not.toContain("Order total:");
+  expect(provider.message(instructions!.id)?.deleted).toBe(false);
   expect(ack?.keyboard?.flat()).toContainEqual(expect.objectContaining({ text: "Track order" }));
   expect(await clickButton(tenant, provider, "500001", ack!.id, (text) => text === "Track order")).toBe("processed");
   expect((await buyerSession(tenant.connectionId, "500001")).session.lastOrderId).toBe(walletOrder.id);
