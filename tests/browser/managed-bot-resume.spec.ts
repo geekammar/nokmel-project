@@ -345,7 +345,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   const openLink = page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']");
   await expect(openLink).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
-  await expect(page.getByText("اضغط «بدء» في Telegram، ثم أنشئ البوت بالاسم المقترح.")).toBeVisible();
+  await expect(page.getByText("اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.")).toBeVisible();
   const firstHref = (await openLink.getAttribute("href"))!;
 
   // Reload: a server status read restores the same attempt — never a new one.
@@ -412,14 +412,14 @@ test("an expired attempt offers an explicit new attempt with steps and starts cl
   await openStore(page, "Store B", "en");
   await openTelegramSettings(page, "en");
 
-  await expect(page.getByText("This attempt expired and the bot was not linked.")).toBeVisible();
-  await expect(page.getByText(/Start a new attempt, then:/)).toBeVisible();
-  const newAttempt = page.getByRole("button", { name: "Start a new attempt" });
+  await expect(page.getByText("Linking was not completed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  const newAttempt = page.getByRole("button", { name: "Try again" });
   await expect(newAttempt).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy store link" })).toHaveCount(0);
 
   await newAttempt.click();
-  await expect(page.getByText("This attempt expired and the bot was not linked.")).toHaveCount(0);
+  await expect(page.getByText("Linking was not completed.")).toHaveCount(0);
   await expect(page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create storefront bot" })).toHaveCount(0);
 });
@@ -494,9 +494,9 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("المساعد جاهز للتأكيد")).toBeVisible();
   await expect(page.getByText(/@[a-z][a-z0-9_]{0,11}_[0-9a-f]{8}_agent_bot/)).toBeVisible();
-  const account = page.locator(".channel-state p[dir='ltr']", { hasText: "@owner_tg · 42000042" });
+  const account = page.locator(".channel-state bdi", { hasText: "@owner_tg" });
   await expect(account).toBeVisible();
-  await expect(page.getByText(/أكد الحساب المعروض أدناه/)).toBeVisible();
+  await expect(page.getByText(/أكد حساب Telegram:/)).toBeVisible();
   const linkButton = page.getByRole("button", { name: "فتح البوت وتأكيد الربط" });
   await expect(linkButton).toBeVisible();
   await linkButton.focus();
