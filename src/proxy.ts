@@ -9,9 +9,6 @@ export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const appAuthStaging = usesStagingBrowserAppAuth() && pathname !== "/api/healthz";
   const productionEdge = requiresProductionEdge();
-  if (productionEdge && !productionEdgeAllowed({ pathname, search, method: request.method, headers: request.headers })) {
-    return NextResponse.json({ error: { code: "route_host_rejected" } }, { status: 403, headers: { "Cache-Control": "no-store" } });
-  }
   const routePolicy = evaluateRoutePolicy({
     pathname,
     enforceCanonicalHost: appAuthStaging,
@@ -56,6 +53,9 @@ export function proxy(request: NextRequest) {
         },
       },
     );
+  }
+  if (productionEdge && !productionEdgeAllowed({ pathname, search, method: request.method, headers: request.headers })) {
+    return NextResponse.json({ error: { code: "route_host_rejected" } }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
   const locale = pathname.split("/")[1];
   const target = locale === "en" || locale === "ar"
