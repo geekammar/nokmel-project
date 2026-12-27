@@ -1,3 +1,4 @@
+import { isDiscoveryProductionService } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, allowsStagingManagedOwner, requestsDirectStagingTelegram, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig } from "./managed-bot-config";
 import { and, eq, gt, isNull } from "drizzle-orm";
@@ -16,6 +17,7 @@ export async function activeEnrolledManagedOwner(db: Executor, storeId: string, 
   const [enrollment] = await db.select({ status: managedBotEnrollments.status, ownerId: managedBotEnrollments.ownerId, telegramUserId: managedBotEnrollments.telegramUserId })
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
   if (enrollment?.status !== "active" || enrollment.ownerId !== userId) return false;
+  if (isDiscoveryProductionService()) return /^[1-9]\d{0,19}$/.test(enrollment.telegramUserId ?? "");
   // Keep the private Staging Telegram test actor pin, but do not bind enrollment
   // to a single environment-provided store/owner pair.
   if (hasStageManagedPolicy()) {
@@ -85,6 +87,7 @@ export async function lockManagedBinding(
   )).for("update").limit(1);
   if (!attempt?.childBotId || !attempt.telegramUserId ||
       !(await managedTelegramIdentityMatches(tx, input.storeId, input.ownerId, attempt.telegramUserId))) throw new AppError("conflict", 409);
+  if (isDiscoveryProductionService() && attempt.managerBotId !== managedBotConfig(input.purpose).botId) throw new AppError("forbidden", 403);
   if (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(input.purpose).botId ||
       (stagingManagedEnrollment()?.mode !== "discovery" && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID))) throw new AppError("forbidden", 403);
   return { botId: attempt.childBotId, telegramUserId: attempt.telegramUserId };
@@ -97,7 +100,7 @@ export async function assertManagedConfirmation(
   ownerId: string,
 ) {
   if (!managedProvisioningId) {
-    if (hasStageManagedPolicy()) throw new AppError("forbidden", 403);
+    if (hasStageManagedPolicy() || isDiscoveryProductionService()) throw new AppError("forbidden", 403);
     return;
   }
   // Connection and attempt are already locked. A concurrent revocation also
@@ -110,6 +113,7 @@ export async function assertManagedConfirmation(
       isNull(managedBotAttempts.revokedAt),
     )).limit(1);
   if (!attempt || !attempt.telegramUserId || !(await managedTelegramIdentityMatches(tx, storeId, ownerId, attempt.telegramUserId)) || !(await activeEnrolledManagedOwner(tx, storeId, ownerId)) ||
+      (isDiscoveryProductionService() && attempt.managerBotId !== managedBotConfig(attempt.purpose).botId) ||
       (hasStageManagedPolicy() && (attempt.managerBotId !== managedBotConfig(attempt.purpose).botId ||
       (stagingManagedEnrollment()?.mode !== "discovery" && attempt.telegramUserId !== process.env.NOKMEL_STAGING_MANAGED_OWNER_TELEGRAM_ID)))) {
     throw new AppError("forbidden", 403);
