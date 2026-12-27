@@ -1,4 +1,5 @@
 import { isManagerIdentity } from "./manager-identities";
+import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
@@ -116,7 +117,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     isNull(managedBotAttempts.revokedAt),
   );
 
-  const discovery = stage?.mode === "discovery";
+  const discovery = stage?.mode === "discovery" || isDiscoveryProductionEnabled();
   let recoveryUpdate = false;
   let discoveryCreationUpdate = false;
   // Discovery also accepts Telegram’s managed_bot creation update, but only
