@@ -435,8 +435,9 @@ test("protected Staging media only writes for the opted-in store and retains pri
   optInSyntheticMedia(storeA);
 
   const saved = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
+  // A separately invited merchant can upload immediately without operator configuration.
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
-    .rejects.toMatchObject({ code: "upload_disabled" });
+    .resolves.toMatchObject({ storeId: storeB, replayed: false });
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
     .rejects.toMatchObject({ code: "forbidden" });
   await db.insert(memberships).values({
@@ -489,6 +490,61 @@ test("protected Staging media quota counts unattached assets and serializes conc
   vi.stubEnv("NOKMEL_STAGING_ACCESS_ENABLED", undefined);
   expect(await uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
     .toMatchObject({ storeId: storeB, replayed: false });
+});
+
+test("production pilot serializes the storage cap, replays receipts and preserves tenant isolation", async () => {
+  const { admin, storeA, storeB, merchantA, merchantB } = await twoTenants();
+  const image = { kind: "store_cover", contentType: "image/png", filename: "pilot.png", dataBase64: PNG };
+  for (const [key, value] of Object.entries({
+    NODE_ENV: "production",
+    NOKMEL_DEPLOYMENT_ENV: "production",
+    NOKMEL_STAGING_ACCESS_ENABLED: "false",
+    NOKMEL_STAGING_MEDIA_STORE_ID: undefined,
+    MEDIA_STAGING_APPROVED: "false",
+    MEDIA_UPLOAD_MODE: "database-production-pilot",
+    MEDIA_PRODUCTION_PILOT_APPROVED: "true",
+    RENDER_SERVICE_ID: "srv-pilot123",
+    NOKMEL_PRODUCTION_MEDIA_SERVICE_ID: "srv-pilot123",
+  })) vi.stubEnv(key, value);
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "upload_disabled" });
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "forbidden" });
+  await db.insert(mediaAssets).values(Array.from({ length: 199 }, (_, index) => ({
+    storeId: storeA, ownerUserId: merchantA.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: 1, originalName: `pilot-orphan-${index}.png`,
+  })));
+  const requests = [randomUUID(), randomUUID()].map(operationKey => ({ ...image, storeId: storeA, operationKey }));
+  const results = await Promise.allSettled(requests.map(input => uploadMedia(db, merchantA, input)));
+  const winner = results.findIndex(result => result.status === "fulfilled");
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "media_quota_reached" } });
+  const receipt = await uploadMedia(db, merchantA, requests[winner]);
+  expect(receipt).toMatchObject({ replayed: true, visibility: "private" });
+  expect((await readMediaForViewer(db, merchantA, receipt.id)).bytes.equals(Buffer.from(PNG, "base64"))).toBe(true);
+  await expect(readMediaForViewer(db, merchantB, receipt.id)).rejects.toMatchObject({ code: "forbidden" });
+  // All stores share the database-wide budget. Stub only metadata to test
+  // the byte quota without storing large binary fixtures.
+  await db.insert(mediaAssets).values(Array.from({ length: 25 }, (_, index) => ({
+    storeId: storeB, ownerUserId: merchantB.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: 2_000_000, originalName: `pilot-byte-budget-${index}.png`,
+  })));
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "media_quota_reached" });
+  await db.update(mediaAssets).set({ byteSize: 1 }).where(eq(mediaAssets.storeId, storeB));
+  await db.update(mediaAssets).set({ byteSize: 1_000_000 }).where(eq(mediaAssets.storeId, storeA));
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "media_quota_reached" });
+  // Total asset count cap (600) blocks a store well below its per-store caps.
+  await db.update(mediaAssets).set({ byteSize: 1 });
+  const storeC = (await createDraftStore(db, admin, { name: "C", operationKey: randomUUID() })).store.id;
+  await db.insert(mediaAssets).values(Array.from({ length: 374 }, (_, index) => ({
+    storeId: storeC, ownerUserId: merchantA.userId, kind: "product_image" as const,
+    contentType: "image/png", byteSize: 1, originalName: `pilot-total-c-${index}.png`,
+  })));
+  await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
+    .rejects.toMatchObject({ code: "media_quota_reached" });
+  expect(await db.select().from(mediaBlobs).where(eq(mediaBlobs.storeId, storeB))).toHaveLength(1);
 });
 
 test("product media is private before publish, public after publish and private after archive", async () => {
