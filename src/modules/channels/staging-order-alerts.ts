@@ -2,10 +2,9 @@ import { controlledAlertAllowed } from "./controlled-cod-witness";
 import { and, eq } from "drizzle-orm";
 import { channelBuyers, channelConnections, notificationEvents, orders, type ChannelConnection, type Order } from "@/db/schema";
 import type { Database } from "@/db/types";
-import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { dispatchExactOrderPlacedEvent } from "../notifications";
 import { createNotificationTransport } from "./notification-transport";
-import { stagingChildBinding } from "./staging-managed-proof";
+import { managedChildScope, stagingChildBinding } from "./staging-managed-proof";
 import { loadMerchantNotificationRecipient } from "./merchant-notification-recipient";
 import type { TelegramProvider } from "./telegram-provider";
 
@@ -23,7 +22,7 @@ type Input = {
 // enrollment return type with a required storeId eliminates discovery, whose
 // enrollment intentionally has no environment-pinned storeId.
 function pilotOrder(input: Input) {
-  const scope = stagingManagedEnrollment();
+  const scope = managedChildScope();
   if (!scope || input.order.storeId !== input.connection.storeId || !input.connection.providerBotId ||
       input.appOrigin !== process.env.APP_ORIGIN ||
       input.connection.webhookUrl !== scope.origin + "/api/channels/telegram/" + input.connection.id + "/webhook") return null;
@@ -99,10 +98,10 @@ export function scheduleStagingOrderPlacedAlert(db: Database, input: Input): voi
           },
         });
       } catch {
-        console.warn("Staging order alert could not be processed.");
+        console.warn("Managed order alert could not be processed.");
       }
     });
   } catch {
-    console.warn("Staging order alert could not be scheduled.");
+    console.warn("Managed order alert could not be scheduled.");
   }
 }
