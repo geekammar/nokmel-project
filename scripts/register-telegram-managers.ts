@@ -1,3 +1,4 @@
+import { isDiscoveryProductionService } from "../src/shared/staging-discovery";
 import { stagingManagedEnrollment } from "../src/shared/staging-managed";
 import { registrationIngressProbes, stageRegistrationDecision } from "../src/shared/staging-telegram-registration";
 import { randomBytes } from "node:crypto";
@@ -11,6 +12,27 @@ export type ManagerDiagnosticLine = {
   capability: "ok" | "missing";
   webhook: "expected" | "external" | "unset" | "unknown";
 };
+
+/** Public negative probes do not send the real webhook secret or bypass the
+ * Telegram IP boundary. Positive acceptance requires an actual Telegram update. */
+export function productionRegistrationProbes(purpose: ManagedBotPurpose, origin: string) {
+  const e = process.env;
+  const renderOrigin = e.RENDER_EXTERNAL_URL;
+  if (!isDiscoveryProductionService() || e.NOKMEL_PRODUCTION_DISCOVERY_ENABLED !== "false" ||
+      !e.NOKMEL_PRODUCTION_EDGE_SECRET || !/^[A-Za-z0-9_-]{43,86}$/.test(e.NOKMEL_PRODUCTION_EDGE_SECRET) ||
+      !renderOrigin || !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(renderOrigin) ||
+      renderOrigin === e.APP_ORIGIN || renderOrigin === origin ||
+      origin !== e.TELEGRAM_WEBHOOK_ORIGIN || origin === e.APP_ORIGIN) {
+    throw new Error("manager_production_scope_invalid");
+  }
+  const path = "/api/channels/managed/telegram/" + purpose + "/webhook";
+  const fakeSecret = randomBytes(32).toString("base64url");
+  return [
+    { name: "outside-telegram-rejected", origin: "public-edge" as const, path: origin + path, secret: fakeSecret, edgeProof: null, expectStatus: 403 },
+    { name: "wrong-public-host-rejected", origin: "public-edge" as const, path: e.APP_ORIGIN + path, secret: fakeSecret, edgeProof: null, expectStatus: 404 },
+    { name: "direct-render-rejected", origin: "public-edge" as const, path: renderOrigin + path, secret: fakeSecret, edgeProof: null, expectStatus: 403 },
+  ];
+}
 
 function targetsRenderStaging(): boolean {
   const { env } = process;
@@ -70,13 +92,19 @@ function printDiagnostic(lines: ManagerDiagnosticLine[]): void {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && !["--apply", "--diagnose", "--stage-apply", "--stage-preflight"].includes(args[0]))) {
+  if (args.length > 1 || (args.length === 1 && !["--apply", "--diagnose", "--stage-apply", "--stage-preflight", "--production-apply", "--production-preflight"].includes(args[0]))) {
     throw new Error("invalid_arguments");
   }
   const stageApply = args[0] === "--stage-apply";
   const stagePreflight = args[0] === "--stage-preflight";
   const stageRun = stageApply || stagePreflight;
-  const apply = args[0] === "--apply" || stageApply;
+  const productionApply = args[0] === "--production-apply";
+  const productionRun = productionApply || args[0] === "--production-preflight";
+  const apply = args[0] === "--apply" || stageApply || productionApply;
+  if (productionRun !== (process.env.NOKMEL_DEPLOYMENT_ENV === "production") && args[0] !== "--diagnose") {
+    throw new Error("manager_production_scope_invalid");
+  }
+  if (productionRun && !isDiscoveryProductionService()) throw new Error("manager_production_scope_invalid");
   const diagnose = args[0] === "--diagnose";
   const managerProvider = createTelegramManagerProvider();
   const provider = createTelegramManagerAccount();
@@ -103,7 +131,8 @@ async function main() {
     const url = `${manager.origin}/api/channels/managed/telegram/${purpose}/webhook`;
     const previous = await provider.getWebhookUrl({ token: manager.token });
     if (previous && previous !== url) throw new Error("manager_webhook_already_owned");
-    const probes = stage
+    if (productionRun && manager.secret === process.env.NOKMEL_PRODUCTION_EDGE_SECRET) throw new Error("manager_production_scope_invalid");
+    const probes = productionRun ? productionRegistrationProbes(purpose, manager.origin) : stage
       ? registrationIngressProbes(stage, { purpose, origin: manager.origin, secret: manager.secret })
       : [
           { name: "wrong-secret-rejected", origin: "public-edge" as const, path: url, secret: randomBytes(32).toString("base64url"), edgeProof: null, expectStatus: 401 },
@@ -125,15 +154,16 @@ async function main() {
       await response.body?.cancel();
       if (response.status !== probe.expectStatus) throw new Error("manager_ingress_check_failed");
     }
-    ready.push({ purpose, manager, url });
+    ready.push({ purpose, manager, url, previous });
   }
-  for (const { purpose, manager, url } of ready) {
-    if (apply) await managerProvider.setManagerWebhook({ token: manager.token, url, secretToken: manager.secret });
+  for (const { purpose, manager, url, previous } of ready) {
+    if (apply && (!productionRun || previous !== url)) await managerProvider.setManagerWebhook({ token: manager.token, url, secretToken: manager.secret });
     if (apply && (await provider.getWebhookUrl({ token: manager.token })) !== url) {
       throw new Error("manager_webhook_verification_failed");
     }
     process.stdout.write(`${purpose}: ${apply ? "registered and verified" : "preflight passed (dry-run)"}\n`);
   }
+  if (productionRun) process.stdout.write("Production: real Telegram update acceptance still required; keep onboarding and checkout closed.\n");
 }
 
 if (import.meta.main) {
