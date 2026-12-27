@@ -23,6 +23,11 @@ Full (strict) TLS, exclude app/telegram from caching. Configure Cloudflare
 to preserve the verified original host; check health and negative direct
 origin requests (including host spoofing), wrong proof, wrong Telegram
 secret, IP spoofing, wrong method and body limit. Do not use any real
-customer data until these are verified. The webhook registration probe script
-still needs a reviewed owner-private path for the IP-restricted relay.
+customer data until these are verified. After the edge and dedicated manager identities are verified, keep
+`NOKMEL_PRODUCTION_DISCOVERY_ENABLED=false` and checkout closed. From the private
+Production service shell only, run `pnpm exec tsx --conditions=react-server scripts/register-telegram-managers.ts --production-preflight`, then separately
+approve `--production-apply`. This verifies current manager identity/ownership,
+negative public ingress probes, and registration readback. It never sends a real
+secret to a public probe or bypasses Telegram IP filtering. An actual Telegram
+update from each manager must confirm delivery before onboarding is enabled.
 No provider registration, secrets or real tests are included here.
