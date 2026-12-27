@@ -384,14 +384,24 @@ test("a member or an uninvited owner cannot grandfather a managed bot enrollment
   } finally { vi.unstubAllEnvs(); }
 });
 
-test("Discovery one-step invitation, merchant-owned setup/launch and Founder suspension", async()=>{
+test.each(["staging", "production"] as const)("Discovery %s one-step invitation, merchant-owned setup/launch and Founder suspension", async(environment)=>{
   const {principal} = await setup();
   const key=randomUUID();
   await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
-  useDiscoveryStage();
   try{
-    await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
-    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE","discovery");
+    if (environment === "staging") {
+      useDiscoveryStage();
+      await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
+      vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE","discovery");
+    } else {
+      for (const [key,value] of Object.entries({
+        NODE_ENV:"production",NOKMEL_DEPLOYMENT_ENV:"production",NOKMEL_STAGING_ACCESS_ENABLED:"false",
+        RENDER_SERVICE_ID:"srv-production123",NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID:"srv-production123",
+        APP_ORIGIN:"https://production.example.test",NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN:"https://production.example.test",
+      })) vi.stubEnv(key,value);
+      await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:key})).rejects.toMatchObject({code:"not_found"});
+      vi.stubEnv("NOKMEL_PRODUCTION_DISCOVERY_ENABLED","true");
+    }
     const first=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
     const replay=await inviteDiscoveryOwner(db,principal,{email,operationKey:key});
     expect(replay).toMatchObject({replayed:true,token:null,store:{id:first.store.id}});

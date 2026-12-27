@@ -1,3 +1,4 @@
+import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { stagingManagedEnrollment } from "@/shared/staging-managed";
 import { syntheticStagingConversationStore, usesStagingConversationPolicy, blocksTelegramDuringStagingSimulation } from "@/shared/staging-conversations";
 
@@ -16,7 +17,8 @@ export function allPreviewStoresEnabled(): boolean {
  * mandatory at the call sites; synthetic and partial Stage setups fail closed. */
 export function allDiscoveryStoresEnabled(): boolean {
   return process.env.TELEGRAM_MANAGED_BOTS_ENABLED === "true" &&
-    stagingManagedEnrollment()?.mode === "discovery";
+    (stagingManagedEnrollment()?.mode === "discovery" ||
+      (isDiscoveryProductionEnabled() && process.env.CONVERSATIONS_ENABLED === "true"));
 }
 
 /** Legacy/synthetic Stage must never send real conversation messages. */

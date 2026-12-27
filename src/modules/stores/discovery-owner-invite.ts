@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { stores } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
-import { isDiscoveryOnboardingEnabled, isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryOnboardingEnabled, isDiscoveryService } from "@/shared/staging-discovery";
 import { AppError, normalizeEmail, requirePlatformAdmin, type Principal } from "../identity";
 import { findOperation, recordOperation } from "../operations";
 import { createDraftStore } from "./create-draft-store";
@@ -10,7 +10,7 @@ import { assertOperationKey } from "./validation";
 
 const marker = "discovery.owner.store";
 export async function isDiscoveryOwnerDraft(db: Executor, storeId: string, creatorId: string) {
-  if (!isDiscoveryStagingService()) return false;
+  if (!isDiscoveryService()) return false;
   return (await findOperation(db, creatorId, marker, storeId))?.storeId === storeId;
 }
 

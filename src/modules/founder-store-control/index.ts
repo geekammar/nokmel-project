@@ -1,6 +1,6 @@
 import "server-only";
 
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryService } from "@/shared/staging-discovery";
 import { eq } from "drizzle-orm";
 import { stores } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
@@ -67,7 +67,7 @@ export async function changeStoreControl(
   if (command !== "activate" && command !== "pause" && command !== "resume" && command !== "suspend" && command !== "restore") {
     throw new AppError("invalid_input", 400, { field: "command" });
   }
-  if ((command === "suspend" || command === "restore") && !isDiscoveryStagingService()) throw new AppError("not_found", 404);
+  if ((command === "suspend" || command === "restore") && !isDiscoveryService()) throw new AppError("not_found", 404);
   if (typeof input.expectedRevision !== "number") {
     throw new AppError("invalid_input", 400, { field: "expectedRevision" });
   }
