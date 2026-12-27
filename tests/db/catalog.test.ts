@@ -435,9 +435,8 @@ test("protected Staging media only writes for the opted-in store and retains pri
   optInSyntheticMedia(storeA);
 
   const saved = await uploadMedia(db, merchantA, { ...image, storeId: storeA, operationKey: randomUUID() });
-  // A separately invited merchant can upload immediately without operator configuration.
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
-    .resolves.toMatchObject({ storeId: storeB, replayed: false });
+    .rejects.toMatchObject({ code: "upload_disabled" });
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
     .rejects.toMatchObject({ code: "forbidden" });
   await db.insert(memberships).values({
@@ -506,8 +505,9 @@ test("production pilot serializes the storage cap, replays receipts and preserve
     RENDER_SERVICE_ID: "srv-pilot123",
     NOKMEL_PRODUCTION_MEDIA_SERVICE_ID: "srv-pilot123",
   })) vi.stubEnv(key, value);
+  // A separately invited merchant can upload immediately without operator configuration.
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeB, operationKey: randomUUID() }))
-    .rejects.toMatchObject({ code: "upload_disabled" });
+    .resolves.toMatchObject({ storeId: storeB, replayed: false });
   await expect(uploadMedia(db, merchantB, { ...image, storeId: storeA, operationKey: randomUUID() }))
     .rejects.toMatchObject({ code: "forbidden" });
   await db.insert(mediaAssets).values(Array.from({ length: 199 }, (_, index) => ({
