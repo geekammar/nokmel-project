@@ -2,7 +2,7 @@ import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { invitations, managedBotEnrollments } from "@/db/schema";
 import type { Transaction } from "@/db/types";
 import { hasLockedActiveOwner } from "@/modules/identity";
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryProductionEnabled, isDiscoveryStagingService } from "@/shared/staging-discovery";
 
 /** Grandfather only a verified, accepted Founder owner invitation. The caller
  * must be the authenticated owner starting a link, in its store transaction.
@@ -11,7 +11,7 @@ import { isDiscoveryStagingService } from "@/shared/staging-discovery";
 export async function pendingStagingInviteEnrollment(
   tx: Transaction, storeId: string, ownerId: string,
 ) {
-  if (!isDiscoveryStagingService() || !await hasLockedActiveOwner(tx, storeId, ownerId)) return null;
+  if (!(isDiscoveryStagingService() || isDiscoveryProductionEnabled()) || !await hasLockedActiveOwner(tx, storeId, ownerId)) return null;
   const [existing] = await tx.select({ storeId: managedBotEnrollments.storeId })
     .from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, storeId)).limit(1);
   if (existing) return null;
