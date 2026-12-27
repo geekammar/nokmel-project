@@ -9,6 +9,7 @@ import type { Database, Executor } from "@/db/types";
 import { AppError, assertUuid, type Principal } from "../identity";
 import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "./staging-invite-enrollment";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
+import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { startNotificationBotLink } from "./notification-bot";
@@ -40,7 +41,7 @@ function findAttempt(db: Executor, input: ManagedRequest, managerBotId: string, 
 }
 
 function supportsExistingRecovery(purpose: ManagedBotPurpose) {
-  return purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery";
+  return purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery" || isDiscoveryProductionEnabled();
 }
 
 function ownerView(attempt: ManagedBotAttempt, username: string) {

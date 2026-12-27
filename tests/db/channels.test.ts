@@ -3744,18 +3744,21 @@ test("custom storefront labels reach Classic and Smart surfaces without changing
   }
 });
 
-test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends its exact committed alert to the proven managed merchant once", async (mode) => {
+test.each(["relay", "discovery", "production"])("managed %s actual COD checkout sends its exact committed alert to the proven managed merchant once", async (mode) => {
   const admin = await adminPrincipal();
   const merchantChild = { id: "900003", username: "stage_merchant_child_bot" };
   const merchantToken = merchantChild.id + ":" + "C".repeat(35);
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B], [merchantToken, merchantChild]]));
   const pilot = await checkoutTenant(admin, provider);
   const other = await activeTenant(admin, "other", TOKEN_B, BOT_B, provider);
-  const stageOrigin = "https://nokmel-rnd02c-staging.onrender.com";
+  const production = mode === "production";
+  const discovery = mode !== "relay";
+  const stageOrigin = production ? "https://app.example.test" : "https://nokmel-rnd02c-staging.onrender.com";
   const edgeOrigin = mode === "discovery" ? stageOrigin : "https://edge.example.test";
   const ownerActor = "700001";
   const buyerActor = "500001";
-  const managerId = "9114498103";
+  const managerId = production ? "8214498103" : "9114498103";
+  const storefrontManagerId = production ? "8240192605" : "9140192605";
   const managerSecret = "M".repeat(43);
   // Seed the already accepted storefront binding in the disposable fixture.
   // The merchant child is provisioned below through the actual managed workflow.
@@ -3766,7 +3769,7 @@ test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends 
   });
   await db.insert(managedBotAttempts).values({
     storeId: pilot.storeId, ownerId: pilot.merchant.userId, purpose: "storefront",
-    managerBotId: "9140192605", childBotId: BOT_A.id, telegramUserId: ownerActor,
+    managerBotId: storefrontManagerId, childBotId: BOT_A.id, telegramUserId: ownerActor,
     suggestedUsername: BOT_A.username, challengeHash: "fixture-" + randomUUID(),
     createdAt: now, expiresAt: new Date(now.getTime() + 60_000), provisionedAt: now,
   });
@@ -3789,7 +3792,23 @@ test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends 
     TELEGRAM_MANAGED_BOTS_ENABLED: "true", TELEGRAM_LINKING_APPROVED: "true", TELEGRAM_NOTIFICATION_BOT_APPROVED: "true",
     NOTIFICATION_SCHEDULER_APPROVED: "false",
   }).forEach(([k,v]) => vi.stubEnv(k,v));
-  if (mode === "discovery") {
+  if (production) {
+    for (const key of Object.keys(process.env).filter(k => k.startsWith("NOKMEL_STAGING_"))) vi.stubEnv(key, undefined);
+    Object.entries({
+      NOKMEL_DEPLOYMENT_ENV: "production", NOKMEL_STAGING_ACCESS_ENABLED: "false",
+      RENDER_SERVICE_ID: "srv-productionfixture", NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID: "srv-productionfixture",
+      NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN: stageOrigin, NOKMEL_PRODUCTION_DISCOVERY_ENABLED: "true",
+      TELEGRAM_WEBHOOK_ORIGIN: edgeOrigin,
+      NOKMEL_PRODUCTION_STOREFRONT_MANAGER_ID: storefrontManagerId,
+      NOKMEL_PRODUCTION_STOREFRONT_MANAGER_USERNAME: "prod_storefront_mgr_bot",
+      NOKMEL_PRODUCTION_STOREFRONT_MANAGER_TOKEN: storefrontManagerId + ":" + "A".repeat(35),
+      NOKMEL_PRODUCTION_STOREFRONT_MANAGER_WEBHOOK_SECRET: "S".repeat(43),
+      NOKMEL_PRODUCTION_MERCHANT_MANAGER_ID: managerId,
+      NOKMEL_PRODUCTION_MERCHANT_MANAGER_USERNAME: "prod_merchant_mgr_bot",
+      NOKMEL_PRODUCTION_MERCHANT_MANAGER_TOKEN: managerId + ":" + "B".repeat(35),
+      NOKMEL_PRODUCTION_MERCHANT_MANAGER_WEBHOOK_SECRET: managerSecret,
+    }).forEach(([k,v]) => vi.stubEnv(k,v));
+  } else if (mode === "discovery") {
     vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
     vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", "app-auth");
     vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
@@ -3842,7 +3861,7 @@ test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends 
   const sentCount = () => provider.calls("sendMessage").filter(call => call.chatId === ownerActor).length;
   const initial = sentCount();
   expect(await send(privateMessage({updateId: nextUpdateId(), from: buyerActor, text: "/start"}), other.connectionId, other.secret)).toBe("ignored");
-  expect(await send(privateMessage({updateId: nextUpdateId(), from: "500002", text: "/start"}))).toBe(mode === "discovery" ? "processed" : "ignored");
+  expect(await send(privateMessage({updateId: nextUpdateId(), from: "500002", text: "/start"}))).toBe(discovery ? "processed" : "ignored");
   expect(queued).toHaveLength(0);
   expect(await send(confirmRaw)).toBe("processed");
   const [order] = await db.select().from(orders).where(eq(orders.storeId, pilot.storeId));
@@ -3854,11 +3873,17 @@ test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends 
   const [connection] = await db.select().from(channelConnections).where(eq(channelConnections.id, pilot.connectionId));
   scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: ownerActor, order, provider, appOrigin: stageOrigin});
   scheduleStagingOrderPlacedAlert(db, {schedule, connection, chatId: buyerActor, order: {...order, storeId: other.storeId}, provider, appOrigin: stageOrigin});
-  expect(queued).toHaveLength(mode === "discovery" ? 2 : 1);
-  if (mode === "discovery") {
+  expect(queued).toHaveLength(discovery ? 2 : 1);
+  if (discovery) {
     // An arbitrary buyer may browse, but cannot dispatch another buyer's order.
     await queued[1]!();
     expect(sentCount()).toBe(initial);
+  }
+  if (production) {
+    vi.stubEnv("NOKMEL_PRODUCTION_DISCOVERY_ENABLED", "false");
+    await queued[0]!();
+    expect(sentCount()).toBe(initial);
+    vi.stubEnv("NOKMEL_PRODUCTION_DISCOVERY_ENABLED", "true");
   }
   await Promise.all([queued[0]!(), queued[0]!()]);
   expect(sentCount()).toBe(initial + 1);
@@ -3868,6 +3893,6 @@ test.each(["relay", "discovery"])("protected Stage %s actual COD checkout sends 
   const [untouched] = await db.select().from(notificationEvents).where(eq(notificationEvents.id, older!.id));
   expect(untouched).toEqual(older);
   expect(await send(confirmRaw)).toBe("duplicate");
-  expect(queued).toHaveLength(mode === "discovery" ? 2 : 1);
+  expect(queued).toHaveLength(discovery ? 2 : 1);
   expect(sentCount()).toBe(initial + 1);
 });

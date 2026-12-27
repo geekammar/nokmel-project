@@ -1,3 +1,4 @@
+import { isDiscoveryProductionEnabled, isDiscoveryProductionService } from "@/shared/staging-discovery";
 import { isManagerIdentity } from "./manager-identities";
 import { and, eq, isNull } from "drizzle-orm";
 import { managedBotAttempts } from "@/db/schema";
@@ -6,10 +7,20 @@ import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/stagin
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 
-/** Only an authenticated, non-revoked manager challenge binding can admit a Stage child. */
+/** Production uses the same persisted binding, but never Stage identities or pins. */
+export function managedChildScope() {
+  const stage = stagingManagedEnrollment();
+  if (stage) return stage;
+  if (!isDiscoveryProductionEnabled()) return null;
+  try {
+    return { mode: "discovery" as const, origin: managedBotConfig("storefront").origin };
+  } catch { return null; }
+}
+
+/** Only an authenticated, non-revoked manager challenge binding can admit a managed child. */
 export async function stagingChildBinding(db: Executor, purpose: ManagedBotPurpose, botId: string, storeId?: string) {
   if (isManagerIdentity(botId)) return null;
-  const scope = stagingManagedEnrollment();
+  const scope = managedChildScope();
   if (!scope) return null;
   let manager;
   try { manager = managedBotConfig(purpose); } catch { return null; }
@@ -45,8 +56,8 @@ export async function permitsStagingChildIngress(db: Executor, input: {
   webhookUrl: string; linking: boolean; userId: string;
 }) {
   if (isManagerIdentity(input.botId, input.botUsername)) return false;
-  if (!hasStageManagedPolicy()) return true;
-  const scope = stagingManagedEnrollment();
+  if (!hasStageManagedPolicy() && !isDiscoveryProductionService()) return true;
+  const scope = managedChildScope();
   if (!scope || !input.botId) return false;
   if (scope.mode !== "discovery" && input.userId !== scope.ownerTelegramId &&
       (input.purpose !== "storefront" || input.linking || input.userId !== scope.buyerTelegramId)) return false;
