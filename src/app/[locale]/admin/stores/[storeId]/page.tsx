@@ -17,7 +17,7 @@ import { FounderShell } from "@/ui/founder-shell";
 import { FounderStatePanel } from "@/ui/founder-state-panel";
 import { FounderStatusBadge } from "@/ui/founder-status-badges";
 import { acceptanceTone, listAcceptanceLabel, storeStatusTone } from "@/ui/founder-store-badges";
-import { isDiscoveryStagingService } from "@/shared/staging-discovery";
+import { isDiscoveryService } from "@/shared/staging-discovery";
 import { DiscoveryStoreStop } from "@/ui/discovery-store-stop";
 import { FounderStoreControl } from "@/ui/founder-store-control";
 import { currentCodStage } from "@/modules/staging-cod";
@@ -187,7 +187,7 @@ export default async function AdminStorePage({
 
       <div className="admin-grid">
         <div className="admin-stack">
-          {control && isDiscoveryStagingService() && <DiscoveryStoreStop key={`${store.id}:${control.orderIntakeRevision}`} store={control} locale={locale} csrf={csrf} errors={copy.errors}/>}
+          {control && isDiscoveryService() && <DiscoveryStoreStop key={`${store.id}:${control.orderIntakeRevision}`} store={control} locale={locale} csrf={csrf} errors={copy.errors}/>}
           {control ? (
             <FounderStoreControl
               key={store.id}
