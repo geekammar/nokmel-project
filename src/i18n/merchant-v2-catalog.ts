@@ -187,7 +187,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
     galleryLimitsToggle: "File & dimension limits",
     defaultCategoryHint: "Leaving category on automatic links the product to the store’s default available category.",
     categoryDisableImpact: "Disabling a category temporarily hides its published products from buyers until re-enabled or moved.",
-    totalOnHandLabel: "Total on hand",
+    totalOnHandLabel: "On-hand stock",
     listedForSaleHint: "Listed for sale (check reservations inside product)",
     preview: {
       openSheet: "Preview product",
@@ -201,7 +201,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
       categoryStatusLabel: "Category status",
       categoryEnabled: "Category enabled",
       categoryDisabled: "Category disabled",
-      totalStockLabel: "Total on hand",
+      totalStockLabel: "On-hand stock",
       reservedStockLabel: "Reserved in active orders",
       availableStockLabel: "Available for new orders",
       stockNotTracked: "Inventory tracking is off for this store",

@@ -164,7 +164,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await page.getByLabel("رابط المنتج").fill("catalog01-tea");
   await page.locator("#new-product-description").fill("وصف تجريبي لمسار القسم.");
   await page.getByLabel("السعر").fill("45.00");
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
   await expectNoHorizontalScroll(page, 390);
 
   const addCategory = page.locator('a[href$="/products/categories?from=product"]');
@@ -193,7 +193,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await expect(page.locator("#new-product-slug")).toHaveValue("catalog01-tea");
   await expect(page.locator("#new-product-description")).toHaveValue("وصف تجريبي لمسار القسم.");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Editing after a same-session restore dismisses the notice.
   const name = page.getByLabel("اسم المنتج", { exact: true });
@@ -608,7 +608,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await page.locator("#new-product-description").fill("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
   await page.getByLabel("رابط المنتج").fill(publishedSlug);
   await page.getByLabel("السعر").fill("123.45");
-  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByLabel("المخزون الكلي").fill("0");
   await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveCount(0);
   await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
@@ -629,7 +629,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await openProductDetails(page);
   await page.getByLabel("رابط المنتج").fill(draftSlug);
   await page.getByLabel("السعر").fill("10.00");
-  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByLabel("المخزون الكلي").fill("0");
   await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,

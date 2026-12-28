@@ -549,19 +549,19 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await expectNoHorizontalScroll(page, 360);
 
   // A draft with only stock entered survives a reload.
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
   const draftKey = await page.waitForFunction((id) =>
     Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") && key.endsWith(`:${id}`)), storeId,
   ).then(handle => handle.jsonValue());
   await page.reload();
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Type the draft, leave to add the category, come back.
   await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي متجر ج");
   await openProductDetails(page);
   await page.locator("#new-product-slug").fill("store-c-tea");
   await page.getByLabel("السعر").fill("45.00");
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
 
   await page.locator('a[href$="/products/categories?from=product"]').click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
@@ -581,7 +581,7 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة.")).toBeVisible();
   await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي متجر ج");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Create the product; the draft is cleared afterwards.
   await page.getByRole("button", { name: "حفظ كمسودة" }).click();

@@ -488,7 +488,7 @@ export function ProductCreateView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="new-product-stock">
-                    {copy.stock}
+                    {v2Copy.totalOnHandLabel}
                   </label>
                   <input
                     {...fieldProps("onHand", "new-product-stock")}

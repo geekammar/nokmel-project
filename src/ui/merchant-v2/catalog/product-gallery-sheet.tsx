@@ -215,6 +215,7 @@ export function ProductGalleryFieldV2({
                     ]
                       .filter(Boolean)
                       .join(" ")}
+                    data-merchant-v2={slot.transfer?.status === "failed" ? "gallery-failed-badge" : "gallery-status-badge"}
                   >
                     {status}
                   </span>
@@ -299,11 +300,12 @@ export function ProductGalleryFieldV2({
               ref={previewTitleRef}
               tabIndex={-1}
               className={styles.galleryTitle}
+              data-merchant-v2="gallery-preview-heading"
             >
               {imageLabel(index)}
               {selected.key === primaryKey ? ` · ${copy.primary}` : ""}
             </h4>
-            <MerchantButton variant="secondary" compact onClick={() => closePreview(selected.key)}>
+            <MerchantButton variant="secondary" compact onClick={() => closePreview(selected.key)} data-merchant-v2="gallery-preview-close">
               {copy.close}
             </MerchantButton>
           </div>
@@ -324,7 +326,7 @@ export function ProductGalleryFieldV2({
               </p>
               {selected.transfer.status === "failed" ? (
                 <>
-                  <MerchantNotice tone="error" icon="error">
+                  <MerchantNotice tone="error" icon="error" data-merchant-v2="gallery-error-notice">
                     {errorMessage(errors, selected.transfer.error)}
                   </MerchantNotice>
                   <div className={styles.galleryActions}>
@@ -354,7 +356,7 @@ export function ProductGalleryFieldV2({
               ) : (
                 <div className={styles.compactStack}>
                   <progress aria-label={copy[selected.transfer.status]} style={{ inlineSize: "100%" }} />
-                  <p className={styles.fieldHint}>{copy[selected.transfer.status]}</p>
+                  <p className={styles.fieldHint} data-merchant-v2="gallery-status-text">{copy[selected.transfer.status]}</p>
                 </div>
               )}
             </div>
@@ -366,6 +368,7 @@ export function ProductGalleryFieldV2({
                     variant="primary"
                     compact
                     disabled={!canReorder}
+                    data-merchant-v2="gallery-make-primary"
                     onClick={() => moveSelection(0)}
                   >
                     {copy.makePrimary}
@@ -376,6 +379,7 @@ export function ProductGalleryFieldV2({
                   compact
                   disabled={!canReorder || index === 0}
                   onClick={() => moveSelection(index - 1)}
+                  data-merchant-v2="gallery-move-earlier"
                 >
                   <MerchantIcon name="arrowUp" size={16} />
                   <span>{copy.earlier}</span>
@@ -385,6 +389,7 @@ export function ProductGalleryFieldV2({
                   compact
                   disabled={!canReorder || index === slots.length - 1}
                   onClick={() => moveSelection(index + 1)}
+                  data-merchant-v2="gallery-move-later"
                 >
                   <MerchantIcon name="arrowDown" size={16} />
                   <span>{copy.later}</span>
@@ -403,6 +408,7 @@ export function ProductGalleryFieldV2({
                   compact
                   disabled={disabled}
                   onClick={removeSelection}
+                  data-merchant-v2="gallery-remove-button"
                 >
                   <MerchantIcon name="unlink" size={16} />
                   <span>{copy.remove}</span>

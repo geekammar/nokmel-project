@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import postgres from "postgres";
 import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
@@ -358,6 +358,104 @@ test("captures M17–M26 catalog screens, contrast matrix, touch targets and int
     await expect(page.locator('[data-merchant-v2="preview-publish-button"]')).toBeDisabled();
     await expect(page.locator('[data-merchant-v2="preview-disabled-reason"]')).toBeVisible();
     await captureScreen(page, info, "m25-publish-unavailable", "ar", "light", 390, 844);
+
+    // --- Carry-over 3.1: Verify M20 #product-stock uses honest "On-hand stock" / "المخزون الكلي" label ---
+    await page.goto(`/ar/app/stores/${reservedStoreId}/products/${reservedProductId}`);
+    await expect(page.getByLabel("المخزون الكلي", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("المخزون المتاح")).toHaveCount(0);
+    await page.goto(`/en/app/stores/${reservedStoreId}/products/${reservedProductId}`);
+    await expect(page.getByLabel("On-hand stock", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m20-stock-breakdown"]')).toContainText("On-hand stock");
+    await expect(page.locator('[data-merchant-v2="m20-stock-breakdown"]')).toContainText("Available for new orders");
+
+    // --- Carry-over 3.2: Live M21 Gallery Contrast (Light & Dark, AR) ---
+    const galleryContrast: ContrastMeasurement[] = [];
+    const sampleBoth = async (
+      selector: string,
+      meta: Omit<ContrastMeasurement, "foreground" | "background" | "ratio" | "pass">,
+      property: "color" | "borderColor" = "color",
+    ) => {
+      const res = await measureContrast(page, selector, meta, property);
+      expect(res, `${meta.label} (${meta.locale} ${meta.theme})`).not.toBeNull();
+      if (res) {
+        contrastResults.push(res);
+        galleryContrast.push(res);
+        expect(res.pass, `${meta.label} ratio=${res.ratio} < ${res.required} (${meta.locale} ${meta.theme})`).toBe(true);
+      }
+    };
+
+    const productPng = readFileSync("tests/fixtures/catalog-product.png");
+    const coverPng = readFileSync("tests/fixtures/catalog-cover.png");
+    await page.goto(`${productsBase}?new=1`);
+    const gallery = page.locator('[data-merchant-v2="m21-gallery"]');
+    await expect(gallery).toBeVisible();
+    const galleryInput = gallery.locator('input[multiple]');
+    if (await galleryInput.isEnabled()) {
+      const holdUpload = Promise.withResolvers<void>();
+      let firstAttempt = true;
+      await page.route(/\/api\/stores\/[^/]+\/media$/, async (route) => {
+        const body = route.request().postDataJSON() as { filename?: string };
+        if (body.filename === "contrast-pending.png") {
+          await holdUpload.promise;
+          await route.abort("failed");
+          return;
+        }
+        if (body.filename === "contrast-fail.png" && firstAttempt) {
+          firstAttempt = false;
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      // Upload 2 valid images so reorder/make-primary/remove are active
+      await galleryInput.setInputFiles([
+        { name: "contrast-one.png", mimeType: "image/png", buffer: productPng },
+        { name: "contrast-two.png", mimeType: "image/png", buffer: coverPng },
+      ]);
+      await expect.poll(() => gallery.locator("img.media-preview").count(), { timeout: 20_000 }).toBe(2);
+      // Select second image so make-primary, move-earlier, move-later, remove are all rendered
+      await gallery.locator('button[id$="-1"], li:nth-child(2) button').first().click();
+      await expect(page.locator('[data-merchant-v2="gallery-preview-sheet"]')).toBeVisible();
+      for (const theme of ["light", "dark"] as const) {
+        await captureScreen(page, info, "m21-gallery-controls", "ar", theme, 390, 844);
+        await sampleBoth('[data-merchant-v2="gallery-add-button"]', { label: "m21 add button", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-preview-heading"]', { label: "m21 preview heading", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-preview-close"]', { label: "m21 close preview", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-make-primary"]', { label: "m21 make primary", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-move-earlier"]', { label: "m21 move earlier (enabled)", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-remove-button"]', { label: "m21 remove button", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+      }
+      // Capture disabled button contrast for informational audit (WCAG 1.4.3 exempts inactive UI controls)
+      for (const theme of ["light", "dark"] as const) {
+        await settleMerchantTheme(page, theme);
+        const disabledInfo = await measureContrast(page, '[data-merchant-v2="gallery-move-later"]', {
+          label: "m21 move later (disabled info)", theme, locale: "ar", viewport: "390x844", required: 1.0,
+        });
+        if (disabledInfo) galleryContrast.push(disabledInfo);
+      }
+
+      // Upload a held image to measure active upload status text contrast
+      await galleryInput.setInputFiles([
+        { name: "contrast-pending.png", mimeType: "image/png", buffer: productPng },
+      ]);
+      await gallery.locator("li:nth-child(3) button").click();
+      await expect(page.locator('[data-merchant-v2="gallery-status-text"]')).toBeVisible({ timeout: 10_000 });
+      for (const theme of ["light", "dark"] as const) {
+        await settleMerchantTheme(page, theme);
+        await sampleBoth('[data-merchant-v2="gallery-status-text"]', { label: "m21 upload status text", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+      }
+      holdUpload.resolve();
+      await expect(page.locator('[data-merchant-v2="gallery-error-notice"]')).toBeVisible({ timeout: 10_000 });
+      for (const theme of ["light", "dark"] as const) {
+        await captureScreen(page, info, "m21-gallery-error", "ar", theme, 390, 844);
+        await sampleBoth('[data-merchant-v2="gallery-failed-badge"]', { label: "m21 failed badge", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-error-notice"]', { label: "m21 error notice", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+        await sampleBoth('[data-merchant-v2="gallery-retry-button"]', { label: "m21 retry button", theme, locale: "ar", viewport: "390x844", required: 4.5 });
+      }
+      await page.unroute(/\/api\/stores\/[^/]+\/media$/);
+    }
+    writeFileSync(info.outputPath("m21-gallery-contrast.json"), JSON.stringify(galleryContrast, null, 2));
 
     writeFileSync(info.outputPath("merchant-v2-catalog-contrast.json"), JSON.stringify(contrastResults, null, 2));
   } finally {

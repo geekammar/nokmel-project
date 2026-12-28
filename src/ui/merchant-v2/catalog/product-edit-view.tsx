@@ -668,7 +668,7 @@ export function ProductEditView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-stock">
-                    {copy.stock}
+                    {v2Copy.totalOnHandLabel}
                   </label>
                   <input
                     id="product-stock"
