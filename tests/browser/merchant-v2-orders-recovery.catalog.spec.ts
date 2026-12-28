@@ -43,7 +43,7 @@ async function createCodOrder() {
   }]);
   const { db, close } = dbClient();
   try {
-    const [order] = await db.update(orders).set({ inventoryTracking: true }).where(eq(orders.storeId, storeId)).returning();
+    const [order] = await db.update(orders).set({ inventoryTracking: false }).where(eq(orders.storeId, storeId)).returning();
     return { storeId, order };
   } finally {
     await close();
@@ -61,7 +61,7 @@ async function createWalletOrder() {
   const { db, close } = dbClient();
   try {
     const [order] = await db.update(orders).set({
-      inventoryTracking: true,
+      inventoryTracking: false,
       paymentRecipientName: "متجر اختبار",
       paymentRecipientPhone: "01000000000",
       paymentExpiresAt: new Date(Date.now() + 86_400_000),
