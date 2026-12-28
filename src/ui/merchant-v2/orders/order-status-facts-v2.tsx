@@ -50,7 +50,7 @@ export function OrderStatusFactsV2({
           <MerchantStatusBadge
             tone={orderState.tone}
             icon={orderState.icon}
-            className={`badge-state-${orderState.key} ${styles.statusBadgeIsolate}`}
+            className={`badge badge-state-${orderState.key} ${styles.statusBadgeIsolate} ${styles[`statusTone_${orderState.tone}`]}`}
           >
             {orderState.label}
           </MerchantStatusBadge>
@@ -62,7 +62,7 @@ export function OrderStatusFactsV2({
           <MerchantStatusBadge
             tone={fMeta.tone}
             icon={fMeta.icon}
-            className={`badge-order-${fulfillmentStatus} ${styles.statusBadgeIsolate}`}
+            className={`badge badge-order-${fulfillmentStatus} ${styles.statusBadgeIsolate} ${styles[`statusTone_${fMeta.tone}`]}`}
           >
             {fLabel}
           </MerchantStatusBadge>
@@ -74,7 +74,7 @@ export function OrderStatusFactsV2({
           <MerchantStatusBadge
             tone={pMeta.tone}
             icon={pMeta.icon}
-            className={`badge-payment badge-payment-${paymentStatus} ${styles.statusBadgeIsolate}`}
+            className={`badge badge-payment badge-payment-${paymentStatus} ${styles.statusBadgeIsolate} ${styles[`statusTone_${pMeta.tone}`]}`}
           >
             {copy.labels.payment[paymentStatus]}
           </MerchantStatusBadge>

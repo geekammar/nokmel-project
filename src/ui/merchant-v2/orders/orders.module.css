@@ -91,6 +91,10 @@
 
 .orderCard {
   display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  justify-items: stretch !important;
   gap: var(--mv2-space-sm) !important;
   margin: 0 !important;
   padding: var(--mv2-space-gutter) !important;
@@ -225,10 +229,41 @@
 }
 
 .statusBadgeIsolate {
+  margin-inline-start: 0 !important;
   max-inline-size: 100%;
   white-space: normal !important;
   overflow-wrap: anywhere;
   box-shadow: none !important;
+}
+
+.statusTone_success {
+  background: var(--mv2-success-bg) !important;
+  color: var(--mv2-success) !important;
+  border-color: var(--mv2-success-border) !important;
+}
+
+.statusTone_warning {
+  background: var(--mv2-warning-bg) !important;
+  color: var(--mv2-warning) !important;
+  border-color: var(--mv2-warning-border) !important;
+}
+
+.statusTone_error {
+  background: var(--mv2-error-bg) !important;
+  color: var(--mv2-error) !important;
+  border-color: var(--mv2-error-border) !important;
+}
+
+.statusTone_info {
+  background: var(--mv2-info-bg) !important;
+  color: var(--mv2-info) !important;
+  border-color: var(--mv2-info-border) !important;
+}
+
+.statusTone_neutral {
+  background: var(--mv2-surface-subtle) !important;
+  color: var(--mv2-muted) !important;
+  border-color: var(--mv2-border) !important;
 }
 
 /* Details disclosure */
