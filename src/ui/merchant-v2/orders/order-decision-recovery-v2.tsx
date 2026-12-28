@@ -34,7 +34,7 @@ type Gate = {
   uncertain: (retryOriginal: () => void) => void;
   checkOrder: () => void;
   retry: () => void;
-  continueUpdated: () => void;
+  continueUpdated: (onAfter?: () => void) => void;
   setSheetRecoveryOwner: (owner: string | null) => void;
   sheetRecoveryOwner: string | null;
 };
@@ -49,9 +49,16 @@ export function useOrderDecisionGateV2() {
 
 /**
  * Shared recovery banner used either at the top of the order detail page
- * OR directly inside an open M34/M35 Bottom Sheet (never duplicated).
+ * OR directly inside an open M34/M35 Bottom Sheet (never duplicated and never
+ * placed behind an open modal dialog — even when gate.changed === true).
  */
-export function OrderOutcomeNoticeV2({ inSheet = false }: { inSheet?: boolean }) {
+export function OrderOutcomeNoticeV2({
+  inSheet = false,
+  onContinue,
+}: {
+  inSheet?: boolean;
+  onContinue?: () => void;
+}) {
   const gate = useOrderDecisionGateV2();
   const focusOutcome = useCallback((node: HTMLElement | null) => node?.focus(), []);
   if (!gate.held) return null;
@@ -77,7 +84,7 @@ export function OrderOutcomeNoticeV2({ inSheet = false }: { inSheet?: boolean })
           <MerchantButton
             variant="secondary"
             compact
-            onClick={gate.continueUpdated}
+            onClick={() => gate.continueUpdated(onContinue)}
             data-merchant-v2="order-outcome-continue"
           >
             {copy.continueDecision}
@@ -115,6 +122,11 @@ export function OrderOutcomeNoticeV2({ inSheet = false }: { inSheet?: boolean })
 /**
  * Merchant V2 order decision boundary preserving exact mutex/idempotency/recovery
  * semantics with the legacy OrderDecisionRecovery component.
+ *
+ * Invariant:
+ * - Never renders two `order-outcome` notices simultaneously.
+ * - Never renders the top-of-page notice behind an open modal Bottom Sheet
+ *   (including when `decisionState` changed on refresh while the sheet stays open).
  */
 export function OrderDecisionRecoveryV2({
   decisionState,
@@ -174,18 +186,21 @@ export function OrderDecisionRecoveryV2({
     },
     retry() {
       const current = hold.current;
-      if (!navigator.onLine || !current || busy.current) return;
+      // Never allow retry when decisionState changed since the uncertain write.
+      if (!navigator.onLine || !current || busy.current || decisionState !== current.decisionState) return;
       remember(null);
       current.retryOriginal();
     },
-    continueUpdated() {
+    continueUpdated(onAfter) {
       remember(null);
+      setSheetRecoveryOwner(null);
+      onAfter?.();
     },
   };
 
   return (
     <Context.Provider value={gate}>
-      {held && (!sheetRecoveryOwner || changed) ? <OrderOutcomeNoticeV2 /> : null}
+      {held && !sheetRecoveryOwner ? <OrderOutcomeNoticeV2 /> : null}
       {children}
     </Context.Provider>
   );

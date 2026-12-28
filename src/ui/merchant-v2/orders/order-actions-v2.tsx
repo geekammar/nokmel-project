@@ -77,13 +77,22 @@ export function OrderActionsV2({
   const isCancelSheetOpen = cancelSheetOpen && hasCancelCommand;
   const { held: gateHeld, changed: gateChanged, setSheetRecoveryOwner } = gate;
 
+  // Keep recovery ownership pinned to the open M35 sheet across ALL recovery states
+  // (including when decisionState changes while the cancel command remains available).
+  // Release ownership only when the sheet closes or becomes unavailable.
   useEffect(() => {
-    if (isCancelSheetOpen && gateHeld && !gateChanged) {
+    if (isCancelSheetOpen && gateHeld) {
       setSheetRecoveryOwner(sheetOwnerId);
-    } else if (ownsRecovery && (!isCancelSheetOpen || gateChanged)) {
+    } else if (ownsRecovery && !isCancelSheetOpen) {
       setSheetRecoveryOwner(null);
     }
-  }, [isCancelSheetOpen, gateHeld, gateChanged, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+  }, [isCancelSheetOpen, gateHeld, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+
+  useEffect(() => {
+    if (gateChanged) {
+      request.current.keys.clear();
+    }
+  }, [gateChanged]);
 
   useEffect(() => {
     return () => {
@@ -421,7 +430,17 @@ export function OrderActionsV2({
               {extras.cancel.hint} {v2Copy.cancelNoRefundNote}
             </MerchantNotice>
 
-            {ownsRecovery && !gate.changed ? <OrderOutcomeNoticeV2 inSheet /> : null}
+            {ownsRecovery ? (
+              <OrderOutcomeNoticeV2
+                inSheet
+                onContinue={() => {
+                  request.current.keys.clear();
+                  setError(null);
+                  setExtraValue("");
+                  setCancelSheetOpen(false);
+                }}
+              />
+            ) : null}
 
             {error ? (
               <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="m35-cancel-error">

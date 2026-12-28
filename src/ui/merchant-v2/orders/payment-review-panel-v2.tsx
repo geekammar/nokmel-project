@@ -83,13 +83,22 @@ export function PaymentReviewPanelV2({
   const isRejectSheetOpen = rejectSheetOpen && canShowRejectSheet;
   const { held: gateHeld, changed: gateChanged, setSheetRecoveryOwner } = gate;
 
+  // Keep recovery ownership pinned to the open M34 sheet across ALL recovery states
+  // (including when decisionState changes while rejection remains permitted).
+  // Release ownership only when the sheet closes or becomes unavailable.
   useEffect(() => {
-    if (isRejectSheetOpen && gateHeld && !gateChanged) {
+    if (isRejectSheetOpen && gateHeld) {
       setSheetRecoveryOwner(sheetOwnerId);
-    } else if (ownsRecovery && (!isRejectSheetOpen || gateChanged)) {
+    } else if (ownsRecovery && !isRejectSheetOpen) {
       setSheetRecoveryOwner(null);
     }
-  }, [isRejectSheetOpen, gateHeld, gateChanged, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+  }, [isRejectSheetOpen, gateHeld, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+
+  useEffect(() => {
+    if (gateChanged) {
+      keys.current = {};
+    }
+  }, [gateChanged]);
 
   useEffect(() => {
     return () => {
@@ -342,7 +351,16 @@ export function PaymentReviewPanelV2({
                   {!evidence.late && inventoryTracking ? ` ${detail.releaseReservation}` : null}
                 </MerchantNotice>
 
-                {ownsRecovery && !gate.changed ? <OrderOutcomeNoticeV2 inSheet /> : null}
+                {ownsRecovery ? (
+                  <OrderOutcomeNoticeV2
+                    inSheet
+                    onContinue={() => {
+                      keys.current = {};
+                      setError(null);
+                      setRejectSheetOpen(false);
+                    }}
+                  />
+                ) : null}
 
                 {error ? (
                   <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="m34-reject-error">
