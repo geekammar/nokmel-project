@@ -1,9 +1,10 @@
 import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
+import { measureContrast, settleMerchantTheme, type ContrastMeasurement } from "./fixtures/merchant-v2-visual";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { categories, channelConnections, notificationBots, stores } from "../../src/db/schema";
+import { categories, channelConnections, inventory, notificationBots, productSkus, products, stores } from "../../src/db/schema";
 import { createOrderStore } from "./fixtures/merchant-order-store";
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
@@ -308,8 +309,13 @@ for (const locale of ["ar", "en"] as const) {
       await expect(page.locator('[data-merchant-v2="home-m14"]')).toBeVisible();
       await expect(page.getByRole("alert").filter({ hasText: noticeText })).toBeVisible();
       await expect(page.getByRole("status")).toContainText(ar ? "الطلبات متوقفة" : "Intake paused");
+      // M14 parity: existing pending orders must still surface in the attention list.
+      await expect(page.locator('[data-merchant-v2="attention-section"]')).toBeVisible();
+      await expect(page.locator('[data-merchant-v2-row="attention-orders"]')).toBeVisible();
+      await expect(page.locator('[data-merchant-v2="share-box"]')).toHaveCount(0);
+      await expect(page.locator('[data-merchant-v2="launch-action"]')).toHaveCount(0);
       await expectNoHorizontalScroll(page, 360);
-      await page.locator('[data-merchant-v2-row="paused-orders"]').click();
+      await page.locator('[data-merchant-v2-row="attention-orders"]').click();
       await page.getByRole("link", { name: "EXISTING-WHILE-PAUSED", exact: true }).click();
       await waitForHydration(page);
       const accept = page.getByRole("button", { name: ar ? "اقبل الطلب" : "Accept the order", exact: true });
@@ -622,15 +628,97 @@ test("store header menus retain access with a long localized store name", async 
 });
 
 test("captures home states at RTL/LTR and dark viewports", async ({ browser }, info) => {
-  test.setTimeout(360_000);
+  test.setTimeout(540_000);
   const draftStore = await createOrderStore("draft", []);
+  const m10Store = await createOrderStore("draft", []);
+  const pausedNoAttentionStore = await createOrderStore("active", []);
+  const pausedWithAttentionStore = await createOrderStore("active", [
+    {
+      orderNumber: "PAUSED-TRANSFER",
+      paymentMethod: "manual_wallet",
+      paymentStatus: "wallet_under_review",
+      fulfillmentMethod: "pickup",
+      customerName: null,
+    },
+    {
+      orderNumber: "PAUSED-COD",
+      paymentMethod: "cod",
+      paymentStatus: "cod_pending",
+      fulfillmentMethod: "delivery",
+      customerName: "Synthetic buyer",
+    },
+  ]);
   const suspendedStore = await createOrderStore("suspended", [{ orderNumber: "CAPTURE-SUSPENDED" }]);
+
+  // Seed M10 (ready to preview, NOT eligible to launch) and M14 stores in disposable DB.
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    const [m10Row] = await db.update(stores).set({
+      nameAr: "متجر جاهز للمعاينة",
+      nameEn: "Ready Preview Store",
+      greetingAr: "مرحبًا بكم في متجرنا",
+      greetingEn: "Welcome to our store",
+      supportPhone: "+201000000077",
+    }).where(eq(stores.id, m10Store)).returning({ ownerId: stores.createdBy });
+    await db.insert(channelConnections).values({
+      storeId: m10Store,
+      provider: "telegram",
+      status: "active",
+      botUsername: "fixture_m10_preview_bot",
+      providerBotId: "490000110",
+      activatedAt: new Date(),
+      providerVerifiedAt: new Date(),
+      botTokenCiphertext: "fixture",
+      webhookSecretHash: "fixture",
+      webhookSecretCiphertext: "fixture",
+      webhookUrl: "https://example.test/webhook",
+      linkedByUserId: m10Row.ownerId,
+    });
+    const [m10Category] = await db.insert(categories).values({
+      storeId: m10Store,
+      slug: "general",
+      nameAr: "عام",
+      nameEn: "General",
+      enabled: true,
+    }).returning({ id: categories.id });
+    const [m10Product] = await db.insert(products).values({
+      storeId: m10Store,
+      categoryId: m10Category.id,
+      slug: "fixture-m10-item",
+      nameAr: "منتج جاهز",
+      nameEn: "Ready item",
+      status: "published",
+      saleEnabled: true,
+      publishedAt: new Date(),
+      createdBy: m10Row.ownerId,
+    }).returning({ id: products.id });
+    const [m10Sku] = await db.insert(productSkus).values({
+      storeId: m10Store,
+      productId: m10Product.id,
+      code: "M10-FIXTURE-1",
+      priceMinor: 25000,
+      isDefault: true,
+    }).returning({ id: productSkus.id });
+    await db.insert(inventory).values({
+      skuId: m10Sku.id,
+      storeId: m10Store,
+      onHand: 5,
+    });
+    await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, pausedNoAttentionStore));
+    await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, pausedWithAttentionStore));
+  } finally {
+    await close();
+  }
+
   const cases = [
     { email: "merchant-d@example.test", storeId: draftStore, slug: "home-draft-empty" },
     { email: "merchant-b@example.test", store: "Store B", slug: "home-draft-bot-next" },
+    { email: "merchant-d@example.test", storeId: m10Store, slug: "home-m10-ready-not-eligible" },
     { email: "merchant-d@example.test", store: "Store D", slug: "home-active-attention" },
     { email: "merchant-e@example.test", store: "Store E", slug: "home-active-no-orders" },
     { email: "merchant-f@example.test", store: "Store F", slug: "home-active-handled-orders" },
+    { email: "merchant-d@example.test", storeId: pausedNoAttentionStore, slug: "home-m14-paused-no-attention" },
+    { email: "merchant-d@example.test", storeId: pausedWithAttentionStore, slug: "home-m14-paused-with-attention" },
     { email: "merchant-d@example.test", storeId: suspendedStore, slug: "home-suspended" },
   ];
   const viewports = [
@@ -639,6 +727,7 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
     { width: 412, height: 915, name: "412x915" },
     { width: 1440, height: 900, name: "1440x900" },
   ];
+  const contrastReport: ContrastMeasurement[] = [];
 
   for (const item of cases) {
     for (const locale of ["ar", "en"] as const) {
@@ -647,26 +736,84 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
       await login(page, item.email, locale);
       if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(page, item.store!, locale);
+      await waitForNav(page);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+
+      // Functional assertions for M10 (not eligible to launch) and new M14 captures
+      if (item.slug === "home-m10-ready-not-eligible") {
+        await expect(page.locator('[data-merchant-v2="home-m10"]')).toBeVisible();
+        await expect(page.locator('[data-merchant-v2="launch-action"]')).toHaveCount(0);
+        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute(
+          "href",
+          `/${locale}/app/stores/${m10Store}/preview`,
+        );
+      }
+      if (item.slug === "home-m14-paused-no-attention") {
+        await expect(page.locator('[data-merchant-v2="home-m14"]')).toBeVisible();
+        await expect(page.locator('[data-merchant-v2="attention-section"]')).toHaveCount(0);
+        await expect(page.locator('[data-merchant-v2="share-box"]')).toHaveCount(0);
+        await expect(page.locator('[data-merchant-v2="launch-action"]')).toHaveCount(0);
+      }
+      if (item.slug === "home-m14-paused-with-attention") {
+        await expect(page.locator('[data-merchant-v2="home-m14"]')).toBeVisible();
+        await expect(page.locator('[data-merchant-v2="attention-section"]')).toBeVisible();
+        await expect(page.locator('[data-merchant-v2-row="attention-transfers"] [dir="ltr"]')).toHaveText("1");
+        await expect(page.locator('[data-merchant-v2-row="attention-orders"] [dir="ltr"]')).toHaveText("2");
+        const order = await page.locator('[data-merchant-v2="attention-section"] a[data-merchant-v2-row^="attention-"]')
+          .evaluateAll((els) => els.map((el) => el.getAttribute("data-merchant-v2-row")));
+        expect(order).toEqual(["attention-transfers", "attention-orders"]);
+        await expect(page.locator('[data-merchant-v2="share-box"]')).toHaveCount(0);
+        await expect(page.locator('[data-merchant-v2="launch-action"]')).toHaveCount(0);
+      }
+
       for (const viewport of viewports) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         await page.mouse.move(0, 0);
         await expectNoHorizontalScroll(page, viewport.width);
-        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
-        await page.screenshot({
-          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-light.png`),
-        });
-        await page.emulateMedia({ colorScheme: "dark" });
-        await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
-        await expectNoHorizontalScroll(page, viewport.width);
-        await page.screenshot({
-          path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-dark.png`),
-        });
-        await page.emulateMedia({ colorScheme: "light" });
+
+        for (const theme of ["light", "dark"] as const) {
+          await settleMerchantTheme(page, theme);
+          await expectNoHorizontalScroll(page, viewport.width);
+
+          // Sample WCAG 2.2 AA contrast once per case at 390x844
+          if (viewport.width === 390 && (item.slug === "home-active-attention" || item.slug === "home-m14-paused-with-attention" || item.slug === "home-suspended")) {
+            const checks: Array<{ sel: string; label: string; req: number }> = [
+              { sel: '[data-merchant-v2="nav"] a[aria-current="page"]', label: `${item.slug} nav active`, req: 4.5 },
+              { sel: '[data-merchant-v2="nav"] a:not([aria-current="page"])', label: `${item.slug} nav inactive`, req: 4.5 },
+              { sel: '[data-merchant-v2="home"] h1', label: `${item.slug} heading`, req: 4.5 },
+              { sel: '[data-merchant-v2="wordmark"]', label: `${item.slug} wordmark`, req: 4.5 },
+            ];
+            if (item.slug === "home-active-attention") {
+              checks.push(
+                { sel: '[data-merchant-v2="home"] a[href$="/products?new=1"]', label: `${item.slug} primary cta`, req: 4.5 },
+                { sel: '[data-merchant-v2="home"] a[href$="/preview"]', label: `${item.slug} secondary cta`, req: 4.5 },
+              );
+            }
+            for (const c of checks) {
+              const m = await measureContrast(page, c.sel, {
+                label: c.label,
+                theme,
+                locale,
+                viewport: viewport.name,
+                required: c.req,
+              });
+              if (m) {
+                contrastReport.push(m);
+                expect(m.ratio, `${m.label} (${locale}/${theme}): ${m.foreground} on ${m.background}`).toBeGreaterThanOrEqual(m.required);
+              }
+            }
+          }
+
+          await page.screenshot({
+            path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-${theme}.png`),
+            animations: "disabled",
+          });
+        }
       }
       await context.close();
     }
   }
+  writeFileSync(info.outputPath("merchant-v2-contrast-report.json"), `${JSON.stringify(contrastReport, null, 2)}\n`);
 
   // The filtered orders views the home cards point to.
   const context = await browser.newContext({ viewport: { width: 360, height: 800 } });

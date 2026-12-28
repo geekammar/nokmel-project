@@ -354,7 +354,7 @@ describe("Merchant v2 Home M09–M15 & M90", () => {
     expect(html).toContain("Nothing needs your attention");
   });
 
-  test("M14: separates paused intake from suspended and offers no reopen or share button", () => {
+  test("M14: active paused without attention shows pause notice, allowed links, no share or reopen", () => {
     const paused: MerchantActiveHomeModel = {
       kind: "active",
       storeName: "متجر متوقف استقباله",
@@ -363,20 +363,117 @@ describe("Merchant v2 Home M09–M15 & M90", () => {
       canShareStorefront: true,
       buyerLink: "https://t.me/should_not_show_bot",
       conversationsEligible: false,
-      attentionOrdersCount: 2,
+      attentionOrdersCount: null,
       attentionTransfersCount: null,
       attentionConversationsCount: null,
-      needsAttention: true,
-      ordersState: "attention",
+      needsAttention: false,
+      ordersState: "none",
     };
     const html = renderToStaticMarkup(
       <MerchantHomeView model={paused} copy={buildMerchantHomeCopy("ar", "unconfigured")} locale="ar" storeId="s1" />,
     );
     expect(html).toContain('data-merchant-v2="home-m14"');
     expect(html).toContain("استقبال الطلبات متوقف");
+    expect(html).not.toContain('data-merchant-v2="attention-section"');
     expect(html).not.toContain('data-merchant-v2="share-box"');
     expect(html).not.toContain('data-merchant-v2="launch-action"');
     expect(html).not.toContain("المتجر موقوف");
+  });
+
+  test("M14: active paused with pending orders, transfers and eligible conversations reuses attention list", () => {
+    const basePaused: MerchantActiveHomeModel = {
+      kind: "active",
+      storeName: "متجر متوقف بمهام",
+      canWrite: true,
+      orderIntakePaused: true,
+      canShareStorefront: true,
+      buyerLink: "https://t.me/should_not_show_bot",
+      conversationsEligible: false,
+      attentionOrdersCount: 3,
+      attentionTransfersCount: null,
+      attentionConversationsCount: null,
+      needsAttention: true,
+      ordersState: "attention",
+    };
+
+    const withOrders = renderToStaticMarkup(
+      <MerchantHomeView model={basePaused} copy={buildMerchantHomeCopy("ar", "unconfigured")} locale="ar" storeId="s1" />,
+    );
+    expect(withOrders).toContain('data-merchant-v2="home-m14"');
+    expect(withOrders).toContain('data-merchant-v2="attention-section"');
+    expect(withOrders).toContain('data-merchant-v2-row="attention-orders"');
+    expect(withOrders).toContain("/orders?view=attention");
+    expect(withOrders).not.toContain('data-merchant-v2-row="attention-transfers"');
+    expect(withOrders).not.toContain('data-merchant-v2-row="attention-conversations"');
+    expect(withOrders).not.toContain('data-merchant-v2="share-box"');
+    expect(withOrders).not.toContain('data-merchant-v2="launch-action"');
+
+    const withTransfers = renderToStaticMarkup(
+      <MerchantHomeView
+        model={{ ...basePaused, attentionOrdersCount: 3, attentionTransfersCount: 1 }}
+        copy={buildMerchantHomeCopy("ar", "unconfigured")}
+        locale="ar"
+        storeId="s1"
+      />,
+    );
+    expect(withTransfers).toContain('data-merchant-v2-row="attention-transfers"');
+    expect(withTransfers).toContain("/orders?view=transfers");
+    expect(withTransfers).toContain('data-merchant-v2-row="attention-orders"');
+    expect(withTransfers).toContain("كل عدد مستقل عن الآخر");
+    // Priority order: transfers row renders before orders row.
+    expect(withTransfers.indexOf("attention-transfers")).toBeLessThan(
+      withTransfers.indexOf("attention-orders"),
+    );
+
+    const withConversations = renderToStaticMarkup(
+      <MerchantHomeView
+        model={{
+          ...basePaused,
+          conversationsEligible: true,
+          attentionTransfersCount: 1,
+          attentionConversationsCount: 2,
+        }}
+        copy={buildMerchantHomeCopy("ar", "unconfigured")}
+        locale="ar"
+        storeId="s1"
+      />,
+    );
+    expect(withConversations).toContain('data-merchant-v2-row="attention-conversations"');
+    expect(withConversations).toContain("/conversations?view=waiting");
+    expect(withConversations.indexOf("attention-orders")).toBeLessThan(
+      withConversations.indexOf("attention-conversations"),
+    );
+
+    const ineligibleConversations = renderToStaticMarkup(
+      <MerchantHomeView
+        model={{
+          ...basePaused,
+          conversationsEligible: false,
+          attentionOrdersCount: null,
+          attentionConversationsCount: 2,
+        }}
+        copy={buildMerchantHomeCopy("ar", "unconfigured")}
+        locale="ar"
+        storeId="s1"
+      />,
+    );
+    expect(ineligibleConversations).not.toContain('data-merchant-v2-row="attention-conversations"');
+    expect(ineligibleConversations).not.toContain('data-merchant-v2="attention-section"');
+
+    const viewerPaused = renderToStaticMarkup(
+      <MerchantHomeView
+        model={{ ...basePaused, canWrite: false }}
+        copy={buildMerchantHomeCopy("ar", "unconfigured")}
+        locale="ar"
+        storeId="s1"
+      />,
+    );
+    expect(viewerPaused).toContain('data-merchant-v2="home-m14"');
+    expect(viewerPaused).toContain("عرض كتالوج المنتجات");
+    expect(viewerPaused).toContain("عرض الطلبات السابقة");
+    expect(viewerPaused).not.toContain("/products?new=1");
+    expect(viewerPaused).not.toContain('data-merchant-v2="launch-action"');
+    expect(viewerPaused).not.toContain('data-merchant-v2="share-box"');
   });
 
   test("M15: suspended store renders read-only view with zero write actions", () => {

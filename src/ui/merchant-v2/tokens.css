@@ -35,7 +35,7 @@
   /* Text & links */
   --mv2-text: light-dark(#1c2940, #f1f4fb);
   --mv2-muted: light-dark(#606d80, #aab8cb);
-  --mv2-disabled-text: light-dark(#57647b, #c4d0e2);
+  --mv2-disabled-text: light-dark(#4a576d, #c4d0e2);
   --mv2-link: light-dark(#36569a, #bcd0ff);
   --mv2-link-hover: light-dark(#294580, #e0e9ff);
 

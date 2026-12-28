@@ -1,4 +1,6 @@
 import { merchantLanding, merchantStorePath, openMerchantStore } from "./fixtures/merchant-landing";
+import { measureContrast, settleMerchantTheme, type ContrastMeasurement } from "./fixtures/merchant-v2-visual";
+import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { SESSION_COOKIE } from "../../src/shared/cookies";
 
@@ -84,10 +86,11 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator("body")).toHaveAttribute("data-test-prompt-count", "1");
     await help.click();
     await expect(help).toHaveAttribute("aria-expanded", "true");
+    const contrastResults: ContrastMeasurement[] = [];
     for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
+        await settleMerchantTheme(page, theme);
         const panel = page.locator("dialog[open]");
         await expect(panel).toBeVisible();
         const bounds = await panel.boundingBox();
@@ -96,9 +99,71 @@ for (const locale of ["ar", "en"] as const) {
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height + 1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        await page.screenshot({ path: testInfo.outputPath(`account-${locale}-${theme}-${width}.png`) });
+
+        // Verify >= 44×44 touch targets on all segmented controls & close button in M16.
+        const touchTargets = panel.locator('[data-appearance-choice], a[lang="ar"], a[lang="en"], [aria-label="إغلاق"], [aria-label="Close"], [data-merchant-v2="sign-out"]');
+        const count = await touchTargets.count();
+        for (let i = 0; i < count; i += 1) {
+          const box = await touchTargets.nth(i).boundingBox();
+          expect(box, `M16 control #${i} visible at ${width}px ${locale}`).not.toBeNull();
+          expect(box!.width, `M16 control #${i} width >= 44 at ${width}px ${locale}`).toBeGreaterThanOrEqual(44);
+          expect(box!.height, `M16 control #${i} height >= 44 at ${width}px ${locale}`).toBeGreaterThanOrEqual(44);
+        }
+
+        if (width === 390) {
+          const signOutContrast = await measureContrast(page, '[data-merchant-v2="sign-out"]', {
+            label: "M16 sign-out button",
+            theme,
+            locale,
+            viewport: `${width}x${height}`,
+            required: 4.5,
+          });
+          if (signOutContrast) {
+            contrastResults.push(signOutContrast);
+            expect(signOutContrast.ratio, `sign-out contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+          const activeSegContrast = await measureContrast(
+            page,
+            'dialog[open] [role="radio"][aria-checked="true"]',
+            {
+              label: "M16 active segmented button",
+              theme,
+              locale,
+              viewport: `${width}x${height}`,
+              required: 4.5,
+            },
+          );
+          if (activeSegContrast) {
+            contrastResults.push(activeSegContrast);
+            expect(activeSegContrast.ratio, `active segment contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+          const inactiveSegContrast = await measureContrast(
+            page,
+            'dialog[open] [role="radio"][aria-checked="false"]',
+            {
+              label: "M16 inactive segmented button",
+              theme,
+              locale,
+              viewport: `${width}x${height}`,
+              required: 4.5,
+            },
+          );
+          if (inactiveSegContrast) {
+            contrastResults.push(inactiveSegContrast);
+            expect(inactiveSegContrast.ratio, `inactive segment contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+
+        await page.screenshot({
+          path: testInfo.outputPath(`account-${locale}-${theme}-${width}.png`),
+          animations: "disabled",
+        });
       }
     }
+    writeFileSync(
+      testInfo.outputPath(`m16-contrast-${locale}.json`),
+      `${JSON.stringify(contrastResults, null, 2)}\n`,
+    );
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
     await expect(help.or(install)).toHaveCount(0);
     await page.locator("dialog[open]").getByRole("button", { name: ar ? "إغلاق" : "Close" }).click();

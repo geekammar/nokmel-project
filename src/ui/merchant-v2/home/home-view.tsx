@@ -483,6 +483,93 @@ function DraftHomeView({
   );
 }
 
+/** Shared attention task list reused by M11 (active) and M14 (active + intake paused). */
+function AttentionTasksSection({
+  model,
+  copy,
+  base,
+}: {
+  model: MerchantActiveHomeModel;
+  copy: MerchantHomeCopy;
+  base: string;
+}) {
+  const showIndependentNote =
+    model.attentionTransfersCount !== null && model.attentionOrdersCount !== null;
+
+  return (
+    <section
+      className={styles.section}
+      aria-labelledby="mv2-attention-heading"
+      data-merchant-v2="attention-section"
+    >
+      <h2 id="mv2-attention-heading" className={styles.sectionHeading}>
+        {copy.attention.title}
+      </h2>
+      <p className={styles.sectionCaption}>{copy.attention.caption}</p>
+
+      <MerchantList>
+        {model.attentionTransfersCount !== null ? (
+          <MerchantListRow
+            href={`${base}/orders?view=transfers`}
+            title={copy.attention.transfers.action}
+            subtitle={copy.attention.transfers.detail}
+            leading={<MerchantIcon name="wallet" size={20} />}
+            leadingTone="warning"
+            trailing={
+              <MerchantCountBadge
+                count={model.attentionTransfersCount}
+                tone="warning"
+                label={`${model.attentionTransfersCount}`}
+              />
+            }
+            dataTestAttr="attention-transfers"
+          />
+        ) : null}
+
+        {model.attentionOrdersCount !== null ? (
+          <MerchantListRow
+            href={`${base}/orders?view=attention`}
+            title={copy.attention.orders.action}
+            subtitle={copy.attention.orders.detail}
+            leading={<MerchantIcon name="orders" size={20} />}
+            leadingTone="info"
+            trailing={
+              <MerchantCountBadge
+                count={model.attentionOrdersCount}
+                tone="primary"
+                label={`${model.attentionOrdersCount}`}
+              />
+            }
+            dataTestAttr="attention-orders"
+          />
+        ) : null}
+
+        {model.conversationsEligible && model.attentionConversationsCount !== null ? (
+          <MerchantListRow
+            href={`${base}/conversations?view=waiting`}
+            title={copy.attention.conversations.action}
+            subtitle={copy.attention.conversations.detail}
+            leading={<MerchantIcon name="conversations" size={20} />}
+            leadingTone="primary"
+            trailing={
+              <MerchantCountBadge
+                count={model.attentionConversationsCount}
+                tone="sapphire"
+                label={`${model.attentionConversationsCount}`}
+              />
+            }
+            dataTestAttr="attention-conversations"
+          />
+        ) : null}
+      </MerchantList>
+
+      {showIndependentNote ? (
+        <p className={styles.countsNote}>{copy.attention.independentCountsNote}</p>
+      ) : null}
+    </section>
+  );
+}
+
 /** M11, M12, M13 & M14 — Active store home states. */
 function ActiveHomeView({
   model,
@@ -496,9 +583,14 @@ function ActiveHomeView({
   storeId: string;
 }) {
   const base = `/${locale}/app/stores/${storeId}`;
+  const hasVisibleAttention =
+    model.attentionTransfersCount !== null ||
+    model.attentionOrdersCount !== null ||
+    (model.conversationsEligible && model.attentionConversationsCount !== null);
 
   // M14: Active store with order intake paused — distinct from suspended!
-  // Never offer a button to reopen order intake or prompt link sharing.
+  // Keeps existing attention tasks visible (transfers, orders, eligible conversations)
+  // while never offering a button to reopen order intake or prompt link sharing.
   if (model.orderIntakePaused) {
     return (
       <div className={styles.container} data-merchant-v2="home-m14">
@@ -512,6 +604,10 @@ function ActiveHomeView({
           </MerchantLinkButton>
         </MerchantCard>
 
+        {hasVisibleAttention ? (
+          <AttentionTasksSection model={model} copy={copy} base={base} />
+        ) : null}
+
         <section className={styles.section} aria-labelledby="mv2-paused-allowed">
           <h2 id="mv2-paused-allowed" className={styles.sectionHeading}>
             {copy.intakePausedAllowedTitle}
@@ -519,16 +615,16 @@ function ActiveHomeView({
           <MerchantList>
             <MerchantListRow
               href={`${base}/products`}
-              title={copy.intakePausedProducts}
+              title={model.canWrite ? copy.intakePausedProducts : copy.suspendedProducts}
               leading={<MerchantIcon name="products" size={20} />}
-              leadingTone="primary"
+              leadingTone={model.canWrite ? "primary" : "neutral"}
               dataTestAttr="paused-products"
             />
             <MerchantListRow
               href={`${base}/orders`}
-              title={copy.intakePausedOrders}
+              title={model.canWrite ? copy.intakePausedOrders : copy.suspendedOrders}
               leading={<MerchantIcon name="orders" size={20} />}
-              leadingTone="primary"
+              leadingTone={model.canWrite ? "primary" : "neutral"}
               dataTestAttr="paused-orders"
             />
           </MerchantList>
@@ -538,78 +634,10 @@ function ActiveHomeView({
   }
 
   // M11: Active store with real independent tasks needing attention.
-  if (model.needsAttention) {
-    const showIndependentNote =
-      model.attentionTransfersCount !== null && model.attentionOrdersCount !== null;
-
+  if (hasVisibleAttention) {
     return (
       <div className={styles.container} data-merchant-v2="home-m11">
-        <section className={styles.section} aria-labelledby="mv2-attention-heading">
-          <h2 id="mv2-attention-heading" className={styles.sectionHeading}>
-            {copy.attention.title}
-          </h2>
-          <p className={styles.sectionCaption}>{copy.attention.caption}</p>
-
-          <MerchantList>
-            {model.attentionTransfersCount !== null ? (
-              <MerchantListRow
-                href={`${base}/orders?view=transfers`}
-                title={copy.attention.transfers.action}
-                subtitle={copy.attention.transfers.detail}
-                leading={<MerchantIcon name="wallet" size={20} />}
-                leadingTone="warning"
-                trailing={
-                  <MerchantCountBadge
-                    count={model.attentionTransfersCount}
-                    tone="warning"
-                    label={`${model.attentionTransfersCount}`}
-                  />
-                }
-                dataTestAttr="attention-transfers"
-              />
-            ) : null}
-
-            {model.attentionOrdersCount !== null ? (
-              <MerchantListRow
-                href={`${base}/orders?view=attention`}
-                title={copy.attention.orders.action}
-                subtitle={copy.attention.orders.detail}
-                leading={<MerchantIcon name="orders" size={20} />}
-                leadingTone="info"
-                trailing={
-                  <MerchantCountBadge
-                    count={model.attentionOrdersCount}
-                    tone="primary"
-                    label={`${model.attentionOrdersCount}`}
-                  />
-                }
-                dataTestAttr="attention-orders"
-              />
-            ) : null}
-
-            {model.conversationsEligible && model.attentionConversationsCount !== null ? (
-              <MerchantListRow
-                href={`${base}/conversations?view=waiting`}
-                title={copy.attention.conversations.action}
-                subtitle={copy.attention.conversations.detail}
-                leading={<MerchantIcon name="conversations" size={20} />}
-                leadingTone="primary"
-                trailing={
-                  <MerchantCountBadge
-                    count={model.attentionConversationsCount}
-                    tone="sapphire"
-                    label={`${model.attentionConversationsCount}`}
-                  />
-                }
-                dataTestAttr="attention-conversations"
-              />
-            ) : null}
-          </MerchantList>
-
-          {showIndependentNote ? (
-            <p className={styles.countsNote}>{copy.attention.independentCountsNote}</p>
-          ) : null}
-        </section>
+        <AttentionTasksSection model={model} copy={copy} base={base} />
 
         <section className={styles.section} aria-label={copy.quickActions.title}>
           <h2 className={styles.sectionHeading}>{copy.quickActions.title}</h2>

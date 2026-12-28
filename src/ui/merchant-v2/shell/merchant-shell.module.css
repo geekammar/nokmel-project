@@ -471,20 +471,24 @@
   border-radius: var(--mv2-radius);
   background: var(--mv2-surface-subtle);
   border: 1px solid var(--mv2-border);
+  max-inline-size: 100%;
+  flex-wrap: nowrap;
 }
 
 .segmentBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 36px;
+  flex: 1 1 auto;
+  min-inline-size: var(--mv2-touch-min);
+  min-block-size: var(--mv2-touch-min);
   padding-inline: var(--mv2-space-sm);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--mv2-radius-sm);
   background: transparent;
-  color: var(--mv2-muted);
+  color: var(--mv2-text);
   font-family: inherit;
-  font-size: var(--mv2-text-micro);
+  font-size: var(--mv2-text-caption);
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
@@ -492,17 +496,18 @@
 }
 
 .segmentBtn:hover {
-  color: var(--mv2-text);
+  background: var(--mv2-secondary-hover);
 }
 
 .segmentBtn:focus-visible {
-  outline: 2px solid var(--mv2-focus);
-  outline-offset: 1px;
+  outline: 3px solid var(--mv2-focus);
+  outline-offset: -2px;
 }
 
 .segmentActive {
-  background: var(--mv2-surface);
-  color: var(--mv2-primary);
+  background: var(--mv2-nav-active-bg);
+  color: var(--mv2-nav-active-text);
+  border-color: var(--mv2-control-border);
   font-weight: 600;
 }
 
