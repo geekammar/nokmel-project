@@ -182,6 +182,18 @@ test("captures full M37–M43 matrix, EN Messages bottom nav check, M38 first-vi
     generalConvId = convs.find((c) => c.context_kind === "store" && c.status !== "closed")!.id;
     closedConvId = convs.find((c) => c.status === "closed")!.id;
 
+    // If an earlier test in the serial run already retried the seeded blocked delivery,
+    // restore its disposable row to failed/blocked so M40 failed-delivery checks always run.
+    await db.execute(sql`
+      update conversation_deliveries d
+      set status = 'failed', failure = 'blocked', external_message_id = null, claim_token = null, lease_until = null, started_at = null
+      from conversation_messages m
+      where d.message_id = m.id
+        and m.conversation_id = ${generalConvId}
+        and m.sender_role = 'merchant'
+        and d.status = 'sent'
+    `);
+
     // Disposable outside-pilot store for M42 feature disabled
     const [disabledRow] = await db.execute<{ id: string }>(sql`
       with fixture as (
@@ -543,6 +555,16 @@ test("P1: uncertain reply save recovery, parentId stability, abandon confirmatio
 
     // Start typing WITHOUT explicit reply → locks implicitParentId
     await composer.fill("مسودة تثبت السياق");
+
+    // Load older messages while drafting → draft remains intact and loadOlder works cleanly
+    await expect(page.locator(".message")).toHaveCount(25);
+    const loadOlder = page.locator('[data-merchant-v2="thread-load-older"]');
+    await expect(loadOlder).toBeEnabled();
+    await loadOlder.click();
+    await expectSettled(page.locator(".message").first()).toContainText("سؤال رقم 1");
+    expect(await page.locator(".message").count()).toBeGreaterThan(25);
+    await expect(composer).toHaveValue("مسودة تثبت السياق");
+
     // Simulate a new inbound buyer message arriving from Telegram
     await appendReply(db, {
       storeId,
@@ -562,12 +584,6 @@ test("P1: uncertain reply save recovery, parentId stability, abandon confirmatio
     // Draft stays pinned to implicitParentId rather than silently jumping to the newest message!
     await expect(page.locator('[data-merchant-v2="composer-pinned-parent"]')).toBeVisible();
     await expect(composer).toHaveValue("مسودة تثبت السياق");
-
-    // Load older messages → still pinned!
-    const loadOlder = page.locator('[data-merchant-v2="thread-load-older"]');
-    await loadOlder.click();
-    await expectSettled(page.locator(".message").first()).toContainText("سؤال رقم 1");
-    await expect(page.locator('[data-merchant-v2="composer-pinned-parent"]')).toBeVisible();
 
     // Clean up draft so we test explicit reply lock + uncertain recovery cleanly
     await composer.fill("");

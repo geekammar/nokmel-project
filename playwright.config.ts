@@ -100,6 +100,7 @@ if (conversationsDatabaseUrl) {
 
 export default defineConfig({
   testDir: "./tests/browser",
+  workers: conversationsDatabaseUrl ? 1 : undefined,
   use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:3100" },
   projects: [
     {
