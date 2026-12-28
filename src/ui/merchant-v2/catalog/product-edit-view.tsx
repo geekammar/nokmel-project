@@ -462,7 +462,7 @@ export function ProductEditView({
     <div className={`${styles.stack} product-edit`} data-merchant-v2="m20-product-edit">
       {/* Status Summary Card */}
       <MerchantCard>
-        <div className={`${styles.statusSummary} product-status-summary`}>
+        <div className={`${styles.statusSummary} product-status-summary product-status-summary-${status}`}>
           <div className={styles.statusRow}>
             <div className={styles.facts}>
               <MerchantStatusBadge

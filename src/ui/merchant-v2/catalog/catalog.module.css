@@ -210,6 +210,11 @@
   inline-size: fit-content;
 }
 
+.backLink::before {
+  content: none !important;
+  display: none !important;
+}
+
 .backLink:hover {
   color: var(--mv2-link-hover);
   text-decoration: underline;
@@ -636,7 +641,8 @@
 }
 
 .categoryRow {
-  display: grid;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--mv2-space-sm);
   padding: var(--mv2-space-gutter);
 }
@@ -647,7 +653,7 @@
 
 .categoryTop {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--mv2-space-sm);
@@ -655,6 +661,7 @@
 
 .categoryNames {
   display: grid;
+  flex: 1 1 auto;
   gap: 2px;
   min-inline-size: 0;
 }

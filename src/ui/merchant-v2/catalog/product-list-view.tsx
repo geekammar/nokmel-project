@@ -209,7 +209,7 @@ export function ProductListView({
         <MerchantEmptyState
           icon="search"
           title={v2Copy.emptySearchTitle}
-          description={v2Copy.emptySearchBody}
+          description={copy.catalogSearch.empty}
           actions={
             <MerchantLinkButton href={productsHref} variant="secondary">
               <MerchantIcon name="refresh" size={18} />

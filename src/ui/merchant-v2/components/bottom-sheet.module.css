@@ -99,6 +99,11 @@
   flex: none;
 }
 
+.footer > * {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
 @media (min-width: 48rem) {
   .sheet {
     border-radius: var(--mv2-radius-lg);
