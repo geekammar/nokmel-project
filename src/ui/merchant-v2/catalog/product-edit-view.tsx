@@ -872,7 +872,7 @@ export function ProductEditView({
             </p>
           ) : null}
 
-          {error ? (
+          {error && !previewOpen && !archiveOpen ? (
             <MerchantNotice tone="error" icon="error">
               {error}
             </MerchantNotice>
@@ -884,7 +884,7 @@ export function ProductEditView({
             </MerchantNotice>
           ) : null}
 
-          {recovery ? (
+          {recovery && !previewOpen && !archiveOpen ? (
             <MerchantNotice
               tone="warning"
               icon="warning"
