@@ -481,7 +481,7 @@ export function ConversationThreadV2({
                       )
                     ) : null}
 
-                    <p className={styles.bubbleText} dir="auto">
+                    <p className={`message-text ${styles.bubbleText}`} dir="auto">
                       {message.text}
                     </p>
 

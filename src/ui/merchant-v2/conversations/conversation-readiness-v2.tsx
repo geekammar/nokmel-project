@@ -52,7 +52,7 @@ export function RouteReadinessPanelV2({
       </div>
 
       {noRecipient || readiness.merchantRelayDisabled ? (
-        <MerchantNotice tone="warning" icon="warning">
+        <MerchantNotice className={`form-notice ${styles.noticeIsolate}`} tone="warning" icon="warning">
           {readiness.merchantRelayDisabled ? copy.readiness.status.disabled : copy.readiness.noRecipient}
         </MerchantNotice>
       ) : null}

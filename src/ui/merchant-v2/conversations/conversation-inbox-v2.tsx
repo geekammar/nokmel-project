@@ -287,7 +287,7 @@ export function ConversationInboxV2({
       </section>
 
       {readiness.primary === "dashboard" ? (
-        <MerchantNotice tone="info" icon="info" role="status">
+        <MerchantNotice className={`form-notice ${styles.noticeIsolate}`} tone="info" icon="info" role="status">
           {copy.inbox.noRecipient}
         </MerchantNotice>
       ) : null}
