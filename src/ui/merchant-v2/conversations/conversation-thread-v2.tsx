@@ -540,9 +540,7 @@ export function ConversationThreadV2({
           <h3 className={styles.recoveryTitle}>{v2Copy.uncertainSaveTitle}</h3>
         </div>
         <p className={styles.recoveryBody}>
-          {canWrite
-            ? `${error?.action === "send" ? `${error.text} ` : ""}${v2Copy.uncertainSaveBody}`
-            : v2Copy.uncertainSaveUnavailableNotice}
+          {canWrite ? v2Copy.uncertainSaveBody : v2Copy.uncertainSaveUnavailableNotice}
         </p>
         <div className={styles.recoveryMeta}>
           <span className={styles.recoveryMetaLabel}>{v2Copy.uncertainSaveOriginalLabel}:</span>{" "}
