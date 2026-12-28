@@ -117,6 +117,7 @@ test("captures M37–M43 conversations visual matrix, contrast JSON, responsive 
     closedConvId = convs.find((c) => c.status === "closed")?.id ?? "";
 
     for (const locale of ["ar", "en"] as const) {
+      await page.context().clearCookies();
       await login(page, "inbox-a@example.test", locale);
       await openMerchantStore(page, "Inbox Store");
       const inboxPath = `/${locale}/app/stores/${storeId}/conversations`;

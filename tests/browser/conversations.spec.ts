@@ -282,7 +282,7 @@ test("AR mobile: ordering, history position, keyboard reply and safe retry after
   const anchor = page.locator(`[data-message-id="${oldestId}"]`);
   await history.evaluate((element) => { element.scrollTop = 0; });
   const anchorOffset = () => anchor.evaluate((element) =>
-    Math.round(element.getBoundingClientRect().top - element.closest(".conversation-history")!.getBoundingClientRect().top));
+    Math.round(element.getBoundingClientRect().top - element.closest(".conversation-history")!.getBoundingClientRect().top) || 0);
   const offset = await anchorOffset();
   const loadOlder = page.getByRole("button", { name: labels.ar.loadOlder });
   await page.route((url) => url.pathname.includes("/api/stores/") && url.searchParams.has("cursor"),

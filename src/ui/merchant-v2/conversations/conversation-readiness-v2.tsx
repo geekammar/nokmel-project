@@ -34,7 +34,7 @@ export function RouteReadinessPanelV2({
 
   return (
     <section
-      className={styles.readinessCard}
+      className={`readiness-panel ${styles.readinessCard}`}
       aria-labelledby="readiness-title"
       data-merchant-v2="m43-route-readiness"
     >
@@ -73,13 +73,13 @@ export function RouteReadinessPanelV2({
 
       <p className={styles.noteText}>{v2Copy.scopeNote}</p>
 
-      <details className={styles.disclosure} data-merchant-v2="m43-readiness-details">
+      <details className={`merchant-readiness-details ${styles.disclosure}`} data-merchant-v2="m43-readiness-details">
         <summary className={styles.disclosureSummary}>
           <span>{v2Copy.readinessDetailsToggle}</span>
           <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
         </summary>
         <div className={styles.disclosureBody}>
-          <dl className={styles.readinessGrid}>
+          <dl className={`readiness-grid ${styles.readinessGrid}`}>
             <div className={styles.readinessItem}>
               <dt className={styles.readinessLabel}>{copy.readiness.primary}</dt>
               <dd className={styles.readinessValue}>

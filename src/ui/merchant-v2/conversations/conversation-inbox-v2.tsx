@@ -114,7 +114,7 @@ export function ConversationInboxV2({
       ) : null}
 
       {readOnly ? (
-        <MerchantNotice tone="warning" icon="lock" role="status" data-merchant-v2="m37-readonly-notice">
+        <MerchantNotice className={`form-notice ${styles.noticeIsolate}`} tone="warning" icon="lock" role="status" data-merchant-v2="m37-readonly-notice">
           {snapshot.readOnlyReason === "viewer"
             ? copy.viewerReadOnly
             : snapshot.readOnlyReason === "draft"
@@ -151,7 +151,7 @@ export function ConversationInboxV2({
         {waitingForMerchant} {copy.inbox.waitingCount}
       </span>
 
-      <section className={styles.inboxSection} aria-labelledby="inbox-list-title">
+      <section className={`inbox-panel ${styles.inboxSection}`} aria-labelledby="inbox-list-title">
         <div className={styles.sectionHeader}>
           <h2 id="inbox-list-title" className={styles.sectionTitle}>
             {copy.inbox.listLabel}

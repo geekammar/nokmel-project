@@ -713,6 +713,10 @@
   border: 0;
 }
 
+.noticeIsolate {
+  margin: 0 !important;
+}
+
 @media (min-width: 48rem) {
   .bubble {
     max-inline-size: 76%;

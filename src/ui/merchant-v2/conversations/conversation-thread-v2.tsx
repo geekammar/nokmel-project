@@ -411,7 +411,7 @@ export function ConversationThreadV2({
         </div>
 
         {readOnly ? (
-          <MerchantNotice tone="warning" icon="lock" data-merchant-v2="thread-readonly-notice">
+          <MerchantNotice className={`form-notice ${styles.noticeIsolate}`} tone="warning" icon="lock" data-merchant-v2="thread-readonly-notice">
             {readOnlyReason === "viewer"
               ? copy.viewerReadOnly
               : readOnlyReason === "draft"
@@ -537,12 +537,21 @@ export function ConversationThreadV2({
       </section>
 
       {notice ? (
-        <MerchantNotice tone={notice.tone} data-merchant-v2="thread-status-notice">
+        <MerchantNotice
+          className={`state-message state-message-${notice.tone} ${styles.noticeIsolate}`}
+          tone={notice.tone}
+          data-merchant-v2="thread-status-notice"
+        >
           {notice.text}
         </MerchantNotice>
       ) : null}
       {error && !historyError && error.action !== "retryDelivery" ? (
-        <MerchantNotice tone="error" icon="error" data-merchant-v2="thread-error-notice">
+        <MerchantNotice
+          className={`state-message state-message-error ${styles.noticeIsolate}`}
+          tone="error"
+          icon="error"
+          data-merchant-v2="thread-error-notice"
+        >
           {error.text}
         </MerchantNotice>
       ) : null}
@@ -571,7 +580,7 @@ export function ConversationThreadV2({
         </section>
       ) : (
         <form
-          className={styles.composerCard}
+          className={`composer ${styles.composerCard}`}
           onSubmit={send}
           data-testid="conversation-composer"
           data-merchant-v2="conversation-composer"
@@ -592,7 +601,7 @@ export function ConversationThreadV2({
           ) : null}
 
           {replyToId ? (
-            <div className={styles.replyChip} data-merchant-v2="composer-reply-context">
+            <div className={`reply-context ${styles.replyChip}`} data-merchant-v2="composer-reply-context">
               <span>
                 {copy.composer.replyTo}:{" "}
                 <span dir="auto">
