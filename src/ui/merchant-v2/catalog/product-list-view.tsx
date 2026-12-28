@@ -294,7 +294,7 @@ export function ProductListView({
                     </MerchantStatusBadge>
                     {trackingEnabled ? (
                       <span className={styles.stockText}>
-                        {v2Copy.totalOnHandLabel}: {product.onHand}
+                        {copy.quantityOnHand}: {product.onHand}
                       </span>
                     ) : (
                       <span className={styles.stockMuted}>{copy.stockNotTracked}</span>

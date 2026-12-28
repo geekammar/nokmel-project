@@ -1011,8 +1011,8 @@ export function ProductEditView({
         publishing={pending === "publish"}
         publishLabel={pending === "publish" ? copy.publishing : copy.publish}
         onPublish={() => void changeVisibility("publish")}
-        error={error}
-        recovery={sheetRecovery}
+        error={previewOpen ? error : null}
+        recovery={previewOpen ? sheetRecovery : null}
         onRetry={retrySameOperation}
         reviewHref={reviewHref}
         retryLabel={pending ? common.saving : copy.retryOperation}
@@ -1032,8 +1032,8 @@ export function ProductEditView({
         pending={pending === "archive"}
         disabled={!online || disabled || gallery.blocked}
         dirty={dirty}
-        error={error}
-        recovery={sheetRecovery}
+        error={archiveOpen ? error : null}
+        recovery={archiveOpen ? sheetRecovery : null}
         onRetry={retrySameOperation}
         reviewHref={reviewHref}
         retryLabel={pending ? common.saving : copy.retryOperation}

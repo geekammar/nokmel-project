@@ -226,7 +226,7 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
     expect(trackedHtml).toContain("badge-published");
     expect(trackedHtml).toContain("badge-draft");
     expect(trackedHtml).toContain(merchantV2CatalogCopy.ar.listedForSaleHint);
-    expect(trackedHtml).toContain(merchantV2CatalogCopy.ar.totalOnHandLabel);
+    expect(trackedHtml).toContain(catalogCopy.ar.products.quantityOnHand);
     expect(trackedHtml).not.toContain(catalogCopy.ar.products.availability.available);
     expect(trackedHtml).toContain("rel=\"next\"");
   });
