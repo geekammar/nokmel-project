@@ -6,6 +6,7 @@ import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
 import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
+import { loadSalesSettings } from "@/modules/checkout";
 import { isMerchantWriter } from "@/modules/identity";
 import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
@@ -38,18 +39,21 @@ export default async function ProductEditPage({
   let categories;
   let settings;
   let salesProcess;
+  let salesStatus;
   try {
-    const [productResult, categoryRows, storeSettings, sales] = await Promise.all([
+    const [productResult, categoryRows, storeSettings, sales, checkoutSales] = await Promise.all([
       getMerchantProduct(db, principal, storeId, productId),
       listCategories(db, principal, storeId),
       getStoreSettings(db, principal, storeId),
       getSalesProcessSettings(db, principal, storeId),
+      loadSalesSettings(db, storeId),
     ]);
     product = productResult.product;
     access = productResult.access;
     categories = categoryRows;
     settings = storeSettings.settings;
     salesProcess = sales;
+    salesStatus = checkoutSales;
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -61,7 +65,7 @@ export default async function ProductEditPage({
   const v2Copy = merchantV2CatalogCopy[locale];
   const identity = identityCopy[locale];
   const storeStatus: "draft" | "active" | "paused" | "suspended" =
-    access.storeStatus === "active" && !salesProcess.orderIntakeEnabled
+    access.storeStatus === "active" && !salesStatus.orderIntakeEnabled
       ? "paused"
       : access.storeStatus;
 

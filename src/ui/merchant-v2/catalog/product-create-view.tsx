@@ -211,21 +211,24 @@ export function ProductCreateView({
   const f = common.productForm;
 
   useEffect(() => {
-    const previous = readDraft(draftKey, primaryLocale);
-    let recovery: string | null = null;
-    try {
-      recovery = sessionStorage.getItem(recoveryKey);
-    } catch {
-      /* Optional storage. */
+    function hydrate() {
+      const previous = readDraft(draftKey, primaryLocale);
+      let recovery: string | null = null;
+      try {
+        recovery = sessionStorage.getItem(recoveryKey);
+      } catch {
+        /* Optional storage. */
+      }
+      const pending = recovery === null ? null : decodeQuickAttempt(recovery);
+      setCorruptRecovery(recovery !== null && pending === null);
+      if (previous) {
+        setDraft(previous);
+        setRestored(true);
+      }
+      if (pending) setAttempt(pending);
+      setReady(true);
     }
-    const pending = recovery === null ? null : decodeQuickAttempt(recovery);
-    setCorruptRecovery(recovery !== null && pending === null);
-    if (previous) {
-      setDraft(previous);
-      setRestored(true);
-    }
-    if (pending) setAttempt(pending);
-    setReady(true);
+    hydrate();
   }, [draftKey, recoveryKey, primaryLocale]);
 
   useEffect(() => {

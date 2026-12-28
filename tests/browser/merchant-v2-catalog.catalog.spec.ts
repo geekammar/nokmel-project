@@ -1,9 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { withE2eDatabase } from "./fixtures/e2e-db";
+import postgres from "postgres";
 import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
-import { measureContrast, settleMerchantTheme, type ContrastResult } from "./fixtures/merchant-v2-visual";
+import { measureContrast, settleMerchantTheme, type ContrastMeasurement } from "./fixtures/merchant-v2-visual";
+
+async function withE2eDatabase<T>(run: (sql: ReturnType<typeof postgres>) => Promise<T>) {
+  const url = process.env.E2E_DATABASE_URL;
+  if (!url) throw new Error("E2E_DATABASE_URL is required.");
+  const sql = postgres(url, { max: 1, prepare: false, ssl: false });
+  try {
+    return await run(sql);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
 
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for catalog browser tests.");
 test.describe.configure({ timeout: 360_000 });
@@ -73,7 +84,7 @@ async function captureScreen(
 }
 
 test("captures M17–M26 catalog screens, contrast metrics, touch targets and archive/inline flows", async ({ page }, info) => {
-  const contrastResults: ContrastResult[] = [];
+  const contrastResults: ContrastMeasurement[] = [];
   const emptyStoreId = randomUUID();
   const suffix = randomUUID().slice(0, 6);
 
@@ -111,14 +122,21 @@ test("captures M17–M26 catalog screens, contrast metrics, touch targets and ar
           }
           if (vp.width === 390) {
             const h1 = await measureContrast(page, "h1", {
-              label: "m17 heading", theme, locale, viewport: "390x844",
+              label: "m17 heading", theme, locale, viewport: "390x844", required: 4.5,
             });
             const addCta = await measureContrast(page, '[data-merchant-v2="add-product-cta"]', {
-              label: "m17 add product cta", theme, locale, viewport: "390x844",
+              label: "m17 add product cta", theme, locale, viewport: "390x844", required: 4.5,
             });
-            contrastResults.push(h1, addCta);
-            expect(h1.pass, `m17 h1 contrast ${theme} ${locale}`).toBe(true);
-            expect(addCta.pass, `m17 cta contrast ${theme} ${locale}`).toBe(true);
+            expect(h1, `m17 h1 contrast ${theme} ${locale}`).not.toBeNull();
+            expect(addCta, `m17 cta contrast ${theme} ${locale}`).not.toBeNull();
+            if (h1) {
+              contrastResults.push(h1);
+              expect(h1.pass, `m17 h1 contrast ${theme} ${locale}`).toBe(true);
+            }
+            if (addCta) {
+              contrastResults.push(addCta);
+              expect(addCta.pass, `m17 cta contrast ${theme} ${locale}`).toBe(true);
+            }
           }
         }
       }
