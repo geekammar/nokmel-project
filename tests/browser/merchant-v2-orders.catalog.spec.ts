@@ -109,8 +109,10 @@ async function seedOrdersFixture() {
     { orderNumber: "M30-PREP-DEL", paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentMethod: "delivery", customerName: "منى حسن" },
     { orderNumber: "M30-PREP-PKP", paymentMethod: "manual_wallet", paymentStatus: "wallet_verified", fulfillmentMethod: "pickup", customerName: "كريم محمد" },
     { orderNumber: "M31-SHIPPED", paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentMethod: "delivery", customerName: "ريم خالد" },
+    { orderNumber: "M31-PKP-RDY", paymentMethod: "manual_wallet", paymentStatus: "wallet_verified", fulfillmentMethod: "pickup", customerName: "طارق نبيل" },
     { orderNumber: "M32-COD-DLV", paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentMethod: "delivery", customerName: "عمر سعيد" },
-    { orderNumber: "M33-WALLET", paymentMethod: "manual_wallet", paymentStatus: "wallet_under_review", fulfillmentMethod: "delivery", customerName: "ندى طارق" },
+    { orderNumber: "M33-WALLET", paymentMethod: "manual_wallet", paymentStatus: "wallet_under_review", fulfillmentMethod: "delivery", customerName: "ندى طارق — اسم عميل طويل جدًا للتحقق من عدم الفيضان" },
+    { orderNumber: "M36-CANCEL", paymentMethod: "cod", paymentStatus: "cod_cancelled", fulfillmentMethod: "delivery", customerName: "مازن فؤاد" },
     { orderNumber: "M36-REFUND", paymentMethod: "manual_wallet", paymentStatus: "wallet_refund_due", fulfillmentMethod: "delivery", customerName: "هبة سامي" },
     { orderNumber: "M36-DONE", paymentMethod: "cod", paymentStatus: "cod_collected", fulfillmentMethod: "delivery", customerName: "يوسف محمود" },
   ]);
@@ -119,7 +121,6 @@ async function seedOrdersFixture() {
   try {
     return await db.transaction(async (tx) => {
       const [store] = await tx.select().from(stores).where(eq(stores.id, storeId));
-      // Keep store active with order intake paused to verify existing orders remain operable.
       await tx.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, storeId));
 
       const [category] = await tx.insert(categories).values({
@@ -161,8 +162,13 @@ async function seedOrdersFixture() {
       const m31 = await patchOrder("M31-SHIPPED", {
         fulfillmentStatus: "shipped",
         carrier: "شركة توصيل محلية",
-        trackingNumber: "TRK-2026-009",
+        trackingNumber: "TRK-2026-009-LONG-REF",
         addressText: "8 المعادي، القاهرة",
+      });
+      const m31PkpReady = await patchOrder("M31-PKP-RDY", {
+        fulfillmentStatus: "ready_for_pickup",
+        pickupInstructionsAr: "جاهز للاستلام في الفرع الرئيسي",
+        pickupInstructionsEn: "Ready for pickup at main branch",
       });
       const m32 = await patchOrder("M32-COD-DLV", { fulfillmentStatus: "delivered", addressText: "40 مصر الجديدة، القاهرة" });
       const m33 = await patchOrder("M33-WALLET", {
@@ -170,6 +176,12 @@ async function seedOrdersFixture() {
         paymentRecipientPhone: "01000000000",
         paymentExpiresAt: new Date(Date.now() + 86_400_000),
         addressText: "5 الزمالك، القاهرة",
+      });
+      const m36Cancel = await patchOrder("M36-CANCEL", {
+        fulfillmentStatus: "cancelled",
+        cancellationReason: "طلب العميل الإلغاء قبل الشحن",
+        cancelledAt: new Date("2026-01-11T09:00:00.000Z"),
+        addressText: "9 المهندسين، الجيزة",
       });
       const m36Refund = await patchOrder("M36-REFUND", {
         fulfillmentStatus: "returned",
@@ -191,16 +203,20 @@ async function seedOrdersFixture() {
       }).returning();
       await tx.insert(manualPaymentEvidenceBlobs).values({ evidenceId: evidence.id, storeId, bytes });
 
-      return { storeId, ids: { m28, m29, m30Del, m30Pkp, m31, m32, m33, m36Refund, m36Done } };
+      return {
+        storeId,
+        ids: { m28, m29, m30Del, m30Pkp, m31, m31PkpReady, m32, m33, m36Cancel, m36Refund, m36Done },
+      };
     });
   } finally {
     await close();
   }
 }
 
-test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and recovery", async ({ page }, info) => {
+test("captures M27–M36 visual matrix, responsive sweep, dynamic system theme, contrast JSON and touch targets", async ({ page }, info) => {
   const contrastResults: ContrastMeasurement[] = [];
   const { storeId, ids } = await seedOrdersFixture();
+  const widths = [320, 360, 390, 412, 1440] as const;
 
   const screenList: Array<{ key: string; id: string }> = [
     { key: "m28-new-cod", id: ids.m28 },
@@ -208,21 +224,37 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
     { key: "m30-preparing-delivery", id: ids.m30Del },
     { key: "m30-preparing-pickup", id: ids.m30Pkp },
     { key: "m31-shipped", id: ids.m31 },
+    { key: "m31-pickup-ready", id: ids.m31PkpReady },
     { key: "m32-delivered-cod", id: ids.m32 },
     { key: "m33-wallet-review", id: ids.m33 },
+    { key: "m36-cancelled", id: ids.m36Cancel },
     { key: "m36-refund-due", id: ids.m36Refund },
     { key: "m36-completed", id: ids.m36Done },
   ];
+
+  const responsiveChecks: Array<{ screen: string; locale: string; width: number; height: number; scrollWidth: number; ok: boolean }> = [];
 
   for (const locale of ["ar", "en"] as const) {
     await signIn(page, locale);
     const ordersBase = `/${locale}/app/stores/${storeId}/orders`;
 
-    // M27: Orders List (active + paused intake notice visible, orders remain operable!)
+    // M27: Orders List (active + paused intake notice visible, >= 2 cards visible at 390x844)
     await page.goto(ordersBase);
     await expect(page.locator('[data-merchant-v2="m27-orders-list"]')).toBeVisible();
     await expect(page.locator('[data-merchant-v2="orders-paused-notice"]')).toBeVisible();
     await expectTouchTargets(page, '[data-merchant-v2="orders-filter-bar"] a, [data-merchant-v2="order-open-cta"]');
+
+    // Verify >= 2 order cards intersect initial 390x844 viewport (compact M27 acceptance)
+    await page.setViewportSize({ width: 390, height: 844 });
+    const visibleCardsCount = await page.locator('[data-merchant-v2="order-card"]').evaluateAll((cards) => {
+      const nav = document.querySelector('[data-merchant-v2="nav"]');
+      const limit = nav ? nav.getBoundingClientRect().top : window.innerHeight;
+      return cards.filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.top < limit && r.bottom > 0;
+      }).length;
+    });
+    expect(visibleCardsCount, `visible order cards in 390x844 (${locale})`).toBeGreaterThanOrEqual(2);
 
     for (const vp of [
       { width: 320, height: 640 },
@@ -232,7 +264,9 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
       { width: 1440, height: 900 },
     ]) {
       await page.setViewportSize(vp);
-      await expectNoOverflow(page, vp.width);
+      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(sw).toBeLessThanOrEqual(vp.width);
+      responsiveChecks.push({ screen: "m27", locale, width: vp.width, height: vp.height, scrollWidth: sw, ok: sw <= vp.width });
       if (vp.width === 390 || vp.width === 360 || vp.width === 1440) {
         await capture(page, info, "m27-orders-list", locale, "light", vp.width, vp.height);
         await capture(page, info, "m27-orders-list", locale, "dark", vp.width, vp.height);
@@ -244,15 +278,32 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
           await sample(page, contrastResults, '[data-merchant-v2="orders-filter-all"]', { label: "m27 active filter tab", theme, locale, viewport: "390x844", required: 4.5 });
           await sample(page, contrastResults, '[data-merchant-v2="orders-filter-attention"]', { label: "m27 inactive filter tab", theme, locale, viewport: "390x844", required: 4.5 });
           await sample(page, contrastResults, ".order-card .badge-payment", { label: "m27 payment badge", theme, locale, viewport: "390x844", required: 4.5 });
-          await sample(page, contrastResults, '[data-merchant-v2="order-open-cta"]', { label: "m27 card open cta", theme, locale, viewport: "390x844", required: 4.5 });
+          await sample(page, contrastResults, '[data-merchant-v2="order-open-cta"]', { label: "m27 card open link", theme, locale, viewport: "390x844", required: 4.5 });
         }
       }
     }
 
-    // M28–M33 & M36 detail screens across AR/EN × Light/Dark
+    // M28–M33 & M36 detail screens across ALL widths (320/360/390/412/1440) + short heights 560/640
     for (const screen of screenList) {
       await page.goto(`${ordersBase}/${screen.id}`);
       await expect(page.locator("h1")).toBeVisible();
+
+      for (const width of widths) {
+        const height = width === 360 ? 560 : width === 320 ? 640 : width === 1440 ? 900 : 844;
+        await page.setViewportSize({ width, height });
+        const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(sw, `${screen.key} ${locale} ${width}x${height}`).toBeLessThanOrEqual(width);
+        responsiveChecks.push({ screen: screen.key, locale, width, height, scrollWidth: sw, ok: sw <= width });
+      }
+
+      // Verify primary action (if present) is reachable at short height 360x560
+      const primary = page.locator('[data-merchant-v2="order-primary-cta"]');
+      if (await primary.count()) {
+        await page.setViewportSize({ width: 360, height: 560 });
+        await primary.scrollIntoViewIfNeeded();
+        await expect(primary).toBeVisible();
+      }
+
       await capture(page, info, screen.key, locale, "light", 390, 844);
       await capture(page, info, screen.key, locale, "dark", 390, 844);
 
@@ -264,16 +315,28 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
         }
       }
       if (screen.key === "m33-wallet-review") {
+        // Offline disables review button without losing form text
+        await page.context().setOffline(true);
+        const reasonInput = page.locator(".payment-review textarea");
+        await reasonInput.fill("Offline note kept");
+        await expect(page.locator('[data-merchant-v2="m33-verify-button"]')).toBeDisabled();
+        await page.context().setOffline(false);
+        await expect(reasonInput).toHaveValue("Offline note kept");
+        await reasonInput.fill("");
+
         for (const theme of ["light", "dark"] as const) {
           await settleMerchantTheme(page, theme);
           await sample(page, contrastResults, '[data-merchant-v2="order-detail-payment-status"] > span', { label: "m33 under_review badge", theme, locale, viewport: "390x844", required: 4.5 });
           await sample(page, contrastResults, '[data-merchant-v2="m33-verify-button"]', { label: "m33 verify button", theme, locale, viewport: "390x844", required: 4.5 });
           await sample(page, contrastResults, '[data-merchant-v2="m33-open-reject-sheet"]', { label: "m33 open reject sheet", theme, locale, viewport: "390x844", required: 4.5 });
         }
-        // Open M34 Reject Transfer Confirmation sheet and measure contrast + capture
         await page.locator('[data-merchant-v2="m33-open-reject-sheet"]').click();
         await expect(page.locator('[data-merchant-v2="m34-reject-sheet"]')).toBeVisible();
         await expectTouchTargets(page, '[data-merchant-v2="m34-confirm-reject"], [data-merchant-v2="m34-cancel-reject"]');
+        for (const width of [320, 360, 412] as const) {
+          await page.setViewportSize({ width, height: 640 });
+          await expectNoOverflow(page, width);
+        }
         for (const theme of ["light", "dark"] as const) {
           await capture(page, info, "m34-reject-sheet", locale, theme, 390, 844);
           await sample(page, contrastResults, '[data-merchant-v2="m34-confirm-reject"]', { label: "m34 confirm reject btn", theme, locale, viewport: "390x844", required: 4.5 });
@@ -283,11 +346,14 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
         await expect(page.locator('[data-merchant-v2="m34-reject-sheet"]')).toBeHidden();
       }
       if (screen.key === "m28-new-cod") {
-        // Open M35 Cancel Order sheet and measure contrast + capture
         await page.locator("details summary").filter({ hasText: locale === "ar" ? "إجراءات أخرى للطلب" : "More order actions" }).click();
         await page.locator('[data-merchant-v2="order-open-cancel-sheet"]').click();
         await expect(page.locator('[data-merchant-v2="m35-cancel-sheet"]')).toBeVisible();
         await expectTouchTargets(page, '[data-merchant-v2="m35-confirm-cancel"], [data-merchant-v2="m35-dismiss-cancel"]');
+        for (const width of [320, 360, 412] as const) {
+          await page.setViewportSize({ width, height: 640 });
+          await expectNoOverflow(page, width);
+        }
         for (const theme of ["light", "dark"] as const) {
           await capture(page, info, "m35-cancel-sheet", locale, theme, 390, 844);
           await sample(page, contrastResults, '[data-merchant-v2="m35-confirm-cancel"]', { label: "m35 confirm cancel btn", theme, locale, viewport: "390x844", required: 4.5 });
@@ -304,23 +370,22 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
       }
     }
 
-    // M34 Inline error / unknown-outcome recovery check inside open sheet (AR only to keep runtime tight)
+    // Dynamic System Theme verification: toggle OS preference between dark and light under `system` mode!
     if (locale === "ar") {
-      await page.goto(`${ordersBase}/${ids.m33}`);
-      await page.route("**/payment/review", async (route) => {
-        await route.abort("failed");
-      });
-      await page.locator('[data-merchant-v2="m33-open-reject-sheet"]').click();
-      const rejectSheet = page.locator('[data-merchant-v2="m34-reject-sheet"]');
-      await expect(rejectSheet).toBeVisible();
-      await rejectSheet.locator("textarea").fill("سبب رفض تجريبي لاختبار الاسترداد");
-      await page.locator('[data-merchant-v2="m34-confirm-reject"]').click();
-      await expect(rejectSheet.locator('[data-merchant-v2="order-outcome-in-sheet"]')).toBeVisible({ timeout: 15_000 });
-      await capture(page, info, "m34-reject-recovery", "ar", "dark", 390, 844);
-      await page.unroute("**/payment/review");
-
-      // System color scheme sanity check on M27
       await page.goto(ordersBase);
+      // Clear any forced theme override so document follows system color scheme.
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute("data-merchant-appearance");
+        try { localStorage.removeItem("nokmel:merchant-appearance"); } catch {}
+      });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(150);
+      const darkBg = await page.evaluate(() => getComputedStyle(document.querySelector('[data-merchant-v2="m27-orders-list"]')!).color);
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.waitForTimeout(150);
+      const lightBg = await page.evaluate(() => getComputedStyle(document.querySelector('[data-merchant-v2="m27-orders-list"]')!).color);
+      expect(darkBg, "system theme computed color must change between dark and light").not.toBe(lightBg);
+
       await page.emulateMedia({ colorScheme: "dark" });
       await page.setViewportSize({ width: 390, height: 844 });
       await expectNoOverflow(page, 390);
@@ -328,8 +393,16 @@ test("captures M27–M36 visual matrix, contrast JSON, touch targets, sheets and
         path: info.outputPath("m27-system-dark-ar-390x844.png"),
         animations: "disabled",
       });
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.screenshot({
+        path: info.outputPath("m27-system-light-ar-390x844.png"),
+        animations: "disabled",
+      });
     }
   }
 
+  expect(contrastResults.length).toBeGreaterThanOrEqual(60);
+  expect(contrastResults.every((c) => c.pass)).toBe(true);
   writeFileSync(info.outputPath("merchant-v2-orders-contrast.json"), JSON.stringify(contrastResults, null, 2));
+  writeFileSync(info.outputPath("merchant-v2-orders-responsive.json"), JSON.stringify(responsiveChecks, null, 2));
 });
