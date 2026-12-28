@@ -27,7 +27,7 @@ export type MerchantV2CatalogCopy = {
     stockStatusLabel: string;
     stockNotTracked: string;
     outOfStock: string;
-    inStock: (count: string) => string;
+    inStockTemplate: string;
     storeIntakeLabel: string;
     storeIntake: {
       draft: string;
@@ -83,7 +83,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
       stockStatusLabel: "المخزون",
       stockNotTracked: "تتبع المخزون غير مفعّل لهذا المتجر",
       outOfStock: "نفد المخزون",
-      inStock: (count) => `متوفر (${count})`,
+      inStockTemplate: "متوفر ({count})",
       storeIntakeLabel: "استقبال طلبات المتجر",
       storeIntake: {
         draft: "مسودة إعداد (لا يستقبل طلبات بعد)",
@@ -137,7 +137,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
       stockStatusLabel: "Inventory",
       stockNotTracked: "Inventory tracking is off for this store",
       outOfStock: "Out of stock",
-      inStock: (count) => `In stock (${count})`,
+      inStockTemplate: "In stock ({count})",
       storeIntakeLabel: "Store order intake",
       storeIntake: {
         draft: "Setup draft (not taking orders yet)",

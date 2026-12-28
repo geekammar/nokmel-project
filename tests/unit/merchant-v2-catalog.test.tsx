@@ -184,7 +184,7 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
       />,
     );
     expect(emptySearch).toContain(merchantV2CatalogCopy.en.emptySearchTitle);
-    expect(emptySearch).toContain(merchantV2CatalogCopy.en.clearFilters);
+    expect(emptySearch).toContain(merchantV2CatalogCopy.en.clearFilters.replace("&", "&amp;"));
     expect(emptySearch).not.toContain(merchantV2CatalogCopy.en.emptyCatalogCta);
   });
 

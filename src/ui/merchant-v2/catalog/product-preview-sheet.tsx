@@ -208,7 +208,9 @@ export function ProductPreviewSheet({
                   tone={onHand > 0 ? "success" : "error"}
                   icon={onHand > 0 ? "checkCircle" : "warning"}
                 >
-                  {onHand > 0 ? copy.inStock(number.format(onHand)) : copy.outOfStock}
+                  {onHand > 0
+                    ? copy.inStockTemplate.replace("{count}", number.format(onHand))
+                    : copy.outOfStock}
                 </MerchantStatusBadge>
               ) : (
                 <span className={styles.fieldHint}>{copy.stockNotTracked}</span>
