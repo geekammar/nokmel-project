@@ -8,9 +8,14 @@ export { AddCategoryFormV2, CategoryFormV2, type CategoryRecord } from "./catego
 export { ProductPreviewSheet } from "./product-preview-sheet";
 export { ProductArchiveSheet } from "./product-archive-sheet";
 export {
+  evaluatePublishEligibility,
+  evaluateSavedBuyerFacts,
   productAvailabilityMeta,
   productAvailabilityOf,
   productPublishStatusMeta,
   type ProductAvailabilityKey,
   type ProductPublishStatus,
+  type PublishDisabledReason,
+  type SavedBuyerFacts,
+  type StockSnapshot,
 } from "./product-status-meta";

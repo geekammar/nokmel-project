@@ -1,7 +1,13 @@
 "use client";
 
 import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
-import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice } from "../index";
+import {
+  MerchantBottomSheet,
+  MerchantButton,
+  MerchantIcon,
+  MerchantLinkButton,
+  MerchantNotice,
+} from "../index";
 import styles from "./catalog.module.css";
 
 export function ProductArchiveSheet({
@@ -13,6 +19,13 @@ export function ProductArchiveSheet({
   imageMediaId,
   pending,
   disabled,
+  dirty,
+  error,
+  recovery,
+  onRetry,
+  reviewHref,
+  retryLabel,
+  reviewLabel,
   copy,
 }: {
   open: boolean;
@@ -23,6 +36,13 @@ export function ProductArchiveSheet({
   imageMediaId: string | null;
   pending: boolean;
   disabled: boolean;
+  dirty?: boolean;
+  error?: string | null;
+  recovery?: { kind: "unknown" | "review"; title: string } | null;
+  onRetry?: () => void;
+  reviewHref?: string;
+  retryLabel?: string;
+  reviewLabel?: string;
   copy: MerchantV2CatalogCopy["archive"];
 }) {
   return (
@@ -34,24 +54,48 @@ export function ProductArchiveSheet({
       title={copy.sheetTitle}
       closeLabel={copy.close}
       footer={
-        <div className={styles.formActions} data-merchant-v2="archive-sheet-actions">
-          <MerchantButton
-            variant="destructive"
-            fullWidth
-            loading={pending}
-            disabled={disabled || pending}
-            onClick={onConfirm}
-            data-merchant-v2="confirm-archive-button"
-          >
-            <MerchantIcon name="archive" size={18} />
-            <span>{copy.confirm}</span>
-          </MerchantButton>
-          <MerchantButton
-            variant="secondary"
-            fullWidth
-            disabled={pending}
-            onClick={onClose}
-          >
+        <div className={styles.compactStack} data-merchant-v2="archive-sheet-actions">
+          {recovery ? (
+            <>
+              {recovery.kind === "unknown" && onRetry && retryLabel ? (
+                <MerchantButton
+                  variant="primary"
+                  fullWidth
+                  loading={pending}
+                  disabled={pending}
+                  onClick={onRetry}
+                  data-merchant-v2="archive-retry-button"
+                >
+                  <MerchantIcon name="refresh" size={18} />
+                  <span>{retryLabel}</span>
+                </MerchantButton>
+              ) : null}
+              {reviewHref && reviewLabel ? (
+                <MerchantLinkButton
+                  variant="secondary"
+                  fullWidth
+                  href={reviewHref}
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {reviewLabel}
+                </MerchantLinkButton>
+              ) : null}
+            </>
+          ) : (
+            <MerchantButton
+              variant="destructive"
+              fullWidth
+              loading={pending}
+              disabled={disabled || pending || Boolean(dirty)}
+              onClick={onConfirm}
+              data-merchant-v2="confirm-archive-button"
+            >
+              <MerchantIcon name="archive" size={18} />
+              <span>{copy.confirm}</span>
+            </MerchantButton>
+          )}
+          <MerchantButton variant="secondary" fullWidth disabled={pending} onClick={onClose}>
             {copy.cancel}
           </MerchantButton>
         </div>
@@ -86,6 +130,22 @@ export function ProductArchiveSheet({
             <li>{copy.impactOrders}</li>
           </ul>
         </MerchantNotice>
+
+        {dirty ? (
+          <MerchantNotice tone="warning" icon="warning">
+            {copy.dirtyHint}
+          </MerchantNotice>
+        ) : null}
+
+        {error ? (
+          <MerchantNotice tone="error" icon="error" data-merchant-v2="archive-error-notice">
+            {error}
+          </MerchantNotice>
+        ) : null}
+
+        {recovery ? (
+          <MerchantNotice tone="warning" icon="warning" title={recovery.title} />
+        ) : null}
       </div>
     </MerchantBottomSheet>
   );

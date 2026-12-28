@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { MerchantIcon, type MerchantIconName } from "./icons";
 import styles from "./status-indicator.module.css";
 
@@ -72,6 +72,7 @@ export function MerchantNotice({
   children,
   role,
   className,
+  ...rest
 }: {
   tone?: StatusTone;
   icon?: MerchantIconName;
@@ -79,12 +80,13 @@ export function MerchantNotice({
   children?: ReactNode;
   role?: "alert" | "status";
   className?: string;
-}) {
+} & Omit<HTMLAttributes<HTMLDivElement>, "role" | "title" | "className" | "children">) {
   const ariaRole = role ?? (tone === "error" || tone === "warning" ? "alert" : "status");
   return (
     <div
       role={ariaRole}
       className={[styles.notice, styles[tone], className ?? ""].filter(Boolean).join(" ")}
+      {...rest}
     >
       <span className={styles.noticeIcon}>
         <MerchantIcon name={icon ?? defaultIcons[tone]} size={20} />

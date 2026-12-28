@@ -227,8 +227,19 @@ export function ProductListView({
               locale,
             );
             const publishMeta = productPublishStatusMeta(product.status);
-            const availability = productAvailabilityOf(product, trackingEnabled);
+            // listMerchantProducts does not return active reservations; never
+            // assert live order readiness from total onHand alone.
+            const availability = productAvailabilityOf(
+              { ...product, availableQuantity: null, reservedQuantity: null },
+              trackingEnabled,
+            );
             const availabilityMeta = productAvailabilityMeta(availability);
+            const availabilityLabel =
+              availability === "listed"
+                ? v2Copy.listedForSaleHint
+                : availability === "fullyReserved"
+                  ? v2Copy.preview.fullyReserved
+                  : copy.availability[availability];
             return (
               <li
                 key={product.id}
@@ -279,11 +290,11 @@ export function ProductListView({
                     </MerchantStatusBadge>
                     <MerchantStatusBadge tone={availabilityMeta.tone} icon={availabilityMeta.icon}>
                       <span className="visually-hidden">{copy.availability.label}: </span>
-                      {copy.availability[availability]}
+                      {availabilityLabel}
                     </MerchantStatusBadge>
                     {trackingEnabled ? (
                       <span className={styles.stockText}>
-                        {copy.quantityOnHand}: {product.onHand}
+                        {v2Copy.totalOnHandLabel}: {product.onHand}
                       </span>
                     ) : (
                       <span className={styles.stockMuted}>{copy.stockNotTracked}</span>

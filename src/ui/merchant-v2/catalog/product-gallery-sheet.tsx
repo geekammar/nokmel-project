@@ -31,7 +31,8 @@ const galleryCopy = {
     retry: "أعد المحاولة",
     discard: "تجاهل الاختيار",
     keep: "احتفظ بالصورة الحالية",
-    hint: "الصورة الأولى تظهر في الكتالوج. اختر صورة لمعاينتها أو تغيير ترتيبها.",
+    hint: "الصورة اختيارية. عند إضافة أكثر من صورة تظهر الأولى في الكتالوج.",
+    limitsToggle: "حدود الملفات والأبعاد",
     limits: (size: string, pixels: string, side: string) =>
       `PNG أو JPEG أو WebP، حتى ${size} ميغابايت و${pixels} ميغابكسل (${side} بكسل لكل ضلع).`,
     capacity: "الاختيار يتجاوز الأماكن المتاحة. اختر صورًا أقل.",
@@ -57,7 +58,8 @@ const galleryCopy = {
     retry: "Retry upload",
     discard: "Discard selection",
     keep: "Keep current image",
-    hint: "The first image is used in the catalog. Select an image to preview or reorder it.",
+    hint: "Images are optional. When multiple images are added, the first appears in the catalog.",
+    limitsToggle: "File & dimension limits",
     limits: (size: string, pixels: string, side: string) =>
       `PNG, JPEG or WebP, up to ${size} MB and ${pixels} megapixels (${side} pixels per side).`,
     capacity: "The selection exceeds the available slots. Choose fewer images.",
@@ -254,13 +256,18 @@ export function ProductGalleryFieldV2({
       />
 
       {canUpload ? (
-        <p className={styles.fieldHint}>
-          {copy.limits(
-            number.format(MEDIA_MAX_BYTES / 1_000_000),
-            number.format(PRODUCT_IMAGE_MAX_PIXELS / 1_000_000),
-            number.format(PRODUCT_IMAGE_MAX_SIDE),
-          )}
-        </p>
+        <details className={styles.compactDetails}>
+          <summary className={styles.compactDetailsSummary}>{copy.limitsToggle}</summary>
+          <div className={styles.compactDetailsBody}>
+            <p className={styles.fieldHint}>
+              {copy.limits(
+                number.format(MEDIA_MAX_BYTES / 1_000_000),
+                number.format(PRODUCT_IMAGE_MAX_PIXELS / 1_000_000),
+                number.format(PRODUCT_IMAGE_MAX_SIDE),
+              )}
+            </p>
+          </div>
+        </details>
       ) : (
         <MerchantNotice tone="info" icon="info">
           {errorMessage(errors, "upload_disabled")}

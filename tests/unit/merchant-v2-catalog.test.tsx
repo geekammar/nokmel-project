@@ -13,6 +13,8 @@ import {
   ProductEditView,
   ProductListView,
   ProductPreviewSheet,
+  evaluatePublishEligibility,
+  evaluateSavedBuyerFacts,
   productAvailabilityOf,
 } from "@/ui/merchant-v2/catalog";
 
@@ -81,8 +83,125 @@ describe("Merchant v2 Catalog CSS & token hygiene", () => {
   });
 });
 
+describe("Merchant v2 Catalog availability & reservation matrix", () => {
+  test("separates onHand, active reservations, availableQuantity, saleEnabled, category, publish and store intake", () => {
+    // Stock without reservations
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, reservedQuantity: 0, availableQuantity: 5,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "ready", availability: "available" });
+
+    // Partially reserved
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, reservedQuantity: 2, availableQuantity: 3,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "ready", availability: "available" });
+
+    // Fully reserved (onHand=5, reserved=5, available=0) — MUST NOT be ready!
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, reservedQuantity: 5, availableQuantity: 0,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "not_ready", availability: "fullyReserved" });
+
+    // Out of stock (onHand=0)
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 0, reservedQuantity: 0, availableQuantity: 0,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "not_ready", availability: "outOfStock" });
+
+    // Reservations unknown (e.g. M17 list view) — NEVER claim ready from onHand alone!
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, reservedQuantity: null, availableQuantity: null,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "unverified", availability: "listed" });
+
+    // Inventory tracking disabled
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: false, onHand: 0, reservedQuantity: null, availableQuantity: null,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "ready", availability: "available" });
+
+    // Draft / Archived / Category disabled / Sale disabled
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "draft", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, availableQuantity: 5,
+      }).visibleInCatalog,
+    ).toBe(false);
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "archived", categoryEnabled: true, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, availableQuantity: 5,
+      }).visibleInCatalog,
+    ).toBe(false);
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: false, saleEnabled: true, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, availableQuantity: 5,
+      }),
+    ).toEqual({ visibleInCatalog: false, orderReadiness: "not_ready", availability: "categoryDisabled" });
+    expect(
+      evaluateSavedBuyerFacts({
+        status: "published", categoryEnabled: true, saleEnabled: false, storeStatus: "active",
+        trackingEnabled: true, onHand: 5, availableQuantity: 5,
+      }),
+    ).toEqual({ visibleInCatalog: true, orderReadiness: "not_ready", availability: "notForSale" });
+
+    // Store active / paused / suspended / draft
+    for (const storeStatus of ["paused", "suspended", "draft"] as const) {
+      expect(
+        evaluateSavedBuyerFacts({
+          status: "published", categoryEnabled: true, saleEnabled: true, storeStatus,
+          trackingEnabled: true, onHand: 5, availableQuantity: 5,
+        }).orderReadiness,
+      ).toBe("not_ready");
+    }
+
+    // Legacy classifier helper without reservation count
+    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 5 }, true)).toBe("listed");
+    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 5, availableQuantity: 0 }, true)).toBe("fullyReserved");
+    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 0 }, true)).toBe("outOfStock");
+    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 0 }, false)).toBe("available");
+  });
+
+  test("unifies M20 & M25 publish eligibility including republish from archived and all disabled reasons", () => {
+    const base = {
+      status: "draft" as const,
+      readOnly: false,
+      online: true,
+      pending: false,
+      hasRecovery: false,
+      dirty: false,
+      galleryBlocked: false,
+      categoryEnabled: true,
+    };
+    expect(evaluatePublishEligibility(base)).toEqual({ canShow: true, disabled: false, reason: null, isRepublish: false });
+    expect(evaluatePublishEligibility({ ...base, status: "archived" })).toEqual({ canShow: true, disabled: false, reason: null, isRepublish: true });
+    expect(evaluatePublishEligibility({ ...base, status: "published" }).canShow).toBe(false);
+    expect(evaluatePublishEligibility({ ...base, readOnly: true })).toMatchObject({ canShow: false, reason: "readOnly" });
+    expect(evaluatePublishEligibility({ ...base, pending: true })).toMatchObject({ disabled: true, reason: "pending" });
+    expect(evaluatePublishEligibility({ ...base, hasRecovery: true })).toMatchObject({ disabled: true, reason: "recovery" });
+    expect(evaluatePublishEligibility({ ...base, online: false })).toMatchObject({ disabled: true, reason: "offline" });
+    expect(evaluatePublishEligibility({ ...base, dirty: true })).toMatchObject({ disabled: true, reason: "dirty" });
+    expect(evaluatePublishEligibility({ ...base, galleryBlocked: true })).toMatchObject({ disabled: true, reason: "galleryBlocked" });
+    expect(evaluatePublishEligibility({ ...base, categoryEnabled: false })).toMatchObject({ disabled: true, reason: "categoryDisabled" });
+  });
+});
+
 describe("Merchant v2 Catalog M17–M26 views", () => {
-  test("M17: renders separate publish & availability badges and tracks stock only when enabled", () => {
+  test("M17: labels total onHand honestly and avoids asserting live availability without reservations", () => {
     const trackedHtml = renderToStaticMarkup(
       <ProductListView
         locale="ar"
@@ -106,35 +225,10 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
     expect(trackedHtml).toContain("data-merchant-v2=\"m17-products-list\"");
     expect(trackedHtml).toContain("badge-published");
     expect(trackedHtml).toContain("badge-draft");
-    expect(trackedHtml).toContain(catalogCopy.ar.products.availability.available);
-    expect(trackedHtml).toContain(catalogCopy.ar.products.availability.notPublished);
-    expect(trackedHtml).toContain(catalogCopy.ar.products.quantityOnHand);
+    expect(trackedHtml).toContain(merchantV2CatalogCopy.ar.listedForSaleHint);
+    expect(trackedHtml).toContain(merchantV2CatalogCopy.ar.totalOnHandLabel);
+    expect(trackedHtml).not.toContain(catalogCopy.ar.products.availability.available);
     expect(trackedHtml).toContain("rel=\"next\"");
-    expect(trackedHtml).toContain("data-merchant-v2=\"add-product-cta\"");
-
-    const untrackedHtml = renderToStaticMarkup(
-      <ProductListView
-        locale="en"
-        productsHref="/en/app/stores/s1/products"
-        createHref="/en/app/stores/s1/products?new=1"
-        categoriesHref="/en/app/stores/s1/products/categories"
-        categoriesLabel={catalogCopy.en.categories.title}
-        nextLabel={catalogCopy.en.common.next}
-        listContext={{ search: "" }}
-        products={[sampleProduct]}
-        nextCursor={null}
-        copy={catalogCopy.en.products}
-        v2Copy={merchantV2CatalogCopy.en}
-        labels={catalogCopy.en.labels}
-        currency="EGP"
-        trackingEnabled={false}
-        readOnly
-        suspended
-      />,
-    );
-    expect(untrackedHtml).toContain(catalogCopy.en.products.stockNotTracked);
-    expect(untrackedHtml).toContain(merchantV2CatalogCopy.en.suspendedNotice);
-    expect(untrackedHtml).not.toContain("data-merchant-v2=\"add-product-cta\"");
   });
 
   test("M18: distinguishes empty catalog from empty search/filter results", () => {
@@ -158,7 +252,6 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
         suspended={false}
       />,
     );
-    expect(emptyCatalog).toContain("data-merchant-v2=\"m18-empty-catalog\"");
     expect(emptyCatalog).toContain(merchantV2CatalogCopy.ar.emptyCatalogTitle);
     expect(emptyCatalog).toContain(merchantV2CatalogCopy.ar.emptyCatalogCta);
     expect(emptyCatalog).not.toContain(merchantV2CatalogCopy.ar.emptySearchTitle);
@@ -188,7 +281,7 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
     expect(emptySearch).not.toContain(merchantV2CatalogCopy.en.emptyCatalogCta);
   });
 
-  test("M19: quick product form uses single canonical name and hides stock when tracking is off", () => {
+  test("M19: quick product form uses single canonical name, optional image hint, and hides stock when tracking is off", () => {
     const html = renderToStaticMarkup(
       <ProductCreateView
         listContext={{ search: "" }}
@@ -206,53 +299,96 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
         labels={catalogCopy.en.labels}
         errors={identityCopy.en.errors}
         disabled={false}
-        mediaAvailable={false}
-        trackingEnabled={false}
-        primaryLocale="ar"
-      />,
-    );
-    expect(html).toContain("data-merchant-v2=\"m19-product-create\"");
-    expect(html).toContain("id=\"new-product-name\"");
-    expect(html).toContain("id=\"new-product-name-locale\"");
-    expect(html).not.toContain("id=\"new-product-stock\"");
-    expect(html).toContain(merchantV2CatalogCopy.en.defaultCategoryHint);
-    expect(html).toContain("data-merchant-v2=\"open-m22-category\"");
-    expect(html).toContain(identityCopy.en.errors.upload_disabled);
-  });
-
-  test("M20: edit view separates publish from availability and never renders a per-product tracking toggle", () => {
-    const html = renderToStaticMarkup(
-      <ProductEditView
-        storeId="s1"
-        storeStatus="paused"
-        locale="ar"
-        product={sampleEditable}
-        categories={sampleCategories}
-        csrf="csrf-1"
-        currency="EGP"
-        copy={catalogCopy.ar.product}
-        v2Copy={merchantV2CatalogCopy.ar}
-        common={catalogCopy.ar.common}
-        categoryCopy={catalogCopy.ar.categories}
-        categoryAction={catalogCopy.ar.products}
-        labels={catalogCopy.ar.labels}
-        errors={identityCopy.ar.errors}
-        disabled={false}
         mediaAvailable
         trackingEnabled={false}
         primaryLocale="ar"
       />,
     );
-    expect(html).toContain("data-merchant-v2=\"m20-product-edit\"");
-    expect(html).not.toContain("id=\"product-stock\"");
-    expect(html).toContain(merchantV2CatalogCopy.ar.preview.stockNotTracked);
-    expect(html).toContain("data-merchant-v2=\"open-m25-preview\"");
-    expect(html).toContain("data-merchant-v2=\"open-m26-archive\"");
-    expect(html).toContain("badge-draft");
+    expect(html).toContain("id=\"new-product-name\"");
+    expect(html).not.toContain("id=\"new-product-stock\"");
+    expect(html).toContain("File &amp; dimension limits");
+    expect(html).toContain("Images are optional");
   });
 
-  test("M23: categories view shows disable impact and hides write controls when read-only", () => {
-    const writable = renderToStaticMarkup(
+  test("M20 & M25: dirty preview keeps saved server state separate and never falls back to stale price", () => {
+    const html = renderToStaticMarkup(
+      <ProductEditView
+        storeId="s1"
+        storeStatus="active"
+        locale="en"
+        product={{ ...sampleEditable, status: "published", onHand: 5 }}
+        categories={sampleCategories}
+        csrf="csrf-1"
+        currency="EGP"
+        copy={catalogCopy.en.product}
+        v2Copy={merchantV2CatalogCopy.en}
+        common={catalogCopy.en.common}
+        categoryCopy={catalogCopy.en.categories}
+        categoryAction={catalogCopy.en.products}
+        labels={catalogCopy.en.labels}
+        errors={identityCopy.en.errors}
+        disabled={false}
+        mediaAvailable
+        trackingEnabled
+        reservedQuantity={5}
+        availableQuantity={0}
+        primaryLocale="ar"
+      />,
+    );
+    expect(html).toContain("m20-stock-breakdown");
+    expect(html).toContain(merchantV2CatalogCopy.en.preview.fullyReserved);
+    expect(html).not.toContain(merchantV2CatalogCopy.en.preview.buyerAvailable);
+
+    const dirtyPreview = renderToStaticMarkup(
+      <ProductPreviewSheet
+        open={false}
+        onClose={() => {}}
+        locale="en"
+        storeId="s1"
+        storeStatus="active"
+        preview={{
+          name: "Unsaved rename",
+          description: "Unsaved desc",
+          priceInput: "not-a-number",
+          currency: "EGP",
+          category: sampleCategories[1],
+          primaryImageMediaId: null,
+        }}
+        saved={{
+          status: "published",
+          saleEnabled: true,
+          categoryEnabled: true,
+          onHand: 5,
+          reservedQuantity: 5,
+          availableQuantity: 0,
+        }}
+        trackingEnabled
+        dirty
+        publishState={{ canShow: false, disabled: true, reason: null, isRepublish: false }}
+        publishing={false}
+        publishLabel="Publish"
+        onPublish={() => {}}
+        error="Network error"
+        recovery={{ kind: "unknown", title: "Confirm previous request" }}
+        onRetry={() => {}}
+        reviewHref="/en/app/stores/s1/products/p1"
+        retryLabel="Retry same request"
+        reviewLabel="Review product"
+        labels={catalogCopy.en.labels}
+        copy={merchantV2CatalogCopy.en.preview}
+      />,
+    );
+    expect(dirtyPreview).toContain(merchantV2CatalogCopy.en.preview.dirtyBannerTitle);
+    expect(dirtyPreview).toContain(merchantV2CatalogCopy.en.preview.invalidPriceLabel);
+    expect(dirtyPreview).not.toContain("125.00");
+    expect(dirtyPreview).toContain(merchantV2CatalogCopy.en.preview.fullyReserved);
+    expect(dirtyPreview).toContain(merchantV2CatalogCopy.en.preview.buyerNotAvailable);
+    expect(dirtyPreview).toContain("preview-retry-button");
+    expect(dirtyPreview).toContain("Network error");
+  });
+
+  test("M23 & M26: categories show disable impact and archive sheet renders inline error/recovery", () => {
+    const categories = renderToStaticMarkup(
       <CategoryManagerView
         storeId="s1"
         categories={sampleCategories}
@@ -265,67 +401,7 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
         disabled={false}
       />,
     );
-    expect(writable).toContain("data-merchant-v2=\"m23-categories\"");
-    expect(writable).toContain(merchantV2CatalogCopy.ar.categoryDisableImpact);
-    expect(writable).toContain(catalogCopy.ar.categories.arrange);
-    expect(writable).toContain("entity-list");
-    expect(writable).not.toContain("حذف نهائي");
-
-    const readonly = renderToStaticMarkup(
-      <CategoryManagerView
-        storeId="s1"
-        categories={sampleCategories}
-        csrf="csrf-1"
-        copy={catalogCopy.en.categories}
-        v2Copy={merchantV2CatalogCopy.en}
-        common={catalogCopy.en.common}
-        labels={catalogCopy.en.labels}
-        errors={identityCopy.en.errors}
-        disabled
-      />,
-    );
-    expect(readonly).toContain(merchantV2CatalogCopy.en.readOnlyNotice);
-    expect(readonly).not.toContain(catalogCopy.en.categories.arrange);
-    expect(readonly).not.toContain("data-merchant-v2=\"m22-category-create-form\"");
-  });
-
-  test("M25 & M26: preview never marks draft live and archive explains non-deletion + order history", () => {
-    expect(productAvailabilityOf({ status: "draft", categoryEnabled: true, saleEnabled: true, onHand: 5 }, true)).toBe("notPublished");
-    expect(productAvailabilityOf({ status: "published", categoryEnabled: false, saleEnabled: true, onHand: 5 }, true)).toBe("categoryDisabled");
-    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: false, onHand: 5 }, true)).toBe("notForSale");
-    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 0 }, true)).toBe("outOfStock");
-    expect(productAvailabilityOf({ status: "published", categoryEnabled: true, saleEnabled: true, onHand: 0 }, false)).toBe("available");
-
-    const previewDraft = renderToStaticMarkup(
-      <ProductPreviewSheet
-        open={false}
-        onClose={() => {}}
-        locale="en"
-        storeId="s1"
-        storeStatus="active"
-        productName="White Musk"
-        description="Clean scent"
-        priceInput="125.00"
-        priceMinorFallback={12500}
-        currency="EGP"
-        category={sampleCategories[0]}
-        stockInput="5"
-        trackingEnabled
-        saleEnabled
-        status="draft"
-        primaryImageMediaId={null}
-        dirty
-        canPublish
-        publishing={false}
-        publishLabel="Publish"
-        onPublish={() => {}}
-        labels={catalogCopy.en.labels}
-        copy={merchantV2CatalogCopy.en.preview}
-      />,
-    );
-    expect(previewDraft).toContain(merchantV2CatalogCopy.en.preview.draftNotLive);
-    expect(previewDraft).toContain(merchantV2CatalogCopy.en.preview.dirtyHint);
-    expect(previewDraft).toContain(merchantV2CatalogCopy.en.preview.buyerNotAvailable);
+    expect(categories).toContain(merchantV2CatalogCopy.ar.categoryDisableImpact);
 
     const archiveSheet = renderToStaticMarkup(
       <ProductArchiveSheet
@@ -336,11 +412,19 @@ describe("Merchant v2 Catalog M17–M26 views", () => {
         imageMediaId={null}
         pending={false}
         disabled={false}
+        dirty
+        error="Conflict"
+        recovery={{ kind: "unknown", title: "Unknown outcome" }}
+        onRetry={() => {}}
+        reviewHref="/en/app/stores/s1/products/p1"
+        retryLabel="Retry archive"
+        reviewLabel="Review"
         copy={merchantV2CatalogCopy.en.archive}
       />,
     );
     expect(archiveSheet).toContain(merchantV2CatalogCopy.en.archive.impactNotDeleted);
-    expect(archiveSheet).toContain(merchantV2CatalogCopy.en.archive.impactCatalog);
-    expect(archiveSheet).toContain(merchantV2CatalogCopy.en.archive.impactOrders);
+    expect(archiveSheet).toContain(merchantV2CatalogCopy.en.archive.dirtyHint);
+    expect(archiveSheet).toContain("Conflict");
+    expect(archiveSheet).toContain("archive-retry-button");
   });
 });

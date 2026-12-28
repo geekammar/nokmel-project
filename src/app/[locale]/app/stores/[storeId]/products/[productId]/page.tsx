@@ -8,6 +8,7 @@ import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
 import { loadSalesSettings } from "@/modules/checkout";
 import { isMerchantWriter } from "@/modules/identity";
+import { sumActiveReservations } from "@/modules/inventory";
 import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { MerchantIcon, MerchantPageHeading } from "@/ui/merchant-v2";
@@ -69,6 +70,15 @@ export default async function ProductEditPage({
       ? "paused"
       : access.storeStatus;
 
+  // Reuse the exact domain reservation helper used by getBuyerProduct (authorized above).
+  let reservedQuantity: number | null = null;
+  let availableQuantity: number | null = null;
+  if (salesProcess.inventoryTrackingEnabled) {
+    const reservedMap = await sumActiveReservations(db, access.storeId, [product.skuId]);
+    reservedQuantity = reservedMap.get(product.skuId) ?? 0;
+    availableQuantity = Math.max(0, product.onHand - reservedQuantity);
+  }
+
   return (
     <div className={catalogStyles.stack}>
       <Link className={`${catalogStyles.backLink} workspace-back`} href={catalogListLocation(productsHref, listContext)}>
@@ -89,6 +99,8 @@ export default async function ProductEditPage({
         key={product.id}
         mediaAvailable={mediaUploadsEnabled(storeId)}
         trackingEnabled={salesProcess.inventoryTrackingEnabled}
+        reservedQuantity={reservedQuantity}
+        availableQuantity={availableQuantity}
         primaryLocale={settings.defaultLocale}
         storeId={storeId}
         storeStatus={storeStatus}

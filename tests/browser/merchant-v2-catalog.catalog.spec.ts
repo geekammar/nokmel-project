@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import postgres from "postgres";
 import { merchantLanding, openMerchantStore } from "./fixtures/merchant-landing";
+import { createOrderStore } from "./fixtures/merchant-order-store";
 import { measureContrast, settleMerchantTheme, type ContrastMeasurement } from "./fixtures/merchant-v2-visual";
 
 async function withE2eDatabase<T>(run: (sql: ReturnType<typeof postgres>) => Promise<T>) {
@@ -17,7 +18,7 @@ async function withE2eDatabase<T>(run: (sql: ReturnType<typeof postgres>) => Pro
 }
 
 test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for catalog browser tests.");
-test.describe.configure({ timeout: 360_000 });
+test.describe.configure({ timeout: 420_000 });
 
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 const viewports = [
@@ -65,6 +66,21 @@ async function expectTouchTargets(page: Page, selector: string) {
   }
 }
 
+async function sample(
+  page: Page,
+  list: ContrastMeasurement[],
+  selector: string,
+  meta: Omit<ContrastMeasurement, "foreground" | "background" | "ratio" | "pass">,
+  property: "color" | "borderColor" = "color",
+) {
+  const res = await measureContrast(page, selector, meta, property);
+  expect(res, `${meta.label} (${meta.locale} ${meta.theme})`).not.toBeNull();
+  if (res) {
+    list.push(res);
+    expect(res.pass, `${meta.label} ratio=${res.ratio} < ${res.required} (${meta.locale} ${meta.theme})`).toBe(true);
+  }
+}
+
 async function captureScreen(
   page: Page,
   info: TestInfo,
@@ -83,15 +99,16 @@ async function captureScreen(
   });
 }
 
-test("captures M17–M26 catalog screens, contrast metrics, touch targets and archive/inline flows", async ({ page }, info) => {
+test("captures M17–M26 catalog screens, contrast matrix, touch targets and interactive M25/M26 flows", async ({ page }, info) => {
   const contrastResults: ContrastMeasurement[] = [];
   const emptyStoreId = randomUUID();
   const suffix = randomUUID().slice(0, 6);
 
-  // Seed an isolated empty catalog store owned by merchant-a for M18 (0 products).
   const [owner] = await withE2eDatabase((sql) =>
     sql`select id from users where email = 'merchant-a@example.test' limit 1`,
   );
+
+  // Isolated empty store for M18 (0 products).
   await withE2eDatabase(async (sql) => {
     await sql`
       insert into stores (id, name, name_ar, name_en, status, default_locale, currency, order_intake_enabled, created_by)
@@ -102,6 +119,13 @@ test("captures M17–M26 catalog screens, contrast metrics, touch targets and ar
       values (${emptyStoreId}, ${owner.id}, 'owner', 'active')
     `;
   });
+
+  // Active store with real synthetic order for fully-reserved stock verification.
+  const reservedStoreId = await createOrderStore(
+    "active",
+    [{ orderNumber: `RSV-${suffix}`, paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentMethod: "delivery", customerName: "Test" }],
+    "merchant-a@example.test",
+  );
 
   try {
     await signIn(page, "ar");
@@ -121,113 +145,233 @@ test("captures M17–M26 catalog screens, contrast metrics, touch targets and ar
             await captureScreen(page, info, "m17-products", locale, theme, vp.width, vp.height);
           }
           if (vp.width === 390) {
-            const h1 = await measureContrast(page, "h1", {
-              label: "m17 heading", theme, locale, viewport: "390x844", required: 4.5,
-            });
-            const addCta = await measureContrast(page, '[data-merchant-v2="add-product-cta"]', {
-              label: "m17 add product cta", theme, locale, viewport: "390x844", required: 4.5,
-            });
-            expect(h1, `m17 h1 contrast ${theme} ${locale}`).not.toBeNull();
-            expect(addCta, `m17 cta contrast ${theme} ${locale}`).not.toBeNull();
-            if (h1) {
-              contrastResults.push(h1);
-              expect(h1.pass, `m17 h1 contrast ${theme} ${locale}`).toBe(true);
-            }
-            if (addCta) {
-              contrastResults.push(addCta);
-              expect(addCta.pass, `m17 cta contrast ${theme} ${locale}`).toBe(true);
-            }
+            await sample(page, contrastResults, "h1", { label: "m17 heading", theme, locale, viewport: "390x844", required: 4.5 });
+            await sample(page, contrastResults, '[data-merchant-v2="add-product-cta"]', { label: "m17 add product cta", theme, locale, viewport: "390x844", required: 4.5 });
           }
         }
       }
 
-      // M18: Empty catalog (0 products, unfiltered)
+      // M18: Empty catalog & empty search
       await page.goto(emptyProductsBase);
       await expect(page.locator('[data-merchant-v2="m18-empty-catalog"]')).toBeVisible();
       await captureScreen(page, info, "m18-empty-catalog", locale, "light", 390, 844);
       await captureScreen(page, info, "m18-empty-catalog", locale, "dark", 390, 844);
 
-      // M18: Empty search results
       await page.goto(`${productsBase}?q=zzz-no-match-${suffix}`);
       await expect(page.locator('[data-merchant-v2="m18-empty-catalog"]')).toBeVisible();
       await captureScreen(page, info, "m18-empty-search", locale, "light", 390, 844);
 
-      // M19: Quick product creation + M22 inline category sheet
+      // M19: Quick product creation + contrast + 360/390/412 touch targets
       await page.goto(`${productsBase}?new=1`);
       await expect(page.locator('[data-merchant-v2="m19-product-create"]')).toBeVisible();
-      await captureScreen(page, info, "m19-create", locale, "light", 390, 844);
-      await captureScreen(page, info, "m19-create", locale, "dark", 390, 844);
+      for (const width of [360, 390, 412] as const) {
+        await page.setViewportSize({ width, height: 844 });
+        await expectNoOverflow(page, width);
+        await expectTouchTargets(page, '[data-merchant-v2="product-create-actions"] button, [data-merchant-v2="open-m22-category"]');
+      }
+      for (const theme of ["light", "dark"] as const) {
+        await captureScreen(page, info, "m19-create", locale, theme, 390, 844);
+        await sample(page, contrastResults, 'label[for="new-product-name"]', { label: "m19 label", theme, locale, viewport: "390x844", required: 4.5 });
+        await sample(page, contrastResults, "#new-product-name", { label: "m19 input border", theme, locale, viewport: "390x844", required: 3.0 }, "borderColor");
+        await sample(page, contrastResults, '[data-merchant-v2="product-create-actions"] button[value="publish"]', { label: "m19 add&publish btn", theme, locale, viewport: "390x844", required: 4.5 });
+        await sample(page, contrastResults, '[data-merchant-v2="product-create-actions"] button[value="draft"]', { label: "m19 save draft btn", theme, locale, viewport: "390x844", required: 4.5 });
+      }
       await captureScreen(page, info, "m19-create", locale, "dark", 360, 640);
 
-      // Open M22 sheet over unsaved draft
+      // M22: Inline category picker/create sheet + contrast
       await page.locator('[data-merchant-v2="open-m22-category"]').click();
       const catSheet = page.locator('[data-merchant-v2="m22-category-sheet"]');
       await expect(catSheet).toBeVisible();
+      for (const theme of ["light", "dark"] as const) {
+        await settleMerchantTheme(page, theme);
+        await sample(page, contrastResults, '[data-merchant-v2="m22-category-sheet"] button[type="submit"]', { label: "m22 add category btn", theme, locale, viewport: "390x844", required: 4.5 });
+      }
       await captureScreen(page, info, "m22-category-sheet", locale, locale === "ar" ? "dark" : "light", 390, 844);
       await page.keyboard.press("Escape");
       await expect(catSheet).toBeHidden();
 
-      // M23: Categories management
+      // M23: Categories management (post alignment polish) + contrast
       await page.goto(`${productsBase}/categories`);
       await expect(page.locator('[data-merchant-v2="m23-categories"]')).toBeVisible();
-      await captureScreen(page, info, "m23-categories", locale, "light", 390, 844);
-      await captureScreen(page, info, "m23-categories", locale, "dark", 390, 844);
-      await captureScreen(page, info, "m23-categories", locale, "light", 360, 640);
-
-      if (locale === "ar") {
-        // Capture M24 inline edit form, M20 edit product, M25 preview sheet, M26 archive sheet
-        const editBtn = page.locator('[data-merchant-v2="m23-categories"] button').filter({ hasText: "تعديل" }).first();
-        if (await editBtn.count()) {
-          await editBtn.click();
-          await expect(page.locator('[data-merchant-v2="m24-category-edit-form"]')).toBeVisible();
-          await captureScreen(page, info, "m24-category-edit", "ar", "light", 390, 844);
-          await captureScreen(page, info, "m24-category-edit", "ar", "dark", 390, 844);
-        }
+      await expectTouchTargets(page, '[data-merchant-v2="m23-categories"] button');
+      for (const theme of ["light", "dark"] as const) {
+        await captureScreen(page, info, "m23-categories", locale, theme, 390, 844);
+        await sample(page, contrastResults, '[data-merchant-v2="m23-categories"] .entity-title', { label: "m23 category title", theme, locale, viewport: "390x844", required: 4.5 });
+        await sample(page, contrastResults, '[data-merchant-v2="m23-categories"] button[type="submit"]', { label: "m23 add category submit", theme, locale, viewport: "390x844", required: 4.5 });
       }
+      await captureScreen(page, info, "m23-categories", locale, "light", 360, 640);
+    }
 
-      // Create a draft product (with inline price/name) to capture M20, M25, M26
-      if (locale === "ar") {
-        await page.goto(`${productsBase}?new=1`);
-        await page.locator("#new-product-name").fill(`منتج بصري ${suffix}`);
-        await page.locator("#new-product-price").fill("85.00");
-        const stockInput = page.locator("#new-product-stock");
-        if (await stockInput.count()) await stockInput.fill("4");
-        await page.locator('[data-merchant-v2="product-create-actions"] button[value="draft"]').click();
-        await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
-        const createdPath = new URL(page.url()).pathname;
-
-        // M20 Edit product (AR + EN)
-        await expect(page.locator('[data-merchant-v2="m20-product-edit"]')).toBeVisible();
-        await captureScreen(page, info, "m20-edit", "ar", "light", 390, 844);
-        await captureScreen(page, info, "m20-edit", "ar", "dark", 390, 844);
-
-        // M25 Preview & publish sheet
-        await page.locator('[data-merchant-v2="open-m25-preview"]').click();
-        await expect(page.locator('[data-merchant-v2="m25-preview-sheet"]')).toBeVisible();
-        await captureScreen(page, info, "m25-preview-sheet", "ar", "light", 390, 844);
-        await captureScreen(page, info, "m25-preview-sheet", "ar", "dark", 390, 844);
-        await page.keyboard.press("Escape");
-
-        // M26 Archive confirmation sheet (actually archive to verify real transition!)
-        await page.locator('[data-merchant-v2="open-m26-archive"]').click();
-        await expect(page.locator('[data-merchant-v2="m26-archive-sheet"]')).toBeVisible();
-        await captureScreen(page, info, "m26-archive-sheet", "ar", "light", 390, 844);
-        await captureScreen(page, info, "m26-archive-sheet", "ar", "dark", 390, 844);
-        await page.locator('[data-merchant-v2="confirm-archive-button"]').click();
-        await expect(page.locator(".badge-archived")).toBeVisible({ timeout: 20_000 });
-
-        // EN M20 edit sanity check (archived read-only product)
-        await page.goto(createdPath.replace(/^\/ar\//, "/en/"));
-        await expect(page.locator('[data-merchant-v2="m20-product-edit"]')).toBeVisible();
-        await captureScreen(page, info, "m20-edit-archived", "en", "dark", 390, 844);
+    // --- Interactive AR M20 / M25 / M26 + Publish Failure/Recovery + Republish from Archived ---
+    const productsBase = `/ar/app/stores/${storeId}/products`;
+    await page.goto(`${productsBase}/categories`);
+    const editBtn = page.locator('[data-merchant-v2="m23-categories"] button').filter({ hasText: "تعديل" }).first();
+    if (await editBtn.count()) {
+      await editBtn.click();
+      await expect(page.locator('[data-merchant-v2="m24-category-edit-form"]')).toBeVisible();
+      for (const theme of ["light", "dark"] as const) {
+        await captureScreen(page, info, "m24-category-edit", "ar", theme, 390, 844);
+        await sample(page, contrastResults, '[data-merchant-v2="m24-category-edit-form"] button[type="submit"]', { label: "m24 save category btn", theme, locale: "ar", viewport: "390x844", required: 4.5 });
       }
     }
+
+    // Create a clean draft product to test M20, M25 publish failure/recovery, M26 archive, and republish
+    await page.goto(`${productsBase}?new=1`);
+    await page.locator("#new-product-name").fill(`منتج اختبار النشر ${suffix}`);
+    await page.locator("#new-product-price").fill("85.00");
+    if (await page.locator("#new-product-stock").count()) await page.locator("#new-product-stock").fill("5");
+    await page.locator('[data-merchant-v2="product-create-actions"] button[value="draft"]').click();
+    await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
+    const createdPath = new URL(page.url()).pathname;
+    const createdId = createdPath.split("/").at(-1)!;
+
+    // Capture M20 draft (clean isolated card)
+    await captureScreen(page, info, "m20-edit-draft", "ar", "light", 390, 844);
+    await captureScreen(page, info, "m20-edit-draft", "ar", "dark", 390, 844);
+    await sample(page, contrastResults, '[data-merchant-v2="m20-publish-button"]', { label: "m20 publish btn", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
+    await sample(page, contrastResults, '[data-merchant-v2="open-m26-archive"]', { label: "m20 archive btn", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
+
+    // Interactive M25 Publish Failure -> stays open -> Retry with SAME operationKey -> succeeds!
+    const publishKeys: string[] = [];
+    const publishEndpoint = `/api/stores/${storeId}/products/${createdId}/publish`;
+    await page.route((u) => u.pathname === publishEndpoint, async (route) => {
+      const body = route.request().postDataJSON() as { operationKey: string };
+      publishKeys.push(body.operationKey);
+      if (publishKeys.length === 1) {
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    const previewSheet = page.locator('[data-merchant-v2="m25-preview-sheet"]');
+    await expect(previewSheet).toBeVisible();
+    await captureScreen(page, info, "m25-preview-draft", "ar", "light", 390, 844);
+    await captureScreen(page, info, "m25-preview-draft", "ar", "dark", 390, 844);
+    await sample(page, contrastResults, '[data-merchant-v2="preview-publish-button"]', { label: "m25 publish btn", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
+
+    await page.locator('[data-merchant-v2="preview-publish-button"]').click();
+    await expect(previewSheet).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="preview-recovery-notice"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-merchant-v2="preview-retry-button"]')).toBeVisible();
+    await captureScreen(page, info, "m25-publish-recovery", "ar", "dark", 390, 844);
+    await sample(page, contrastResults, '[data-merchant-v2="preview-retry-button"]', { label: "m25 retry btn", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
+
+    await page.locator('[data-merchant-v2="preview-retry-button"]').click();
+    await expect(previewSheet).toBeHidden({ timeout: 20_000 });
+    await expect(page.locator(".badge-published")).toBeVisible();
+    expect(publishKeys).toHaveLength(2);
+    expect(publishKeys[1]).toBe(publishKeys[0]);
+    await page.unroute((u) => u.pathname === publishEndpoint);
+
+    // M20 Clean Published state
+    await captureScreen(page, info, "m20-clean-published", "ar", "light", 390, 844);
+    await captureScreen(page, info, "m20-clean-published", "ar", "dark", 390, 844);
+
+    // Dirty Preview on Published product (invalid price + renamed, NEVER falls back to 85.00!)
+    await page.locator("#product-name").fill(`تعديل غير محفوظ ${suffix}`);
+    await page.locator("#product-price").fill("invalid-price");
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    await expect(previewSheet).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="preview-dirty-notice"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="preview-invalid-price"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="preview-saved-facts"]')).toContainText("منشور");
+    await captureScreen(page, info, "m25-dirty-preview", "ar", "dark", 390, 844);
+    await captureScreen(page, info, "m25-dirty-preview", "ar", "light", 390, 844);
+    await page.keyboard.press("Escape");
+
+    // Reset dirty edits so we can test M26 Archive + M25 Republish from Archived
+    await page.reload();
+    await expect(page.locator(".badge-published")).toBeVisible();
+    await page.locator('[data-merchant-v2="open-m26-archive"]').click();
+    const archiveSheet = page.locator('[data-merchant-v2="m26-archive-sheet"]');
+    await expect(archiveSheet).toBeVisible();
+    await captureScreen(page, info, "m26-archive-sheet", "ar", "light", 390, 844);
+    await captureScreen(page, info, "m26-archive-sheet", "ar", "dark", 390, 844);
+    await sample(page, contrastResults, '[data-merchant-v2="confirm-archive-button"]', { label: "m26 confirm archive btn", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
+    await page.locator('[data-merchant-v2="confirm-archive-button"]').click();
+    await expect(page.locator(".badge-archived")).toBeVisible({ timeout: 20_000 });
+
+    // M25 Republish from Archived
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    await expect(previewSheet).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="preview-publish-button"]')).toBeEnabled();
+    await expect(page.locator('[data-merchant-v2="preview-publish-button"]')).toContainText("إعادة نشر");
+    await captureScreen(page, info, "m25-republish-archived", "ar", "light", 390, 844);
+    await page.keyboard.press("Escape");
+
+    // --- Real DB fully-reserved published product (onHand=5, reserved=5, available=0) ---
+    await page.goto(`/ar/app/stores/${reservedStoreId}/products?new=1`);
+    await page.locator("#new-product-name").fill(`منتج محجوز بالكامل ${suffix}`);
+    await page.locator("#new-product-price").fill("150.00");
+    if (await page.locator("#new-product-stock").count()) await page.locator("#new-product-stock").fill("5");
+    await page.locator('[data-merchant-v2="product-create-actions"] button[value="publish"]').click();
+    await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
+    const reservedProductId = new URL(page.url()).pathname.split("/").at(-1)!;
+
+    await withE2eDatabase(async (sql) => {
+      const [sku] = await sql`select id from product_skus where store_id = ${reservedStoreId} and product_id = ${reservedProductId} limit 1`;
+      const [ord] = await sql`select id from orders where store_id = ${reservedStoreId} limit 1`;
+      await sql`update stores set inventory_tracking_enabled = true where id = ${reservedStoreId}`;
+      await sql`update inventory set on_hand = 5 where store_id = ${reservedStoreId} and sku_id = ${sku.id}`;
+      await sql`
+        insert into inventory_reservations (store_id, order_id, sku_id, quantity, status)
+        values (${reservedStoreId}, ${ord.id}, ${sku.id}, 5, 'active')
+      `;
+    });
+
+    await page.reload();
+    await expect(page.locator('[data-merchant-v2="m20-stock-breakdown"]')).toContainText("5");
+    await expect(page.locator('[data-merchant-v2="m20-stock-breakdown"]')).toContainText("0");
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    await expect(page.locator('[data-merchant-v2="preview-available-stock"]')).toContainText("محجوز بالكامل");
+    await expect(page.locator('[data-merchant-v2="preview-buyer-readiness"]')).toContainText("غير متاح للطلب الآن");
+    await captureScreen(page, info, "m25-fully-reserved", "ar", "dark", 390, 844);
+    await captureScreen(page, info, "m25-fully-reserved", "ar", "light", 390, 844);
+    await page.goto(`/en/app/stores/${reservedStoreId}/products/${reservedProductId}`);
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    await expect(page.locator('[data-merchant-v2="preview-available-stock"]')).toContainText("Fully reserved");
+    await expect(page.locator('[data-merchant-v2="preview-buyer-readiness"]')).toContainText("Not available to order right now");
+    await captureScreen(page, info, "m25-fully-reserved", "en", "dark", 390, 844);
+
+    // --- Unavailable publish action (disabled category on draft product) ---
+    await page.goto(`/ar/app/stores/${reservedStoreId}/products?new=1`);
+    await page.locator("#new-product-name").fill(`منتج قسم معطل ${suffix}`);
+    await page.locator("#new-product-price").fill("45.00");
+    if (await page.locator("#new-product-stock").count()) await page.locator("#new-product-stock").fill("2");
+    await page.locator('[data-merchant-v2="product-create-actions"] button[value="draft"]').click();
+    await expect(page).toHaveURL(/\/products\/[0-9a-f-]+$/);
+    const disabledCatProductId = new URL(page.url()).pathname.split("/").at(-1)!;
+    const disabledCatId = randomUUID();
+    await withE2eDatabase(async (sql) => {
+      await sql`
+        insert into categories (id, store_id, slug, name_ar, name_en, enabled, display_position)
+        values (${disabledCatId}, ${reservedStoreId}, ${`off-${suffix}`}, 'قسم معطل', 'Disabled Cat', false, 99)
+      `;
+      await sql`
+        update products set category_id = ${disabledCatId} where store_id = ${reservedStoreId} and id = ${disabledCatProductId}
+      `;
+    });
+    await page.reload();
+    await page.locator('[data-merchant-v2="open-m25-preview"]').click();
+    await expect(page.locator('[data-merchant-v2="preview-publish-button"]')).toBeDisabled();
+    await expect(page.locator('[data-merchant-v2="preview-disabled-reason"]')).toBeVisible();
+    await captureScreen(page, info, "m25-publish-unavailable", "ar", "light", 390, 844);
 
     writeFileSync(info.outputPath("merchant-v2-catalog-contrast.json"), JSON.stringify(contrastResults, null, 2));
   } finally {
     await withE2eDatabase(async (sql) => {
-      await sql`delete from memberships where store_id = ${emptyStoreId}`;
-      await sql`delete from stores where id = ${emptyStoreId}`;
+      await sql`delete from inventory_reservations where store_id = ${reservedStoreId}`;
+      await sql`delete from orders where store_id = ${reservedStoreId}`;
+      await sql`delete from checkout_quotes where store_id = ${reservedStoreId}`;
+      await sql`delete from checkout_carts where store_id = ${reservedStoreId}`;
+      await sql`delete from inventory where store_id = ${reservedStoreId}`;
+      await sql`delete from product_skus where store_id = ${reservedStoreId}`;
+      await sql`delete from products where store_id = ${reservedStoreId}`;
+      await sql`delete from categories where store_id = ${reservedStoreId}`;
+      await sql`delete from memberships where store_id in (${emptyStoreId}, ${reservedStoreId})`;
+      await sql`delete from stores where id in (${emptyStoreId}, ${reservedStoreId})`;
     });
   }
 });

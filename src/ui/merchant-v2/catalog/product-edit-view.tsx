@@ -36,8 +36,9 @@ import { ProductArchiveSheet } from "./product-archive-sheet";
 import { ProductGalleryFieldV2 } from "./product-gallery-sheet";
 import { ProductPreviewSheet } from "./product-preview-sheet";
 import {
+  evaluatePublishEligibility,
+  evaluateSavedBuyerFacts,
   productAvailabilityMeta,
-  productAvailabilityOf,
   productPublishStatusMeta,
   type ProductPublishStatus,
 } from "./product-status-meta";
@@ -119,6 +120,8 @@ export function ProductEditView({
   disabled,
   mediaAvailable,
   trackingEnabled,
+  reservedQuantity = null,
+  availableQuantity = null,
   primaryLocale,
 }: {
   storeId: string;
@@ -138,6 +141,8 @@ export function ProductEditView({
   disabled: boolean;
   mediaAvailable: boolean;
   trackingEnabled: boolean;
+  reservedQuantity?: number | null;
+  availableQuantity?: number | null;
   primaryLocale: "ar" | "en";
 }) {
   const router = useRouter();
@@ -165,6 +170,7 @@ export function ProductEditView({
   const [revision, setRevision] = useState(product.revision);
   const [status, setStatus] = useState<ProductPublishStatus>(product.status);
   const [saved, setSaved] = useState(() => snapshot(product, primaryLocale));
+  const [confirmedOnHand, setConfirmedOnHand] = useState(product.onHand);
   const [pending, setPending] = useState<"save" | "publish" | "archive" | null>(null);
   const [recovery, setRecovery] = useState<
     { kind: "unknown"; attempt: EditAttempt } | { kind: "review" } | null
@@ -254,19 +260,42 @@ export function ProductEditView({
   const productApi = `/api/stores/${storeId}/products/${product.id}`;
   const inlineFieldError = fieldMessage(errors, common.fieldErrors, errorCode, fieldError);
   const selectedCategory = categoryOptions.find((cat) => cat.id === categoryId) ?? null;
+  const savedCategory = categoryOptions.find((cat) => cat.id === saved.categoryId) ?? null;
+  const savedCategoryEnabled = savedCategory?.enabled ?? true;
+  const savedOnHand = confirmedOnHand;
+  const effectiveAvailable = trackingEnabled
+    ? reservedQuantity !== null
+      ? Math.max(0, savedOnHand - reservedQuantity)
+      : availableQuantity
+    : null;
   const displayName =
     editableName && name.trim() ? name : locale === "ar" ? product.nameAr : product.nameEn;
   const publishMeta = productPublishStatusMeta(status);
-  const availability = productAvailabilityOf(
-    {
-      status,
-      categoryEnabled: selectedCategory?.enabled ?? true,
-      saleEnabled,
-      onHand: parseStockInput(stock) ?? product.onHand,
-    },
+
+  // Strictly derived from confirmed server state (never dirty local form values!)
+  const savedFacts = evaluateSavedBuyerFacts({
+    status,
+    categoryEnabled: savedCategoryEnabled,
+    saleEnabled: saved.saleEnabled,
+    storeStatus,
     trackingEnabled,
-  );
-  const availabilityMeta = productAvailabilityMeta(availability);
+    onHand: savedOnHand,
+    reservedQuantity,
+    availableQuantity: effectiveAvailable,
+  });
+  const availabilityMeta = productAvailabilityMeta(savedFacts.availability);
+
+  // Single publish eligibility contract shared identically by M20 and M25.
+  const publishState = evaluatePublishEligibility({
+    status,
+    readOnly: disabled,
+    online,
+    pending: pending !== null,
+    hasRecovery: recovery !== null,
+    dirty,
+    galleryBlocked: gallery.blocked,
+    categoryEnabled: savedCategoryEnabled,
+  });
 
   async function submitAttempt(attempt: EditAttempt, retrying = false) {
     const { action } = attempt.operation;
@@ -297,6 +326,9 @@ export function ProductEditView({
       setRecovery(null);
       setRevision(result.product.revision);
       setStatus(result.product.status);
+      if (typeof result.product.onHand === "number") {
+        setConfirmedOnHand(result.product.onHand);
+      }
       if (attempt.snapshot) {
         setSavedImages(result.product.imageMediaIds);
         setSaved(attempt.snapshot);
@@ -325,7 +357,6 @@ export function ProductEditView({
         setFieldError(field);
         setError(field ? null : errorMessage(errors, code));
       }
-      if (action === "archive") setArchiveOpen(false);
     } finally {
       gallery.endSave();
       setPending(null);
@@ -374,10 +405,13 @@ export function ProductEditView({
   }
 
   async function changeVisibility(action: "publish" | "archive") {
+    if (action === "publish" && (!publishState.canShow || publishState.disabled)) {
+      if (publishState.reason) setError(v2Copy.preview.publishReasons[publishState.reason]);
+      return;
+    }
     if (!online || pending || recovery || gallery.blocked) return;
     if (disabled || dirty) {
       setError(dirty ? copy.saveFirst : errorMessage(errors, "forbidden"));
-      setArchiveOpen(false);
       return;
     }
     const images = gallery.beginSave();
@@ -385,13 +419,12 @@ export function ProductEditView({
     if (images.join(",") !== savedImages.join(",")) {
       gallery.endSave();
       setError(copy.saveFirst);
-      setArchiveOpen(false);
       return;
     }
     await submitAttempt({
       operation: startProductEditOperation(action, revision, crypto.randomUUID()),
       cleanPublishOnHand:
-        action === "publish" && trackingEnabled ? (parseStockInput(stock) ?? undefined) : undefined,
+        action === "publish" && trackingEnabled ? savedOnHand : undefined,
     });
   }
 
@@ -456,11 +489,23 @@ export function ProductEditView({
     </div>
   );
 
-  const canPublishNow = status === "draft" && !disabled && !recovery;
+  const reviewHref = `/${locale}/app/stores/${storeId}/products/${product.id}`;
+  const sheetRecovery = recovery
+    ? {
+        kind: recovery.kind,
+        title: recovery.kind === "unknown" ? copy.operationUnknown : copy.operationReview,
+      }
+    : null;
+  const resolvedPublishButtonLabel =
+    pending === "publish"
+      ? copy.publishing
+      : publishState.isRepublish
+        ? v2Copy.preview.republishLabel
+        : copy.publish;
 
   return (
     <div className={`${styles.stack} product-edit`} data-merchant-v2="m20-product-edit">
-      {/* Status Summary Card */}
+      {/* Status Summary Card (strictly derived from saved server state) */}
       <MerchantCard>
         <div className={`${styles.statusSummary} product-status-summary product-status-summary-${status}`}>
           <div className={styles.statusRow}>
@@ -473,18 +518,30 @@ export function ProductEditView({
                 {labels.productStatus[status]}
               </MerchantStatusBadge>
               <MerchantStatusBadge tone={availabilityMeta.tone} icon={availabilityMeta.icon}>
-                {v2Copy.preview.buyerAvailabilityLabel}:{" "}
-                {status === "published" && saleEnabled && (selectedCategory?.enabled ?? true) && (!trackingEnabled || (parseStockInput(stock) ?? product.onHand) > 0)
-                  ? storeStatus === "active"
+                {savedFacts.availability === "fullyReserved"
+                  ? v2Copy.preview.fullyReserved
+                  : savedFacts.orderReadiness === "ready"
                     ? v2Copy.preview.buyerAvailable
-                    : v2Copy.preview.storeIntake[storeStatus]
-                  : v2Copy.preview.buyerNotAvailable}
+                    : savedFacts.orderReadiness === "unverified"
+                      ? v2Copy.preview.buyerAvailabilityUnverified
+                      : v2Copy.preview.buyerNotAvailable}
               </MerchantStatusBadge>
             </div>
             <span className={styles.fieldHint} dir="ltr">
               {copy.revision}: {revision}
             </span>
           </div>
+
+          {trackingEnabled && reservedQuantity !== null ? (
+            <p className={styles.fieldHint} data-merchant-v2="m20-stock-breakdown">
+              {v2Copy.preview.totalStockLabel}: <span dir="ltr">{savedOnHand}</span>
+              {" · "}
+              {v2Copy.preview.reservedStockLabel}: <span dir="ltr">{reservedQuantity}</span>
+              {" · "}
+              {v2Copy.preview.availableStockLabel}:{" "}
+              <span dir="ltr">{effectiveAvailable ?? 0}</span>
+            </p>
+          ) : null}
 
           <p className={styles.fieldHint}>
             {status === "draft"
@@ -494,6 +551,11 @@ export function ProductEditView({
                 : copy.archivedHint}
           </p>
           {status === "draft" ? <p className={styles.fieldHint}>{copy.nextActionDraft}</p> : null}
+          {dirty ? (
+            <MerchantNotice tone="warning" icon="warning">
+              {v2Copy.preview.dirtyHint}
+            </MerchantNotice>
+          ) : null}
 
           <div className={styles.headingActions}>
             <MerchantButton
@@ -862,17 +924,20 @@ export function ProductEditView({
                   {pending === "save" ? common.saving : copy.save}
                 </MerchantButton>
               )}
-              {status === "published" || disabled ? null : (
+              {publishState.canShow ? (
                 <MerchantButton
                   variant="secondary"
                   loading={pending === "publish"}
-                  disabled={!online || pending !== null || dirty || gallery.blocked}
-                  title={dirty ? copy.saveFirst : undefined}
+                  disabled={publishState.disabled}
+                  title={
+                    publishState.reason ? v2Copy.preview.publishReasons[publishState.reason] : undefined
+                  }
                   onClick={() => void changeVisibility("publish")}
+                  data-merchant-v2="m20-publish-button"
                 >
-                  {pending === "publish" ? copy.publishing : copy.publish}
+                  {resolvedPublishButtonLabel}
                 </MerchantButton>
-              )}
+              ) : null}
             </div>
           ) : null}
 
@@ -918,24 +983,40 @@ export function ProductEditView({
         locale={locale}
         storeId={storeId}
         storeStatus={storeStatus}
-        productName={displayName}
-        productNameLocale={editableName ? nameLocale : product.nameLocale}
-        description={editableDescription ? description : locale === "ar" ? product.descriptionAr : product.descriptionEn}
-        descriptionLocale={editableDescription ? descriptionLocale : product.descriptionLocale}
-        priceInput={price}
-        priceMinorFallback={product.priceMinor}
-        currency={currency}
-        category={selectedCategory}
-        stockInput={stock}
+        preview={{
+          name: displayName,
+          nameLocale: editableName ? nameLocale : product.nameLocale,
+          description: editableDescription
+            ? description
+            : locale === "ar"
+              ? product.descriptionAr
+              : product.descriptionEn,
+          descriptionLocale: editableDescription ? descriptionLocale : product.descriptionLocale,
+          priceInput: price,
+          currency,
+          category: selectedCategory,
+          primaryImageMediaId: gallery.imageIds[0] ?? null,
+        }}
+        saved={{
+          status,
+          saleEnabled: saved.saleEnabled,
+          categoryEnabled: savedCategoryEnabled,
+          onHand: savedOnHand,
+          reservedQuantity,
+          availableQuantity: effectiveAvailable,
+        }}
         trackingEnabled={trackingEnabled}
-        saleEnabled={saleEnabled}
-        status={status}
-        primaryImageMediaId={gallery.imageIds[0] ?? null}
         dirty={dirty}
-        canPublish={canPublishNow}
+        publishState={publishState}
         publishing={pending === "publish"}
         publishLabel={pending === "publish" ? copy.publishing : copy.publish}
         onPublish={() => void changeVisibility("publish")}
+        error={error}
+        recovery={sheetRecovery}
+        onRetry={retrySameOperation}
+        reviewHref={reviewHref}
+        retryLabel={pending ? common.saving : copy.retryOperation}
+        reviewLabel={copy.reviewOperation}
         labels={labels}
         copy={v2Copy.preview}
       />
@@ -949,7 +1030,14 @@ export function ProductEditView({
         productNameLocale={editableName ? nameLocale : product.nameLocale}
         imageMediaId={gallery.imageIds[0] ?? product.imageMediaId}
         pending={pending === "archive"}
-        disabled={!online || disabled || dirty || gallery.blocked}
+        disabled={!online || disabled || gallery.blocked}
+        dirty={dirty}
+        error={error}
+        recovery={sheetRecovery}
+        onRetry={retrySameOperation}
+        reviewHref={reviewHref}
+        retryLabel={pending ? common.saving : copy.retryOperation}
+        reviewLabel={copy.reviewOperation}
         copy={v2Copy.archive}
       />
     </div>

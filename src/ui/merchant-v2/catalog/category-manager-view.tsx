@@ -264,13 +264,17 @@ function CategoryRowV2({
       <div className={styles.categoryTop}>
         <div className={styles.categoryNames}>
           {current.nameAr ? (
-            <span className={`${styles.categoryTitle} entity-title`} lang="ar" dir="auto">
-              {current.nameAr}
+            <span className={`${styles.categoryTitle} entity-title`}>
+              <bdi lang="ar" dir="auto">
+                {current.nameAr}
+              </bdi>
             </span>
           ) : null}
           {current.nameEn ? (
-            <span className={`${styles.categoryTitle} entity-title`} lang="en" dir="auto">
-              {current.nameEn}
+            <span className={`${styles.categoryTitle} entity-title`}>
+              <bdi lang="en" dir="auto">
+                {current.nameEn}
+              </bdi>
             </span>
           ) : null}
           <span className={styles.categorySlug} dir="ltr">
