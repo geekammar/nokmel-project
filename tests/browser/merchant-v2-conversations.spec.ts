@@ -506,7 +506,6 @@ test("P1: uncertain reply save recovery, parentId stability, abandon confirmatio
   let generalConvId = "";
   let ownerUserId = "";
   let buyerId = "";
-  let createdStoreId = "";
 
   try {
     const [store] = await db.execute<{ id: string }>(
@@ -731,9 +730,6 @@ test("P1: uncertain reply save recovery, parentId stability, abandon confirmatio
     await page.locator('[data-merchant-v2="m40-uncertain-abandon"]').click();
     await page.locator('[data-merchant-v2="m40-uncertain-abandon-confirm"]').click();
     await composer.fill("");
-
-    // Suppress unused warning
-    void createdStoreId;
   } finally {
     await close();
   }

@@ -710,11 +710,10 @@ export function ConversationThreadV2({
                 type="button"
                 className={styles.toolbarIconBtn}
                 onClick={() => textarea.current?.focus()}
-                aria-label={copy.composer.label}
-                title={copy.composer.label}
                 data-merchant-v2="thread-jump-reply"
               >
                 <MerchantIcon name="conversations" size={18} />
+                <span className={styles.srOnly}>{copy.composer.label}</span>
               </button>
             ) : null}
             {!readOnly ? (
