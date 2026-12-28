@@ -681,8 +681,11 @@ export function ConversationThreadV2({
             <button
               type="button"
               className={styles.toolbarIconBtn}
-              onClick={refresh}
-              disabled={pending !== null}
+              onClick={() => {
+                if (pending !== null) return;
+                void refresh();
+              }}
+              aria-disabled={pending !== null}
               aria-busy={pending === "refresh"}
               aria-label={copy.detail.refresh}
               title={copy.detail.refresh}
