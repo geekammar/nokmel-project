@@ -110,7 +110,7 @@ test("the second tenant publishes separately in Arabic on a phone", async ({ pag
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-b@example.test");
   await openStore(page, "Store B");
-  await page.getByRole("link", { name: "Preview store" }).click();
+  await page.locator('[data-merchant-v2-row="step-preview"]').click();
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/preview$/);
 
   // The dashboard stays English while the customer view opens in the store's

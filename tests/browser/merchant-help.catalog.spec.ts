@@ -78,11 +78,13 @@ test("contextual help and storefront sharing respect order state, access and ver
     const shareSummary = page.locator("summary#storefront-sharing");
     const shareDetails = page.locator("details").filter({ has: shareSummary });
 
+    const shareBox = page.locator('[data-merchant-v2="share-box"]');
     await page.goto(path(data.ready));
-    await expect(share).toHaveAttribute("href", `${path(data.ready)}/settings#storefront-sharing`);
+    await expect(shareBox).toBeVisible();
+    await expect(shareBox).toContainText(data.botLinks.get(data.ready)!);
     await expect(help).toHaveCount(0);
-    await share.click();
-    await expect(page).toHaveURL(`${path(data.ready)}/settings#storefront-sharing`, { timeout: 20_000 });
+    // The existing My Store sharing section remains directly accessible too.
+    await page.goto(`${path(data.ready)}/settings#storefront-sharing`);
     await expect(shareSummary).toBeFocused();
     await expect(shareSummary).toBeInViewport();
     await expect(shareDetails).not.toHaveAttribute("open");
@@ -91,6 +93,7 @@ test("contextual help and storefront sharing respect order state, access and ver
 
     for (const storedId of [data.unverified, data.paused, data.withOrders, data.suspended]) {
       await page.goto(path(storedId));
+      await expect(shareBox).toHaveCount(0);
       await expect(share).toHaveCount(0);
     }
     await expect(help).toHaveAttribute("href", `${path(data.suspended)}/settings#section-help`);

@@ -1,9 +1,11 @@
 .shell {
   min-block-size: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   background: var(--mv2-bg);
   color: var(--mv2-text);
+  overflow-x: clip;
 }
 
 .skipLink {
@@ -48,6 +50,8 @@
   padding-inline-start: max(var(--mv2-space-gutter), var(--mv2-safe-left));
   padding-inline-end: max(var(--mv2-space-gutter), var(--mv2-safe-right));
   min-block-size: calc(56px + var(--mv2-safe-top));
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 :dir(rtl) .header {
@@ -66,7 +70,9 @@
 .brandLink {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--mv2-space-sm);
+  min-inline-size: var(--mv2-touch-min);
   min-block-size: var(--mv2-touch-min);
   text-decoration: none;
   color: var(--mv2-primary);
@@ -94,7 +100,6 @@
 .markTile img {
   inline-size: 100%;
   block-size: 100%;
-  display: block;
 }
 
 .wordmark {
@@ -218,6 +223,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding-left: var(--mv2-safe-left);
   padding-right: var(--mv2-safe-right);
 }
@@ -262,6 +269,11 @@
   grid-template-columns: repeat(var(--nav-count, 4), minmax(0, 1fr));
   align-items: center;
   gap: 2px;
+  min-inline-size: 0;
+}
+
+.navList > li {
+  min-inline-size: 0;
 }
 
 .navItem {
@@ -270,8 +282,9 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
+  min-inline-size: 0;
   min-block-size: 52px;
-  padding-inline: 2px;
+  padding-inline: 1px;
   padding-block: var(--mv2-space-xs);
   border-radius: var(--mv2-radius);
   color: var(--mv2-muted);
@@ -280,8 +293,13 @@
   font-weight: 500;
   line-height: 1.25;
   text-align: center;
+  overflow: hidden;
   transition: color var(--mv2-duration-state) ease-out,
     background-color var(--mv2-duration-state) ease-out;
+}
+
+:lang(en) .navItem {
+  font-size: 0.6875rem;
 }
 
 .navItem:hover {
@@ -315,6 +333,7 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 
 /* Account & preferences panel (M16) */
@@ -561,6 +580,10 @@
     padding-inline: var(--mv2-space-md);
     font-size: var(--mv2-text-label);
     text-align: start;
+  }
+
+  :lang(en) .navItem {
+    font-size: var(--mv2-text-label);
   }
 
   .navIconWrap {

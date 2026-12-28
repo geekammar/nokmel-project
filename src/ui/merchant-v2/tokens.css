@@ -151,23 +151,27 @@
 }
 
 /* Official Completion Mark light/dark swap synced with data-merchant-appearance */
-[data-mv2-mark-dark] {
+[data-merchant-v2-scope] [data-mv2-mark-light] {
+  display: block;
+}
+
+[data-merchant-v2-scope] [data-mv2-mark-dark] {
   display: none;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-merchant-appearance="light"]) [data-mv2-mark-light] {
+  :root:not([data-merchant-appearance="light"]) [data-merchant-v2-scope] [data-mv2-mark-light] {
     display: none;
   }
-  :root:not([data-merchant-appearance="light"]) [data-mv2-mark-dark] {
+  :root:not([data-merchant-appearance="light"]) [data-merchant-v2-scope] [data-mv2-mark-dark] {
     display: block;
   }
 }
 
-:root[data-merchant-appearance="dark"] [data-mv2-mark-light] {
+:root[data-merchant-appearance="dark"] [data-merchant-v2-scope] [data-mv2-mark-light] {
   display: none;
 }
 
-:root[data-merchant-appearance="dark"] [data-mv2-mark-dark] {
+:root[data-merchant-appearance="dark"] [data-merchant-v2-scope] [data-mv2-mark-dark] {
   display: block;
 }
