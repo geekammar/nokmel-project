@@ -27,7 +27,7 @@ export async function settleMerchantTheme(
     if ("fonts" in document) {
       await document.fonts.ready;
     }
-    const animations = document.getAnimations({ subtree: true });
+    const animations = document.getAnimations();
     await Promise.allSettled(
       animations.map((anim) => {
         try {
