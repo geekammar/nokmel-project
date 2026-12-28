@@ -6,7 +6,7 @@ export const merchantLanding = (locale: "ar" | "en") =>
 /** Browser fixtures deliberately include historical multi-store memberships.
  * Starter accounts arrive directly at their home; legacy accounts can choose. */
 export async function merchantStorePath(page: Page, name: string | RegExp): Promise<string> {
-  const home = page.locator(".store-header-name");
+  const home = page.locator('[data-merchant-v2="store-name"]');
   const card = page.locator(".store-card", {hasText: name});
   await expect(home.or(card)).toBeVisible({timeout: 25_000});
   if (await home.isVisible()) {
@@ -25,5 +25,5 @@ export async function openMerchantStore(page: Page, name: string | RegExp): Prom
   if (new URL(page.url()).pathname !== path) {
     await page.goto(path, {waitUntil: "domcontentloaded"});
   }
-  await expect(page.locator(".store-header-name")).toHaveText(name);
+  await expect(page.locator('[data-merchant-v2="store-name"]')).toHaveText(name);
 }

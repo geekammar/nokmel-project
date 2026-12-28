@@ -54,7 +54,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   // The home destination has no channel panel anymore (UX-02); wait for the
   // shared shell instead.
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -1006,8 +1006,8 @@ test("server-owned readiness surfaces unverified operational recipient and reset
 
     // Switch to Store D (unconfigured optional setup): the WP-A shell keeps
     // the store list behind the shared switcher disclosure on workspace pages.
-    await page.locator("details.store-switcher > summary").click();
-    await page.locator(".store-switcher-list").getByRole("link", { name: "My stores", exact: true }).click();
+    await page.locator('[data-merchant-v2="store-switcher-trigger"]').click();
+    await page.locator('[data-merchant-v2-row="switcher-all-stores"]').click();
     await page.waitForURL("**/en/app");
     await expect(page.locator(".store-card", {hasText: "Store D"})).toBeVisible();
     await openStore(page, "Store D", "en");

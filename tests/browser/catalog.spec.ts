@@ -40,7 +40,7 @@ async function openStore(page: Page, name: string) {
   await openMerchantStore(page, name);
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }

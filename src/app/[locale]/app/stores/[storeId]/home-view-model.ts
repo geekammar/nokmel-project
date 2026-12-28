@@ -25,6 +25,8 @@ export type DraftHome = {
     botDone: boolean;
     /** Same source and mapping as the Telegram settings page. */
     botState: StorefrontBotState;
+    /** Verified Telegram bot username when linked; null otherwise. */
+    botUsername: string | null;
     /** Quick authoring until a buyer-visible product exists; then the product list. */
     catalogHref: string;
   };
@@ -60,6 +62,9 @@ export type ActiveHome = {
   storeName: string;
   orderIntakePaused: boolean;
   canShareStorefront: boolean;
+  /** Verified storefront buyer link only when sharing is allowed; null otherwise. */
+  buyerLink: string | null;
+  conversationsEligible: boolean;
   /** null when zero — the card is hidden, never a zero panel. */
   attentionOrdersCount: number | null;
   attentionTransfersCount: number | null;
@@ -145,6 +150,7 @@ export async function loadHomeViewModel(
         catalogDone,
         botDone,
         botState,
+        botUsername: channel.connection?.botUsername ?? null,
         catalogHref,
       },
       assistantState: assistant.readiness.state,
@@ -157,11 +163,12 @@ export async function loadHomeViewModel(
     };
   }
 
+  const isConversationsEligible = conversationsEnabled(storeId);
   const [sales, attentionOrdersCount, attentionTransfersCount, attentionConversationsCount] = await Promise.all([
     loadSalesSettings(db, storeId),
     countOrdersNeedingAttention(db, principal, storeId),
     countOrdersNeedingTransferReview(db, principal, storeId),
-    conversationsEnabled(storeId)
+    isConversationsEligible
       ? listInbox(db, { storeId, actor: { kind: "dashboard", principal }, limit: 1 }).then((inbox) => inbox.waitingForMerchant)
       : Promise.resolve(0),
   ]);
@@ -169,20 +176,22 @@ export async function loadHomeViewModel(
   const needsAttention = needsOrderAction || attentionConversationsCount > 0;
   // Only when quiet, distinguish a store with no order history from one with
   // existing orders. This bounded read is for existence, never a total.
-  const [hasOrders, canShareStorefront] = await Promise.all([
+  const [hasOrders, verifiedBuyerLink] = await Promise.all([
     needsOrderAction || listMerchantOrders(db, principal, storeId, { limit: 1 }).then(list => list.items.length > 0),
     // This branch is active-only and uses the same authorized, verified
     // buyerLink as My Store. Don't prompt sharing during paused intake.
     !needsAttention && sales.status === "active" && sales.orderIntakeEnabled
-      ? getTelegramChannelStatus(db, principal, storeId).then(channel => Boolean(channel.connection?.buyerLink))
-      : false,
+      ? getTelegramChannelStatus(db, principal, storeId).then(channel => channel.connection?.buyerLink ?? null)
+      : Promise.resolve(null),
   ]);
   return {
     kind: "active",
     storeName,
     canWrite,
     orderIntakePaused: sales.status === "active" && !sales.orderIntakeEnabled,
-    canShareStorefront,
+    canShareStorefront: Boolean(verifiedBuyerLink),
+    buyerLink: verifiedBuyerLink,
+    conversationsEligible: isConversationsEligible,
     attentionOrdersCount: attentionOrdersCount > 0 ? attentionOrdersCount : null,
     attentionTransfersCount: attentionTransfersCount > 0 ? attentionTransfersCount : null,
     attentionConversationsCount: attentionConversationsCount > 0 ? attentionConversationsCount : null,

@@ -14,7 +14,7 @@ async function waitForNav(page: Page) {
   // Content-based wait only: `networkidle` is unreliable while the dev server
   // compiles and reloads the first navigation.
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -87,32 +87,31 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await page.goto(`/ar/app/stores/${storeId}`);
 
   await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
-  await expect(page.locator(".store-header")).toContainText("MX-B Orders Fixture");
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("MX-B Orders Fixture");
 
   // One primary next step: identity.
-  const nextCard = page.locator(".home-card-next");
+  const nextCard = page.locator('[data-merchant-v2="next-step-link"]');
   await expect(nextCard).toBeVisible();
-  await expect(nextCard).toContainText("الخطوة التالية");
-  await expect(nextCard).toContainText("هوية المتجر");
+  await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("الخطوة التالية");
+  await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("هوية المتجر");
   await expect(nextCard).toContainText("أكمل هوية المتجر");
 
   // The promoted step is not repeated among the three other steps and optional bot.
-  const steps = page.locator(".home-step");
+  const steps = page.locator('[data-merchant-v2="home-m09"] ol > li');
   await expect(steps).toHaveCount(4);
-  await expect(page.locator(".home-step", { hasText: "هوية المتجر" })).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2-row="step-identity"]')).toHaveCount(0);
   await expect(nextCard).toHaveAttribute("aria-current", "step");
-  await expect(page.locator(".home-step", { hasText: "أول منتج منشور" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "بوت المتجر غير مربوط" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "معاينة واختبار" })).toBeVisible();
-  await expect(page.locator(".home-step", { hasText: "مساعد متجرك" })).toContainText("اختياري");
+  await expect(page.locator('[data-merchant-v2-row="step-catalog"]')).toContainText("أول منتج منشور");
+  await expect(page.locator('[data-merchant-v2-row="step-storefrontBot"]')).toContainText("بوت المتجر غير مربوط");
+  await expect(page.locator('[data-merchant-v2-row="step-preview"]')).toContainText("معاينة واختبار");
+  await expect(page.locator('[data-merchant-v2-row="step-assistant-optional"]')).toContainText("اختياري");
   await expect(page.getByText("مكتملة")).toHaveCount(0);
   // WEB-01: the next step's action appears once, on the next-step card only.
   await expect(page.getByText("أكمل هوية المتجر")).toHaveCount(1);
-  await expect(page.locator(".home-step-action")).toHaveCount(0);
   // The storefront bot step reports the Telegram page's connection state.
-  await expect(page.locator(".home-step-bot-unlinked")).toHaveText("غير مربوط");
+  await expect(page.locator('[data-merchant-v2-row="step-storefrontBot"]')).toContainText("غير مربوط");
 
-  const review = page.locator(".home-checkout-review");
+  const review = page.locator('[data-merchant-v2="checkout-review"]');
   await expect(review).not.toHaveAttribute("open", "");
   await review.locator("summary").click();
   await expect(review.locator('a[href$="/payments"]')).toContainText("الدفع عند الاستلام");
@@ -120,7 +119,7 @@ test("an empty new store shows one next step, the setup details and no zero pane
 
   // No attention section and no count badges for a draft store (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
-  await expect(page.locator(".home-card-count")).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="home-m11"]')).toHaveCount(0);
 
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -141,9 +140,9 @@ test("draft Home opens first-product authoring without an existing category in A
   await login(page, "merchant-d@example.test", "ar");
   await page.goto(`/ar/app/stores/${storeId}`);
 
-  await expect(page.locator(".home-card-next")).toContainText("هوية المتجر");
+  await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("هوية المتجر");
 
-  await page.locator(".home-card-next").click();
+  await page.locator('[data-merchant-v2="next-step-link"]').click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/settings/storefront$`));
   await waitForHydration(page);
 
@@ -159,7 +158,7 @@ test("draft Home opens first-product authoring without an existing category in A
   const arBase = `/ar/app/stores/${storeId}`;
   const enBase = `/en/app/stores/${storeId}`;
   await page.goto(arBase);
-  await expect(page.locator(".store-header")).toContainText("متجر ج");
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("متجر ج");
   await expect(page.getByText("مكتملة")).toHaveCount(1);
   await page.reload();
 
@@ -172,12 +171,11 @@ test("draft Home opens first-product authoring without an existing category in A
       [enBase, "First published product", "Add product"],
     ]) {
       await page.goto(base);
-      const next = page.locator(".home-card-next");
-      await expect(next).toContainText(title);
+      const next = page.locator('[data-merchant-v2="next-step-link"]');
+      await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText(title);
       await expect(next).toContainText(action);
       await expect(next).toHaveAttribute("href", `${base}/products?new=1`);
-      await expect(page.locator(".home-step-list").locator(`a[href="${base}/products?new=1"]`)).toHaveCount(0);
-      await expect(page.locator(".home-quick-actions").getByRole("link", { name: action })).toHaveCount(0);
+      await expect(page.locator('[data-merchant-v2="home-m09"] ol').locator(`a[href="${base}/products?new=1"]`)).toHaveCount(0);
       await next.click();
       await expect(page).toHaveURL(`${base}/products?new=1`);
       await expect(page.getByRole("heading", { level: 1, name: action })).toBeVisible();
@@ -197,8 +195,8 @@ test("draft Home opens first-product authoring without an existing category in A
     expect(automaticCategory?.slug).toBe("general");
 
     await page.goto(enBase);
-    await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${enBase}/settings/telegram`);
-    await expect(page.locator(".home-step-done", { hasText: "First published product" }))
+    await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${enBase}/settings/telegram`);
+    await expect(page.locator('[data-merchant-v2-row="step-catalog"]'))
       .toHaveAttribute("href", `${enBase}/products`);
   } finally {
     await close();
@@ -223,14 +221,14 @@ test("draft checkout and optional assistant reflect persisted settings without c
       const ar = locale === "ar";
       const base = `/${locale}/app/stores/${storeId}`;
       await page.goto(base);
-      await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/settings/storefront`);
-      const review = page.locator(".home-checkout-review");
+      await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/storefront`);
+      const review = page.locator('[data-merchant-v2="checkout-review"]');
       await expect(review).toHaveAttribute("open", "");
       const payments = review.locator('a[href$="/payments"]');
       await expect(payments).toContainText(ar ? "الاستلام من المتجر غير متاح" : "Pickup is blocked");
       await expect(review.locator('a[href$="/shipping"]')).toContainText(ar ? "الاستلام من المتجر" : "Store pickup");
-      await expect(page.locator(".home-step-optional")).toContainText(ar ? "مفصول" : "Disconnected");
-      await expect(page.locator(".home-step-optional")).toHaveAttribute("href",
+      await expect(page.locator('[data-merchant-v2-row="step-assistant-optional"]')).toContainText(ar ? "مفصول" : "Disconnected");
+      await expect(page.locator('[data-merchant-v2-row="step-assistant-optional"]')).toHaveAttribute("href",
         `${base}/settings/telegram?return=merchant#notifications-title`);
       await payments.click();
       await expect(page).toHaveURL(`${base}/settings/payments`);
@@ -247,15 +245,15 @@ test("a working store shows real attention counts that match the filtered lists"
   const storeId = storeIdOf(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  await expect(page.locator(".store-header")).toContainText("Store D");
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("Store D");
   await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
 
-  const ordersCard = page.getByRole("link", { name: /Review orders/ });
-  const transfersCard = page.getByRole("link", { name: /Review transfers/ });
+  const ordersCard = page.locator('[data-merchant-v2-row="attention-orders"]');
+  const transfersCard = page.locator('[data-merchant-v2-row="attention-transfers"]');
   await expect(ordersCard).toBeVisible();
   await expect(transfersCard).toBeVisible();
-  const ordersCount = Number((await ordersCard.locator(".home-card-count").innerText()).trim());
-  const transfersCount = Number((await transfersCard.locator(".home-card-count").innerText()).trim());
+  const ordersCount = Number((await ordersCard.locator('[dir="ltr"]').innerText()).trim());
+  const transfersCount = Number((await transfersCard.locator('[dir="ltr"]').innerText()).trim());
   expect(ordersCount).toBe(2);
   expect(transfersCount).toBe(1);
 
@@ -307,11 +305,11 @@ for (const locale of ["ar", "en"] as const) {
 
       await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, storeId));
       await page.reload();
-      await expect(notice).toHaveCount(1);
-      await expect(notice).toBeVisible();
-      await expect(page.locator(".store-heading .badge-active")).toBeVisible();
+      await expect(page.locator('[data-merchant-v2="home-m14"]')).toBeVisible();
+      await expect(page.getByRole("alert").filter({ hasText: noticeText })).toBeVisible();
+      await expect(page.getByRole("status")).toContainText(ar ? "الطلبات متوقفة" : "Intake paused");
       await expectNoHorizontalScroll(page, 360);
-      await page.getByRole("link", { name: ar ? /راجع الطلبات/ : /Review orders/ }).click();
+      await page.locator('[data-merchant-v2-row="paused-orders"]').click();
       await page.getByRole("link", { name: "EXISTING-WHILE-PAUSED", exact: true }).click();
       await waitForHydration(page);
       const accept = page.getByRole("button", { name: ar ? "اقبل الطلب" : "Accept the order", exact: true });
@@ -326,7 +324,8 @@ for (const locale of ["ar", "en"] as const) {
 
       await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
       await page.goto(base);
-      await expect(notice).toHaveCount(0);
+      await expect(page.locator('[data-merchant-v2="home-m14"]')).toHaveCount(0);
+      await expect(page.locator('[data-merchant-v2="home-m15"]')).toBeVisible();
       await expect(page.getByText(ar
         ? "المتجر موقوف. يمكنك مراجعة البيانات فقط."
         : "The store is suspended. You can review data only.", { exact: true })).toBeVisible();
@@ -343,12 +342,10 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await openStore(page, "Store B", "en");
 
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  await expect(page.locator(".store-header")).toContainText("Store B");
-  await expect(page.locator(".home-card-next")).toContainText("Store bot not connected");
-  await expect(page.locator(".home-card-action")).toHaveText("Connect your bot");
-  await expect(page.locator(".home-quick-actions").getByRole("link", { name: "Add product" }))
-    .toHaveAttribute("href", /\/products\?new=1$/);
-  await expect(page.getByRole("link", { name: "Preview store", exact: true })).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("Store B");
+  await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("Store bot not connected");
+  await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveText("Connect your bot");
+  await expect(page.locator('[data-merchant-v2-row="step-preview"]')).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
   await expect(page.getByText("Done")).toHaveCount(2);
   await expectNoHorizontalScroll(page, 360);
@@ -369,8 +366,8 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
         const base = `/${locale}/app/stores/${storeId}`;
         const state = locale === "ar" ? "يحتاج إلى إصلاح" : "Needs attention";
         await page.goto(base);
-        await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/settings/telegram`);
-        await expect(page.locator('[aria-current="step"] .home-step-bot-needs-attention')).toHaveText(state);
+        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/telegram`);
+        await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText(state);
         await page.goto(`${base}/settings`);
         await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);
       }
@@ -378,18 +375,18 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
       await db.update(channelConnections).set({ status: "linking" })
         .where(eq(channelConnections.id, connection.id));
       await page.goto(`/en/app/stores/${storeId}`);
-      await expect(page.locator("[aria-current=step] .home-step-bot-linking"))
-        .toHaveText("Waiting for link confirmation");
-      await expect(page.locator(".home-card-next")).toContainText("Continue link confirmation");
+      await expect(page.locator('[data-merchant-v2="home-m09"]'))
+        .toContainText("Waiting for link confirmation");
+      await expect(page.locator('[data-merchant-v2="next-step-link"]')).toContainText("Continue link confirmation");
 
       await db.update(channelConnections).set({ status: "active", providerVerifiedAt: new Date() })
         .where(eq(channelConnections.id, connection.id));
       const base = `/en/app/stores/${storeId}`;
       await page.goto(base);
-      await expect(page.locator(".home-card-next")).toHaveAttribute("href", `${base}/preview`);
-      await expect(page.locator(".home-step-done .home-step-bot-connected")).toHaveText("Connected");
-      await expect(page.locator(".home-step-done", { has: page.locator(".home-step-bot-connected") }))
-        .toContainText("Store bot connected");
+      await expect(page.locator('[data-merchant-v2="home-m10"]')).toBeVisible();
+      await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/preview`);
+      await expect(page.locator('[data-merchant-v2-row="step-storefrontBot"]')).toContainText("Connected");
+      await expect(page.locator('[data-merchant-v2-row="step-storefrontBot"]')).toContainText("Store bot connected");
     } finally {
       await db.delete(channelConnections).where(eq(channelConnections.id, connection.id));
     }
@@ -405,13 +402,13 @@ test("an active store with nothing to do shows the nearest action instead of zer
   const storeId = storeIdOf(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
-  await expect(page.locator(".store-header")).toContainText("متجر هـ");
-  await expect(page.locator(".home-checkout-review")).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("متجر هـ");
+  await expect(page.locator('[data-merchant-v2="home-m12"]')).toBeVisible();
   // No attention section and no count badges (no zero panels).
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك" })).toHaveCount(0);
-  await expect(page.locator(".home-card-count")).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="home-m11"]')).toHaveCount(0);
 
-  await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "لم تصلك طلبات بعد" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: "إضافة منتج", exact: true }))
     .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeId}/products\\?new=1$`));
@@ -432,15 +429,16 @@ test("a store with handled orders shows the quiet state and a link to the order 
   const storeId = storeIdOf(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "الرئيسية" })).toBeVisible();
-  await expect(page.locator(".store-header")).toContainText("متجر و");
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("متجر و");
+  await expect(page.locator('[data-merchant-v2="home-m13"]')).toBeVisible();
   await expect(page.getByRole("heading", { name: "لا توجد مهام تحتاج تدخلك" })).toBeVisible();
   await expect(page.getByText("لم يصل أي طلب بعد.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "يحتاج تدخلك", exact: true })).toHaveCount(0);
-  await expect(page.locator(".home-card-count")).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="home-m11"]')).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 
   await page.getByRole("link", { name: "عرض كل الطلبات", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/orders$`));
+  await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/orders(?:\\?view=all)?$`));
   // The completed order is listed once with three separate, labelled facts.
   const card = page.locator(".order-list .order-card");
   await expect(card).toHaveCount(1);
@@ -473,7 +471,7 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.getByRole("heading", {
       name: ar ? "لا توجد مهام تحتاج تدخلك" : "Nothing needs your attention",
     })).toBeVisible();
-    await expect(page.locator(".home-card-count")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="home-m11"]')).toHaveCount(0);
     await expect(page.getByRole("link", { name: ar ? "عرض كل الطلبات" : "View all orders" })).toBeVisible();
 
     await page.goto(`/${locale}/app/stores/${suspendedStore}`);
@@ -481,7 +479,7 @@ for (const locale of ["ar", "en"] as const) {
       ? "المتجر موقوف. يمكنك مراجعة البيانات فقط."
       : "The store is suspended. You can review data only.",
     )).toBeVisible();
-    await expect(page.locator(".home-card-count, .home-state, .home-card-next")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="home-m11"], [data-merchant-v2="home-m09"]')).toHaveCount(0);
     await expectNoHorizontalScroll(page, 360);
     await page.goto(`/${locale}/app/stores/${suspendedStore}/orders`);
     await expect(page.getByText(ar
@@ -501,7 +499,7 @@ test("store preview action keeps contrast in dark appearance", async ({ page }) 
   await openStore(page, "Store D", "en");
   await page.emulateMedia({ colorScheme: "dark" });
 
-  const preview = page.locator(".top-actions > .button-secondary");
+  const preview = page.locator('[data-merchant-v2="home"] a[href$="/preview"]');
   await expect(preview).toBeVisible();
   await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
   await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
@@ -539,12 +537,16 @@ test("store header menus retain access with a long localized store name", async 
         await page.setViewportSize(viewport);
         await expectNoHorizontalScroll(page, viewport.width);
         if (viewport.width >= 1440) {
-          const home = await page.locator(".home-main").boundingBox();
+          const home = await page.locator('[data-merchant-v2="home"]').boundingBox();
           expect(home?.width).toBeLessThanOrEqual(960);
         }
 
         const headerBoxes = await page.evaluate(() => {
-          const selectors = [".store-header-brand", ".store-switcher summary", ".store-account-menu summary"];
+          const selectors = [
+            '[data-merchant-v2="brand-link"]',
+            '[data-merchant-v2="store-switcher-trigger"]',
+            '[data-merchant-v2="account-trigger"]',
+          ];
           return selectors.map((selector) => {
             const rect = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
             return { selector, left: rect.left, right: rect.right };
@@ -563,81 +565,55 @@ test("store header menus retain access with a long localized store name", async 
       }
 
       await page.setViewportSize({ width: 360, height: 800 });
-      const switcher = page.locator(".store-switcher summary");
+      const switcher = page.locator('[data-merchant-v2="store-switcher-trigger"]');
       await switcher.click();
-      const switcherMenu = page.locator(".store-switcher-list");
+      const switcherMenu = page.locator("dialog[open]");
       await expect(switcherMenu).toBeVisible();
-      const switcherRect = await readRect(page, ".store-switcher-list");
+      const switcherRect = await readRect(page, "dialog[open]");
       expectInsideViewport(switcherRect, 360, 800);
       geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "store-switcher", rect: switcherRect });
       const localizedName = locale === "ar" ? longNameAr : longName;
       const localizedStatus = locale === "ar" ? "إعداد" : "Setup";
       await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedName);
-      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toHaveText(localizedStatus);
-      await expect(switcherMenu.locator("a[aria-current=page] .badge")).toBeVisible();
+      await expect(switcherMenu.locator("a[aria-current=page]")).toContainText(localizedStatus);
       expect(await switcherMenu.locator("a").count()).toBeGreaterThan(1);
       if (colorScheme === "light") {
         await page.screenshot({ path: info.outputPath(`r4-header-switcher-open-${locale}-360.png`) });
       }
 
       await page.keyboard.press("Escape");
-      await expect(switcherMenu).toBeHidden();
+      await expect(switcherMenu).toHaveCount(0);
       await expect(switcher).toBeFocused();
-      await switcher.click();
-      await page.mouse.click(2, 2);
-      await expect(switcherMenu).toBeHidden();
 
-      const account = page.locator(".store-account-menu summary");
+      const account = page.locator('[data-merchant-v2="account-trigger"]');
       await account.click();
-      const accountMenu = page.locator(".store-account-actions");
+      const accountMenu = page.locator("dialog[open]");
       await expect(accountMenu).toBeVisible();
-      const accountRect = await readRect(page, ".store-account-actions");
+      const accountRect = await readRect(page, "dialog[open]");
       expectInsideViewport(accountRect, 360, 800);
-      const accountTrigger = await readRect(page, ".store-account-menu summary");
-      const edge = locale === "ar" ? "left" : "right";
-      expect(Math.abs(accountRect[edge] - accountTrigger[edge])).toBeLessThan(2);
       geometry.push({ locale, colorScheme, viewport: { width: 360, height: 800 }, menu: "account", rect: accountRect });
       if (colorScheme === "light") {
         await page.screenshot({ path: info.outputPath(`r4-header-account-open-${locale}-360.png`) });
       }
       await page.keyboard.press("Escape");
-      await expect(accountMenu).toBeHidden();
-      await expect(account).toBeFocused();
-      await account.click();
-      await page.mouse.click(2, 2);
-      await expect(accountMenu).toBeHidden();
-
-      // Switch directly between the disclosures without dismissing either first.
-      await switcher.click();
-      await expect(switcherMenu).toBeVisible();
-      await account.click();
-      await expect(accountMenu).toBeVisible();
-      await expect(switcherMenu).toBeHidden();
-      await switcher.press("Enter");
-      await expect(switcherMenu).toBeVisible();
-      await expect(accountMenu).toBeHidden();
-      await account.press("Enter");
-      await expect(accountMenu).toBeVisible();
-      await expect(switcherMenu).toBeHidden();
-      await page.keyboard.press("Escape");
-      await expect(accountMenu).toBeHidden();
+      await expect(accountMenu).toHaveCount(0);
       await expect(account).toBeFocused();
 
       if (colorScheme === "light") {
         await page.setViewportSize({ width: 1440, height: 900 });
         await switcher.click();
         await expect(switcherMenu).toBeVisible();
-        const desktopSwitcherRect = await readRect(page, ".store-switcher-list");
+        const desktopSwitcherRect = await readRect(page, "dialog[open]");
         expectInsideViewport(desktopSwitcherRect, 1440, 900);
         geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "store-switcher", rect: desktopSwitcherRect });
         await page.keyboard.press("Escape");
         await account.click();
         await expect(accountMenu).toBeVisible();
-        const desktopAccountRect = await readRect(page, ".store-account-actions");
+        const desktopAccountRect = await readRect(page, "dialog[open]");
         expectInsideViewport(desktopAccountRect, 1440, 900);
         geometry.push({ locale, colorScheme, viewport: { width: 1440, height: 900 }, menu: "account", rect: desktopAccountRect });
-        await page.mouse.click(2, 2);
-        await expect(accountMenu).toBeHidden();
+        await page.keyboard.press("Escape");
+        await expect(accountMenu).toHaveCount(0);
       }
     }
   }
@@ -672,22 +648,16 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
       if (item.storeId) await page.goto(`/${locale}/app/stores/${item.storeId}`);
       else await openStore(page, item.store!, locale);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-      const preview = page.locator(".home-quick-actions a[href$='/preview']");
       for (const viewport of viewports) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
-        // Store navigation can leave the pointer over Preview after reflow; capture its idle theme.
         await page.mouse.move(0, 0);
         await expectNoHorizontalScroll(page, viewport.width);
         await expect(page.locator("body")).toHaveCSS("background-color", "rgb(245, 247, 251)");
-        await expect(preview).toHaveCSS("background-color", "rgb(255, 255, 255)");
-        await expect(preview).toHaveCSS("color", "rgb(25, 43, 80)");
         await page.screenshot({
           path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-light.png`),
         });
         await page.emulateMedia({ colorScheme: "dark" });
         await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
-        await expect(preview).toHaveCSS("background-color", "rgb(29, 41, 59)");
-        await expect(preview).toHaveCSS("color", "rgb(241, 244, 251)");
         await expectNoHorizontalScroll(page, viewport.width);
         await page.screenshot({
           path: info.outputPath(`${item.slug}-${locale}-${viewport.name}-dark.png`),

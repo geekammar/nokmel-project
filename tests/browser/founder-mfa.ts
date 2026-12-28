@@ -460,8 +460,8 @@ async function main() {
         await accept.click();
         await invitePage.waitForURL(`**/${locale}/app/stores/${createdStore.id}`);
         expect((await recipient.cookies()).some(({ name }) => name.endsWith("_session"))).toBe(true);
-        await expect(invitePage.locator(".store-header-name")).toBeVisible();
-        await expect(invitePage.locator("details.store-switcher")).toHaveCount(0);
+        await expect(invitePage.locator('[data-merchant-v2="store-name"]')).toBeVisible();
+        await expect(invitePage.locator('[data-merchant-v2="store-switcher-trigger"]')).toHaveCount(0);
       } finally {
         await recipient.close();
       }

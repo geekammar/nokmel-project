@@ -71,7 +71,7 @@ async function openStore(page: Page, name: string, locale: "ar" | "en") {
   await openMerchantStore(page, name);
   await expectSettled(page).toHaveURL(new RegExp(`/${locale}/app/stores/[0-9a-f-]+$`));
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -159,14 +159,12 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
     for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       await page.goto(home);
-      const messageTask = page.getByRole("link", {
-        name: locale === "ar" ? /راجع رسائل العملاء/ : /Review customer messages/,
-      });
+      const messageTask = page.locator('[data-merchant-v2-row="attention-conversations"]');
       await expect(messageTask).toBeVisible();
-      await expect(messageTask.locator(".home-card-count")).toHaveText("3");
+      await expect(messageTask.locator('[dir="ltr"]')).toHaveText("3");
       await expect(messageTask).toHaveAttribute("href", `${inbox}?view=waiting`);
       // The Home number counts only threads waiting for this merchant, not every thread.
-      await expect(page.locator(".home-attention-row").last()).toHaveAttribute("href", `${inbox}?view=waiting`);
+      await expect(page.locator('[data-merchant-v2="home-m11"] a[data-merchant-v2-row^="attention-"]').last()).toHaveAttribute("href", `${inbox}?view=waiting`);
       await messageTask.click();
       await expectSettled(page).toHaveURL(`${inbox}?view=waiting`);
       await expect(page.locator(".conversation-row")).toHaveCount(3);
@@ -186,7 +184,7 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
         await page.evaluate(() => window.scrollTo(0, 0));
         const first = page.locator(".conversation-row").first();
         await expect.poll(() => first.evaluate(el =>
-          el.getBoundingClientRect().top + 44 <= document.querySelector(".store-nav")!.getBoundingClientRect().top,
+          el.getBoundingClientRect().top + 44 <= document.querySelector('[data-merchant-v2="nav"]')!.getBoundingClientRect().top,
         )).toBe(true);
       }
       await expectNoHorizontalScroll(page, width);
@@ -210,7 +208,7 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
         await page.evaluate(() => window.scrollTo(0, 0));
         const history = page.locator(".conversation-history");
         await expect.poll(() => history.evaluate(el =>
-          el.getBoundingClientRect().top + 44 <= document.querySelector(".store-nav")!.getBoundingClientRect().top,
+          el.getBoundingClientRect().top + 44 <= document.querySelector('[data-merchant-v2="nav"]')!.getBoundingClientRect().top,
         )).toBe(true);
         await page.getByRole("button", { name: labels[locale].composer, exact: true }).click();
         await expect(page.getByRole("textbox", { name: labels[locale].composer })).toBeFocused();
@@ -537,7 +535,7 @@ test("R08: the Conversations shortcut stays private and resolves only eligible s
     expect((await (await page.request.get(arabic)).json()).shortcuts).toEqual(arOrders);
     await page.goto(shortcut);
     await expectSettled(page).toHaveURL(`/ar/app/stores/${outside}`);
-    await expect(page.locator(".store-header-name")).toHaveText("Outside shortcut pilot fixture");
+    await expect(page.locator('[data-merchant-v2="store-name"]')).toHaveText("Outside shortcut pilot fixture");
     await page.goto(`/ar/app/stores/${outside}/conversations`);
     await expect(page.getByRole("heading", { name: "المحادثات غير مفعّلة لهذا المتجر." })).toBeVisible();
     expect((await page.request.get(`/api/stores/${outside}/conversations`)).status()).toBe(404);

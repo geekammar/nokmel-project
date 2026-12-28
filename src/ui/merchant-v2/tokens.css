@@ -1,0 +1,173 @@
+/* Nokmel Merchant v2 — Unified Design Tokens
+ * Official Deep Sapphire v2.1 + Merchant-only Calm Dark v2.2.
+ * Scoped to [data-merchant-v2-scope] so legacy pages, storefront and Founder UI
+ * stay unaffected. Light, Dark and System modes share the exact same tokens
+ * via CSS light-dark() driven by color-scheme and data-merchant-appearance.
+ */
+
+:root:has([data-merchant-v2-scope]) {
+  color-scheme: light dark;
+}
+
+:root[data-merchant-appearance="light"]:has([data-merchant-v2-scope]) {
+  color-scheme: light;
+}
+
+:root[data-merchant-appearance="dark"]:has([data-merchant-v2-scope]) {
+  color-scheme: dark;
+}
+
+[data-merchant-v2-scope] {
+  /* Brand palette (immutable) */
+  --mv2-navy: #192b50;
+  --mv2-sapphire: #526cb5;
+  --mv2-frost: #a9bce5;
+
+  /* Surfaces & neutrals */
+  --mv2-bg: light-dark(#f5f7fb, #121a29);
+  --mv2-surface: light-dark(#ffffff, #1d293b);
+  --mv2-surface-raised: light-dark(#ffffff, #27364b);
+  --mv2-surface-subtle: light-dark(#eaf0f8, #243247);
+  --mv2-surface-selected: light-dark(#e8edfa, #30445e);
+  --mv2-skeleton: light-dark(#e4eaf3, #304057);
+  --mv2-overlay: light-dark(rgba(15, 27, 43, 0.56), rgba(3, 9, 17, 0.72));
+
+  /* Text & links */
+  --mv2-text: light-dark(#1c2940, #f1f4fb);
+  --mv2-muted: light-dark(#606d80, #aab8cb);
+  --mv2-disabled-text: light-dark(#57647b, #c4d0e2);
+  --mv2-link: light-dark(#36569a, #bcd0ff);
+  --mv2-link-hover: light-dark(#294580, #e0e9ff);
+
+  /* Borders & focus */
+  --mv2-border: light-dark(#dce3ee, #34445b);
+  --mv2-control-border: light-dark(#7487a3, #8499b8);
+  --mv2-focus: light-dark(#36569a, #c1d3ff);
+  --mv2-hover-border: light-dark(#526cb5, #a9bce5);
+
+  /* Actions */
+  --mv2-primary: light-dark(#192b50, #a9bce5);
+  --mv2-primary-hover: light-dark(#243b67, #c0d0ef);
+  --mv2-primary-pressed: light-dark(#101e38, #8da7d8);
+  --mv2-on-primary: light-dark(#ffffff, #192b50);
+  --mv2-disabled-bg: light-dark(#d7dee9, #3f506c);
+
+  /* Secondary */
+  --mv2-secondary-bg: light-dark(#ffffff, #1d293b);
+  --mv2-secondary-hover: light-dark(#edf2fa, #28384f);
+  --mv2-secondary-pressed: light-dark(#dde7f3, #31445d);
+  --mv2-secondary-text: light-dark(#192b50, #f1f4fb);
+
+  /* Navigation */
+  --mv2-nav-active-bg: light-dark(#e8edfa, #30445e);
+  --mv2-nav-active-text: light-dark(#192b50, #f1f4fb);
+
+  /* Semantic statuses (always paired with icon + text) */
+  --mv2-success: light-dark(#16673f, #b0eac9);
+  --mv2-success-bg: light-dark(#eaf6ee, #183d30);
+  --mv2-success-border: light-dark(#9ac9ae, #478b69);
+
+  --mv2-warning: light-dark(#845000, #ffe0a3);
+  --mv2-warning-bg: light-dark(#fff1d8, #49351a);
+  --mv2-warning-border: light-dark(#d3a04e, #a27c47);
+
+  --mv2-error: light-dark(#a62937, #ffc0c4);
+  --mv2-error-bg: light-dark(#fdecef, #4b2632);
+  --mv2-error-border: light-dark(#d98e99, #b46b7c);
+
+  --mv2-info: light-dark(#24529a, #bedbff);
+  --mv2-info-bg: light-dark(#eaf1fc, #233b5c);
+  --mv2-info-border: light-dark(#92afda, #648dba);
+
+  /* Spacing scale (4/8/12/16/24/32) */
+  --mv2-space-xs: 0.25rem;   /* 4px */
+  --mv2-space-sm: 0.5rem;    /* 8px */
+  --mv2-space-md: 0.75rem;   /* 12px */
+  --mv2-space-gutter: 1rem;  /* 16px */
+  --mv2-space-lg: 1.5rem;    /* 24px */
+  --mv2-space-xl: 2rem;      /* 32px */
+
+  /* Radii */
+  --mv2-radius-sm: 8px;
+  --mv2-radius: 10px;
+  --mv2-radius-md: 12px;
+  --mv2-radius-lg: 14px;
+  --mv2-radius-xl: 20px;
+  --mv2-radius-full: 9999px;
+
+  /* Elevation (restrained) */
+  --mv2-shadow-sheet: light-dark(0 -4px 24px rgba(25, 43, 80, 0.14), 0 -4px 28px rgba(0, 0, 0, 0.48));
+  --mv2-shadow-popover: light-dark(0 8px 24px rgba(25, 43, 80, 0.16), 0 8px 28px rgba(0, 0, 0, 0.5));
+
+  /* Typography */
+  --mv2-font-ar: "IBM Plex Sans Arabic", Tahoma, sans-serif;
+  --mv2-font-en: "Geist Variable", system-ui, sans-serif;
+  --mv2-wordmark-ar: "Alexandria", "IBM Plex Sans Arabic", Tahoma, sans-serif;
+  --mv2-wordmark-en: "Geist Variable", system-ui, sans-serif;
+
+  --mv2-text-title: 1.5rem;     /* 24px */
+  --mv2-text-heading: 1.125rem; /* 18px */
+  --mv2-text-body: 1rem;        /* 16px */
+  --mv2-text-label: 0.875rem;   /* 14px */
+  --mv2-text-caption: 0.8125rem;/* 13px */
+  --mv2-text-micro: 0.75rem;    /* 12px */
+
+  /* Touch targets */
+  --mv2-touch-min: 44px;
+  --mv2-touch-comfortable: 48px;
+
+  /* Motion */
+  --mv2-duration-state: 150ms;
+  --mv2-duration-enter: 250ms;
+  --mv2-duration-exit: 180ms;
+  --mv2-ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --mv2-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  /* Physical safe-area insets */
+  --mv2-safe-top: var(--merchant-safe-top, env(safe-area-inset-top, 0px));
+  --mv2-safe-right: var(--merchant-safe-right, env(safe-area-inset-right, 0px));
+  --mv2-safe-bottom: var(--merchant-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --mv2-safe-left: var(--merchant-safe-left, env(safe-area-inset-left, 0px));
+
+  /* Defaults */
+  color: var(--mv2-text);
+  font-family: var(--mv2-font-en);
+}
+
+:lang(ar) [data-merchant-v2-scope] {
+  font-family: var(--mv2-font-ar);
+}
+
+:lang(en) [data-merchant-v2-scope] {
+  font-family: var(--mv2-font-en);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-merchant-v2-scope] {
+    --mv2-duration-state: 0ms;
+    --mv2-duration-enter: 0ms;
+    --mv2-duration-exit: 0ms;
+  }
+}
+
+/* Official Completion Mark light/dark swap synced with data-merchant-appearance */
+[data-mv2-mark-dark] {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-merchant-appearance="light"]) [data-mv2-mark-light] {
+    display: none;
+  }
+  :root:not([data-merchant-appearance="light"]) [data-mv2-mark-dark] {
+    display: block;
+  }
+}
+
+:root[data-merchant-appearance="dark"] [data-mv2-mark-light] {
+  display: none;
+}
+
+:root[data-merchant-appearance="dark"] [data-mv2-mark-dark] {
+  display: block;
+}

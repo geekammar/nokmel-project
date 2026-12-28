@@ -1,0 +1,116 @@
+.sheet {
+  padding: 0;
+  border: 1px solid var(--mv2-border);
+  border-radius: var(--mv2-radius-xl) var(--mv2-radius-xl) 0 0;
+  background: var(--mv2-surface);
+  color: var(--mv2-text);
+  box-shadow: var(--mv2-shadow-sheet);
+  inline-size: 100%;
+  max-inline-size: 32rem;
+  max-block-size: min(88dvh, 44rem);
+  margin-inline: auto;
+  margin-block-end: 0;
+  margin-block-start: auto;
+  overflow: hidden;
+}
+
+.sheet::backdrop {
+  background: var(--mv2-overlay);
+}
+
+.surface {
+  display: flex;
+  flex-direction: column;
+  max-block-size: min(88dvh, 44rem);
+  padding-bottom: var(--mv2-safe-bottom);
+}
+
+.handle {
+  inline-size: 36px;
+  block-size: 4px;
+  border-radius: var(--mv2-radius-full);
+  background: var(--mv2-border);
+  margin-inline: auto;
+  margin-block-start: var(--mv2-space-sm);
+  flex: none;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mv2-space-sm);
+  padding-inline: var(--mv2-space-gutter);
+  padding-block: var(--mv2-space-md);
+  border-block-end: 1px solid var(--mv2-border);
+  flex: none;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--mv2-text-heading);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--mv2-text);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.closeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--mv2-touch-min);
+  min-block-size: var(--mv2-touch-min);
+  border: 0;
+  border-radius: var(--mv2-radius-full);
+  background: transparent;
+  color: var(--mv2-muted);
+  cursor: pointer;
+  flex: none;
+}
+
+.closeButton:hover {
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-text);
+}
+
+.closeButton:focus-visible {
+  outline: 3px solid var(--mv2-focus);
+  outline-offset: 2px;
+}
+
+.body {
+  overflow-y: auto;
+  padding: var(--mv2-space-gutter);
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-md);
+  min-block-size: 0;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mv2-space-sm);
+  padding-inline: var(--mv2-space-gutter);
+  padding-block: var(--mv2-space-md);
+  border-block-start: 1px solid var(--mv2-border);
+  flex: none;
+}
+
+@media (min-width: 48rem) {
+  .sheet {
+    border-radius: var(--mv2-radius-lg);
+    margin: auto;
+    max-inline-size: 28rem;
+  }
+
+  .handle {
+    display: none;
+  }
+
+  .surface {
+    padding-bottom: 0;
+  }
+}

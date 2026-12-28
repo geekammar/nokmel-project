@@ -1,0 +1,114 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mv2-space-xs);
+  min-block-size: 26px;
+  padding-inline: var(--mv2-space-sm);
+  padding-block: 2px;
+  border-radius: var(--mv2-radius-full);
+  font-size: var(--mv2-text-micro);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.numeric {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  block-size: 24px;
+  padding-inline: 6px;
+  border-radius: var(--mv2-radius-full);
+  font-size: var(--mv2-text-micro);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.numericPrimary {
+  background: var(--mv2-primary);
+  color: var(--mv2-on-primary);
+}
+
+.numericWarning {
+  background: var(--mv2-warning);
+  color: light-dark(#ffffff, #192b50);
+}
+
+.numericInfo {
+  background: var(--mv2-info);
+  color: light-dark(#ffffff, #192b50);
+}
+
+.numericSapphire {
+  background: var(--mv2-sapphire);
+  color: #ffffff;
+}
+
+.neutral {
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-text);
+  border-color: var(--mv2-border);
+}
+
+.info {
+  background: var(--mv2-info-bg);
+  color: var(--mv2-info);
+  border-color: var(--mv2-info-border);
+}
+
+.success {
+  background: var(--mv2-success-bg);
+  color: var(--mv2-success);
+  border-color: var(--mv2-success-border);
+}
+
+.warning {
+  background: var(--mv2-warning-bg);
+  color: var(--mv2-warning);
+  border-color: var(--mv2-warning-border);
+}
+
+.error {
+  background: var(--mv2-error-bg);
+  color: var(--mv2-error);
+  border-color: var(--mv2-error-border);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mv2-space-sm);
+  padding: var(--mv2-space-md);
+  border-radius: var(--mv2-radius);
+  border: 1px solid transparent;
+  font-size: var(--mv2-text-label);
+  line-height: 1.5;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.noticeIcon {
+  flex: none;
+  margin-block-start: 2px;
+}
+
+.noticeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.noticeTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.noticeDetail {
+  margin: 0;
+  font-size: var(--mv2-text-caption);
+  color: var(--mv2-text);
+}

@@ -38,9 +38,9 @@ for (const locale of ["ar", "en"] as const) {
     await expect(link).toHaveAttribute("crossorigin", "use-credentials");
     await expect(page.locator("link[rel=apple-touch-icon]")).toHaveAttribute("href", "/merchant-install/nokmel-v1-192.png");
     await openMerchantStore(page, ar ? "متجر أ" : "Store A");
-    await expect(page.locator(".store-switcher")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="store-switcher-trigger"]')).toHaveCount(0);
     await page.waitForFunction(() => {
-      const item = document.querySelector(".store-account-menu");
+      const item = document.querySelector('[data-merchant-v2="account-trigger"]');
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
     });
     // Inject asymmetric safe-area lengths to verify CSS behavior without
@@ -55,21 +55,21 @@ for (const locale of ["ar", "en"] as const) {
       const style = getComputedStyle(el);
       return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat);
     });
-    const header = await padding(".store-header");
+    const header = await padding('[data-merchant-v2="header"]');
     expect(header[0]).toBeGreaterThanOrEqual(36);
     expect(header[1]).toBeGreaterThanOrEqual(41);
     expect(header[3]).toBeGreaterThanOrEqual(29);
-    const nav = await padding(".store-nav");
+    const nav = await padding('[data-merchant-v2="nav"]');
     expect(nav[2]).toBeGreaterThanOrEqual(24);
     expect(nav[1]).toBeGreaterThanOrEqual(41);
     expect(nav[3]).toBeGreaterThanOrEqual(29);
-    const body = await padding(".store-body");
+    const body = await padding('[data-merchant-v2="body"]');
     expect(body[1]).toBe(41);
     expect(body[3]).toBe(29);
     await page.evaluate(() => {
       for (const edge of ["top", "left", "right", "bottom"]) document.documentElement.style.removeProperty("--merchant-safe-" + edge);
     });
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator('[data-merchant-v2="account-trigger"]').click();
     const help = page.getByRole("button", { name: ar ? "طريقة التثبيت على الهاتف" : "How to install on your phone" });
     const install = page.getByRole("button", { name: ar ? "تثبيت لوحة التاجر" : "Install merchant dashboard" });
     // Capture a native offer after hydration in this deterministic fixture.
@@ -88,7 +88,7 @@ for (const locale of ["ar", "en"] as const) {
       await page.setViewportSize({ width, height });
       for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: theme });
-        const panel = page.locator(".store-account-actions");
+        const panel = page.locator("dialog[open]");
         await expect(panel).toBeVisible();
         const bounds = await panel.boundingBox();
         expect(bounds).not.toBeNull();
@@ -101,7 +101,7 @@ for (const locale of ["ar", "en"] as const) {
     }
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
     await expect(help.or(install)).toHaveCount(0);
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator("dialog[open]").getByRole("button", { name: ar ? "إغلاق" : "Close" }).click();
 
     const writes: string[] = [];
     page.on("request", (request) => {
@@ -123,7 +123,7 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[a-f0-9-]+/orders$`));
     const privatePage = await page.request.get(page.url());
     expect(privatePage.headers()["cache-control"]).toContain("no-store");
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator('[data-merchant-v2="account-trigger"]').click();
     const dormant = await context.newPage();
     await dormant.goto(page.url());
     await expect(dormant.locator(".store-shell")).toBeVisible();

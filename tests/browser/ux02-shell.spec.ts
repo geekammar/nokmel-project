@@ -12,7 +12,7 @@ async function waitForNav(page: Page) {
   // Content-based wait only: `networkidle` is unreliable while the dev server
   // compiles and reloads the first navigation.
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -81,8 +81,8 @@ test("the shell shows store identity and four named destinations with aria-curre
   await openStore(page, "Store A", "en");
 
   // Store identity stays in the shell; the route heading names the destination.
-  await expect(page.locator(".store-header")).toContainText("Store A");
-  await expect(page.locator(".store-header-context")).not.toContainText("Active");
+  await expect(page.locator('[data-merchant-v2="header"]')).toContainText("Store A");
+  await expect(page.locator('[data-merchant-v2="header-context"]')).not.toContainText("Active");
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
 
   // Four named destinations with icons and text; the active one is marked.
@@ -92,8 +92,8 @@ test("the shell shows store identity and four named destinations with aria-curre
   }
   await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator(".store-switcher")).toHaveCount(0);
-  await expect(page.locator(".store-account-actions")).toBeHidden();
+  await expect(page.locator('[data-merchant-v2="store-switcher-trigger"]')).toHaveCount(0);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(page.locator(".store-card")).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current", "page");
 
@@ -120,7 +120,7 @@ for (const locale of ["ar", "en"] as const) {
     await login(page, "merchant-a@example.test", locale);
     await openStore(page, "Store A", locale);
     const name = navNames[locale].orders;
-    const destination = page.locator(".store-nav").getByRole("link", { name, exact: true });
+    const destination = page.locator('[data-merchant-v2="nav"]').getByRole("link", { name, exact: true });
     const target = `/${locale}/app/stores/${storeIdOf(page)}/orders`;
     let release!: () => void;
     const hold = new Promise<void>(resolve => { release = resolve; });
@@ -293,23 +293,23 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await openStore(page, "Store A", "en");
 
   const body = page.locator("body");
-  const account = page.locator(".store-account-menu summary");
+  const account = page.locator('[data-merchant-v2="account-trigger"]');
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
   for (const width of [320, 360, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expectNoHorizontalScroll(page, width);
-    await expect.poll(async () => (await page.locator(".store-header").boundingBox())?.height ?? Infinity)
+    await expect.poll(async () => (await page.locator('[data-merchant-v2="header"]').boundingBox())?.height ?? Infinity)
       .toBeLessThanOrEqual(width < 768 ? 108 : 65);
   }
   await expect(account).toHaveCount(1);
   await account.focus();
   await account.press("Enter");
-  const appearance = page.getByRole("combobox", { name: "App appearance" });
-  await expect(appearance).toHaveValue("system");
-  await appearance.selectOption("light");
+  const sheet = page.locator("dialog[open]");
+  await expect(sheet.locator('[data-appearance-choice="system"]')).toHaveAttribute("aria-checked", "true");
+  await sheet.locator('[data-appearance-choice="light"]').click();
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
-  await expect(page.locator(".store-header-mark-light")).toBeVisible();
-  await expect(page.locator(".store-header-mark-dark")).toBeHidden();
+  await expect(page.locator("[data-mv2-mark-light]")).toBeVisible();
+  await expect(page.locator("[data-mv2-mark-dark]")).toBeHidden();
 
   await page.reload();
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
@@ -317,19 +317,18 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await page.goto(`/ar/app/stores/${storeId}`);
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
   await account.click();
-  const arabicAppearance = page.getByRole("combobox", { name: "مظهر التطبيق" });
-  await expect(arabicAppearance).toHaveValue("light");
+  await expect(sheet.locator('[data-appearance-choice="light"]')).toHaveAttribute("aria-checked", "true");
   await page.emulateMedia({ colorScheme: "light" });
-  await arabicAppearance.selectOption("dark");
+  await sheet.locator('[data-appearance-choice="dark"]').click();
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
-  await expect(page.locator(".store-header-mark-dark")).toBeVisible();
+  await expect(page.locator("[data-mv2-mark-dark]")).toBeVisible();
 
   await page.goto("/en");
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
   await page.goto(`/en/app/stores/${storeId}`);
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
   await account.click();
-  await appearance.selectOption("system");
+  await sheet.locator('[data-appearance-choice="system"]').click();
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
@@ -350,7 +349,7 @@ test("signed-out merchant destinations return to the scoped settings page after 
   }
   await submitLogin(page, "merchant-a@example.test", "en");
   await expect(page).toHaveURL(base + "/settings/payments");
-  await expect(page.locator(".store-nav a[aria-current=page]")).toHaveText("My store");
+  await expect(page.locator('[data-merchant-v2="nav"] a[aria-current=page]')).toHaveText("My store");
 
   await page.reload();
   await waitForNav(page);
@@ -359,8 +358,8 @@ test("signed-out merchant destinations return to the scoped settings page after 
   await expect(skipLink).toBeFocused();
   await skipLink.press("Enter");
   await expect(page.locator("#store-main")).toBeFocused();
-  await page.locator(".store-account-menu summary").click();
-  await expect(page.locator(".store-account-menu a[lang=ar]")).toHaveAttribute(
+  await page.locator('[data-merchant-v2="account-trigger"]').click();
+  await expect(page.locator("dialog[open] a[lang=ar]")).toHaveAttribute(
     "href",
     base.replace(/^\/en/, "/ar") + "/settings/payments#store-main",
   );
@@ -415,7 +414,7 @@ for (const locale of ["ar", "en"] as const) {
               if (!target?.closest("#store-main") || target.id === "store-main") return null;
               const rect = target.getBoundingClientRect();
               if (!rect.width || !rect.height) return { visible: true, tag: target.tagName };
-              const nav = document.querySelector(".store-nav");
+              const nav = document.querySelector('[data-merchant-v2="nav"]');
               const bottom = nav && getComputedStyle(nav).position === "fixed"
                 ? nav.getBoundingClientRect().top : window.innerHeight;
               const y = rect.top + rect.height / 2;
