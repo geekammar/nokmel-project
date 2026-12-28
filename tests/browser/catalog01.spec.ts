@@ -926,8 +926,12 @@ test("existing product replays only the same committed save, publish and archive
       await route.abort("failed");
     });
 
-    if (operation === "archive") page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: action, exact: true }).click();
+    if (operation === "archive") {
+      const archiveSheet = page.locator('[data-merchant-v2="m26-archive-sheet"]');
+      await expect(archiveSheet).toBeVisible();
+      await page.locator('[data-merchant-v2="confirm-archive-button"]').click();
+    }
     const retry = page.getByRole("button", { name: "Retry the same request" });
     await expect(retry).toBeEnabled({ timeout: 30_000 });
     await expect(name).toHaveValue(operation === "save" ? "Recovery fixture edited" : "Recovery fixture saved elsewhere");

@@ -83,6 +83,41 @@ test("contextual help and storefront sharing respect order state, access and ver
     await expect(shareBox).toBeVisible();
     await expect(shareBox).toContainText(data.botLinks.get(data.ready)!);
     await expect(help).toHaveCount(0);
+
+    // Functional check for M12 StoreShareBox: copy success + fallback when share/clipboard fail.
+    await page.evaluate(() => {
+      const w = window as unknown as { __copied?: string; __origShare?: unknown; __origClipboard?: unknown };
+      w.__origShare = navigator.share;
+      w.__origClipboard = navigator.clipboard;
+      Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text: string) => { w.__copied = text; } },
+        configurable: true,
+      });
+    });
+    await shareBox.getByRole("button", { name: locale === "ar" ? "نسخ الرابط" : "Copy link" }).click();
+    await expect(shareBox.getByRole("status")).toHaveText(locale === "ar" ? "تم نسخ الرابط" : "Link copied");
+    expect(await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(data.botLinks.get(data.ready)!);
+
+    // When Web Share API is unavailable, Share falls back cleanly to copy.
+    await page.evaluate(() => {
+      (window as unknown as { __copied?: string }).__copied = "";
+    });
+    await shareBox.getByRole("button", { name: locale === "ar" ? "مشاركة رابط المتجر" : "Share store link" }).click();
+    expect(await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(data.botLinks.get(data.ready)!);
+
+    // When clipboard write fails, show graceful recovery feedback without throwing.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async () => { throw new Error("denied"); } },
+        configurable: true,
+      });
+    });
+    await shareBox.getByRole("button", { name: locale === "ar" ? "نسخ الرابط" : "Copy link" }).click();
+    await expect(shareBox.getByRole("status")).toContainText(
+      locale === "ar" ? "تعذر نسخ الرابط تلقائيًا" : "Could not copy automatically",
+    );
+
     // The existing My Store sharing section remains directly accessible too.
     await page.goto(`${path(data.ready)}/settings#storefront-sharing`);
     await expect(shareSummary).toBeFocused();

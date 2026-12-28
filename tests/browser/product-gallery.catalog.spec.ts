@@ -233,6 +233,7 @@ test("desktop edit replaces in place, reorders, removes the primary and rejects 
   await expect(gallery.getByRole("img", { name: "Product image 2" })).toHaveAttribute("src", replacement!);
   await gallery.getByRole("button", { name: "Keep current image" }).click();
   await expect(gallery.getByRole("button", { name: "Replace image" })).toBeDisabled();
+  await gallery.getByRole("button", { name: "Close preview" }).click();
   await gallery.getByRole("button", { name: "Product image 1, Primary" }).click();
   await gallery.getByRole("button", { name: "Remove image" }).click();
   expect(await order(page)).toEqual([replacement, a]);
