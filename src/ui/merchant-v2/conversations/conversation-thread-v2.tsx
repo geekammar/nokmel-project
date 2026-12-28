@@ -530,7 +530,9 @@ export function ConversationThreadV2({
       <section
         ref={recoveryRef}
         className={`state-message state-message-error ${styles.recoveryPanel}`}
-        role="alert"
+        role="region"
+        aria-label={v2Copy.uncertainSaveTitle}
+        aria-live="polite"
         data-merchant-v2="m40-uncertain-save-recovery"
       >
         <div className={styles.recoveryHeader}>
