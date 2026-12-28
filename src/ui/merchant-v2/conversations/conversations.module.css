@@ -536,8 +536,8 @@
 }
 
 .historyViewport {
-  /* Fits messages AND composer together on 320×640, 360×560, 390×844, 412×915 above bottom nav */
-  block-size: clamp(112px, calc(100dvh - 470px - var(--store-nav-height, 68px)), 480px);
+  /* Fits messages AND composer (including buyer-route notice) above bottom nav on 320–412px */
+  block-size: clamp(112px, calc(100dvh - 515px - var(--store-nav-height, 68px)), 480px);
   overflow-y: auto;
   overflow-x: hidden;
   padding-inline-end: 2px;
@@ -991,6 +991,12 @@
 
   .healthGrid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 64rem) {
+  .historyViewport {
+    block-size: clamp(300px, 56dvh, 540px);
   }
 }
 
