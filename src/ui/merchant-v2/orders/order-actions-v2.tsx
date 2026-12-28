@@ -73,13 +73,23 @@ export function OrderActionsV2({
 
   const ownsRecovery = gate.sheetRecoveryOwner === sheetOwnerId;
 
+  const hasCancelCommand = availableCommands.includes("cancel");
+  const isCancelSheetOpen = cancelSheetOpen && hasCancelCommand;
+  const { held: gateHeld, changed: gateChanged, setSheetRecoveryOwner } = gate;
+
   useEffect(() => {
-    if (cancelSheetOpen && gate.held) {
-      gate.setSheetRecoveryOwner(sheetOwnerId);
-    } else if (!cancelSheetOpen && ownsRecovery) {
-      gate.setSheetRecoveryOwner(null);
+    if (isCancelSheetOpen && gateHeld && !gateChanged) {
+      setSheetRecoveryOwner(sheetOwnerId);
+    } else if (ownsRecovery && (!isCancelSheetOpen || gateChanged)) {
+      setSheetRecoveryOwner(null);
     }
-  }, [cancelSheetOpen, gate, sheetOwnerId, ownsRecovery]);
+  }, [isCancelSheetOpen, gateHeld, gateChanged, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+
+  useEffect(() => {
+    return () => {
+      setSheetRecoveryOwner(null);
+    };
+  }, [setSheetRecoveryOwner]);
 
   function refreshAfterChange() {
     request.current.keys.clear();
@@ -396,7 +406,7 @@ export function OrderActionsV2({
 
       {allowedExtras.includes("cancel") ? (
         <MerchantBottomSheet
-          open={cancelSheetOpen}
+          open={isCancelSheetOpen}
           onClose={() => {
             if (pending !== null) return;
             setCancelSheetOpen(false);
@@ -405,12 +415,13 @@ export function OrderActionsV2({
           title={pickup ? v2Copy.cancelPickupSheetTitle : v2Copy.cancelSheetTitle}
           closeLabel={v2Copy.cancelSheetClose}
         >
+          {isCancelSheetOpen ? (
           <form className={`subform ${styles.sheetStack}`} onSubmit={submitCancel} data-merchant-v2="m35-cancel-sheet">
             <MerchantNotice tone="warning" icon="warning">
               {extras.cancel.hint} {v2Copy.cancelNoRefundNote}
             </MerchantNotice>
 
-            {ownsRecovery ? <OrderOutcomeNoticeV2 inSheet /> : null}
+            {ownsRecovery && !gate.changed ? <OrderOutcomeNoticeV2 inSheet /> : null}
 
             {error ? (
               <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="m35-cancel-error">
@@ -461,10 +472,11 @@ export function OrderActionsV2({
               </MerchantButton>
             </div>
           </form>
+          ) : null}
         </MerchantBottomSheet>
       ) : null}
 
-      {error && !cancelSheetOpen ? (
+      {error && !isCancelSheetOpen ? (
         <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="order-action-error">
           {error}
         </p>

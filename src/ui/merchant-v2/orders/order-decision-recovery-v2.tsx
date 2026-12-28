@@ -185,7 +185,7 @@ export function OrderDecisionRecoveryV2({
 
   return (
     <Context.Provider value={gate}>
-      {held && !sheetRecoveryOwner ? <OrderOutcomeNoticeV2 /> : null}
+      {held && (!sheetRecoveryOwner || changed) ? <OrderOutcomeNoticeV2 /> : null}
       {children}
     </Context.Provider>
   );

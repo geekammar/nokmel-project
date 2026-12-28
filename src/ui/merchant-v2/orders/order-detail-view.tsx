@@ -197,9 +197,7 @@ export function OrderDetailView({
         </MerchantNotice>
       ) : null}
       {order.paymentStatus === "wallet_refund_due" ? (
-        <MerchantNotice tone="error" icon="warning" title={v2Copy.refundDueBannerTitle}>
-          {detail.refundDue}
-        </MerchantNotice>
+        <MerchantNotice tone="error" icon="warning" title={v2Copy.refundDueBannerTitle} />
       ) : null}
 
       {lateNext ? renderEvidence(order.payment.lateEvidence) : null}

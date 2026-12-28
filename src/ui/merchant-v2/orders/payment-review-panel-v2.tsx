@@ -79,13 +79,23 @@ export function PaymentReviewPanelV2({
 
   const ownsRecovery = gate.sheetRecoveryOwner === sheetOwnerId;
 
+  const canShowRejectSheet = canReject && !evidence.review;
+  const isRejectSheetOpen = rejectSheetOpen && canShowRejectSheet;
+  const { held: gateHeld, changed: gateChanged, setSheetRecoveryOwner } = gate;
+
   useEffect(() => {
-    if (rejectSheetOpen && gate.held) {
-      gate.setSheetRecoveryOwner(sheetOwnerId);
-    } else if (!rejectSheetOpen && ownsRecovery) {
-      gate.setSheetRecoveryOwner(null);
+    if (isRejectSheetOpen && gateHeld && !gateChanged) {
+      setSheetRecoveryOwner(sheetOwnerId);
+    } else if (ownsRecovery && (!isRejectSheetOpen || gateChanged)) {
+      setSheetRecoveryOwner(null);
     }
-  }, [rejectSheetOpen, gate, sheetOwnerId, ownsRecovery]);
+  }, [isRejectSheetOpen, gateHeld, gateChanged, ownsRecovery, sheetOwnerId, setSheetRecoveryOwner]);
+
+  useEffect(() => {
+    return () => {
+      setSheetRecoveryOwner(null);
+    };
+  }, [setSheetRecoveryOwner]);
 
   function blockVersion() {
     submission.current.blockedVersion = expectedVersion;
@@ -262,7 +272,7 @@ export function PaymentReviewPanelV2({
 
       {!evidence.review && canReview ? (
         <>
-          {!rejectSheetOpen ? (
+          {!isRejectSheetOpen ? (
             <form className={styles.actionForm} onSubmit={submitVerify} data-merchant-v2="m33-verify-form">
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor={reasonId}>
@@ -316,7 +326,7 @@ export function PaymentReviewPanelV2({
 
           {canReject ? (
             <MerchantBottomSheet
-              open={rejectSheetOpen}
+              open={isRejectSheetOpen}
               onClose={() => {
                 if (pending !== null) return;
                 setRejectSheetOpen(false);
@@ -325,13 +335,14 @@ export function PaymentReviewPanelV2({
               title={evidence.late ? v2Copy.rejectLateSheetTitle : v2Copy.rejectSheetTitle}
               closeLabel={v2Copy.rejectSheetClose}
             >
+              {isRejectSheetOpen ? (
               <form className={styles.sheetStack} onSubmit={submitReject} data-merchant-v2="m34-reject-sheet">
                 <MerchantNotice tone="error" icon="warning">
                   {evidence.late ? copy.lateBody : detail.rejectHint}
                   {!evidence.late && inventoryTracking ? ` ${detail.releaseReservation}` : null}
                 </MerchantNotice>
 
-                {ownsRecovery ? <OrderOutcomeNoticeV2 inSheet /> : null}
+                {ownsRecovery && !gate.changed ? <OrderOutcomeNoticeV2 inSheet /> : null}
 
                 {error ? (
                   <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="m34-reject-error">
@@ -387,12 +398,13 @@ export function PaymentReviewPanelV2({
                   </MerchantButton>
                 </div>
               </form>
+              ) : null}
             </MerchantBottomSheet>
           ) : null}
         </>
       ) : null}
 
-      {error && !rejectSheetOpen ? (
+      {error && !isRejectSheetOpen ? (
         <p className={`form-error ${styles.errorText}`} role="alert" data-merchant-v2="m33-review-error">
           {error}
         </p>
