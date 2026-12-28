@@ -13,11 +13,13 @@ export type MerchantSetupStepKey = "identity" | "catalog" | "storefrontBot" | "p
 export type MerchantStorefrontBotState = "connected" | "needs-attention" | "linking" | "unlinked";
 export type MerchantAssistantReadinessState =
   | "unconfigured"
-  | "connecting"
-  | "needs_attention"
-  | "untested"
+  | "creating"
+  | "awaiting_start"
+  | "awaiting_confirm"
+  | "connected_untested"
   | "ready"
-  | "disconnected";
+  | "attention"
+  | "revoked";
 
 export type MerchantDraftHomeModel = {
   kind: "draft";
