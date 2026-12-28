@@ -155,7 +155,6 @@ describe("Carry-over 3.1: M20 stock label honesty", () => {
           storeId="store-1"
           locale={locale}
           storeStatus="active"
-          orderIntakeEnabled
           product={{
             id: "prod-1",
             categoryId: "cat-1",
