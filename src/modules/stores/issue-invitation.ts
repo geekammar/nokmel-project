@@ -131,7 +131,7 @@ async function writeInvitation(
     const { now } = await lockAdminSession(tx, admin, true);
     if (previous) assertPendingInvitation(previous, now);
     const recipient = replacing ? previous : intent;
-    if (!recipient || !isMerchantWriter(recipient.role)) throw new AppError("not_found", 404);
+    if (!recipient || recipient.email === "" || !isMerchantWriter(recipient.role)) throw new AppError("not_found", 404);
     const { email, role } = recipient;
     // Early feedback for the Founder. Acceptance repeats the check under the
     // recipient email lock; another pending invitation alone grants no access.

@@ -8,7 +8,7 @@ import { identityCopy } from "@/i18n/identity";
 import { getSupportLite, listAdministrativeAudit } from "@/modules/founder-read-projections";
 import { getStoreControl } from "@/modules/founder-store-control";
 import { AppError } from "@/modules/identity";
-import { getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
+import { canIssueDiscoveryLink, getStoreForAdmin, listInvitations, listStoreMemberships } from "@/modules/stores";
 import { DisableUserButton } from "@/ui/disable-user-button";
 import { FounderAuditList, type FounderAuditItemView } from "@/ui/founder-audit";
 import { FounderDateTime } from "@/ui/founder-date-time";
@@ -311,7 +311,7 @@ export default async function AdminStorePage({
                 {invitations.map((invitation) => (
                   <li key={invitation.id}>
                     <div>
-                      <span className="entity-title" dir="ltr">{invitation.email}</span>
+                      <span className="entity-title" dir="ltr">{invitation.email || (locale === "ar" ? "رابط دون بريد محدد" : "Link without a fixed email")}</span>
                       <span className="muted">
                         {copy.labels.role[invitation.role]} · {copy.labels.invitationStatus[invitation.status]} ·{" "}
                         <FounderDateTime locale={locale} value={invitation.expiresAt} />
@@ -320,7 +320,7 @@ export default async function AdminStorePage({
                     {invitation.status === "pending" ? (
                       <RevokeInvitationButton
                         invitationId={invitation.id}
-                        targetEmail={invitation.email}
+                        targetEmail={invitation.email || (locale === "ar" ? "رابط دون بريد محدد" : "Link without a fixed email")}
                         targetRoleLabel={copy.labels.role[invitation.role]}
                         locale={locale}
                         csrf={csrf}
@@ -371,6 +371,7 @@ export default async function AdminStorePage({
 
           <InvitationForm
             storeId={store.id}
+            canReplaceWithLink={members.length === 0 && await canIssueDiscoveryLink(db, store.id)}
             pendingInvitations={invitations.filter(({ status }) => status === "pending")}
             locale={locale}
             csrf={csrf}

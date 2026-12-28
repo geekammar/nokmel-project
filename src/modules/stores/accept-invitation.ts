@@ -12,11 +12,12 @@ import {
   isMerchantWriter,
   issueSession,
   lockEmailKey,
+  normalizeEmail,
   verifyPassword,
   type IssuedSession,
 } from "../identity";
 import { checkRecipientProof } from "./invitation-recipient-proof";
-import { isDiscoveryOwnerDraft } from "./discovery-owner-invite";
+import { isDiscoveryLinkInvitation, isDiscoveryOwnerDraft } from "./discovery-invitation-mode";
 import { assertStoreName } from "./validation";
 import { assertPendingInvitation } from "./issue-invitation";
 import type { MemberRole } from "./validation";
@@ -40,7 +41,7 @@ function isUniqueViolation(error: unknown): boolean {
 
 export async function acceptInvitation(
   db: Database,
-  input: { token: unknown; password: unknown; verificationCode: unknown; storeName?: unknown },
+  input: { token: unknown; password: unknown; verificationCode?: unknown; storeName?: unknown; email?: unknown },
 ): Promise<AcceptedInvitation> {
   const token = assertOpaqueToken(input.token, "token");
   const password = assertPassword(input.password);
@@ -48,15 +49,18 @@ export async function acceptInvitation(
 
   try {
     const result = await db.transaction(async (tx) => {
-      const [recipient] = await tx.select({ email: invitations.email, storeId: invitations.storeId, creatorId: stores.createdBy }).from(invitations)
+      const [recipient] = await tx.select({ id: invitations.id, email: invitations.email, role: invitations.role, createdBy: invitations.createdBy, storeId: invitations.storeId, creatorId: stores.createdBy }).from(invitations)
         .innerJoin(stores, eq(stores.id, invitations.storeId)).where(eq(invitations.tokenHash, tokenHash));
       if (!recipient) throw new AppError("invitation_invalid", 404);
+      const linkOnly = await isDiscoveryLinkInvitation(tx, recipient);
+      if (recipient.email === "" && !linkOnly) throw new AppError("invitation_invalid", 404);
+      const email = linkOnly ? normalizeEmail(input.email) : recipient.email;
       // Serialize this normalized email against the operator account recovery
       // and bootstrap paths before any availability check or insert.
-      await lockEmailKey(tx, recipient.email);
+      await lockEmailKey(tx, email);
       // Match admin mutation order: account before invitation. In particular
       // an invite addressed to a founder cannot deadlock their revoke request.
-      const [existingUser] = await tx.select().from(users).where(eq(users.email, recipient.email)).for("update");
+      const [existingUser] = await tx.select().from(users).where(eq(users.email, email)).for("update");
       if (existingUser?.isPlatformAdmin) throw new AppError("forbidden", 403);
 
       // For the self-setup workspace, take the store lock before the invitation
@@ -69,6 +73,7 @@ export async function acceptInvitation(
           id: invitations.id,
           storeId: invitations.storeId,
           email: invitations.email,
+          createdBy: invitations.createdBy,
           role: invitations.role,
           expiresAt: invitations.expiresAt,
           acceptedAt: invitations.acceptedAt,
@@ -83,8 +88,9 @@ export async function acceptInvitation(
         throw new AppError("invitation_invalid", 404);
       }
       assertPendingInvitation(invitation, await databaseTime(tx));
-      const proof = await checkRecipientProof(tx, invitation, input.verificationCode);
-      if (!proof.valid) {
+      if (linkOnly !== await isDiscoveryLinkInvitation(tx, invitation)) throw new AppError("invitation_invalid", 404);
+      const proof = linkOnly ? null : await checkRecipientProof(tx, invitation, input.verificationCode);
+      if (proof && !proof.valid) {
         await proof.recordFailure();
         return new AppError("invitation_proof_invalid", 403);
       }
@@ -96,6 +102,10 @@ export async function acceptInvitation(
         .limit(1);
       if (!store) throw new AppError("invitation_invalid", 404);
       const selfSetup = invitation.role === "owner" && await isDiscoveryOwnerDraft(tx, store.id, store.createdBy);
+      if (linkOnly && !selfSetup) throw new AppError("invitation_invalid", 404);
+      // A bearer link never grants access to an existing account, even if the
+      // submitted email or password is correct. Legacy recipient proof remains unchanged.
+      if (linkOnly && existingUser) throw new AppError("conflict", 409);
       let name = store.name;
       if (selfSetup) {
         if (store.status !== "draft") throw new AppError("store_inactive", 409);
@@ -108,7 +118,7 @@ export async function acceptInvitation(
       if (existingUser) {
         const valid = await verifyPassword(existingUser.passwordHash, password);
         if (!valid) {
-          await proof.recordFailure();
+          await proof?.recordFailure();
           return new AppError("invalid_credentials", 401);
         }
         if (existingUser.status !== "active") throw new AppError("account_disabled", 403);
@@ -124,7 +134,7 @@ export async function acceptInvitation(
       } else {
         const [created] = await tx
           .insert(users)
-          .values({ email: invitation.email, passwordHash, createdAt: writeStartedAt, updatedAt: writeStartedAt })
+          .values({ email, passwordHash, createdAt: writeStartedAt, updatedAt: writeStartedAt })
           .returning({ id: users.id, email: users.email, isPlatformAdmin: users.isPlatformAdmin });
         user = created;
       }
@@ -169,7 +179,7 @@ export async function acceptInvitation(
 
       await tx.delete(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, invitation.id));
       const session = await issueSession(tx, user.id, now);
-      await appendAdministrativeAudit(tx, {
+      if (!linkOnly) await appendAdministrativeAudit(tx, {
         action: "invitation.verify_recipient", actorUserId: user.id, targetId: invitation.id,
         storeId: store.id, outcome: "succeeded", reason: "routine",
       });

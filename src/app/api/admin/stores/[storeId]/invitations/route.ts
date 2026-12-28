@@ -4,7 +4,7 @@ import { isLocale } from "@/i18n/locale";
 import { apiError, apiJson } from "@/http/api-response";
 import { assertSameOrigin, assertSessionCsrf, readJsonObject } from "@/http/request";
 import { AppError, authenticateSession, requireFreshPlatformAdmin, requirePlatformAdmin } from "@/modules/identity";
-import { issueInvitation, prepareInvitationRecipient, reissueInvitation } from "@/modules/stores";
+import { issueDiscoveryLinkInvitation, issueInvitation, prepareInvitationRecipient, reissueInvitation } from "@/modules/stores";
 import { SESSION_COOKIE } from "@/shared/cookies";
 
 export async function POST(
@@ -39,7 +39,11 @@ export async function POST(
       || preparing && (reissuing || input.ttlHours !== undefined)) {
       throw new AppError("invalid_input", 400);
     }
-    const result = preparing
+    const linkOnly = body.linkOnly === true;
+    if (linkOnly && (!reissuing || preparing || body.email !== undefined || body.role !== undefined)) throw new AppError("invalid_input", 400);
+    const result = linkOnly
+      ? await issueDiscoveryLinkInvitation(db, principal, { ...input, previousInvitationId: body.previousInvitationId })
+      : preparing
       ? await prepareInvitationRecipient(db, principal, { ...input, invitationId: body.prepareRecipientFor })
       : reissuing
         ? await reissueInvitation(db, principal, { ...input, invitationId: body.previousInvitationId })

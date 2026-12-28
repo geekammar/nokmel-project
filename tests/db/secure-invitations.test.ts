@@ -11,7 +11,7 @@ import {
 import type { Database } from "../../src/db/types";
 import { bootstrapFirstAdmin, generateOpaqueToken, hashToken, hashPassword, authenticateSession } from "../../src/modules/identity";
 import {
-  acceptInvitation, createDraftStore, inspectInvitation, inviteDiscoveryOwner, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
+  acceptInvitation, createDraftStore, inspectInvitation, inviteDiscoveryOwner, issueDiscoveryLinkInvitation, issueInvitation, prepareInvitationRecipient, reissueInvitation, revokeInvitation,
 } from "../../src/modules/stores";
 import { ensureStagingInviteEnrollment, pendingStagingInviteEnrollment } from "../../src/modules/channels/staging-invite-enrollment";
 import { launchDiscoveryStore, changeStoreControl } from "../../src/modules/founder-store-control";
@@ -433,4 +433,65 @@ test.each(["staging", "production"] as const)("Discovery %s one-step invitation,
     await expect(inviteDiscoveryOwner(db,principal,{email,operationKey:randomUUID()})).rejects.toMatchObject({code:"starter_store_limit"});
     expect((await db.select().from(stores)).length).toBe(2); // setup's old store + accepted store; failed invitation rolled back.
   }finally{vi.unstubAllEnvs();}
+});
+
+
+test.each(["staging", "production"] as const)("Discovery %s link-only invitation creates a fresh account; replacement revokes the old code and keeps the same draft", async (environment) => {
+  const { principal } = await setup();
+  if (environment === "staging") {
+    useDiscoveryStage();
+    vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+  } else {
+    for (const [key, value] of Object.entries({
+      NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "production", NOKMEL_STAGING_ACCESS_ENABLED: "false",
+      RENDER_SERVICE_ID: "srv-production123", NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID: "srv-production123",
+      APP_ORIGIN: "https://production.example.test", NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN: "https://production.example.test",
+      NOKMEL_PRODUCTION_DISCOVERY_ENABLED: "true",
+    })) vi.stubEnv(key, value);
+  }
+  try {
+    const old = await inviteDiscoveryOwner(db, principal, { email, operationKey: randomUUID() });
+    const key = randomUUID();
+    const link = await issueDiscoveryLinkInvitation(db, principal, {
+      storeId: old.store.id, previousInvitationId: old.invitation.id, operationKey: key,
+    });
+    expect(link.verificationCode).toBeNull();
+    expect(await inspectInvitation(db, link.token)).toMatchObject({ linkOnly: true, selfSetup: true, email: "", accountExists: false });
+    await expect(inspectInvitation(db, old.token)).rejects.toMatchObject({ code: "invitation_revoked" });
+    await expect(issueDiscoveryLinkInvitation(db, principal, { storeId: old.store.id, previousInvitationId: old.invitation.id, operationKey: key })).resolves.toMatchObject({ replayed: true, token: null });
+    await expect(acceptInvitation(db, { token: link.token, password, storeName: "New shop" })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(acceptInvitation(db, { token: link.token, password, email: "invitation-founder@example.test", storeName: "New shop" })).rejects.toMatchObject({ code: "forbidden" });
+    const accepted = await acceptInvitation(db, { token: link.token, password, email: "selected@example.test", storeName: "New shop" });
+    expect(accepted.user.email).toBe("selected@example.test");
+    expect(accepted.store).toEqual({ id: old.store.id, name: "New shop" });
+    expect(await db.select().from(stores).where(eq(stores.id, old.store.id))).toMatchObject([{ status: "draft" }]);
+    await expect(acceptInvitation(db, { token: link.token, password, email: "another@example.test", storeName: "Other" })).rejects.toMatchObject({ code: "invitation_used" });
+    const audit = await db.select().from(administrativeAuditEvents).where(eq(administrativeAuditEvents.targetId, link.invitation.id));
+    expect(audit.map(event => event.action)).not.toContain("invitation.verify_recipient");
+    expect(audit.map(event => event.action)).toContain("invitation.accept");
+    const other = await inviteDiscoveryOwner(db, principal, { operationKey: randomUUID() });
+    await expect(acceptInvitation(db, { token: other.token, password, email: "selected@example.test", storeName: "Duplicate" })).rejects.toMatchObject({ code: "conflict" });
+    const expired = await inviteDiscoveryOwner(db, principal, { operationKey: randomUUID() });
+    await db.update(invitations).set({ expiresAt: new Date(0) }).where(eq(invitations.id, expired.invitation.id));
+    await expect(acceptInvitation(db, { token: expired.token, password, email: "expired@example.test", storeName: "Expired" })).rejects.toMatchObject({ code: "invitation_expired" });
+    await revokeInvitation(db, principal, other.invitation.id);
+    await expect(acceptInvitation(db, { token: other.token, password, email: "other@example.test", storeName: "Revoked" })).rejects.toMatchObject({ code: "invitation_revoked" });
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test("Discovery bearer links are single use even with different emails and fail closed without their durable marker", async () => {
+  const { principal } = await setup();
+  useDiscoveryStage();
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+  try {
+    const issued = await inviteDiscoveryOwner(db, principal, { operationKey: randomUUID() });
+    const claimed = await Promise.allSettled(["one@example.test", "two@example.test"].map(email =>
+      acceptInvitation(db, { token: issued.token, password, email, storeName: "Claimed" })));
+    expect(claimed.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(await db.select().from(memberships).where(eq(memberships.storeId, issued.store.id))).toHaveLength(1);
+    const unmarked = await inviteDiscoveryOwner(db, principal, { operationKey: randomUUID() });
+    await db.delete(operationKeys).where(and(eq(operationKeys.operation, "discovery.owner.invitation.link"), eq(operationKeys.key, unmarked.invitation.id)));
+    await expect(inspectInvitation(db, unmarked.token)).rejects.toMatchObject({ code: "invitation_invalid" });
+    await expect(acceptInvitation(db, { token: unmarked.token, password, email: "bad@example.test", storeName: "Bad" })).rejects.toMatchObject({ code: "invitation_invalid" });
+  } finally { vi.unstubAllEnvs(); }
 });

@@ -3,7 +3,7 @@ import type { Database } from "@/db/types";
 import { invitations, stores, users } from "@/db/schema";
 import { AppError, assertOpaqueToken, hashToken, isMerchantWriter } from "../identity";
 
-import { isDiscoveryOwnerDraft } from "./discovery-owner-invite";
+import { isDiscoveryLinkInvitation, isDiscoveryOwnerDraft } from "./discovery-invitation-mode";
 import type { InvitableMerchantRole } from "./validation";
 
 export type InvitationInspection = {
@@ -15,6 +15,7 @@ export type InvitationInspection = {
   expiresAt: Date;
   accountExists: boolean;
   selfSetup?: boolean;
+  linkOnly?: boolean;
 };
 
 export async function inspectInvitation(
@@ -28,6 +29,7 @@ export async function inspectInvitation(
       storeId: invitations.storeId,
       storeName: stores.name,
       creatorId: stores.createdBy,
+      createdBy: invitations.createdBy,
       email: invitations.email,
       role: invitations.role,
       expiresAt: invitations.expiresAt,
@@ -45,7 +47,11 @@ export async function inspectInvitation(
   if (row.acceptedAt) throw new AppError("invitation_used", 409);
   if (row.expired) throw new AppError("invitation_expired", 410);
 
-  const [account] = await db
+  const linkOnly = await isDiscoveryLinkInvitation(db, row);
+  if (row.email === "" && !linkOnly) throw new AppError("invitation_invalid", 404);
+  const selfSetup = row.role === "owner" && await isDiscoveryOwnerDraft(db, row.storeId, row.creatorId);
+  if (linkOnly && !selfSetup) throw new AppError("invitation_invalid", 404);
+  const [account] = linkOnly ? [] : await db
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, row.email))
@@ -59,6 +65,7 @@ export async function inspectInvitation(
     role: row.role,
     expiresAt: row.expiresAt,
     accountExists: Boolean(account),
-    ...(row.role === "owner" && await isDiscoveryOwnerDraft(db, row.storeId, row.creatorId) ? { selfSetup: true } : {}),
+    ...(selfSetup ? { selfSetup: true } : {}),
+    ...(linkOnly ? { linkOnly: true } : {}),
   };
 }
