@@ -41,13 +41,29 @@ type StatusResponse = {
   conversation: ConversationDto;
 };
 
-type Submission = { text: string; parentId: string; operationKey: string };
-type ReplyDraft = { text: string; replyToId: string | null; attempt: Submission | null };
+type Submission = {
+  text: string;
+  parentId: string;
+  operationKey: string;
+  uncertain?: boolean;
+  errorCode?: string;
+};
+
+type ReplyDraft = {
+  text: string;
+  replyToId: string | null;
+  lockedParentId?: string | null;
+  attempt: Submission | null;
+};
 
 type Action = "send" | "retryDelivery" | "close" | "reopen" | "older" | "refresh";
 type HistoryPosition = "latest" | { element: Element; offset: number };
 
 const REPLY_MAX_LENGTH = 1500;
+
+function isUncertainSaveCode(code: string): boolean {
+  return code === "network" || code === "internal";
+}
 
 function truncate(value: string, limit: number): string {
   const trimmed = value.replace(/\s+/gu, " ").trim();
@@ -78,7 +94,7 @@ function replyNotice(
 
 /**
  * Unified Merchant V2 conversation thread covering M38 (Product), M39 (Order/Cart/Store),
- * M40 (Delivery Failure & Unknown Outcome), and M41 (Closed Conversation).
+ * M40 (Uncertain Save Recovery, Delivery Failure & Unknown Outcome), and M41 (Closed Conversation).
  */
 export function ConversationThreadV2({
   locale,
@@ -119,6 +135,14 @@ export function ConversationThreadV2({
   const [retained] = useState(() => (initialReadOnly ? undefined : slot.read()));
   const [draft, setDraft] = useState(retained?.text ?? "");
   const [replyToId, setReplyToId] = useState<string | null>(retained?.replyToId ?? null);
+  const [lockedParentId, setLockedParentId] = useState<string | null>(
+    retained?.lockedParentId ?? retained?.attempt?.parentId ?? retained?.replyToId ?? null,
+  );
+  const [uncertainAttempt, setUncertainAttempt] = useState<Submission | null>(
+    retained?.attempt?.uncertain ? retained.attempt : null,
+  );
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [blockedHint, setBlockedHint] = useState<string | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<{ action: Action; text: string; messageId?: string } | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "info" | "warning"; text: string } | null>(null);
@@ -128,6 +152,7 @@ export function ConversationThreadV2({
   const submission = useRef<Submission | null>(retained?.attempt ?? null);
   const retryRequests = useRef(new Map<string, string>());
   const textarea = useRef<HTMLTextAreaElement | null>(null);
+  const recoveryRef = useRef<HTMLElement | null>(null);
   const history = useRef<HTMLDivElement | null>(null);
   const position = useRef<HistoryPosition | null>("latest");
   const statusButton = useRef<HTMLButtonElement | null>(null);
@@ -137,8 +162,18 @@ export function ConversationThreadV2({
   const closed = conversation.status === "closed";
   const canWrite = !readOnly && !closed;
   const byId = new Map(messages.map((message) => [message.id, message]));
+  const latestMessageId = messages[messages.length - 1]?.id ?? null;
   const replyTarget = replyToId ? byId.get(replyToId) : null;
-  const parentId = replyToId ?? messages[messages.length - 1]?.id ?? null;
+  const pinnedTarget = !replyToId && lockedParentId ? byId.get(lockedParentId) : null;
+  const parentId = uncertainAttempt?.parentId ?? replyToId ?? lockedParentId ?? latestMessageId;
+  const uncertainTarget = uncertainAttempt ? byId.get(uncertainAttempt.parentId) : null;
+  const showPinnedNotice =
+    !uncertainAttempt &&
+    !replyToId &&
+    Boolean(lockedParentId) &&
+    Boolean(latestMessageId) &&
+    lockedParentId !== latestMessageId;
+
   const baseUrl = `/api/stores/${storeId}/conversations/${conversation.id}`;
   const buyer = conversationBuyerLabel(conversation, copy);
   const historyError = error?.action === "older" || error?.action === "refresh";
@@ -191,6 +226,7 @@ export function ConversationThreadV2({
           ? copy.detail.olderError
           : errorMessage(copy.errors, code);
     setError({ action, text, messageId });
+    return code;
   }
 
   function begin(action: Action) {
@@ -198,6 +234,7 @@ export function ConversationThreadV2({
     setPending(action);
     setError(null);
     setNotice(null);
+    setBlockedHint(null);
     setHistoryNotice("");
   }
 
@@ -208,63 +245,166 @@ export function ConversationThreadV2({
 
   function resetSubmission() {
     submission.current = null;
+    setUncertainAttempt(null);
+    setConfirmAbandon(false);
   }
 
-  function retain(text: string, target: string | null) {
-    if (text.length) slot.write({ text, replyToId: target, attempt: submission.current });
-    else slot.clear();
+  function retain(text: string, target: string | null, locked: string | null) {
+    if (text.length || submission.current?.uncertain) {
+      slot.write({ text, replyToId: target, lockedParentId: locked, attempt: submission.current });
+    } else {
+      slot.clear();
+    }
   }
 
   function changeDraft(value: string) {
     if (busy.current) return;
+    if (submission.current?.uncertain) {
+      setBlockedHint(v2Copy.uncertainSaveBlockedEditNotice);
+      recoveryRef.current?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setBlockedHint(null);
     setDraft(value);
-    if (submission.current?.text !== value.trim()) resetSubmission();
-    retain(value, replyToId);
+    let nextLocked = lockedParentId;
+    if (value.trim().length > 0 && !nextLocked) {
+      nextLocked = replyToId ?? latestMessageId;
+    } else if (value.length === 0 && !replyToId) {
+      nextLocked = null;
+    }
+    setLockedParentId(nextLocked);
+    if (submission.current && submission.current.text !== value.trim()) {
+      resetSubmission();
+    }
+    retain(value, replyToId, nextLocked);
     setError(null);
     setNotice(null);
   }
 
   function chooseReply(message: MessageDto) {
     if (busy.current) return;
+    if (submission.current?.uncertain) {
+      setBlockedHint(v2Copy.uncertainSaveBlockedParentNotice);
+      recoveryRef.current?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setBlockedHint(null);
     if ((submission.current?.parentId ?? replyToId) !== message.id) resetSubmission();
     setReplyToId(message.id);
-    retain(draft, message.id);
+    setLockedParentId(message.id);
+    retain(draft, message.id, message.id);
     setError(null);
     setNotice(null);
     textarea.current?.focus();
   }
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function cancelReplyTarget() {
+    if (busy.current) return;
+    if (submission.current?.uncertain) {
+      setBlockedHint(v2Copy.uncertainSaveBlockedParentNotice);
+      recoveryRef.current?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setBlockedHint(null);
+    setReplyToId(null);
+    setLockedParentId(null);
+    resetSubmission();
+    retain(draft, null, null);
+    textarea.current?.focus();
+  }
+
+  function switchToLatestParent() {
+    if (busy.current) return;
+    if (submission.current?.uncertain) {
+      setBlockedHint(v2Copy.uncertainSaveBlockedParentNotice);
+      return;
+    }
+    setBlockedHint(null);
+    setReplyToId(null);
+    setLockedParentId(latestMessageId);
+    resetSubmission();
+    retain(draft, null, latestMessageId);
+    textarea.current?.focus();
+  }
+
+  function abandonUncertainAttempt() {
+    if (busy.current) return;
+    resetSubmission();
+    setBlockedHint(null);
+    setError(null);
+    setNotice(null);
+    retain(draft, replyToId, lockedParentId);
+    textarea.current?.focus();
+  }
+
+  function dismissUnavailableAttempt() {
+    if (busy.current) return;
+    resetSubmission();
+    setBlockedHint(null);
+    setError(null);
+    setDraft("");
+    setReplyToId(null);
+    setLockedParentId(null);
+    slot.clear();
+  }
+
+  async function executeSend() {
     if (!navigator.onLine || busy.current || !canWrite) return;
-    const text = draft.trim();
+    const activeAttempt = submission.current;
+    const text = activeAttempt?.uncertain ? activeAttempt.text : draft.trim();
+    const targetParent = activeAttempt?.uncertain ? activeAttempt.parentId : parentId;
     if (!text) {
       setError({ action: "send", text: copy.errors.text_required });
       return;
     }
-    if (!parentId) {
+    if (!targetParent) {
       setError({ action: "send", text: copy.errors.internal });
       return;
     }
     begin("send");
-    submission.current ??= { text, parentId, operationKey: crypto.randomUUID() };
-    retain(draft, replyToId);
+    const locked = activeAttempt?.uncertain ? activeAttempt.parentId : targetParent;
+    setLockedParentId(locked);
+    submission.current = activeAttempt?.uncertain
+      ? activeAttempt
+      : activeAttempt ?? { text, parentId: targetParent, operationKey: crypto.randomUUID() };
+    const payload = {
+      text: submission.current.text,
+      parentId: submission.current.parentId,
+      operationKey: submission.current.operationKey,
+    };
     const submittedKey = submission.current.operationKey;
+    retain(draft, replyToId, locked);
     try {
-      const result = await postJson<SendResponse>(`${baseUrl}/messages`, submission.current, { csrf });
+      const result = await postJson<SendResponse>(`${baseUrl}/messages`, payload, { csrf });
       setConversation(result.conversation);
       mergeHistory([result.message], true);
       if (slot.read()?.attempt?.operationKey === submittedKey) slot.clear();
       setDraft("");
       setReplyToId(null);
+      setLockedParentId(null);
       resetSubmission();
       setNotice(replyNotice(result.message, copy));
     } catch (caught) {
-      // Preserve draft + operationKey + parentId for safe idempotent retry.
-      fail("send", caught);
+      const code = fail("send", caught);
+      if (isUncertainSaveCode(code) && submission.current) {
+        const uncertain: Submission = { ...submission.current, uncertain: true, errorCode: code };
+        submission.current = uncertain;
+        setUncertainAttempt(uncertain);
+        setConfirmAbandon(false);
+        retain(draft, replyToId, uncertain.parentId);
+      } else if (!submission.current?.uncertain && code !== "offline_before_send") {
+        // Confirmed server rejection before save — keep draft editable and clear stale key.
+        resetSubmission();
+        retain(draft, replyToId, locked);
+      }
     } finally {
       finish();
     }
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void executeSend();
   }
 
   async function retryDelivery(message: MessageDto) {
@@ -348,6 +488,7 @@ export function ConversationThreadV2({
       setBuyerRouteReady(page.readiness.buyerReply.status === "ready");
       setAvailability({ readOnly: page.readOnly, readOnlyReason: page.readOnlyReason });
       setHistoryNotice(copy.detail.historyUpdated);
+      // Never infer uncertain reply save success from refreshed message text.
     } catch (caught) {
       fail("refresh", caught);
     } finally {
@@ -384,6 +525,120 @@ export function ConversationThreadV2({
     }
   }
 
+  const uncertainRecoveryBlock =
+    uncertainAttempt !== null ? (
+      <section
+        ref={recoveryRef}
+        className={`state-message state-message-error ${styles.recoveryPanel}`}
+        role="alert"
+        data-merchant-v2="m40-uncertain-save-recovery"
+      >
+        <div className={styles.recoveryHeader}>
+          <MerchantIcon name="warning" size={18} />
+          <h3 className={styles.recoveryTitle}>{v2Copy.uncertainSaveTitle}</h3>
+        </div>
+        <p className={styles.recoveryBody}>
+          {canWrite
+            ? `${error?.action === "send" ? `${error.text} ` : ""}${v2Copy.uncertainSaveBody}`
+            : v2Copy.uncertainSaveUnavailableNotice}
+        </p>
+        <div className={styles.recoveryMeta}>
+          <span className={styles.recoveryMetaLabel}>{v2Copy.uncertainSaveOriginalLabel}:</span>{" "}
+          <bdi dir="auto">{truncate(uncertainAttempt.text, 120)}</bdi>
+          {uncertainTarget ? (
+            <>
+              {" · "}
+              <span className={styles.recoveryMetaLabel}>{copy.composer.replyTo}:</span>{" "}
+              <bdi dir="auto">{truncate(uncertainTarget.text, 60)}</bdi>
+            </>
+          ) : null}
+        </div>
+        {canWrite ? (
+          <>
+            <p className={styles.recoveryNote}>{v2Copy.uncertainSaveRetryNote}</p>
+            {confirmAbandon ? (
+              <div className={styles.abandonConfirm} data-merchant-v2="m40-abandon-confirm-box">
+                <p className={styles.recoveryTitle}>{v2Copy.uncertainSaveAbandonConfirmTitle}</p>
+                <p className={styles.recoveryBody}>{v2Copy.uncertainSaveAbandonConfirmBody}</p>
+                <div className={styles.recoveryActions}>
+                  <MerchantButton
+                    variant="destructive"
+                    compact
+                    onClick={abandonUncertainAttempt}
+                    data-merchant-v2="m40-uncertain-abandon-confirm"
+                  >
+                    {v2Copy.uncertainSaveAbandonConfirmAction}
+                  </MerchantButton>
+                  <MerchantButton
+                    variant="secondary"
+                    compact
+                    onClick={() => setConfirmAbandon(false)}
+                    data-merchant-v2="m40-uncertain-abandon-cancel"
+                  >
+                    {v2Copy.uncertainSaveAbandonCancelAction}
+                  </MerchantButton>
+                </div>
+              </div>
+            ) : (
+              <div className={styles.recoveryActions}>
+                <MerchantButton
+                  variant="primary"
+                  compact
+                  onClick={() => void executeSend()}
+                  aria-disabled={!online || pending !== null}
+                  aria-busy={pending === "send"}
+                  data-merchant-v2="m40-uncertain-retry"
+                >
+                  {pending === "send" ? copy.composer.sending : v2Copy.uncertainSaveRetryAction}
+                </MerchantButton>
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  onClick={() => void refresh()}
+                  aria-disabled={pending !== null}
+                  aria-busy={pending === "refresh"}
+                  data-merchant-v2="m40-uncertain-refresh"
+                >
+                  {pending === "refresh" ? copy.detail.refreshing : v2Copy.uncertainSaveRefreshAction}
+                </MerchantButton>
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  onClick={() => setConfirmAbandon(true)}
+                  aria-disabled={pending !== null}
+                  data-merchant-v2="m40-uncertain-abandon"
+                >
+                  {v2Copy.uncertainSaveAbandonAction}
+                </MerchantButton>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className={styles.recoveryActions}>
+            <MerchantButton
+              variant="secondary"
+              compact
+              onClick={() => void refresh()}
+              aria-disabled={pending !== null}
+              aria-busy={pending === "refresh"}
+              data-merchant-v2="m40-uncertain-refresh"
+            >
+              {pending === "refresh" ? copy.detail.refreshing : v2Copy.uncertainSaveRefreshAction}
+            </MerchantButton>
+            <MerchantButton
+              variant="secondary"
+              compact
+              onClick={dismissUnavailableAttempt}
+              aria-disabled={pending !== null}
+              data-merchant-v2="m40-uncertain-dismiss"
+            >
+              {v2Copy.uncertainSaveDismissAction}
+            </MerchantButton>
+          </div>
+        )}
+      </section>
+    ) : null;
+
   return (
     <div
       className={`conversation-thread ${styles.threadShell}`}
@@ -392,26 +647,105 @@ export function ConversationThreadV2({
     >
       <section className={styles.historyCard} aria-labelledby="thread-history-title">
         <div className={styles.historyToolbar}>
-          <h2 id="thread-history-title" className={styles.sectionTitle}>
-            {copy.detail.historyTitle}
-          </h2>
-          <div className="conversation-toolbar-state">
-            <ConversationStateBadgeV2 status={conversation.status} copy={copy} />
+          <div className={styles.toolbarStateGroup}>
+            <h2 id="thread-history-title" className={styles.srOnly}>
+              {copy.detail.historyTitle}
+            </h2>
+            <div className="conversation-toolbar-state">
+              <ConversationStateBadgeV2 status={conversation.status} copy={copy} />
+            </div>
+            <time className={styles.toolbarTime} dateTime={conversation.lastActivityAt}>
+              {formatConversationTime(conversation.lastActivityAt, locale)}
+            </time>
           </div>
-          {canWrite ? (
-            <MerchantButton
-              variant="secondary"
-              compact
-              onClick={() => textarea.current?.focus()}
-              data-merchant-v2="thread-jump-reply"
+          <div className={styles.toolbarActions}>
+            {nextCursor || initialNextCursor ? (
+              <MerchantButton
+                variant="ghost"
+                compact
+                onClick={loadOlder}
+                aria-disabled={pending !== null || !nextCursor}
+                aria-busy={pending === "older"}
+                aria-label={copy.detail.loadOlder}
+                data-merchant-v2="thread-load-older"
+              >
+                {pending === "older"
+                  ? copy.detail.olderLoading
+                  : nextCursor
+                    ? copy.detail.loadOlder
+                    : copy.detail.noOlder}
+              </MerchantButton>
+            ) : null}
+            <button
+              type="button"
+              className={styles.toolbarIconBtn}
+              onClick={refresh}
+              disabled={pending !== null}
+              aria-busy={pending === "refresh"}
+              aria-label={copy.detail.refresh}
+              title={copy.detail.refresh}
+              data-merchant-v2="thread-refresh"
             >
-              {copy.composer.label}
-            </MerchantButton>
-          ) : null}
+              <MerchantIcon name="refresh" size={18} />
+            </button>
+            <button
+              type="button"
+              className={styles.toolbarIconBtn}
+              onClick={() => {
+                const viewport = history.current;
+                if (viewport) {
+                  viewport.scrollTop = viewport.scrollHeight;
+                  viewport.focus();
+                  viewport.scrollIntoView({ block: "nearest" });
+                }
+              }}
+              aria-label={copy.detail.latest}
+              title={copy.detail.latest}
+              data-merchant-v2="thread-jump-latest"
+            >
+              <MerchantIcon name="arrowDown" size={18} />
+            </button>
+            {canWrite ? (
+              <button
+                type="button"
+                className={styles.toolbarIconBtn}
+                onClick={() => textarea.current?.focus()}
+                aria-label={copy.composer.label}
+                title={copy.composer.label}
+                data-merchant-v2="thread-jump-reply"
+              >
+                <MerchantIcon name="conversations" size={18} />
+              </button>
+            ) : null}
+            {!readOnly ? (
+              <MerchantButton
+                ref={statusButton}
+                variant="ghost"
+                compact
+                onClick={() => changeStatus(closed ? "reopen" : "close")}
+                aria-disabled={!online || pending !== null}
+                aria-busy={pending === "close" || pending === "reopen"}
+                data-merchant-v2="thread-toggle-status"
+              >
+                {closed
+                  ? pending === "reopen"
+                    ? copy.actions.reopening
+                    : copy.actions.reopen
+                  : pending === "close"
+                    ? copy.actions.closing
+                    : copy.actions.close}
+              </MerchantButton>
+            ) : null}
+          </div>
         </div>
 
         {readOnly ? (
-          <MerchantNotice className={`form-notice ${styles.noticeIsolate}`} tone="warning" icon="lock" data-merchant-v2="thread-readonly-notice">
+          <MerchantNotice
+            className={`form-notice ${styles.noticeIsolate}`}
+            tone="warning"
+            icon="lock"
+            data-merchant-v2="thread-readonly-notice"
+          >
             {readOnlyReason === "viewer"
               ? copy.viewerReadOnly
               : readOnlyReason === "draft"
@@ -420,11 +754,13 @@ export function ConversationThreadV2({
           </MerchantNotice>
         ) : null}
 
-        <div role="status" className={styles.noteText}>
-          {historyNotice}
-        </div>
+        {historyNotice ? (
+          <div role="status" className={styles.historyStatusLine}>
+            {historyNotice}
+          </div>
+        ) : null}
         {historyError ? (
-          <MerchantNotice tone="error" icon="error">
+          <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
             {error.text}
           </MerchantNotice>
         ) : null}
@@ -524,7 +860,7 @@ export function ConversationThreadV2({
                     ) : null}
 
                     {error?.action === "retryDelivery" && error.messageId === message.id ? (
-                      <MerchantNotice tone="error" icon="error">
+                      <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
                         {error.text}
                       </MerchantNotice>
                     ) : null}
@@ -545,7 +881,7 @@ export function ConversationThreadV2({
           {notice.text}
         </MerchantNotice>
       ) : null}
-      {error && !historyError && error.action !== "retryDelivery" ? (
+      {error && !historyError && error.action !== "retryDelivery" && !uncertainAttempt ? (
         <MerchantNotice
           className={`state-message state-message-error ${styles.noticeIsolate}`}
           tone="error"
@@ -555,6 +891,18 @@ export function ConversationThreadV2({
           {error.text}
         </MerchantNotice>
       ) : null}
+      {blockedHint ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          data-merchant-v2="m40-blocked-edit-notice"
+        >
+          {blockedHint}
+        </MerchantNotice>
+      ) : null}
+
+      {uncertainRecoveryBlock}
 
       {readOnly ? null : closed ? (
         <section
@@ -562,21 +910,24 @@ export function ConversationThreadV2({
           aria-labelledby="composer-closed-title"
           data-merchant-v2="m41-closed-conversation"
         >
-          <h2 id="composer-closed-title" className={styles.sectionTitle}>
-            {copy.composer.reopenToReply}
-          </h2>
-          <MerchantNotice tone="info" icon="lock">
+          <div className={styles.closedHeaderRow}>
+            <h2 id="composer-closed-title" className={styles.sectionTitle}>
+              {copy.composer.reopenToReply}
+            </h2>
+            <MerchantButton
+              variant="primary"
+              compact
+              onClick={() => changeStatus("reopen", true)}
+              aria-disabled={!online || pending !== null}
+              aria-busy={pending === "reopen"}
+              data-merchant-v2="m41-reopen-button"
+            >
+              {pending === "reopen" ? copy.actions.reopening : copy.actions.reopen}
+            </MerchantButton>
+          </div>
+          <MerchantNotice className={styles.noticeIsolate} tone="info" icon="lock">
             {copy.composer.closedNotice} {v2Copy.closedHistoryNote}
           </MerchantNotice>
-          <MerchantButton
-            variant="primary"
-            onClick={() => changeStatus("reopen", true)}
-            aria-disabled={!online || pending !== null}
-            aria-busy={pending === "reopen"}
-            data-merchant-v2="m41-reopen-button"
-          >
-            {pending === "reopen" ? copy.actions.reopening : copy.actions.reopen}
-          </MerchantButton>
         </section>
       ) : (
         <form
@@ -585,28 +936,19 @@ export function ConversationThreadV2({
           data-testid="conversation-composer"
           data-merchant-v2="conversation-composer"
         >
-          <div className={styles.composerHeader}>
-            <label className={styles.composerLabel} htmlFor="conversation-reply">
-              {copy.composer.label}
-            </label>
-            <span className={styles.charCount} dir="ltr">
-              {draft.length} / {REPLY_MAX_LENGTH}
-            </span>
-          </div>
-
           {!online ? (
-            <MerchantNotice tone="warning" icon="warning" data-merchant-v2="composer-offline-notice">
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning" data-merchant-v2="composer-offline-notice">
               {v2Copy.offlineComposerHint}
             </MerchantNotice>
           ) : null}
 
           {replyToId ? (
             <div className={`reply-context ${styles.replyChip}`} data-merchant-v2="composer-reply-context">
-              <span>
+              <span className={styles.replyChipText}>
                 {copy.composer.replyTo}:{" "}
                 <span dir="auto">
                   {replyTarget
-                    ? truncate(replyTarget.text, 120)
+                    ? truncate(replyTarget.text, 90)
                     : locale === "ar"
                       ? "رسالة أقدم"
                       : "An earlier message"}
@@ -615,50 +957,72 @@ export function ConversationThreadV2({
               <button
                 className={styles.bubbleActionBtn}
                 type="button"
-                aria-disabled={pending !== null}
-                onClick={() => {
-                  if (busy.current) return;
-                  setReplyToId(null);
-                  resetSubmission();
-                  retain(draft, null);
-                  textarea.current?.focus();
-                }}
+                aria-disabled={pending !== null || uncertainAttempt !== null}
+                onClick={cancelReplyTarget}
                 aria-label={copy.composer.cancelReply}
               >
                 {copy.composer.cancelReply}
               </button>
             </div>
+          ) : showPinnedNotice ? (
+            <div className={`reply-context ${styles.replyChip}`} data-merchant-v2="composer-pinned-parent">
+              <span className={styles.replyChipText}>
+                {v2Copy.pinnedParentHint}
+                {pinnedTarget ? (
+                  <>
+                    {" "}
+                    <span dir="auto">({truncate(pinnedTarget.text, 60)})</span>
+                  </>
+                ) : null}
+              </span>
+              <button
+                className={styles.bubbleActionBtn}
+                type="button"
+                aria-disabled={pending !== null}
+                onClick={switchToLatestParent}
+                data-merchant-v2="composer-switch-latest"
+              >
+                {v2Copy.switchToLatestAction}
+              </button>
+            </div>
           ) : null}
 
           {!buyerRouteReady ? (
-            <MerchantNotice tone="warning" icon="warning">
-              {copy.readiness.buyerUnavailable} {v2Copy.replySavedNotDelivered}
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {copy.readiness.buyerUnavailable}
             </MerchantNotice>
           ) : null}
 
-          <textarea
-            ref={textarea}
-            id="conversation-reply"
-            className={styles.composerInput}
-            dir="auto"
-            value={draft}
-            maxLength={REPLY_MAX_LENGTH}
-            rows={3}
-            placeholder={copy.composer.placeholder}
-            onChange={(event) => changeDraft(event.target.value)}
-            onKeyDown={onComposerKeyDown}
-            readOnly={pending !== null}
-            aria-describedby="conversation-reply-hint"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-          />
-
-          <div className={styles.composerFooter}>
-            <p className={styles.noteText} id="conversation-reply-hint">
-              {copy.composer.limitHint}
-            </p>
+          <div className={styles.composerRow}>
+            <div className={styles.composerInputWrap}>
+              <div className={styles.composerMetaRow}>
+                <label className={styles.composerLabel} htmlFor="conversation-reply">
+                  {copy.composer.label}
+                </label>
+                <span className={styles.charCount} dir="ltr">
+                  {draft.length}/{REPLY_MAX_LENGTH}
+                </span>
+              </div>
+              <textarea
+                ref={textarea}
+                id="conversation-reply"
+                className={styles.composerInput}
+                dir="auto"
+                value={draft}
+                maxLength={REPLY_MAX_LENGTH}
+                rows={2}
+                placeholder={copy.composer.placeholder}
+                onChange={(event) => changeDraft(event.target.value)}
+                onKeyDown={onComposerKeyDown}
+                readOnly={pending !== null || uncertainAttempt !== null}
+                aria-describedby="conversation-reply-hint"
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+              />
+            </div>
             <MerchantButton
               type="submit"
               variant="primary"
+              className={styles.composerSendBtn}
               aria-disabled={!online || pending !== null || draft.trim().length === 0}
               aria-busy={pending === "send"}
               data-merchant-v2="composer-send-button"
@@ -666,81 +1030,12 @@ export function ConversationThreadV2({
               {pending === "send" ? copy.composer.sending : copy.composer.send}
             </MerchantButton>
           </div>
+
+          <p className={styles.composerHint} id="conversation-reply-hint">
+            {uncertainAttempt ? v2Copy.uncertainSaveLockedInputHint : copy.composer.limitHint}
+          </p>
         </form>
       )}
-
-      <section aria-label={copy.detail.options} style={{ display: "grid", gap: "var(--mv2-space-xs)" }}>
-        <div className={styles.toolsBar}>
-          {nextCursor || initialNextCursor ? (
-            <MerchantButton
-              variant="secondary"
-              compact
-              onClick={loadOlder}
-              aria-disabled={pending !== null || !nextCursor}
-              aria-busy={pending === "older"}
-              data-merchant-v2="thread-load-older"
-            >
-              {pending === "older"
-                ? copy.detail.olderLoading
-                : nextCursor
-                  ? copy.detail.loadOlder
-                  : copy.detail.noOlder}
-            </MerchantButton>
-          ) : null}
-          <MerchantButton
-            variant="secondary"
-            compact
-            onClick={() => {
-              const viewport = history.current;
-              if (viewport) {
-                viewport.scrollTop = viewport.scrollHeight;
-                viewport.focus();
-                viewport.scrollIntoView({ block: "nearest" });
-              }
-            }}
-            data-merchant-v2="thread-jump-latest"
-          >
-            {copy.detail.latest}
-          </MerchantButton>
-          <MerchantButton
-            variant="secondary"
-            compact
-            onClick={refresh}
-            aria-disabled={pending !== null}
-            aria-busy={pending === "refresh"}
-            data-merchant-v2="thread-refresh"
-          >
-            <MerchantIcon name="refresh" size={16} />
-            <span>{pending === "refresh" ? copy.detail.refreshing : copy.detail.refresh}</span>
-          </MerchantButton>
-          {!readOnly ? (
-            <MerchantButton
-              ref={statusButton}
-              variant="secondary"
-              compact
-              onClick={() => changeStatus(closed ? "reopen" : "close")}
-              aria-disabled={!online || pending !== null}
-              aria-busy={pending === "close" || pending === "reopen"}
-              data-merchant-v2="thread-toggle-status"
-            >
-              {closed
-                ? pending === "reopen"
-                  ? copy.actions.reopening
-                  : copy.actions.reopen
-                : pending === "close"
-                  ? copy.actions.closing
-                  : copy.actions.close}
-            </MerchantButton>
-          ) : null}
-        </div>
-        <p className={styles.noteText}>
-          {copy.detail.lastActivity}:{" "}
-          <time dateTime={conversation.lastActivityAt}>
-            {formatConversationTime(conversation.lastActivityAt, locale)}
-          </time>
-        </p>
-        <p className={styles.noteText}>{copy.detail.historyHint}</p>
-      </section>
     </div>
   );
 }

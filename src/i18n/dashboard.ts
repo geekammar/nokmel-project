@@ -223,7 +223,7 @@ const en: DashboardCopy = {
     label: "Store navigation",
     home: "Home",
     orders: "Orders",
-    conversations: "Conversations",
+    conversations: "Messages",
     products: "Products",
     myStore: "My store",
   },

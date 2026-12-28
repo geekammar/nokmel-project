@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import { conversationsCopy } from "@/i18n/conversations";
+import { dashboardCopy } from "@/i18n/dashboard";
 import { merchantV2ConversationsCopy } from "@/i18n/merchant-v2-conversations";
 import type { ConversationDto, MessageDto, RouteReadinessDto } from "@/ui/conversation-types";
 import {
@@ -77,12 +78,23 @@ describe("Merchant V2 Conversations CSS & i18n hygiene", () => {
     expect(css).toContain("--mv2-touch-min");
   });
 
-  test("merchantV2ConversationsCopy is strictly RSC-serializable (no functions)", () => {
+  test("EN bottom nav label is shortened to Messages while page heading stays Conversations and AR stays المحادثات", () => {
+    expect(dashboardCopy.en.nav.conversations).toBe("Messages");
+    expect(dashboardCopy.ar.nav.conversations).toBe("المحادثات");
+    expect(conversationsCopy.en.inbox.title).toBe("Conversations");
+    expect(conversationsCopy.ar.inbox.title).toBe("المحادثات");
+  });
+
+  test("merchantV2ConversationsCopy is strictly RSC-serializable and states retry is not read-only", () => {
     for (const locale of ["ar", "en"] as const) {
       for (const [k, v] of Object.entries(merchantV2ConversationsCopy[locale])) {
         expect(typeof v, `${locale}.${k}`).toBe("string");
       }
     }
+    expect(merchantV2ConversationsCopy.ar.uncertainSaveRetryNote).toContain("ليست قراءة فقط");
+    expect(merchantV2ConversationsCopy.en.uncertainSaveRetryNote).toContain("not read-only");
+    expect(merchantV2ConversationsCopy.ar.uncertainSaveAbandonConfirmBody).toContain("قد حُفظت بالفعل");
+    expect(merchantV2ConversationsCopy.en.uncertainSaveAbandonConfirmBody).toContain("may already have been saved");
   });
 });
 

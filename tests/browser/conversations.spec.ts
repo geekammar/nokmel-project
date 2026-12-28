@@ -38,7 +38,7 @@ const labels = {
     signIn: "Sign in",
     openStore: "Open store",
     nav: "Store navigation",
-    navConversations: "Conversations",
+    navConversations: "Messages",
     conversations: "Conversations",
     composer: "Reply to customer",
     send: "Send reply",
@@ -667,7 +667,10 @@ test("an authorized store outside the pilot cannot open an inbox or a thread", a
     await page.goto(base);
     await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Store navigation" })
+      .getByRole("link", { name: "Messages", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Store navigation" })
       .getByRole("link", { name: "Conversations", exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2-nav="conversations"]')).toHaveCount(0);
     await expect(page.getByTestId("waiting-count")).toHaveCount(0);
     await page.goto(`${base}/${crypto.randomUUID()}`);
     await expect(page.getByRole("heading", { name: "Conversations are not enabled for this store." })).toBeVisible();

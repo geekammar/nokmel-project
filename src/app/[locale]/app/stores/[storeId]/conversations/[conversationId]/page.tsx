@@ -141,43 +141,69 @@ export default async function MerchantConversationPage({
 
   return (
     <div
-      className={`workspace-main conversations-workspace ${convStyles.workspace}`}
+      className={`workspace-main conversations-workspace ${convStyles.workspace} ${convStyles.threadPage}`}
       data-testid="conversation-detail"
       data-merchant-v2={`conversation-detail-${contextMarker}`}
     >
-      <header className={convStyles.threadHeader}>
-        <Link className={`text-link workspace-back ${convStyles.inlineLink}`} href={backHref}>
-          <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
-          <span>{copy.detail.back}</span>
-        </Link>
-        <div className={convStyles.threadHeadingMain}>
-          <h1 className={convStyles.threadTitle}>
-            <ConversationBuyerIdentity buyer={initialConversation} copy={copy} />
-          </h1>
-          <p className={convStyles.subtitle}>
-            <bdi>{storeName}</bdi> · {copy.detail.channel}
-          </p>
+      <header className={convStyles.threadHeaderCompact}>
+        <div className={convStyles.threadHeaderTop}>
+          <Link
+            className={`text-link workspace-back ${convStyles.backIconLink}`}
+            href={backHref}
+            aria-label={copy.detail.back}
+            title={copy.detail.back}
+          >
+            <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={20} />
+          </Link>
+          <div className={convStyles.threadIdentity}>
+            <h1 className={convStyles.threadTitleCompact}>
+              <ConversationBuyerIdentity buyer={initialConversation} copy={copy} />
+            </h1>
+            <span className={convStyles.srOnly}>
+              {storeName} · {copy.detail.channel}
+            </span>
+          </div>
+          {ref.kind === "order" || ref.kind === "product" ? (
+            <details className={convStyles.contextNoteDisclosure} data-merchant-v2="thread-context-note">
+              <summary className={convStyles.contextNoteSummary} aria-label={v2Copy.contextDetailsToggle}>
+                <MerchantIcon name="info" size={16} />
+              </summary>
+              <div className={convStyles.contextNoteBody}>
+                <p className={convStyles.noteText}>
+                  {ref.kind === "order" ? v2Copy.orderConversationBoundary : v2Copy.snapshotPriceNote}
+                </p>
+                <p className={convStyles.noteText}>
+                  <bdi>{storeName}</bdi> · {copy.detail.channel}
+                </p>
+              </div>
+            </details>
+          ) : null}
         </div>
-        <div className={convStyles.contextBar} data-merchant-v2="conversation-context-bar">
-          <span>
+        <div className={convStyles.contextBarCompact} data-merchant-v2="conversation-context-bar">
+          <span className={convStyles.contextLabelCompact}>
             <bdi>{context}</bdi>
           </span>
           {contextLink ? (
-            <Link className={convStyles.inlineLink} href={contextLink.href} data-merchant-v2="conversation-context-link">
+            <Link
+              className={convStyles.contextActionLink}
+              href={contextLink.href}
+              data-merchant-v2="conversation-context-link"
+            >
               <span>{contextLink.label}</span>
-              <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
+              <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={14} />
             </Link>
           ) : null}
         </div>
-        {ref.kind === "order" ? (
-          <p className={convStyles.noteText}>{v2Copy.orderConversationBoundary}</p>
-        ) : ref.kind === "product" ? (
-          <p className={convStyles.noteText}>{v2Copy.snapshotPriceNote}</p>
-        ) : null}
       </header>
 
       {readiness.dashboardOnly ? (
-        <MerchantNotice tone="info" icon="info" role="status" data-merchant-v2="thread-dashboard-only">
+        <MerchantNotice
+          className={convStyles.noticeIsolate}
+          tone="info"
+          icon="info"
+          role="status"
+          data-merchant-v2="thread-dashboard-only"
+        >
           {copy.stagingDashboardOnly}
         </MerchantNotice>
       ) : null}
