@@ -558,7 +558,7 @@ export function ConversationThreadV2({
 
       {readOnly ? null : closed ? (
         <section
-          className={styles.closedCard}
+          className={`composer-closed ${styles.closedCard}`}
           aria-labelledby="composer-closed-title"
           data-merchant-v2="m41-closed-conversation"
         >
