@@ -149,36 +149,29 @@ export function OrderDetailView({
   const paymentSection = (
     <section
       id="order-payment"
-      className={`${styles.card}${reviewNext ? ` ${styles.cardHighlighted}` : ""}`}
+      className={reviewNext ? styles.paymentEmbedded : styles.card}
       aria-labelledby="payment-title"
       data-merchant-v2="order-payment-section"
     >
-      <h2 id="payment-title" className={styles.sectionTitle}>
-        {wallet ? payments.review.title : detail.payment}
-      </h2>
-      <dl className={styles.factsList}>
-        <Fact label={payments.review.method}>{payments.labels.method[order.payment.method]}</Fact>
-        <Fact label={payments.review.status}>{payments.labels.status[order.paymentStatus]}</Fact>
-        <Fact label={detail.expectedAmount}>
-          <bdi>{money(order.totalMinor)}</bdi>
-        </Fact>
-        {wallet ? (
-          <>
-            <Fact label={payments.review.recipient}>
-              <bdi dir="auto">{order.payment.recipientName || common.notSet}</bdi>
-              {order.payment.recipientPhone ? (
-                <>
-                  {" · "}
-                  <bdi dir="ltr">{order.payment.recipientPhone}</bdi>
-                </>
-              ) : null}
-            </Fact>
-            {order.payment.expiresAt ? (
-              <Fact label={payments.wallet.deadline}>{dateTime.format(order.payment.expiresAt)}</Fact>
-            ) : null}
-          </>
-        ) : null}
-      </dl>
+      <div className={styles.paymentHeaderRow}>
+        <h2 id="payment-title" className={reviewNext ? styles.srOnly : styles.sectionTitle}>
+          {wallet ? payments.review.title : detail.payment}
+        </h2>
+        <dl className={styles.paymentAmountHero}>
+          <div className={styles.paymentHeroFact}>
+            <dt className={styles.factLabel}>{detail.expectedAmount}</dt>
+            <dd className={styles.paymentHeroAmount}>
+              <bdi>{money(order.totalMinor)}</bdi>
+            </dd>
+          </div>
+          {!reviewNext ? (
+            <div className={styles.factRow}>
+              <dt className={styles.factLabel}>{payments.review.status}</dt>
+              <dd className={styles.factValue}>{payments.labels.status[order.paymentStatus]}</dd>
+            </div>
+          ) : null}
+        </dl>
+      </div>
 
       {normalPending ? (
         <MerchantNotice tone="warning" icon="warning">
@@ -200,9 +193,33 @@ export function OrderDetailView({
         <MerchantNotice tone="error" icon="warning" title={v2Copy.refundDueBannerTitle} />
       ) : null}
 
+      {/* Decision-first order: proof & review controls BEFORE supporting financial metadata */}
       {lateNext ? renderEvidence(order.payment.lateEvidence) : null}
       {renderEvidence(order.payment.evidence)}
       {!lateNext ? renderEvidence(order.payment.lateEvidence) : null}
+
+      <dl className={styles.paymentMetaSupport}>
+        <Fact label={payments.review.method}>{payments.labels.method[order.payment.method]}</Fact>
+        {reviewNext ? (
+          <Fact label={payments.review.status}>{payments.labels.status[order.paymentStatus]}</Fact>
+        ) : null}
+        {wallet ? (
+          <>
+            <Fact label={payments.review.recipient}>
+              <bdi dir="auto">{order.payment.recipientName || common.notSet}</bdi>
+              {order.payment.recipientPhone ? (
+                <>
+                  {" · "}
+                  <bdi dir="ltr">{order.payment.recipientPhone}</bdi>
+                </>
+              ) : null}
+            </Fact>
+            {order.payment.expiresAt ? (
+              <Fact label={payments.wallet.deadline}>{dateTime.format(order.payment.expiresAt)}</Fact>
+            ) : null}
+          </>
+        ) : null}
+      </dl>
     </section>
   );
 

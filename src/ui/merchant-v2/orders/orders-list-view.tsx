@@ -204,6 +204,7 @@ function OrderRowV2({
 }) {
   const targetHref = transferQueue ? `${detailHref}#order-payment` : detailHref;
   const ctaLabel = transferQueue ? copy.list.openTransfer : copy.common.openOrder;
+  const hasImportantNextStep = !transferQueue && (order.controlledCod || order.nextAction.action !== null);
   const nextLabel = order.controlledCod
     ? detailCopy.controlledCod
     : order.nextAction.action
@@ -212,7 +213,7 @@ function OrderRowV2({
 
   return (
     <li
-      className={`order-card ${styles.orderCard}${order.needsAttention ? ` order-card-attention ${styles.orderCardAttention}` : ""}`}
+      className={`order-card ${styles.orderCard} ${styles.orderCardCompact}${order.needsAttention ? ` order-card-attention ${styles.orderCardAttention}` : ""}`}
       data-merchant-v2="order-card"
     >
       <div className={styles.orderCardHeader}>
@@ -239,22 +240,11 @@ function OrderRowV2({
         {copy.list.fulfillmentMethod[order.fulfillmentMethod]}
       </p>
 
-      {!transferQueue ? (
-        <p className={`order-next ${styles.nextStepLine}`}>
+      {hasImportantNextStep ? (
+        <p className={`order-next ${styles.nextStepCompact}`}>
           <strong>{copy.common.nextStep}:</strong> {nextLabel}
         </p>
       ) : null}
-
-      <div className={styles.orderCardFooter}>
-        <MerchantLinkButton
-          href={targetHref}
-          variant={order.needsAttention ? "primary" : "secondary"}
-          className={styles.cardActionBtn}
-          data-merchant-v2="order-open-cta"
-        >
-          {ctaLabel}
-        </MerchantLinkButton>
-      </div>
 
       <OrderStatusFactsV2
         needsAttention={order.needsAttention}
@@ -263,19 +253,29 @@ function OrderRowV2({
         fulfillmentMethod={order.fulfillmentMethod}
         paymentStatus={order.paymentStatus}
         copy={copy}
+        compact
       />
 
-      <details className={`${styles.disclosure} ${styles.disclosureInline}`}>
-        <summary className={styles.disclosureSummary}>
-          <span>{copy.list.whyStatus}</span>
-          <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
-        </summary>
-        <div className={styles.disclosureBody}>
-          <p className={styles.fieldHint}>
-            {order.controlledCod ? detailCopy.controlledCod : copy.next.reasons[order.nextAction.reason]}
-          </p>
-        </div>
-      </details>
+      <div className={styles.compactRowFooter}>
+        <Link
+          href={targetHref}
+          className={styles.compactOpenLink}
+          data-merchant-v2="order-open-cta"
+        >
+          <span>{ctaLabel}</span>
+          <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={15} />
+        </Link>
+        <details className={`${styles.disclosure} ${styles.disclosureCompact}`}>
+          <summary className={styles.disclosureCompactSummary}>
+            <span>{copy.list.whyStatus}</span>
+          </summary>
+          <div className={styles.disclosureCompactBody}>
+            <p className={styles.fieldHint}>
+              {order.controlledCod ? detailCopy.controlledCod : copy.next.reasons[order.nextAction.reason]}
+            </p>
+          </div>
+        </details>
+      </div>
     </li>
   );
 }

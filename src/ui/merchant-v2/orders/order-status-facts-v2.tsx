@@ -21,6 +21,7 @@ export function OrderStatusFactsV2({
   paymentStatus,
   copy,
   testPrefix,
+  compact = false,
 }: {
   needsAttention: boolean;
   hasNextAction: boolean;
@@ -29,6 +30,7 @@ export function OrderStatusFactsV2({
   paymentStatus: OrderPaymentStatus;
   copy: OrdersCopy;
   testPrefix?: string;
+  compact?: boolean;
 }) {
   const orderState = needsAttention
     ? { tone: "warning" as const, icon: "warning" as const, label: copy.labels.orderState.needsAction, key: "needs-action" }
@@ -42,39 +44,40 @@ export function OrderStatusFactsV2({
       ? copy.common.pickupCollected
       : copy.labels.fulfillment[fulfillmentStatus];
 
+  const dtClass = compact ? styles.srOnly : styles.statusFactLabel;
   return (
-    <dl className={`status-facts ${styles.statusFacts}`}>
-      <div className={styles.statusFact}>
-        <dt className={styles.statusFactLabel}>{copy.labels.facts.order}</dt>
+    <dl className={`status-facts ${compact ? styles.statusFactsCompact : styles.statusFacts}`}>
+      <div className={compact ? styles.statusFactInline : styles.statusFact}>
+        <dt className={dtClass}>{copy.labels.facts.order}</dt>
         <dd className={styles.statusFactValue}>
           <MerchantStatusBadge
             tone={orderState.tone}
             icon={orderState.icon}
-            className={`badge badge-state-${orderState.key} ${styles.statusBadgeIsolate} ${styles[`statusTone_${orderState.tone}`]}`}
+            className={`badge badge-state-${orderState.key} ${styles.statusBadgeIsolate} ${compact ? styles.statusBadgeCompact : ""} ${styles[`statusTone_${orderState.tone}`]}`}
           >
             {orderState.label}
           </MerchantStatusBadge>
         </dd>
       </div>
-      <div className={styles.statusFact}>
-        <dt className={styles.statusFactLabel}>{copy.labels.facts.fulfillment}</dt>
+      <div className={compact ? styles.statusFactInline : styles.statusFact}>
+        <dt className={dtClass}>{copy.labels.facts.fulfillment}</dt>
         <dd className={styles.statusFactValue} data-merchant-v2={testPrefix ? `${testPrefix}-fulfillment-status` : undefined}>
           <MerchantStatusBadge
             tone={fMeta.tone}
             icon={fMeta.icon}
-            className={`badge badge-order-${fulfillmentStatus} ${styles.statusBadgeIsolate} ${styles[`statusTone_${fMeta.tone}`]}`}
+            className={`badge badge-order-${fulfillmentStatus} ${styles.statusBadgeIsolate} ${compact ? styles.statusBadgeCompact : ""} ${styles[`statusTone_${fMeta.tone}`]}`}
           >
             {fLabel}
           </MerchantStatusBadge>
         </dd>
       </div>
-      <div className={styles.statusFact}>
-        <dt className={styles.statusFactLabel}>{copy.labels.facts.payment}</dt>
+      <div className={compact ? styles.statusFactInline : styles.statusFact}>
+        <dt className={dtClass}>{copy.labels.facts.payment}</dt>
         <dd className={styles.statusFactValue} data-merchant-v2={testPrefix ? `${testPrefix}-payment-status` : undefined}>
           <MerchantStatusBadge
             tone={pMeta.tone}
             icon={pMeta.icon}
-            className={`badge badge-payment badge-payment-${paymentStatus} ${styles.statusBadgeIsolate} ${styles[`statusTone_${pMeta.tone}`]}`}
+            className={`badge badge-payment badge-payment-${paymentStatus} ${styles.statusBadgeIsolate} ${compact ? styles.statusBadgeCompact : ""} ${styles[`statusTone_${pMeta.tone}`]}`}
           >
             {copy.labels.payment[paymentStatus]}
           </MerchantStatusBadge>
