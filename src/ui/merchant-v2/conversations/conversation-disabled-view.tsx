@@ -29,7 +29,7 @@ export function ConversationDisabledView({
           <span>{copy.detail.back}</span>
         </Link>
       ) : null}
-      <MerchantPageHeading title={copy.inbox.title} subtitle={storeName} />
+      <MerchantPageHeading title={copy.inbox.title} description={storeName} />
       <MerchantEmptyState
         icon="lock"
         title={copy.inbox.disabledTitle}

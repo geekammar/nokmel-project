@@ -97,7 +97,7 @@ export function ConversationInboxV2({
     >
       <div className={styles.headerBlock}>
         <div className={styles.headerTopRow}>
-          <MerchantPageHeading title={copy.inbox.title} subtitle={`${storeName} · ${copy.detail.channel}`} />
+          <MerchantPageHeading title={copy.inbox.title} description={`${storeName} · ${copy.detail.channel}`} />
           {readiness.primary === "dashboard" ? (
             <a className={styles.inlineLink} href="#conversation-notifications" data-merchant-v2="m37-readiness-jump">
               <MerchantIcon name="warning" size={16} />

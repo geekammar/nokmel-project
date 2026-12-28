@@ -64,6 +64,7 @@ export function MerchantLinkButton({
   variant = "primary",
   fullWidth = false,
   compact = false,
+  prefetch,
   className,
   children,
   ...rest
@@ -72,11 +73,13 @@ export function MerchantLinkButton({
   variant?: ButtonVariant;
   fullWidth?: boolean;
   compact?: boolean;
+  prefetch?: boolean;
   children: ReactNode;
 } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
   return (
     <Link
       href={href}
+      prefetch={prefetch}
       className={buttonClasses({ variant, fullWidth, compact, className })}
       {...rest}
     >

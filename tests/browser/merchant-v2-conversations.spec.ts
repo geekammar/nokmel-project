@@ -105,16 +105,16 @@ test("captures M37–M43 conversations visual matrix, contrast JSON, responsive 
     const storeRow = await db.execute<{ id: string }>(
       sql`select id from stores where name = 'Inbox Store' limit 1`,
     );
-    storeId = storeRow.rows[0].id;
+    storeId = storeRow[0].id;
 
     const convs = await db.execute<{ id: string; context_kind: string; status: string }>(
       sql`select id, context_kind, status from conversations where store_id = ${storeId} order by last_activity_at desc`,
     );
     productConvId =
-      convs.rows.find((c) => c.context_kind === "product" && c.status !== "closed")?.id ??
-      convs.rows.find((c) => c.status !== "closed")?.id ??
-      convs.rows[0].id;
-    closedConvId = convs.rows.find((c) => c.status === "closed")?.id ?? "";
+      convs.find((c) => c.context_kind === "product" && c.status !== "closed")?.id ??
+      convs.find((c) => c.status !== "closed")?.id ??
+      convs[0].id;
+    closedConvId = convs.find((c) => c.status === "closed")?.id ?? "";
 
     for (const locale of ["ar", "en"] as const) {
       await login(page, "inbox-a@example.test", locale);
