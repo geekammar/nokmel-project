@@ -105,7 +105,7 @@ test("captures M17–M26 catalog screens, contrast metrics, touch targets and ar
 
   try {
     await signIn(page, "ar");
-    const storeId = await openStore(page, "Store A", "ar");
+    const storeId = await openStore(page, "متجر أ", "ar");
 
     for (const locale of ["ar", "en"] as const) {
       const productsBase = `/${locale}/app/stores/${storeId}/products`;

@@ -281,7 +281,7 @@ export function ProductCreateView({
   function fieldErrorNode(field: string, id: string) {
     const message = errorFor(field);
     return message ? (
-      <p id={`${id}-error`} className={styles.fieldError} role="alert">
+      <p id={`${id}-error`} className={`${styles.fieldError} field-error`} role="alert">
         {message}
       </p>
     ) : null;
@@ -561,7 +561,7 @@ export function ProductCreateView({
             </label>
 
             {/* 6. Optional description & advanced details */}
-            <details className={styles.details} ref={detailsRef}>
+            <details className={`${styles.details} advanced-options`} ref={detailsRef}>
               <summary className={styles.detailsSummary}>{f.detailsTitle}</summary>
               <div className={styles.detailsBody}>
                 <div className={styles.fieldGroup}>
@@ -704,7 +704,10 @@ export function ProductCreateView({
             </div>
           ) : null}
 
-          <div className={styles.formActions} data-merchant-v2="product-create-actions">
+          <div
+            className={`${styles.formActions} product-create-actions`}
+            data-merchant-v2="product-create-actions"
+          >
             {attempt && !busy ? (
               <>
                 <MerchantButton

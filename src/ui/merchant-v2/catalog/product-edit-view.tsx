@@ -462,7 +462,7 @@ export function ProductEditView({
     <div className={`${styles.stack} product-edit`} data-merchant-v2="m20-product-edit">
       {/* Status Summary Card */}
       <MerchantCard>
-        <div className={styles.statusSummary}>
+        <div className={`${styles.statusSummary} product-status-summary`}>
           <div className={styles.statusRow}>
             <div className={styles.facts}>
               <MerchantStatusBadge
@@ -543,7 +543,7 @@ export function ProductEditView({
                     aria-describedby={fieldError === "name" ? "product-name-error" : undefined}
                   />
                   {fieldError === "name" && inlineFieldError ? (
-                    <p id="product-name-error" className={styles.fieldError} role="alert">
+                    <p id="product-name-error" className={`${styles.fieldError} field-error`} role="alert">
                       {inlineFieldError}
                     </p>
                   ) : null}
@@ -597,7 +597,7 @@ export function ProductEditView({
                   aria-describedby={fieldError === "priceMinor" ? "product-price-error" : undefined}
                 />
                 {fieldError === "priceMinor" && inlineFieldError ? (
-                  <p id="product-price-error" className={styles.fieldError} role="alert">
+                  <p id="product-price-error" className={`${styles.fieldError} field-error`} role="alert">
                     {inlineFieldError}
                   </p>
                 ) : null}
@@ -689,7 +689,7 @@ export function ProductEditView({
 
             {/* Expandable details: description + slug */}
             <details
-              className={styles.details}
+              className={`${styles.details} advanced-options`}
               key={advancedHasError ? "invalid" : "additional"}
               open={advancedHasError || undefined}
             >
@@ -777,7 +777,7 @@ export function ProductEditView({
 
             {/* Advanced featured offer */}
             <details
-              className={styles.details}
+              className={`${styles.details} advanced-options`}
               open={advancedOpen}
               onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
             >

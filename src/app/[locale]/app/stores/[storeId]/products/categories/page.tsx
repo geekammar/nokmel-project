@@ -65,7 +65,7 @@ export default async function MerchantCategoriesPage({
   return (
     <div className={catalogStyles.stack}>
       <Link
-        className={catalogStyles.backLink}
+        className={`${catalogStyles.backLink} workspace-back`}
         href={fromProduct ? draftHref : catalogListLocation(productsHref, listContext)}
       >
         <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />

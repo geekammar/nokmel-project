@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   MEDIA_CONTENT_TYPES,
   MEDIA_MAX_BYTES,
@@ -10,7 +10,7 @@ import {
 } from "@/shared/media";
 import { errorMessage } from "@/ui/error-message";
 import type { useProductGallery } from "@/ui/use-product-gallery";
-import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice } from "../index";
+import { MerchantButton, MerchantIcon, MerchantNotice } from "../index";
 import styles from "./catalog.module.css";
 
 const galleryCopy = {
@@ -89,6 +89,7 @@ export function ProductGalleryFieldV2({
   const addInput = useRef<HTMLInputElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const previewTitleRef = useRef<HTMLHeadingElement>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [overLimit, setOverLimit] = useState(false);
 
@@ -103,10 +104,14 @@ export function ProductGalleryFieldV2({
   const tileId = (key: string) => `${id}-${key}`;
   const saveNote = [pending ? copy.wait : "", failed ? copy.recover : ""].filter(Boolean).join(" ");
 
+  useEffect(() => {
+    if (activeKey) previewTitleRef.current?.focus();
+  }, [activeKey]);
+
   function closePreview(key?: string) {
     setActiveKey(null);
     if (key) {
-      requestAnimationFrame(() => document.getElementById(tileId(key))?.focus());
+      document.getElementById(tileId(key))?.focus();
     }
   }
 
@@ -116,12 +121,19 @@ export function ProductGalleryFieldV2({
     const neighbor = slots[index + 1] ?? slots[index - 1];
     gallery.remove(prevKey);
     setOverLimit(false);
-    if (selected.mediaId && selected.transfer) return;
+    if (selected.mediaId && selected.transfer) {
+      previewTitleRef.current?.focus();
+      return;
+    }
     setActiveKey(null);
-    requestAnimationFrame(() => {
-      if (neighbor) document.getElementById(tileId(neighbor.key))?.focus();
-      else titleRef.current?.focus();
-    });
+    if (neighbor) document.getElementById(tileId(neighbor.key))?.focus();
+    else titleRef.current?.focus();
+  }
+
+  function moveSelection(to: number) {
+    if (!selected) return;
+    gallery.move(selected.key, to);
+    previewTitleRef.current?.focus();
   }
 
   return (
@@ -267,135 +279,149 @@ export function ProductGalleryFieldV2({
         </p>
       ) : null}
 
-      <MerchantBottomSheet
-        open={Boolean(selected)}
-        onClose={() => closePreview(selected?.key)}
-        title={
-          selected
-            ? `${imageLabel(index)}${selected.key === primaryKey ? ` · ${copy.primary}` : ""}`
-            : copy.sheetTitle
-        }
-        closeLabel={copy.close}
-      >
-        {selected ? (
-          <div className={styles.compactStack} data-merchant-v2="gallery-preview-sheet">
-            {selected.mediaId ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                className={styles.galleryPreviewImage}
-                src={`/api/media/${selected.mediaId}`}
-                alt={imageLabel(index)}
-                decoding="async"
-              />
-            ) : null}
+      {selected ? (
+        <section
+          id={`${id}-preview`}
+          aria-labelledby={`${id}-preview-title`}
+          className={styles.previewDrawer}
+          data-merchant-v2="gallery-preview-sheet"
+        >
+          <div className={styles.galleryHeader}>
+            <h4
+              id={`${id}-preview-title`}
+              ref={previewTitleRef}
+              tabIndex={-1}
+              className={styles.galleryTitle}
+            >
+              {imageLabel(index)}
+              {selected.key === primaryKey ? ` · ${copy.primary}` : ""}
+            </h4>
+            <MerchantButton variant="secondary" compact onClick={() => closePreview(selected.key)}>
+              {copy.close}
+            </MerchantButton>
+          </div>
+          {selected.mediaId ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              className={styles.galleryPreviewImage}
+              src={`/api/media/${selected.mediaId}`}
+              alt={imageLabel(index)}
+              decoding="async"
+            />
+          ) : null}
 
-            {selected.transfer ? (
-              <div className={styles.compactStack}>
-                <p className={styles.fieldHint}>
-                  <bdi dir="auto">{selected.transfer.file.name}</bdi>
-                </p>
-                {selected.transfer.status === "failed" ? (
-                  <>
-                    <MerchantNotice tone="error" icon="error">
-                      {errorMessage(errors, selected.transfer.error)}
-                    </MerchantNotice>
-                    <div className={styles.galleryActions}>
-                      <MerchantButton
-                        variant="primary"
-                        compact
-                        disabled={disabled || !canUpload}
-                        onClick={() => gallery.retry(selected.key)}
-                        data-merchant-v2="gallery-retry-button"
-                      >
-                        <MerchantIcon name="refresh" size={18} />
-                        <span>{copy.retry}</span>
-                      </MerchantButton>
-                      <MerchantButton
-                        variant="secondary"
-                        compact
-                        disabled={disabled}
-                        onClick={removeSelection}
-                      >
-                        {selected.mediaId ? copy.keep : copy.discard}
-                      </MerchantButton>
-                    </div>
-                  </>
-                ) : (
-                  <div className={styles.compactStack}>
-                    <progress aria-label={copy[selected.transfer.status]} style={{ inlineSize: "100%" }} />
-                    <p className={styles.fieldHint}>{copy[selected.transfer.status]}</p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className={styles.compactStack}>
-                <div className={styles.galleryActions}>
-                  {selected.key !== primaryKey ? (
+          {selected.transfer ? (
+            <div className={styles.compactStack}>
+              <p className={styles.fieldHint}>
+                <bdi dir="auto">{selected.transfer.file.name}</bdi>
+              </p>
+              {selected.transfer.status === "failed" ? (
+                <>
+                  <MerchantNotice tone="error" icon="error">
+                    {errorMessage(errors, selected.transfer.error)}
+                  </MerchantNotice>
+                  <div className={styles.galleryActions}>
                     <MerchantButton
                       variant="primary"
                       compact
-                      disabled={!canReorder}
-                      onClick={() => gallery.move(selected.key, 0)}
+                      disabled={disabled || !canUpload}
+                      onClick={() => {
+                        gallery.retry(selected.key);
+                        previewTitleRef.current?.focus();
+                      }}
+                      data-merchant-v2="gallery-retry-button"
                     >
-                      {copy.makePrimary}
+                      <MerchantIcon name="refresh" size={18} />
+                      <span>{copy.retry}</span>
                     </MerchantButton>
-                  ) : null}
-                  <MerchantButton
-                    variant="secondary"
-                    compact
-                    disabled={!canReorder || index === 0}
-                    onClick={() => gallery.move(selected.key, index - 1)}
-                  >
-                    <MerchantIcon name="arrowUp" size={16} />
-                    <span>{copy.earlier}</span>
-                  </MerchantButton>
-                  <MerchantButton
-                    variant="secondary"
-                    compact
-                    disabled={!canReorder || index === slots.length - 1}
-                    onClick={() => gallery.move(selected.key, index + 1)}
-                  >
-                    <MerchantIcon name="arrowDown" size={16} />
-                    <span>{copy.later}</span>
-                  </MerchantButton>
-                  <MerchantButton
-                    variant="secondary"
-                    compact
-                    disabled={disabled || !canUpload}
-                    onClick={() => replaceInput.current?.click()}
-                  >
-                    <MerchantIcon name="upload" size={16} />
-                    <span>{copy.replace}</span>
-                  </MerchantButton>
-                  <MerchantButton
-                    variant="destructive"
-                    compact
-                    disabled={disabled}
-                    onClick={removeSelection}
-                  >
-                    <MerchantIcon name="unlink" size={16} />
-                    <span>{copy.remove}</span>
-                  </MerchantButton>
-                  <input
-                    ref={replaceInput}
-                    type="file"
-                    accept={accept}
-                    hidden
-                    disabled={disabled || !canUpload}
-                    aria-label={copy.replace}
-                    onChange={({ currentTarget }) => {
-                      const file = currentTarget.files?.[0];
-                      currentTarget.value = "";
-                      if (file) gallery.replace(selected.key, file);
-                    }}
-                  />
+                    <MerchantButton
+                      variant="secondary"
+                      compact
+                      disabled={disabled}
+                      onClick={removeSelection}
+                    >
+                      {selected.mediaId ? copy.keep : copy.discard}
+                    </MerchantButton>
+                  </div>
+                </>
+              ) : (
+                <div className={styles.compactStack}>
+                  <progress aria-label={copy[selected.transfer.status]} style={{ inlineSize: "100%" }} />
+                  <p className={styles.fieldHint}>{copy[selected.transfer.status]}</p>
                 </div>
-                <p className={styles.fieldHint}>{copy.detachHint}</p>
+              )}
+            </div>
+          ) : (
+            <div className={styles.compactStack}>
+              <div className={styles.galleryActions}>
+                {selected.key !== primaryKey ? (
+                  <MerchantButton
+                    variant="primary"
+                    compact
+                    disabled={!canReorder}
+                    onClick={() => moveSelection(0)}
+                  >
+                    {copy.makePrimary}
+                  </MerchantButton>
+                ) : null}
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  disabled={!canReorder || index === 0}
+                  onClick={() => moveSelection(index - 1)}
+                >
+                  <MerchantIcon name="arrowUp" size={16} />
+                  <span>{copy.earlier}</span>
+                </MerchantButton>
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  disabled={!canReorder || index === slots.length - 1}
+                  onClick={() => moveSelection(index + 1)}
+                >
+                  <MerchantIcon name="arrowDown" size={16} />
+                  <span>{copy.later}</span>
+                </MerchantButton>
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  disabled={disabled || !canUpload}
+                  onClick={() => replaceInput.current?.click()}
+                >
+                  <MerchantIcon name="upload" size={16} />
+                  <span>{copy.replace}</span>
+                </MerchantButton>
+                <MerchantButton
+                  variant="destructive"
+                  compact
+                  disabled={disabled}
+                  onClick={removeSelection}
+                >
+                  <MerchantIcon name="unlink" size={16} />
+                  <span>{copy.remove}</span>
+                </MerchantButton>
+                <input
+                  ref={replaceInput}
+                  type="file"
+                  accept={accept}
+                  hidden
+                  disabled={disabled || !canUpload}
+                  aria-label={copy.replace}
+                  onChange={({ currentTarget }) => {
+                    const file = currentTarget.files?.[0];
+                    currentTarget.value = "";
+                    if (file) {
+                      gallery.replace(selected.key, file);
+                      previewTitleRef.current?.focus();
+                    }
+                  }}
+                />
               </div>
-            )}
-          </div>
-        ) : null}
-      </MerchantBottomSheet>
+              <p className={styles.fieldHint}>{copy.detachHint}</p>
+            </div>
+          )}
+        </section>
+      ) : null}
     </section>
   );
 }

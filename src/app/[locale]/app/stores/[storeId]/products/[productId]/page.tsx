@@ -71,7 +71,7 @@ export default async function ProductEditPage({
 
   return (
     <div className={catalogStyles.stack}>
-      <Link className={catalogStyles.backLink} href={catalogListLocation(productsHref, listContext)}>
+      <Link className={`${catalogStyles.backLink} workspace-back`} href={catalogListLocation(productsHref, listContext)}>
         <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
         <span>{copy.products.backToProducts}</span>
       </Link>

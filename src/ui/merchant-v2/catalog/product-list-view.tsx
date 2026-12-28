@@ -74,7 +74,6 @@ export function ProductListView({
 }) {
   const { search, status: productStatus } = listContext;
   const filtered = Boolean(search || productStatus);
-  const number = new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en");
 
   const filterChips: Array<{ value: ProductPublishStatus | undefined; label: string }> = [
     { value: undefined, label: copy.catalogSearch.all },
@@ -101,7 +100,7 @@ export function ProductListView({
         </MerchantNotice>
       ) : null}
 
-      <div className={styles.headingActions}>
+      <div className={readOnly ? styles.m17ActionsSingle : styles.m17Actions}>
         {readOnly ? null : (
           <MerchantLinkButton href={createHref} variant="primary" data-merchant-v2="add-product-cta">
             <MerchantIcon name="add" size={18} />
@@ -160,10 +159,6 @@ export function ProductListView({
                 defaultValue={search}
               />
             </div>
-            <MerchantButton type="submit" variant="secondary">
-              <MerchantIcon name="search" size={18} />
-              <span>{copy.catalogSearch.apply}</span>
-            </MerchantButton>
           </div>
           <div className={styles.filterRow}>
             <div className={styles.fieldGroup}>
@@ -182,12 +177,16 @@ export function ProductListView({
                 <option value="archived">{labels.productStatus.archived}</option>
               </select>
             </div>
-            {filtered ? (
-              <Link className={styles.textLink} href={productsHref}>
-                {copy.catalogSearch.reset}
-              </Link>
-            ) : null}
+            <MerchantButton type="submit" variant="secondary">
+              <MerchantIcon name="search" size={18} />
+              <span>{copy.catalogSearch.apply}</span>
+            </MerchantButton>
           </div>
+          {filtered ? (
+            <Link className={styles.textLink} href={productsHref}>
+              {copy.catalogSearch.reset}
+            </Link>
+          ) : null}
         </form>
       </MerchantCard>
 
@@ -284,7 +283,7 @@ export function ProductListView({
                     </MerchantStatusBadge>
                     {trackingEnabled ? (
                       <span className={styles.stockText}>
-                        {copy.quantityOnHand}: {number.format(product.onHand)}
+                        {copy.quantityOnHand}: {product.onHand}
                       </span>
                     ) : (
                       <span className={styles.stockMuted}>{copy.stockNotTracked}</span>
