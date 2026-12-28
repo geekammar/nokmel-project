@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import styles from "./button.module.css";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
@@ -27,6 +27,7 @@ function buttonClasses({
 }
 
 export function MerchantButton({
+  ref,
   variant = "primary",
   fullWidth = false,
   compact = false,
@@ -37,6 +38,7 @@ export function MerchantButton({
   type = "button",
   ...rest
 }: {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
   fullWidth?: boolean;
   compact?: boolean;
@@ -45,6 +47,7 @@ export function MerchantButton({
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
+      ref={ref}
       type={type}
       className={buttonClasses({ variant, fullWidth, compact, className })}
       disabled={disabled || loading}

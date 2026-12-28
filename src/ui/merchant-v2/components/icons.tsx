@@ -34,7 +34,16 @@ export type MerchantIconName =
   | "refresh"
   | "close"
   | "admin"
-  | "externalLink";
+  | "externalLink"
+  | "search"
+  | "archive"
+  | "edit"
+  | "image"
+  | "arrowUp"
+  | "arrowDown"
+  | "unlink"
+  | "folder"
+  | "upload";
 
 export function MerchantIcon({
   name,
@@ -304,6 +313,72 @@ export function MerchantIcon({
           <path d="M14 4h6v6" />
           <path d="M20 4 11 13" />
           <path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+        </svg>
+      );
+    case "search":
+      return (
+        <svg {...shared}>
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="m16 16 4.5 4.5" />
+        </svg>
+      );
+    case "archive":
+      return (
+        <svg {...shared}>
+          <rect x="3" y="4" width="18" height="4.5" rx="1.2" />
+          <path d="M5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8.5" />
+          <path d="M10 13h4" />
+        </svg>
+      );
+    case "edit":
+      return (
+        <svg {...shared}>
+          <path d="m14.5 5.5 4 4" />
+          <path d="M4 20l4.5-1 12-12a2.83 2.83 0 0 0-4-4l-12 12L4 20z" />
+        </svg>
+      );
+    case "image":
+      return (
+        <svg {...shared}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+          <circle cx="9" cy="9.5" r="1.4" />
+          <path d="m5.5 17 4.4-4.3 3.3 3.2 2-2 3.3 3.1" />
+        </svg>
+      );
+    case "arrowUp":
+      return (
+        <svg {...shared}>
+          <path d="M12 19V5" />
+          <path d="m6 11 6-6 6 6" />
+        </svg>
+      );
+    case "arrowDown":
+      return (
+        <svg {...shared}>
+          <path d="M12 5v14" />
+          <path d="m6 13 6 6 6-6" />
+        </svg>
+      );
+    case "unlink":
+      return (
+        <svg {...shared}>
+          <path d="M10 13a4 4 0 0 1 0-5.6l1.8-1.8a4 4 0 0 1 5.6 5.6l-1.1 1.1" />
+          <path d="M14 11a4 4 0 0 1 0 5.6l-1.8 1.8a4 4 0 0 1-5.6-5.6l1.1-1.1" />
+          <path d="m4 4 16 16" />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg {...shared}>
+          <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+        </svg>
+      );
+    case "upload":
+      return (
+        <svg {...shared}>
+          <path d="M12 16V4" />
+          <path d="m7 9 5-5 5 5" />
+          <path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
         </svg>
       );
   }

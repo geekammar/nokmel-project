@@ -1,15 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
+import { isLocale } from "@/i18n/locale";
+import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { listCategories } from "@/modules/catalog";
-import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { isMerchantWriter } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
-import { CategoryManager } from "@/ui/category-manager";
+import {
+  MerchantIcon,
+  MerchantLinkButton,
+  MerchantNotice,
+  MerchantPageHeading,
+} from "@/ui/merchant-v2";
+import { CategoryManagerView } from "@/ui/merchant-v2/catalog";
+import catalogStyles from "@/ui/merchant-v2/catalog/catalog.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { catalogListLocation, parseCatalogListContext } from "../navigation";
 
 export const dynamic = "force-dynamic";
@@ -50,38 +58,46 @@ export default async function MerchantCategoriesPage({
   }
 
   const copy = catalogCopy[locale];
+  const v2Copy = merchantV2CatalogCopy[locale];
   const identity = identityCopy[locale];
   const readOnly = storeStatus === "suspended" || viewer;
 
   return (
-    <div className="workspace-stack">
-      <div className="section-heading store-heading">
-        <Link
-          className="text-link workspace-back"
-          href={fromProduct ? draftHref : catalogListLocation(productsHref, listContext)}
-        >
+    <div className={catalogStyles.stack}>
+      <Link
+        className={catalogStyles.backLink}
+        href={fromProduct ? draftHref : catalogListLocation(productsHref, listContext)}
+      >
+        <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
+        <span>
           {fromProduct ? copy.categories.backToProductDraft : copy.categories.backToProducts}
-        </Link>
-        <h1 id="categories-title">{copy.categories.title}</h1>
-        <p className="muted">{copy.categories.description}</p>
-      </div>
+        </span>
+      </Link>
+
+      <MerchantPageHeading
+        title={copy.categories.title}
+        description={copy.categories.description}
+      />
+
       {fromProduct ? (
-        <div className="next-step-callout" role="note">
-          <span className="next-step-kicker">{copy.products.nextStepTitle}</span>
-          <strong>{copy.categories.fromProductTitle}</strong>
-          <p className="muted">{copy.categories.fromProductHint}</p>
-          <p>
-            <Link className="button" href={draftHref}>
-              {copy.categories.backToProductDraft}
-            </Link>
-          </p>
-        </div>
+        <MerchantNotice tone="info" icon="info" title={copy.categories.fromProductTitle}>
+          <div className={catalogStyles.compactStack}>
+            <span>{copy.categories.fromProductHint}</span>
+            <div className={catalogStyles.headingActions}>
+              <MerchantLinkButton href={draftHref} variant="primary" compact>
+                {copy.categories.backToProductDraft}
+              </MerchantLinkButton>
+            </div>
+          </div>
+        </MerchantNotice>
       ) : null}
-      <CategoryManager
+
+      <CategoryManagerView
         storeId={storeId}
         categories={categories}
         csrf={csrf}
         copy={copy.categories}
+        v2Copy={v2Copy}
         common={copy.common}
         labels={copy.labels}
         errors={identity.errors}

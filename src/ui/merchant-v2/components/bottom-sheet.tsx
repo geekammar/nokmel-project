@@ -20,6 +20,7 @@ export function MerchantBottomSheet({
   children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
 
@@ -29,6 +30,7 @@ export function MerchantBottomSheet({
     if (open && !dialog.open) {
       triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
+      titleRef.current?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
       triggerRef.current?.focus();
@@ -54,7 +56,7 @@ export function MerchantBottomSheet({
       <div className={styles.surface}>
         <div className={styles.handle} aria-hidden="true" />
         <div className={styles.header}>
-          <h2 id={titleId} className={styles.title}>
+          <h2 id={titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
             {title}
           </h2>
           <button
