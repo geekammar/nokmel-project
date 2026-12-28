@@ -1,0 +1,9 @@
+# Discovery link-only owner invitations
+
+Owner decision, 2026-12-28: reduce invited Starter merchant onboarding friction. The Founder can create a single-use link without specifying a recipient email. The recipient chooses an email and new password; the service does not establish email ownership. Do not assume the address is verified for recovery or security decisions.
+
+- The new invitation uses existing tables: reserved empty invitation email and a durable `discovery.owner.invitation.link` operation marker keyed by invitation ID and creator. The marker is mandatory and contains no credential. Legacy email-bound invitations keep their original recipient proof and do not become bearer links.
+- Only the pinned Discovery environment and a Founder-created, empty draft workspace can issue a link. Fresh Founder MFA, expiry, hashed token, CSRF, throttle, atomic redemption, email uniqueness, Starter membership limit and store authorization remain.
+- A link cannot sign into, reset, change or attach an existing account. A public email entered by a recipient is unverified. The accepted user ID identifies the claimant; the invitation email field remains empty.
+- To replace an existing pending owner invite, select "Replace with a link-only invitation" on the existing draft store; this revokes the previous invite and creates a fresh link atomically without creating another store. Revoke or replace a link if it was shared with an unintended recipient. The link is a secret, displayed only on issuance.
+- No new schema, secrets, external services or order intake behavior. Existing database migration and grants unchanged. Older releases reject these links because they lack recipient proof; if rollback is required, retain rows and reissue compatible invitations only with explicit Founder action.

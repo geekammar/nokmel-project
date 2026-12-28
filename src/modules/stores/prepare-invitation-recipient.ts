@@ -34,7 +34,7 @@ export async function prepareInvitationRecipient(
     if (existing && (existing.invitationId !== invitationId || existing.storeId !== storeId || !row)) {
       throw new AppError("conflict", 409);
     }
-    if (!row || !isMerchantWriter(row.role)) throw new AppError("not_found", 404);
+    if (!row || row.email === "" || !isMerchantWriter(row.role)) throw new AppError("not_found", 404);
     const { id, email, role, expiresAt } = row;
     const invitation = { id, email, role, expiresAt, status: invitationStatus(row, now) };
     if (existing) return { invitation, token: null, verificationCode: null, replayed: true };

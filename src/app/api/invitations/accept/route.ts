@@ -35,6 +35,7 @@ export async function POST(request: NextRequest) {
       token: body.token,
       password: body.password,
       verificationCode: body.verificationCode,
+      email: body.email,
       storeName: body.storeName,
     });
     const response = apiJson({ redirectTo: `/${locale}/app` });

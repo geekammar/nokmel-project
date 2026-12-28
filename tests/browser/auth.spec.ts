@@ -104,3 +104,26 @@ test.describe("before hydration", () => {
     expect(navigations).toHaveLength(1);
   });
 });
+
+test("link-only invite asks for a merchant email and never for a recipient code", async ({ page }) => {
+  const token = "A".repeat(43);
+  let payload: Record<string, unknown> | undefined;
+  await page.route("**/api/invitations/lookup", route => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ storeName: "New store", email: "", role: "owner", expiresAt: "2099-01-01T00:00:00.000Z", accountExists: false, selfSetup: true, linkOnly: true }),
+  }));
+  await page.route("**/api/invitations/accept", route => {
+    payload = route.request().postDataJSON();
+    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_input" } }) });
+  });
+  await page.goto("/en/invite#" + token);
+  await expect(page.locator("#invite-email")).toBeVisible();
+  await expect(page.locator("#recipient-code")).toHaveCount(0);
+  await page.locator("#invite-store-name").fill("New shop");
+  await page.locator("#invite-email").fill("chosen@example.test");
+  await page.locator("#invite-password").fill("synthetic-password-0001");
+  await page.locator("#invite-confirm").fill("synthetic-password-0001");
+  await page.locator("form button[type=submit]").click();
+  await expect.poll(() => payload?.email).toBe("chosen@example.test");
+  expect(payload).not.toHaveProperty("verificationCode");
+});

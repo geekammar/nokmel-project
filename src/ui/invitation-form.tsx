@@ -24,6 +24,7 @@ export function InvitationForm({
   labels,
   errors,
   pendingInvitations,
+  canReplaceWithLink = false,
 }: {
   storeId: string;
   locale: "ar" | "en";
@@ -32,6 +33,7 @@ export function InvitationForm({
   common: IdentityCopy["common"];
   labels: IdentityCopy["labels"];
   errors: IdentityCopy["errors"];
+  canReplaceWithLink?: boolean;
   pendingInvitations: { id: string; email: string; role: "owner" | "member" | "viewer"; hasRecipientCode: boolean }[];
 }) {
   const router = useRouter();
@@ -43,15 +45,18 @@ export function InvitationForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [credentials, setCredentials] = useState<{ link: string | null; code: string; email: string } | null>(null);
+  const [credentials, setCredentials] = useState<{ link: string | null; code: string | null; email: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const stepUp = useFounderStepUp(trigger);
   const [mode, invitationId] = action.split(":");
   const preparing = mode === "prepare";
-  const replacing = mode === "replace";
+  const linkOnly = mode === "link";
+  const replacing = mode === "replace" || linkOnly;
   const selectedInvitation = pendingInvitations.find(({ id }) => id === invitationId);
-  const submitLabel = preparing ? copy.prepareRecipient : replacing ? copy.reissue : copy.sendInvite;
+  const linkLabel = locale === "ar" ? "استبدال الدعوة برابط فقط" : "Replace with a link-only invitation";
+  const noRecipient = locale === "ar" ? "رابط دون بريد محدد" : "Link without a fixed email";
+  const submitLabel = linkOnly ? linkLabel : preparing ? copy.prepareRecipient : replacing ? copy.reissue : copy.sendInvite;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,7 +73,7 @@ export function InvitationForm({
         preparing
           ? { prepareRecipientFor: invitationId, operationKey, locale }
           : {
-            ...(replacing ? { previousInvitationId: invitationId } : { email, role }),
+            ...(replacing ? { previousInvitationId: invitationId, ...(linkOnly ? { linkOnly: true } : {}) } : { email, role }),
             ttlHours: Number(ttlHours), operationKey, locale,
           },
         { csrf },
@@ -76,7 +81,7 @@ export function InvitationForm({
       setOperationKey(crypto.randomUUID());
       setAction("");
       router.refresh();
-      if (result.verificationCode) {
+      if (result.inviteUrl || result.verificationCode) {
         setCredentials({ link: result.inviteUrl, code: result.verificationCode, email: result.invitation.email });
       } else {
         setNotice(copy.replayed);
@@ -121,15 +126,16 @@ export function InvitationForm({
             >
               <option value="">{copy.sendInvite}</option>
               {pendingInvitations.map(({ id, email, role, hasRecipientCode }) => (
-                <optgroup key={id} label={`${email} (${labels.role[role]})`}>
-                  <option value={`replace:${id}`}>{copy.reissue}</option>
-                  {!hasRecipientCode ? <option value={`prepare:${id}`}>{copy.prepareRecipient}</option> : null}
+                <optgroup key={id} label={`${email || noRecipient} (${labels.role[role]})`}>
+                  {email && <option value={`replace:${id}`}>{copy.reissue}</option>}
+                  {canReplaceWithLink && role === "owner" && <option value={`link:${id}`}>{linkLabel}</option>}
+                  {email && !hasRecipientCode ? <option value={`prepare:${id}`}>{copy.prepareRecipient}</option> : null}
                 </optgroup>
               ))}
             </select>
             {selectedInvitation ? (
               <p className="form-note invitation-recipient">
-                <bdi>{selectedInvitation.email}</bdi> · {labels.role[selectedInvitation.role]}
+                <bdi>{selectedInvitation.email || noRecipient}</bdi> · {labels.role[selectedInvitation.role]}
               </p>
             ) : null}
             {replacing ? <p className="form-note">{copy.reissueWarning}</p> : null}
@@ -194,18 +200,18 @@ export function InvitationForm({
                   <label htmlFor="invite-link">{copy.linkTitle}</label>
                   <input id="invite-link" dir="ltr" readOnly value={credentials.link} onFocus={(event) => event.target.select()} />
                 </div>
-                <p className="form-note">{copy.linkWarning}</p>
+                <p className="form-note">{credentials.code ? copy.linkWarning : (locale === "ar" ? "شارك الرابط مع التاجر بشكل خاص؛ يُستخدم مرة واحدة." : "Share this single-use link privately.")}</p>
                 <button className="button button-secondary" type="button" onClick={copyLink}>
                   {common.copy}
                 </button>
                 {copied ? <span className="inline-status" role="status">{copied}</span> : null}
               </>
             ) : null}
-            <div className="field">
+            {credentials.code && <><div className="field">
               <label htmlFor="invite-code">{copy.verificationCode}</label>
               <input id="invite-code" dir="ltr" readOnly value={credentials.code} onFocus={(event) => event.target.select()} />
             </div>
-            <p className="form-note invitation-recipient">{copy.verificationHelp} <bdi>{credentials.email}</bdi></p>
+            <p className="form-note invitation-recipient">{copy.verificationHelp} <bdi>{credentials.email}</bdi></p></>}
           </div>
         ) : null}
       </form>

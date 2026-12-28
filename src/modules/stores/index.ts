@@ -78,3 +78,6 @@ export { classifyShippingPricing } from "./shipping-pricing";
 export { getEditableSettingsRevision } from "./settings-edit-revision";
 
 export { inviteDiscoveryOwner } from "./discovery-owner-invite";
+
+export { issueDiscoveryLinkInvitation } from "./discovery-link-invitation";
+export { canIssueDiscoveryLink } from "./discovery-invitation-mode";

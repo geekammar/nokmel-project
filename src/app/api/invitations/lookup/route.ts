@@ -33,6 +33,7 @@ export async function POST(request: NextRequest) {
       expiresAt: invitation.expiresAt.toISOString(),
       accountExists: invitation.accountExists,
       ...(invitation.selfSetup ? { selfSetup: true } : {}),
+      ...(invitation.linkOnly ? { linkOnly: true } : {}),
     });
   } catch (error) {
     return apiError(error);
