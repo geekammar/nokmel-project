@@ -5,7 +5,6 @@ import type { MerchantV2OrdersCopy } from "@/i18n/merchant-v2-orders";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { OrdersCopy } from "@/i18n/orders";
 import type { PaymentsCopy } from "@/i18n/payments";
-import type { getMerchantOrder } from "@/modules/orders";
 import { displaySnapshotName } from "@/shared/product-name-snapshot";
 import { formatMoneyMinor } from "@/ui/money";
 import { MerchantIcon, MerchantLinkButton, MerchantNotice } from "../index";
@@ -13,9 +12,10 @@ import { OrderActionsV2 } from "./order-actions-v2";
 import { OrderDecisionRecoveryV2 } from "./order-decision-recovery-v2";
 import { OrderStatusFactsV2 } from "./order-status-facts-v2";
 import { PaymentReviewPanelV2 } from "./payment-review-panel-v2";
+import type { OrderDetailViewModel } from "./types";
 import styles from "./orders.module.css";
 
-type OrderDetail = Awaited<ReturnType<typeof getMerchantOrder>>;
+type OrderDetail = OrderDetailViewModel;
 
 /**
  * Shared Merchant V2 order detail template covering M28–M36:

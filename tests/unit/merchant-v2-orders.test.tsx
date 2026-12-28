@@ -10,9 +10,9 @@ import { merchantV2OrdersCopy } from "@/i18n/merchant-v2-orders";
 import { orderDetailCopy } from "@/i18n/order-detail";
 import { ordersCopy } from "@/i18n/orders";
 import { paymentsCopy } from "@/i18n/payments";
-import type { getMerchantOrder, MerchantOrderListItem } from "@/modules/orders";
 import { ProductEditView } from "@/ui/merchant-v2/catalog";
 import { OrderDetailView, OrdersListView } from "@/ui/merchant-v2/orders";
+import type { MerchantOrderListItemView, OrderDetailViewModel } from "@/ui/merchant-v2/orders/types";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
@@ -24,33 +24,26 @@ vi.mock("next/link", () => ({
     React.createElement("a", { href, ...props }, children),
 }));
 
-type OrderDetail = Awaited<ReturnType<typeof getMerchantOrder>>;
-
-function makeListItem(overrides: Partial<MerchantOrderListItem> = {}): MerchantOrderListItem {
+function makeListItem(overrides: Partial<MerchantOrderListItemView> = {}): MerchantOrderListItemView {
   return {
     id: "11111111-1111-4111-8111-111111111111",
     orderNumber: "ORD-1001",
     fulfillmentStatus: "pending",
     fulfillmentMethod: "delivery",
-    paymentMethod: "cod",
     paymentStatus: "cod_pending",
     customerName: "سارة أحمد",
-    subtotalMinor: 10000,
-    shippingFeeMinor: 3500,
     totalMinor: 13500,
     currency: "EGP",
-    revision: 1,
     controlledCod: false,
     needsAttention: true,
     paymentException: false,
-    nextAction: { action: "accept", reason: "awaiting_acceptance" },
+    nextAction: { action: "accept", reason: "awaiting_acceptance", needsAttention: true },
     createdAt: new Date("2026-01-10T12:00:00.000Z"),
-    updatedAt: new Date("2026-01-10T12:00:00.000Z"),
     ...overrides,
   };
 }
 
-function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
+function makeOrder(overrides: Partial<OrderDetailViewModel> = {}): OrderDetailViewModel {
   return {
     id: "11111111-1111-4111-8111-111111111111",
     storeId: "22222222-2222-4222-8222-222222222222",
@@ -81,12 +74,9 @@ function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
     needsAttention: true,
     canOperate: true,
     availableCommands: ["accept", "cancel", "correct_address"],
-    nextAction: { action: "accept", reason: "awaiting_acceptance" },
+    nextAction: { action: "accept", reason: "awaiting_acceptance", needsAttention: true },
     createdAt: new Date("2026-01-10T12:00:00.000Z"),
-    updatedAt: new Date("2026-01-10T12:00:00.000Z"),
     access: {
-      userId: "33333333-3333-4333-8333-333333333333",
-      storeId: "22222222-2222-4222-8222-222222222222",
       role: "owner",
       storeStatus: "active",
     },
@@ -95,8 +85,6 @@ function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
       status: "cod_pending",
       recipientName: "",
       recipientPhone: "",
-      instructionsAr: "",
-      instructionsEn: "",
       expiresAt: null,
       exceptionOpen: false,
       evidence: null,
@@ -105,8 +93,6 @@ function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
     lines: [
       {
         id: "44444444-4444-4444-8444-444444444444",
-        skuId: "55555555-5555-4555-8555-555555555555",
-        productId: "66666666-6666-4666-8666-666666666666",
         skuCode: "SNAP-01",
         nameAr: "قميص قطن وقت الشراء",
         nameEn: "Cotton Shirt Snapshot",
@@ -122,7 +108,6 @@ function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
         command: "accept",
         fromFulfillmentStatus: "pending",
         toFulfillmentStatus: "accepted",
-        fromPaymentStatus: "cod_pending",
         toPaymentStatus: "cod_pending",
         orderRevision: 2,
         source: "merchant_dashboard",
@@ -134,7 +119,7 @@ function makeOrder(overrides: Partial<OrderDetail> = {}): OrderDetail {
       },
     ],
     ...overrides,
-  } as unknown as OrderDetail;
+  };
 }
 
 describe("Merchant V2 Orders CSS & i18n hygiene", () => {
@@ -165,19 +150,12 @@ describe("Carry-over 3.1: M20 stock label honesty", () => {
 
     for (const locale of ["ar", "en"] as const) {
       const html = renderToStaticMarkup(
-        React.createElement(ProductEditView, {
-          storeId: "store-1",
-          locale,
-          csrf: "csrf",
-          currency: "EGP",
-          currencyName: locale === "ar" ? "ج.م" : "EGP",
-          storeStatus: "active",
-          orderIntakeEnabled: true,
-          trackingEnabled: true,
-          canWrite: true,
-          mediaUploadsEnabled: false,
-          categories: [{ id: "cat-1", nameAr: "مشروبات", nameEn: "Drinks", enabled: true }],
-          product: {
+        <ProductEditView
+          storeId="store-1"
+          locale={locale}
+          storeStatus="active"
+          orderIntakeEnabled
+          product={{
             id: "prod-1",
             categoryId: "cat-1",
             name: "قهوة",
@@ -191,21 +169,30 @@ describe("Carry-over 3.1: M20 stock label honesty", () => {
             descriptionEn: "",
             priceMinor: 10000,
             onHand: 5,
-            reservedQuantity: 5,
-            availableQuantity: 0,
             saleEnabled: true,
+            featuredOffer: false,
+            imageMediaId: null,
+            imageMediaIds: [],
             status: "published",
             revision: 1,
-            imageMediaIds: [],
-          },
-          copy: catalogCopy[locale].form,
-          labels: catalogCopy[locale].labels,
-          listCopy: catalogCopy[locale].list,
-          v2Copy: merchantV2CatalogCopy[locale],
-          errors: identityCopy[locale].errors,
-          backHref: `/${locale}/app/stores/store-1/products`,
-          previewHref: `/${locale}/app/stores/store-1/preview`,
-        }),
+          }}
+          categories={[{ id: "cat-1", slug: "drinks", nameAr: "مشروبات", nameEn: "Drinks", enabled: true, revision: 0 }]}
+          csrf="csrf-1"
+          currency="EGP"
+          copy={catalogCopy[locale].product}
+          v2Copy={merchantV2CatalogCopy[locale]}
+          common={catalogCopy[locale].common}
+          categoryCopy={catalogCopy[locale].categories}
+          categoryAction={catalogCopy[locale].products}
+          labels={catalogCopy[locale].labels}
+          errors={identityCopy[locale].errors}
+          disabled={false}
+          mediaAvailable={false}
+          trackingEnabled
+          reservedQuantity={5}
+          availableQuantity={0}
+          primaryLocale="ar"
+        />,
       );
       expect(html).toContain(locale === "ar" ? "المخزون الكلي" : "On-hand stock");
       if (locale === "ar") {
@@ -220,35 +207,35 @@ describe("Carry-over 3.1: M20 stock label honesty", () => {
 describe("M27 OrdersListView", () => {
   test("distinguishes empty all vs filtered vs paginated states", () => {
     const emptyAll = renderToStaticMarkup(
-      React.createElement(OrdersListView, {
-        locale: "ar",
-        basePath: "/ar/app/stores/s1",
-        storeStatus: "active",
-        orderIntakeEnabled: true,
-        activeView: "all",
-        orders: { items: [], nextCursor: null },
-        copy: ordersCopy.ar,
-        detailCopy: orderDetailCopy.ar,
-        paymentsCopy: paymentsCopy.ar,
-        v2Copy: merchantV2OrdersCopy.ar,
-      }),
+      <OrdersListView
+        locale="ar"
+        basePath="/ar/app/stores/s1"
+        storeStatus="active"
+        orderIntakeEnabled
+        activeView="all"
+        orders={{ items: [], nextCursor: null }}
+        copy={ordersCopy.ar}
+        detailCopy={orderDetailCopy.ar}
+        paymentsCopy={paymentsCopy.ar}
+        v2Copy={merchantV2OrdersCopy.ar}
+      />,
     );
     expect(emptyAll).toContain('data-merchant-v2="orders-empty-all"');
     expect(emptyAll).toContain("/ar/app/stores/s1/products");
 
     const emptyFiltered = renderToStaticMarkup(
-      React.createElement(OrdersListView, {
-        locale: "en",
-        basePath: "/en/app/stores/s1",
-        storeStatus: "active",
-        orderIntakeEnabled: true,
-        activeView: "transfers",
-        orders: { items: [], nextCursor: null },
-        copy: ordersCopy.en,
-        detailCopy: orderDetailCopy.en,
-        paymentsCopy: paymentsCopy.en,
-        v2Copy: merchantV2OrdersCopy.en,
-      }),
+      <OrdersListView
+        locale="en"
+        basePath="/en/app/stores/s1"
+        storeStatus="active"
+        orderIntakeEnabled
+        activeView="transfers"
+        orders={{ items: [], nextCursor: null }}
+        copy={ordersCopy.en}
+        detailCopy={orderDetailCopy.en}
+        paymentsCopy={paymentsCopy.en}
+        v2Copy={merchantV2OrdersCopy.en}
+      />,
     );
     expect(emptyFiltered).toContain('data-merchant-v2="orders-empty-filtered"');
     expect(emptyFiltered).toContain("View all orders");
@@ -256,35 +243,35 @@ describe("M27 OrdersListView", () => {
 
   test("separates suspended read-only notice from active+paused notice", () => {
     const suspended = renderToStaticMarkup(
-      React.createElement(OrdersListView, {
-        locale: "ar",
-        basePath: "/ar/app/stores/s1",
-        storeStatus: "suspended",
-        orderIntakeEnabled: false,
-        activeView: "all",
-        orders: { items: [makeListItem()], nextCursor: null },
-        copy: ordersCopy.ar,
-        detailCopy: orderDetailCopy.ar,
-        paymentsCopy: paymentsCopy.ar,
-        v2Copy: merchantV2OrdersCopy.ar,
-      }),
+      <OrdersListView
+        locale="ar"
+        basePath="/ar/app/stores/s1"
+        storeStatus="suspended"
+        orderIntakeEnabled={false}
+        activeView="all"
+        orders={{ items: [makeListItem()], nextCursor: null }}
+        copy={ordersCopy.ar}
+        detailCopy={orderDetailCopy.ar}
+        paymentsCopy={paymentsCopy.ar}
+        v2Copy={merchantV2OrdersCopy.ar}
+      />,
     );
     expect(suspended).toContain('data-merchant-v2="orders-suspended-notice"');
     expect(suspended).not.toContain('data-merchant-v2="orders-paused-notice"');
 
     const paused = renderToStaticMarkup(
-      React.createElement(OrdersListView, {
-        locale: "ar",
-        basePath: "/ar/app/stores/s1",
-        storeStatus: "active",
-        orderIntakeEnabled: false,
-        activeView: "all",
-        orders: { items: [makeListItem()], nextCursor: null },
-        copy: ordersCopy.ar,
-        detailCopy: orderDetailCopy.ar,
-        paymentsCopy: paymentsCopy.ar,
-        v2Copy: merchantV2OrdersCopy.ar,
-      }),
+      <OrdersListView
+        locale="ar"
+        basePath="/ar/app/stores/s1"
+        storeStatus="active"
+        orderIntakeEnabled={false}
+        activeView="all"
+        orders={{ items: [makeListItem()], nextCursor: null }}
+        copy={ordersCopy.ar}
+        detailCopy={orderDetailCopy.ar}
+        paymentsCopy={paymentsCopy.ar}
+        v2Copy={merchantV2OrdersCopy.ar}
+      />,
     );
     expect(paused).toContain('data-merchant-v2="orders-paused-notice"');
     expect(paused).not.toContain('data-merchant-v2="orders-suspended-notice"');
@@ -292,18 +279,18 @@ describe("M27 OrdersListView", () => {
 
   test("does not leak private full address or proof data into order list cards", () => {
     const html = renderToStaticMarkup(
-      React.createElement(OrdersListView, {
-        locale: "ar",
-        basePath: "/ar/app/stores/s1",
-        storeStatus: "active",
-        orderIntakeEnabled: true,
-        activeView: "all",
-        orders: { items: [makeListItem()], nextCursor: "cursor-next" },
-        copy: ordersCopy.ar,
-        detailCopy: orderDetailCopy.ar,
-        paymentsCopy: paymentsCopy.ar,
-        v2Copy: merchantV2OrdersCopy.ar,
-      }),
+      <OrdersListView
+        locale="ar"
+        basePath="/ar/app/stores/s1"
+        storeStatus="active"
+        orderIntakeEnabled
+        activeView="all"
+        orders={{ items: [makeListItem()], nextCursor: "cursor-next" }}
+        copy={ordersCopy.ar}
+        detailCopy={orderDetailCopy.ar}
+        paymentsCopy={paymentsCopy.ar}
+        v2Copy={merchantV2OrdersCopy.ar}
+      />,
     );
     expect(html).toContain("ORD-1001");
     expect(html).toContain("badge-order-pending");
@@ -315,22 +302,22 @@ describe("M27 OrdersListView", () => {
 });
 
 describe("M28–M36 OrderDetailView shared template", () => {
-  const renderDetail = (order: OrderDetail, locale: "ar" | "en" = "ar") =>
+  const renderDetail = (order: OrderDetailViewModel, locale: "ar" | "en" = "ar") =>
     renderToStaticMarkup(
-      React.createElement(OrderDetailView, {
-        locale,
-        storeId: order.storeId,
-        backHref: `/${locale}/app/stores/${order.storeId}/orders`,
-        order,
-        csrf: "csrf",
-        readStamp: "stamp-1",
-        copy: ordersCopy[locale],
-        detail: orderDetailCopy[locale],
-        payments: paymentsCopy[locale],
-        v2Copy: merchantV2OrdersCopy[locale],
-        helpLabel: locale === "ar" ? "مساعدة" : "Help",
-        errors: identityCopy[locale].errors,
-      }),
+      <OrderDetailView
+        locale={locale}
+        storeId={order.storeId}
+        backHref={`/${locale}/app/stores/${order.storeId}/orders`}
+        order={order}
+        csrf="csrf"
+        readStamp="stamp-1"
+        copy={ordersCopy[locale]}
+        detail={orderDetailCopy[locale]}
+        payments={paymentsCopy[locale]}
+        v2Copy={merchantV2OrdersCopy[locale]}
+        helpLabel={locale === "ar" ? "مساعدة" : "Help"}
+        errors={identityCopy[locale].errors}
+      />,
     );
 
   test("M28 COD pending explicitly notes payment is not collected yet", () => {
@@ -350,7 +337,7 @@ describe("M28–M36 OrderDetailView shared template", () => {
         shippingFeeMinor: 0,
         totalMinor: 10000,
         availableCommands: ["ready_for_pickup", "cancel"],
-        nextAction: { action: "ready_for_pickup", reason: "awaiting_pickup_ready" },
+        nextAction: { action: "ready_for_pickup", reason: "awaiting_pickup_ready", needsAttention: true },
       }),
       "en",
     );
@@ -366,7 +353,7 @@ describe("M28–M36 OrderDetailView shared template", () => {
         fulfillmentStatus: "delivered",
         paymentStatus: "cod_pending",
         availableCommands: ["collect", "cod_follow_up", "return_stock"],
-        nextAction: { action: "collect", reason: "cod_pending" },
+        nextAction: { action: "collect", reason: "cod_pending", needsAttention: true },
       }),
     );
     expect(html).toContain('data-merchant-v2="order-detail-m32"');
@@ -380,14 +367,12 @@ describe("M28–M36 OrderDetailView shared template", () => {
       makeOrder({
         paymentStatus: "wallet_under_review",
         availableCommands: ["accept"],
-        nextAction: { action: "review_transfer", reason: "transfer_under_review" },
+        nextAction: { action: "review_transfer", reason: "transfer_under_review", needsAttention: true },
         payment: {
           method: "manual_wallet",
           status: "wallet_under_review",
           recipientName: "متجر اختبار",
           recipientPhone: "01000000000",
-          instructionsAr: "",
-          instructionsEn: "",
           expiresAt: new Date(Date.now() + 3_600_000),
           exceptionOpen: false,
           evidence: {
@@ -402,7 +387,7 @@ describe("M28–M36 OrderDetailView shared template", () => {
             review: null,
           },
           lateEvidence: null,
-        } as OrderDetail["payment"],
+        },
       }),
     );
     expect(html).toContain('data-merchant-v2="order-detail-m33"');
@@ -417,7 +402,7 @@ describe("M28–M36 OrderDetailView shared template", () => {
         fulfillmentStatus: "returned",
         paymentStatus: "wallet_refund_due",
         availableCommands: [],
-        nextAction: { action: null, reason: "refund_due" },
+        nextAction: { action: null, reason: "refund_due", needsAttention: true },
         stockReturnedAt: new Date("2026-01-11T10:00:00.000Z"),
       }),
       "en",
@@ -435,8 +420,6 @@ describe("M28–M36 OrderDetailView shared template", () => {
         canOperate: false,
         availableCommands: [],
         access: {
-          userId: "33333333-3333-4333-8333-333333333333",
-          storeId: "22222222-2222-4222-8222-222222222222",
           role: "viewer",
           storeStatus: "active",
         },

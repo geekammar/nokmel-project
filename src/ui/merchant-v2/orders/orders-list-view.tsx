@@ -4,7 +4,6 @@ import type { MerchantV2OrdersCopy } from "@/i18n/merchant-v2-orders";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { OrdersCopy } from "@/i18n/orders";
 import type { PaymentsCopy } from "@/i18n/payments";
-import type { MerchantOrderList, MerchantOrderListItem } from "@/modules/orders";
 import { formatMoneyMinor } from "@/ui/money";
 import {
   MerchantEmptyState,
@@ -15,6 +14,7 @@ import {
   MerchantStatusBadge,
 } from "../index";
 import { OrderStatusFactsV2 } from "./order-status-facts-v2";
+import type { MerchantOrderListItemView, MerchantOrderListView } from "./types";
 import styles from "./orders.module.css";
 
 type OrderView = "all" | "attention" | "transfers";
@@ -48,7 +48,7 @@ export function OrdersListView({
   orderIntakeEnabled?: boolean;
   activeView: OrderView;
   orderCursor?: string;
-  orders: MerchantOrderList;
+  orders: MerchantOrderListView;
   copy: OrdersCopy;
   detailCopy: OrderDetailCopy;
   paymentsCopy: PaymentsCopy;
@@ -122,7 +122,7 @@ export function OrdersListView({
               icon="orders"
               title={v2Copy.emptyAllTitle}
               description={copy.common.emptyDetail}
-              action={
+              actions={
                 <MerchantLinkButton href={`${basePath}/products`} variant="secondary">
                   {copy.common.emptyAction}
                 </MerchantLinkButton>
@@ -135,7 +135,7 @@ export function OrdersListView({
               icon="inbox"
               title={orderCursor ? v2Copy.emptyPageTitle : emptyTitles[activeView]}
               description={orderCursor ? copy.list.emptyPage : emptyBodies[activeView]}
-              action={
+              actions={
                 <MerchantLinkButton href={viewHref(orderCursor ? activeView : "all")} variant="secondary">
                   {orderCursor ? copy.list.firstPage : v2Copy.emptyClearFilter}
                 </MerchantLinkButton>
@@ -196,7 +196,7 @@ function OrderRowV2({
   locale: Locale;
   detailHref: string;
   transferQueue: boolean;
-  order: MerchantOrderListItem;
+  order: MerchantOrderListItemView;
   copy: OrdersCopy;
   detailCopy: OrderDetailCopy;
   paymentsCopy: PaymentsCopy;
