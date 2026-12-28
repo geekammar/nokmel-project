@@ -94,6 +94,7 @@ function makeOrder(overrides: Partial<OrderDetailViewModel> = {}): OrderDetailVi
       {
         id: "44444444-4444-4444-8444-444444444444",
         skuCode: "SNAP-01",
+        name: "قميص قطن وقت الشراء",
         nameAr: "قميص قطن وقت الشراء",
         nameEn: "Cotton Shirt Snapshot",
         nameLocale: "ar",
@@ -176,7 +177,7 @@ describe("Carry-over 3.1: M20 stock label honesty", () => {
             status: "published",
             revision: 1,
           }}
-          categories={[{ id: "cat-1", slug: "drinks", nameAr: "مشروبات", nameEn: "Drinks", enabled: true, revision: 0 }]}
+          categories={[{ id: "cat-1", nameAr: "مشروبات", nameEn: "Drinks", enabled: true }]}
           csrf="csrf-1"
           currency="EGP"
           copy={catalogCopy[locale].product}

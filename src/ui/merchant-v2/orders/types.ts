@@ -23,7 +23,7 @@ export type MerchantOrderListItemView = {
   paymentStatus: OrderPaymentStatus;
   customerName: string | null;
   totalMinor: number;
-  currency: string;
+  currency: "EGP";
   controlledCod?: boolean;
   needsAttention: boolean;
   paymentException: boolean;
@@ -39,9 +39,10 @@ export type MerchantOrderListView = {
 export type OrderLineView = {
   id: string;
   skuCode: string;
-  nameAr: string;
-  nameEn: string;
-  nameLocale?: "ar" | "en";
+  name?: string | null;
+  nameAr: string | null;
+  nameEn: string | null;
+  nameLocale?: "ar" | "en" | null;
   quantity: number;
   unitPriceMinor: number;
   lineTotalMinor: number;
@@ -97,7 +98,7 @@ export type OrderDetailViewModel = {
   fulfillmentStatus: OrderFulfillmentStatus;
   fulfillmentMethod: OrderFulfillmentMethod;
   paymentStatus: OrderPaymentStatus;
-  currency: string;
+  currency: "EGP";
   subtotalMinor: number;
   shippingFeeMinor: number;
   totalMinor: number;
