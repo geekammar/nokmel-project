@@ -321,12 +321,16 @@ test("07B-R1: M83-M90 visual matrix, all 7 revision transitions, offline Update 
   await sweepResponsive(page, responsive, "M89", "sheet-offline", "ar", "dark");
   await sampleContrast(page, contrast, '[data-merchant-v2="m89-offline-warning"]', { label: "m89 offline warning", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
   await page.screenshot({ path: info.outputPath("m89-update-sheet-offline-ar-390x844-dark.png") });
-  // Reconnect with HEAD 204 re-enables confirm without auto-reload
+  // Reconnect with HEAD 204 closes any stale sheet during checking and re-enables confirm after reopen (no auto-reload)
   const reconnectHealth = page.waitForResponse("**/api/healthz");
   const reconnectAccess = page.waitForResponse((res) => res.url().includes("/api/auth/merchant-access") && res.status() === 204);
   await page.context().setOffline(false);
   await Promise.all([reconnectHealth, reconnectAccess]);
   await expect(page.locator('[data-merchant-v2="m86-resume-checking"]')).toHaveCount(0);
+  await expect(sheet).toBeHidden();
+  await expect(banner).toBeVisible();
+  await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
+  await expect(sheet).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m89-offline-warning"]')).toHaveCount(0);
   await expect(page.locator('[data-merchant-v2="m89-unsaved-warning"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeEnabled();
@@ -530,6 +534,10 @@ test("07B-R1 FIX 01 & FIX 05: Real PostgreSQL order & payment lost response bloc
   // by Store A's hold (and unmount clears Store A's hold cleanly).
   // ------------------------------------------------------------------
   await page.goto(`/en/app/stores/${storeB}`);
+  await page.waitForFunction(() =>
+    Object.keys(document.querySelector('[data-merchant-v2="account-trigger"]') ?? {})
+      .some((key) => key.startsWith("__reactProps$")),
+  );
   await triggerResume(page);
   await expect(page.locator('[data-merchant-v2="m89-update-banner"]')).toBeVisible();
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
@@ -555,7 +563,11 @@ test("07B-R1 FIX 01 & FIX 05: Real PostgreSQL order & payment lost response bloc
 
   await triggerResume(page);
   await expect(page.locator('[data-merchant-v2="m89-update-banner"]')).toBeVisible();
+  const settingsReq = page.waitForRequest((req) =>
+    req.url().includes(`/api/stores/${storeA}/settings`) && req.method() === "POST",
+  );
   await page.locator('[data-merchant-v2="settings-save-button"]').click();
+  await settingsReq;
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
   await expect(page.locator('[data-merchant-v2="m89-pending-warning"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeDisabled();
