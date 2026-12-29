@@ -4,12 +4,18 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import styles from "./merchant-platform.module.css";
 import { appearanceChanged, appearanceStorageKey } from "./appearance-preference";
 import { useMerchantOnline } from "./merchant-online";
-import { checkMerchantResume } from "./merchant-resume";
+import { checkMerchantResume, merchantScopeFromPath } from "./merchant-resume";
 import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
-import { hasPendingStoreWrite, readCookie } from "./api";
+import {
+  clearAllUncertainOperations,
+  hasPendingStoreWrite,
+  hasUncertainOperation,
+  readCookie,
+} from "./api";
 import { CSRF_COOKIE } from "@/shared/cookies";
 import type { Locale } from "@/i18n/locale";
 import "./merchant-v2/tokens.css";
@@ -45,26 +51,61 @@ function fallbackMode(): InstallMode {
   return isAppleMobile() ? "ios" : "manual";
 }
 
+type RevisionState =
+  | { status: "unchecked" }
+  | { status: "known"; sha: string }
+  | { status: "unknown" };
+
 export function MerchantPlatform({ locale, revision, children }: { locale: Locale; revision: string | null; children: ReactNode }) {
+  const pathname = usePathname();
+  const currentScope = merchantScopeFromPath(pathname ?? "")?.storeId ?? null;
+  const currentScopeRef = useRef<string | null>(currentScope);
   const retryAccess = useRef<() => void>(() => {});
   const workspace = useRef<HTMLDivElement>(null);
   const prompt = useRef<InstallEvent | null>(null);
+  const updateTriggerRef = useRef<HTMLElement | null>(null);
   const [mode, setMode] = useState<InstallMode>("unavailable");
   const [installDismissed, setInstallDismissed] = useState(false);
   const online = useMerchantOnline();
   // An RSC refresh after a rollout must not discard in-progress work. Offer a
   // fresh document only on explicit user action; the same check covers rollback.
+  // Explicitly separate "unchecked", "known", and "unknown" so a failed /healthz
+  // check never keeps presenting a stale revision as current server truth.
   const [openedRevision] = useState(revision);
-  const [serverRevision, setServerRevision] = useState<string | null>(null);
+  const [revisionState, setRevisionState] = useState<RevisionState>({ status: "unchecked" });
   const [dismissedRevision, setDismissedRevision] = useState<string | null>(null);
   const [updateSheetOpen, setUpdateSheetOpen] = useState(false);
-  const activeServerRevision = serverRevision ?? revision;
+  const [sheetRevision, setSheetRevision] = useState<string | null>(null);
+  const sheetRevisionRef = useRef<string | null>(null);
+  const activeServerRevision =
+    revisionState.status === "known"
+      ? revisionState.sha
+      : revisionState.status === "unchecked"
+        ? revision
+        : null;
   const revisionChanged = Boolean(
     openedRevision && activeServerRevision && activeServerRevision !== openedRevision,
   );
   const updateAvailable = revisionChanged && activeServerRevision !== dismissedRevision;
   const [reconnected, setReconnected] = useState(false);
   const [resumeState, setResumeState] = useState<ResumeState>("ready");
+  const resumeStateRef = useRef<ResumeState>("ready");
+  const isSheetVisible =
+    updateSheetOpen &&
+    resumeState === "ready" &&
+    updateAvailable &&
+    sheetRevision !== null &&
+    sheetRevision === activeServerRevision;
+
+  useEffect(() => {
+    currentScopeRef.current = currentScope;
+  }, [currentScope]);
+  useEffect(() => {
+    sheetRevisionRef.current = sheetRevision;
+  }, [sheetRevision]);
+  useEffect(() => {
+    resumeStateRef.current = resumeState;
+  }, [resumeState]);
 
   // The localized root may replace its html attributes during a client-side
   // language switch without executing the initial document restoration script.
@@ -132,8 +173,10 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
         if (next !== "ready") {
           for (const dialog of view.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
           setUpdateSheetOpen(false);
+          setSheetRevision(null);
         }
       }
+      resumeStateRef.current = next;
       setResumeState(next);
     };
     const stopCheck = () => {
@@ -146,6 +189,11 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       if (reauthorizing) return;
       stopCheck();
       redactMerchantTabDrafts();
+      // Security-driven reauthorization takes precedence over voluntary
+      // recovery holds; clear memory-only holds before reloading document.
+      clearAllUncertainOperations();
+      setUpdateSheetOpen(false);
+      setSheetRevision(null);
       if (!navigator.onLine) {
         changeState("offline");
         return;
@@ -192,7 +240,21 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
           retryPath = true;
           return;
         }
-        if (result.revision) setServerRevision(result.revision);
+        if (result.revision) {
+          setRevisionState({ status: "known", sha: result.revision });
+          if (sheetRevisionRef.current && sheetRevisionRef.current !== result.revision) {
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }
+          if (openedRevision && result.revision === openedRevision) {
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }
+        } else {
+          setRevisionState({ status: "unknown" });
+          setUpdateSheetOpen(false);
+          setSheetRevision(null);
+        }
         if (result.access === "denied") {
           reauthorizeDocument();
           return;
@@ -257,9 +319,31 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     // Only appinstalled/standalone are positive installation signals.
   }
 
-  function handleConfirmReload() {
-    if (hasPendingStoreWrite()) return;
+  function openUpdateSheet() {
+    if (!online || resumeStateRef.current !== "ready" || !updateAvailable || !activeServerRevision) return;
+    if (document.activeElement instanceof HTMLElement) {
+      updateTriggerRef.current = document.activeElement;
+    }
+    setSheetRevision(activeServerRevision);
+    setUpdateSheetOpen(true);
+  }
+
+  function closeUpdateSheet() {
     setUpdateSheetOpen(false);
+    setSheetRevision(null);
+    const trigger = updateTriggerRef.current;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus());
+    }
+  }
+
+  function handleConfirmReload() {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (resumeStateRef.current !== "ready") return;
+    if (hasPendingStoreWrite()) return;
+    if (hasUncertainOperation(currentScopeRef.current)) return;
+    setUpdateSheetOpen(false);
+    setSheetRevision(null);
     window.location.reload();
   }
 
@@ -271,19 +355,24 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
           online={online}
           updateAvailable={updateAvailable}
           reconnected={reconnected}
-          onOpenUpdate={() => setUpdateSheetOpen(true)}
-          onDeferUpdate={() => setDismissedRevision(activeServerRevision)}
+          onOpenUpdate={openUpdateSheet}
+          onDeferUpdate={() => {
+            setDismissedRevision(activeServerRevision);
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }}
           onDismissReconnected={() => setReconnected(false)}
         />
       ) : null}
-      {resumeState === "ready" && updateAvailable ? (
-        <SafeUpdateSheetV2
-          locale={locale}
-          open={updateSheetOpen}
-          onClose={() => setUpdateSheetOpen(false)}
-          onConfirmReload={handleConfirmReload}
-        />
-      ) : null}
+      <SafeUpdateSheetV2
+        locale={locale}
+        open={isSheetVisible}
+        online={online}
+        resumeReady={resumeState === "ready"}
+        scope={currentScope}
+        onClose={closeUpdateSheet}
+        onConfirmReload={handleConfirmReload}
+      />
       {resumeState !== "ready" ? (
         <ResumeShieldV2
           locale={locale}

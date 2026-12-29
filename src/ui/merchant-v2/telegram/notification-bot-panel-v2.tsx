@@ -5,7 +5,13 @@ import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { myStoreCopy } from "@/i18n/my-store";
 import type { NotificationsCopy } from "@/i18n/notifications";
-import { ApiClientError, getJson, postJson } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getJson,
+  postJson,
+  setUncertainOperation,
+} from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { openTelegramBot } from "@/ui/telegram-bot-link";
@@ -175,8 +181,29 @@ export function NotificationBotPanelV2({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearUncertainOperation(`telegram-assistant:${storeId}`);
     };
-  }, []);
+  }, [storeId]);
+
+  useEffect(() => {
+    const hasUncertain =
+      setupUncertain ||
+      disconnectOutcome?.kind === "uncertain" ||
+      rotateOutcome?.kind === "uncertain" ||
+      unknownRecoverOutcome?.kind === "uncertain";
+    const holdId = `telegram-assistant:${storeId}`;
+    if (hasUncertain) {
+      setUncertainOperation({ id: holdId, scope: storeId, domain: "telegram" });
+    } else {
+      clearUncertainOperation(holdId);
+    }
+  }, [
+    disconnectOutcome?.kind,
+    rotateOutcome?.kind,
+    setupUncertain,
+    storeId,
+    unknownRecoverOutcome?.kind,
+  ]);
 
   useEffect(() => {
     if (storeIdRef.current === storeId) return;

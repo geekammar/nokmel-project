@@ -61,6 +61,7 @@ export async function getJson<T>(
 }
 
 // Memory only. Used by the voluntary release-reopen action, never for retries.
+// Strictly separates active HTTP requests from settled-but-uncertain recovery holds.
 let pendingStoreWrites = 0;
 const pendingStoreWriteListeners = new Set<() => void>();
 function notifyPendingStoreWrites() {
@@ -70,6 +71,53 @@ export function hasPendingStoreWrite(): boolean { return pendingStoreWrites > 0;
 export function subscribePendingStoreWrite(listener: () => void): () => void {
   pendingStoreWriteListeners.add(listener);
   return () => { pendingStoreWriteListeners.delete(listener); };
+}
+
+export type UncertainOperationEntry = {
+  id: string;
+  scope: string;
+  domain: "orders" | "payment_review" | "conversations" | "telegram" | "media_upload" | "catalog";
+};
+const uncertainOperations = new Map<string, UncertainOperationEntry>();
+const uncertainListeners = new Set<() => void>();
+function notifyUncertainOperations() {
+  for (const listener of uncertainListeners) listener();
+}
+export function setUncertainOperation(entry: UncertainOperationEntry): void {
+  const prev = uncertainOperations.get(entry.id);
+  if (prev && prev.scope === entry.scope && prev.domain === entry.domain) return;
+  uncertainOperations.set(entry.id, entry);
+  notifyUncertainOperations();
+}
+export function clearUncertainOperation(id: string): void {
+  if (!uncertainOperations.delete(id)) return;
+  notifyUncertainOperations();
+}
+export function clearAllUncertainOperations(): void {
+  if (uncertainOperations.size === 0) return;
+  uncertainOperations.clear();
+  notifyUncertainOperations();
+}
+export function hasUncertainOperation(scope?: string | null): boolean {
+  if (uncertainOperations.size === 0) return false;
+  if (!scope) return false;
+  for (const entry of uncertainOperations.values()) {
+    if (entry.scope === scope) return true;
+  }
+  return false;
+}
+/** Returns a referentially stable comma-joined list of uncertain domains for `scope`. */
+export function getUncertainDomainsKey(scope?: string | null): string {
+  if (!scope || uncertainOperations.size === 0) return "";
+  const domains = new Set<string>();
+  for (const entry of uncertainOperations.values()) {
+    if (entry.scope === scope) domains.add(entry.domain);
+  }
+  return Array.from(domains).sort().join(",");
+}
+export function subscribeUncertainOperations(listener: () => void): () => void {
+  uncertainListeners.add(listener);
+  return () => { uncertainListeners.delete(listener); };
 }
 
 export async function postJson<T>(

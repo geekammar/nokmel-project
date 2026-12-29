@@ -1,11 +1,17 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ConversationsCopy } from "@/i18n/conversations";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2ConversationsCopy } from "@/i18n/merchant-v2-conversations";
 import type { ConversationReadOnlyReason } from "@/shared/conversation-availability";
-import { ApiClientError, getJson, postJson } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getJson,
+  postJson,
+  setUncertainOperation,
+} from "@/ui/api";
 import { conversationBuyerLabel, formatConversationTime } from "@/ui/conversation-context";
 import type {
   ConversationDto,
@@ -151,6 +157,25 @@ export function ConversationThreadV2({
   const busy = useRef(false);
   const submission = useRef<Submission | null>(retained?.attempt ?? null);
   const retryRequests = useRef(new Map<string, string>());
+  const sendHoldId = `conversation-send:${storeId}:${conversation.id}`;
+  const retryHoldId = `conversation-retry:${storeId}:${conversation.id}`;
+
+  useEffect(() => {
+    if (uncertainAttempt) {
+      setUncertainOperation({ id: sendHoldId, scope: storeId, domain: "conversations" });
+    } else {
+      clearUncertainOperation(sendHoldId);
+    }
+    return () => {
+      clearUncertainOperation(sendHoldId);
+    };
+  }, [sendHoldId, storeId, uncertainAttempt]);
+
+  useEffect(() => {
+    return () => {
+      clearUncertainOperation(retryHoldId);
+    };
+  }, [retryHoldId]);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const recoveryRef = useRef<HTMLElement | null>(null);
   const history = useRef<HTMLDivElement | null>(null);
@@ -429,6 +454,7 @@ export function ConversationThreadV2({
         { csrf, timeoutMs: 25_000 },
       );
       retryRequests.current.delete(message.id);
+      if (retryRequests.current.size === 0) clearUncertainOperation(retryHoldId);
       mergeHistory([result.message]);
       setNotice(
         !result.queued && !result.replayed && result.message.delivery.status === "failed"
@@ -438,9 +464,11 @@ export function ConversationThreadV2({
     } catch (caught) {
       const code = caught instanceof ApiClientError ? caught.code : "internal";
       if (code === "network" || code === "internal" || code === "offline_before_send") {
+        setUncertainOperation({ id: retryHoldId, scope: storeId, domain: "conversations" });
         setError({ action: "retryDelivery", text: copy.delivery.retryUnconfirmed, messageId: message.id });
       } else {
         retryRequests.current.delete(message.id);
+        if (retryRequests.current.size === 0) clearUncertainOperation(retryHoldId);
         fail("retryDelivery", caught, message.id);
       }
     } finally {

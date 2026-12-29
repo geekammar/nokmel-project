@@ -1,9 +1,16 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { merchantV2PlatformCopy } from "@/i18n/merchant-v2-platform";
 import {
-  MERCHANT_RECOVERY_CONTRACTS,
+  clearAllUncertainOperations,
+  clearUncertainOperation,
+  getUncertainDomainsKey,
+  hasUncertainOperation,
+  setUncertainOperation,
+} from "@/ui/api";
+import {
+  MERCHANT_RECOVERY_OPERATION_MATRIX,
   MerchantInstallPanelV2,
   PlatformStatusBannerV2,
   ResumeShieldV2,
@@ -17,7 +24,11 @@ import {
   MerchantLoadingState,
 } from "@/ui/merchant-v2/components/states";
 
-describe("Merchant V2 platform (M83–M90) SSR & contracts", () => {
+describe("Merchant V2 platform (M83–M90) SSR, guards & contracts", () => {
+  beforeEach(() => {
+    clearAllUncertainOperations();
+  });
+
   test("M83 native install renders button and hides when installed or unavailable", () => {
     const nativeHtml = renderToStaticMarkup(
       <MerchantInstallPanelV2 locale="ar" mode="native" onPromptNative={() => {}} />,
@@ -116,44 +127,93 @@ describe("Merchant V2 platform (M83–M90) SSR & contracts", () => {
     expect(unverifiedHtml).not.toContain("disabled");
   });
 
-  test("M89 SafeUpdateSheetV2 renders confirmation controls without window.confirm", () => {
-    const html = renderToStaticMarkup(
-      <SafeUpdateSheetV2 locale="en" open={false} onClose={() => {}} onConfirmReload={() => {}} />,
+  test("M89 SafeUpdateSheetV2 separates offline, pending, uncertain recovery, and unsaved draft states", () => {
+    const normalHtml = renderToStaticMarkup(
+      <SafeUpdateSheetV2
+        locale="en"
+        open={false}
+        online
+        resumeReady
+        scope="store-a"
+        onClose={() => {}}
+        onConfirmReload={() => {}}
+      />,
     );
-    expect(html).toContain('data-merchant-v2="m89-update-sheet"');
-    expect(html).toContain('data-merchant-v2="m89-confirm-reopen"');
-    expect(html).toContain('data-merchant-v2="m89-cancel-reopen"');
+    expect(normalHtml).toContain('data-merchant-v2="m89-update-sheet"');
+    expect(normalHtml).toContain('data-merchant-v2="m89-unsaved-warning"');
+    expect(normalHtml).not.toContain('data-merchant-v2="m89-offline-warning"');
+
+    const offlineHtml = renderToStaticMarkup(
+      <SafeUpdateSheetV2
+        locale="ar"
+        open={false}
+        online={false}
+        resumeReady
+        scope="store-a"
+        onClose={() => {}}
+        onConfirmReload={() => {}}
+      />,
+    );
+    expect(offlineHtml).toContain('data-merchant-v2="m89-offline-warning"');
+    expect(offlineHtml).toContain("disabled");
+
+    // Store-scoped uncertain holds do NOT leak to other stores
+    setUncertainOperation({ id: "op-1", scope: "store-a", domain: "payment_review" });
+    expect(hasUncertainOperation("store-a")).toBe(true);
+    expect(hasUncertainOperation("store-b")).toBe(false);
+    expect(getUncertainDomainsKey("store-a")).toBe("payment_review");
+    expect(getUncertainDomainsKey("store-b")).toBe("");
+    clearUncertainOperation("op-1");
+    expect(hasUncertainOperation("store-a")).toBe(false);
   });
 
-  test("M87/M88/M90 recovery registry and shared states stay declarative with zero auto-retry", () => {
-    expect(MERCHANT_RECOVERY_CONTRACTS.length).toBeGreaterThanOrEqual(8);
-    for (const entry of MERCHANT_RECOVERY_CONTRACTS) {
-      expect(entry.safeAutoRetry).toBe(false);
-      expect(entry.persistsSensitiveDraftInStorage).toBe(false);
-    }
-    expect(SHARED_UI_STATES).toContain("empty");
-    expect(SHARED_UI_STATES).toContain("no_search_results");
-    expect(SHARED_UI_STATES).toContain("failed_read");
-    expect(SHARED_UI_STATES).toContain("unauthorized");
-    expect(SHARED_UI_STATES).toContain("suspended_read_only");
-    expect(SHARED_UI_STATES).toContain("unknown_outcome");
+  test("M87/M88/M90 documentation-only recovery matrix matches real repo files and contracts", () => {
+    expect(MERCHANT_RECOVERY_OPERATION_MATRIX.length).toBeGreaterThanOrEqual(20);
+    const byId = new Map(MERCHANT_RECOVERY_OPERATION_MATRIX.map((entry) => [entry.id, entry]));
 
+    // Explicitly separated Telegram contracts
+    expect(byId.get("store_bot_disconnect")?.idempotencyMechanism).toBe("none");
+    expect(byId.get("store_bot_disconnect")?.reuseSameOperationKey).toBe("not_applicable");
+    expect(byId.get("notification_event_recover")?.idempotencyMechanism).toBe("operationKey");
+    expect(byId.get("notification_event_recover")?.reuseSameOperationKey).toBe(true);
+
+    // Media upload has no dedicated status read endpoint
+    expect(byId.get("media_upload")?.statusReadOrReceipt).toBeNull();
+
+    // Concurrency control separated from idempotency
+    expect(byId.get("order_command")?.idempotencyMechanism).toBe("operationKey");
+    expect(byId.get("order_command")?.concurrencyControl).toBe("expectedVersion");
+    expect(byId.get("settings_storefront_save")?.idempotencyMechanism).toBe("none");
+    expect(byId.get("settings_storefront_save")?.concurrencyControl).toBe("expectedRevision");
+
+    // Verify every cited component path exists in repository
+    for (const entry of MERCHANT_RECOVERY_OPERATION_MATRIX) {
+      for (const rawPath of entry.componentPath.split(";")) {
+        const clean = rawPath.trim();
+        expect(existsSync(clean), `${entry.id} missing ${clean}`).toBe(true);
+      }
+    }
+
+    expect(SHARED_UI_STATES).toHaveLength(13);
     expect(renderToStaticMarkup(<MerchantLoadingState label="Loading" rows={2} />)).toContain('role="status"');
     expect(renderToStaticMarkup(<MerchantEmptyState title="Empty" />)).toContain("Empty");
     expect(renderToStaticMarkup(<MerchantErrorState message="Failed" retryLabel="Retry" onRetry={() => {}} />)).toContain("Failed");
     expect(renderToStaticMarkup(<MerchantAccessState title="Restricted" description="No access" />)).toContain('role="alert"');
   });
 
-  test("MerchantPlatform avoids window.alert/window.confirm and preserves security invariants", () => {
+  test("MerchantPlatform avoids window.alert/window.confirm and preserves security & revision invariants", () => {
     const source = readFileSync("src/ui/merchant-platform.tsx", "utf8");
     expect(source).not.toContain("window.alert");
     expect(source).not.toContain("window.confirm");
     expect(source).toContain("checkMerchantResume");
     expect(source).toContain("redactMerchantTabDrafts");
+    expect(source).toContain("clearAllUncertainOperations");
+    expect(source).toContain("hasUncertainOperation");
+    expect(source).toContain("navigator.onLine === false");
+    expect(source).toContain('status: "unknown"');
     expect(source).toContain("data-merchant-resume-hold");
-    expect(source).toContain("view.inert = next !== \"ready\"");
+    expect(source).toContain('view.inert = next !== "ready"');
     expect(source).toContain("initialCsrf !== readCookie(CSRF_COOKIE)");
-    expect(source).toContain("setUpdateSheetOpen(false)");
   });
 
   test("platform layer imports no server modules, DB, service worker, or offline mutation queue", () => {

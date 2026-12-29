@@ -5,7 +5,13 @@ import type { ChannelCopy } from "@/i18n/channel";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { myStoreCopy } from "@/i18n/my-store";
-import { ApiClientError, getJson, postJson } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getJson,
+  postJson,
+  setUncertainOperation,
+} from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice } from "../index";
@@ -90,6 +96,18 @@ export function StoreBotPanelV2({
   const [disconnectVerifiedRetry, setDisconnectVerifiedRetry] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<"idle" | "copied" | "failed">("idle");
+
+  useEffect(() => {
+    const holdId = `telegram-store-bot:${storeId}`;
+    if (linkUncertain || disconnectOutcome?.kind === "uncertain") {
+      setUncertainOperation({ id: holdId, scope: storeId, domain: "telegram" });
+    } else {
+      clearUncertainOperation(holdId);
+    }
+    return () => {
+      clearUncertainOperation(holdId);
+    };
+  }, [disconnectOutcome?.kind, linkUncertain, storeId]);
 
   const busyRef = useRef(false);
   const fenceRef = useRef(0);
@@ -350,11 +368,19 @@ export function StoreBotPanelV2({
       disconnectIntentRef.current = null;
       setDisconnectOpen(false);
       setDisconnectNotice(v2Copy.storeBotDisconnectedNote);
+      clearUncertainOperation(`telegram-store-bot:${storeId}`);
     } catch (caught) {
       if (fence !== fenceRef.current) return;
       const code = caught instanceof ApiClientError ? caught.code : "internal";
       const kind = classifyTelegramErrorCode(code);
-      if (kind === "uncertain") onStaleChange?.(true);
+      if (kind === "uncertain") {
+        onStaleChange?.(true);
+        setUncertainOperation({
+          id: `telegram-store-bot:${storeId}`,
+          scope: storeId,
+          domain: "telegram",
+        });
+      }
       setDisconnectOutcome({
         kind,
         message: errorMessage(errors, code),

@@ -400,7 +400,7 @@ test("a release change and rollback offer a voluntary reopen without discarding 
   const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
   await expect(sheet).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m89-unsaved-warning"]')).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/ux02/m89-safe-update-sheet-en-390x844-light.png" });
+  await page.screenshot({ path: "docs/evidence/ux02/m89-safe-update-sheet-en-1280x720-light.png" });
   await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
   await expect(sheet).toBeHidden();
   await expect(form).toHaveValue("Draft kept across release checks");

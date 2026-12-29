@@ -40,6 +40,18 @@ export type MerchantV2PlatformCopy = {
     sheetWarningBody: string;
     pendingTitle: string;
     pendingBody: string;
+    uncertainTitle: string;
+    uncertainBody: string;
+    offlineTitle: string;
+    offlineBody: string;
+    domains: {
+      orders: string;
+      payment_review: string;
+      conversations: string;
+      telegram: string;
+      media_upload: string;
+      catalog: string;
+    };
     confirmButton: string;
     cancelButton: string;
     revisionLabel: string;
@@ -85,7 +97,19 @@ const ar: MerchantV2PlatformCopy = {
     sheetWarningTitle: "تنبيه قبل إعادة الفتح",
     sheetWarningBody: "إعادة فتح اللوحة ستُحمّل النسخة الحالية من الخادم. ستفقد أي تعديلات غير محفوظة في هذا التبويب.",
     pendingTitle: "توجد عملية جارية الآن",
-    pendingBody: "انتظر حتى تعرف نتيجة الحفظ أو الإرسال قبل إعادة فتح اللوحة.",
+    pendingBody: "انتظر حتى تنتهي عملية الحفظ أو الإرسال الحالية قبل إعادة فتح اللوحة.",
+    uncertainTitle: "توجد عملية غير مؤكدة النتيجة",
+    uncertainBody: "انتهى الطلب السابق دون حسم مؤكد لنتيجته ({domains}). راجع حالة الاسترداد داخل الصفحة أولًا حتى لا تُفقد بيانات الاستعادة أو تتكرر العملية.",
+    offlineTitle: "أنت غير متصل الآن",
+    offlineBody: "لا يمكن إعادة فتح اللوحة أثناء انقطاع الاتصال. ستتمكن من المتابعة بعد عودة الاتصال والتحقق من الوصول.",
+    domains: {
+      orders: "الطلبات",
+      payment_review: "مراجعة الدفع",
+      conversations: "المحادثات",
+      telegram: "تيليجرام",
+      media_upload: "رفع الوسائط",
+      catalog: "الكتالوج",
+    },
     confirmButton: "إعادة فتح الآن",
     cancelButton: "البقاء في الصفحة",
     revisionLabel: "تغيّر إصدار اللوحة عن النسخة المفتوحة.",
@@ -132,6 +156,18 @@ const en: MerchantV2PlatformCopy = {
     sheetWarningBody: "Reopening loads the current server version. Any unsaved changes in this tab will be lost.",
     pendingTitle: "A request is still in progress",
     pendingBody: "Wait for the current save or send to finish before reopening the dashboard.",
+    uncertainTitle: "An operation has an unconfirmed outcome",
+    uncertainBody: "A previous request ended without a confirmed result ({domains}). Check its recovery status on the page first so recovery state is not lost or duplicated.",
+    offlineTitle: "You’re offline right now",
+    offlineBody: "Reopening is disabled while offline. Reconnect so access and the server version can be rechecked safely.",
+    domains: {
+      orders: "Orders",
+      payment_review: "Payment review",
+      conversations: "Conversations",
+      telegram: "Telegram",
+      media_upload: "Media upload",
+      catalog: "Catalog",
+    },
     confirmButton: "Reopen now",
     cancelButton: "Stay on page",
     revisionLabel: "The server version differs from the version opened in this tab.",

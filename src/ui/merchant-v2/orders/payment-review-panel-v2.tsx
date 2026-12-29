@@ -155,7 +155,7 @@ export function PaymentReviewPanelV2({
         if (decision === "rejected") gate.setSheetRecoveryOwner(sheetOwnerId);
         gate.uncertain(() => {
           void review(decision);
-        });
+        }, "payment_review");
         return;
       }
       setError(errorMessage(errors, code));

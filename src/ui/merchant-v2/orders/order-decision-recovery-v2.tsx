@@ -4,14 +4,18 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useId,
   useRef,
   useState,
   useTransition,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
+import { clearUncertainOperation, setUncertainOperation } from "@/ui/api";
 import { useMerchantOnline } from "@/ui/merchant-online";
+import { merchantScopeFromPath } from "@/ui/merchant-resume";
 import { MerchantButton, MerchantIcon } from "../index";
 import styles from "./orders.module.css";
 
@@ -31,7 +35,7 @@ type Gate = {
   copy: OrderDetailCopy;
   begin: () => boolean;
   finish: () => void;
-  uncertain: (retryOriginal: () => void) => void;
+  uncertain: (retryOriginal: () => void, domain?: "orders" | "payment_review") => void;
   checkOrder: () => void;
   retry: () => void;
   continueUpdated: (onAfter?: () => void) => void;
@@ -140,6 +144,8 @@ export function OrderDecisionRecoveryV2({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const holdId = useId();
   const online = useMerchantOnline();
   const [checking, startTransition] = useTransition();
   const hold = useRef<Uncertain | null>(null);
@@ -147,11 +153,28 @@ export function OrderDecisionRecoveryV2({
   const [pending, setPending] = useState(false);
   const [held, setHeld] = useState<Uncertain | null>(null);
   const [sheetRecoveryOwner, setSheetRecoveryOwner] = useState<string | null>(null);
+  const storeScope = merchantScopeFromPath(pathname ?? "")?.storeId ?? "";
 
-  function remember(next: Uncertain | null) {
+  function remember(next: Uncertain | null, domain: "orders" | "payment_review" = "orders") {
     hold.current = next;
     setHeld(next);
+    if (next && storeScope) {
+      setUncertainOperation({
+        id: `order-decision:${holdId}`,
+        scope: storeScope,
+        domain,
+      });
+    } else if (!next) {
+      clearUncertainOperation(`order-decision:${holdId}`);
+    }
   }
+
+  useEffect(() => {
+    const id = `order-decision:${holdId}`;
+    return () => {
+      clearUncertainOperation(id);
+    };
+  }, [holdId]);
 
   const changed = held !== null && decisionState !== held.decisionState;
   const checked = held !== null && held.checkStamp !== null && held.checkStamp !== readStamp;
@@ -176,8 +199,8 @@ export function OrderDecisionRecoveryV2({
       busy.current = false;
       setPending(false);
     },
-    uncertain(retryOriginal) {
-      remember({ decisionState, checkStamp: null, retryOriginal });
+    uncertain(retryOriginal, domain = "orders") {
+      remember({ decisionState, checkStamp: null, retryOriginal }, domain);
     },
     checkOrder() {
       if (!navigator.onLine || !hold.current) return;

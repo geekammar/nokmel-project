@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES } from "@/shared/media";
-import { ApiClientError } from "@/ui/api";
+import { ApiClientError, clearUncertainOperation, setUncertainOperation } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { uploadMediaFile } from "@/ui/media-upload";
 import { MerchantButton, MerchantIcon, MerchantNotice } from "../index";
@@ -68,8 +68,20 @@ export function MediaCoverFieldV2({
   const attemptRef = useRef<{ file: File; operationKey: string; uncertain: boolean } | null>(null);
   const attemptSeq = useRef(0);
   const errorId = useId();
+  const holdId = `media-cover:${storeId}:${errorId}`;
   const pending = outcome.kind === "uploading";
   const uploadDisabled = disabled || !online || !mediaAvailable || pending;
+
+  useEffect(() => {
+    if (outcome.kind === "uncertain_error") {
+      setUncertainOperation({ id: holdId, scope: storeId, domain: "media_upload" });
+    } else {
+      clearUncertainOperation(holdId);
+    }
+    return () => {
+      clearUncertainOperation(holdId);
+    };
+  }, [holdId, outcome.kind, storeId]);
 
   async function runUpload(file: File, operationKey: string, previouslyUncertain: boolean) {
     if (file.size === 0 || file.size > MEDIA_MAX_BYTES) {
