@@ -286,16 +286,18 @@ test("P1: M57–M62 pricing, saved default vs draft release, M61 no-duplicate di
 
   // 2) Area mode + other area inquiry: open disclosure -> NO duplicate outside notice; closed -> 1 outside notice
   await page.locator('input[name="pricing-mode"][value="area"]').check();
-  await page.locator(".shipping-other-area > summary").click();
+  const otherAreaDetails = page.locator(".shipping-other-area");
+  if ((await otherAreaDetails.getAttribute("open")) === null) {
+    await otherAreaDetails.locator("> summary").click();
+  }
   await page.locator('input[name="other-area-policy"][value="inquiry"]').check();
-  await page.locator('[data-merchant-v2="shipping-save-button"]').click();
-  await expect(page.locator('[data-merchant-v2="shipping-saved"]')).toBeVisible();
-
   await expect(page.locator('[data-merchant-v2="m61-inquiry-notice"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m61-conversations-disabled"]')).toHaveCount(0);
   await captureFocused(page, info, page.locator('[data-merchant-v2="m61-other-area"]'), "m61-other-area-inquiry-open", "ar", "dark");
 
-  await page.locator(".shipping-other-area > summary").click();
+  await page.locator('[data-merchant-v2="shipping-save-button"]').click();
+  await expect(page.locator('[data-merchant-v2="shipping-saved"]')).toBeVisible();
+  // After save, draft.dirty becomes false and disclosure collapses -> single outside notice renders
   await expect(page.locator('[data-merchant-v2="m61-conversations-disabled"]')).toHaveCount(1);
   await captureFocused(page, info, page.locator('[data-merchant-v2="m61-other-area"]'), "m61-other-area-inquiry-closed", "ar", "dark");
 
@@ -409,8 +411,11 @@ test("P1/P2: Scenario H navigation draft safety, storage hygiene & M60 zone crea
     if (route.request().method() === "POST") silentPosts += 1;
     await route.continue();
   });
-  await page.goto(`/en/app/stores/${storeId}/settings`);
-  await page.goto(shippingPath);
+  // Navigate using SPA <Link> clicks so in-memory workspace draft survives (page.goto resets React memory).
+  await page.locator(`a[href="/en/app/stores/${storeId}/settings"]`).first().click();
+  await expect(page).toHaveURL(`/en/app/stores/${storeId}/settings`);
+  await page.locator(`a[href="${shippingPath}"]`).first().click();
+  await expect(page).toHaveURL(shippingPath);
   await waitForHydratedForm(page);
   await expect(page.locator("#fixed-fee")).toHaveValue("42.50");
   expect(silentPosts).toBe(0);
@@ -789,7 +794,10 @@ test("P2: expanded responsive (320/360/390/412/1440), bottom-nav safety, touch t
   await page.goto(`/en/app/stores/${zoneRecStore}/settings/shipping`);
   await waitForHydratedForm(page);
   await page.locator('input[name="pricing-mode"][value="area"]').check();
-  await page.locator(".shipping-other-area > summary").click();
+  const otherAreaDetails = page.locator(".shipping-other-area");
+  if ((await otherAreaDetails.getAttribute("open")) === null) {
+    await otherAreaDetails.locator("> summary").click();
+  }
   await page.locator('input[name="other-area-policy"][value="inquiry"]').check();
   await page.locator('[data-merchant-v2="m59-add-zone-trigger"]').click();
   await page.locator("#new-zone-ar").fill("مصر الجديدة");
