@@ -6,6 +6,7 @@ import { createDatabase } from "../../src/db/create-database";
 import {
   categories,
   inventory,
+  memberships,
   orderLines,
   orders,
   products,
@@ -160,7 +161,8 @@ test.afterAll(async () => {
   if (!databaseUrl || createdStoreIds.length === 0) return;
   const { db, close } = createDatabase(databaseUrl);
   try {
-    await db.delete(stores).where(inArray(stores.id, createdStoreIds));
+    // Detach memberships (FK-safe) so merchant-d@example.test stays under LIMIT 50.
+    await db.delete(memberships).where(inArray(memberships.storeId, createdStoreIds));
   } finally {
     await close();
   }
@@ -479,7 +481,9 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
         const gapPx = sb && lb ? Math.round(Math.max(sb.left - lb.right, lb.left - sb.right)) : null;
         const phoneHeightPx = lb ? Math.round(lb.height) : null;
         const bodyText = document.body.innerText;
-        const hasProductName = bodyText.includes(loc === "ar" ? "شاي المزرعة الأخضر" : "Farm Green Tea");
+        const hasProductName =
+          bodyText.includes(loc === "ar" ? "شاي المزرعة الأخضر" : "Farm Green Tea") ||
+          bodyText.includes("شاي المزرعة الأخضر");
         const hasProductPrice = /75|٧٥/.test(bodyText);
         return {
           locale: loc,

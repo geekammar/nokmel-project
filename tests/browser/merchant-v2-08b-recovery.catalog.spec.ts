@@ -7,6 +7,7 @@ import {
   categories,
   inventory,
   manualWalletSettings,
+  memberships,
   orderLines,
   orders,
   products,
@@ -144,7 +145,8 @@ test.afterAll(async () => {
   if (!databaseUrl || createdStoreIds.length === 0) return;
   const { db, close } = createDatabase(databaseUrl);
   try {
-    await db.delete(stores).where(inArray(stores.id, createdStoreIds));
+    // Detach memberships (FK-safe) so merchant-d@example.test stays under LIMIT 50.
+    await db.delete(memberships).where(inArray(memberships.storeId, createdStoreIds));
   } finally {
     await close();
   }

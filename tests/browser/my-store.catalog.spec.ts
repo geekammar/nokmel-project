@@ -271,7 +271,7 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await page.getByRole("button", { name: wallet.save }).click();
   await expect(page.getByText(wallet.saved)).toBeVisible();
   await page.goto(path);
-  await expect(page.getByRole("link", { name: /^Payments/ })).toContainText(copy.pickupBlocked);
+  await expect(page.getByRole("link", { name: /^Payment methods/ })).toContainText(copy.pickupBlocked);
   await expect(page.getByRole("link", { name: /Shipping & pickup/ })).toBeVisible();
 });
 
