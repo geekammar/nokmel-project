@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { directCreationCopy } from "@/i18n/direct-creation";
 import { isLocale } from "@/i18n/locale";
+import { merchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { myStoreCopy } from "@/i18n/my-store";
 import {
   getNotificationBotStatus,
@@ -13,14 +14,12 @@ import {
   managedBotsEnabled,
   type ManagedBotPurpose,
 } from "@/modules/channels";
-import { isStoreRouteUnavailable } from "../../../../../../_lib/store-route-unavailable";
-import {
-  directCreationDisplayName,
-  directCreationEnabled,
-} from "@/shared/direct-creation";
+import { directCreationDisplayName, directCreationEnabled } from "@/shared/direct-creation";
 import { getStoreSettings } from "@/modules/stores";
-import { DirectCreationForm } from "@/ui/direct-creation-form";
-import { StateMessage } from "@/ui/state-message";
+import { MerchantIcon, MerchantNotice, MerchantPageHeading } from "@/ui/merchant-v2";
+import { DirectCreationFormV2 } from "@/ui/merchant-v2/telegram";
+import telegramStyles from "@/ui/merchant-v2/telegram/telegram.module.css";
+import { isStoreRouteUnavailable } from "../../../../../../_lib/store-route-unavailable";
 import { requireUserPage } from "../../../../../../_lib/page-session";
 
 export const dynamic = "force-dynamic";
@@ -40,8 +39,7 @@ export default async function DirectBotCreationPage({
   params: Promise<{ locale: string; storeId: string }>;
   searchParams: Promise<{ purpose?: string | string[]; return?: string | string[] }>;
 }) {
-  // The experiment has two independent gates: the TG-01 flag and the existing
-  // managed-bot configuration. Both stay closed unless an operator opts in.
+  // Two independent gates: TG-01 flag and managed-bot configuration.
   if (!directCreationEnabled() || !managedBotsEnabled()) notFound();
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
@@ -65,13 +63,18 @@ export default async function DirectBotCreationPage({
   if (settings.access.role !== "owner") notFound();
 
   const copy = directCreationCopy[locale];
-  const approved = purpose === "storefront"
-    ? process.env.TELEGRAM_LINKING_APPROVED === "true"
-    : process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
+  const v2Copy = merchantV2TelegramCopy[locale];
+  const approved =
+    purpose === "storefront"
+      ? process.env.TELEGRAM_LINKING_APPROVED === "true"
+      : process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
   const readOnly = settings.access.storeStatus === "suspended";
-  const alreadyLinked = approved && !readOnly && (purpose === "storefront"
-    ? (await getTelegramChannelStatus(db, principal, storeId)).connection?.status === "active"
-    : (await getNotificationBotStatus(db, principal, storeId)).bot?.status === "active");
+  const alreadyLinked =
+    approved &&
+    !readOnly &&
+    (purpose === "storefront"
+      ? (await getTelegramChannelStatus(db, principal, storeId)).connection?.status === "active"
+      : (await getNotificationBotStatus(db, principal, storeId)).bot?.status === "active");
   const displayName = directCreationDisplayName(
     locale === "ar"
       ? settings.settings.nameAr || settings.settings.name
@@ -82,42 +85,50 @@ export default async function DirectBotCreationPage({
     `#${purpose === "storefront" ? "channel-title" : "notifications-title"}`;
 
   return (
-    <div className="workspace-stack direct-creation-page">
-      <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link" href={currentPathHref}>
-            {copy.back}
+    <div className={`${telegramStyles.workspace} direct-creation-page`} data-merchant-v2="direct-creation-page">
+      <header className={telegramStyles.stateStack}>
+        <div>
+          <Link className={`text-link ${telegramStyles.inlineLink}`} href={currentPathHref}>
+            <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
+            <span>{copy.back}</span>
           </Link>
-        </p>
-        <h1>{copy.title}</h1>
-        <p className="muted">{copy.description}</p>
-      </div>
+        </div>
+        <MerchantPageHeading title={copy.title} description={copy.description} />
+      </header>
 
       {readOnly ? (
-        <StateMessage kind="warning">{copy.readOnly}</StateMessage>
+        <MerchantNotice className={telegramStyles.noticeIsolate} tone="warning" icon="lock">
+          {copy.readOnly}
+        </MerchantNotice>
       ) : !approved ? (
-        <StateMessage kind="warning">{copy.notApproved}</StateMessage>
+        <MerchantNotice className={telegramStyles.noticeIsolate} tone="warning" icon="lock">
+          {copy.notApproved}
+        </MerchantNotice>
       ) : alreadyLinked ? (
-        <StateMessage kind="info">{myStoreCopy[locale].directAlreadyLinked}</StateMessage>
+        <MerchantNotice className={telegramStyles.noticeIsolate} tone="info" icon="info">
+          {myStoreCopy[locale].directAlreadyLinked}
+        </MerchantNotice>
       ) : (
-        <DirectCreationForm
+        <DirectCreationFormV2
           suggestedName={displayName}
           suggestedUsername={`nkd_${randomBytes(8).toString("hex")}${purpose === "storefront" ? "s" : "m"}_bot`}
           managerUsername={managedBotUsername(purpose)}
           purpose={purpose}
           currentPathHref={currentPathHref}
           copy={copy}
+          v2Copy={v2Copy}
         />
       )}
 
       {readOnly || !approved ? (
-        <div className="link-panel">
-          <p className="form-note">{copy.fallbackNote}</p>
-          <p>
-            <Link className="text-link" href={currentPathHref}>
-              {copy.currentPath}
+        <div className={`link-panel ${telegramStyles.shareBox}`}>
+          <p className={`form-note ${telegramStyles.mutedText}`}>{copy.fallbackNote}</p>
+          <div>
+            <Link className={`text-link ${telegramStyles.inlineLink}`} href={currentPathHref}>
+              <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
+              <span>{copy.currentPath}</span>
             </Link>
-          </p>
+          </div>
         </div>
       ) : null}
     </div>
