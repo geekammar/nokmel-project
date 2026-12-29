@@ -90,7 +90,13 @@ export function LoginFormV2({
       ) : null}
 
       {!online ? (
-        <MerchantNotice tone="warning" icon="warning" role="status" data-merchant-v2="auth-offline-notice">
+        <MerchantNotice
+          id="auth-offline-notice"
+          tone="warning"
+          icon="warning"
+          role="status"
+          data-merchant-v2="auth-offline-notice"
+        >
           {v2.offlineNotice}
         </MerchantNotice>
       ) : null}
@@ -163,6 +169,8 @@ export function LoginFormV2({
             fullWidth
             loading={pending}
             disabled={pending || !ready}
+            aria-disabled={!online || undefined}
+            aria-describedby={!online ? "auth-offline-notice" : undefined}
             data-merchant-v2="login-submit"
           >
             {pending ? copy.submitting : copy.submit}

@@ -17,14 +17,18 @@
   inset-block-start: max(var(--mv2-space-sm), var(--mv2-safe-top));
   inset-inline-start: max(var(--mv2-space-sm), var(--mv2-safe-left));
   z-index: 50;
+  border: 0;
   background: var(--mv2-primary);
   color: var(--mv2-on-primary);
   padding-inline: var(--mv2-space-gutter);
   padding-block: var(--mv2-space-sm);
+  min-block-size: var(--mv2-touch-min);
   border-radius: var(--mv2-radius);
+  font-family: inherit;
   font-size: var(--mv2-text-label);
   font-weight: 600;
   text-decoration: none;
+  cursor: pointer;
   transform: translateY(-300%);
 }
 
@@ -554,6 +558,12 @@
   font-weight: 700;
   color: var(--mv2-text);
   line-height: 1.35;
+}
+
+.stateTitle:focus-visible {
+  outline: 3px solid var(--mv2-focus);
+  outline-offset: 4px;
+  border-radius: var(--mv2-radius-sm);
 }
 
 .stateBody {

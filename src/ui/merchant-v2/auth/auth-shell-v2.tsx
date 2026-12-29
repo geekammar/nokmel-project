@@ -77,6 +77,13 @@ export function AuthShellV2({
     window.dispatchEvent(new Event(appearanceChanged));
   }
 
+  function focusMain() {
+    const main = document.getElementById("auth-main");
+    if (!main) return;
+    main.focus({ preventScroll: true });
+    main.scrollIntoView({ behavior: "auto", block: "start" });
+  }
+
   return (
     <div
       className={styles.shell}
@@ -85,9 +92,15 @@ export function AuthShellV2({
     >
       {/* Activate Calm Dark v2.2 palette on pre-auth routes without editing global CSS. */}
       <span hidden data-merchant-appearance-scope="" />
-      <a className={styles.skipLink} href="#auth-main">
+      {/* Use a button rather than href="#auth-main" so activating Skip Link never overwrites invite fragment tokens. */}
+      <button
+        type="button"
+        className={styles.skipLink}
+        onClick={focusMain}
+        data-merchant-v2="skip-to-main"
+      >
         {copy.skipToMain}
-      </a>
+      </button>
       <header className={styles.header} data-merchant-v2="auth-header">
         <Link
           className={styles.brandLink}

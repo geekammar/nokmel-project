@@ -81,8 +81,25 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [recheckPending, setRecheckPending] = useState(false);
   const [recheckMessage, setRecheckMessage] = useState<string | null>(null);
+  const [reconnectedWhileUncertain, setReconnectedWhileUncertain] = useState(false);
   const submitBusyRef = useRef(false);
   const recheckBusyRef = useRef(false);
+  const stateHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (view === "invalid" || view === "conflict" || view === "uncertain") {
+      stateHeadingRef.current?.focus({ preventScroll: false });
+    }
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== "uncertain") return;
+    function onOnline() {
+      setReconnectedWhileUncertain(true);
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,6 +183,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
         return;
       }
       if (kind === "uncertain") {
+        setReconnectedWhileUncertain(false);
         setView("uncertain");
         return;
       }
@@ -181,12 +199,13 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
   async function recheckLinkStatus() {
     if (recheckBusyRef.current || !token) return;
     if (!online) {
-      setRecheckMessage(v2.offlineNotice);
+      setRecheckMessage(v2.uncertainOfflineNotice);
       return;
     }
     recheckBusyRef.current = true;
     setRecheckPending(true);
     setRecheckMessage(null);
+    setReconnectedWhileUncertain(false);
     try {
       const csrf = readCookie(PREAUTH_COOKIE) ?? "";
       const result = await postJson<Inspection>("/api/invitations/lookup", { token }, { csrf });
@@ -224,7 +243,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
           <span className={`${styles.stateIconCircle} ${styles.stateIconError}`} aria-hidden="true">
             <MerchantIcon name="error" size={26} />
           </span>
-          <h2 className={styles.stateTitle}>{v2.invalidTitle}</h2>
+          <h2 ref={stateHeadingRef} tabIndex={-1} className={styles.stateTitle}>{v2.invalidTitle}</h2>
         </div>
         <p className={`form-error ${styles.errorBox}`} role="alert">
           {invalidMessage}
@@ -246,7 +265,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
           <span className={`${styles.stateIconCircle} ${styles.stateIconWarning}`} aria-hidden="true">
             <MerchantIcon name="warning" size={26} />
           </span>
-          <h2 className={styles.stateTitle}>{v2.conflictTitle}</h2>
+          <h2 ref={stateHeadingRef} tabIndex={-1} className={styles.stateTitle}>{v2.conflictTitle}</h2>
           <p className={styles.stateBody}>{v2.conflictBody}</p>
         </div>
         <MerchantNotice tone="warning" icon="info" role="status">
@@ -286,9 +305,29 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
           <span className={`${styles.stateIconCircle} ${styles.stateIconWarning}`} aria-hidden="true">
             <MerchantIcon name="warning" size={26} />
           </span>
-          <h2 className={styles.stateTitle}>{v2.uncertainTitle}</h2>
+          <h2 ref={stateHeadingRef} tabIndex={-1} className={styles.stateTitle}>{v2.uncertainTitle}</h2>
           <p className={styles.stateBody}>{v2.uncertainBody}</p>
         </div>
+        {!online ? (
+          <MerchantNotice
+            id="invite-uncertain-offline-notice"
+            tone="warning"
+            icon="warning"
+            role="status"
+            data-merchant-v2="invite-uncertain-offline-notice"
+          >
+            {v2.uncertainOfflineNotice}
+          </MerchantNotice>
+        ) : reconnectedWhileUncertain && !recheckMessage ? (
+          <MerchantNotice
+            tone="info"
+            icon="info"
+            role="status"
+            data-merchant-v2="invite-uncertain-reconnected-notice"
+          >
+            {v2.uncertainReconnectedNotice}
+          </MerchantNotice>
+        ) : null}
         {recheckMessage ? (
           <MerchantNotice tone="info" icon="info" role="status" data-merchant-v2="invite-recheck-note">
             {recheckMessage}
@@ -301,12 +340,18 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
             fullWidth
             loading={recheckPending}
             disabled={recheckPending || !online}
+            aria-describedby={!online ? "invite-uncertain-offline-reason" : undefined}
             onClick={() => void recheckLinkStatus()}
             data-merchant-v2="invite-recheck-status"
           >
             <MerchantIcon name="refresh" size={18} />
             <span>{recheckPending ? v2.uncertainChecking : v2.uncertainRecheck}</span>
           </MerchantButton>
+          {!online ? (
+            <p id="invite-uncertain-offline-reason" className={styles.note}>
+              {v2.uncertainOfflineReason}
+            </p>
+          ) : null}
           <MerchantLinkButton href={`/${locale}/login`} variant="secondary" fullWidth>
             {v2.uncertainSignIn}
           </MerchantLinkButton>
@@ -505,7 +550,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
                   <button
                     type="button"
                     className={styles.passwordToggle}
-                    aria-label={showConfirm ? v2.passwordHide : v2.passwordShow}
+                    aria-label={showConfirm ? v2.confirmHide : v2.confirmShow}
                     aria-controls="invite-confirm"
                     aria-pressed={showConfirm}
                     onClick={() => setShowConfirm((prev) => !prev)}

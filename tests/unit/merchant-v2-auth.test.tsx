@@ -5,6 +5,7 @@ import { identityCopy } from "@/i18n/identity";
 import { merchantV2AuthCopy } from "@/i18n/merchant-v2-auth";
 import {
   AcceptInviteFormV2,
+  AuthShellV2,
   LoginFormV2,
   StoreChooserV2,
   classifyInviteAcceptError,
@@ -64,9 +65,40 @@ describe("Merchant V2 auth helpers", () => {
     expect(resolveStoreDisplayName({ name: "Only Name", nameAr: "", nameEn: "" }, "ar")).toBe("Only Name");
     expect(resolveStoreDisplayName({ name: "Only Name", nameAr: "", nameEn: "" }, "en")).toBe("Only Name");
   });
+
+  test("07A-R1 i18n separates pre-send offline from uncertain offline and uses distinct password toggle labels", () => {
+    for (const locale of ["ar", "en"] as const) {
+      const inv = merchantV2AuthCopy[locale].invite;
+      expect(inv.passwordShow).not.toBe(inv.confirmShow);
+      expect(inv.passwordHide).not.toBe(inv.confirmHide);
+      expect(inv.offlineNotice).not.toBe(inv.uncertainOfflineNotice);
+      expect(inv.uncertainOfflineNotice.toLowerCase()).not.toContain("was not sent");
+      expect(inv.uncertainOfflineNotice).not.toContain("لم يُرسل الطلب");
+      expect(inv.uncertainOfflineReason.length).toBeGreaterThan(10);
+      expect(inv.uncertainReconnectedNotice.length).toBeGreaterThan(10);
+    }
+  });
 });
 
 describe("Merchant V2 auth SSR rendering", () => {
+  test("07A-R1 AuthShellV2 renders button Skip Link without href=#auth-main fragment mutation", () => {
+    const html = renderToStaticMarkup(
+      <AuthShellV2
+        locale="ar"
+        brand="نكمل"
+        languageLabel="English"
+        localeHref="/en/invite"
+        preserveHash
+        pageId="invite-page"
+      >
+        <p>Body</p>
+      </AuthShellV2>,
+    );
+    expect(html).toContain('data-merchant-v2="skip-to-main"');
+    expect(html).toContain("<button type=\"button\"");
+    expect(html).not.toContain('href="#auth-main"');
+  });
+
   test("M01 LoginFormV2 keeps submit disabled before hydration, no default errors, and invitation-only copy", () => {
     const html = renderToStaticMarkup(
       <LoginFormV2

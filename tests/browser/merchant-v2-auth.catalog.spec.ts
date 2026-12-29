@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { and, eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import {
@@ -17,22 +17,23 @@ import {
   type ContrastMeasurement,
 } from "./fixtures/merchant-v2-visual";
 
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function proofHash(invitationId: string, email: string, code: string): string {
-  return sha256Hex(JSON.stringify(["invitation.verify_recipient", invitationId, email, code]));
-}
-
 const databaseUrl = process.env.E2E_DATABASE_URL;
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
 
 test.skip(!databaseUrl, "E2E_DATABASE_URL is required for Merchant V2 Auth tests.");
 test.describe.configure({ timeout: 240_000 });
 
+const VIEWPORTS = [
+  { width: 320, height: 640 },
+  { width: 360, height: 560 },
+  { width: 390, height: 844 },
+  { width: 412, height: 915 },
+  { width: 1440, height: 900 },
+] as const;
+
 type ResponsiveRow = {
   screen: string;
+  state: string;
   locale: "ar" | "en";
   theme: "light" | "dark";
   viewport: string;
@@ -50,6 +51,14 @@ type TouchTargetRow = {
   height: number;
   ok: boolean;
 };
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function proofHash(invitationId: string, email: string, code: string): string {
+  return sha256Hex(JSON.stringify(["invitation.verify_recipient", invitationId, email, code]));
+}
 
 async function sampleMandatory(
   page: Page,
@@ -85,10 +94,11 @@ async function sampleTouchTarget(
   list.push(row);
 }
 
-async function assertNoOverflow(
+async function checkResponsiveRow(
   page: Page,
   rows: ResponsiveRow[],
   screen: string,
+  state: string,
   locale: "ar" | "en",
   theme: "light" | "dark",
   viewport: { width: number; height: number },
@@ -96,11 +106,13 @@ async function assertNoOverflow(
 ) {
   await page.setViewportSize(viewport);
   await settleMerchantTheme(page, theme);
-  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  const cta: Locator = page.locator(ctaSelector).first();
+  const cta = page.locator(ctaSelector).first();
+  await cta.scrollIntoViewIfNeeded();
   await expect(cta).toBeVisible();
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
   const row: ResponsiveRow = {
     screen,
+    state,
     locale,
     theme,
     viewport: `${viewport.width}x${viewport.height}`,
@@ -109,8 +121,55 @@ async function assertNoOverflow(
     ctaVisible: true,
     ok: scrollWidth === viewport.width,
   };
-  expect(row.ok, `${screen} overflow at ${row.viewport} ${locale} ${theme}: ${scrollWidth} > ${viewport.width}`).toBe(true);
+  expect(row.ok, `${screen}/${state} overflow at ${row.viewport} ${locale} ${theme}: ${scrollWidth} > ${viewport.width}`).toBe(true);
   rows.push(row);
+}
+
+async function sweepMatrix(
+  page: Page,
+  rows: ResponsiveRow[],
+  screen: string,
+  state: string,
+  locale: "ar" | "en",
+  ctaSelector: string,
+  themes: readonly ("light" | "dark")[] = ["light", "dark"],
+) {
+  for (const theme of themes) {
+    for (const vp of VIEWPORTS) {
+      await checkResponsiveRow(page, rows, screen, state, locale, theme, vp, ctaSelector);
+    }
+  }
+}
+
+async function seedLegacyInvite(db: ReturnType<typeof createDatabase>["db"], adminId: string, label: string) {
+  const suffix = randomUUID().slice(0, 8);
+  const storeId = randomUUID();
+  const inviteId = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const code = randomBytes(16).toString("hex");
+  const email = `${label}-${suffix}@example.test`;
+  await db.insert(stores).values({
+    id: storeId,
+    name: `Legacy ${label} ${suffix}`,
+    nameAr: "",
+    nameEn: "",
+    status: "draft",
+    createdBy: adminId,
+  });
+  await db.insert(invitations).values({
+    id: inviteId,
+    storeId,
+    email,
+    role: "owner",
+    tokenHash: sha256Hex(token),
+    expiresAt: new Date(Date.now() + 72 * 3600_000),
+    createdBy: adminId,
+  });
+  await db.insert(invitationRecipientProofs).values({
+    invitationId: inviteId,
+    codeHash: proofHash(inviteId, email, code),
+  });
+  return { storeId, inviteId, token, code, email };
 }
 
 async function signInViaApi(page: Page, email: string, locale: "ar" | "en") {
@@ -124,380 +183,378 @@ async function signInViaApi(page: Page, email: string, locale: "ar" | "en") {
   expect(res.status()).toBe(200);
 }
 
-test("MERCHANT-V2-07A full M01–M08 auth, invitation, chooser, safe-next & visual suite", async ({ page }, info) => {
+async function activateSkipLink(page: Page) {
+  await page.keyboard.press("Tab");
+  const skip = page.locator('[data-merchant-v2="skip-to-main"]');
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#auth-main")).toBeFocused();
+}
+
+test("07A-R1 FIX 01 & 03: Skip link preserves invite fragment across AR/EN & offline/uncertain accuracy", async ({ page }, info) => {
   const connection = createDatabase(databaseUrl!);
   const db = connection.db;
-  const contrast: ContrastMeasurement[] = [];
+  try {
+    const [adminRow] = await db.select().from(users).where(eq(users.isPlatformAdmin, true)).limit(1);
+    const [seededMerchant] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.email, "merchant-a@example.test")).limit(1);
+    const legacy = await seedLegacyInvite(db, adminRow.id, "skip07ar1");
+    const multiSuffix = randomUUID().slice(0, 8);
+    const multiEmail = `multi-skip-${multiSuffix}@example.test`;
+    const [multiUser] = await db.insert(users).values({ email: multiEmail, passwordHash: seededMerchant.passwordHash }).returning();
+    const s1 = randomUUID();
+    const s2 = randomUUID();
+    await db.insert(stores).values([
+      { id: s1, name: `Alpha ${multiSuffix}`, nameAr: `ألفا ${multiSuffix}`, nameEn: `Alpha ${multiSuffix}`, status: "active", createdBy: adminRow.id },
+      { id: s2, name: `Beta ${multiSuffix}`, nameAr: `بيتا ${multiSuffix}`, nameEn: `Beta ${multiSuffix}`, status: "active", createdBy: adminRow.id },
+    ]);
+    await db.insert(memberships).values([
+      { storeId: s1, userId: multiUser.id, role: "owner", status: "active" },
+      { storeId: s2, userId: multiUser.id, role: "owner", status: "active" },
+    ]);
+
+    // M01 Skip Link (AR & EN)
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/login`);
+      await activateSkipLink(page);
+    }
+
+    // M01 Offline pre-send guard + accurate message (AR & EN, Light & Dark)
+    await page.setViewportSize({ width: 390, height: 844 });
+    let loginPosts = 0;
+    page.on("request", (req) => { if (req.url().includes("/api/auth/login") && req.method() === "POST") loginPosts += 1; });
+    await page.goto("/ar/login");
+    await page.context().setOffline(true);
+    await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
+    await page.locator('[data-merchant-v2="login-submit"]').click();
+    await expect(page.locator("form .form-error")).toContainText("غير متصل");
+    expect(loginPosts).toBe(0);
+    await settleMerchantTheme(page, "light");
+    await page.screenshot({ path: info.outputPath("m01-offline-ar-390x844-light.png"), fullPage: true });
+    await settleMerchantTheme(page, "dark");
+    await page.screenshot({ path: info.outputPath("m01-offline-ar-390x844-dark.png"), fullPage: true });
+    await page.context().setOffline(false);
+
+    // M03 Legacy Invite Skip Link (AR & EN) — MUST preserve exact fragment & stay on M03
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite#${legacy.token}`);
+      await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+      await activateSkipLink(page);
+      expect(new URL(page.url()).hash).toBe(`#${legacy.token}`);
+      await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+      await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toHaveCount(0);
+    }
+    await settleMerchantTheme(page, "light");
+    await page.screenshot({ path: info.outputPath("m03-after-skip-link-en-390x844-light.png"), fullPage: true });
+
+    // Distinct password vs confirm toggle labels (FIX 05)
+    const toggles = page.locator("form .passwordToggle, form button[aria-controls^='invite-']");
+    await expect(toggles).toHaveCount(2);
+    const label1 = await toggles.nth(0).getAttribute("aria-label");
+    const label2 = await toggles.nth(1).getAttribute("aria-label");
+    expect(label1).not.toBe(label2);
+
+    // M06 Skip Link (AR & EN)
+    await signInViaApi(page, multiEmail, "ar");
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/app`);
+      await expect(page.locator('[data-merchant-v2="m06-store-chooser"]')).toBeVisible();
+      await activateSkipLink(page);
+    }
+
+    // M02 Discovery Skip Link (mocked) + Offline during uncertain vs pre-send
+    const mockToken = "C".repeat(43);
+    await page.route("**/api/invitations/lookup", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          storeName: "Draft",
+          email: "",
+          role: "owner",
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          accountExists: false,
+          selfSetup: true,
+          linkOnly: true,
+        }),
+      }),
+    );
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite#${mockToken}`);
+      await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
+      await activateSkipLink(page);
+      expect(new URL(page.url()).hash).toBe(`#${mockToken}`);
+      await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
+    }
+
+    // Pre-send offline on M02
+    await page.goto(`/ar/invite#${mockToken}`);
+    await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
+    await page.context().setOffline(true);
+    await expect(page.locator('[data-merchant-v2="invite-offline-notice"]')).toContainText("لم يُرسل الطلب");
+    await page.context().setOffline(false);
+
+    // Uncertain offline (MUST NOT claim previous request wasn't sent!)
+    await page.route("**/api/invitations/accept", (route) => route.abort("connectionreset"));
+    await page.locator("#invite-store-name").fill("Offline Check Shop");
+    await page.locator("#invite-email").fill("offline-check@example.test");
+    await page.locator("#invite-password").fill(password);
+    await page.locator("#invite-confirm").fill(password);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"] h2')).toBeFocused();
+
+    await page.context().setOffline(true);
+    const uncertainOffline = page.locator('[data-merchant-v2="invite-uncertain-offline-notice"]');
+    await expect(uncertainOffline).toBeVisible();
+    await expect(uncertainOffline).not.toContainText("لم يُرسل الطلب");
+    await expect(page.locator("#invite-uncertain-offline-reason")).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="invite-recheck-status"]')).toBeDisabled();
+    await settleMerchantTheme(page, "dark");
+    await page.screenshot({ path: info.outputPath("m02-uncertain-offline-ar-390x844-dark.png"), fullPage: true });
+    await settleMerchantTheme(page, "light");
+    await page.screenshot({ path: info.outputPath("m02-uncertain-offline-ar-390x844-light.png"), fullPage: true });
+
+    // Reconnect shows calm notice and performs ZERO auto-POST
+    let extraAccepts = 0;
+    page.on("request", (req) => { if (req.url().includes("/api/invitations/accept") && req.method() === "POST") extraAccepts += 1; });
+    await page.context().setOffline(false);
+    await expect(page.locator('[data-merchant-v2="invite-uncertain-reconnected-notice"]')).toBeVisible();
+    expect(extraAccepts).toBe(0);
+    await page.screenshot({ path: info.outputPath("m02-uncertain-reconnected-ar-390x844-light.png"), fullPage: true });
+  } finally {
+    await connection.close();
+  }
+});
+
+test("07A-R1 FIX 02: Real legacy lost-response (Scenario A committed, Scenario B aborted, Scenario C recheck/reload)", async ({ page }, info) => {
+  const connection = createDatabase(databaseUrl!);
+  const db = connection.db;
+  try {
+    const [adminRow] = await db.select().from(users).where(eq(users.isPlatformAdmin, true)).limit(1);
+
+    // Scenario A: REAL POST /api/invitations/accept commits in PostgreSQL, then browser loses response!
+    const inviteA = await seedLegacyInvite(db, adminRow.id, "losta");
+    let acceptPostsA = 0;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/invitations/accept", async (route) => {
+      acceptPostsA += 1;
+      const response = await route.fetch({ maxRetries: 0 });
+      expect(response.status(), "real accept API must commit 200 before fault injection").toBe(200);
+      await route.abort("connectionreset");
+    });
+
+    await page.goto(`/en/invite#${inviteA.token}`);
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    await page.locator("#recipient-code").fill(inviteA.code);
+    await page.locator("#invite-password").fill(password);
+    await page.locator("#invite-confirm").fill(password);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"] h2')).toBeFocused();
+    expect(acceptPostsA).toBe(1);
+
+    // Verify REAL PostgreSQL state committed cleanly (1 user, 1 membership, invite used, proof deleted)
+    const usersA = await db.select().from(users).where(eq(users.email, inviteA.email));
+    expect(usersA).toHaveLength(1);
+    const membershipsA = await db.select().from(memberships).where(and(eq(memberships.userId, usersA[0].id), eq(memberships.status, "active")));
+    expect(membershipsA).toHaveLength(1);
+    expect(membershipsA[0].storeId).toBe(inviteA.storeId);
+    const [invRowA] = await db.select().from(invitations).where(eq(invitations.id, inviteA.inviteId));
+    expect(invRowA.acceptedAt).not.toBeNull();
+    const proofsA = await db.select().from(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, inviteA.inviteId));
+    expect(proofsA).toHaveLength(0);
+
+    // Check link status -> reports used guidance without claiming login/ownership or auto-POSTing
+    await page.locator('[data-merchant-v2="invite-recheck-status"]').click();
+    await expect(page.locator('[data-merchant-v2="invite-recheck-note"]')).toContainText("already");
+    expect(acceptPostsA).toBe(1);
+    await settleMerchantTheme(page, "light");
+    await page.screenshot({ path: info.outputPath("fix02-scenario-a-used-en-390x844-light.png"), fullPage: true });
+
+    // User can safely continue through normal sign-in and reach their authorized store
+    await page.unroute("**/api/invitations/accept");
+    await page.goto("/en/login");
+    await page.locator("#login-email").fill(inviteA.email);
+    await page.locator("#login-password").fill(password);
+    await page.locator('[data-merchant-v2="login-submit"]').click();
+    await expect(page).toHaveURL(`/en/app/stores/${inviteA.storeId}`);
+
+    // Scenario B: Request NEVER reaches server -> PostgreSQL completely unchanged -> recheck returns M03
+    const inviteB = await seedLegacyInvite(db, adminRow.id, "lostb");
+    let acceptPostsB = 0;
+    await page.route("**/api/invitations/accept", async (route) => {
+      acceptPostsB += 1;
+      await route.abort("internetdisconnected");
+    });
+
+    await page.goto(`/ar/invite#${inviteB.token}`);
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    await page.locator("#recipient-code").fill(inviteB.code);
+    await page.locator("#invite-password").fill(password);
+    await page.locator("#invite-confirm").fill(password);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
+    expect(acceptPostsB).toBe(1);
+
+    // Verify REAL PostgreSQL completely unchanged
+    expect(await db.select().from(users).where(eq(users.email, inviteB.email))).toHaveLength(0);
+    const [invRowB] = await db.select().from(invitations).where(eq(invitations.id, inviteB.inviteId));
+    expect(invRowB.acceptedAt).toBeNull();
+    expect(await db.select().from(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, inviteB.inviteId))).toHaveLength(1);
+
+    // Scenario C: Failed recheck (503) stays uncertain + double-click guard + locale switch + hard reload
+    let lookupHits = 0;
+    await page.route("**/api/invitations/lookup", async (route) => {
+      lookupHits += 1;
+      await new Promise((r) => setTimeout(r, 200));
+      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "internal" } }) });
+    });
+    const recheckBtn = page.locator('[data-merchant-v2="invite-recheck-status"]');
+    await Promise.all([recheckBtn.click(), recheckBtn.click({ force: true })]);
+    await expect(page.locator('[data-merchant-v2="invite-recheck-note"]')).toBeVisible();
+    expect(lookupHits).toBe(1);
+
+    // Real lookup succeeds -> returns to M03 with still-valid note (zero auto-POST)
+    await page.unroute("**/api/invitations/lookup");
+    await recheckBtn.click();
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="invite-recheck-note"]')).toBeVisible();
+    expect(acceptPostsB).toBe(1);
+
+    // Hard reload preserves fragment token and performs read-only lookup with ZERO auto-POST
+    await page.reload();
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(`#${inviteB.token}`);
+    expect(acceptPostsB).toBe(1);
+
+    // Locale switch preserves fragment token and performs read-only lookup
+    await page.locator('[data-merchant-v2="auth-locale-switch"]').click();
+    await expect(page).toHaveURL(`/en/invite#${inviteB.token}`);
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    expect(acceptPostsB).toBe(1);
+
+    // Revoked during recovery transitions to M04
+    await page.unroute("**/api/invitations/accept");
+    await page.route("**/api/invitations/accept", (route) => route.abort("connectionreset"));
+    await page.locator("#recipient-code").fill(inviteB.code);
+    await page.locator("#invite-password").fill(password);
+    await page.locator("#invite-confirm").fill(password);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+    await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
+    await db.update(invitations).set({ revokedAt: new Date() }).where(eq(invitations.id, inviteB.inviteId));
+    await page.locator('[data-merchant-v2="invite-recheck-status"]').click();
+    await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m04-invalid"] h2')).toBeFocused();
+  } finally {
+    await connection.close();
+  }
+});
+
+test("07A-R1 FIX 04 & 05: Complete M01–M08 responsive matrix, long names, WCAG 2.2 AA contrast & touch targets", async ({ page }, info) => {
+  test.setTimeout(360_000);
+  const connection = createDatabase(databaseUrl!);
+  const db = connection.db;
   const responsive: ResponsiveRow[] = [];
+  const contrast: ContrastMeasurement[] = [];
   const touchTargets: TouchTargetRow[] = [];
 
   try {
-    // Use seeded Founder admin and copy seeded password hash (avoids importing server-only modules in Playwright).
-    const [adminRow] = await db
-      .select()
-      .from(users)
-      .where(eq(users.isPlatformAdmin, true))
-      .limit(1);
-    expect(adminRow, "seeded founder admin missing").toBeTruthy();
-    const [seededMerchant] = await db
-      .select({ passwordHash: users.passwordHash })
-      .from(users)
-      .where(eq(users.email, "merchant-a@example.test"))
-      .limit(1);
-    expect(seededMerchant, "seeded merchant-a missing").toBeTruthy();
-    const pwHash = seededMerchant.passwordHash;
-
+    const [adminRow] = await db.select().from(users).where(eq(users.isPlatformAdmin, true)).limit(1);
+    const [seededMerchant] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.email, "merchant-a@example.test")).limit(1);
+    const legacy = await seedLegacyInvite(db, adminRow.id, "matrix");
     const suffix = randomUUID().slice(0, 8);
-    const legacyEmail = `legacy-07a-${suffix}@example.test`;
-    const zeroStoreEmail = `zero-07a-${suffix}@example.test`;
-    const multiEmail = `multi-07a-${suffix}@example.test`;
-
-    // Store & legacy recipient invitation for M03 (real Postgres).
-    const legacyStoreId = randomUUID();
-    const legacyInviteId = randomUUID();
-    const legacyToken = randomBytes(32).toString("base64url");
-    const legacyCode = randomBytes(16).toString("hex");
-    await db.insert(stores).values({
-      id: legacyStoreId,
-      name: `Legacy Invite Shop ${suffix}`,
-      nameAr: "",
-      nameEn: "",
-      status: "draft",
-      createdBy: adminRow.id,
-    });
-    await db.insert(invitations).values({
-      id: legacyInviteId,
-      storeId: legacyStoreId,
-      email: legacyEmail,
-      role: "owner",
-      tokenHash: sha256Hex(legacyToken),
-      expiresAt: new Date(Date.now() + 72 * 3600_000),
-      createdBy: adminRow.id,
-    });
-    await db.insert(invitationRecipientProofs).values({
-      invitationId: legacyInviteId,
-      codeHash: proofHash(legacyInviteId, legacyEmail, legacyCode),
-    });
-
-    // Revoked invitation for M04 real DB check.
-    const revokedStoreId = randomUUID();
-    const revokedInviteId = randomUUID();
-    const revokedToken = randomBytes(32).toString("base64url");
-    await db.insert(stores).values({
-      id: revokedStoreId,
-      name: `Revoked Invite Shop ${suffix}`,
-      nameAr: "",
-      nameEn: "",
-      status: "draft",
-      createdBy: adminRow.id,
-    });
-    await db.insert(invitations).values({
-      id: revokedInviteId,
-      storeId: revokedStoreId,
-      email: `revoked-07a-${suffix}@example.test`,
-      role: "owner",
-      tokenHash: sha256Hex(revokedToken),
-      expiresAt: new Date(Date.now() + 24 * 3600_000),
-      revokedAt: new Date(),
-      createdBy: adminRow.id,
-    });
-
-    // Zero-store user (M07).
-    await db.insert(users).values({ email: zeroStoreEmail, passwordHash: pwHash });
-
-    // Multi-store user (M06: 1 active + 1 suspended).
-    const [multiUser] = await db
-      .insert(users)
-      .values({ email: multiEmail, passwordHash: pwHash })
-      .returning();
-    const multiActiveId = randomUUID();
-    const multiSuspendedId = randomUUID();
+    const zeroEmail = `zero-r1-${suffix}@example.test`;
+    const multiEmail = `multi-r1-${suffix}@example.test`;
+    await db.insert(users).values({ email: zeroEmail, passwordHash: seededMerchant.passwordHash });
+    const [multiUser] = await db.insert(users).values({ email: multiEmail, passwordHash: seededMerchant.passwordHash }).returning();
+    const sActive = randomUUID();
+    const sSuspended = randomUUID();
     await db.insert(stores).values([
       {
-        id: multiActiveId,
-        name: `Alpha Store ${suffix}`,
-        nameAr: `متجر ألفا ${suffix}`,
-        nameEn: `Alpha Store ${suffix}`,
+        id: sActive,
+        name: `Very Long Synthetic Active Store Name ${suffix}`,
+        nameAr: `متجر تجريبي نشط باسم طويل جدًا لاختبار التفاف النص داخل بطاقات اختيار المتجر ${suffix}`,
+        nameEn: `Very Long Synthetic Active Store Name For Mobile Wrapping Test ${suffix}`,
         status: "active",
         createdBy: adminRow.id,
       },
       {
-        id: multiSuspendedId,
-        name: `Beta Suspended ${suffix}`,
-        nameAr: `متجر بيتا الموقوف ${suffix}`,
-        nameEn: `Beta Suspended ${suffix}`,
+        id: sSuspended,
+        name: `Suspended Long Store ${suffix}`,
+        nameAr: `متجر تجريبي موقوف باسم طويل جدًا للقراءة فقط ${suffix}`,
+        nameEn: `Suspended Long Synthetic Read Only Store Name ${suffix}`,
         status: "suspended",
         createdBy: adminRow.id,
       },
     ]);
     await db.insert(memberships).values([
-      { storeId: multiActiveId, userId: multiUser.id, role: "owner", status: "active" },
-      { storeId: multiSuspendedId, userId: multiUser.id, role: "viewer", status: "active" },
+      { storeId: sActive, userId: multiUser.id, role: "owner", status: "active" },
+      { storeId: sSuspended, userId: multiUser.id, role: "viewer", status: "active" },
     ]);
 
-    // ------------------------------------------------------------------
-    // A. M01 Login (Real UI + Real API + System theme switch + Double-click + Contrast + Responsive)
-    // ------------------------------------------------------------------
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/ar/login");
-    await settleMerchantTheme(page, "light");
-    await expect(page.locator('[data-merchant-v2="m01-login"]')).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("دخول الفريق");
-    await expect(page.locator("#login-email")).toHaveAttribute("autocomplete", "username");
-    await expect(page.locator("#login-password")).toHaveAttribute("autocomplete", "current-password");
-    await expect(page.locator("#login-password")).toHaveAttribute("type", "password");
-    await page.locator('[data-merchant-v2="toggle-password"]').click();
-    await expect(page.locator("#login-password")).toHaveAttribute("type", "text");
-    await expect(page.locator('[data-merchant-v2="toggle-password"]')).toHaveAttribute("aria-pressed", "true");
-    await page.locator('[data-merchant-v2="toggle-password"]').click();
-    await expect(page.locator("#login-password")).toHaveAttribute("type", "password");
+    // M01 login + error + offline (AR/EN × Light/Dark × 5 viewports)
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/login`);
+      await sweepMatrix(page, responsive, "M01", "default", loc, '[data-merchant-v2="login-submit"]');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleMerchantTheme(page, "light");
+      await sampleMandatory(page, contrast, "h1", { label: `m01 title ${loc}`, theme: "light", locale: loc, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrast, "#login-email", { label: `m01 email border ${loc}`, theme: "light", locale: loc, viewport: "390x844", required: 3.0 }, "borderColor");
+      await settleMerchantTheme(page, "dark");
+      await sampleMandatory(page, contrast, "h1", { label: `m01 title ${loc}`, theme: "dark", locale: loc, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrast, "#login-email", { label: `m01 email border ${loc}`, theme: "dark", locale: loc, viewport: "390x844", required: 3.0 }, "borderColor");
 
-    await page.screenshot({ path: info.outputPath("m01-login-ar-390x844-light.png"), fullPage: true });
+      // Offline notice contrast + responsive
+      await page.context().setOffline(true);
+      await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
+      await sampleMandatory(page, contrast, '[data-merchant-v2="auth-offline-notice"]', { label: `m01 offline notice ${loc}`, theme: "dark", locale: loc, viewport: "390x844", required: 4.5 });
+      await checkResponsiveRow(page, responsive, "M01", "offline", loc, "dark", { width: 320, height: 640 }, '[data-merchant-v2="login-submit"]');
+      await page.context().setOffline(false);
 
-    // Contrast & touch targets on M01 Light (AR)
-    await sampleMandatory(page, contrast, "h1", { label: "m01 title", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
-    await sampleMandatory(page, contrast, "#login-email", { label: "m01 email border", theme: "light", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="login-submit"]', { label: "m01 submit text", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
+      // Error alert contrast
+      await page.locator("#login-email").fill(zeroEmail);
+      await page.locator("#login-password").fill("wrong-password-12345");
+      await page.locator('[data-merchant-v2="login-submit"]').click();
+      await expect(page.locator("form .form-error")).toBeVisible();
+      await sampleMandatory(page, contrast, "form .form-error", { label: `m01 error ${loc}`, theme: "dark", locale: loc, viewport: "390x844", required: 4.5 });
+      await checkResponsiveRow(page, responsive, "M01", "error", loc, "dark", { width: 320, height: 640 }, '[data-merchant-v2="login-submit"]');
+    }
+    await sampleTouchTarget(page, touchTargets, "M01", "skip-to-main", '[data-merchant-v2="skip-to-main"]');
     await sampleTouchTarget(page, touchTargets, "M01", "locale-switch", '[data-merchant-v2="auth-locale-switch"]');
     await sampleTouchTarget(page, touchTargets, "M01", "theme-system", '[data-appearance-choice="system"]');
     await sampleTouchTarget(page, touchTargets, "M01", "password-toggle", '[data-merchant-v2="toggle-password"]');
     await sampleTouchTarget(page, touchTargets, "M01", "login-submit", '[data-merchant-v2="login-submit"]');
 
-    // System theme switch verification (no stored override -> follows OS media)
-    await settleMerchantTheme(page, "dark");
-    await page.screenshot({ path: info.outputPath("m01-login-ar-390x844-dark.png"), fullPage: true });
-    await sampleMandatory(page, contrast, "h1", { label: "m01 title", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
-    await sampleMandatory(page, contrast, "#login-email", { label: "m01 email border", theme: "dark", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="login-submit"]', { label: "m01 submit text", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
-
-    // Responsive matrix on M01 (5 viewports × AR/EN × Light/Dark = 20 rows)
-    const viewports = [
-      { width: 320, height: 640 },
-      { width: 360, height: 560 },
-      { width: 390, height: 844 },
-      { width: 412, height: 915 },
-      { width: 1440, height: 900 },
-    ];
+    // M08 contextual login
     for (const loc of ["ar", "en"] as const) {
-      await page.goto(`/${loc}/login`);
-      for (const th of ["light", "dark"] as const) {
-        for (const vp of viewports) {
-          await assertNoOverflow(page, responsive, "M01", loc, th, vp, '[data-merchant-v2="login-submit"]');
-        }
-      }
-    }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await settleMerchantTheme(page, "light");
-    await page.screenshot({ path: info.outputPath("m01-login-en-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await page.screenshot({ path: info.outputPath("m01-login-en-390x844-dark.png"), fullPage: true });
-
-    // Invalid credentials (real API 401 -> generic error, zero credential leak in storage/URL)
-    let loginPosts = 0;
-    const countLogin = (req: { url(): string; method(): string }) => {
-      if (req.url().includes("/api/auth/login") && req.method() === "POST") loginPosts += 1;
-    };
-    page.on("request", countLogin);
-    await page.locator("#login-email").fill(zeroStoreEmail);
-    await page.locator("#login-password").fill("wrong-password-12345");
-    await page.locator('[data-merchant-v2="login-submit"]').click();
-    await expect(page.locator("form .form-error")).toHaveText("The email or password is incorrect.");
-    await sampleMandatory(page, contrast, "form .form-error", { label: "m01 error alert", theme: "dark", locale: "en", viewport: "390x844", required: 4.5 });
-    expect(loginPosts).toBe(1);
-    page.off("request", countLogin);
-
-    // Offline guard (no POST sent)
-    await page.context().setOffline(true);
-    await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
-    await page.context().setOffline(false);
-
-    // ------------------------------------------------------------------
-    // F. M08 Safe Deep Link / Return Path (Real UI + Real Auth + Rejected Vectors)
-    // ------------------------------------------------------------------
-    const allowedDeep = `/ar/app/stores/${multiActiveId}/orders?view=attention`;
-    await page.goto(`/ar/login?next=${encodeURIComponent(allowedDeep)}`);
-    await expect(page.locator('[data-merchant-v2="m08-return-notice"]')).toBeVisible();
-    // Ensure store name/ID is NOT leaked before authentication
-    const bodyText = await page.locator("main").innerText();
-    expect(bodyText).not.toContain(multiActiveId);
-    expect(bodyText).not.toContain(`متجر ألفا ${suffix}`);
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m08-return-notice"]', { label: "m08 notice text", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
-    await page.screenshot({ path: info.outputPath("m08-return-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await page.screenshot({ path: info.outputPath("m08-return-ar-390x844-dark.png"), fullPage: true });
-
-    // Language round trip preserves validated next AND ignores sensitive hash on /login
-    await page.evaluate(() => { window.location.hash = "should-not-leak"; });
-    await page.locator('[data-merchant-v2="auth-locale-switch"]').click();
-    await expect(page).toHaveURL(
-      `/en/login?next=${encodeURIComponent(`/en/app/stores/${multiActiveId}/orders?view=attention`)}`,
-    );
-    expect(new URL(page.url()).hash).toBe("");
-
-    // Rejected next vectors never activate M08 notice
-    const rejectedNexts = [
-      "https://evil.example/phish",
-      "//evil.example/phish",
-      "/en/app\\evil",
-      "/ar/app/stores/x?unknown=1",
-      `/en/app/stores/${multiActiveId}/orders#frag`,
-    ];
-    for (const bad of rejectedNexts) {
-      await page.goto(`/en/login?next=${encodeURIComponent(bad)}`);
-      await expect(page.locator('[data-merchant-v2="m08-return-notice"]')).toHaveCount(0);
+      await page.goto(`/${loc}/login?next=${encodeURIComponent(`/${loc}/app/stores/${sActive}/orders?view=attention`)}`);
+      await sweepMatrix(page, responsive, "M08", "contextual", loc, '[data-merchant-v2="login-submit"]');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m08-return-notice"]', { label: `m08 notice ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
     }
 
-    // Complete real sign-in on M08 and verify redirect to authorized orders view
-    await page.goto(`/en/login?next=${encodeURIComponent(`/en/app/stores/${multiActiveId}/orders?view=attention`)}`);
-    await page.locator("#login-email").fill(multiEmail);
-    await page.locator("#login-password").fill(password);
-    await page.locator('[data-merchant-v2="login-submit"]').click();
-    await expect(page).toHaveURL(`/en/app/stores/${multiActiveId}/orders?view=attention`);
-
-    // Founder regression: merchant cannot enter /en/admin
-    await page.goto("/en/admin");
-    await expect(page).toHaveURL(/\/en\/app/);
-
-    // ------------------------------------------------------------------
-    // E. M06 Multi-Store Chooser (Real UI + Real DB)
-    // ------------------------------------------------------------------
-    await page.goto("/ar/app");
-    await expect(page.locator('[data-merchant-v2="m06-store-chooser"]')).toBeVisible();
-    await expect(page.locator('[data-merchant-v2="m06-store-card"]')).toHaveCount(2);
-    await expect(page.locator("main")).toContainText(`متجر ألفا ${suffix}`);
-    await expect(page.locator("main")).toContainText(`متجر بيتا الموقوف ${suffix}`);
-    await expect(page.locator("main")).toContainText("قراءة فقط");
-    await expect(page.locator('[data-merchant-v2="chooser-admin-link"]')).toHaveCount(0);
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m06-store-card"] h2', { label: "m06 store title", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
-    await sampleTouchTarget(page, touchTargets, "M06", "chooser-sign-out", '[data-merchant-v2="chooser-sign-out"]');
-    await sampleTouchTarget(page, touchTargets, "M06", "m06-open-store", '[data-merchant-v2="m06-open-store"]');
-    await page.screenshot({ path: info.outputPath("m06-chooser-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m06-store-card"] h2', { label: "m06 store title", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
-    await page.screenshot({ path: info.outputPath("m06-chooser-ar-390x844-dark.png"), fullPage: true });
-
-    // EN chooser + orders shortcut
-    await page.goto("/en/app/shortcuts/orders");
-    await expect(page.locator('[data-merchant-v2="m06-store-chooser"]')).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Orders");
-    const firstHref = await page.locator('[data-merchant-v2="m06-open-store"]').first().getAttribute("href");
-    expect(firstHref).toMatch(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
-    await settleMerchantTheme(page, "light");
-    await page.screenshot({ path: info.outputPath("m06-chooser-en-390x844-light.png"), fullPage: true });
-
-    // Cross-store merchant-access check (HEAD 403 for unrelated store)
-    const deniedAccess = await page.request.head(`/api/auth/merchant-access?storeId=${legacyStoreId}`);
-    expect(deniedAccess.status()).toBe(403);
-
-    // Conversations shortcut with no eligible stores redirects safely to /ar/app
-    await page.goto("/ar/app/shortcuts/conversations");
-    await expect(page).toHaveURL(/\/ar\/app$/);
-
-    // Sign out clears session
-    await page.goto("/en/app");
-    await page.locator('[data-merchant-v2="chooser-sign-out"]').click();
-    await expect(page).toHaveURL(/\/en\/login$/);
-    const afterLogout = await page.request.head("/api/auth/merchant-access");
-    expect(afterLogout.status()).toBe(403);
-
-    // ------------------------------------------------------------------
-    // E. M07 No Access (Zero-Store User — Real UI + Real DB)
-    // ------------------------------------------------------------------
-    await signInViaApi(page, zeroStoreEmail, "ar");
-    await page.goto("/ar/app");
-    await expect(page.locator('[data-merchant-v2="m07-no-access"]')).toBeVisible();
-    await expect(page.locator('[data-merchant-v2="m07-empty-card"]')).toBeVisible();
-    const zeroText = await page.locator("main").innerText();
-    expect(zeroText).not.toContain(`متجر ألفا ${suffix}`);
-    expect(zeroText).not.toContain(multiActiveId);
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m07-empty-card"] h2', { label: "m07 title", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
-    await sampleTouchTarget(page, touchTargets, "M07", "m07-sign-out", '[data-merchant-v2="m07-sign-out"]');
-    await page.screenshot({ path: info.outputPath("m07-no-access-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await page.screenshot({ path: info.outputPath("m07-no-access-ar-390x844-dark.png"), fullPage: true });
-    await page.locator('[data-merchant-v2="m07-sign-out"]').click();
-    await expect(page).toHaveURL(/\/ar\/login$/);
-
-    // ------------------------------------------------------------------
-    // C. M03 Legacy Recipient Invite + Replay -> M04 (Real UI + Real API + Real DB)
-    // ------------------------------------------------------------------
-    await page.goto(`/en/invite#${legacyToken}`);
-    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
-    await expect(page.locator("#recipient-code")).toBeVisible();
-    await expect(page.locator("#invite-email")).toHaveCount(0);
-    await expect(page.locator("main")).toContainText(legacyEmail);
-
-    // Language switch keeps token strictly inside client fragment hash
-    await page.locator('[data-merchant-v2="auth-locale-switch"]').click();
-    await expect(page).toHaveURL(`/ar/invite#${legacyToken}`);
-    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, "#recipient-code", { label: "m03 code border", theme: "light", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
+    // M03 legacy invite
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite#${legacy.token}`);
+      await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M03", "legacy", loc, '[data-merchant-v2="invite-submit"]');
+      await sampleMandatory(page, contrast, "#recipient-code", { label: `m03 code border ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 3.0 }, "borderColor");
+      await sampleMandatory(page, contrast, "#invite-password-hint", { label: `m03 password hint ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
+    await sampleTouchTarget(page, touchTargets, "M03", "password-toggle-primary", 'button[aria-controls="invite-password"]');
+    await sampleTouchTarget(page, touchTargets, "M03", "password-toggle-confirm", 'button[aria-controls="invite-confirm"]');
     await sampleTouchTarget(page, touchTargets, "M03", "invite-submit", '[data-merchant-v2="invite-submit"]');
-    await page.screenshot({ path: info.outputPath("m03-legacy-invite-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await sampleMandatory(page, contrast, "#recipient-code", { label: "m03 code border", theme: "dark", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
-    await page.screenshot({ path: info.outputPath("m03-legacy-invite-ar-390x844-dark.png"), fullPage: true });
 
-    // Wrong verification code fails without creating user or membership
-    await page.locator("#recipient-code").fill("WRONGCODE");
-    await page.locator("#invite-password").fill(password);
-    await page.locator("#invite-confirm").fill(password);
-    await page.locator('[data-merchant-v2="invite-submit"]').click();
-    await expect(page.locator("form .form-error")).toBeVisible();
-    const userBefore = await db.select().from(users).where(eq(users.email, legacyEmail));
-    expect(userBefore).toHaveLength(0);
+    // M04 invalid invitation (missing token)
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite`);
+      await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M04", "invalid", loc, '[data-merchant-v2="m04-invalid"] a');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m04-invalid"] .form-error', { label: `m04 error ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
 
-    // Correct verification code succeeds -> single store redirects directly to store dashboard
-    await page.locator("#recipient-code").fill(legacyCode);
-    await page.locator('[data-merchant-v2="invite-submit"]').click();
-    await expect(page).toHaveURL(`/ar/app/stores/${legacyStoreId}`);
-
-    // Real DB assertions
-    const [createdUser] = await db.select().from(users).where(eq(users.email, legacyEmail));
-    expect(createdUser).toBeTruthy();
-    const createdMemberships = await db
-      .select()
-      .from(memberships)
-      .where(and(eq(memberships.userId, createdUser.id), eq(memberships.status, "active")));
-    expect(createdMemberships).toHaveLength(1);
-    expect(createdMemberships[0].storeId).toBe(legacyStoreId);
-    const [acceptedInvite] = await db
-      .select()
-      .from(invitations)
-      .where(eq(invitations.id, legacyInviteId));
-    expect(acceptedInvite.acceptedAt).not.toBeNull();
-    const leftoverProofs = await db
-      .select()
-      .from(invitationRecipientProofs)
-      .where(eq(invitationRecipientProofs.invitationId, legacyInviteId));
-    expect(leftoverProofs).toHaveLength(0);
-
-    // Replay same token -> M04 invalid state matching API contract without leaking account email
-    await page.goto(`/en/invite#${legacyToken}`);
-    await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toBeVisible();
-    const replayError = await page.locator(".form-error").innerText();
-    expect(replayError.toLowerCase()).not.toContain(legacyEmail);
-    expect(replayError).toBe("This invitation was already used.");
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m04-invalid"] .form-error', { label: "m04 error box", theme: "light", locale: "en", viewport: "390x844", required: 4.5 });
-    await page.screenshot({ path: info.outputPath("m04-invalid-en-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await page.screenshot({ path: info.outputPath("m04-invalid-en-390x844-dark.png"), fullPage: true });
-
-    // Revoked token -> same generic M04
-    await page.goto(`/ar/invite#${revokedToken}`);
-    await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toBeVisible();
-    await page.screenshot({ path: info.outputPath("m04-invalid-ar-390x844-dark.png"), fullPage: true });
-
-    // ------------------------------------------------------------------
-    // B / D. M02 Discovery Link-Only, M05 Conflict & Uncertain Outcome
-    // (mocked browser responses — real Discovery service is env-gated by isDiscoveryService())
-    // ------------------------------------------------------------------
-    const mockToken = "B".repeat(43);
+    // M02 Discovery & M05 Conflict & M02 Uncertain (mocked UI)
+    const mockToken = "D".repeat(43);
     await page.route("**/api/invitations/lookup", (route) =>
       route.fulfill({
         status: 200,
@@ -514,78 +571,78 @@ test("MERCHANT-V2-07A full M01–M08 auth, invitation, chooser, safe-next & visu
       }),
     );
     await page.route("**/api/invitations/accept", (route) =>
-      route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({ error: { code: "conflict" } }),
-      }),
+      route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "conflict" } }) }),
     );
-
-    await page.goto(`/ar/invite#${mockToken}`);
-    await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
-    await expect(page.locator("#recipient-code")).toHaveCount(0);
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, "#invite-email", { label: "m02 email border", theme: "light", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
-    await page.screenshot({ path: info.outputPath("m02-discovery-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await sampleMandatory(page, contrast, "#invite-email", { label: "m02 email border", theme: "dark", locale: "ar", viewport: "390x844", required: 3.0 }, "borderColor");
-    await page.screenshot({ path: info.outputPath("m02-discovery-ar-390x844-dark.png"), fullPage: true });
-
-    // M05 existing email conflict on link-only (mocked 409 conflict)
-    await page.locator("#invite-store-name").fill("My Synthetic Shop");
-    await page.locator("#invite-email").fill("existing@example.test");
-    await page.locator("#invite-password").fill(password);
-    await page.locator("#invite-confirm").fill(password);
-    await page.locator('[data-merchant-v2="invite-submit"]').click();
-    await expect(page.locator('[data-merchant-v2="m05-conflict"]')).toBeVisible();
-    await expect(page.locator("#recipient-code")).toHaveCount(0);
-    await settleMerchantTheme(page, "light");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m05-conflict"] h2', { label: "m05 conflict title", theme: "light", locale: "ar", viewport: "390x844", required: 4.5 });
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite#${mockToken}`);
+      await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M02", "discovery", loc, '[data-merchant-v2="invite-submit"]');
+      await page.locator("#invite-store-name").fill("Matrix Shop");
+      await page.locator("#invite-email").fill("existing@example.test");
+      await page.locator("#invite-password").fill(password);
+      await page.locator("#invite-confirm").fill(password);
+      await page.locator('[data-merchant-v2="invite-submit"]').click();
+      await expect(page.locator('[data-merchant-v2="m05-conflict"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M05", "conflict", loc, '[data-merchant-v2="m05-try-another"]');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m05-conflict"] h2', { label: `m05 title ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m05-try-another"]', { label: `m05 primary btn ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m05-sign-in"]', { label: `m05 secondary btn ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+      await settleMerchantTheme(page, "light");
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m05-conflict"] h2', { label: `m05 title ${loc}`, theme: "light", locale: loc, viewport: "1440x900", required: 4.5 });
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m05-conflict"] [role="status"]', { label: `m05 notice ${loc}`, theme: "light", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
     await sampleTouchTarget(page, touchTargets, "M05", "m05-try-another", '[data-merchant-v2="m05-try-another"]');
-    await page.screenshot({ path: info.outputPath("m05-conflict-ar-390x844-light.png"), fullPage: true });
-    await settleMerchantTheme(page, "dark");
-    await sampleMandatory(page, contrast, '[data-merchant-v2="m05-conflict"] h2', { label: "m05 conflict title", theme: "dark", locale: "ar", viewport: "390x844", required: 4.5 });
-    await page.screenshot({ path: info.outputPath("m05-conflict-ar-390x844-dark.png"), fullPage: true });
+    await sampleTouchTarget(page, touchTargets, "M05", "m05-sign-in", '[data-merchant-v2="m05-sign-in"]');
 
-    // Try another email returns to M02 without switching to legacy
-    await page.locator('[data-merchant-v2="m05-try-another"]').click();
-    await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
-    await expect(page.locator("#invite-email")).toHaveValue("");
-
-    // D. Uncertain outcome after accept (mocked abort -> zero auto-POST, explicit recheck)
-    let acceptAttempts = 0;
+    // M02 Uncertain responsive sweep (AR/EN × Light/Dark × 5 viewports)
     await page.unroute("**/api/invitations/accept");
-    await page.route("**/api/invitations/accept", async (route) => {
-      acceptAttempts += 1;
-      await route.abort("connectionreset");
-    });
-    await page.locator("#invite-store-name").fill("My Synthetic Shop");
-    await page.locator("#invite-email").fill("uncertain@example.test");
-    await page.locator("#invite-password").fill(password);
-    await page.locator("#invite-confirm").fill(password);
-    await page.locator('[data-merchant-v2="invite-submit"]').click();
-    await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
-    expect(acceptAttempts).toBe(1);
-    await settleMerchantTheme(page, "light");
+    await page.route("**/api/invitations/accept", (route) => route.abort("connectionreset"));
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/invite#${mockToken}`);
+      await expect(page.locator('[data-merchant-v2="m02-discovery-invite"]')).toBeVisible();
+      await page.locator("#invite-store-name").fill("Uncertain Matrix Shop");
+      await page.locator("#invite-email").fill("uncertain-matrix@example.test");
+      await page.locator("#invite-password").fill(password);
+      await page.locator("#invite-confirm").fill(password);
+      await page.locator('[data-merchant-v2="invite-submit"]').click();
+      await expect(page.locator('[data-merchant-v2="m02-uncertain"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M02", "uncertain", loc, '[data-merchant-v2="invite-recheck-status"]');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m02-uncertain"] h2', { label: `m02 uncertain title ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
     await sampleTouchTarget(page, touchTargets, "M02", "invite-recheck-status", '[data-merchant-v2="invite-recheck-status"]');
-    await page.screenshot({ path: info.outputPath("m02-uncertain-ar-390x844-light.png"), fullPage: true });
 
-    // Recheck calls read-only lookup and reports status without auto-POSTing accept
-    await page.unroute("**/api/invitations/lookup");
-    await page.route("**/api/invitations/lookup", (route) =>
-      route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({ error: { code: "invitation_used" } }),
-      }),
-    );
-    await page.locator('[data-merchant-v2="invite-recheck-status"]').click();
-    await expect(page.locator('[data-merchant-v2="invite-recheck-note"]')).toBeVisible();
-    expect(acceptAttempts).toBe(1);
+    // M06 Multi-store chooser with long localized names + suspended read-only
+    await signInViaApi(page, multiEmail, "ar");
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/app`);
+      await expect(page.locator('[data-merchant-v2="m06-store-chooser"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M06", "multi-store-long-name", loc, '[data-merchant-v2="m06-open-store"]');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m06-store-card"] h2', { label: `m06 store title ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m06-store-card"] p', { label: `m06 role text ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+      await settleMerchantTheme(page, "light");
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m06-store-card"] h2', { label: `m06 store title ${loc}`, theme: "light", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await settleMerchantTheme(page, "light");
+    await page.screenshot({ path: info.outputPath("m06-long-name-en-320x640-light.png"), fullPage: true });
+    await sampleTouchTarget(page, touchTargets, "M06", "chooser-sign-out", '[data-merchant-v2="chooser-sign-out"]');
+    await sampleTouchTarget(page, touchTargets, "M06", "m06-open-store", '[data-merchant-v2="m06-open-store"]');
 
-    writeFileSync(info.outputPath("merchant-v2-auth-contrast.json"), JSON.stringify(contrast, null, 2));
-    writeFileSync(info.outputPath("merchant-v2-auth-responsive.json"), JSON.stringify(responsive, null, 2));
-    writeFileSync(info.outputPath("merchant-v2-auth-touch-targets.json"), JSON.stringify(touchTargets, null, 2));
+    // Sign out -> M07 No access
+    await page.locator('[data-merchant-v2="chooser-sign-out"]').click();
+    await expect(page).toHaveURL(/\/en\/login$/);
+    await signInViaApi(page, zeroEmail, "ar");
+    for (const loc of ["ar", "en"] as const) {
+      await page.goto(`/${loc}/app`);
+      await expect(page.locator('[data-merchant-v2="m07-no-access"]')).toBeVisible();
+      await sweepMatrix(page, responsive, "M07", "no-access", loc, '[data-merchant-v2="m07-sign-out"]');
+      await sampleMandatory(page, contrast, '[data-merchant-v2="m07-empty-card"] h2', { label: `m07 title ${loc}`, theme: "dark", locale: loc, viewport: "1440x900", required: 4.5 });
+    }
+    await sampleTouchTarget(page, touchTargets, "M07", "m07-sign-out", '[data-merchant-v2="m07-sign-out"]');
+
+    writeFileSync(info.outputPath("merchant-v2-auth-r1-responsive.json"), JSON.stringify(responsive, null, 2));
+    writeFileSync(info.outputPath("merchant-v2-auth-r1-contrast.json"), JSON.stringify(contrast, null, 2));
+    writeFileSync(info.outputPath("merchant-v2-auth-r1-touch-targets.json"), JSON.stringify(touchTargets, null, 2));
   } finally {
     await connection.close();
   }

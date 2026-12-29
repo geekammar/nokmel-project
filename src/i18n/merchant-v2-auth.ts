@@ -53,6 +53,11 @@ export type MerchantV2AuthCopy = {
     offlineNotice: string;
     passwordShow: string;
     passwordHide: string;
+    confirmShow: string;
+    confirmHide: string;
+    uncertainOfflineNotice: string;
+    uncertainReconnectedNotice: string;
+    uncertainOfflineReason: string;
     summaryLabel: string;
     storeNameRequired: string;
     emailRequired: string;
@@ -95,7 +100,7 @@ const ar: MerchantV2AuthCopy = {
     passwordHide: "إخفاء الأحرف",
     returnNoticeTitle: "سجّل الدخول للمتابعة",
     returnNoticeBody: "بعد التحقق من حسابك، سنعيدك إلى الصفحة المطلوبة إذا كانت ضمن صلاحياتك.",
-    offlineNotice: "لا يوجد اتصال بالإنترنت حاليًا. أعد الاتصال قبل تسجيل الدخول.",
+    offlineNotice: "لا يوجد اتصال بالإنترنت حاليًا. لم يُرسل الطلب؛ أعد الاتصال قبل تسجيل الدخول.",
     signInLink: "العودة لتسجيل الدخول",
   },
   invite: {
@@ -130,8 +135,13 @@ const ar: MerchantV2AuthCopy = {
     uncertainUsed: "يبدو أن رابط الدعوة قد استُخدم بالفعل. جرّب تسجيل الدخول بالبريد وكلمة المرور.",
     uncertainFailedCheck: "تعذّر التحقق من حالة الرابط حاليًا. جرّب تسجيل الدخول أو أعد المحاولة لاحقًا.",
     offlineNotice: "أنت غير متصل بالإنترنت. لم يُرسل الطلب. أعد الاتصال قبل قبول الدعوة.",
-    passwordShow: "إظهار الأحرف",
-    passwordHide: "إخفاء الأحرف",
+    uncertainOfflineNotice: "أنت غير متصل بالإنترنت حاليًا. لا يمكن التحقق من حالة الرابط الآن، وقد يكون طلب القبول السابق قد وصل إلى الخادم بالفعل. لن نعيد إرسال القبول تلقائيًا عند عودة الاتصال.",
+    uncertainReconnectedNotice: "عاد الاتصال بالإنترنت. لم نعد إرسال قبول الدعوة تلقائيًا؛ استخدم زر التحقق من حالة الرابط أو سجّل الدخول.",
+    uncertainOfflineReason: "يتطلب التحقق من حالة الرابط اتصالًا نشطًا بالإنترنت.",
+    passwordShow: "إظهار أحرف الدخول",
+    passwordHide: "إخفاء أحرف الدخول",
+    confirmShow: "إظهار أحرف التأكيد",
+    confirmHide: "إخفاء أحرف التأكيد",
     summaryLabel: "تفاصيل الدعوة",
     storeNameRequired: "أدخل اسم متجرك للمتابعة.",
     emailRequired: "أدخل البريد الإلكتروني للمتابعة.",
@@ -174,7 +184,7 @@ const en: MerchantV2AuthCopy = {
     passwordHide: "Hide characters",
     returnNoticeTitle: "Sign in to continue",
     returnNoticeBody: "After verifying your account, we will return you to the requested page if your access allows it.",
-    offlineNotice: "You are offline. Reconnect before signing in.",
+    offlineNotice: "You are offline. Your request was not sent; reconnect before signing in.",
     signInLink: "Back to sign in",
   },
   invite: {
@@ -209,8 +219,13 @@ const en: MerchantV2AuthCopy = {
     uncertainUsed: "This invitation link appears to have been used already. Try signing in with your email and password.",
     uncertainFailedCheck: "Could not verify the link status right now. Try signing in or retry later.",
     offlineNotice: "You are offline. Your request was not sent. Reconnect before accepting the invitation.",
-    passwordShow: "Show characters",
-    passwordHide: "Hide characters",
+    uncertainOfflineNotice: "You are currently offline. Link status cannot be checked right now, and your previous acceptance request may already have reached the server. We will not resend it automatically when you reconnect.",
+    uncertainReconnectedNotice: "You are back online. Invitation acceptance was not resent automatically; check the link status or go to sign in.",
+    uncertainOfflineReason: "Checking link status requires an active internet connection.",
+    passwordShow: "Show entry characters",
+    passwordHide: "Hide entry characters",
+    confirmShow: "Show confirm characters",
+    confirmHide: "Hide confirm characters",
     summaryLabel: "Invitation details",
     storeNameRequired: "Enter your store name to continue.",
     emailRequired: "Enter your email address to continue.",
