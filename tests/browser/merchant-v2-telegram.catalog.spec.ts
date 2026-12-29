@@ -243,11 +243,11 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
     await page.goto(`/${locale}/app/stores/${storeId}/settings/telegram`);
     await waitForHydratedTelegram(page);
 
-    // M73 single honest state check: connected storefront + ready assistant (never green success!)
+    // M73 single honest state check: connected storefront + degraded assistant honestly shows attention (never green success!)
     await expect(page.locator('[data-merchant-v2="m73-telegram-hub"]')).toBeVisible();
     await expect(page.locator('[data-merchant-v2="m77-verified-buyer-link"]')).toBeVisible();
     await expect(page.locator("#storefront-buyer-link")).toHaveValue(`https://t.me/${fixture.botUsername}`);
-    await expect(page.locator('.notification-panel .state-message-info')).toBeVisible();
+    await expect(page.locator('.notification-panel .state-message-warning')).toBeVisible();
     await expect(page.locator('.notification-panel .state-message-success')).toHaveCount(0);
 
     // Zero auto-POST on mount
@@ -256,7 +256,7 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
     for (const theme of ["light", "dark"] as const) {
       await captureFocused(page, info, page.locator('[data-merchant-v2="m73-telegram-hub"]'), "m73-hub", locale, theme);
       await captureFocused(page, info, page.locator('[data-merchant-v2="m77-store-bot-connected"]'), "m77-store-bot-connected", locale, theme);
-      await captureFocused(page, info, page.locator('[data-merchant-v2="m79-assistant-panel"]'), "m80-assistant-ready", locale, theme);
+      await captureFocused(page, info, page.locator('[data-merchant-v2="m79-assistant-panel"]'), "m80-assistant-attention", locale, theme);
 
       const m = (label: string, required = 4.5) => ({ label, theme, locale, viewport: "390x844", required });
       await sampleMandatory(page, contrast, '[data-merchant-v2="m73-card-storefront"] p', m("m73 card title text"));
@@ -264,7 +264,7 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
       await sampleMandatory(page, contrast, '.channel-panel .connection-state span:last-child', m("m77 connection state text"));
       await sampleMandatory(page, contrast, '#storefront-buyer-link', m("m77 buyer link input border", 3.0), "borderColor");
       await sampleMandatory(page, contrast, '[data-merchant-v2="m77-disconnect-trigger"]', m("m77 disconnect trigger text"));
-      await sampleMandatory(page, contrast, '.notification-panel .state-message-info', m("m80 ready info notice text"));
+      await sampleMandatory(page, contrast, '.notification-panel .state-message-warning', m("m80 attention warning notice text"));
       await sampleMandatory(page, contrast, '[data-merchant-v2="m80-disconnect-trigger"]', m("m80 disconnect trigger text"));
 
       // Open M82 delivery details for visual & contrast audit
@@ -339,15 +339,19 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
   await expect(page.locator('[data-merchant-v2="m82-recover-unknown-sheet"]')).toBeHidden();
   expect(recoverRequests).toHaveLength(0);
 
-  // Uncertain error stays inside sheet, then Check again recovers readState and retry reuses exact same operationKey!
+  // Uncertain error stays inside sheet, sets readState=stale (locks actions), then Check again recovers readState and retry reuses exact same operationKey!
   await page.locator('[data-merchant-v2="m82-recover-unknown"]').click();
   await page.locator('[data-merchant-v2="m82-recover-unknown-confirm"]').click();
   await expect(page.locator('[data-merchant-v2="m82-recover-unknown-sheet"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m82-recover-unknown-sheet"]')).toContainText("Check status first");
   await page.keyboard.press("Escape");
+  await expect(page.locator('.notification-panel .state-message-warning')).toContainText("Current verification is unavailable.");
+  await expect(page.getByRole("button", { name: "Send test message" })).toBeDisabled();
+  await captureFocused(page, info, page.locator('[data-merchant-v2="m80-assistant-state"]'), "m80-read-stale", "en", "dark");
   // Restore readState via Check again
   await page.getByRole("button", { name: "Check again" }).click();
-  await expect(page.locator('.notification-panel .state-message-info')).toBeVisible();
+  await expect(page.locator('.notification-panel .state-message-warning')).not.toContainText("Current verification is unavailable.");
+  await expect(page.getByRole("button", { name: "Send test message" })).toBeEnabled();
   // Retry unknown recover -> must reuse the SAME operationKey!
   await page.locator('[data-merchant-v2="m82-recover-unknown"]').click();
   await page.locator('[data-merchant-v2="m82-recover-unknown-confirm"]').click();
@@ -355,18 +359,6 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
   expect(recoverRequests[1]).toBe(recoverRequests[0]);
   await expect(page.locator('[data-merchant-v2="m82-recover-unknown-sheet"]')).toBeHidden();
   await page.unroute("**/notifications/events/*/recover");
-
-  // Stale read locks actions & distinguishes read failure from send failure
-  await page.route("**/api/stores/*/notifications", (route) =>
-    route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable" } }) }),
-  );
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.locator('.notification-panel .state-message-warning')).toContainText("Current verification is unavailable.");
-  await expect(page.getByRole("button", { name: "Send test message" })).toBeDisabled();
-  await captureFocused(page, info, page.locator('[data-merchant-v2="m80-assistant-state"]'), "m80-read-stale", "en", "dark");
-  await page.unroute("**/api/stores/*/notifications");
-  await page.getByRole("button", { name: "Check again" }).click();
-  await expect(page.locator('.notification-panel .state-message-info')).toBeVisible();
 
   // M77 Disconnect Bottom Sheet: Escape cancels, error stays in sheet, confirm disconnects in DB
   await page.locator('[data-merchant-v2="m77-disconnect-trigger"]').click();

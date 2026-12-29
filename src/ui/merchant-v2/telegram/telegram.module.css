@@ -559,6 +559,15 @@
   min-inline-size: 0;
 }
 
+.disclosure:not([open]) > .disclosureDirectAction {
+  display: none !important;
+}
+
+.disclosure[open] > .disclosureDirectAction {
+  display: flex !important;
+  margin: var(--mv2-space-md) !important;
+}
+
 /* M81 — Conversation routes */
 .conversationSummaryBox {
   display: grid;

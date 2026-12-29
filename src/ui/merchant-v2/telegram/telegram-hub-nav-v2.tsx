@@ -13,7 +13,6 @@ function storeBotBadge(
   summary: StoreBotHubSummary,
   locale: Locale,
   storeCopy: MyStoreCopy,
-  v2Copy: MerchantV2TelegramCopy,
 ): { tone: StatusTone; text: string; icon: "checkCircle" | "warning" | "clock" | "circle" } {
   const ar = locale === "ar";
   switch (summary) {
@@ -49,7 +48,7 @@ function assistantBadge(
     case "awaiting_confirm":
       return { tone: "info", text: notificationsCopy.states[state], icon: "clock" };
     default:
-      return { tone: "neutral", text: notificationsCopy.states.unconfigured, icon: "circle" };
+      return { tone: "neutral", text: notificationsCopy.connectionStates.unconfigured, icon: "circle" };
   }
 }
 
@@ -85,7 +84,7 @@ export function TelegramHubNavV2({
   notificationsCopy: NotificationsCopy;
   v2Copy: MerchantV2TelegramCopy;
 }) {
-  const storefrontMeta = storeBotBadge(storeBotState, locale, storeCopy, v2Copy);
+  const storefrontMeta = storeBotBadge(storeBotState, locale, storeCopy);
   const assistantMeta = assistantBadge(assistantState, notificationsCopy);
   const showAssistantTestPill =
     assistantState === "ready" || assistantState === "connected_untested" || assistantState === "attention";

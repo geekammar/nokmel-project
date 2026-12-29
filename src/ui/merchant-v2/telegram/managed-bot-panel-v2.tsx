@@ -351,16 +351,14 @@ export function ManagedBotPanelV2({
             {managerHref?.startsWith("intent:") ? (
               <details key={attempt.id} className={styles.disclosure}>
                 <summary className={styles.disclosureSummary}>{copy.retryOpen}</summary>
-                <div className={styles.disclosureBody}>
-                  <a
-                    className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                    href={managerHref}
-                    rel="noreferrer"
-                  >
-                    <MerchantIcon name="externalLink" size={16} />
-                    <span>{copy.open}</span>
-                  </a>
-                </div>
+                <a
+                  className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary} ${styles.disclosureDirectAction}`}
+                  href={managerHref}
+                  rel="noreferrer"
+                >
+                  <MerchantIcon name="externalLink" size={16} />
+                  <span>{copy.open}</span>
+                </a>
               </details>
             ) : managerHref ? (
               <a
