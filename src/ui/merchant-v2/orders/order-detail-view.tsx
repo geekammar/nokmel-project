@@ -307,11 +307,15 @@ export function OrderDetailView({
 
           {blockers.length > 0 ? (
             <MerchantNotice tone="warning" icon="warning">
-              <ul className={styles.blockersList}>
-                {blockers.map((blocker) => (
-                  <li key={blocker}>{blocker}</li>
-                ))}
-              </ul>
+              {blockers.length === 1 ? (
+                <p style={{ margin: 0 }}>{blockers[0]}</p>
+              ) : (
+                <ul className={styles.blockersList}>
+                  {blockers.map((blocker) => (
+                    <li key={blocker}>{blocker}</li>
+                  ))}
+                </ul>
+              )}
             </MerchantNotice>
           ) : null}
 

@@ -157,7 +157,9 @@ export function LoginFormV2({
             </div>
           </div>
 
-          {error ? (
+          {/* F-011: Suppress duplicate inline error when the top offline warning banner
+              already displays the exact same message. Real auth/uncertain errors always show. */}
+          {error && (online || error !== v2.offlineNotice) ? (
             <p className={`form-error ${styles.errorBox}`} role="alert">
               {error}
             </p>

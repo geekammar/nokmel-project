@@ -180,7 +180,7 @@ export function WalletSettingsV2({
             {savedEnabled ? v2Copy.enabledBadge : v2Copy.disabledBadge}
           </dd>
         </div>
-        <div className={styles.stateCell}>
+        <div className={`${styles.stateCell}${savedEnabled && !savedReady ? ` ${styles.stateCellFull}` : ""}`}>
           <dt className={styles.stateLabel}>{v2Copy.eligibilityLabel}</dt>
           <dd className={styles.stateValue} data-merchant-v2="m56-readiness-state">
             {savedEnabled

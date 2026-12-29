@@ -513,9 +513,13 @@ export function StoreBotPanelV2({
 
       {active ? (
         <div className={`channel-state ${styles.stateStack}`} data-merchant-v2="m77-store-bot-connected">
-          <MerchantNotice className={styles.noticeIsolate} tone={status.connection?.buyerLink ? "success" : "warning"}>
-            {status.connection?.buyerLink ? copy.connectionActive : v2Copy.activeWithoutLinkNotice}
-          </MerchantNotice>
+          {/* F-010: Avoid duplicating the green connected banner right beneath .connection-state;
+              keep the warning notice whenever the bot is active without a verified buyer link. */}
+          {!status.connection?.buyerLink ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning">
+              {v2Copy.activeWithoutLinkNotice}
+            </MerchantNotice>
+          ) : null}
           <dl className={`detail-list ${styles.detailList}`}>
             <div className={styles.detailItem}>
               <dt className={styles.detailTerm}>{copy.botLabel}</dt>

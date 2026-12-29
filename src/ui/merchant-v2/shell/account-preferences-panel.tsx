@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
+import { merchantV2AuthCopy } from "@/i18n/merchant-v2-auth";
 import { postJson } from "../../api";
 import { appearanceChanged, appearanceStorageKey } from "../../appearance-preference";
 import { errorMessage } from "../../error-message";
+import { useMerchantOnline } from "../../merchant-online";
 import { MerchantInstallAction } from "../../merchant-platform";
 import { redactMerchantTabDrafts } from "../../merchant-tab-privacy";
 import { MerchantButton } from "../components/button";
@@ -106,6 +108,8 @@ export function AccountPreferencesPanel({
   onNavigate?: () => void;
 }) {
   const copy = panelCopy[locale];
+  const online = useMerchantOnline();
+  const offlineNotice = merchantV2AuthCopy[locale].chooser.offlineNotice;
   const mode = useSyncExternalStore(subscribeAppearance, readAppearance, () => "system" as const);
   const hash = useSyncExternalStore(subscribeHash, () => window.location.hash, () => "");
   const pathname = usePathname();
@@ -133,6 +137,10 @@ export function AccountPreferencesPanel({
 
   async function handleSignOut() {
     if (!csrf || signingOut) return;
+    if (!online) {
+      setSignOutError(offlineNotice);
+      return;
+    }
     setSigningOut(true);
     setSignOutError(null);
     try {
@@ -277,13 +285,19 @@ export function AccountPreferencesPanel({
             variant="destructive"
             fullWidth
             loading={signingOut}
+            disabled={signingOut || !online}
             onClick={() => void handleSignOut()}
             data-merchant-v2="sign-out"
           >
             <MerchantIcon name="signOut" size={18} />
             <span>{signingOut ? copy.signingOut : copy.signOut}</span>
           </MerchantButton>
-          {signOutError ? (
+          {!online ? (
+            <p role="status" className={styles.signOutError}>
+              {offlineNotice}
+            </p>
+          ) : null}
+          {signOutError && (online || signOutError !== offlineNotice) ? (
             <p role="alert" className={styles.signOutError}>
               {signOutError}
             </p>

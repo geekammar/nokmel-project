@@ -161,22 +161,11 @@ export function ProductListView({
             </div>
           </div>
           <div className={styles.filterRow}>
-            <div className={styles.fieldGroup}>
-              <label className={styles.fieldLabel} htmlFor="catalog-product-status">
-                {copy.catalogSearch.status}
-              </label>
-              <select
-                id="catalog-product-status"
-                className={styles.fieldControl}
-                name="status"
-                defaultValue={productStatus ?? ""}
-              >
-                <option value="">{copy.catalogSearch.all}</option>
-                <option value="draft">{labels.productStatus.draft}</option>
-                <option value="published">{labels.productStatus.published}</option>
-                <option value="archived">{labels.productStatus.archived}</option>
-              </select>
-            </div>
+            {/* F-008: Status pill chips above are the single authoritative filter control;
+                preserve current status via hidden input when submitting a search query. */}
+            {productStatus ? (
+              <input type="hidden" name="status" value={productStatus} />
+            ) : null}
             <MerchantButton type="submit" variant="secondary">
               <MerchantIcon name="search" size={18} />
               <span>{copy.catalogSearch.apply}</span>

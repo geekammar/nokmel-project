@@ -857,7 +857,11 @@
   padding: 0.75rem 0.875rem !important;
 }
 
-.orderCardCompact .orderNumberLink,
+.orderCardCompact .orderNumberLink {
+  min-block-size: var(--mv2-touch-min);
+  min-inline-size: var(--mv2-touch-min);
+}
+
 .orderCardCompact .orderTotalValue {
   min-block-size: 32px;
 }

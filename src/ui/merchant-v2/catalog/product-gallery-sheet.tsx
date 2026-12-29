@@ -145,9 +145,9 @@ export function ProductGalleryFieldV2({
       data-merchant-v2="m21-gallery"
     >
       <div className={styles.galleryHeader}>
-        <h3 id={`${id}-title`} ref={titleRef} tabIndex={-1} className={styles.galleryTitle}>
+        <h2 id={`${id}-title`} ref={titleRef} tabIndex={-1} className={styles.galleryTitle}>
           {copy.title}
-        </h3>
+        </h2>
         <span className={styles.galleryCount} dir="ltr">
           {number.format(count)} / {number.format(PRODUCT_IMAGE_LIMIT)}
         </span>
@@ -295,7 +295,7 @@ export function ProductGalleryFieldV2({
           data-merchant-v2="gallery-preview-sheet"
         >
           <div className={styles.galleryHeader}>
-            <h4
+            <h3
               id={`${id}-preview-title`}
               ref={previewTitleRef}
               tabIndex={-1}
@@ -304,7 +304,7 @@ export function ProductGalleryFieldV2({
             >
               {imageLabel(index)}
               {selected.key === primaryKey ? ` · ${copy.primary}` : ""}
-            </h4>
+            </h3>
             <MerchantButton variant="secondary" compact onClick={() => closePreview(selected.key)} data-merchant-v2="gallery-preview-close">
               {copy.close}
             </MerchantButton>

@@ -189,6 +189,7 @@ details[open] > .shareSummary::after {
 .readonlyChip {
   display: inline-flex;
   align-items: center;
+  gap: var(--mv2-space-xs);
   min-block-size: var(--mv2-touch-min);
   padding-inline: var(--mv2-space-md);
   border: 1px solid var(--mv2-border);

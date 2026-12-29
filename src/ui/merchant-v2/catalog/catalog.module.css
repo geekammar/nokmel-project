@@ -29,10 +29,10 @@
 }
 
 .filterRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--mv2-space-sm);
-  align-items: end;
+  align-items: center;
 }
 
 .filterRow > button,
@@ -61,12 +61,9 @@
 
 .chipBar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--mv2-space-sm);
-  overflow-x: auto;
   padding-block-end: 2px;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
 }
 
 .chip {
@@ -301,11 +298,15 @@
 
 .productMain {
   display: grid;
-  gap: 6px;
+  gap: 2px;
   min-inline-size: 0;
 }
 
 .productName {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--mv2-touch-min);
+  min-inline-size: var(--mv2-touch-min);
   color: var(--mv2-text);
   font-size: var(--mv2-text-body);
   font-weight: 700;

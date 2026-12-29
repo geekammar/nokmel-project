@@ -227,14 +227,14 @@ export function ConversationInboxV2({
                       </time>
                     </span>
 
-                    <bdi className={styles.rowContext}>
-                      {conversationContextLabel(conversation.context, copy, locale)}
-                    </bdi>
+                    <p className={styles.rowContext}>
+                      <bdi>{conversationContextLabel(conversation.context, copy, locale)}</bdi>
+                    </p>
 
                     <p className={styles.rowSnippet}>
                       <span className={styles.rowSenderPrefix}>
                         <bdi>{latest.senderRole === "merchant" ? copy.inbox.you : buyer}</bdi>
-                        {": "}
+                        {locale === "ar" ? "\u200F:\u00A0" : "\u200E:\u00A0"}
                       </span>
                       <bdi dir="auto">{latest.text}</bdi>
                     </p>

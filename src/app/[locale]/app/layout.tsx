@@ -1,3 +1,4 @@
+import "@fontsource/ibm-plex-sans-arabic/500.css";
 import { notFound } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { deploymentRevision } from "@/shared/deployment-revision";

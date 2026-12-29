@@ -195,9 +195,19 @@ function renderPreview({
           <div className={settingsStyles.actionRow}>
             {supportPhone ? (
               <span className={settingsStyles.readonlyChip}>
-                <span>{previewCopy.preview.support}</span>{" "}
-                <a dir="ltr" href={`tel:${supportPhone}`} style={{ color: "var(--mv2-link)" }}>
-                  {supportPhone}
+                <span>{previewCopy.preview.support}</span>
+                <a
+                  dir="ltr"
+                  href={`tel:${supportPhone}`}
+                  style={{
+                    color: "var(--mv2-link)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    minBlockSize: "44px",
+                    paddingInline: "0.25rem",
+                  }}
+                >
+                  <bdi dir="ltr">{supportPhone}</bdi>
                 </a>
               </span>
             ) : null}

@@ -197,6 +197,18 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
     { id: "payments-ar", screenIds: "M63(int:M55-M56)", path: `/ar/app/stores/${storeId}/settings/payments`, locale: "ar" },
     { id: "shipping-ar", screenIds: "M66(int:M57-M62)", path: `/ar/app/stores/${storeId}/settings/shipping`, locale: "ar" },
     { id: "telegram-ar", screenIds: "M73-M82", path: `/ar/app/stores/${storeId}/settings/telegram`, locale: "ar" },
+    { id: "home-en", screenIds: "M09-M14", path: `/en/app/stores/${storeId}`, locale: "en" },
+    { id: "products-en", screenIds: "M17", path: `/en/app/stores/${storeId}/products`, locale: "en" },
+    { id: "product-edit-en", screenIds: "M20", path: `/en/app/stores/${storeId}/products/${productId}`, locale: "en" },
+    { id: "orders-en", screenIds: "M27", path: `/en/app/stores/${storeId}/orders`, locale: "en" },
+    { id: "order-detail-en", screenIds: "M30", path: `/en/app/stores/${storeId}/orders/${orderId}`, locale: "en" },
+    { id: "settings-hub-en", screenIds: "M53(int:M45)", path: `/en/app/stores/${storeId}/settings`, locale: "en" },
+    { id: "storefront-en", screenIds: "M54(int:M46-M53)", path: `/en/app/stores/${storeId}/settings/storefront`, locale: "en" },
+    { id: "preview-en", screenIds: "M58(int:M48)", path: `/en/app/stores/${storeId}/preview`, locale: "en" },
+    { id: "fulfillment-en", screenIds: "M59(int:M50)", path: `/en/app/stores/${storeId}/settings/fulfillment`, locale: "en" },
+    { id: "payments-en", screenIds: "M63(int:M55-M56)", path: `/en/app/stores/${storeId}/settings/payments`, locale: "en" },
+    { id: "shipping-en", screenIds: "M66(int:M57-M62)", path: `/en/app/stores/${storeId}/settings/shipping`, locale: "en" },
+    { id: "telegram-en", screenIds: "M73-M82", path: `/en/app/stores/${storeId}/settings/telegram`, locale: "en" },
   ];
 
   const responsiveResults: Array<{
@@ -240,6 +252,13 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
     jsTransferBytes: number;
     cls: number;
     duplicateGets: Array<{ url: string; count: number }>;
+  }> = [];
+
+  const scrollReachabilityResults: Array<{
+    routeId: string;
+    viewport: string;
+    controlCount: number;
+    unreachableCount: number;
   }> = [];
 
   for (const r of routes) {
@@ -387,19 +406,40 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
         const sw = document.documentElement.scrollWidth;
         const iw = window.innerWidth;
         let overlap = 0;
+        let controlCount = 0;
+        let unreachableCount = 0;
         const nav = document.querySelector<HTMLElement>("nav[aria-label]");
-        if (nav && getComputedStyle(nav).position === "fixed") {
+        const isFixedBottomNav = nav && getComputedStyle(nav).position === "fixed" && nav.getBoundingClientRect().top > window.innerHeight / 2;
+        if (isFixedBottomNav && nav) {
           const nb = nav.getBoundingClientRect();
-          if (nb.top > window.innerHeight / 2) {
+          for (const btn of document.querySelectorAll<HTMLElement>("main button[type='submit'], main a[data-merchant-v2]")) {
+            const bb = btn.getBoundingClientRect();
+            if (bb.height === 0 || bb.top < 0) continue;
+            if (bb.bottom > nb.top && bb.top < nb.bottom) overlap += 1;
+          }
+          // Check scroll-reachability: scrolling each primary action into center/end clears the bottom nav
+          if (window.innerWidth === 360 && window.innerHeight === 560) {
             for (const btn of document.querySelectorAll<HTMLElement>("main button[type='submit'], main a[data-merchant-v2]")) {
-              const bb = btn.getBoundingClientRect();
-              if (bb.height === 0 || bb.top < 0) continue;
-              if (bb.bottom > nb.top && bb.top < nb.bottom) overlap += 1;
+              if (btn.getBoundingClientRect().height === 0) continue;
+              controlCount += 1;
+              btn.scrollIntoView({ block: "center", behavior: "instant" });
+              const after = btn.getBoundingClientRect();
+              const nbAfter = nav.getBoundingClientRect();
+              if (after.bottom > nbAfter.top + 1) unreachableCount += 1;
             }
+            window.scrollTo({ top: 0, behavior: "instant" });
           }
         }
-        return { scrollWidth: sw, innerWidth: iw, bottomNavOverlapCount: overlap };
+        return { scrollWidth: sw, innerWidth: iw, bottomNavOverlapCount: overlap, controlCount, unreachableCount };
       });
+      if (vp.width === 360 && vp.height === 560) {
+        scrollReachabilityResults.push({
+          routeId: r.id,
+          viewport: "360x560",
+          controlCount: metrics.controlCount,
+          unreachableCount: metrics.unreachableCount,
+        });
+      }
       responsiveResults.push({
         routeId: r.id,
         screenIds: r.screenIds,
@@ -411,11 +451,11 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
       });
     }
 
-    // Visual carry-forward check: populated M48 preview + support chip gap measurement
-    if (r.id === "preview-ar") {
+    // Visual carry-forward check: populated M48 preview + support chip gap + real price + phone tap target
+    if (r.id === "preview-ar" || r.id === "preview-en") {
       await page.setViewportSize({ width: 390, height: 844 });
       await settleMerchantTheme(page, "light");
-      const previewCheck = await page.evaluate(() => {
+      const previewCheck = await page.evaluate((loc) => {
         const chip = Array.from(document.querySelectorAll("span")).find((s) =>
           s.textContent?.includes("+201000000077"),
         );
@@ -424,35 +464,91 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
         const sb = span?.getBoundingClientRect();
         const lb = link?.getBoundingClientRect();
         const gapPx = sb && lb ? Math.round(Math.max(sb.left - lb.right, lb.left - sb.right)) : null;
-        const hasProductPrice = document.body.innerText.includes("شاي المزرعة الأخضر");
-        return { supportChipGapPx: gapPx, hasProductPrice, chipDisplay: chip ? getComputedStyle(chip).display : null };
-      });
-      writeFileSync(info.outputPath("08a-m48-preview-check.json"), JSON.stringify(previewCheck, null, 2));
-      await page.screenshot({ path: info.outputPath("08a-m48-preview-populated-ar-390x844-light.png") });
+        const phoneHeightPx = lb ? Math.round(lb.height) : null;
+        const bodyText = document.body.innerText;
+        const hasProductName = bodyText.includes(loc === "ar" ? "شاي المزرعة الأخضر" : "Farm Green Tea");
+        const hasProductPrice = /75|٧٥/.test(bodyText);
+        return {
+          locale: loc,
+          supportChipGapPx: gapPx,
+          phoneHeightPx,
+          hasProductName,
+          hasProductPrice,
+          chipDisplay: chip ? getComputedStyle(chip).display : null,
+        };
+      }, r.locale);
+      writeFileSync(info.outputPath(`08b-m48-preview-check-${r.locale}.json`), JSON.stringify(previewCheck, null, 2));
+      expect(previewCheck.hasProductName).toBe(true);
+      expect(previewCheck.hasProductPrice).toBe(true);
+      expect(previewCheck.phoneHeightPx ?? 0).toBeGreaterThanOrEqual(44);
+      expect(previewCheck.supportChipGapPx ?? 0).toBeGreaterThanOrEqual(4);
+      await page.screenshot({ path: info.outputPath(`08b-m48-preview-populated-${r.locale}-390x844-light.png`) });
+      if (r.id === "preview-ar") {
+        await settleMerchantTheme(page, "dark");
+        await page.screenshot({ path: info.outputPath("08b-m48-preview-populated-ar-390x844-dark.png") });
+      }
     }
-    if (r.id === "products-ar") {
+    if (r.id === "products-ar" || r.id === "products-en") {
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.screenshot({ path: info.outputPath("08a-m17-duplicate-filters-ar-390x844-light.png") });
+      await settleMerchantTheme(page, "light");
+      const filterCheck = await page.evaluate((loc) => {
+        const hasDupSelect = document.querySelector("#catalog-product-status") !== null;
+        const chips = Array.from(document.querySelectorAll<HTMLAnchorElement>("nav a")).filter((a) =>
+          a.href.includes("status="),
+        );
+        const archived = chips.find((a) => a.href.includes("status=archived"));
+        const ab = archived?.getBoundingClientRect();
+        const archivedVisible = ab ? ab.left >= -1 && ab.right <= window.innerWidth + 1 : false;
+        return { locale: loc, hasDupSelect, chipCount: chips.length, archivedVisible };
+      }, r.locale);
+      writeFileSync(info.outputPath(`08b-m17-filters-check-${r.locale}.json`), JSON.stringify(filterCheck, null, 2));
+      expect(filterCheck.hasDupSelect).toBe(false);
+      expect(filterCheck.archivedVisible).toBe(true);
+      await page.screenshot({ path: info.outputPath(`08b-m17-filters-${r.locale}-390x844-light.png`) });
+    }
+    if (r.id === "settings-hub-ar" || r.id === "settings-hub-en") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleMerchantTheme(page, "light");
+      const supportLinks = await page.locator('a[href$="settings/storefront#store-support"]').count();
+      expect(supportLinks, `expected single store-support link on ${r.id}`).toBe(1);
+      if (r.id === "settings-hub-ar") {
+        await page.screenshot({ path: info.outputPath("08b-settings-hub-ar-390x844-light.png") });
+      }
+    }
+    if (r.id === "orders-ar" || r.id === "order-detail-ar" || r.id === "payments-ar" || r.id === "telegram-ar") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleMerchantTheme(page, "light");
+      await page.screenshot({ path: info.outputPath(`08b-${r.id}-390x844-light.png`) });
+    }
+    if (r.id === "product-edit-ar" || r.id === "product-edit-en") {
+      expect(a11y.headingJump, `unexpected heading jump on ${r.id}: ${a11y.headingLevels.join("->")}`).toBe(false);
     }
   }
 
-  // Also sample M53 Reset Confirmation contrast (previously unmeasured in 04-R1)
+  // Also sample M53 Reset Confirmation & M47 Storefront in Light & Dark
   const extraContrast = [];
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/en/app/stores/${storeId}/settings/storefront`, { waitUntil: "networkidle" });
-  await settleMerchantTheme(page, "dark");
-  const adv = page.locator('[data-merchant-v2="settings-advanced-options"] > summary');
-  if (await adv.isVisible()) await adv.click();
-  const resetBtn = page.locator('[data-merchant-v2="m53-reset-all-btn"]');
-  if (await resetBtn.isVisible()) {
-    const c = await measureContrast(page, '[data-merchant-v2="m53-reset-all-btn"]', {
-      label: "m53 reset all btn en dark",
-      theme: "dark",
-      locale: "en",
-      viewport: "390x844",
-      required: 4.5,
-    });
-    if (c) extraContrast.push(c);
+  for (const theme of ["light", "dark"] as const) {
+    for (const loc of ["ar", "en"] as const) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`/${loc}/app/stores/${storeId}/settings/storefront`, { waitUntil: "networkidle" });
+      await settleMerchantTheme(page, theme);
+      const adv = page.locator('[data-merchant-v2="settings-advanced-options"] > summary');
+      if (await adv.isVisible()) await adv.click();
+      const resetBtn = page.locator('[data-merchant-v2="m53-reset-all-btn"]');
+      if (await resetBtn.isVisible()) {
+        const c = await measureContrast(page, '[data-merchant-v2="m53-reset-all-btn"]', {
+          label: `m53 reset all btn ${loc} ${theme}`,
+          theme,
+          locale: loc,
+          viewport: "390x844",
+          required: 4.5,
+        });
+        if (c) extraContrast.push(c);
+        await resetBtn.click();
+        await page.waitForSelector('[role="dialog"]', { timeout: 5_000 }).catch(() => null);
+        await page.screenshot({ path: info.outputPath(`08b-m53-reset-confirm-${loc}-390x844-${theme}.png`) });
+      }
+    }
   }
 
   writeFileSync(info.outputPath("08a-integrated-perf-health.json"), JSON.stringify({ consoleErrors, hydrationWarnings, pageErrors, perfResults }, null, 2));
@@ -460,9 +556,12 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
   writeFileSync(info.outputPath("08a-integrated-responsive.json"), JSON.stringify(responsiveResults, null, 2));
   writeFileSync(info.outputPath("08a-integrated-touch-targets.json"), JSON.stringify(touchViolations, null, 2));
   writeFileSync(info.outputPath("08a-integrated-contrast.json"), JSON.stringify(extraContrast, null, 2));
+  writeFileSync(info.outputPath("08b-scroll-reachability-360x560.json"), JSON.stringify(scrollReachabilityResults, null, 2));
 
-  // Hard sanity check on runtime errors (do not swallow real errors)
-  expect(pageErrors, "unexpected page errors during 08A integrated audit").toEqual([]);
+  // Hard sanity check on runtime errors & 360x560 scroll reachability (do not swallow real errors)
+  expect(pageErrors, "unexpected page errors during 08B integrated audit").toEqual([]);
+  const unreachable = scrollReachabilityResults.filter((r) => r.unreachableCount > 0);
+  expect(unreachable, "primary controls unreachable above bottom nav on 360x560").toEqual([]);
 });
 
 test("08A P1 REPRO 1: product-edit lost response after real DB commit blocks M89 Safe Update", async ({
@@ -627,9 +726,14 @@ test("08A P1 REPRO 3: order decision hold survives same-store SPA navigation and
   await page.waitForURL(`**/orders/${orderId}`);
   await expect(page.locator('[data-testid="order-outcome"]')).toBeVisible();
 
-  // Explicit check + continueUpdated resolves hold cleanly!
-  await page.locator('[data-merchant-v2="order-outcome-check"]').click();
+  // Return showed order-outcome immediately. If RSC already loaded the updated
+  // decisionState (changed === true), "Continue" is shown directly; otherwise
+  // click "Check order status" first.
+  const checkBtn = page.locator('[data-merchant-v2="order-outcome-check"]');
   const cont = page.locator('[data-merchant-v2="order-outcome-continue"]');
+  if (await checkBtn.isVisible()) {
+    await checkBtn.click();
+  }
   await expect(cont).toBeVisible({ timeout: 15_000 });
   await cont.click();
   await expect(page.locator('[data-testid="order-outcome"]')).toHaveCount(0);
@@ -642,8 +746,18 @@ test("08A P1 REPRO 3: order decision hold survives same-store SPA navigation and
 
   expect(serverStatus).toBe(200);
   expect(postCount).toBe(1);
-  writeFileSync(
-    info.outputPath("08b-repro3-same-store-unmount.json"),
-    JSON.stringify({ serverStatus, postCount, heldAfterSameStoreNav: true, resolvedAndEnabled: true }, null, 2),
-  );
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    const [orderRow] = await db
+      .select({ revision: orders.revision, fulfillmentStatus: orders.fulfillmentStatus })
+      .from(orders)
+      .where(eq(orders.id, orderId));
+    expect(orderRow?.revision).toBe(1);
+    writeFileSync(
+      info.outputPath("08b-repro3-same-store-unmount.json"),
+      JSON.stringify({ serverStatus, postCount, dbRow: orderRow, heldAfterSameStoreNav: true, resolvedAndEnabled: true }, null, 2),
+    );
+  } finally {
+    await close();
+  }
 });

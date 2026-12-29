@@ -553,8 +553,8 @@
 }
 
 .historyViewport {
-  /* Fits messages AND composer (including buyer-route notice) above bottom nav on 320–412px */
-  block-size: clamp(112px, calc(100dvh - 515px - var(--store-nav-height, 68px)), 480px);
+  /* Fits >=2 messages AND composer comfortably above bottom nav on 320–412px */
+  block-size: clamp(148px, calc(100dvh - 460px - var(--store-nav-height, 68px)), 480px);
   overflow-y: auto;
   overflow-x: hidden;
   padding-inline-end: 2px;
@@ -764,6 +764,13 @@
   align-items: flex-end;
   gap: 0.5rem;
   min-inline-size: 0;
+}
+
+@media (max-width: 360px) {
+  .composerRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .composerInputWrap {

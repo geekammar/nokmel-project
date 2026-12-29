@@ -169,7 +169,7 @@ const ar: DashboardCopy = {
     title: "متجري",
     description: "اختر الإعداد الذي تريد فتحه. كل إعداد في صفحته الخاصة.",
     salesProcess: {
-      title: "طريقة البيع والتنفيذ",
+      title: "إعدادات البيع والمخزون",
       description: "اسم عميل التوصيل، اختيار الكمية، وتتبّع المخزون.",
     },
     storefront: {
@@ -181,11 +181,11 @@ const ar: DashboardCopy = {
       description: "بوت المتجر وبوت الإشعارات: الحالة والربط والمتابعة.",
     },
     payments: {
-      title: "الدفع",
+      title: "طرق الدفع",
       description: "الدفع عند الاستلام والمحفظة اليدوية.",
     },
     shipping: {
-      title: "الشحن والتنفيذ",
+      title: "الشحن والاستلام",
       description: "طريقة التنفيذ، حساب رسوم الشحن، مجموعات المناطق وسياسة «منطقة أخرى».",
     },
   },
@@ -314,7 +314,7 @@ const en: DashboardCopy = {
     title: "My store",
     description: "Choose the setting you want to open. Each setting lives on its own page.",
     salesProcess: {
-      title: "Sales process & fulfillment",
+      title: "Sales & inventory settings",
       description: "Delivery customer name, quantity selection and inventory tracking.",
     },
     storefront: {
@@ -326,11 +326,11 @@ const en: DashboardCopy = {
       description: "Store bot and notification bot: status, linking and follow-up.",
     },
     payments: {
-      title: "Payments",
+      title: "Payment methods",
       description: "Cash on delivery and the manual wallet.",
     },
     shipping: {
-      title: "Shipping & fulfillment",
+      title: "Shipping & pickup",
       description: "Fulfillment method, shipping pricing, area groups and the Other-area policy.",
     },
   },

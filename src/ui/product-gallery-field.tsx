@@ -100,7 +100,7 @@ export function ProductGalleryField({
   return (
     <section className={`field ${styles.gallery}`} aria-labelledby={`${id}-title`}>
       <div className={styles.header}>
-        <h3 id={`${id}-title`} ref={title} tabIndex={-1} className="field-label">{copy.title}</h3>
+        <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="field-label">{copy.title}</h2>
         <span className={styles.count}>{number.format(count)} / {number.format(PRODUCT_IMAGE_LIMIT)}</span>
       </div>
       <p className="form-note">{copy.hint}</p>
@@ -176,9 +176,9 @@ export function ProductGalleryField({
       {selected ? (
         <section id={`${id}-preview`} aria-labelledby={`${id}-preview-title`} className={styles.preview}>
           <div className={styles.header}>
-            <h4 id={`${id}-preview-title`} ref={previewTitle} tabIndex={-1}>
+            <h3 id={`${id}-preview-title`} ref={previewTitle} tabIndex={-1}>
               {imageLabel(index)}{selected.key === primary ? ` · ${copy.primary}` : ""}
-            </h4>
+            </h3>
             <button className="button button-secondary button-small" type="button" onClick={() => closePreview(selected.key)}>
               {copy.close}
             </button>

@@ -78,6 +78,10 @@
   min-inline-size: 0;
 }
 
+.stateCellFull {
+  grid-column: 1 / -1;
+}
+
 .stateLabel {
   margin: 0;
   color: var(--mv2-muted);

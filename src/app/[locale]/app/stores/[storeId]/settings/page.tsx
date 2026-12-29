@@ -96,12 +96,6 @@ export default async function MerchantSettingsPage({
           summary: settings.storefront.description,
           icon: "edit",
         },
-        {
-          path: "storefront#store-support",
-          title: v2Copy.hubSupportLink,
-          summary: v2Copy.hubSupportSummary,
-          icon: "help",
-        },
       ],
     },
     {
