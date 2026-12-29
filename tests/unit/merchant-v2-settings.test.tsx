@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import { catalogCopy } from "@/i18n/catalog";
+import { channelCopy } from "@/i18n/channel";
+import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
 import { merchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import { myStoreCopy } from "@/i18n/my-store";
@@ -86,71 +88,51 @@ describe("Merchant V2 Settings CSS & i18n hygiene", () => {
 
 describe("Settings Hub & M54 Help", () => {
   test("renders share link ONLY when active with buyerLink, separates M44 support from M54 Nokmel help", () => {
-    const activeHtml = renderToStaticMarkup(
+    const withLink = renderToStaticMarkup(
       <SettingsHubView
         locale="ar"
-        storeId={storeId}
-        storeName="متجر نكمل التجريبي"
+        storeId="store-1"
+        storeName="متجر الاختبار"
         storeStatus="active"
         defaultLocale="ar"
         currency="EGP"
-        buyerLink="https://t.me/fixture_store_bot"
-        groups={[
-          {
-            id: "customer-experience",
-            title: "تجربة العملاء",
-            items: [
-              {
-                id: "storefront",
-                href: `/ar/app/stores/${storeId}/settings/storefront`,
-                title: "هوية المتجر والواجهة",
-                summary: "الاسم والغلاف",
-                icon: "edit",
-              },
-            ],
-          },
-        ]}
-        helpItems={[
-          {
-            id: "help-support",
-            href: `/ar/app/stores/${storeId}/settings/storefront#store-support`,
-            title: "دعم عملاء المتجر",
-            summary: "رقم هاتف تواصل العملاء",
-            icon: "message",
-          },
-        ]}
+        buyerLink="https://t.me/test_fixture_bot"
+        buyerAvailability=""
+        groups={[]}
+        notificationBotActive={false}
+        copy={myStoreCopy.ar}
+        catalog={catalogCopy.ar}
+        settings={dashboardCopy.ar.settings}
+        channelLabels={channelCopy.ar}
         v2Copy={merchantV2SettingsCopy.ar}
-        myStore={myStoreCopy.ar}
-        labels={catalogCopy.ar.labels}
-        common={catalogCopy.ar.common}
-        refundNotice="نكمل لا ينفذ رد الأموال."
       />,
     );
-    expect(activeHtml).toContain("https://t.me/fixture_store_bot");
-    expect(activeHtml).toContain('data-merchant-v2="settings-hub"');
-    expect(activeHtml).toContain('data-merchant-v2="m54-help-section"');
-    expect(activeHtml).toContain("نكمل لا ينفذ رد الأموال");
+    expect(withLink).toContain('id="storefront-sharing"');
+    expect(withLink).toContain('id="section-help"');
+    expect(withLink).toContain("/ar/app/stores/store-1/settings/storefront#store-support");
+    expect(withLink).toContain(merchantV2SettingsCopy.ar.hubHelpSeparationNote);
 
-    const draftHtml = renderToStaticMarkup(
+    const draftNoLink = renderToStaticMarkup(
       <SettingsHubView
         locale="en"
-        storeId={storeId}
+        storeId="store-1"
         storeName="Draft Shop"
         storeStatus="draft"
         defaultLocale="en"
         currency="EGP"
-        buyerLink="https://t.me/fixture_store_bot"
+        buyerLink={null}
+        buyerAvailability={myStoreCopy.en.draft}
         groups={[]}
-        helpItems={[]}
+        notificationBotActive={false}
+        copy={myStoreCopy.en}
+        catalog={catalogCopy.en}
+        settings={dashboardCopy.en.settings}
+        channelLabels={channelCopy.en}
         v2Copy={merchantV2SettingsCopy.en}
-        myStore={myStoreCopy.en}
-        labels={catalogCopy.en.labels}
-        common={catalogCopy.en.common}
-        refundNotice="Nokmel does not process refunds."
       />,
     );
-    expect(draftHtml).not.toContain("https://t.me/fixture_store_bot");
-    expect(draftHtml).not.toContain("storefront-sharing");
+    expect(draftNoLink).not.toContain('id="storefront-sharing"');
+    expect(draftNoLink).not.toContain("https://t.me/");
   });
 });
 

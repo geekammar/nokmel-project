@@ -45,7 +45,6 @@ export function resolveSmartPresentationState(
 
   const canRich = eligibility.readinessKnown && eligibility.richEligible;
   const canWidget = eligibility.readinessKnown && eligibility.widgetEligible;
-  const anySmartEligible = canRich || canWidget;
 
   function fallbackReason(): string {
     if (!eligibility.readinessKnown) return v2Copy.smartReasonUnverified;
