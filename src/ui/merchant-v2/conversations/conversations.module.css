@@ -766,7 +766,7 @@
   min-inline-size: 0;
 }
 
-@media (max-width: 360px) {
+@media (max-width: 340px) {
   .composerRow {
     flex-direction: column;
     align-items: stretch;
@@ -1157,6 +1157,7 @@
   }
 
   .composerInput {
+    block-size: 46px;
     min-block-size: 44px;
     padding: 0.25rem 0.5rem;
   }
