@@ -1,24 +1,29 @@
 import { notFound } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
-import { AcceptInviteForm } from "@/ui/accept-invite-form";
-import { PageHeader } from "@/ui/page-header";
+import { AcceptInviteFormV2, AuthShellV2 } from "@/ui/merchant-v2/auth";
+import authStyles from "@/ui/merchant-v2/auth/auth.module.css";
 
 export default async function InvitePage({ params }: PageProps<"/[locale]/invite">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
+  const other = locale === "ar" ? "en" : "ar";
   const copy = identityCopy[locale];
 
   return (
-    <div className="shell auth-shell">
-      <PageHeader locale={locale} path="/invite" copy={copy.common} />
-      <main className="auth-main">
-        <div className="auth-intro">
-          <h1>{copy.invite.title}</h1>
-          <p>{copy.invite.description}</p>
-        </div>
-        <AcceptInviteForm locale={locale} copy={copy.invite} errors={copy.errors} />
-      </main>
-    </div>
+    <AuthShellV2
+      locale={locale}
+      brand={copy.common.brand}
+      languageLabel={copy.common.language}
+      localeHref={`/${other}/invite`}
+      preserveHash
+      pageId="invite-page"
+    >
+      <div className={authStyles.intro}>
+        <h1 className={authStyles.title}>{copy.invite.title}</h1>
+        <p className={authStyles.description}>{copy.invite.description}</p>
+      </div>
+      <AcceptInviteFormV2 locale={locale} copy={copy.invite} errors={copy.errors} />
+    </AuthShellV2>
   );
 }

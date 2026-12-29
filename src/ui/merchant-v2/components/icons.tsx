@@ -22,6 +22,7 @@ export type MerchantIconName =
   | "share"
   | "copy"
   | "eye"
+  | "eyeOff"
   | "add"
   | "wallet"
   | "contrast"
@@ -218,6 +219,15 @@ export function MerchantIcon({
         <svg {...shared}>
           <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
           <circle cx="12" cy="12" r="2.75" />
+        </svg>
+      );
+    case "eyeOff":
+      return (
+        <svg {...shared}>
+          <path d="M3 3l18 18" />
+          <path d="M10.6 10.6a2.75 2.75 0 0 0 3.8 3.8" />
+          <path d="M9.4 5.7A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16.8 16.8 0 0 1-3.2 4.1" />
+          <path d="M6.1 6.1A16.5 16.5 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9.7 9.7 0 0 0 3.9-.8" />
         </svg>
       );
     case "add":
