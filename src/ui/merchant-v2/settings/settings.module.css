@@ -608,7 +608,8 @@ details[open] > .shareSummary::after {
 .previewCover {
   display: block;
   inline-size: 100%;
-  max-block-size: 220px;
+  aspect-ratio: 16 / 9;
+  block-size: auto;
   object-fit: cover;
   background: var(--mv2-surface-subtle);
 }
