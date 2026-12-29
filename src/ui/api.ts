@@ -62,7 +62,15 @@ export async function getJson<T>(
 
 // Memory only. Used by the voluntary release-reopen action, never for retries.
 let pendingStoreWrites = 0;
+const pendingStoreWriteListeners = new Set<() => void>();
+function notifyPendingStoreWrites() {
+  for (const listener of pendingStoreWriteListeners) listener();
+}
 export function hasPendingStoreWrite(): boolean { return pendingStoreWrites > 0; }
+export function subscribePendingStoreWrite(listener: () => void): () => void {
+  pendingStoreWriteListeners.add(listener);
+  return () => { pendingStoreWriteListeners.delete(listener); };
+}
 
 export async function postJson<T>(
   url: string,
@@ -75,11 +83,17 @@ export async function postJson<T>(
     throw new ApiClientError("offline_before_send");
   }
   const storeWrite = url.startsWith("/api/stores/");
-  if (storeWrite) pendingStoreWrites += 1;
+  if (storeWrite) {
+    pendingStoreWrites += 1;
+    notifyPendingStoreWrites();
+  }
   try {
     return await sendJson<T>(url, body, options);
   } finally {
-    if (storeWrite) pendingStoreWrites -= 1;
+    if (storeWrite) {
+      pendingStoreWrites -= 1;
+      notifyPendingStoreWrites();
+    }
   }
 }
 

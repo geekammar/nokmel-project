@@ -395,9 +395,22 @@ test("a release change and rollback offer a voluntary reopen without discarding 
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(reopen).toBeVisible();
   await expect(form).toHaveValue("Draft kept across release checks");
-  page.once("dialog", dialog => dialog.dismiss());
+  // M89 Safe Update uses MerchantBottomSheet (zero window.confirm/window.alert).
   await reopen.click();
+  const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
+  await expect(sheet).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-unsaved-warning"]')).toBeVisible();
+  await page.screenshot({ path: "docs/evidence/ux02/m89-safe-update-sheet-en-390x844-light.png" });
+  await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
+  await expect(sheet).toBeHidden();
   await expect(form).toHaveValue("Draft kept across release checks");
+  // Defer update hides the banner for this revision without reloading.
+  await page.locator('[data-merchant-v2="m89-defer-update"]').click();
+  await expect(reopen).toHaveCount(0);
+  // A different revision surfaces the banner again (rollback or new deploy).
+  revision = "c".repeat(40);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(reopen).toBeVisible();
   // The server returns to the original revision. The old offer must clear.
   revision = opened;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));

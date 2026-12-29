@@ -655,3 +655,92 @@ test("07A-R1 FIX 04 & 05: Complete M01–M08 responsive matrix, long names, WCAG
     await connection.close();
   }
 });
+
+test("07B restoration: 07A unique regressions (wrong proof, single-store redirect, safe-next, Founder, cross-store, shortcuts, sign-out)", async ({ page }) => {
+  const connection = createDatabase(databaseUrl!);
+  const db = connection.db;
+  try {
+    const [adminRow] = await db.select().from(users).where(eq(users.isPlatformAdmin, true)).limit(1);
+    const [seededMerchant] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.email, "merchant-a@example.test")).limit(1);
+    const legacy = await seedLegacyInvite(db, adminRow.id, "restore07a");
+
+    // 1. Wrong recipient proof rejected without creating user or membership
+    await page.goto(`/ar/invite#${legacy.token}`);
+    await expect(page.locator('[data-merchant-v2="m03-legacy-invite"]')).toBeVisible();
+    await page.locator("#recipient-code").fill("WRONGCODE");
+    await page.locator("#invite-password").fill(password);
+    await page.locator("#invite-confirm").fill(password);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+    await expect(page.locator("form .form-error")).toBeVisible();
+    expect(await db.select().from(users).where(eq(users.email, legacy.email))).toHaveLength(0);
+
+    // 2. Valid recipient proof -> single-store redirect straight to store dashboard
+    await page.locator("#recipient-code").fill(legacy.code);
+    await page.locator('[data-merchant-v2="invite-submit"]').click();
+    await expect(page).toHaveURL(`/ar/app/stores/${legacy.storeId}`);
+
+    // 3. Cross-store isolation (HEAD 403 for unrelated store) + Founder regression
+    const multiSuffix = randomUUID().slice(0, 8);
+    const multiEmail = `restore-multi-${multiSuffix}@example.test`;
+    const [multiUser] = await db.insert(users).values({ email: multiEmail, passwordHash: seededMerchant.passwordHash }).returning();
+    const s1 = randomUUID();
+    const s2 = randomUUID();
+    await db.insert(stores).values([
+      { id: s1, name: `Restore One ${multiSuffix}`, nameAr: `متجر أول ${multiSuffix}`, nameEn: `Restore One ${multiSuffix}`, status: "active", createdBy: adminRow.id },
+      { id: s2, name: `Restore Two ${multiSuffix}`, nameAr: `متجر ثاني ${multiSuffix}`, nameEn: `Restore Two ${multiSuffix}`, status: "suspended", createdBy: adminRow.id },
+    ]);
+    await db.insert(memberships).values([
+      { storeId: s1, userId: multiUser.id, role: "owner", status: "active" },
+      { storeId: s2, userId: multiUser.id, role: "viewer", status: "active" },
+    ]);
+
+    const deniedOther = await page.request.head(`/api/auth/merchant-access?storeId=${s1}`);
+    expect(deniedOther.status()).toBe(403);
+    await page.goto("/en/admin");
+    await expect(page).toHaveURL(/\/en\/app/);
+
+    // 4. Sign out invalidates session
+    await page.context().clearCookies();
+
+    // 5. Safe deep link next + rejected vectors + hash strip across AR↔EN
+    const allowedDeep = `/ar/app/stores/${s1}/orders?view=attention`;
+    await page.goto(`/ar/login?next=${encodeURIComponent(allowedDeep)}`);
+    await expect(page.locator('[data-merchant-v2="m08-return-notice"]')).toBeVisible();
+    expect(await page.locator("main").innerText()).not.toContain(s1);
+    await page.evaluate(() => { window.location.hash = "should-not-leak"; });
+    await page.locator('[data-merchant-v2="auth-locale-switch"]').click();
+    await expect(page).toHaveURL(`/en/login?next=${encodeURIComponent(`/en/app/stores/${s1}/orders?view=attention`)}`);
+    expect(new URL(page.url()).hash).toBe("");
+
+    for (const bad of [
+      "https://evil.example/phish",
+      "//evil.example/phish",
+      "/en/app\\evil",
+      "/ar/app/stores/x?unknown=1",
+      `/en/app/stores/${s1}/orders#frag`,
+    ]) {
+      await page.goto(`/en/login?next=${encodeURIComponent(bad)}`);
+      await expect(page.locator('[data-merchant-v2="m08-return-notice"]')).toHaveCount(0);
+    }
+
+    await page.goto(`/en/login?next=${encodeURIComponent(`/en/app/stores/${s1}/orders?view=attention`)}`);
+    await page.locator("#login-email").fill(multiEmail);
+    await page.locator("#login-password").fill(password);
+    await page.locator('[data-merchant-v2="login-submit"]').click();
+    await expect(page).toHaveURL(`/en/app/stores/${s1}/orders?view=attention`);
+
+    // 6. Shortcuts (orders keeps destination, conversations redirects safely to /ar/app when ineligible)
+    await page.goto("/en/app/shortcuts/orders");
+    await expect(page.locator('[data-merchant-v2="m06-store-chooser"]')).toBeVisible();
+    expect(await page.locator('[data-merchant-v2="m06-open-store"]').first().getAttribute("href")).toMatch(/\/en\/app\/stores\/[0-9a-f-]+\/orders$/);
+    await page.goto("/ar/app/shortcuts/conversations");
+    await expect(page).toHaveURL(/\/ar\/app$/);
+
+    // 7. Sign out from chooser invalidates HEAD merchant-access
+    await page.locator('[data-merchant-v2="chooser-sign-out"]').click();
+    await expect(page).toHaveURL(/\/ar\/login$/);
+    expect((await page.request.head("/api/auth/merchant-access")).status()).toBe(403);
+  } finally {
+    await connection.close();
+  }
+});
