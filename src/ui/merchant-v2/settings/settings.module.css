@@ -615,7 +615,9 @@ details[open] > .shareSummary::after {
 }
 
 .previewCoverEmpty {
-  block-size: 72px;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  block-size: auto;
   background: linear-gradient(135deg, var(--mv2-surface-subtle), var(--mv2-surface-selected));
 }
 
