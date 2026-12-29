@@ -8,6 +8,7 @@ import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import type { Locale } from "@/i18n/locale";
 import { localizedCategoryName } from "@/shared/category-name";
 import {
+  ApiClientError,
   clearUncertainOperation,
   getUncertainEpoch,
   isUncertainTransportError,

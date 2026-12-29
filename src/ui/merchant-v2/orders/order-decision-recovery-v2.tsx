@@ -180,19 +180,18 @@ export function OrderDecisionRecoveryV2({
   const online = useMerchantOnline();
   const [checking, startTransition] = useTransition();
   const [initialMarker] = useState<OpaqueOrderHoldMarker | null>(() => slot.read() ?? null);
-  const hold = useRef<Uncertain | null>(
-    initialMarker
-      ? {
-          decisionState: initialMarker.decisionState,
-          checkStamp: null,
-          retryOriginal: null,
-          domain: initialMarker.domain,
-        }
-      : null,
-  );
+  const initialUncertain: Uncertain | null = initialMarker
+    ? {
+        decisionState: initialMarker.decisionState,
+        checkStamp: null,
+        retryOriginal: null,
+        domain: initialMarker.domain,
+      }
+    : null;
+  const hold = useRef<Uncertain | null>(initialUncertain);
   const busy = useRef(false);
   const [pending, setPending] = useState(false);
-  const [held, setHeld] = useState<Uncertain | null>(hold.current);
+  const [held, setHeld] = useState<Uncertain | null>(initialUncertain);
   const [sheetRecoveryOwner, setSheetRecoveryOwner] = useState<string | null>(null);
 
   function remember(next: Uncertain | null, domain: HoldDomain = next?.domain ?? "orders") {

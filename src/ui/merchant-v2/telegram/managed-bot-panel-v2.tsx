@@ -236,7 +236,7 @@ export function ManagedBotPanelV2({
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [csrf, endpoint, errors]);
+  }, [csrf, endpoint, errors, purpose, storeId]);
 
   useEffect(() => {
     if (!attempt || attempt.expired || attempt.recover || attempt.botUsername) return;
