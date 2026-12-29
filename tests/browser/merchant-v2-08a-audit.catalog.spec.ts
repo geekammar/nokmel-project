@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import {
   categories,
+  inventory,
   orderLines,
   orders,
   products,
@@ -103,6 +104,12 @@ async function seedAuditStoreFixture() {
           priceMinor: 7500,
         })
         .returning();
+
+      await tx.insert(inventory).values({
+        skuId: sku.id,
+        storeId,
+        onHand: 12,
+      });
 
       const [order] = await tx.select().from(orders).where(eq(orders.storeId, storeId));
       await tx.insert(orderLines).values({
@@ -434,7 +441,7 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/en/app/stores/${storeId}/settings/storefront`, { waitUntil: "networkidle" });
   await settleMerchantTheme(page, "dark");
-  const adv = page.locator('[data-merchant-v2="settings-advanced-options"] summary');
+  const adv = page.locator('[data-merchant-v2="settings-advanced-options"] > summary');
   if (await adv.isVisible()) await adv.click();
   const resetBtn = page.locator('[data-merchant-v2="m53-reset-all-btn"]');
   if (await resetBtn.isVisible()) {
@@ -474,6 +481,7 @@ test("08A P1 REPRO: product-edit, settings (useMerchantEditSave) and same-store 
   // -------------------------------------------------------------------
   await page.goto(`/en/app/stores/${storeId}/products/${productId}`, { waitUntil: "networkidle" });
   const nameInput = page.locator("#product-name");
+  await expect(nameInput).toBeVisible({ timeout: 20_000 });
   await nameInput.fill("شاي المزرعة الأخضر المعدّل");
   await page.route(`**/api/stores/${storeId}/products/${productId}`, async (route) => {
     if (route.request().method() === "POST") {
