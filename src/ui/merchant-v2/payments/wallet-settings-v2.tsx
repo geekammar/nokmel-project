@@ -339,7 +339,7 @@ export function WalletSettingsV2({
 
           {!enabled ? (
             <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
-              {pickupImpact ? v2Copy.walletPickupImpactDisabled : copy.disabledHint}
+              {pickupImpact ?? copy.disabledHint}
             </MerchantNotice>
           ) : null}
 

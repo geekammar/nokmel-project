@@ -222,6 +222,24 @@ function ZoneRowV2({
     if (mutation.recovery && disclosure.current) disclosure.current.open = true;
   }, [mutation.recovery]);
 
+  // API errors arrive while fields are disabled during submit; focus after re-enabling.
+  useEffect(() => {
+    if (!pending && fieldError) {
+      if (disclosure.current) disclosure.current.open = true;
+      const id =
+        fieldError === "destinations"
+          ? `zone-destinations-${zone.id}`
+          : fieldError === "feeMinor"
+            ? `zone-fee-${zone.id}`
+            : fieldError === "nameAr"
+              ? `zone-ar-${zone.id}`
+              : fieldError === "nameEn"
+                ? `zone-en-${zone.id}`
+                : null;
+      if (id) document.getElementById(id)?.focus();
+    }
+  }, [pending, fieldError, zone.id]);
+
   function focusErrorField(field: string | null) {
     if (!field) return;
     if (disclosure.current) disclosure.current.open = true;
@@ -508,6 +526,23 @@ function AddZoneFormV2({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const endpoint = `/api/stores/${storeId}/zones`;
   const frozen = !ready || pending || (recovery !== null && recovery !== "reenter");
+
+  // API errors arrive while fields are disabled during submit; focus after re-enabling.
+  useEffect(() => {
+    if (!frozen && fieldError) {
+      const id =
+        fieldError === "destinations"
+          ? "new-zone-destinations"
+          : fieldError === "feeMinor"
+            ? "new-zone-fee"
+            : fieldError === "nameAr"
+              ? "new-zone-ar"
+              : fieldError === "nameEn"
+                ? "new-zone-en"
+                : null;
+      if (id) document.getElementById(id)?.focus();
+    }
+  }, [frozen, fieldError]);
 
   useEffect(() => {
     let mounted = true;
