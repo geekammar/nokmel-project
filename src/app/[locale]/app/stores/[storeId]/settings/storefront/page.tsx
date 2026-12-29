@@ -1,20 +1,21 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
+import { isLocale } from "@/i18n/locale";
+import { merchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import { myStoreCopy } from "@/i18n/my-store";
-import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
-import { mediaUploadsEnabled, usesScopedMediaPolicy } from "@/modules/media";
-import { isMerchantWriter } from "@/modules/identity";
+import { getTelegramChannelStatus } from "@/modules/channels";
 import { conversationsEnabled } from "@/modules/conversations";
+import { isMerchantWriter } from "@/modules/identity";
+import { mediaUploadsEnabled, usesScopedMediaPolicy } from "@/modules/media";
 import { getStoreSettings } from "@/modules/stores";
-import { StoreSettingsForm } from "@/ui/store-settings-form";
-import { StateMessage } from "@/ui/state-message";
+import { MerchantLinkButton, MerchantNotice } from "@/ui/merchant-v2";
+import { SettingsHeadingV2, StorefrontSettingsV2 } from "@/ui/merchant-v2/settings";
+import settingsStyles from "@/ui/merchant-v2/settings/settings.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
-import { SettingsHeading } from "../settings-heading";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 
 export const dynamic = "force-dynamic";
 
@@ -30,10 +31,25 @@ export default async function MerchantStorefrontSettingsPage({
 
   let settings;
   let viewer: boolean;
+  let smartEligibility = { botLinked: false, smartEligible: false };
   try {
-    const result = await getStoreSettings(db, principal, storeId);
+    const [result, channel] = await Promise.all([
+      getStoreSettings(db, principal, storeId),
+      getTelegramChannelStatus(db, principal, storeId),
+    ]);
     settings = result.settings;
     viewer = !isMerchantWriter(result.access.role);
+    const botId = channel.connection?.providerBotId ?? null;
+    const botLinked = channel.connection?.status === "active" && botId !== null;
+    const pilotBots =
+      process.env.TELEGRAM_STOREFRONT_PILOT_BOT_IDS?.split(",").map((id) => id.trim()) ?? [];
+    const smartFeatureOn =
+      process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true" ||
+      process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
+    smartEligibility = {
+      botLinked,
+      smartEligible: botLinked && pilotBots.includes(botId) && smartFeatureOn,
+    };
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -44,24 +60,34 @@ export default async function MerchantStorefrontSettingsPage({
   const copy = catalogCopy[locale];
   const identity = identityCopy[locale];
   const dashboard = dashboardCopy[locale];
+  const v2Copy = merchantV2SettingsCopy[locale];
   const readOnly = settings.status === "suspended" || viewer;
 
   return (
-    <div className="workspace-stack">
-      <SettingsHeading locale={locale} storeId={storeId} {...dashboard.pages.storefront}>
-        <p>
-          <Link className="text-link" href={`/${locale}/app/stores/${storeId}/preview`}>
-            {copy.common.preview}
-          </Link>
-        </p>
-      </SettingsHeading>
-      {settings.status === "suspended" ? <StateMessage kind="warning">{myStoreCopy[locale].suspended}</StateMessage> : null}
-      <StoreSettingsForm
+    <div className={settingsStyles.workspace} data-merchant-v2="storefront-settings-page">
+      <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.storefront}>
+        <MerchantLinkButton
+          href={`/${locale}/app/stores/${storeId}/preview`}
+          variant="secondary"
+          compact
+        >
+          {copy.common.preview}
+        </MerchantLinkButton>
+      </SettingsHeadingV2>
+
+      {settings.status === "suspended" ? (
+        <MerchantNotice className={settingsStyles.noticeIsolate} tone="warning" icon="lock">
+          {myStoreCopy[locale].suspended}
+        </MerchantNotice>
+      ) : null}
+
+      <StorefrontSettingsV2
         locale={locale}
         storeId={storeId}
         settings={settings}
         csrf={csrf}
         copy={copy.setup}
+        v2Copy={v2Copy}
         common={copy.common}
         labels={copy.labels}
         errors={identity.errors}
@@ -69,6 +95,7 @@ export default async function MerchantStorefrontSettingsPage({
         mediaAvailable={!usesScopedMediaPolicy() || mediaUploadsEnabled(storeId)}
         openAdvanced={false}
         conversationsEnabled={conversationsEnabled(storeId)}
+        smartEligibility={smartEligibility}
       />
     </div>
   );

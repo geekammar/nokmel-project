@@ -518,8 +518,8 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await checkoutRow.locator("summary").click();
   await expect(cartRow.getByLabel("English")).toHaveValue("");
 
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reset all labels" }).click();
+  await page.locator('[data-merchant-v2="m53-reset-all-confirm"]').click();
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByText("Store settings saved.")).toBeVisible();
   await page.reload();
