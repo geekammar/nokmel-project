@@ -6,6 +6,7 @@ import { identityCopy } from "@/i18n/identity";
 import { merchantV2PaymentsShippingCopy } from "@/i18n/merchant-v2-payments-shipping";
 import { paymentsCopy } from "@/i18n/payments";
 import { shippingFulfillmentCopy } from "@/i18n/shipping-fulfillment";
+import { resolveSalesFlowPolicy } from "@/modules/checkout/sales-policy";
 import {
   CheckoutBlockedNoticeV2,
   CodSettingsV2,
@@ -104,7 +105,7 @@ describe("Merchant V2 Payments & Shipping CSS & i18n hygiene", () => {
   });
 });
 
-describe("Checkout Policy & Eligibility helpers (M55, M56, M72)", () => {
+describe("Checkout Policy & Eligibility helpers (M55, M56, M58, M72)", () => {
   test("resolveCheckoutBlockedReasons derives exact reasons from server policy", () => {
     expect(resolveCheckoutBlockedReasons(makePolicy())).toEqual([]);
     expect(
@@ -157,6 +158,32 @@ describe("Checkout Policy & Eligibility helpers (M55, M56, M72)", () => {
     ).toEqual([]);
   });
 
+  test("resolveSalesFlowPolicy triggers zoneSelection='unavailable' only under stagingDeliveryPricing=null", () => {
+    const stagingUnavailable = resolveSalesFlowPolicy({
+      defaultZoneId: "zone-3",
+      stagingDeliveryPricing: null,
+      paymentMethods: ["cod"],
+      fulfillmentMethod: "delivery",
+    });
+    expect(stagingUnavailable.delivery.zoneSelection).toBe("unavailable");
+    expect(
+      resolveCheckoutBlockedReasons(
+        makePolicy({
+          deliveryZoneSelection: stagingUnavailable.delivery.zoneSelection,
+          availableMethods: stagingUnavailable.payments.availableMethods,
+        }),
+      ),
+    ).toEqual(["shipping_unavailable"]);
+
+    // Legacy flag-off mode does NOT mark zoneSelection='unavailable'
+    const legacy = resolveSalesFlowPolicy({
+      defaultZoneId: "zone-3",
+      paymentMethods: ["cod"],
+      fulfillmentMethod: "delivery",
+    });
+    expect(legacy.delivery.zoneSelection).toBe("store_default");
+  });
+
   test("resolveCodEligibility separates saved COD from pickup ineligibility", () => {
     expect(resolveCodEligibility(makePolicy())).toBe("eligible");
     expect(
@@ -165,9 +192,7 @@ describe("Checkout Policy & Eligibility helpers (M55, M56, M72)", () => {
     expect(
       resolveCodEligibility(makePolicy({ fulfillmentMethod: "pickup", codEnabled: false })),
     ).toBe("disabled");
-    expect(
-      resolveCodEligibility(makePolicy({ readOnly: true })),
-    ).toBe("read_only");
+    expect(resolveCodEligibility(makePolicy({ readOnly: true }))).toBe("read_only");
     expect(
       resolveCodEligibility(makePolicy({ availableMethods: ["manual_wallet"], codEnabled: false })),
     ).toBe("disabled");
@@ -208,7 +233,6 @@ describe("M55, M56, M72 rendered components", () => {
       merchantV2PaymentsShippingCopy.en.checkoutBlockedPickupIncomplete,
     );
     expect(shippingBlockedOnPayments).toContain(`/en/app/stores/${storeId}/settings/shipping`);
-    // Same-page remedy link omitted to avoid redundant self-link
     expect(shippingBlockedOnPayments).not.toContain('data-merchant-v2="m72-fix-payments"');
 
     const paymentBlockedOnShipping = renderToStaticMarkup(
@@ -224,6 +248,51 @@ describe("M55, M56, M72 rendered components", () => {
     expect(paymentBlockedOnShipping).toContain(
       merchantV2PaymentsShippingCopy.ar.checkoutBlockedPickupDisabled,
     );
+  });
+
+  test("CodSettingsV2 handles saved-disabled vs incomplete-wallet-only honestly without dead branches", () => {
+    const noMethodsSaved = renderToStaticMarkup(
+      <CodSettingsV2
+        locale="en"
+        storeId={storeId}
+        settings={{ enabled: false, revision: 1 }}
+        walletEnabled={false}
+        walletReady={false}
+        fulfillmentMethod="delivery"
+        eligibility="disabled"
+        csrf="csrf-token"
+        common={catalogCopy.en.common}
+        copy={paymentsCopy.en.cod}
+        v2Copy={merchantV2PaymentsShippingCopy.en}
+        errors={identityCopy.en.errors}
+        disabled={false}
+      />,
+    );
+    expect(noMethodsSaved).toContain('data-merchant-v2="m55-no-methods"');
+    expect(noMethodsSaved).toContain(paymentsCopy.en.cod.noMethods);
+
+    const incompleteWalletOnly = renderToStaticMarkup(
+      <CodSettingsV2
+        locale="en"
+        storeId={storeId}
+        settings={{ enabled: false, revision: 1 }}
+        walletEnabled={true}
+        walletReady={false}
+        fulfillmentMethod="delivery"
+        eligibility="disabled"
+        csrf="csrf-token"
+        common={catalogCopy.en.common}
+        copy={paymentsCopy.en.cod}
+        v2Copy={merchantV2PaymentsShippingCopy.en}
+        errors={identityCopy.en.errors}
+        disabled={false}
+      />,
+    );
+    expect(incompleteWalletOnly).toContain('data-merchant-v2="m55-wallet-incomplete-only"');
+    expect(incompleteWalletOnly).toContain(
+      merchantV2PaymentsShippingCopy.en.codWalletIncompleteOnlyWarning,
+    );
+    expect(incompleteWalletOnly).not.toContain('data-merchant-v2="m55-no-methods"');
   });
 
   test("CodSettingsV2 shows saved COD as ineligible during pickup without clearing it", () => {
@@ -248,8 +317,8 @@ describe("M55, M56, M72 rendered components", () => {
     expect(html).toContain('data-merchant-v2="m55-pickup-ineligible"');
     expect(html).toContain(merchantV2PaymentsShippingCopy.ar.enabledBadge);
     expect(html).toContain(merchantV2PaymentsShippingCopy.ar.ineligiblePickupBadge);
-    expect(html).toContain("checked=\"\"");
-    expect(html).toContain("disabled=\"\"");
+    expect(html).toContain('checked=""');
+    expect(html).toContain('disabled=""');
     expect(html).not.toContain('data-merchant-v2="m55-save-button"');
   });
 
@@ -309,7 +378,7 @@ describe("M55, M56, M72 rendered components", () => {
 });
 
 describe("M57–M62 Shipping Fulfillment & Zones components", () => {
-  test("ShippingFulfillmentV2 treats pricingMode=null as unconfigured, not free, and avoids nested forms", () => {
+  test("ShippingFulfillmentV2 treats pricingMode=null as unconfigured, avoids nested forms, and hides duplicate M61 notice when open", () => {
     const html = renderToStaticMarkup(
       <ShippingFulfillmentV2
         locale="en"
@@ -333,7 +402,7 @@ describe("M57–M62 Shipping Fulfillment & Zones components", () => {
     expect(html).toContain(merchantV2PaymentsShippingCopy.en.pricingUnconfiguredBadge);
     expect(html).toContain(shippingFulfillmentCopy.en.invalidRate);
 
-    // Area mode renders zones sibling section outside the main <form>
+    // Closed disclosure renders the single outside conversations-disabled notice
     const areaHtml = renderToStaticMarkup(
       <ShippingFulfillmentV2
         locale="en"
@@ -357,12 +426,11 @@ describe("M57–M62 Shipping Fulfillment & Zones components", () => {
     const zonesIdx = areaHtml.indexOf('data-merchant-v2="m59-groups-section"');
     expect(formCloseIdx).toBeGreaterThan(-1);
     expect(zonesIdx).toBeGreaterThan(formCloseIdx);
-    // Inquiry notice when conversations are disabled
     expect(areaHtml).toContain('data-merchant-v2="m61-conversations-disabled"');
     expect(areaHtml).toContain(merchantV2PaymentsShippingCopy.en.otherAreaInquiryWarning);
   });
 
-  test("ShippingFulfillmentV2 pickup hides delivery fields and shows wallet readiness link", () => {
+  test("ShippingFulfillmentV2 pickup hides delivery fields and uses V2 pickupPaymentBlock class", () => {
     const html = renderToStaticMarkup(
       <ShippingFulfillmentV2
         locale="ar"
@@ -387,17 +455,21 @@ describe("M57–M62 Shipping Fulfillment & Zones components", () => {
       />,
     );
     expect(html).toContain('data-merchant-v2="m62-pickup-section"');
+    expect(html).toContain("pickupPaymentBlock");
     expect(html).toContain(`/ar/app/stores/${storeId}/settings/payments`);
     expect(html).not.toContain('id="fixed-fee"');
     expect(html).not.toContain('data-merchant-v2="m59-groups-section"');
   });
 
-  test("ShippingZonesV2 shows real default pointer, disabled default warning, conflict badge, and keeps equal-fee groups independent", () => {
-    const html = renderToStaticMarkup(
+  test("ShippingZonesV2 separates saved default vs suggested vs unsaved draft selection and disabled default", () => {
+    // Flag-on: saved zone-1 is suggested default; draft switched to zone-2
+    const flagOnHtml = renderToStaticMarkup(
       <ShippingZonesV2
         storeId={storeId}
         zones={sampleZones}
-        defaultGroupId="zone-3"
+        savedDefaultGroupId="zone-1"
+        draftDefaultGroupId="zone-2"
+        optionalDefaultEnabled={true}
         conflictingZoneIds={new Set(["zone-1", "zone-2"])}
         csrf="csrf-token"
         copy={catalogCopy.en.zones}
@@ -409,12 +481,32 @@ describe("M57–M62 Shipping Fulfillment & Zones components", () => {
         locale="en"
       />,
     );
-    expect(html).toContain("Cairo");
-    expect(html).toContain("Giza");
-    expect(html).toContain("Alexandria");
-    expect(html).toContain(merchantV2PaymentsShippingCopy.en.zoneDefaultDisabledBadge);
-    expect(html).toContain(merchantV2PaymentsShippingCopy.en.zoneConflictBadge);
-    expect(html).toContain(merchantV2PaymentsShippingCopy.en.zoneNoDeleteNote);
-    expect(html).toContain(merchantV2PaymentsShippingCopy.en.zoneIndependenceNote);
+    expect(flagOnHtml).toContain(merchantV2PaymentsShippingCopy.en.zoneSuggestedBadge);
+    expect(flagOnHtml).toContain(merchantV2PaymentsShippingCopy.en.zoneDraftSelectedBadge);
+    expect(flagOnHtml).toContain(merchantV2PaymentsShippingCopy.en.zoneDraftChangeBadge);
+    expect(flagOnHtml).toContain(merchantV2PaymentsShippingCopy.en.zoneConflictBadge);
+
+    // Flag-off: saved disabled default shows warning; mandatory wording when enabled
+    const flagOffDisabled = renderToStaticMarkup(
+      <ShippingZonesV2
+        storeId={storeId}
+        zones={sampleZones}
+        savedDefaultGroupId="zone-3"
+        draftDefaultGroupId="zone-3"
+        optionalDefaultEnabled={false}
+        conflictingZoneIds={new Set()}
+        csrf="csrf-token"
+        copy={catalogCopy.en.zones}
+        common={catalogCopy.en.common}
+        labels={catalogCopy.en.labels}
+        v2Copy={merchantV2PaymentsShippingCopy.en}
+        errors={identityCopy.en.errors}
+        disabled={false}
+        locale="en"
+      />,
+    );
+    expect(flagOffDisabled).toContain(merchantV2PaymentsShippingCopy.en.zoneDefaultDisabledBadge);
+    expect(flagOffDisabled).toContain(merchantV2PaymentsShippingCopy.en.zoneNoDeleteNote);
+    expect(flagOffDisabled).toContain(merchantV2PaymentsShippingCopy.en.zoneIndependenceNote);
   });
 });

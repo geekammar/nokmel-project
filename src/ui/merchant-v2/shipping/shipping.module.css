@@ -589,7 +589,7 @@ details[open] > .disclosureSummary::after {
 
 .recoveryWrap :global(.form-error) {
   margin: 0 0 0.5rem !important;
-  color: var(--mv2-error) !important;
+  color: var(--mv2-warning-text) !important;
   font-size: var(--mv2-text-caption) !important;
   font-weight: 600 !important;
   line-height: 1.45 !important;
@@ -649,6 +649,17 @@ details[open] > .disclosureSummary::after {
   padding-block-start: var(--mv2-space-sm);
   display: grid;
   gap: var(--mv2-space-xs);
+}
+
+/* P3: Strip legacy .sales-process-payment box inside Merchant v2 only */
+.pickupPaymentBlock {
+  border: 0 !important;
+  border-block-start: 1px solid var(--mv2-border) !important;
+  border-radius: 0 !important;
+  padding: var(--mv2-space-sm) 0 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 @media (min-width: 48rem) {

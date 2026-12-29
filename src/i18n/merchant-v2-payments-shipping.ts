@@ -20,7 +20,8 @@ export type MerchantV2PaymentsShippingCopy = {
   // M55 — Payments & COD
   codPickupIneligibleTitle: string;
   codPickupIneligibleBody: string;
-  codLastMethodImpact: string;
+  codWalletIncompleteOnlyWarning: string;
+  codDraftPauseWarning: string;
   codNoSettlementNote: string;
   codDraftEnableNote: string;
   codDraftDisableNote: string;
@@ -77,6 +78,12 @@ export type MerchantV2PaymentsShippingCopy = {
   // M59 / M60 — Shipping Zones
   zoneDefaultBadge: string;
   zoneDefaultDisabledBadge: string;
+  zoneSuggestedBadge: string;
+  zoneDraftSelectedBadge: string;
+  zoneDraftChangeBadge: string;
+  zoneReleasePendingNotice: string;
+  zoneRecoveryDetectedNotice: string;
+  zoneRecoveryStorageNotice: string;
   zoneConflictBadge: string;
   zoneEnabledBadge: string;
   zoneDisabledBadge: string;
@@ -128,8 +135,10 @@ const ar: MerchantV2PaymentsShippingCopy = {
   codPickupIneligibleTitle: "الدفع عند الاستلام محفوظ لكنه غير مؤهل للاستلام من المتجر",
   codPickupIneligibleBody:
     "طريقة التسليم الحالية هي «الاستلام من المتجر». يقبل الاستلام المحفظة اليدوية الجاهزة فقط. يظل تفضيل الدفع عند الاستلام محفوظًا دون مسح عند العودة للتوصيل لاحقًا.",
-  codLastMethodImpact:
-    "عند حفظ تعطيل آخر طريقة دفع متاحة، يتوقف إتمام الطلب للعملاء الجدد بينما يبقى التصفح والسلة متاحين.",
+  codWalletIncompleteOnlyWarning:
+    "المحفظة اليدوية مفعّلة حاليًا لكن بيانات المستلم غير مكتملة. في التوصيل تبقى المحفظة ضمن الطرق المفعّلة في السياسة الحالية، لكن يُنصح بإكمال اسم ورقم المستلم قبل إيقاف الدفع عند الاستلام.",
+  codDraftPauseWarning:
+    "في المسودة: عند حفظ إيقاف الدفع عند الاستلام بينما المحفظة اليدوية معطّلة، لن تبقى أي طريقة دفع متاحة وسيتوقف إتمام الطلب (يبقى التصفح والسلة متاحين).",
   codNoSettlementNote:
     "إعدادات الدفع تضبط الأهلية فقط؛ لا توجد عمليات تحصيل أو استرداد أو رسوم بطاقات من هذه الصفحة.",
   codDraftEnableNote: "بعد الحفظ سيصبح الدفع عند الاستلام متاحًا لطلبات التوصيل الجديدة.",
@@ -199,6 +208,15 @@ const ar: MerchantV2PaymentsShippingCopy = {
 
   zoneDefaultBadge: "المجموعة الافتراضية",
   zoneDefaultDisabledBadge: "افتراضية معطّلة — تحتاج مراجعة",
+  zoneSuggestedBadge: "مجموعة مقترحة (افتراضية)",
+  zoneDraftSelectedBadge: "مختارة — غير محفوظة",
+  zoneDraftChangeBadge: "تغيير غير محفوظ",
+  zoneReleasePendingNotice:
+    "في المسودة: عند الحفظ سيتم فك ربط المجموعة الافتراضية المحفوظة ليختار المشتري منطقته.",
+  zoneRecoveryDetectedNotice:
+    "توجد محاولة إضافة مجموعة شحن غير مؤكدة لهذا المتجر في هذه الجلسة. اضغط «إضافة مجموعة شحن» للتحقق من حالتها دون إرسال طلب جديد تلقائيًا.",
+  zoneRecoveryStorageNotice:
+    "تعذّر التحقق من علامة استرداد إنشاء المجموعة في تخزين الجلسة.",
   zoneConflictBadge: "تعارض وجهات",
   zoneEnabledBadge: "مفعّلة",
   zoneDisabledBadge: "معطّلة",
@@ -255,8 +273,10 @@ const en: MerchantV2PaymentsShippingCopy = {
   codPickupIneligibleTitle: "Cash on delivery is saved, but ineligible for store pickup",
   codPickupIneligibleBody:
     "Your current fulfillment method is Store pickup. Pickup accepts a ready manual wallet only. Your saved COD preference is preserved when switching back to delivery.",
-  codLastMethodImpact:
-    "Disabling the last available payment method pauses checkout for new buyers while browsing and carts stay available.",
+  codWalletIncompleteOnlyWarning:
+    "The manual wallet is enabled, but recipient details are incomplete. In delivery, the enabled wallet remains listed under the current policy — complete recipient name and phone before relying on wallet-only orders.",
+  codDraftPauseWarning:
+    "Draft impact: saving COD off while the manual wallet is disabled leaves no available payment methods and pauses checkout (browsing and carts remain available).",
   codNoSettlementNote:
     "Payment settings control availability only — no collections, refunds, cards, or payout fees run from this page.",
   codDraftEnableNote: "After saving, cash on delivery will be available for new delivery orders.",
@@ -326,6 +346,15 @@ const en: MerchantV2PaymentsShippingCopy = {
 
   zoneDefaultBadge: "Default group",
   zoneDefaultDisabledBadge: "Default disabled — review",
+  zoneSuggestedBadge: "Suggested default",
+  zoneDraftSelectedBadge: "Selected — unsaved",
+  zoneDraftChangeBadge: "Removal pending save",
+  zoneReleasePendingNotice:
+    "Draft impact: after saving, the saved default group will be released so buyers choose their own area.",
+  zoneRecoveryDetectedNotice:
+    "An unconfirmed shipping group creation attempt exists for this store in this session. Tap “Add a shipping group” to check its status without sending a new request automatically.",
+  zoneRecoveryStorageNotice:
+    "Could not verify the shipping group creation recovery marker in session storage.",
   zoneConflictBadge: "Destination conflict",
   zoneEnabledBadge: "Enabled",
   zoneDisabledBadge: "Disabled",

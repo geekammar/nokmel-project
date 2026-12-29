@@ -300,7 +300,7 @@
 
 .recoveryWrap :global(.form-error) {
   margin: 0 0 0.5rem !important;
-  color: var(--mv2-error) !important;
+  color: var(--mv2-warning-text) !important;
   font-size: var(--mv2-text-caption) !important;
   font-weight: 600 !important;
   line-height: 1.45 !important;

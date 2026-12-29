@@ -150,10 +150,11 @@ export function ShippingFulfillmentV2({
     otherAreaFee,
   } = draft.values;
   const { revision } = draft;
-  const defaultGroup = zones.find((zone) => zone.id === defaultGroupId);
+  const savedDefaultGroup = zones.find((zone) => zone.id === draft.base.defaultGroupId);
   const availableGroups = zones.filter((zone) => zone.enabled);
   const buyerChoosesArea =
     pricingMode === "area" && (optionalDefaultEnabled || defaultGroupId === null || releaseGroup);
+  const [otherAreaOpen, setOtherAreaOpen] = useState(draft.dirty);
   const savedPricing = {
     mode: draft.base.pricingMode,
     fixed: parseMoneyInput(draft.base.fixedFee),
@@ -538,7 +539,7 @@ export function ShippingFulfillmentV2({
             </div>
 
             <div
-              className={`sales-process-payment ${styles.dividerRow}`}
+              className={`sales-process-payment ${styles.pickupPaymentBlock}`}
               role="status"
               data-merchant-v2="m62-wallet-status"
             >
@@ -693,10 +694,10 @@ export function ShippingFulfillmentV2({
                 <span className={styles.optionBody}>
                   <strong className={styles.optionTitle}>{copy.pricingArea}</strong>
                   <span className={styles.optionDetail}>
-                    {!optionalDefaultEnabled && defaultGroup && !releaseGroup ? (
+                    {!optionalDefaultEnabled && savedDefaultGroup && !releaseGroup ? (
                       <>
                         {copy.currentGroup}:{" "}
-                        <bdi>{ar ? defaultGroup.nameAr : defaultGroup.nameEn}</bdi>
+                        <bdi>{ar ? savedDefaultGroup.nameAr : savedDefaultGroup.nameEn}</bdi>
                       </>
                     ) : (
                       copy.pricingAreaDetail
@@ -712,17 +713,24 @@ export function ShippingFulfillmentV2({
 
             <p className={styles.noteText}>{copy.pricingPreserveNote}</p>
 
-            {!optionalDefaultEnabled && pricingMode === "area" && defaultGroupId !== null ? (
-              <label className={`sales-process-option ${styles.checkRow}`}>
-                <input
-                  type="checkbox"
-                  className={styles.checkInput}
-                  checked={releaseGroup}
-                  disabled={disabled || pending}
-                  onChange={(event) => draft.change("releaseGroup", event.target.checked)}
-                />
-                <span>{copy.letBuyersChoose}</span>
-              </label>
+            {!optionalDefaultEnabled && pricingMode === "area" && draft.base.defaultGroupId !== null ? (
+              <>
+                <label className={`sales-process-option ${styles.checkRow}`}>
+                  <input
+                    type="checkbox"
+                    className={styles.checkInput}
+                    checked={releaseGroup}
+                    disabled={disabled || pending}
+                    onChange={(event) => draft.change("releaseGroup", event.target.checked)}
+                  />
+                  <span>{copy.letBuyersChoose}</span>
+                </label>
+                {releaseGroup ? (
+                  <MerchantNotice className={styles.noticeIsolate} tone="info" icon="info" data-merchant-v2="m59-release-pending">
+                    {v2Copy.zoneReleasePendingNotice}
+                  </MerchantNotice>
+                ) : null}
+              </>
             ) : null}
 
             {!optionalDefaultEnabled && pricingMode === "area" ? (
@@ -779,6 +787,7 @@ export function ShippingFulfillmentV2({
               <details
                 className={`advanced-options shipping-other-area ${styles.disclosure}`}
                 open={draft.dirty || undefined}
+                onToggle={(event) => setOtherAreaOpen((event.currentTarget as HTMLDetailsElement).open)}
                 data-merchant-v2="m61-other-area"
               >
                 <summary className={styles.disclosureSummary}>
@@ -898,7 +907,12 @@ export function ShippingFulfillmentV2({
                   </fieldset>
 
                   {otherAreaChoice === "inquiry" ? (
-                    <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+                    <MerchantNotice
+                      className={styles.noticeIsolate}
+                      tone="warning"
+                      icon="warning"
+                      data-merchant-v2="m61-inquiry-notice"
+                    >
                       <div>
                         <p className={styles.noteText} style={{ color: "inherit", fontWeight: 600 }}>
                           {v2Copy.otherAreaInquiryWarning}
@@ -915,7 +929,7 @@ export function ShippingFulfillmentV2({
               </details>
             ) : null}
 
-            {buyerChoosesArea && otherAreaChoice === "inquiry" && !conversationsEnabled ? (
+            {buyerChoosesArea && otherAreaChoice === "inquiry" && !conversationsEnabled && !otherAreaOpen ? (
               <MerchantNotice
                 className={styles.noticeIsolate}
                 tone="warning"
@@ -1033,7 +1047,11 @@ export function ShippingFulfillmentV2({
           <ShippingZonesV2
             storeId={storeId}
             zones={zones}
-            defaultGroupId={defaultGroupId}
+            savedDefaultGroupId={draft.base.defaultGroupId}
+            draftDefaultGroupId={
+              !pickup && pricingMode === "area" && !releaseGroup ? defaultGroupId : null
+            }
+            optionalDefaultEnabled={optionalDefaultEnabled}
             conflictingZoneIds={conflictingZoneIds}
             csrf={csrf}
             copy={zoneCopy}

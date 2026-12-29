@@ -104,7 +104,9 @@ export function CodSettingsV2({
         ? "warning"
         : "neutral";
 
-  const willDisableLastMethod = !pickup && !enabled && !walletReady && !walletEnabled;
+  const showNoMethodsWarning = !pickup && !unavailableNote && !enabled && !walletEnabled;
+  const showIncompleteWalletOnly =
+    !pickup && !unavailableNote && !enabled && walletEnabled && !walletReady;
 
   return (
     <form
@@ -183,19 +185,22 @@ export function CodSettingsV2({
         <span>{copy.enabled}</span>
       </label>
 
-      {dirty && !pickup ? (
+      {showNoMethodsWarning ? (
+        <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning" data-merchant-v2="m55-no-methods">
+          {dirty ? v2Copy.codDraftPauseWarning : copy.noMethods}
+        </MerchantNotice>
+      ) : showIncompleteWalletOnly ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          data-merchant-v2="m55-wallet-incomplete-only"
+        >
+          {v2Copy.codWalletIncompleteOnlyWarning}
+        </MerchantNotice>
+      ) : dirty && !pickup ? (
         <MerchantNotice className={styles.noticeIsolate} tone="info" icon="info" data-merchant-v2="m55-draft-effect">
           {enabled ? v2Copy.codDraftEnableNote : v2Copy.codDraftDisableNote}
-        </MerchantNotice>
-      ) : null}
-
-      {!unavailableNote && !enabled && !walletEnabled ? (
-        <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning" data-merchant-v2="m55-no-methods">
-          {copy.noMethods}
-        </MerchantNotice>
-      ) : willDisableLastMethod ? (
-        <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
-          {v2Copy.codLastMethodImpact}
         </MerchantNotice>
       ) : null}
 

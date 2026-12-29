@@ -48,7 +48,9 @@ export type ShippingZoneItem = {
 export function ShippingZonesV2({
   storeId,
   zones,
-  defaultGroupId,
+  savedDefaultGroupId,
+  draftDefaultGroupId,
+  optionalDefaultEnabled = false,
   conflictingZoneIds,
   csrf,
   copy,
@@ -61,7 +63,9 @@ export function ShippingZonesV2({
 }: {
   storeId: string;
   zones: ShippingZoneItem[];
-  defaultGroupId: string | null;
+  savedDefaultGroupId: string | null;
+  draftDefaultGroupId: string | null;
+  optionalDefaultEnabled?: boolean;
   conflictingZoneIds: ReadonlySet<string>;
   csrf: string;
   copy: CatalogCopy["zones"];
@@ -73,6 +77,26 @@ export function ShippingZonesV2({
   locale: "ar" | "en";
 }) {
   const [addOpen, setAddOpen] = useState(false);
+  const [recoveryDetected, setRecoveryDetected] = useState<"marker" | "storage" | null>(null);
+
+  // Read-only probe for an existing store+session-scoped proof-only marker.
+  // Never reads markers from other stores and never dispatches a POST.
+  useEffect(() => {
+    if (disabled) return;
+    let active = true;
+    shippingZoneCreateScope(storeId, csrf)
+      .then((scope) => {
+        if (!active) return;
+        const marker = readShippingZoneCreateMarker(scope);
+        setRecoveryDetected(marker ? "marker" : null);
+      })
+      .catch(() => {
+        if (active) setRecoveryDetected("storage");
+      });
+    return () => {
+      active = false;
+    };
+  }, [storeId, csrf, disabled]);
 
   return (
     <div className="shipping-zones-embedded" data-merchant-v2="m59-zones-panel">
@@ -82,25 +106,57 @@ export function ShippingZonesV2({
         </MerchantNotice>
       ) : (
         <ul className={`entity-list ${styles.zoneList}`}>
-          {zones.map((zone) => (
-            <ZoneRowV2
-              key={zone.id}
-              zone={zone}
-              isDefault={defaultGroupId === zone.id}
-              hasConflict={conflictingZoneIds.has(zone.id)}
-              storeId={storeId}
-              csrf={csrf}
-              copy={copy}
-              common={common}
-              labels={labels}
-              v2Copy={v2Copy}
-              errors={errors}
-              disabled={disabled}
-              locale={locale}
-            />
-          ))}
+          {zones.map((zone) => {
+            const isSavedDefault = savedDefaultGroupId === zone.id;
+            const isDraftSelected = draftDefaultGroupId === zone.id && !isSavedDefault;
+            const isDraftRemoval = isSavedDefault && draftDefaultGroupId !== zone.id;
+            return (
+              <ZoneRowV2
+                key={zone.id}
+                zone={zone}
+                isSavedDefault={isSavedDefault}
+                isDraftSelected={isDraftSelected}
+                isDraftRemoval={isDraftRemoval}
+                optionalDefaultEnabled={optionalDefaultEnabled}
+                hasConflict={conflictingZoneIds.has(zone.id)}
+                storeId={storeId}
+                csrf={csrf}
+                copy={copy}
+                common={common}
+                labels={labels}
+                v2Copy={v2Copy}
+                errors={errors}
+                disabled={disabled}
+                locale={locale}
+              />
+            );
+          })}
         </ul>
       )}
+
+      {!disabled && !addOpen && recoveryDetected === "marker" ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          role="status"
+          data-merchant-v2="m60-recovery-detected"
+          style={{ marginTop: "0.75rem" }}
+        >
+          {v2Copy.zoneRecoveryDetectedNotice}
+        </MerchantNotice>
+      ) : !disabled && !addOpen && recoveryDetected === "storage" ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          role="status"
+          data-merchant-v2="m60-recovery-storage"
+          style={{ marginTop: "0.75rem" }}
+        >
+          {v2Copy.zoneRecoveryStorageNotice}
+        </MerchantNotice>
+      ) : null}
 
       {disabled ? null : addOpen ? (
         <AddZoneFormV2
@@ -112,6 +168,7 @@ export function ShippingZonesV2({
           v2Copy={v2Copy}
           errors={errors}
           locale={locale}
+          onRecoveryResolved={() => setRecoveryDetected(null)}
         />
       ) : (
         <div className={styles.inlineStatusRow} style={{ marginTop: "0.75rem" }}>
@@ -162,7 +219,10 @@ function conflictMessage(
 
 function ZoneRowV2({
   zone,
-  isDefault,
+  isSavedDefault,
+  isDraftSelected,
+  isDraftRemoval,
+  optionalDefaultEnabled,
   hasConflict,
   storeId,
   csrf,
@@ -175,7 +235,10 @@ function ZoneRowV2({
   locale,
 }: {
   zone: ShippingZoneItem;
-  isDefault: boolean;
+  isSavedDefault: boolean;
+  isDraftSelected: boolean;
+  isDraftRemoval: boolean;
+  optionalDefaultEnabled: boolean;
   hasConflict: boolean;
   storeId: string;
   csrf: string;
@@ -305,13 +368,39 @@ function ZoneRowV2({
               >
                 {zone.enabled ? labels.enabled : labels.disabled}
               </MerchantStatusBadge>
-              {isDefault ? (
-                <MerchantStatusBadge
-                  tone={zone.enabled ? "info" : "warning"}
-                  className={styles.badgeIsolate}
-                >
-                  {zone.enabled ? v2Copy.zoneDefaultBadge : v2Copy.zoneDefaultDisabledBadge}
-                </MerchantStatusBadge>
+              {isSavedDefault ? (
+                <span data-merchant-v2="m59-zone-saved-default">
+                  <MerchantStatusBadge
+                    tone={zone.enabled ? "info" : "warning"}
+                    className={styles.badgeIsolate}
+                  >
+                    {zone.enabled
+                      ? optionalDefaultEnabled
+                        ? v2Copy.zoneSuggestedBadge
+                        : v2Copy.zoneDefaultBadge
+                      : v2Copy.zoneDefaultDisabledBadge}
+                  </MerchantStatusBadge>
+                </span>
+              ) : null}
+              {isDraftSelected ? (
+                <span data-merchant-v2="m59-zone-draft-selected">
+                  <MerchantStatusBadge
+                    tone="warning"
+                    className={styles.badgeIsolate}
+                  >
+                    {v2Copy.zoneDraftSelectedBadge}
+                  </MerchantStatusBadge>
+                </span>
+              ) : null}
+              {isDraftRemoval ? (
+                <span data-merchant-v2="m59-zone-draft-removal">
+                  <MerchantStatusBadge
+                    tone="warning"
+                    className={styles.badgeIsolate}
+                  >
+                    {v2Copy.zoneDraftChangeBadge}
+                  </MerchantStatusBadge>
+                </span>
               ) : null}
               {hasConflict ? (
                 <MerchantStatusBadge tone="warning" className={styles.badgeIsolate}>
@@ -495,6 +584,7 @@ function AddZoneFormV2({
   v2Copy,
   errors,
   locale,
+  onRecoveryResolved,
 }: {
   storeId: string;
   csrf: string;
@@ -504,6 +594,7 @@ function AddZoneFormV2({
   v2Copy: MerchantV2PaymentsShippingCopy;
   errors: Record<string, string>;
   locale: "ar" | "en";
+  onRecoveryResolved?: () => void;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -596,6 +687,7 @@ function AddZoneFormV2({
     setDestinations([]);
     setEnabled(true);
     setVerified(confirmed);
+    onRecoveryResolved?.();
     router.refresh();
   }
 

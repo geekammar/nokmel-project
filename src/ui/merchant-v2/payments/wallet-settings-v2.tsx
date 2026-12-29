@@ -116,7 +116,7 @@ export function WalletSettingsV2({
       setRevision(result.row.revision);
       setSavedReady(
         result.row.enabled &&
-          Boolean(result.row.recipientName.trim() && result.row.recipientPhone.trim()),
+          Boolean(result.row.recipientName && result.row.recipientPhone),
       );
       setEnabled(result.row.enabled);
       setEditing(result.row.enabled);
