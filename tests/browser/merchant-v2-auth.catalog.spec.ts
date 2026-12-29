@@ -407,15 +407,19 @@ test("07A-R1 FIX 02: Real legacy lost-response (Scenario A committed, Scenario B
     expect(invRowB.acceptedAt).toBeNull();
     expect(await db.select().from(invitationRecipientProofs).where(eq(invitationRecipientProofs.invitationId, inviteB.inviteId))).toHaveLength(1);
 
-    // Scenario C: Failed recheck (503) stays uncertain + double-click guard + locale switch + hard reload
+    // Scenario C: Failed recheck (503) stays uncertain + synchronous double-click guard + locale switch + hard reload
     let lookupHits = 0;
     await page.route("**/api/invitations/lookup", async (route) => {
       lookupHits += 1;
-      await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, 500));
       await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "internal" } }) });
     });
     const recheckBtn = page.locator('[data-merchant-v2="invite-recheck-status"]');
-    await Promise.all([recheckBtn.click(), recheckBtn.click({ force: true })]);
+    await expect(recheckBtn).toBeEnabled();
+    await recheckBtn.evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
     await expect(page.locator('[data-merchant-v2="invite-recheck-note"]')).toBeVisible();
     expect(lookupHits).toBe(1);
 
