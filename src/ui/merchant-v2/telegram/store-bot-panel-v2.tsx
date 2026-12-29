@@ -110,11 +110,6 @@ export function StoreBotPanelV2({
     onStaleChange?.(false);
   };
 
-  // Sync controlled initialStatus changes without clobbering uncommitted local state.
-  useEffect(() => {
-    setStatus(initialStatus);
-  }, [initialStatus]);
-
   const attempt = status.attempt;
   const active = status.connection?.status === "active";
   const awaitingTelegram = attempt?.state === "awaiting_telegram";
