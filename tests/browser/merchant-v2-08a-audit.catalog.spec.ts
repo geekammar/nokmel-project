@@ -101,7 +101,6 @@ async function seedAuditStoreFixture() {
           productId: product.id,
           code: `AUD-SKU-${randomUUID().slice(0, 6)}`,
           priceMinor: 7500,
-          onHand: 12,
         })
         .returning();
 
