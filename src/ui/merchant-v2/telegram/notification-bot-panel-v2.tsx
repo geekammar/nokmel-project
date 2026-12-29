@@ -1069,8 +1069,8 @@ export function NotificationBotPanelV2({
                           </span>
                         ) : null}
                         {event.lastErrorCode ? (
-                          <span className={styles.mutedText} dir="ltr">
-                            {copy.errorLabel}: {event.lastErrorCode}
+                          <span className={styles.mutedText} dir="auto">
+                            {copy.errorLabel}: <span dir="ltr">{event.lastErrorCode}</span>
                           </span>
                         ) : null}
                       </div>

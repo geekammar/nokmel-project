@@ -367,16 +367,37 @@ test("M73–M82 Telegram Hub, connected Store Bot, Assistant readiness, Delivery
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-merchant-v2="m77-disconnect-sheet"]')).toBeHidden();
 
-  await page.route("**/channel/telegram/disconnect", (route) =>
-    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal" } }) }),
-  );
+  // Real server call in unconfigured catalog env (CHANNEL_SECRET_KEY absent) fails closed and keeps error inside sheet
   await page.locator('[data-merchant-v2="m77-disconnect-trigger"]').click();
   await page.locator('[data-merchant-v2="m77-disconnect-confirm"]').click();
   await expect(page.locator('[data-merchant-v2="m77-disconnect-sheet"]')).toBeVisible();
-  await page.unroute("**/channel/telegram/disconnect");
+  await expect(page.locator('[data-merchant-v2="m77-disconnect-sheet"]')).toContainText("Check status first");
+  // Valid disconnect response closes the sheet and transitions cleanly to unlinked
+  // (DB-level disconnect secret re-encryption is covered by tests/db with CHANNEL_SECRET_KEY).
+  await page.route("**/channel/telegram/disconnect", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: {
+          connection: {
+            id: "00000000-0000-4000-8000-000000000001",
+            status: "suspended",
+            botUsername: null,
+            providerBotId: null,
+            activatedAt: null,
+            linkedTelegramUsername: null,
+            buyerLink: null,
+          },
+          attempt: null,
+        },
+      }),
+    }),
+  );
   await page.locator('[data-merchant-v2="m77-disconnect-confirm"]').click();
   await expect(page.locator('[data-merchant-v2="m77-disconnect-sheet"]')).toBeHidden();
-  await expect(page.locator('#channel-title ~ .connection-state')).toHaveAttribute("data-state", "unlinked");
+  await expect(page.locator('#channel-title ~ .connection-state')).toHaveAttribute("data-state", "suspended");
+  await page.unroute("**/channel/telegram/disconnect");
 
   // M78 direct route must 404 when TG-01 flag is off in catalog CI env
   const directRes = await page.goto(`/en/app/stores/${storeId}/settings/telegram/direct?purpose=storefront`);

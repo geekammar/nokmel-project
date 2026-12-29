@@ -160,6 +160,8 @@
   flex-wrap: wrap !important;
   align-items: center !important;
   gap: var(--mv2-space-xs) var(--mv2-space-sm) !important;
+  inline-size: 100% !important;
+  box-sizing: border-box !important;
   padding: var(--mv2-space-sm) var(--mv2-space-md) !important;
   border: 1px solid var(--mv2-border) !important;
   border-radius: var(--mv2-radius) !important;
@@ -225,6 +227,8 @@
 
 .noticeIsolate {
   margin: 0 !important;
+  inline-size: 100% !important;
+  box-sizing: border-box !important;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -270,6 +274,8 @@
 .detailList {
   display: grid !important;
   gap: var(--mv2-space-sm) !important;
+  inline-size: 100% !important;
+  box-sizing: border-box !important;
   margin: 0 !important;
   padding: var(--mv2-space-sm) var(--mv2-space-md) !important;
   border: 1px solid var(--mv2-border) !important;
@@ -603,13 +609,17 @@
 }
 
 .countCard {
-  display: grid;
-  gap: 0.2rem;
-  padding: var(--mv2-space-sm);
-  border: 1px solid var(--mv2-border);
-  border-radius: var(--mv2-radius);
-  background: var(--mv2-surface-subtle);
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-items: start !important;
+  justify-content: start !important;
+  gap: 0.2rem !important;
+  padding: var(--mv2-space-sm) !important;
+  border: 1px solid var(--mv2-border) !important;
+  border-radius: var(--mv2-radius) !important;
+  background: var(--mv2-surface-subtle) !important;
   min-inline-size: 0;
+  box-sizing: border-box !important;
 }
 
 .countCardWide {
@@ -621,6 +631,7 @@
   color: var(--mv2-muted) !important;
   font-size: var(--mv2-text-micro) !important;
   font-weight: 600 !important;
+  text-align: start !important;
 }
 
 .countValue {
@@ -628,6 +639,7 @@
   color: var(--mv2-text) !important;
   font-size: var(--mv2-text-body) !important;
   font-weight: 700 !important;
+  text-align: start !important;
   overflow-wrap: anywhere;
 }
 
