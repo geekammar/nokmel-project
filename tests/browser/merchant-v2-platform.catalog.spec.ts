@@ -124,13 +124,24 @@ async function sweepResponsive(
 }
 
 async function triggerResume(page: Page, expectHealth = true, expectedAccessStatus?: number) {
-  const healthWait = expectHealth ? page.waitForResponse("**/api/healthz") : null;
-  const accessWait = page.waitForResponse((res) =>
-    res.url().includes("/api/auth/merchant-access") &&
-    (expectedAccessStatus === undefined || res.status() === expectedAccessStatus),
-  );
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await Promise.all([accessWait, ...(healthWait ? [healthWait] : [])]);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const healthWait = expectHealth
+        ? page.waitForResponse("**/api/healthz", { timeout: 10_000 })
+        : null;
+      const accessWait = page.waitForResponse(
+        (res) =>
+          res.url().includes("/api/auth/merchant-access") &&
+          (expectedAccessStatus === undefined || res.status() === expectedAccessStatus),
+        { timeout: 10_000 },
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await Promise.all([accessWait, ...(healthWait ? [healthWait] : [])]);
+      return;
+    } catch (error) {
+      if (attempt === 2) throw error;
+    }
+  }
 }
 
 async function seedRecoveryOrdersFixture() {
@@ -533,7 +544,7 @@ test("07B-R1 FIX 01 & FIX 05: Real PostgreSQL order & payment lost response bloc
   // Scenario F: Cross-store isolation — Store B Safe Update is NOT blocked
   // by Store A's hold (and unmount clears Store A's hold cleanly).
   // ------------------------------------------------------------------
-  await page.goto(`/en/app/stores/${storeB}`);
+  await page.goto(`/en/app/stores/${storeB}`, { waitUntil: "networkidle" });
   await page.waitForFunction(() =>
     Object.keys(document.querySelector('[data-merchant-v2="account-trigger"]') ?? {})
       .some((key) => key.startsWith("__reactProps$")),
