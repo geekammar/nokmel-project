@@ -195,14 +195,14 @@ function renderPreview({
           <div className={settingsStyles.actionRow}>
             {supportPhone ? (
               <span className={settingsStyles.readonlyChip}>
-                <span>{previewCopy.preview.support}:</span>{" "}
+                <span>{previewCopy.preview.support}</span>{" "}
                 <a dir="ltr" href={`tel:${supportPhone}`} style={{ color: "var(--mv2-link)" }}>
                   {supportPhone}
                 </a>
               </span>
             ) : null}
             <span className={settingsStyles.readonlyChip}>
-              <span>{previewCopy.preview.currency}:</span>{" "}
+              <span>{previewCopy.preview.currency}</span>{" "}
               <span>
                 {previewCopy.preview.currencyName} (<bdi dir="ltr">{settings.currency}</bdi>)
               </span>

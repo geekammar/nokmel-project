@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { ChannelCopy } from "@/i18n/channel";
 import type { DashboardCopy } from "@/i18n/dashboard";
@@ -137,10 +136,9 @@ export function SettingsHubView({
             <summary
               id="storefront-sharing"
               tabIndex={0}
-              className={styles.disclosureSummary}
+              className={`${styles.disclosureSummary} ${styles.shareSummary}`}
             >
-              <span>{copy.shareStore}</span>
-              <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
+              {copy.shareStore}
             </summary>
             <div className={styles.disclosureBody}>
               <StoreLinkPanelV2 link={buyerLink} copy={channelLabels} />
@@ -228,10 +226,7 @@ export function SettingsHubView({
           </MerchantList>
         )}
         <p className={styles.noteText}>
-          {v2Copy.hubHelpAccountNote}{" "}
-          <Link href={`${settingsHref}/storefront#store-support`} className={styles.backLink}>
-            {v2Copy.hubSupportLink}
-          </Link>
+          {v2Copy.hubHelpAccountNote}
         </p>
       </section>
     </div>

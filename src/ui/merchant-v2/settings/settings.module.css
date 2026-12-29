@@ -124,6 +124,20 @@
   display: none;
 }
 
+.shareSummary::after {
+  content: "";
+  inline-size: 8px;
+  block-size: 8px;
+  border-inline-end: 2px solid var(--mv2-muted);
+  border-block-end: 2px solid var(--mv2-muted);
+  transform: rotate(-45deg);
+  flex: 0 0 auto;
+}
+
+details[open] > .shareSummary::after {
+  transform: rotate(45deg);
+}
+
 .disclosureSummary:hover {
   background: var(--mv2-secondary-hover);
   border-radius: var(--mv2-radius-md);
