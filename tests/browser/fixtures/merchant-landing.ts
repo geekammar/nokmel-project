@@ -7,7 +7,7 @@ export const merchantLanding = (locale: "ar" | "en") =>
  * Starter accounts arrive directly at their home; legacy accounts can choose. */
 export async function merchantStorePath(page: Page, name: string | RegExp): Promise<string> {
   const home = page.locator('[data-merchant-v2="store-name"]');
-  const card = page.locator(".store-card", {hasText: name});
+  const card = page.locator('[data-merchant-v2="m06-store-card"], .store-card', {hasText: name});
   await expect(home.or(card)).toBeVisible({timeout: 25_000});
   if (await home.isVisible()) {
     await expect(home).toHaveText(name);

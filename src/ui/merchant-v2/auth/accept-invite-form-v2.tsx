@@ -112,7 +112,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
               ? v2.invalidCsrf
               : kind === "network"
                 ? v2.invalidNetwork
-                : v2.invalidGeneric,
+                : errorMessage(errors, code),
         );
         setView("invalid");
       }
@@ -122,29 +122,13 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
     return () => {
       cancelled = true;
     };
-  }, [token, copy.missingToken, v2.invalidCsrf, v2.invalidGeneric, v2.invalidNetwork, v2.invalidRateLimited]);
+  }, [token, copy.missingToken, errors, v2.invalidCsrf, v2.invalidNetwork, v2.invalidRateLimited]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitBusyRef.current || !token || !inspection || view !== "ready") return;
     if (!online) {
       setSubmitError(v2.offlineNotice);
-      return;
-    }
-    if (inspection.selfSetup && !storeName.trim()) {
-      setSubmitError(v2.storeNameRequired);
-      return;
-    }
-    if (inspection.linkOnly && !email.trim()) {
-      setSubmitError(v2.emailRequired);
-      return;
-    }
-    if (!inspection.linkOnly && !verificationCode.trim()) {
-      setSubmitError(v2.verificationCodeRequired);
-      return;
-    }
-    if (!password) {
-      setSubmitError(v2.passwordRequired);
       return;
     }
     if (!inspection.accountExists && password !== confirmPassword) {
@@ -186,7 +170,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
         return;
       }
       if (kind === "terminal_invalid") {
-        setInvalidMessage(v2.invalidGeneric);
+        setInvalidMessage(errorMessage(errors, code));
         setView("invalid");
         return;
       }
@@ -214,7 +198,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
       if (code === "invitation_used") {
         setRecheckMessage(v2.uncertainUsed);
       } else if (code === "invitation_expired" || code === "invitation_revoked" || code === "invitation_invalid") {
-        setInvalidMessage(v2.invalidGeneric);
+        setInvalidMessage(errorMessage(errors, code));
         setView("invalid");
       } else {
         setRecheckMessage(v2.uncertainFailedCheck);
@@ -485,6 +469,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
                   type="button"
                   className={styles.passwordToggle}
                   aria-label={showPassword ? v2.passwordHide : v2.passwordShow}
+                  aria-controls="invite-password"
                   aria-pressed={showPassword}
                   onClick={() => setShowPassword((prev) => !prev)}
                 >
@@ -521,6 +506,7 @@ function RecipientInvitationV2({ token, locale, copy, errors }: InviteProps & { 
                     type="button"
                     className={styles.passwordToggle}
                     aria-label={showConfirm ? v2.passwordHide : v2.passwordShow}
+                    aria-controls="invite-confirm"
                     aria-pressed={showConfirm}
                     onClick={() => setShowConfirm((prev) => !prev)}
                   >

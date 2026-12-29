@@ -141,6 +141,7 @@ export function LoginFormV2({
                 type="button"
                 className={styles.passwordToggle}
                 aria-label={showPassword ? v2.passwordHide : v2.passwordShow}
+                aria-controls="login-password"
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((prev) => !prev)}
                 data-merchant-v2="toggle-password"

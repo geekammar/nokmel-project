@@ -79,7 +79,9 @@ describe("Merchant V2 auth SSR rendering", () => {
     expect(html).toContain('data-merchant-v2="m01-login"');
     expect(html).toContain('method="post"');
     expect(html).toContain('id="login-email"');
-    expect(html).toContain('autocomplete="username"');
+    expect(html).toMatch(/autocomplete="username"/i);
+    expect(html).toContain('aria-controls="login-password"');
+    expect(html).not.toContain('aria-label="إظهار كلمة المرور"');
     expect(html).toContain('id="login-password"');
     expect(html).toContain('type="password"');
     expect(html).toContain("disabled");

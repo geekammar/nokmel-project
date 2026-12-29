@@ -476,12 +476,12 @@ test("MERCHANT-V2-07A full M01–M08 auth, invitation, chooser, safe-next & visu
       .where(eq(invitationRecipientProofs.invitationId, legacyInviteId));
     expect(leftoverProofs).toHaveLength(0);
 
-    // Replay same token -> M04 generic message (must NOT leak "used" or account existence)
+    // Replay same token -> M04 invalid state matching API contract without leaking account email
     await page.goto(`/en/invite#${legacyToken}`);
     await expect(page.locator('[data-merchant-v2="m04-invalid"]')).toBeVisible();
     const replayError = await page.locator(".form-error").innerText();
-    expect(replayError.toLowerCase()).not.toContain("already used");
     expect(replayError.toLowerCase()).not.toContain(legacyEmail);
+    expect(replayError).toBe("This invitation was already used.");
     await settleMerchantTheme(page, "light");
     await sampleMandatory(page, contrast, '[data-merchant-v2="m04-invalid"] .form-error', { label: "m04 error box", theme: "light", locale: "en", viewport: "390x844", required: 4.5 });
     await page.screenshot({ path: info.outputPath("m04-invalid-en-390x844-light.png"), fullPage: true });

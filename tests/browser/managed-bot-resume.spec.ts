@@ -1009,7 +1009,7 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     await page.locator('[data-merchant-v2="store-switcher-trigger"]').click();
     await page.locator('[data-merchant-v2-row="switcher-all-stores"]').click();
     await page.waitForURL("**/en/app");
-    await expect(page.locator(".store-card", {hasText: "Store D"})).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m06-store-card"], .store-card', {hasText: "Store D"})).toBeVisible();
     await openStore(page, "Store D", "en");
     await openTelegramSettings(page, "en");
     await expect(state).toContainText("Not set up (optional)");
