@@ -448,13 +448,12 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(results.first()).toContainText(updatedCategoryName);
   await expectNoHorizontalScroll(page, 360);
 
-  await status.selectOption("published");
-  await search.getByRole("button", { name: "بحث", exact: true }).click();
+  await page.locator('nav a[href*="status=published"]').first().click();
   await expect(page).toHaveURL(/status=published/);
   await expect(page.getByText("لا توجد منتجات تطابق البحث أو حالة النشر.")).toBeVisible();
   await search.getByRole("link", { name: "مسح الفلاتر" }).click();
   await expect(query).toHaveValue("");
-  await expect(status).toHaveValue("");
+  await expect(page.locator('nav a[aria-current="true"]').first()).toHaveText("الكل");
 });
 
 test("Catalog back links restore only same-store search, status and pagination", async ({ page, context }) => {
@@ -521,7 +520,7 @@ test("Catalog back links restore only same-store search, status and pagination",
     await back.click();
     await expect(page).toHaveURL(destination);
     await expect(search).toHaveValue(term);
-    await expect(status).toHaveValue("draft");
+    await expect(page.locator('nav a[href*="status=draft"][aria-current="true"]').first()).toBeVisible();
     await expect(rows).toHaveCount(1);
 
     await page.getByRole("link", { name: ar ? "الأقسام" : "Categories", exact: true }).click();
