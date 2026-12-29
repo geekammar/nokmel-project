@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
-import { merchantV2AuthCopy } from "@/i18n/merchant-v2-auth";
+import { merchantReadCopy } from "@/i18n/merchant-read";
 import { MerchantButton, MerchantCard, MerchantIcon, MerchantNotice } from "@/ui/merchant-v2";
 import "@/ui/merchant-v2/tokens.css";
 import authStyles from "@/ui/merchant-v2/auth/auth.module.css";
@@ -13,8 +13,8 @@ import authStyles from "@/ui/merchant-v2/auth/auth.module.css";
 export default function MerchantReadError({ retry }: { retry: () => void }) {
   const { locale: rawLocale } = useParams<{ locale: string }>();
   const locale = isLocale(rawLocale) ? rawLocale : "ar";
-  const v2 = merchantV2AuthCopy[locale].chooser;
-  const copy = identityCopy[locale];
+  const copy = merchantReadCopy[locale];
+  const brand = identityCopy[locale].common.brand;
 
   return (
     <div
@@ -29,19 +29,19 @@ export default function MerchantReadError({ retry }: { retry: () => void }) {
             <span className={`${authStyles.stateIconCircle} ${authStyles.stateIconError}`} aria-hidden="true">
               <MerchantIcon name="error" size={26} />
             </span>
-            <h1 className={authStyles.stateTitle}>{v2.readErrorTitle}</h1>
+            <h1 className={authStyles.stateTitle}>{copy.title}</h1>
           </div>
           <MerchantNotice tone="error" icon="error" role="alert">
-            {v2.readErrorBody}
+            {copy.error}
           </MerchantNotice>
           <div className={authStyles.actionsStack}>
             <MerchantButton type="button" variant="primary" fullWidth onClick={retry}>
               <MerchantIcon name="refresh" size={18} />
-              <span>{v2.retry}</span>
+              <span>{copy.retry}</span>
             </MerchantButton>
           </div>
         </MerchantCard>
-        <p className={authStyles.note}>{copy.common.brand}</p>
+        <p className={authStyles.note}>{brand}</p>
       </main>
     </div>
   );
