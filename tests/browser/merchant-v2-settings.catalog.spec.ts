@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import { channelConnections, mediaAssets, memberships, stores, users } from "../../src/db/schema";
-import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
+import { CSRF_COOKIE, CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { createOrderStore, SETTINGS_FIXTURE_OWNER_EMAIL } from "./fixtures/merchant-order-store";
 import {
   measureContrast,
@@ -286,68 +286,142 @@ test("P1: real PostgreSQL media integration (upload, pending-save, save, hard re
     expect(replayFlag).toBe(true);
     await page.unroute("**/api/stores/*/media");
 
-    // 3. Screenshot: uploaded awaiting save (NOT "saved"!)
-    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-uploaded-pending-save", "ar", "dark");
-
-    // Still null in DB before saving store settings!
-    const [stillUnattached] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
-    expect(stillUnattached.coverMediaId).toBeNull();
-
-    // 4. Fill required fields & Save store settings -> DB coverMediaId MUST match real mediaId!
-    await page.locator("#store-greeting-ar").fill("أهلًا بكم في متجر الغلاف الحقيقي");
-    await page.locator("#store-greeting-en").fill("Welcome to real cover store");
-    await page.locator("#store-support").fill("+201000000088");
-    await page.locator('[data-merchant-v2="settings-save-button"]').click();
-    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
-    await expect(page.locator('[data-merchant-v2="m47-saved-attached"]')).toBeVisible();
-
-    const [afterSaveRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
-    expect(afterSaveRow.coverMediaId).toBe(committedMediaId);
-    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-saved-attached", "ar", "dark");
-
-    // 5. Hard Reload -> image still renders and loads!
-    await page.reload();
-    await waitForHydratedForm(page);
-    const reloadedImg = page.locator("img.media-preview");
-    await expect(reloadedImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
-    await expect.poll(() => reloadedImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
-
-    // 6. Merchant Preview -> real cover image loads with 16:9 ratio!
-    await page.goto(`/ar/app/stores/${storeId}/preview`);
-    const previewImg = page.locator("img.storefront-cover");
-    await expect(previewImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
-    await expect.poll(() => previewImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
-
-    // 7. Cross-store tenant isolation: another merchant user gets 404 on /api/media/:mediaId!
+    // 1b. Permission matrix Case 1 — BEFORE saving settings: cover is private!
+    // Owner can read (200); unauthorized user from another store cannot (403/404).
     const otherEmail = `mv2-other-${randomUUID().slice(0, 8)}@example.test`;
     const [existingOwner] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.email, ownerEmail));
-    await db.insert(users).values({ email: otherEmail, passwordHash: existingOwner.passwordHash });
+    const [otherUser] = await db
+      .insert(users)
+      .values({ email: otherEmail, passwordHash: existingOwner.passwordHash })
+      .returning({ id: users.id });
+    const otherStoreId = await createOrderStore("active", [], otherEmail);
     const otherCtx = await browser.newContext();
     try {
       const otherPage = await otherCtx.newPage();
       await signIn(otherPage, otherEmail, "en");
-      const isolationRes = await otherPage.request.get(`/api/media/${committedMediaId}`);
-      expect([403, 404]).toContain(isolationRes.status());
+      const otherCsrf = (await otherPage.context().cookies()).find((c) => c.name === CSRF_COOKIE)?.value;
+      expect(otherCsrf).toBeTruthy();
+
+      const [privateBeforeSave] = await db
+        .select({ visibility: mediaAssets.visibility })
+        .from(mediaAssets)
+        .where(eq(mediaAssets.id, committedMediaId));
+      expect(privateBeforeSave?.visibility).toBe("private");
+
+      const ownerPrivateRes = await page.request.get(`/api/media/${committedMediaId}`);
+      expect(ownerPrivateRes.status()).toBe(200);
+      const otherPrivateRes = await otherPage.request.get(`/api/media/${committedMediaId}`);
+      expect([403, 404]).toContain(otherPrivateRes.status());
+
+      // 3. Screenshot: uploaded awaiting save (NOT "saved"!)
+      await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-uploaded-pending-save", "ar", "dark");
+
+      // Still null in DB before saving store settings!
+      const [stillUnattached] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+      expect(stillUnattached.coverMediaId).toBeNull();
+
+      // 4. Fill required fields & Save store settings -> DB coverMediaId MUST match real mediaId!
+      await page.locator("#store-greeting-ar").fill("أهلًا بكم في متجر الغلاف الحقيقي");
+      await page.locator("#store-greeting-en").fill("Welcome to real cover store");
+      await page.locator("#store-support").fill("+201000000088");
+      await page.locator('[data-merchant-v2="settings-save-button"]').click();
+      await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+      await expect(page.locator('[data-merchant-v2="m47-saved-attached"]')).toBeVisible();
+
+      const [afterSaveRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+      expect(afterSaveRow.coverMediaId).toBe(committedMediaId);
+      const [publicAfterSave] = await db
+        .select({ visibility: mediaAssets.visibility })
+        .from(mediaAssets)
+        .where(eq(mediaAssets.id, committedMediaId));
+      expect(publicAfterSave?.visibility).toBe("public");
+      await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-saved-attached", "ar", "dark");
+
+      // 5. Hard Reload -> image still renders and loads!
+      await page.reload();
+      await waitForHydratedForm(page);
+      const reloadedImg = page.locator("img.media-preview");
+      await expect(reloadedImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
+      await expect.poll(() => reloadedImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+      // 6. Merchant Preview -> real cover image loads with 16:9 ratio!
+      await page.goto(`/ar/app/stores/${storeId}/preview`);
+      const previewImg = page.locator("img.storefront-cover");
+      await expect(previewImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
+      await expect.poll(() => previewImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+      // 7. Permission matrix Cases 2, 3 & 5:
+      // Case 2 — Attached public cover on ACTIVE store returns 200 to owner and other user (per read-media.ts contract)
+      expect((await page.request.get(`/api/media/${committedMediaId}`)).status()).toBe(200);
+      expect((await otherPage.request.get(`/api/media/${committedMediaId}`)).status()).toBe(200);
+
+      // Case 3 — Cross-store attach attempt MUST be rejected (400 invalid_input on coverMediaId) with zero DB mutation!
+      const [otherStoreBefore] = await db
+        .select({ revision: stores.settingsRevision, coverMediaId: stores.coverMediaId })
+        .from(stores)
+        .where(eq(stores.id, otherStoreId));
+      const crossAttachRes = await otherPage.request.post(`/api/stores/${otherStoreId}/settings`, {
+        headers: { origin: new URL(otherPage.url()).origin, [CSRF_HEADER]: otherCsrf! },
+        data: {
+          nameAr: "متجر آخر",
+          nameEn: "Other Store",
+          greetingAr: "أهلًا",
+          greetingEn: "Hello",
+          supportPhone: "+201000000099",
+          defaultLocale: "en",
+          currency: "EGP",
+          coverMediaId: committedMediaId,
+          expectedRevision: otherStoreBefore.revision,
+          operationKey: randomUUID(),
+        },
+      });
+      expect(crossAttachRes.status()).toBe(400);
+      const crossAttachBody = await crossAttachRes.json();
+      expect(crossAttachBody.error?.code).toBe("invalid_input");
+      expect(crossAttachBody.error?.field).toBe("coverMediaId");
+      const [otherStoreAfter] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, otherStoreId));
+      expect(otherStoreAfter.coverMediaId).toBeNull();
+      const [origStoreStillIntact] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+      expect(origStoreStillIntact.coverMediaId).toBe(committedMediaId);
+      expect(otherUser.id).toBeTruthy();
+
+      // Case 5 — Public cover on SUSPENDED store falls back to workspace read authorization!
+      await db.update(stores).set({ status: "suspended" }).where(eq(stores.id, storeId));
+      try {
+        expect((await page.request.get(`/api/media/${committedMediaId}`)).status()).toBe(200);
+        const suspendedOtherRes = await otherPage.request.get(`/api/media/${committedMediaId}`);
+        expect([403, 404]).toContain(suspendedOtherRes.status());
+      } finally {
+        await db.update(stores).set({ status: "active" }).where(eq(stores.id, storeId));
+      }
+
+      // 8. Remove cover -> pending-save notice -> still attached in DB -> Save -> detached while media_assets row STILL exists!
+      await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+      await waitForHydratedForm(page);
+      await page.locator('[data-merchant-v2="m47-remove-cover"]').click();
+      await expect(page.locator('[data-merchant-v2="m47-removal-pending"]')).toBeVisible();
+      await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-removal-pending", "ar", "dark");
+      const [beforeDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+      expect(beforeDetachRow.coverMediaId).toBe(committedMediaId);
+
+      await page.locator('[data-merchant-v2="settings-save-button"]').click();
+      await expect(page.locator('[data-merchant-v2="m47-detached-saved"]')).toBeVisible();
+      const [afterDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+      expect(afterDetachRow.coverMediaId).toBeNull();
+
+      // Case 4 — Detached cover reverts to private; row remains in media_assets; unauthorized user rejected again!
+      const [assetAfterDetach] = await db
+        .select({ id: mediaAssets.id, visibility: mediaAssets.visibility })
+        .from(mediaAssets)
+        .where(eq(mediaAssets.id, committedMediaId));
+      expect(assetAfterDetach?.id).toBe(committedMediaId);
+      expect(assetAfterDetach?.visibility).toBe("private");
+      expect((await page.request.get(`/api/media/${committedMediaId}`)).status()).toBe(200);
+      const otherAfterDetachRes = await otherPage.request.get(`/api/media/${committedMediaId}`);
+      expect([403, 404]).toContain(otherAfterDetachRes.status());
     } finally {
       await otherCtx.close();
     }
-
-    // 8. Remove cover -> pending-save notice -> still attached in DB -> Save -> detached while media_assets row STILL exists!
-    await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
-    await waitForHydratedForm(page);
-    await page.locator('[data-merchant-v2="m47-remove-cover"]').click();
-    await expect(page.locator('[data-merchant-v2="m47-removal-pending"]')).toBeVisible();
-    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-removal-pending", "ar", "dark");
-    const [beforeDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
-    expect(beforeDetachRow.coverMediaId).toBe(committedMediaId);
-
-    await page.locator('[data-merchant-v2="settings-save-button"]').click();
-    await expect(page.locator('[data-merchant-v2="m47-detached-saved"]')).toBeVisible();
-    const [afterDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
-    expect(afterDetachRow.coverMediaId).toBeNull();
-    // Asset MUST still exist in DB (we do not claim deletion!)
-    const [assetStillExists] = await db.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.id, committedMediaId));
-    expect(assetStillExists?.id).toBe(committedMediaId);
   } finally {
     await close();
   }
