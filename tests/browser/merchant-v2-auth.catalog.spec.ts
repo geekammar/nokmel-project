@@ -225,7 +225,8 @@ test("07A-R1 FIX 01 & 03: Skip link preserves invite fragment across AR/EN & off
     await page.goto("/ar/login");
     await page.context().setOffline(true);
     await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
-    await page.locator('[data-merchant-v2="login-submit"]').click();
+    await expect(page.locator('[data-merchant-v2="login-submit"]')).toHaveAttribute("aria-disabled", "true");
+    await page.locator("#login-password").press("Enter");
     await expect(page.locator("form .form-error")).toContainText("غير متصل");
     expect(loginPosts).toBe(0);
     await settleMerchantTheme(page, "light");
@@ -372,13 +373,16 @@ test("07A-R1 FIX 02: Real legacy lost-response (Scenario A committed, Scenario B
     await settleMerchantTheme(page, "light");
     await page.screenshot({ path: info.outputPath("fix02-scenario-a-used-en-390x844-light.png"), fullPage: true });
 
-    // User can safely continue through normal sign-in and reach their authorized store
+    // Scenario A note on session cookie: route.fetch() may persist Set-Cookie inside Playwright's cookie jar.
+    // Explicitly test normal login continuation from a clean cookie state (simulating lost Set-Cookie too).
     await page.unroute("**/api/invitations/accept");
+    await page.context().clearCookies();
     await page.goto("/en/login");
     await page.locator("#login-email").fill(inviteA.email);
     await page.locator("#login-password").fill(password);
     await page.locator('[data-merchant-v2="login-submit"]').click();
     await expect(page).toHaveURL(`/en/app/stores/${inviteA.storeId}`);
+    await page.context().clearCookies();
 
     // Scenario B: Request NEVER reaches server -> PostgreSQL completely unchanged -> recheck returns M03
     const inviteB = await seedLegacyInvite(db, adminRow.id, "lostb");
