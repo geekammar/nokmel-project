@@ -186,15 +186,27 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   // ------------------------------------------------------------------
   // M89: Safe Update Banner + MerchantBottomSheet + Unknown revision + Live Pending Guard
   // ------------------------------------------------------------------
-  // Unknown revision ({}) must NEVER claim an update is available
-  await page.route("**/api/healthz", (route) => route.fulfill({ json: { status: "ok" } }));
+  let healthzPayload: Record<string, unknown> = { status: "ok" };
+  await page.route("**/api/healthz", (route) => route.fulfill({ json: healthzPayload }));
+  // Wait for any previous resume check (from m86-retry-access) to settle completely.
+  await expect(page.locator('[data-merchant-v2="m86-resume-checking"]')).toHaveCount(0);
+  await expect(page.locator("#store-name-en")).toBeVisible();
+
+  // Unknown revision ({ status: "ok" }) must NEVER claim an update is available
+  const unknownHealthRes = page.waitForResponse("**/api/healthz");
+  const unknownAccessRes = page.waitForResponse((res) => res.url().includes("/api/auth/merchant-access"));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await Promise.all([unknownHealthRes, unknownAccessRes]);
+  await expect(page.locator('[data-merchant-v2="m86-resume-checking"]')).toHaveCount(0);
+  await expect(page.locator("#store-name-en")).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m89-update-banner"]')).toHaveCount(0);
 
   // Known different revision shows M89 banner without reloading
-  await page.unroute("**/api/healthz");
-  await page.route("**/api/healthz", (route) => route.fulfill({ json: { sha: "d".repeat(40) } }));
+  healthzPayload = { sha: "d".repeat(40) };
+  const updateHealthRes = page.waitForResponse("**/api/healthz");
+  const updateAccessRes = page.waitForResponse((res) => res.url().includes("/api/auth/merchant-access"));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await Promise.all([updateHealthRes, updateAccessRes]);
   const updateBanner = page.locator('[data-merchant-v2="m89-update-banner"]');
   await expect(updateBanner).toBeVisible();
   await settleMerchantTheme(page, "light");
@@ -219,6 +231,7 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   await page.screenshot({ path: info.outputPath("m89-update-sheet-ar-390x844-dark.png") });
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-merchant-v2="m89-update-sheet"]')).toBeHidden();
+  await page.unroute("**/api/healthz");
 
   // ------------------------------------------------------------------
   // M84 (EN): iOS Safari honest help (no fake native button)
