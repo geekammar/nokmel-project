@@ -19,6 +19,10 @@ import { useSettingsEditSave } from "@/ui/settings-edit-save";
 import { useSettingsDraft } from "@/ui/workspace-drafts";
 import { MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
 import { MediaCoverFieldV2 } from "./media-cover-field-v2";
+import {
+  resolveSmartPresentationState,
+  type SmartStorefrontEligibility,
+} from "./smart-eligibility";
 import { StorefrontLabelsEditorV2 } from "./storefront-labels-editor-v2";
 import styles from "./settings.module.css";
 
@@ -43,11 +47,6 @@ type Settings = {
 };
 
 type SavedSettings = Settings & { storeId: string; revision: number };
-
-export type SmartStorefrontEligibility = {
-  botLinked: boolean;
-  smartEligible: boolean;
-};
 
 /**
  * Unified Storefront Settings V2 covering:
@@ -168,6 +167,11 @@ export function StorefrontSettingsV2({
   };
   const blocked = mutation.blocked(body);
   const [coverPending, setCoverPending] = useState(false);
+  const [savedMode, setSavedMode] = useState<"classic" | "smart">(settings.telegramStorefrontMode);
+  const [savedCoverMediaId, setSavedCoverMediaId] = useState<string | null>(settings.coverMediaId);
+  const [coverJustDetached, setCoverJustDetached] = useState(false);
+  const [coverJustSavedAttached, setCoverJustSavedAttached] = useState(false);
+  const [coverResetToken, setCoverResetToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -178,6 +182,9 @@ export function StorefrontSettingsV2({
     setError(null);
     setFieldError(null);
     setStatus(null);
+    setCoverJustDetached(false);
+    setCoverJustSavedAttached(false);
+    const previousSavedCover = savedCoverMediaId;
     const result = await mutation.save(body);
     if (result.kind === "saved") {
       const saved = result.row;
@@ -201,6 +208,13 @@ export function StorefrontSettingsV2({
         },
         saved.revision,
       );
+      setSavedMode(saved.telegramStorefrontMode);
+      setSavedCoverMediaId(saved.coverMediaId);
+      if (previousSavedCover !== null && saved.coverMediaId === null) {
+        setCoverJustDetached(true);
+      } else if (saved.coverMediaId !== null && saved.coverMediaId !== previousSavedCover) {
+        setCoverJustSavedAttached(true);
+      }
       setStatus(copy.saved);
       router.refresh();
     } else if (result.kind === "error") {
@@ -210,21 +224,12 @@ export function StorefrontSettingsV2({
     }
   }
 
-  const actualSmartLabel =
-    telegramStorefrontMode === "classic"
-      ? v2Copy.smartClassicStatus
-      : !smartEligibility.botLinked
-        ? v2Copy.smartNoBotStatus
-        : smartEligibility.smartEligible
-          ? v2Copy.smartEligibleStatus
-          : v2Copy.smartFallbackStatus;
-
-  const actualSmartTone =
-    telegramStorefrontMode === "smart" && smartEligibility.smartEligible
-      ? "success"
-      : telegramStorefrontMode === "smart"
-        ? "warning"
-        : "neutral";
+  const smartState = resolveSmartPresentationState(
+    savedMode,
+    telegramStorefrontMode,
+    smartEligibility,
+    v2Copy,
+  );
 
   return (
     <form
@@ -379,11 +384,23 @@ export function StorefrontSettingsV2({
           {v2Copy.coverSectionTitle}
         </h2>
         <MediaCoverFieldV2
+          key={coverResetToken}
           storeId={storeId}
           currentMediaId={coverMediaId}
+          savedMediaId={savedCoverMediaId}
+          justDetached={coverJustDetached}
+          justSavedAttached={coverJustSavedAttached}
           onPendingChange={setCoverPending}
-          onUploaded={(value) => draft.change("coverMediaId", value)}
-          onRemove={() => draft.change("coverMediaId", null)}
+          onUploaded={(value) => {
+            setCoverJustDetached(false);
+            setCoverJustSavedAttached(false);
+            draft.change("coverMediaId", value);
+          }}
+          onRemove={() => {
+            setCoverJustDetached(false);
+            setCoverJustSavedAttached(false);
+            draft.change("coverMediaId", null);
+          }}
           copy={common}
           v2Copy={v2Copy}
           errors={errors}
@@ -548,30 +565,55 @@ export function StorefrontSettingsV2({
               <option value="smart">{ar ? "ذكي" : "Smart"}</option>
             </select>
             <dl className={styles.statusGrid}>
-              <div className={styles.statusCell}>
+              <div className={styles.statusCell} data-merchant-v2="m51-saved-pref">
                 <dt className={styles.statusCellLabel}>{v2Copy.smartPrefLabel}</dt>
                 <dd className={styles.statusCellValue}>
-                  {telegramStorefrontMode === "smart"
-                    ? ar
-                      ? "ذكي"
-                      : "Smart"
-                    : ar
-                      ? "كلاسيكي"
-                      : "Classic"}
+                  {smartState.savedMode === "smart" ? v2Copy.smartModeSmart : v2Copy.smartModeClassic}
                 </dd>
               </div>
-              <div className={styles.statusCell}>
+              <div className={styles.statusCell} data-merchant-v2="m51-actual-status">
                 <dt className={styles.statusCellLabel}>{v2Copy.smartActualLabel}</dt>
                 <dd className={styles.statusCellValue}>
-                  <MerchantStatusBadge tone={actualSmartTone} className={styles.badgeIsolate}>
-                    {actualSmartLabel}
-                  </MerchantStatusBadge>
+                  <span data-merchant-v2="m51-status-badge" style={{ display: "inline-flex" }}>
+                    <MerchantStatusBadge
+                      tone={smartState.badgeTone}
+                      className={`${styles.badgeIsolate} ${styles.smartBadgeCompact}`}
+                    >
+                      {smartState.badgeLabel}
+                    </MerchantStatusBadge>
+                  </span>
                 </dd>
               </div>
             </dl>
-            <p className={styles.noteText} id="telegram-display-hint">
-              {v2Copy.smartFallbackHint}
-            </p>
+            <div className={styles.smartReasonBlock}>
+              <p
+                className={styles.noteText}
+                id="telegram-display-hint"
+                data-merchant-v2="m51-fallback-reason"
+              >
+                {smartState.reasonText}
+              </p>
+              {smartState.hasUnsavedChange && smartState.draftEffectText ? (
+                <MerchantNotice
+                  className={styles.noticeIsolate}
+                  tone="info"
+                  icon="info"
+                  data-merchant-v2="m51-draft-effect"
+                >
+                  <strong>
+                    {v2Copy.smartDraftLabel}:{" "}
+                    {smartState.draftMode === "smart" ? v2Copy.smartModeSmart : v2Copy.smartModeClassic}
+                  </strong>
+                  {" — "}
+                  {v2Copy.smartDraftEffectLabel}: {smartState.draftEffectText}
+                </MerchantNotice>
+              ) : null}
+              {smartState.showBuyerClassicNote ? (
+                <p className={styles.noteText} data-merchant-v2="m51-buyer-classic-note">
+                  {v2Copy.smartBuyerClassicNote}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           {/* M44 Legacy One-Way Inquiry Recipient */}
@@ -617,6 +659,11 @@ export function StorefrontSettingsV2({
             disabled={pending || coverPending || mutation.recovery !== null}
             onClick={() => {
               draft.accept(initial, settings.settingsRevision);
+              setSavedMode(settings.telegramStorefrontMode);
+              setSavedCoverMediaId(settings.coverMediaId);
+              setCoverJustDetached(false);
+              setCoverJustSavedAttached(false);
+              setCoverResetToken((token) => token + 1);
               setError(null);
               setStatus(null);
             }}

@@ -549,6 +549,34 @@ details[open] > .shareSummary::after {
   overflow-wrap: anywhere;
 }
 
+.smartBadgeCompact {
+  display: inline-flex;
+  align-items: center;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  white-space: nowrap;
+}
+
+.smartReasonBlock {
+  display: grid;
+  gap: 0.35rem;
+  margin-block-start: 0.15rem;
+}
+
+.smartDraftBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  inline-size: fit-content;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--mv2-radius-sm);
+  border: 1px solid var(--mv2-warning-border);
+  background: var(--mv2-warning-bg);
+  color: var(--mv2-warning-text);
+  font-size: var(--mv2-text-micro);
+  font-weight: 700;
+}
+
 /* Dirty & Save Bar */
 .dirtyBar {
   display: flex;

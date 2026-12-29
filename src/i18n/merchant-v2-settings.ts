@@ -29,11 +29,43 @@ export type MerchantV2SettingsCopy = {
   coverLimitsHint: string;
   coverRemoveAction: string;
   coverUploadFailedTitle: string;
+  coverUploadUncertainTitle: string;
+  coverUploadUncertainBody: string;
+  coverUploadedPendingSave: string;
+  coverSavedAttached: string;
+  coverRemovalPendingSave: string;
+  coverDetachedSuccess: string;
+  coverMemoryRecoveryNote: string;
   languageSectionTitle: string;
   languageAppSeparateNote: string;
   smartSectionTitle: string;
   smartPrefLabel: string;
+  smartDraftLabel: string;
   smartActualLabel: string;
+  smartDraftEffectLabel: string;
+  smartModeClassic: string;
+  smartModeSmart: string;
+  smartBadgeClassic: string;
+  smartBadgeEligible: string;
+  smartBadgeRichOnly: string;
+  smartBadgeWidgetOnly: string;
+  smartBadgeUnverified: string;
+  smartReasonClassicActive: string;
+  smartReasonNoBot: string;
+  smartReasonNotInPilot: string;
+  smartReasonRecoveryNotReady: string;
+  smartReasonFlagsOff: string;
+  smartReasonRichOnly: string;
+  smartReasonWidgetOnly: string;
+  smartReasonBothEligible: string;
+  smartReasonUnverified: string;
+  smartDraftEffectClassic: string;
+  smartDraftEffectEligible: string;
+  smartDraftEffectRichOnly: string;
+  smartDraftEffectWidgetOnly: string;
+  smartDraftEffectFallback: string;
+  smartDraftEffectUnverified: string;
+  smartBuyerClassicNote: string;
   smartEligibleStatus: string;
   smartFallbackStatus: string;
   smartClassicStatus: string;
@@ -87,21 +119,53 @@ export const merchantV2SettingsCopy: Record<Locale, MerchantV2SettingsCopy> = {
     welcomePreviewNote: "معاينة المتجر تعرض البيانات المحفوظة فقط ولا تعكس التعديلات قبل الضغط على حفظ الإعدادات.",
     coverSectionTitle: "غلاف المتجر",
     coverRemoveHint: "إزالة الغلاف تفصله عن المتجر بعد الحفظ ولا تحذف الملف من التخزين تلقائيًا.",
-    coverRetryAction: "إعادة محاولة رفع الغلاف",
+    coverRetryAction: "إعادة المحاولة بنفس الطلب",
     coverOfflineHint: "لا يمكن رفع صورة جديدة أثناء عدم الاتصال. تظل تعديلاتك الأخرى محفوظة كمسودة.",
-    coverLimitsHint: "الصيغ المدعومة: JPEG أو PNG أو WebP · بحد أقصى 2 ميجابايت · حتى 8192px.",
+    coverLimitsHint: "الصيغ المدعومة لغلاف المتجر: JPEG أو PNG أو WebP · بحد أقصى 2 ميجابايت. (حدود الأبعاد 8192px / 24 MP تُطبّق على صور المنتجات فقط.)",
     coverRemoveAction: "إزالة الغلاف",
     coverUploadFailedTitle: "تعذّر رفع الغلاف",
+    coverUploadUncertainTitle: "لم يتأكد رفع الصورة",
+    coverUploadUncertainBody: "قد تكون الصورة قد رُفعت بالفعل أو لم يصل الطلب إلى الخادم. إعادة المحاولة ترسل الطلب نفسه بنفس مفتاح العملية وليست مجرد قراءة.",
+    coverUploadedPendingSave: "تم رفع الصورة. احفظ الإعدادات لتطبيق الغلاف الجديد.",
+    coverSavedAttached: "صورة الغلاف محفوظة ومرتبطة بهذا المتجر.",
+    coverRemovalPendingSave: "ستُزال صورة الغلاف من المتجر بعد حفظ الإعدادات. إزالتها لا تحذف الملف تلقائيًا.",
+    coverDetachedSuccess: "تم فصل صورة الغلاف عن المتجر بنجاح (دون حذف الملف من التخزين).",
+    coverMemoryRecoveryNote: "تُحفظ محاولة الرفع الفاشلة أو غير المؤكدة في الذاكرة فقط ولا تستمر بعد إعادة تحميل الصفحة أو مغادرتها.",
     languageSectionTitle: "لغة محتوى المتجر والعملة",
     languageAppSeparateNote: "تغيير لغة المتجر لا يغيّر لغة لوحة التاجر ولا يكتب فوق نصوصك العربية أو الإنجليزية.",
     smartSectionTitle: "نمط تجربة المتجر على تيليجرام",
-    smartPrefLabel: "تفضيل التاجر المحفوظ",
-    smartActualLabel: "الأهلية الفعلية الحالية",
+    smartPrefLabel: "التفضيل المحفوظ",
+    smartDraftLabel: "الاختيار غير المحفوظ",
+    smartActualLabel: "الحالة التشغيلية الحالية",
+    smartDraftEffectLabel: "الأثر المتوقع بعد الحفظ",
+    smartModeClassic: "كلاسيكي",
+    smartModeSmart: "ذكي",
+    smartBadgeClassic: "العرض الكلاسيكي",
+    smartBadgeEligible: "مؤهّل للعرض الذكي",
+    smartBadgeRichOnly: "عرض غني فقط",
+    smartBadgeWidgetOnly: "أداة كمية فقط",
+    smartBadgeUnverified: "غير مؤكد",
+    smartReasonClassicActive: "المتجر محفوظ على العرض الكلاسيكي حاليًا.",
+    smartReasonNoBot: "اربط بوت المتجر أولًا لتقييم أهلية العرض الذكي؛ سيبقى العرض الكلاسيكي نشطًا.",
+    smartReasonNotInPilot: "هذا البوت غير مدرج ضمن تجربة العرض الذكي؛ سيعمل المتجر بالعرض الكلاسيكي تلقائيًا.",
+    smartReasonRecoveryNotReady: "أوامر استعادة العرض الكلاسيكي غير جاهزة بعد لهذا البوت؛ لن يُفعّل العرض الذكي قبل جاهزيتها. صفحة الإعدادات لا تتصل بتيليجرام.",
+    smartReasonFlagsOff: "مزايا العرض الذكي غير مفعّلة حاليًا في هذه البيئة؛ سيعمل المتجر بالعرض الكلاسيكي تلقائيًا.",
+    smartReasonRichOnly: "واجهة العرض الغني مؤهلة، بينما أداة الكمية الذكية غير مفعلة حاليًا.",
+    smartReasonWidgetOnly: "أداة الكمية الذكية مؤهلة، بينما واجهة العرض الغني غير مفعلة حاليًا.",
+    smartReasonBothEligible: "البوت مدرج في التجربة وأوامر الاستعادة جاهزة وكلتا ميزتي العرض الذكي مفعّلتان.",
+    smartReasonUnverified: "تفضيل Smart محفوظ — الجاهزية التشغيلية غير مؤكدة حاليًا من بيانات الخادم المتاحة.",
+    smartDraftEffectClassic: "بعد الحفظ سيتحوّل المتجر إلى العرض الكلاسيكي للجميع.",
+    smartDraftEffectEligible: "بعد الحفظ سيصبح المتجر مؤهلًا للعرض الذكي (الغني وأداة الكمية).",
+    smartDraftEffectRichOnly: "بعد الحفظ سيصبح العرض الغني فقط مؤهلًا؛ وتبقى أداة الكمية كلاسيكية.",
+    smartDraftEffectWidgetOnly: "بعد الحفظ ستصبح أداة الكمية الذكية فقط مؤهلة؛ ويبقى العرض غني غير مفعل.",
+    smartDraftEffectFallback: "حتى بعد حفظ «ذكي»، سيستمر العرض الكلاسيكي تلقائيًا لعدم تحقق شروط الأهلية الحالية.",
+    smartDraftEffectUnverified: "بعد الحفظ سيُحفظ تفضيل Smart، لكن الجاهزية التشغيلية الفعلية غير مؤكدة حاليًا.",
+    smartBuyerClassicNote: "اختيار المشتري للعرض الكلاسيكي أو استخدامه أوامر الاستعادة يعرض النسخة الكلاسيكية رغم أهلية المتجر. السلة وإتمام الطلب يستخدمان العرض الكلاسيكي دائمًا.",
     smartEligibleStatus: "مؤهّل للعرض الذكي (تجربة محدودة)",
     smartFallbackStatus: "سيظهر العرض الكلاسيكي (خارج التجربة أو الميزة غير مفعّلة)",
     smartClassicStatus: "العرض الكلاسيكي نشط",
     smartNoBotStatus: "اربط بوت المتجر أولًا لتقييم أهلية العرض الذكي",
-    smartFallbackHint: "حتى عند حفظ «ذكي»، يعود المتجر تلقائيًا للعرض الكلاسيكي إذا لم يكن البوت مؤهلًا. السلة وإتمام الطلب يستخدمان العرض الكلاسيكي دائمًا.",
+    smartFallbackHint: "حتى عند حفظ «ذكي»، يعود المتجر تلقائيًا للعرض الكلاسيكي إذا لم يكن البوت مؤهلًا أو كانت أوامر الاستعادة غير جاهزة. السلة وإتمام الطلب يستخدمان العرض الكلاسيكي دائمًا.",
     orgSectionTitle: "تنظيم عناصر واجهة المتجر",
     orgRequiredNote: "«كل المنتجات» و«السلة» يبقيان ظاهرين دائمًا ولا يمكن إخفاؤهما. استخدم أزرار الأسهم للترتيب باللمس أو لوحة المفاتيح.",
     orgCategoryHint: "اختر ما إذا كانت الأقسام تُعرض داخل زر الأقسام أم مباشرة في الرئيسية.",
@@ -148,21 +212,53 @@ export const merchantV2SettingsCopy: Record<Locale, MerchantV2SettingsCopy> = {
     welcomePreviewNote: "Store preview reads saved settings only and will not show edits until you click Save settings.",
     coverSectionTitle: "Store cover image",
     coverRemoveHint: "Removing the cover detaches it from your store after saving; it does not claim permanent storage deletion.",
-    coverRetryAction: "Retry cover upload",
+    coverRetryAction: "Retry same upload request",
     coverOfflineHint: "Cannot upload a new image while offline. Your other changes stay preserved in this draft.",
-    coverLimitsHint: "Supported: JPEG, PNG, or WebP · Max 2 MB · Up to 8192px.",
+    coverLimitsHint: "Supported for store cover: JPEG, PNG, or WebP · Max 2 MB. (8192px / 24 MP dimension limits apply to product images only.)",
     coverRemoveAction: "Remove cover",
     coverUploadFailedTitle: "Cover upload failed",
+    coverUploadUncertainTitle: "Cover upload outcome uncertain",
+    coverUploadUncertainBody: "The image may already have been uploaded or the request may not have reached the server. Retrying sends the same request with the same operation key (it is not a read-only check).",
+    coverUploadedPendingSave: "Image uploaded. Save settings to apply the new cover.",
+    coverSavedAttached: "Cover image is saved and attached to this store.",
+    coverRemovalPendingSave: "Cover removal is pending save. Detaching it does not automatically delete the stored file.",
+    coverDetachedSuccess: "Cover image detached from the store (stored file was not deleted).",
+    coverMemoryRecoveryNote: "Failed or uncertain upload attempts stay in memory only and do not persist after reload or leaving this page.",
     languageSectionTitle: "Store content language & currency",
     languageAppSeparateNote: "Changing the store language never changes your dashboard language or overwrites Arabic/English content.",
     smartSectionTitle: "Telegram storefront experience mode",
     smartPrefLabel: "Saved preference",
-    smartActualLabel: "Actual current eligibility",
+    smartDraftLabel: "Unsaved selection",
+    smartActualLabel: "Current operational status",
+    smartDraftEffectLabel: "Expected effect after save",
+    smartModeClassic: "Classic",
+    smartModeSmart: "Smart",
+    smartBadgeClassic: "Classic display",
+    smartBadgeEligible: "Smart eligible",
+    smartBadgeRichOnly: "Rich only",
+    smartBadgeWidgetOnly: "Quantity widget only",
+    smartBadgeUnverified: "Unverified",
+    smartReasonClassicActive: "Store is currently saved on Classic display.",
+    smartReasonNoBot: "Link a store bot first to evaluate Smart eligibility; Classic stays active.",
+    smartReasonNotInPilot: "This bot is not in the Smart storefront pilot; the store automatically falls back to Classic.",
+    smartReasonRecoveryNotReady: "Classic recovery commands are not registered for this bot yet; Smart stays on Classic until ready. Settings does not contact Telegram.",
+    smartReasonFlagsOff: "Smart storefront feature flags are disabled in this environment; the store falls back to Classic.",
+    smartReasonRichOnly: "Rich storefront display is eligible, while the Smart quantity widget is currently disabled.",
+    smartReasonWidgetOnly: "Smart quantity widget is eligible, while the Rich storefront display is currently disabled.",
+    smartReasonBothEligible: "Bot is in the pilot, Classic recovery commands are ready, and both Smart features are enabled.",
+    smartReasonUnverified: "Smart preference saved — current operational readiness could not be confirmed from the server.",
+    smartDraftEffectClassic: "After saving, the store will switch to Classic display for everyone.",
+    smartDraftEffectEligible: "After saving, the store will be eligible for Smart display (Rich + Quantity widget).",
+    smartDraftEffectRichOnly: "After saving, only Rich display will be eligible; the quantity widget stays Classic.",
+    smartDraftEffectWidgetOnly: "After saving, only the Smart quantity widget will be eligible; Rich display stays off.",
+    smartDraftEffectFallback: "Even after saving Smart, Classic will still be shown because current eligibility requirements are not met.",
+    smartDraftEffectUnverified: "After saving, Smart preference will be stored, though operational readiness is currently unverified.",
+    smartBuyerClassicNote: "A buyer choosing Classic or using recovery commands still sees Classic even when the store is eligible. Cart and checkout always use Classic.",
     smartEligibleStatus: "Eligible for Smart display (pilot)",
     smartFallbackStatus: "Falls back to Classic (not in pilot or feature flag off)",
     smartClassicStatus: "Classic display active",
     smartNoBotStatus: "Link a store bot first to evaluate Smart eligibility",
-    smartFallbackHint: "Even when Smart is saved, buyers automatically see Classic if the bot is not eligible. Cart and checkout always use Classic.",
+    smartFallbackHint: "Even when Smart is saved, buyers automatically see Classic if the bot is not eligible or recovery commands are not ready. Cart and checkout always use Classic.",
     orgSectionTitle: "Storefront menu organization",
     orgRequiredNote: "“All products” and “Cart” stay visible and cannot be hidden. Use the arrow buttons for touch and keyboard reordering.",
     orgCategoryHint: "Choose whether categories are grouped under the Categories button or listed on home.",

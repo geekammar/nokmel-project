@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
-import { channelConnections, memberships, stores, users } from "../../src/db/schema";
-import { PREAUTH_COOKIE, CSRF_HEADER } from "../../src/shared/cookies";
+import { channelConnections, mediaAssets, memberships, stores, users } from "../../src/db/schema";
+import { CSRF_HEADER, PREAUTH_COOKIE } from "../../src/shared/cookies";
 import { createOrderStore, SETTINGS_FIXTURE_OWNER_EMAIL } from "./fixtures/merchant-order-store";
 import {
   measureContrast,
@@ -15,6 +15,8 @@ import {
 const databaseUrl = process.env.E2E_DATABASE_URL;
 const ownerEmail = SETTINGS_FIXTURE_OWNER_EMAIL;
 const password = process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple";
+// Matches isolated synthetic pilot bot ID configured ONLY for the disposable catalog test server.
+const SYNTHETIC_PILOT_BOT_ID = "999999000001";
 
 test.skip(!databaseUrl, "E2E_DATABASE_URL is required for Merchant V2 settings tests.");
 test.describe.configure({ timeout: 240_000 });
@@ -50,8 +52,10 @@ async function sampleMandatory(
   selector: string,
   meta: Omit<ContrastMeasurement, "foreground" | "background" | "ratio" | "pass">,
 ) {
+  const target = page.locator(selector).first();
+  await expect(target, `expected visible "${selector}" for ${meta.label} (${meta.locale} ${meta.theme})`).toBeVisible();
   const res = await measureContrast(page, selector, meta, "color");
-  expect(res, `missing selector "${selector}" for ${meta.label} (${meta.locale} ${meta.theme})`).not.toBeNull();
+  expect(res, `missing contrast result for "${selector}" (${meta.label})`).not.toBeNull();
   if (res) {
     list.push(res);
     expect(res.pass, `${meta.label} ratio=${res.ratio} < ${res.required} (${meta.locale} ${meta.theme})`).toBe(true);
@@ -80,19 +84,49 @@ async function capture(
   });
 }
 
-async function createFixtureStore(status: "active" | "suspended", withVerifiedBot = true) {
-  const storeId = await createOrderStore(status, [], ownerEmail);
+async function captureFocused(
+  page: Page,
+  info: TestInfo,
+  target: Locator,
+  name: string,
+  locale: "ar" | "en",
+  theme: "light" | "dark",
+  width = 390,
+  height = 844,
+) {
+  await page.setViewportSize({ width, height });
+  await verifyComputedTheme(page, theme);
+  await expect(target, `expected target visible for screenshot ${name}`).toBeVisible();
+  await target.scrollIntoViewIfNeeded();
+  // Ensure bottom navigation does not cover scrolled target by nudging up slightly when scrolled.
+  await page.evaluate(() => window.scrollBy(0, -100));
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(width);
+  await page.screenshot({
+    path: info.outputPath(`${name}-${locale}-${width}x${height}-${theme}.png`),
+    animations: "disabled",
+  });
+}
+
+async function createFixtureStore(
+  status: "active" | "suspended",
+  opts: { withVerifiedBot?: boolean; botId?: string; classicCommandsReady?: boolean; owner?: string } = {},
+) {
+  const { withVerifiedBot = true, botId, classicCommandsReady = false, owner: targetOwner = ownerEmail } = opts;
+  const storeId = await createOrderStore(status, [], targetOwner);
   const { db, close } = createDatabase(databaseUrl!);
   try {
-    const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, ownerEmail));
+    const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, targetOwner));
     if (withVerifiedBot) {
-      const providerBotId = String(BigInt(`0x${storeId.slice(0, 12).replaceAll("-", "")}`));
+      const providerBotId = botId ?? String(BigInt(`0x${storeId.slice(0, 12).replaceAll("-", "")}`));
       await db.insert(channelConnections).values({
         storeId,
         provider: "telegram",
         status: "active",
         botUsername: `mv2_set_${providerBotId.slice(-6)}_bot`,
         providerBotId,
+        classicCommandsReady,
         activatedAt: new Date(),
         providerVerifiedAt: new Date(),
         botTokenCiphertext: "fixture",
@@ -108,8 +142,8 @@ async function createFixtureStore(status: "active" | "suspended", withVerifiedBo
   }
 }
 
-test("P1: unified Storefront Settings round-trip preserves all fields, cover retry uses same operationKey, Smart fallback & M43->M44 link", async ({ page }, info) => {
-  const { storeId } = await createFixtureStore("active", true);
+test("P1: M47 definite vs uncertain retry, discard invalidates retry, M51 Classic saved/Smart unsaved & M43->M44 link", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active", { withVerifiedBot: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, ownerEmail, "en");
 
@@ -119,8 +153,8 @@ test("P1: unified Storefront Settings round-trip preserves all fields, cover ret
   await expect(page.locator('[data-merchant-v2="m44-customer-support"]')).toBeVisible();
   await expect(page.locator("#store-support")).toBeVisible();
 
-  // Fill identity, welcome, support, expand advanced, change language, order, Smart mode
-  await page.locator("#store-name-ar").fill("متجر التحديث الكامل");
+  // Fill identity, welcome, support, expand advanced, switch Classic -> Smart (unsaved!)
+  await page.locator("#store-name-ar").fill("متجر التحديث الموحد");
   await page.locator("#store-name-en").fill("Unified Save Shop");
   await page.locator("#store-greeting-ar").fill("مرحبًا بكم في اختبار الحفظ");
   await page.locator("#store-greeting-en").fill("Welcome to unified save test");
@@ -128,21 +162,25 @@ test("P1: unified Storefront Settings round-trip preserves all fields, cover ret
 
   await page.locator(".advanced-options > summary").click();
   await page.locator("#store-locale").selectOption("en");
+  // Before switching: saved preference = Classic
+  await expect(page.locator('[data-merchant-v2="m51-saved-pref"]')).toContainText("Classic");
   await page.locator("#telegram-display").selectOption("smart");
-  // Verify honest Smart fallback notice because disposable fixture bot is not in pilot list
-  await expect(page.locator('[data-merchant-v2="m51-smart-mode"]')).toContainText(/Classic/i);
+  // Saved preference MUST STAY Classic until save succeeds!
+  await expect(page.locator('[data-merchant-v2="m51-saved-pref"]')).toContainText("Classic");
+  await expect(page.locator('[data-merchant-v2="m51-draft-effect"]')).toContainText("Smart");
+  await expect(page.locator('[data-merchant-v2="m51-draft-effect"]')).toContainText(/Classic/i);
+  await captureFocused(page, info, page.locator('[data-merchant-v2="m51-smart-mode"]'), "m51-classic-saved-smart-unsaved", "en", "dark");
 
-  // Move 3rd menu item up (touch/keyboard reorder)
-  const beforeOrderLabels = await page.locator(".storefront-order-row label").allTextContents();
-  await page.locator(".storefront-order-row").nth(2).locator("button").first().click();
-  const afterOrderLabels = await page.locator(".storefront-order-row label").allTextContents();
-  expect(afterOrderLabels[1]).toBe(beforeOrderLabels[2]);
-  expect(afterOrderLabels[2]).toBe(beforeOrderLabels[1]);
+  // M47 definite error (400 media_invalid) -> NO retry button!
+  await page.route("**/api/stores/*/media", async (route) => {
+    await route.fulfill({ status: 400, json: { error: { code: "media_invalid" } } });
+  });
+  await page.locator('input[type="file"]').setInputFiles("tests/fixtures/catalog-cover.png");
+  await expect(page.locator('[data-merchant-v2="m47-upload-error"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toHaveCount(0);
+  await page.unroute("**/api/stores/*/media");
 
-  // Verify dashboard UI locale did NOT change to match store language
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
-
-  // M47: Cover upload fails once -> retry uses exact same operationKey!
+  // M47 uncertain error (503 internal) -> Retry allowed with EXACT same operationKey!
   const uploadKeys: string[] = [];
   await page.route("**/api/stores/*/media", async (route) => {
     const payload = route.request().postDataJSON();
@@ -157,38 +195,35 @@ test("P1: unified Storefront Settings round-trip preserves all fields, cover ret
     }
   });
   await page.locator('input[type="file"]').setInputFiles("tests/fixtures/catalog-cover.png");
-  await expect(page.locator('[data-merchant-v2="m47-upload-error"]')).toBeVisible();
-  await capture(page, info, "m47-upload-failed", "en", "dark", 390, 844);
+  await expect(page.locator('[data-merchant-v2="m47-upload-uncertain"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toBeVisible();
+  // Focused screenshot on M47 error + Retry button (fixes prior scrolled screenshot!)
+  await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-upload-failed-retry", "en", "dark");
+
   await page.locator('[data-merchant-v2="m47-retry-upload"]').click();
   await expect(page.locator("img.media-preview")).toHaveAttribute("src", /11111111-1111-4111-8111-111111111111$/);
+  await expect(page.locator('[data-merchant-v2="m47-pending-save"]')).toBeVisible();
   expect(uploadKeys).toHaveLength(2);
   expect(uploadKeys[1]).toBe(uploadKeys[0]);
   await page.unroute("**/api/stores/*/media");
 
-  // Remove cover before saving real DB settings (keeps DB clean with no dangling fake media ID)
+  // Removing cover clears retry & shows removal not pending when never saved
   await page.locator('[data-merchant-v2="m47-remove-cover"]').click();
   await expect(page.locator("img.media-preview")).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toHaveCount(0);
 
-  // Dirty banner visible before save
-  await expect(page.locator('[data-merchant-v2="settings-dirty-banner"]')).toBeVisible();
-  await page.locator('[data-merchant-v2="settings-save-button"]').click();
-  await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+  // Trigger another uncertain error, then click Discard -> retry button MUST disappear!
+  await page.route("**/api/stores/*/media", async (route) => {
+    await route.fulfill({ status: 503, json: { error: { code: "internal" } } });
+  });
+  await page.locator('input[type="file"]').setInputFiles("tests/fixtures/catalog-cover.png");
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toBeVisible();
+  await page.locator('[data-merchant-v2="settings-dirty-banner"] button').click();
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="m47-upload-uncertain"]')).toHaveCount(0);
+  await page.unroute("**/api/stores/*/media");
 
-  // Hard reload and prove ZERO fields overwritten or lost!
-  await page.reload();
-  await waitForHydratedForm(page);
-  await expect(page.locator("#store-name-ar")).toHaveValue("متجر التحديث الكامل");
-  await expect(page.locator("#store-name-en")).toHaveValue("Unified Save Shop");
-  await expect(page.locator("#store-greeting-ar")).toHaveValue("مرحبًا بكم في اختبار الحفظ");
-  await expect(page.locator("#store-greeting-en")).toHaveValue("Welcome to unified save test");
-  await expect(page.locator("#store-support")).toHaveValue("+201000000055");
-  await page.locator(".advanced-options > summary").click();
-  await expect(page.locator("#store-locale")).toHaveValue("en");
-  await expect(page.locator("#telegram-display")).toHaveValue("smart");
-  const reloadedOrderLabels = await page.locator(".storefront-order-row label").allTextContents();
-  expect(reloadedOrderLabels).toEqual(afterOrderLabels);
-
-  // Test offline notice keeps inputs editable and disables Save
+  // Offline preserves inputs and disables save
   await page.context().setOffline(true);
   await expect(page.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
   await page.locator("#store-name-en").fill("Offline draft name");
@@ -197,9 +232,269 @@ test("P1: unified Storefront Settings round-trip preserves all fields, cover ret
   await expect(page.locator('[data-merchant-v2="settings-save-button"]')).toBeEnabled();
 });
 
-test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG contrast JSON, viewer/suspended & system theme", async ({ page }, info) => {
-  const { storeId } = await createFixtureStore("active", true);
-  const { storeId: suspendedStoreId } = await createFixtureStore("suspended", false);
+test("P1: real PostgreSQL media integration (upload, pending-save, save, hard reload, preview, detach, isolation & real uncertain replay)", async ({ browser, page }, info) => {
+  const { storeId } = await createFixtureStore("active", { withVerifiedBot: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, ownerEmail, "ar");
+  await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+  await waitForHydratedForm(page);
+
+  // 1. Before upload screenshot
+  await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-before-upload", "ar", "dark");
+
+  // 2. Real uncertain outcome AFTER server commits: forward real POST, verify 201, abort response to browser, then Retry!
+  const realUploadKeys: string[] = [];
+  let committedMediaId = "";
+  let replayStatus = 0;
+  let replayFlag: boolean | undefined;
+
+  await page.route("**/api/stores/*/media", async (route) => {
+    const reqBody = route.request().postDataJSON();
+    realUploadKeys.push(reqBody.operationKey);
+    const res = await route.fetch({ maxRetries: 0 });
+    const data = await res.json();
+    if (realUploadKeys.length === 1) {
+      expect(res.status()).toBe(201);
+      committedMediaId = data.media.id;
+      expect(committedMediaId).toMatch(/^[0-9a-f-]{36}$/);
+      // Simulate lost response after real DB commit!
+      await route.abort("failed");
+      return;
+    }
+    replayStatus = res.status();
+    replayFlag = data.media.replayed;
+    expect(data.media.id).toBe(committedMediaId);
+    await route.fulfill({ response: res });
+  });
+
+  await page.locator('input[type="file"]').setInputFiles("tests/fixtures/catalog-cover.png");
+  await expect(page.locator('[data-merchant-v2="m47-upload-uncertain"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m47-retry-upload"]')).toBeVisible();
+  // Verify cover is NOT attached to store in PostgreSQL!
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    const [beforeSaveRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+    expect(beforeSaveRow.coverMediaId).toBeNull();
+
+    // Retry sends EXACT same operationKey -> server returns 200 replayed: true with EXACT SAME real mediaId!
+    await page.locator('[data-merchant-v2="m47-retry-upload"]').click();
+    await expect(page.locator('[data-merchant-v2="m47-pending-save"]')).toBeVisible();
+    await expect(page.locator("img.media-preview")).toHaveAttribute("src", `/api/media/${committedMediaId}`);
+    expect(realUploadKeys).toHaveLength(2);
+    expect(realUploadKeys[1]).toBe(realUploadKeys[0]);
+    expect(replayStatus).toBe(200);
+    expect(replayFlag).toBe(true);
+    await page.unroute("**/api/stores/*/media");
+
+    // 3. Screenshot: uploaded awaiting save (NOT "saved"!)
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-uploaded-pending-save", "ar", "dark");
+
+    // Still null in DB before saving store settings!
+    const [stillUnattached] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+    expect(stillUnattached.coverMediaId).toBeNull();
+
+    // 4. Fill required fields & Save store settings -> DB coverMediaId MUST match real mediaId!
+    await page.locator("#store-greeting-ar").fill("أهلًا بكم في متجر الغلاف الحقيقي");
+    await page.locator("#store-greeting-en").fill("Welcome to real cover store");
+    await page.locator("#store-support").fill("+201000000088");
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="m47-saved-attached"]')).toBeVisible();
+
+    const [afterSaveRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+    expect(afterSaveRow.coverMediaId).toBe(committedMediaId);
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-saved-attached", "ar", "dark");
+
+    // 5. Hard Reload -> image still renders and loads!
+    await page.reload();
+    await waitForHydratedForm(page);
+    const reloadedImg = page.locator("img.media-preview");
+    await expect(reloadedImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
+    await expect.poll(() => reloadedImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+    // 6. Merchant Preview -> real cover image loads with 16:9 ratio!
+    await page.goto(`/ar/app/stores/${storeId}/preview`);
+    const previewImg = page.locator("img.storefront-cover");
+    await expect(previewImg).toHaveAttribute("src", `/api/media/${committedMediaId}`);
+    await expect.poll(() => previewImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+    // 7. Cross-store tenant isolation: another merchant user gets 404 on /api/media/:mediaId!
+    const otherEmail = `mv2-other-${randomUUID().slice(0, 8)}@example.test`;
+    const [existingOwner] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.email, ownerEmail));
+    await db.insert(users).values({ email: otherEmail, passwordHash: existingOwner.passwordHash });
+    const otherCtx = await browser.newContext();
+    try {
+      const otherPage = await otherCtx.newPage();
+      await signIn(otherPage, otherEmail, "en");
+      const isolationRes = await otherPage.request.get(`/api/media/${committedMediaId}`);
+      expect([403, 404]).toContain(isolationRes.status());
+    } finally {
+      await otherCtx.close();
+    }
+
+    // 8. Remove cover -> pending-save notice -> still attached in DB -> Save -> detached while media_assets row STILL exists!
+    await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+    await page.locator('[data-merchant-v2="m47-remove-cover"]').click();
+    await expect(page.locator('[data-merchant-v2="m47-removal-pending"]')).toBeVisible();
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m47-cover-field"]'), "m47-removal-pending", "ar", "dark");
+    const [beforeDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+    expect(beforeDetachRow.coverMediaId).toBe(committedMediaId);
+
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    await expect(page.locator('[data-merchant-v2="m47-detached-saved"]')).toBeVisible();
+    const [afterDetachRow] = await db.select({ coverMediaId: stores.coverMediaId }).from(stores).where(eq(stores.id, storeId));
+    expect(afterDetachRow.coverMediaId).toBeNull();
+    // Asset MUST still exist in DB (we do not claim deletion!)
+    const [assetStillExists] = await db.select({ id: mediaAssets.id }).from(mediaAssets).where(eq(mediaAssets.id, committedMediaId));
+    expect(assetStillExists?.id).toBe(committedMediaId);
+  } finally {
+    await close();
+  }
+});
+
+test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready / Fallback & M53 Reset Sheet", async ({ browser, page }, info) => {
+  const { storeId } = await createFixtureStore("active", {
+    withVerifiedBot: true,
+    botId: SYNTHETIC_PILOT_BOT_ID,
+    classicCommandsReady: false,
+  });
+
+  // Scenario A: Seed full non-default settings in DB, edit ONLY greetingEn, prove zero fields lost!
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    await db
+      .update(stores)
+      .set({
+        nameAr: "متجر السيناريو أ",
+        nameEn: "Scenario A Shop",
+        greetingAr: "ترحيب أ محفوظ",
+        greetingEn: "Scenario A greeting before",
+        supportPhone: "+201000000066",
+        defaultLocale: "en",
+        categoryLayout: "expanded",
+        telegramStorefrontMode: "smart",
+        inquiryRecipient: "notification",
+        hiddenStorefrontEntries: ["offers"],
+        storefrontOrder: ["products", "categories", "cart", "offers", "contact", "search", "orders", "locale"],
+        storefrontLabelOverrides: { ar: { cart: "عربتي" }, en: { cart: "Basket" } },
+      })
+      .where(eq(stores.id, storeId));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, ownerEmail, "en");
+    await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+
+    // M51 with pilot bot + recoveryReady=false -> MUST show Classic badge & recovery-not-ready reason!
+    await page.locator(".advanced-options > summary").click();
+    await expect(page.locator('[data-merchant-v2="m51-saved-pref"]')).toContainText("Smart");
+    await expect(page.locator('[data-merchant-v2="m51-status-badge"]')).toContainText("Classic display");
+    await expect(page.locator('[data-merchant-v2="m51-fallback-reason"]')).toContainText(/recovery commands/i);
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m51-smart-mode"]'), "m51-recovery-not-ready", "en", "dark");
+
+    // Change ONLY greetingEn, save, hard reload -> ALL non-default fields remain intact!
+    await page.locator("#store-greeting-en").fill("Scenario A greeting AFTER");
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+
+    const [savedA] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(savedA.greetingEn).toBe("Scenario A greeting AFTER");
+    expect(savedA.nameAr).toBe("متجر السيناريو أ");
+    expect(savedA.nameEn).toBe("Scenario A Shop");
+    expect(savedA.greetingAr).toBe("ترحيب أ محفوظ");
+    expect(savedA.supportPhone).toBe("+201000000066");
+    expect(savedA.defaultLocale).toBe("en");
+    expect(savedA.categoryLayout).toBe("expanded");
+    expect(savedA.telegramStorefrontMode).toBe("smart");
+    expect(savedA.inquiryRecipient).toBe("notification");
+    expect(savedA.hiddenStorefrontEntries).toEqual(["offers"]);
+    expect(savedA.storefrontOrder).toEqual(["products", "categories", "cart", "offers", "contact", "search", "orders", "locale"]);
+    expect(savedA.storefrontLabelOverrides).toEqual({ ar: { cart: "عربتي" }, en: { cart: "Basket" } });
+
+    // Flip classicCommandsReady = true -> M51 becomes REALLY Smart eligible via storefrontPresentation!
+    await db
+      .update(channelConnections)
+      .set({ classicCommandsReady: true })
+      .where(eq(channelConnections.storeId, storeId));
+    await page.reload();
+    await waitForHydratedForm(page);
+    await page.locator(".advanced-options > summary").click();
+    await expect(page.locator('[data-merchant-v2="m51-status-badge"]')).toContainText("Smart eligible");
+    await expect(page.locator('[data-merchant-v2="m51-buyer-classic-note"]')).toBeVisible();
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m51-smart-mode"]'), "m51-smart-eligible", "en", "dark");
+
+    // Capture M53 Reset All BottomSheet confirmation!
+    await page.locator('[data-merchant-v2="m53-reset-all-btn"]').click();
+    await expect(page.locator('[data-merchant-v2="m53-reset-all-confirm"]')).toBeVisible();
+    await capture(page, info, "m53-reset-confirmation", "en", "dark", 390, 844);
+    await page.locator('[data-merchant-v2="m53-reset-all-cancel"]').click();
+
+    // Scenario D: Navigation preserves unsaved draft (Settings -> Preview -> Settings -> Hub -> Settings)
+    await page.locator("#store-name-en").fill("Scenario D Unsaved");
+    await page.locator(`a[href="/en/app/stores/${storeId}/preview"]`).first().click();
+    await expect(page).toHaveURL(`/en/app/stores/${storeId}/preview`);
+    await page.goBack();
+    await waitForHydratedForm(page);
+    await expect(page.locator("#store-name-en")).toHaveValue("Scenario D Unsaved");
+
+    // Scenario B: Concurrent update in two independent tabs -> 409 protects newer revision!
+    const ctx2 = await browser.newContext();
+    try {
+      const page2 = await ctx2.newPage();
+      await page2.setViewportSize({ width: 390, height: 844 });
+      await signIn(page2, ownerEmail, "en");
+      await page2.goto(`/en/app/stores/${storeId}/settings/storefront`);
+      await waitForHydratedForm(page2);
+
+      // Page 1 saves first
+      await page.locator("#store-name-en").fill("Tab 1 Winner");
+      await page.locator('[data-merchant-v2="settings-save-button"]').click();
+      await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+
+      // Page 2 tries saving stale revision -> MUST NOT overwrite Tab 1 Winner!
+      const postKeys: string[] = [];
+      page2.on("request", (req) => {
+        if (req.method() === "POST" && req.url().endsWith("/settings")) {
+          postKeys.push(req.postDataJSON().operationKey);
+        }
+      });
+      await page2.locator("#store-name-en").fill("Tab 2 Stale");
+      await page2.locator('[data-merchant-v2="settings-save-button"]').click();
+      await expect(page2.getByRole("alert").filter({ hasText: /latest saved version/i })).toBeVisible();
+      await expect(page2.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
+      expect(postKeys).toHaveLength(1);
+      await captureFocused(page2, info, page2.locator('[data-merchant-v2="settings-save-button"]'), "concurrent-revision-error", "en", "dark");
+
+      const [afterConflict] = await db.select({ nameEn: stores.nameEn }).from(stores).where(eq(stores.id, storeId));
+      expect(afterConflict.nameEn).toBe("Tab 1 Winner");
+    } finally {
+      await ctx2.close();
+    }
+
+    // Uncertain save recovery screenshot (commit succeeded, response lost)
+    await page.route(`**/api/stores/${storeId}/settings`, async (route) => {
+      if (route.request().method() === "POST") {
+        const res = await route.fetch({ maxRetries: 0 });
+        expect(res.status()).toBe(200);
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+    await page.locator("#store-greeting-en").fill("Uncertain outcome test");
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    await expect(page.getByRole("alert").filter({ hasText: /wasn’t confirmed/i })).toBeVisible();
+    await captureFocused(page, info, page.locator('[data-merchant-v2="settings-save-button"]'), "uncertain-save-recovery", "en", "dark");
+    await page.unroute(`**/api/stores/${storeId}/settings`);
+  } finally {
+    await close();
+  }
+});
+
+test("captures full Settings Hub, M44-M54 visual matrix, expanded WCAG contrast JSON, responsive JSON, viewer/suspended & system theme", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active", { withVerifiedBot: true });
+  const { storeId: suspendedStoreId } = await createFixtureStore("suspended", { withVerifiedBot: false });
 
   // Create viewer user membership for read-only check
   const viewerEmail = `mv2-viewer-${randomUUID().slice(0, 8)}@example.test`;
@@ -220,6 +515,7 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
         greetingEn: "Welcome to our shop",
         supportPhone: "+201000000077",
         telegramStorefrontMode: "smart",
+        inventoryTrackingEnabled: false,
       })
       .where(eq(stores.id, storeId));
   } finally {
@@ -290,18 +586,26 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
     await capture(page, info, "m46-m48-m44-storefront", locale, "dark", 390, 844, true);
 
     await page.locator(".advanced-options > summary").click();
+    // Open first M53 label row so inputs are visible for contrast checks
+    await page.locator(".storefront-label-row > summary").first().click();
+
     await page.setViewportSize({ width: 390, height: 844 });
     for (const theme of ["light", "dark"] as const) {
       await verifyComputedTheme(page, theme);
       await sampleMandatory(page, contrastMandatory, "#store-name-ar", { label: "m46 name input", theme, locale, viewport: "390x844", required: 4.5 });
       await sampleMandatory(page, contrastMandatory, "#store-support", { label: "m44 support input", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m47-upload-trigger"]', { label: "m47 upload trigger", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m51-saved-pref"] dd', { label: "m51 saved pref", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m51-status-badge"] > span', { label: "m51 status badge", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m51-fallback-reason"]', { label: "m51 fallback reason", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, ".storefront-order-row:nth-child(2) button:first-of-type", { label: "m52 reorder btn", theme, locale, viewport: "390x844", required: 3.0 });
+      await sampleMandatory(page, contrastMandatory, ".storefront-order-row:first-child label span", { label: "m52 required label", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, ".storefront-label-row input", { label: "m53 text input", theme, locale, viewport: "390x844", required: 4.5 });
       await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="settings-save-button"]', { label: "settings save btn", theme, locale, viewport: "390x844", required: 4.5 });
-      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m51-smart-mode"] dd', { label: "m51 smart value", theme, locale, viewport: "390x844", required: 4.5 });
     }
-    await page.locator('[data-merchant-v2="m51-smart-mode"]').scrollIntoViewIfNeeded();
-    await capture(page, info, "m51-m52-m53-advanced", locale, "dark", 390, 844);
+    await captureFocused(page, info, page.locator('[data-merchant-v2="m51-smart-mode"]'), "m51-smart-fallback", locale, "dark");
 
-    // 3. M50 Sales Process & Inventory
+    // 3. M50 Sales Process & Inventory (tracking off -> check box to reveal review confirm!)
     await page.goto(`${base}/settings/fulfillment`);
     await expect(page.locator('[data-merchant-v2="m50-sales-process-form"]')).toBeVisible();
     for (const vp of viewports) {
@@ -316,10 +620,16 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
     await capture(page, info, "m50-sales-process", locale, "light", 390, 844, true);
     await capture(page, info, "m50-sales-process", locale, "dark", 390, 844, true);
 
+    // Reveal M50 inventory review confirmation checkbox so contrast JSON covers it!
+    const trackingToggle = page.locator('[data-merchant-v2="m50-sales-process-form"] input[type="checkbox"]').nth(1);
+    await trackingToggle.check();
+    await expect(page.locator('[data-merchant-v2="m50-inventory-review-confirm"]')).toBeVisible();
+
     await page.setViewportSize({ width: 390, height: 844 });
     for (const theme of ["light", "dark"] as const) {
       await verifyComputedTheme(page, theme);
       await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m50-fulfillment-method"]', { label: "m50 fulfillment chip", theme, locale, viewport: "390x844", required: 4.5 });
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m50-inventory-review-confirm"] span', { label: "m50 inventory review confirm", theme, locale, viewport: "390x844", required: 4.5 });
       await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m50-save-button"]', { label: "m50 save btn", theme, locale, viewport: "390x844", required: 4.5 });
     }
 
@@ -334,6 +644,11 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
         expect(sw, `preview ${locale} ${theme} ${vp.width}x${vp.height}`).toBeLessThanOrEqual(vp.width);
         responsiveMatrix.push({ screen: "m48-preview", locale, theme, viewport: `${vp.width}x${vp.height}`, scrollWidth: sw, ok: sw <= vp.width });
       }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const theme of ["light", "dark"] as const) {
+      await verifyComputedTheme(page, theme);
+      await sampleMandatory(page, contrastMandatory, '[data-merchant-v2="m48-store-preview"] h1, [data-merchant-v2="m48-store-preview"] h2', { label: "m48 preview heading", theme, locale, viewport: "390x844", required: 4.5 });
     }
     await capture(page, info, "m48-preview", locale, "light", 390, 844, true);
     await capture(page, info, "m48-preview", locale, "dark", 390, 844, true);
@@ -353,12 +668,13 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
     }
   }
 
-  // Viewer & Suspended checks
+  // Viewer & Suspended checks (including M47 upload disabled!)
   await page.context().clearCookies();
   await signIn(page, viewerEmail, "ar");
   await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
   await waitForHydratedForm(page);
   await expect(page.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
+  await expect(page.locator('[data-merchant-v2="m47-cover-field"] input[type="file"]')).toBeDisabled();
   await capture(page, info, "storefront-viewer", "ar", "dark", 390, 844);
 
   await page.context().clearCookies();
@@ -366,10 +682,11 @@ test("captures full Settings Hub, M44-M54 visual matrix, responsive JSON, WCAG c
   await page.goto(`/ar/app/stores/${suspendedStoreId}/settings/storefront`);
   await waitForHydratedForm(page);
   await expect(page.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
+  await expect(page.locator('[data-merchant-v2="m47-cover-field"] input[type="file"]')).toBeDisabled();
   await capture(page, info, "storefront-suspended", "ar", "dark", 390, 844);
 
   // Hard assertions preventing empty reports
-  expect(contrastMandatory.length).toBeGreaterThanOrEqual(40);
+  expect(contrastMandatory.length).toBeGreaterThanOrEqual(72);
   expect(contrastMandatory.every((m) => m.pass)).toBe(true);
   expect(responsiveMatrix.length).toBe(80);
   expect(responsiveMatrix.every((r) => r.ok)).toBe(true);

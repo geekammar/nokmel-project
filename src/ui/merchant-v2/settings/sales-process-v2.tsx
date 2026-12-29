@@ -276,7 +276,7 @@ export function SalesProcessV2({
               </p>
             ) : null}
             {inventoryTrackingEnabled ? (
-              <label className={styles.checkLabel}>
+              <label className={styles.checkLabel} data-merchant-v2="m50-inventory-review-confirm">
                 <input
                   type="checkbox"
                   className={styles.checkInput}

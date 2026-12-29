@@ -1,5 +1,7 @@
+import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
+import { channelConnections } from "@/db/schema";
 import { catalogCopy } from "@/i18n/catalog";
 import { dashboardCopy } from "@/i18n/dashboard";
 import { identityCopy } from "@/i18n/identity";
@@ -7,12 +9,17 @@ import { isLocale } from "@/i18n/locale";
 import { merchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import { myStoreCopy } from "@/i18n/my-store";
 import { getTelegramChannelStatus } from "@/modules/channels";
+import { storefrontPresentation } from "@/modules/channels/storefront-presentation";
 import { conversationsEnabled } from "@/modules/conversations";
 import { isMerchantWriter } from "@/modules/identity";
 import { mediaUploadsEnabled, usesScopedMediaPolicy } from "@/modules/media";
 import { getStoreSettings } from "@/modules/stores";
 import { MerchantLinkButton, MerchantNotice } from "@/ui/merchant-v2";
-import { SettingsHeadingV2, StorefrontSettingsV2 } from "@/ui/merchant-v2/settings";
+import {
+  SettingsHeadingV2,
+  StorefrontSettingsV2,
+  type SmartStorefrontEligibility,
+} from "@/ui/merchant-v2/settings";
 import settingsStyles from "@/ui/merchant-v2/settings/settings.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
@@ -31,7 +38,16 @@ export default async function MerchantStorefrontSettingsPage({
 
   let settings;
   let viewer: boolean;
-  let smartEligibility = { botLinked: false, smartEligible: false };
+  let smartEligibility: SmartStorefrontEligibility = {
+    botLinked: false,
+    inPilot: false,
+    recoveryReady: false,
+    richEligible: false,
+    widgetEligible: false,
+    richFlagEnabled: false,
+    widgetFlagEnabled: false,
+    readinessKnown: false,
+  };
   try {
     const [result, channel] = await Promise.all([
       getStoreSettings(db, principal, storeId),
@@ -39,16 +55,53 @@ export default async function MerchantStorefrontSettingsPage({
     ]);
     settings = result.settings;
     viewer = !isMerchantWriter(result.access.role);
-    const botId = channel.connection?.providerBotId ?? null;
+    const botId = channel.connection?.status === "active" ? channel.connection.providerBotId : null;
     const botLinked = channel.connection?.status === "active" && botId !== null;
     const pilotBots =
-      process.env.TELEGRAM_STOREFRONT_PILOT_BOT_IDS?.split(",").map((id) => id.trim()) ?? [];
-    const smartFeatureOn =
-      process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true" ||
-      process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
+      process.env.TELEGRAM_STOREFRONT_PILOT_BOT_IDS?.split(",").map((id) => id.trim()).filter(Boolean) ?? [];
+    const inPilot = botLinked && pilotBots.includes(botId!);
+    const richFlagEnabled = process.env.TELEGRAM_RICH_STOREFRONT_ENABLED === "true";
+    const widgetFlagEnabled = process.env.TELEGRAM_QUANTITY_WIDGET_ENABLED === "true";
+
+    let recoveryReady = false;
+    let readinessKnown = true;
+    if (botLinked && channel.connection?.id) {
+      try {
+        const [conn] = await db
+          .select({ classicCommandsReady: channelConnections.classicCommandsReady })
+          .from(channelConnections)
+          .where(
+            and(
+              eq(channelConnections.id, channel.connection.id),
+              eq(channelConnections.storeId, storeId),
+            ),
+          )
+          .limit(1);
+        if (conn) {
+          recoveryReady = conn.classicCommandsReady;
+        } else {
+          readinessKnown = false;
+        }
+      } catch {
+        readinessKnown = false;
+      }
+    }
+
+    const presentation = storefrontPresentation({
+      merchantMode: "smart",
+      buyerClassic: false,
+      botId,
+      recoveryReady,
+    });
     smartEligibility = {
       botLinked,
-      smartEligible: botLinked && pilotBots.includes(botId) && smartFeatureOn,
+      inPilot,
+      recoveryReady,
+      richEligible: readinessKnown && presentation.rich,
+      widgetEligible: readinessKnown && presentation.widget,
+      richFlagEnabled,
+      widgetFlagEnabled,
+      readinessKnown,
     };
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {

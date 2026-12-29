@@ -63,6 +63,10 @@ if (catalogDatabaseUrl) {
       RENDER_GIT_COMMIT: "a".repeat(40),
       MEDIA_UPLOAD_MODE: "database-staging",
       MEDIA_STAGING_APPROVED: "true",
+      // Isolated synthetic pilot bot ID for M51 Smart eligibility browser verification only.
+      TELEGRAM_STOREFRONT_PILOT_BOT_IDS: "999999000001",
+      TELEGRAM_RICH_STOREFRONT_ENABLED: "true",
+      TELEGRAM_QUANTITY_WIDGET_ENABLED: "true",
       NOKMEL_E2E: "1",
     },
     reuseExistingServer: false,
