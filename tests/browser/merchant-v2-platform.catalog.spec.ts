@@ -97,6 +97,9 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   // M83: Native install prompt single-consumption & dismissal note
   // ------------------------------------------------------------------
   await page.locator('[data-merchant-v2="account-trigger"]').click();
+  // Wait until MerchantPlatform hydrates and registers beforeinstallprompt.
+  const anyInstallBtn = page.locator('[data-merchant-v2="install-help-button"], [data-merchant-v2="install-native-button"]');
+  await expect(anyInstallBtn.first()).toBeVisible();
   await page.evaluate(() => {
     const ev = Object.assign(new Event("beforeinstallprompt", { cancelable: true }), {
       prompt: async () => { document.body.dataset.installPromptCalls = String(Number(document.body.dataset.installPromptCalls ?? 0) + 1); },
@@ -160,8 +163,13 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   // ------------------------------------------------------------------
   await page.goto(`${storePath}/settings/storefront`);
   await expect(page.locator("#store-name-en")).toBeEditable();
+  // Ensure React hydration (and MerchantPlatform online listener) finished.
+  await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
+    .some((key) => key.startsWith("__reactProps$")));
   await page.route(/\/api\/auth\/merchant-access\?storeId=/, (route) => route.fulfill({ status: 503 }));
+  const shieldAccessRes = page.waitForResponse((res) => res.url().includes("/api/auth/merchant-access") && res.status() === 503);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await shieldAccessRes;
   const shield = page.locator('[data-merchant-v2="m86-resume-unverified"]');
   await expect(shield).toBeVisible();
   await expect(page.locator("#store-name-en")).toBeHidden();
@@ -180,7 +188,11 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.unroute(/\/api\/auth\/merchant-access\?storeId=/);
+  const retryAccessRes = page.waitForResponse((res) => res.url().includes("/api/auth/merchant-access") && res.status() === 204);
+  const retryHealthRes = page.waitForResponse("**/api/healthz");
   await page.locator('[data-merchant-v2="m86-retry-access"]').click();
+  await Promise.all([retryAccessRes, retryHealthRes]);
+  await expect(page.locator('[data-merchant-v2="m86-resume-checking"]')).toHaveCount(0);
   await expect(page.locator("#store-name-en")).toBeVisible();
 
   // ------------------------------------------------------------------
@@ -249,6 +261,7 @@ test("07B M83–M90: Install UX, Offline, Resume Shield, Safe Update Sheet, Pend
   // M90: Real production route empty / no-search-results check (Products)
   // ------------------------------------------------------------------
   await page.goto(`${storePath.replace("/ar/", "/en/")}/products?q=NONEXISTENT_QUERY_XYZ_07B`);
+  await expect(page.locator("main")).toBeVisible();
   await settleMerchantTheme(page, "light");
   await page.screenshot({ path: info.outputPath("m90-no-search-results-en-390x844-light.png"), fullPage: true });
   await settleMerchantTheme(page, "dark");
