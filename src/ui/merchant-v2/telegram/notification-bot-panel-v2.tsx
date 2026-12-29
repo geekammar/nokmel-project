@@ -5,8 +5,9 @@ import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { myStoreCopy } from "@/i18n/my-store";
 import type { NotificationsCopy } from "@/i18n/notifications";
-import { getJson, postJson } from "@/ui/api";
+import { ApiClientError, getJson, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
+import { useMerchantOnline } from "@/ui/merchant-online";
 import { openTelegramBot } from "@/ui/telegram-bot-link";
 import {
   MerchantBottomSheet,
@@ -16,6 +17,7 @@ import {
   MerchantStatusBadge,
 } from "../index";
 import { ManagedBotPanelV2 } from "./managed-bot-panel-v2";
+import { classifyTelegramErrorCode, type SheetOutcome } from "./recovery";
 import type { AssistantOverviewDto } from "./types";
 import styles from "./telegram.module.css";
 
@@ -25,9 +27,18 @@ type PendingAction =
   | "confirm"
   | "test"
   | "disconnect"
+  | "check_sheet"
   | `recover:${string}`;
 
 type ReadState = "current" | "checking" | "stale";
+
+type DisconnectIntent = { botId: string; generation: number };
+type RotateIntent = { botId: string; generation: number; attemptId: string | null };
+type RecoverIntent = {
+  eventId: string;
+  targetId: string;
+  targetGeneration: number;
+};
 
 const OVERVIEW_POLL_MS = 4_000;
 const OVERVIEW_TIMEOUT_MS = 15_000;
@@ -38,17 +49,18 @@ function newKey(): string {
 
 /**
  * M79 / M80 / M82 — Merchant Assistant panel (independent from Store Bot).
- * - Keeps exact server readiness truth, never claiming success green for `ready`
- *   or tested/read evidence; uses `.state-message-info` / `.state-message-warning`.
- * - Separates read failures (`readState === "stale"` -> `actionsBlocked`) from send failures.
- * - Persists `operationKey` in refs before sending so uncertain retries never rotate keys silently.
- * - Disconnect, legacy token rotation, and `unknown` event recovery use accessible Bottom Sheets.
- * - Displays honest conversation destination summary without duplicating ConversationPairingV2 actions.
+ * - Keeps exact server readiness truth (`state-message-info` / `state-message-warning`, never success green).
+ * - Syncs live overview & readState to M73 Hub without page reloads or clobbering drafts/keys.
+ * - Offline blocks all mutations via `useMerchantOnline()`; reconnect triggers read-only GET only.
+ * - In-sheet read-only `Check status now` inside Disconnect, Rotate, and Unknown Recovery Sheets
+ *   verifies intent before allowing replay with the exact same `operationKey`.
+ * - Enforces M82 `hasActiveTarget` recovery eligibility matching `recoverNotificationEvent`.
  */
 export function NotificationBotPanelV2({
   storeId,
   locale,
   initialOverview,
+  refreshNonce = 0,
   showDeliveryDetails = false,
   conversationSettings,
   csrf,
@@ -58,12 +70,16 @@ export function NotificationBotPanelV2({
   approved,
   disabled,
   managed,
+  manualSetupAllowed,
   owner,
   disconnectAllowed,
+  onOverviewChange,
+  onReadStateChange,
 }: {
   storeId: string;
   locale: Locale;
   initialOverview: AssistantOverviewDto;
+  refreshNonce?: number;
   showDeliveryDetails?: boolean;
   conversationSettings?: ReactNode;
   csrf: string;
@@ -73,25 +89,41 @@ export function NotificationBotPanelV2({
   approved: boolean;
   disabled: boolean;
   managed: boolean;
+  manualSetupAllowed: boolean;
   owner: boolean;
   disconnectAllowed: boolean;
+  onOverviewChange?: (overview: AssistantOverviewDto) => void;
+  onReadStateChange?: (state: ReadState) => void;
 }) {
+  const online = useMerchantOnline();
   const [overview, setOverview] = useState(initialOverview);
   const initialOverviewRef = useRef(initialOverview);
+  const lastRefreshNonceRef = useRef(refreshNonce);
+  const prevOnlineRef = useRef(online);
+
   const [token, setToken] = useState("");
+  const [setupUncertain, setSetupUncertain] = useState(false);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tokenMissing, setTokenMissing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Sheet open & recovery outcome states
   const [rotateOpen, setRotateOpen] = useState(false);
-  const [rotateError, setRotateError] = useState<string | null>(null);
+  const [rotateOutcome, setRotateOutcome] = useState<SheetOutcome | null>(null);
+  const [rotateVerifiedRetry, setRotateVerifiedRetry] = useState(false);
+
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const [disconnectOutcome, setDisconnectOutcome] = useState<SheetOutcome | null>(null);
+  const [disconnectVerifiedRetry, setDisconnectVerifiedRetry] = useState(false);
+
   const [unknownRecoverEvent, setUnknownRecoverEvent] = useState<{
     id: string;
     label: string;
   } | null>(null);
-  const [unknownRecoverError, setUnknownRecoverError] = useState<string | null>(null);
+  const [unknownRecoverOutcome, setUnknownRecoverOutcome] = useState<SheetOutcome | null>(null);
+  const [unknownRecoverVerifiedRetry, setUnknownRecoverVerifiedRetry] = useState(false);
+
   const [readState, setReadState] = useState<ReadState>("current");
   const [resumeLink, setResumeLink] = useState<{ attemptId: string; url: string } | null>(null);
   const [resumeRetry, setResumeRetry] = useState(0);
@@ -107,12 +139,37 @@ export function NotificationBotPanelV2({
   const disconnectKeyRef = useRef<string>(newKey());
   const recoverKeysRef = useRef<Record<string, string>>({});
 
+  // Captured intents for in-sheet recovery verification
+  const disconnectIntentRef = useRef<DisconnectIntent | null>(null);
+  const rotateIntentRef = useRef<RotateIntent | null>(null);
+  const recoverIntentRef = useRef<RecoverIntent | null>(null);
+
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
   const storeIdRef = useRef(storeId);
   const fenceRef = useRef(0);
   const readSeqRef = useRef(0);
   const inflightRef = useRef(false);
   const pendingRef = useRef(false);
+  const onOverviewChangeRef = useRef(onOverviewChange);
+  const onReadStateChangeRef = useRef(onReadStateChange);
+
+  useEffect(() => {
+    onOverviewChangeRef.current = onOverviewChange;
+  }, [onOverviewChange]);
+  useEffect(() => {
+    onReadStateChangeRef.current = onReadStateChange;
+  }, [onReadStateChange]);
+
+  const setSyncedReadState = useCallback((next: ReadState) => {
+    setReadState(next);
+    onReadStateChangeRef.current?.(next);
+  }, []);
+
+  const setSyncedOverview = useCallback((next: AssistantOverviewDto) => {
+    setOverview(next);
+    onOverviewChangeRef.current?.(next);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -135,13 +192,13 @@ export function NotificationBotPanelV2({
       if (seq !== readSeqRef.current) return;
       if (fence !== fenceRef.current) return;
       if (next?.readiness) {
-        setOverview(next);
-        setReadState("current");
+        setSyncedOverview(next);
+        setSyncedReadState("current");
       } else {
-        setReadState("stale");
+        setSyncedReadState("stale");
       }
     },
-    [],
+    [setSyncedOverview, setSyncedReadState],
   );
 
   const readOnce = useCallback(async () => {
@@ -188,11 +245,28 @@ export function NotificationBotPanelV2({
     scheduleRead();
   }, [initialOverview, scheduleRead]);
 
+  // Read-only overview refresh triggered by ConversationPairingV2 (zero page reload).
+  useEffect(() => {
+    if (lastRefreshNonceRef.current === refreshNonce) return;
+    lastRefreshNonceRef.current = refreshNonce;
+    fenceRef.current += 1;
+    scheduleRead();
+  }, [refreshNonce, scheduleRead]);
+
+  // On reconnect: trigger read-only overview refresh, NEVER auto-mutate.
+  useEffect(() => {
+    if (!prevOnlineRef.current && online) {
+      scheduleRead();
+    }
+    prevOnlineRef.current = online;
+  }, [online, scheduleRead]);
+
   const bot = overview.bot;
   const settingsCopy = myStoreCopy[locale];
   const attempt = overview.attempt;
   const readiness = overview.readiness;
   const active = bot?.status === "active";
+  const hasActiveTarget = Boolean(overview.target?.active);
   const polling =
     attempt?.state === "awaiting_telegram" || attempt?.state === "candidate_recorded";
   const testOutcome = readiness.testEvidence.outcome;
@@ -231,19 +305,20 @@ export function NotificationBotPanelV2({
       : copy.stateHelp[connectionState];
 
   const actionsBlocked = readState !== "current";
+  const anySheetOpen = disconnectOpen || rotateOpen || unknownRecoverEvent !== null;
 
   useEffect(() => {
-    if (!polling || disabled || !approved) return;
+    if (!polling || disabled || !approved || anySheetOpen) return;
     const timer = window.setInterval(() => {
-      scheduleRead();
+      if (navigator.onLine) scheduleRead();
     }, OVERVIEW_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [polling, disabled, approved, scheduleRead]);
+  }, [polling, disabled, approved, anySheetOpen, scheduleRead]);
 
   useEffect(() => {
     if (disabled || !approved) return;
     const resume = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
       scheduleRead();
     };
     window.addEventListener("focus", resume);
@@ -260,29 +335,160 @@ export function NotificationBotPanelV2({
 
   function applyMutationResult(partial?: Pick<AssistantOverviewDto, "bot" | "attempt">) {
     fenceRef.current += 1;
-    setReadState("checking");
-    if (partial) setOverview((current) => ({ ...current, ...partial }));
+    setSyncedReadState("checking");
+    if (partial) {
+      setOverview((current) => {
+        const next = { ...current, ...partial };
+        onOverviewChangeRef.current?.(next);
+        return next;
+      });
+    }
   }
 
   function retryRead() {
-    if (readState === "checking") return;
-    setReadState("checking");
+    if (!online || readState === "checking") return;
+    setSyncedReadState("checking");
     scheduleRead();
+  }
+
+  // Dedicated read-only GET /notifications check executed directly inside open Sheets.
+  // Never issues any POST mutation.
+  async function fetchFreshOverviewInSheet(): Promise<AssistantOverviewDto | null> {
+    if (!online || busyRef.current) return null;
+    busyRef.current = true;
+    const fence = ++fenceRef.current;
+    const seq = ++readSeqRef.current;
+    setPending("check_sheet");
+    setSyncedReadState("checking");
+    try {
+      const payload = await getJson<{ overview: AssistantOverviewDto }>(
+        `/api/stores/${storeId}/notifications`,
+        { timeoutMs: OVERVIEW_TIMEOUT_MS },
+      );
+      if (!mountedRef.current || fence !== fenceRef.current || seq !== readSeqRef.current) return null;
+      setSyncedOverview(payload.overview);
+      setSyncedReadState("current");
+      return payload.overview;
+    } catch {
+      if (mountedRef.current && fence === fenceRef.current) {
+        setSyncedReadState("stale");
+      }
+      return null;
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPending(null);
+    }
+  }
+
+  async function checkDisconnectInSheet() {
+    const fresh = await fetchFreshOverviewInSheet();
+    if (!fresh) {
+      setDisconnectVerifiedRetry(false);
+      setDisconnectOutcome({ kind: "uncertain", message: copy.verifyUnavailableDetail });
+      return;
+    }
+    const intent = disconnectIntentRef.current;
+    if (!fresh.bot || fresh.bot.status === "revoked") {
+      disconnectKeyRef.current = newKey();
+      setDisconnectVerifiedRetry(false);
+      setDisconnectOutcome({ kind: "completed", message: v2Copy.completedAssistantDisconnected });
+      setNotice(v2Copy.assistantDisconnectedNote);
+      return;
+    }
+    if (!intent || fresh.bot.id !== intent.botId || fresh.bot.generation !== intent.generation) {
+      setDisconnectVerifiedRetry(false);
+      setDisconnectOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
+      return;
+    }
+    setDisconnectVerifiedRetry(true);
+    setDisconnectOutcome({ kind: "uncertain", message: v2Copy.retrySameKeyNote });
+  }
+
+  async function checkRotateInSheet() {
+    const fresh = await fetchFreshOverviewInSheet();
+    if (!fresh) {
+      setRotateVerifiedRetry(false);
+      setRotateOutcome({ kind: "uncertain", message: copy.verifyUnavailableDetail });
+      return;
+    }
+    const intent = rotateIntentRef.current;
+    if (!intent || !fresh.bot) {
+      setRotateVerifiedRetry(false);
+      setRotateOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
+      return;
+    }
+    if (
+      fresh.bot.generation !== intent.generation ||
+      (fresh.attempt?.id ?? null) !== intent.attemptId
+    ) {
+      rotateKeyRef.current = newKey();
+      setToken("");
+      setRotateVerifiedRetry(false);
+      setRotateOutcome({ kind: "completed", message: v2Copy.completedRotateObserved });
+      return;
+    }
+    setRotateVerifiedRetry(true);
+    setRotateOutcome({ kind: "uncertain", message: v2Copy.retrySameKeyNote });
+  }
+
+  async function checkRecoverInSheet() {
+    const fresh = await fetchFreshOverviewInSheet();
+    if (!fresh) {
+      setUnknownRecoverVerifiedRetry(false);
+      setUnknownRecoverOutcome({ kind: "uncertain", message: copy.verifyUnavailableDetail });
+      return;
+    }
+    const intent = recoverIntentRef.current;
+    if (!intent) {
+      setUnknownRecoverVerifiedRetry(false);
+      setUnknownRecoverOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
+      return;
+    }
+    const freshEvent = fresh.events.find((entry) => entry.id === intent.eventId);
+    if (!freshEvent) {
+      setUnknownRecoverVerifiedRetry(false);
+      setUnknownRecoverOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
+      return;
+    }
+    if (["pending", "processing", "sent"].includes(freshEvent.status)) {
+      delete recoverKeysRef.current[intent.eventId];
+      setUnknownRecoverVerifiedRetry(false);
+      setUnknownRecoverOutcome({ kind: "completed", message: v2Copy.completedRecoverObserved });
+      return;
+    }
+    if (
+      freshEvent.status !== "unknown" ||
+      !fresh.target?.active ||
+      fresh.target.id !== intent.targetId ||
+      fresh.target.generation !== intent.targetGeneration
+    ) {
+      setUnknownRecoverVerifiedRetry(false);
+      setUnknownRecoverOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
+      return;
+    }
+    setUnknownRecoverVerifiedRetry(true);
+    setUnknownRecoverOutcome({ kind: "uncertain", message: v2Copy.retrySameKeyNote });
   }
 
   async function startSetup(event: FormEvent<HTMLFormElement>, rotate: boolean) {
     event.preventDefault();
-    if (disabled || pending || actionsBlocked) return;
+    if (!online || disabled || pending || busyRef.current || !manualSetupAllowed) return;
+    if (!rotate && actionsBlocked) return;
+    if (rotate && rotateOutcome && !rotateVerifiedRetry) return;
     if (!token.trim()) {
       setTokenMissing(true);
       setNotice(null);
-      if (rotate) setRotateError(copy.tokenRequired);
+      if (rotate) setRotateOutcome({ kind: "definite", message: copy.tokenRequired });
       else setError(copy.tokenRequired);
       return;
     }
+    busyRef.current = true;
     setPending(rotate ? "rotate" : "setup");
     setError(null);
-    if (rotate) setRotateError(null);
+    if (rotate) {
+      setRotateOutcome(null);
+      setRotateVerifiedRetry(false);
+    }
     setNotice(null);
     const operationKey = rotate ? rotateKeyRef.current : setupKeyRef.current;
     try {
@@ -297,17 +503,26 @@ export function NotificationBotPanelV2({
       );
       applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       setToken("");
+      setSetupUncertain(false);
       setRotateOpen(false);
-      setRotateError(null);
+      setRotateOutcome(null);
+      rotateIntentRef.current = null;
       if (rotate) rotateKeyRef.current = newKey();
       else setupKeyRef.current = newKey();
       scheduleRead();
     } catch (caught) {
       fenceRef.current += 1;
-      setReadState("stale");
-      if (rotate) setRotateError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
-      else fail(caught);
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      const kind = classifyTelegramErrorCode(code);
+      if (kind === "uncertain") setSyncedReadState("stale");
+      if (rotate) {
+        setRotateOutcome({ kind, message: errorMessage(errors, code) });
+      } else {
+        setSetupUncertain(kind === "uncertain");
+        fail(caught);
+      }
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
@@ -323,7 +538,7 @@ export function NotificationBotPanelV2({
       : null;
 
   useEffect(() => {
-    if (!resumableId) return;
+    if (!resumableId || !online) return;
     let disposed = false;
     void postJson<{ deepLink: string | null }>(
       `/api/stores/${storeId}/managed-bots/merchant`,
@@ -339,10 +554,11 @@ export function NotificationBotPanelV2({
     return () => {
       disposed = true;
     };
-  }, [resumableId, storeId, csrf, resumeRetry]);
+  }, [resumableId, storeId, csrf, resumeRetry, online]);
 
   async function confirm() {
-    if (!attempt || !bot || pending || actionsBlocked) return;
+    if (!online || !attempt || !bot || pending || busyRef.current || actionsBlocked) return;
+    busyRef.current = true;
     setPending("confirm");
     setError(null);
     setNotice(null);
@@ -365,15 +581,17 @@ export function NotificationBotPanelV2({
       scheduleRead();
     } catch (caught) {
       fenceRef.current += 1;
-      setReadState("stale");
+      setSyncedReadState("stale");
       fail(caught);
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
 
   async function sendTest() {
-    if (disabled || pending || actionsBlocked || !active || !bot?.botUsername) return;
+    if (!online || disabled || pending || busyRef.current || actionsBlocked || !active || !bot?.botUsername) return;
+    busyRef.current = true;
     setPending("test");
     setError(null);
     setNotice(null);
@@ -398,17 +616,30 @@ export function NotificationBotPanelV2({
       scheduleRead();
     } catch (caught) {
       fenceRef.current += 1;
-      setReadState("stale");
+      setSyncedReadState("stale");
       fail(caught);
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
 
+  function openDisconnectSheet() {
+    if (!bot || !disconnectAllowed || actionsBlocked || !online) return;
+    disconnectIntentRef.current = { botId: bot.id, generation: bot.generation };
+    setDisconnectOutcome(null);
+    setDisconnectVerifiedRetry(false);
+    setDisconnectOpen(true);
+  }
+
   async function performDisconnect() {
-    if (pending || actionsBlocked || !bot || !disconnectAllowed) return;
+    if (!online || pending || busyRef.current || !bot || !disconnectAllowed) return;
+    if (disconnectOutcome && !disconnectVerifiedRetry) return;
+    if (!disconnectOutcome && actionsBlocked) return;
+    busyRef.current = true;
     setPending("disconnect");
-    setDisconnectError(null);
+    setDisconnectOutcome(null);
+    setDisconnectVerifiedRetry(false);
     setError(null);
     setNotice(null);
     const operationKey = disconnectKeyRef.current;
@@ -420,24 +651,34 @@ export function NotificationBotPanelV2({
       );
       applyMutationResult();
       disconnectKeyRef.current = newKey();
+      disconnectIntentRef.current = null;
       setDisconnectOpen(false);
       setNotice(v2Copy.assistantDisconnectedNote);
       scheduleRead();
     } catch (caught) {
       fenceRef.current += 1;
-      setReadState("stale");
-      setDisconnectError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      const kind = classifyTelegramErrorCode(code);
+      if (kind === "uncertain") setSyncedReadState("stale");
+      setDisconnectOutcome({ kind, message: errorMessage(errors, code) });
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
 
   async function recover(eventId: string, isUnknownSheet = false) {
-    if (pending || actionsBlocked) return;
+    if (!online || pending || busyRef.current) return;
+    if (isUnknownSheet && unknownRecoverOutcome && !unknownRecoverVerifiedRetry) return;
+    if (!isUnknownSheet && actionsBlocked) return;
+    busyRef.current = true;
     setPending(`recover:${eventId}`);
     setError(null);
     setNotice(null);
-    if (isUnknownSheet) setUnknownRecoverError(null);
+    if (isUnknownSheet) {
+      setUnknownRecoverOutcome(null);
+      setUnknownRecoverVerifiedRetry(false);
+    }
     const operationKey = (recoverKeysRef.current[eventId] ??= newKey());
     try {
       await postJson(
@@ -447,15 +688,21 @@ export function NotificationBotPanelV2({
       );
       applyMutationResult();
       delete recoverKeysRef.current[eventId];
-      if (isUnknownSheet) setUnknownRecoverEvent(null);
+      if (isUnknownSheet) {
+        recoverIntentRef.current = null;
+        setUnknownRecoverEvent(null);
+      }
       scheduleRead();
     } catch (caught) {
       fenceRef.current += 1;
-      setReadState("stale");
-      const msg = errorMessage(errors, caught instanceof Error ? caught.message : "internal");
-      if (isUnknownSheet) setUnknownRecoverError(msg);
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      const kind = classifyTelegramErrorCode(code);
+      if (kind === "uncertain") setSyncedReadState("stale");
+      const msg = errorMessage(errors, code);
+      if (isUnknownSheet) setUnknownRecoverOutcome({ kind, message: msg });
       else setError(msg);
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
@@ -501,8 +748,36 @@ export function NotificationBotPanelV2({
   };
 
   const managedPanelVisible = !disabled && managed && approved && owner && !active && !polling;
-  const canDisconnect = (!managed || owner) && disconnectAllowed;
+  const canDisconnect = disconnectAllowed;
   const showDisconnectBlockedNote = (!managed || owner) && active && !disabled && !disconnectAllowed;
+  const canRotateLegacy = !managed && manualSetupAllowed && approved && active;
+
+  const disconnectConfirmDisabled =
+    !online ||
+    pending !== null ||
+    disconnectOutcome?.kind === "completed" ||
+    disconnectOutcome?.kind === "changed" ||
+    disconnectOutcome?.kind === "definite" ||
+    (disconnectOutcome?.kind === "uncertain" && !disconnectVerifiedRetry) ||
+    (!disconnectOutcome && actionsBlocked);
+
+  const rotateConfirmDisabled =
+    !online ||
+    pending !== null ||
+    rotateOutcome?.kind === "completed" ||
+    rotateOutcome?.kind === "changed" ||
+    (rotateOutcome?.kind === "uncertain" && !rotateVerifiedRetry) ||
+    (!rotateOutcome && actionsBlocked);
+
+  const unknownConfirmDisabled =
+    !online ||
+    pending !== null ||
+    !unknownRecoverEvent ||
+    unknownRecoverOutcome?.kind === "completed" ||
+    unknownRecoverOutcome?.kind === "changed" ||
+    unknownRecoverOutcome?.kind === "definite" ||
+    (unknownRecoverOutcome?.kind === "uncertain" && !unknownRecoverVerifiedRetry) ||
+    (!unknownRecoverOutcome && actionsBlocked);
 
   return (
     <section
@@ -562,7 +837,7 @@ export function NotificationBotPanelV2({
               type="button"
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
               onClick={retryRead}
-              disabled={readState === "checking"}
+              disabled={!online || readState === "checking"}
               aria-busy={readState === "checking" ? true : undefined}
             >
               <MerchantIcon name="refresh" size={16} />
@@ -600,6 +875,7 @@ export function NotificationBotPanelV2({
               locale={locale}
               errors={errors}
               v2Copy={v2Copy}
+              onAttemptChange={() => scheduleRead()}
             />
           ) : null}
 
@@ -620,7 +896,7 @@ export function NotificationBotPanelV2({
                       className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                       type="button"
                       onClick={confirm}
-                      disabled={pending !== null || actionsBlocked}
+                      disabled={!online || pending !== null || actionsBlocked}
                     >
                       {pending === "confirm" ? copy.confirming : copy.confirm}
                     </button>
@@ -638,7 +914,7 @@ export function NotificationBotPanelV2({
                           type="button"
                           className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                           onClick={() => openTelegramBot(resumeLink.url)}
-                          disabled={pending !== null || actionsBlocked}
+                          disabled={!online || pending !== null || actionsBlocked}
                         >
                           <MerchantIcon name="externalLink" size={16} />
                           <span>{copy.openTelegram}</span>
@@ -648,7 +924,7 @@ export function NotificationBotPanelV2({
                           type="button"
                           className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                           onClick={() => setResumeRetry((value) => value + 1)}
-                          disabled={pending !== null || actionsBlocked}
+                          disabled={!online || pending !== null || actionsBlocked}
                         >
                           <MerchantIcon name="refresh" size={16} />
                           <span>{copy.retry}</span>
@@ -678,11 +954,11 @@ export function NotificationBotPanelV2({
                 <p className={`form-error ${styles.legacyNoticeOverride}`} data-tone="error">
                   {copy.ambiguous}
                 </p>
-              ) : attempt.state === "superseded" ? (
+              ) : (
                 <p className={`form-notice ${styles.legacyNoticeOverride}`} data-tone="warning">
                   {copy.superseded}
                 </p>
-              ) : null}
+              )}
 
               {expires && attempt.state !== "confirmed" ? (
                 <p className={`form-note ${styles.mutedText}`}>
@@ -694,7 +970,7 @@ export function NotificationBotPanelV2({
 
           {active ? (
             <div className={styles.stateStack} data-merchant-v2="m80-assistant-actions">
-              <div className={styles.hubCardMeta}>
+              <div className={styles.hubCardMeta} data-merchant-v2={`m80-test-badge-${testOutcome}`}>
                 <MerchantStatusBadge
                   tone={testOutcome === "current" ? "info" : "warning"}
                   icon={testOutcome === "current" ? "checkCircle" : "warning"}
@@ -724,22 +1000,30 @@ export function NotificationBotPanelV2({
                     className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                     type="button"
                     onClick={sendTest}
-                    disabled={pending !== null || actionsBlocked}
+                    disabled={!online || pending !== null || actionsBlocked}
                   >
                     {pending === "test" ? copy.testing : copy.test}
                   </button>
                 ) : null}
-                {!managed && approved ? (
+                {canRotateLegacy ? (
                   <button
                     className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                     type="button"
                     onClick={() => {
+                      if (!bot) return;
+                      rotateIntentRef.current = {
+                        botId: bot.id,
+                        generation: bot.generation,
+                        attemptId: attempt?.id ?? null,
+                      };
                       setTokenMissing(false);
-                      setRotateError(null);
+                      setRotateOutcome(null);
+                      setRotateVerifiedRetry(false);
                       setError(null);
                       setRotateOpen(true);
                     }}
-                    disabled={pending !== null || actionsBlocked}
+                    disabled={!online || pending !== null || actionsBlocked}
+                    data-merchant-v2="m80-rotate-trigger"
                   >
                     {copy.rotateTitle}
                   </button>
@@ -748,11 +1032,8 @@ export function NotificationBotPanelV2({
                   <button
                     className={`button button-secondary ${styles.actionBtn} ${styles.actionDestructive}`}
                     type="button"
-                    onClick={() => {
-                      setDisconnectError(null);
-                      setDisconnectOpen(true);
-                    }}
-                    disabled={pending !== null || actionsBlocked}
+                    onClick={openDisconnectSheet}
+                    disabled={!online || pending !== null || actionsBlocked}
                     data-merchant-v2="m80-disconnect-trigger"
                   >
                     <MerchantIcon name="unlink" size={16} />
@@ -768,7 +1049,7 @@ export function NotificationBotPanelV2({
             </div>
           ) : null}
 
-          {!managed && !active && !attempt ? (
+          {!managed && manualSetupAllowed && !active && !attempt ? (
             <form
               className={`form-card form-card-flat ${styles.formBlock}`}
               onSubmit={(event) => startSetup(event, false)}
@@ -789,6 +1070,7 @@ export function NotificationBotPanelV2({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  disabled={!online || pending === "setup" || setupUncertain}
                   aria-invalid={tokenMissing ? true : undefined}
                   value={token}
                   onChange={(event) => {
@@ -803,15 +1085,35 @@ export function NotificationBotPanelV2({
                 <button
                   className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                   type="submit"
-                  disabled={pending !== null || actionsBlocked}
+                  disabled={!online || pending !== null || actionsBlocked}
                 >
                   {pending === "setup" ? copy.creating : copy.create}
                 </button>
+                {setupUncertain ? (
+                  <button
+                    type="button"
+                    className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                    disabled={pending !== null}
+                    onClick={() => {
+                      setToken("");
+                      setSetupUncertain(false);
+                      setupKeyRef.current = newKey();
+                      setError(null);
+                    }}
+                  >
+                    {v2Copy.resetTokenDraft}
+                  </button>
+                ) : null}
               </div>
             </form>
+          ) : !managed && !manualSetupAllowed && !active && !attempt ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="info" icon="lock">
+              {v2Copy.legacySetupUnavailableNote}
+            </MerchantNotice>
           ) : null}
 
           {!managed &&
+          manualSetupAllowed &&
           !active &&
           attempt &&
           ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
@@ -834,6 +1136,7 @@ export function NotificationBotPanelV2({
                   spellCheck={false}
                   maxLength={200}
                   required
+                  disabled={!online || pending === "setup" || setupUncertain}
                   aria-invalid={tokenMissing ? true : undefined}
                   value={token}
                   onChange={(event) => {
@@ -847,7 +1150,7 @@ export function NotificationBotPanelV2({
                 <button
                   className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                   type="submit"
-                  disabled={pending !== null || actionsBlocked}
+                  disabled={!online || pending !== null || actionsBlocked}
                 >
                   {pending === "setup" ? copy.creating : copy.create}
                 </button>
@@ -895,12 +1198,13 @@ export function NotificationBotPanelV2({
         </div>
       ) : null}
 
-      {notice ? (
+      {/* Suppress duplicate outer errors/notices while an action Sheet is open */}
+      {notice && !anySheetOpen ? (
         <MerchantNotice className={styles.noticeIsolate} tone="info">
           {notice}
         </MerchantNotice>
       ) : null}
-      {error ? (
+      {error && !anySheetOpen ? (
         <MerchantNotice className={styles.noticeIsolate} tone="error">
           {error}
         </MerchantNotice>
@@ -1040,7 +1344,9 @@ export function NotificationBotPanelV2({
               <ul className={`entity-list notification-events ${styles.eventList}`}>
                 {overview.events.map((event) => {
                   const eventTitle = copy.eventTypes[event.eventType] ?? event.eventType;
-                  const canRecover = recoverable.has(event.status) && !disabled;
+                  const statusEligible = recoverable.has(event.status) && !disabled;
+                  // Contract parity: recoverNotificationEvent requires an active merchant target.
+                  const canRecover = statusEligible && hasActiveTarget;
                   return (
                     <li
                       key={event.id}
@@ -1075,7 +1381,11 @@ export function NotificationBotPanelV2({
                         ) : null}
                       </div>
 
-                      {canRecover ? (
+                      {statusEligible && !hasActiveTarget ? (
+                        <p className={styles.mutedText} data-merchant-v2="m82-target-inactive-note">
+                          {v2Copy.deliveryTargetInactiveHint}
+                        </p>
+                      ) : canRecover ? (
                         <div className={styles.stateStack}>
                           {event.status === "unknown" ? (
                             <p className={`form-note ${styles.mutedText}`}>
@@ -1087,8 +1397,14 @@ export function NotificationBotPanelV2({
                               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                               type="button"
                               onClick={() => {
-                                if (event.status === "unknown") {
-                                  setUnknownRecoverError(null);
+                                if (event.status === "unknown" && overview.target) {
+                                  recoverIntentRef.current = {
+                                    eventId: event.id,
+                                    targetId: overview.target.id,
+                                    targetGeneration: overview.target.generation,
+                                  };
+                                  setUnknownRecoverOutcome(null);
+                                  setUnknownRecoverVerifiedRetry(false);
                                   setUnknownRecoverEvent({
                                     id: event.id,
                                     label: `${eventTitle} — ${event.orderNumber ?? event.aggregateId}`,
@@ -1097,7 +1413,7 @@ export function NotificationBotPanelV2({
                                   void recover(event.id, false);
                                 }
                               }}
-                              disabled={pending !== null || actionsBlocked}
+                              disabled={!online || pending !== null || actionsBlocked}
                               data-merchant-v2={`m82-recover-${event.status}`}
                             >
                               {pending === `recover:${event.id}` ? copy.recovering : copy.recover}
@@ -1118,41 +1434,82 @@ export function NotificationBotPanelV2({
       <MerchantBottomSheet
         open={disconnectOpen}
         onClose={() => {
-          if (pending === "disconnect") return;
+          if (pending === "disconnect" || pending === "check_sheet") return;
           setDisconnectOpen(false);
         }}
         title={v2Copy.disconnectTitleAssistant}
         closeLabel={v2Copy.closeLabel}
         footer={
           <div className={styles.sheetFooterRow}>
+            {disconnectOutcome?.kind === "uncertain" ? (
+              <MerchantButton
+                variant="secondary"
+                disabled={!online || pending !== null}
+                loading={pending === "check_sheet"}
+                onClick={() => void checkDisconnectInSheet()}
+                data-merchant-v2="m80-disconnect-check-status"
+              >
+                {pending === "check_sheet" ? v2Copy.checkingStatusInSheet : v2Copy.checkStatusInSheet}
+              </MerchantButton>
+            ) : null}
             <MerchantButton
               variant="secondary"
-              disabled={pending === "disconnect"}
+              disabled={pending === "disconnect" || pending === "check_sheet"}
               onClick={() => setDisconnectOpen(false)}
             >
-              {v2Copy.keepConnected}
+              {disconnectOutcome?.kind === "completed" || disconnectOutcome?.kind === "changed"
+                ? v2Copy.closeLabel
+                : v2Copy.keepConnected}
             </MerchantButton>
-            <MerchantButton
-              variant="destructive"
-              loading={pending === "disconnect"}
-              disabled={actionsBlocked}
-              onClick={() => void performDisconnect()}
-              data-merchant-v2="m80-disconnect-confirm"
-            >
-              {v2Copy.disconnectConfirmAssistant}
-            </MerchantButton>
+            {disconnectOutcome?.kind !== "completed" && disconnectOutcome?.kind !== "changed" ? (
+              <MerchantButton
+                variant="destructive"
+                loading={pending === "disconnect"}
+                disabled={disconnectConfirmDisabled}
+                onClick={() => void performDisconnect()}
+                data-merchant-v2="m80-disconnect-confirm"
+              >
+                {v2Copy.disconnectConfirmAssistant}
+              </MerchantButton>
+            ) : null}
           </div>
         }
       >
         <div className={styles.sheetStack} data-merchant-v2="m80-disconnect-sheet">
+          {!online ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {v2Copy.offlineNotice}
+            </MerchantNotice>
+          ) : null}
           <p className={styles.bodyText}>{v2Copy.disconnectBodyAssistant}</p>
           <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
             {v2Copy.disconnectImpactAssistant}
           </MerchantNotice>
-          {disconnectError ? (
-            <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
-              <p className={styles.bodyText}>{disconnectError}</p>
-              <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+          {disconnectOutcome ? (
+            <MerchantNotice
+              className={styles.noticeIsolate}
+              tone={
+                disconnectOutcome.kind === "completed"
+                  ? "info"
+                  : disconnectOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              icon={
+                disconnectOutcome.kind === "completed"
+                  ? "checkCircle"
+                  : disconnectOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              data-merchant-v2={`m80-disconnect-outcome-${disconnectOutcome.kind}`}
+            >
+              <p className={styles.bodyText}>{disconnectOutcome.message}</p>
+              {disconnectOutcome.kind === "uncertain" && !disconnectVerifiedRetry ? (
+                <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+              ) : disconnectOutcome.kind === "definite" ? (
+                <p className={styles.mutedText}>{v2Copy.definiteErrorHint}</p>
+              ) : null}
             </MerchantNotice>
           ) : null}
         </div>
@@ -1160,13 +1517,14 @@ export function NotificationBotPanelV2({
 
       {/* Legacy rotate token Bottom Sheet (M80 legacy only) */}
       <MerchantBottomSheet
-        open={!managed && approved && active && rotateOpen}
+        open={canRotateLegacy && rotateOpen}
         onClose={() => {
-          if (pending === "rotate") return;
+          if (pending === "rotate" || pending === "check_sheet") return;
           setRotateOpen(false);
-          setRotateError(null);
-          setToken("");
-          setTokenMissing(false);
+          if (rotateOutcome?.kind !== "uncertain") {
+            setToken("");
+            setTokenMissing(false);
+          }
         }}
         title={copy.rotateTitle}
         closeLabel={v2Copy.closeLabel}
@@ -1175,7 +1533,13 @@ export function NotificationBotPanelV2({
           className={styles.sheetStack}
           onSubmit={(event) => startSetup(event, true)}
           noValidate
+          data-merchant-v2="m80-rotate-sheet"
         >
+          {!online ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {v2Copy.offlineNotice}
+            </MerchantNotice>
+          ) : null}
           <p className={styles.mutedText}>{copy.rotateHint}</p>
           <div className={styles.field}>
             <label className={styles.fieldLabel} htmlFor="notification-rotate-token">
@@ -1190,6 +1554,7 @@ export function NotificationBotPanelV2({
               spellCheck={false}
               maxLength={200}
               required
+              disabled={!online || pending === "rotate" || rotateOutcome?.kind === "uncertain"}
               aria-invalid={tokenMissing ? true : undefined}
               value={token}
               onChange={(event) => {
@@ -1199,32 +1564,69 @@ export function NotificationBotPanelV2({
               }}
             />
           </div>
-          {rotateError ? (
-            <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
-              {rotateError}
+          {rotateOutcome ? (
+            <MerchantNotice
+              className={styles.noticeIsolate}
+              tone={
+                rotateOutcome.kind === "completed"
+                  ? "info"
+                  : rotateOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              icon={
+                rotateOutcome.kind === "completed"
+                  ? "checkCircle"
+                  : rotateOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              data-merchant-v2={`m80-rotate-outcome-${rotateOutcome.kind}`}
+            >
+              <p className={styles.bodyText}>{rotateOutcome.message}</p>
+              {rotateOutcome.kind === "uncertain" && !rotateVerifiedRetry ? (
+                <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+              ) : rotateOutcome.kind === "definite" ? (
+                <p className={styles.mutedText}>{v2Copy.definiteErrorHint}</p>
+              ) : null}
             </MerchantNotice>
           ) : null}
           <div className={styles.sheetFooterRow}>
+            {rotateOutcome?.kind === "uncertain" ? (
+              <MerchantButton
+                variant="secondary"
+                disabled={!online || pending !== null}
+                loading={pending === "check_sheet"}
+                onClick={() => void checkRotateInSheet()}
+                data-merchant-v2="m80-rotate-check-status"
+              >
+                {pending === "check_sheet" ? v2Copy.checkingStatusInSheet : v2Copy.checkStatusInSheet}
+              </MerchantButton>
+            ) : null}
             <MerchantButton
               variant="secondary"
-              disabled={pending === "rotate"}
+              disabled={pending === "rotate" || pending === "check_sheet"}
               onClick={() => {
                 setRotateOpen(false);
-                setRotateError(null);
-                setToken("");
-                setTokenMissing(false);
+                if (rotateOutcome?.kind !== "uncertain") {
+                  setToken("");
+                  setTokenMissing(false);
+                }
               }}
             >
               {v2Copy.rotateCancel}
             </MerchantButton>
-            <MerchantButton
-              type="submit"
-              variant="primary"
-              loading={pending === "rotate"}
-              disabled={actionsBlocked}
-            >
-              {pending === "rotate" ? copy.rotating : copy.rotate}
-            </MerchantButton>
+            {rotateOutcome?.kind !== "completed" && rotateOutcome?.kind !== "changed" ? (
+              <MerchantButton
+                type="submit"
+                variant="primary"
+                loading={pending === "rotate"}
+                disabled={rotateConfirmDisabled}
+                data-merchant-v2="m80-rotate-confirm"
+              >
+                {pending === "rotate" ? copy.rotating : copy.rotate}
+              </MerchantButton>
+            ) : null}
           </div>
         </form>
       </MerchantBottomSheet>
@@ -1233,45 +1635,86 @@ export function NotificationBotPanelV2({
       <MerchantBottomSheet
         open={unknownRecoverEvent !== null}
         onClose={() => {
-          if (pending?.startsWith("recover:")) return;
+          if (pending?.startsWith("recover:") || pending === "check_sheet") return;
           setUnknownRecoverEvent(null);
         }}
         title={v2Copy.recoverUnknownTitle}
         closeLabel={v2Copy.closeLabel}
         footer={
           <div className={styles.sheetFooterRow}>
+            {unknownRecoverOutcome?.kind === "uncertain" ? (
+              <MerchantButton
+                variant="secondary"
+                disabled={!online || pending !== null}
+                loading={pending === "check_sheet"}
+                onClick={() => void checkRecoverInSheet()}
+                data-merchant-v2="m82-recover-check-status"
+              >
+                {pending === "check_sheet" ? v2Copy.checkingStatusInSheet : v2Copy.checkStatusInSheet}
+              </MerchantButton>
+            ) : null}
             <MerchantButton
               variant="secondary"
-              disabled={pending?.startsWith("recover:")}
+              disabled={pending?.startsWith("recover:") || pending === "check_sheet"}
               onClick={() => setUnknownRecoverEvent(null)}
             >
-              {v2Copy.recoverCancel}
+              {unknownRecoverOutcome?.kind === "completed" || unknownRecoverOutcome?.kind === "changed"
+                ? v2Copy.closeLabel
+                : v2Copy.recoverCancel}
             </MerchantButton>
-            <MerchantButton
-              variant="destructive"
-              loading={Boolean(unknownRecoverEvent && pending === `recover:${unknownRecoverEvent.id}`)}
-              disabled={actionsBlocked || !unknownRecoverEvent}
-              onClick={() => {
-                if (unknownRecoverEvent) void recover(unknownRecoverEvent.id, true);
-              }}
-              data-merchant-v2="m82-recover-unknown-confirm"
-            >
-              {v2Copy.recoverUnknownConfirm}
-            </MerchantButton>
+            {unknownRecoverOutcome?.kind !== "completed" && unknownRecoverOutcome?.kind !== "changed" ? (
+              <MerchantButton
+                variant="destructive"
+                loading={Boolean(unknownRecoverEvent && pending === `recover:${unknownRecoverEvent.id}`)}
+                disabled={unknownConfirmDisabled}
+                onClick={() => {
+                  if (unknownRecoverEvent) void recover(unknownRecoverEvent.id, true);
+                }}
+                data-merchant-v2="m82-recover-unknown-confirm"
+              >
+                {v2Copy.recoverUnknownConfirm}
+              </MerchantButton>
+            ) : null}
           </div>
         }
       >
         <div className={styles.sheetStack} data-merchant-v2="m82-recover-unknown-sheet">
+          {!online ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {v2Copy.offlineNotice}
+            </MerchantNotice>
+          ) : null}
           {unknownRecoverEvent ? (
             <p className={styles.assistantIdentity}>{unknownRecoverEvent.label}</p>
           ) : null}
           <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
             {v2Copy.recoverUnknownBody}
           </MerchantNotice>
-          {unknownRecoverError ? (
-            <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
-              <p className={styles.bodyText}>{unknownRecoverError}</p>
-              <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+          {unknownRecoverOutcome ? (
+            <MerchantNotice
+              className={styles.noticeIsolate}
+              tone={
+                unknownRecoverOutcome.kind === "completed"
+                  ? "info"
+                  : unknownRecoverOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              icon={
+                unknownRecoverOutcome.kind === "completed"
+                  ? "checkCircle"
+                  : unknownRecoverOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              data-merchant-v2={`m82-recover-outcome-${unknownRecoverOutcome.kind}`}
+            >
+              <p className={styles.bodyText}>{unknownRecoverOutcome.message}</p>
+              {unknownRecoverOutcome.kind === "uncertain" && !unknownRecoverVerifiedRetry ? (
+                <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+              ) : unknownRecoverOutcome.kind === "definite" ? (
+                <p className={styles.mutedText}>{v2Copy.definiteErrorHint}</p>
+              ) : null}
             </MerchantNotice>
           ) : null}
         </div>

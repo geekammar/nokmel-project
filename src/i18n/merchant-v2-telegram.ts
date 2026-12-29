@@ -71,6 +71,24 @@ export type MerchantV2TelegramCopy = {
   checkingStatus: string;
   startNotReceivedHint: string;
   checkFailedRetry: string;
+  offlineNotice: string;
+  verificationStaleBadge: string;
+  verificationCheckingBadge: string;
+  checkStatusInSheet: string;
+  checkingStatusInSheet: string;
+  completedStorefrontDisconnected: string;
+  completedAssistantDisconnected: string;
+  completedRotateObserved: string;
+  completedRecoverObserved: string;
+  changedInSheetWarning: string;
+  retrySameKeyNote: string;
+  retryFreshDisconnectNote: string;
+  definiteErrorHint: string;
+  deliveryTargetInactiveHint: string;
+  deliveryDegradedBadge: string;
+  legacySetupUnavailableNote: string;
+  resetTokenDraft: string;
+  conversationPrimaryShort: Record<"notification_bot" | "store_bot" | "dashboard", string>;
 };
 
 const ar: MerchantV2TelegramCopy = {
@@ -150,6 +168,28 @@ const ar: MerchantV2TelegramCopy = {
   checkingStatus: "جارٍ التحقق…",
   startNotReceivedHint: "لم يصل بدء المحادثة بعد. افتح البوت من هذا الزر واضغط «بدء»، ثم أعد التحقق.",
   checkFailedRetry: "تعذّر التحقق الآن. حاول مرة أخرى.",
+  offlineNotice: "أنت غير متصل بالإنترنت. تم إيقاف إجراءات الربط والتأكيد والفصل والاستعادة مؤقتًا حتى يعود الاتصال.",
+  verificationStaleBadge: "تعذّر التحقق الحالي",
+  verificationCheckingBadge: "جارٍ التحقق…",
+  checkStatusInSheet: "التحقق من الحالة الآن",
+  checkingStatusInSheet: "جارٍ التحقق…",
+  completedStorefrontDisconnected: "تأكّد من الخادم أن بوت المتجر مفصول بالفعل. لا حاجة لإعادة الإرسال.",
+  completedAssistantDisconnected: "تأكّد من الخادم أن مساعد التاجر مفصول بالفعل. لا حاجة لإعادة الإرسال.",
+  completedRotateObserved: "تغيّرت نسخة البوت أو محاولة الربط على الخادم. راجع الحالة الجديدة قبل أي إجراء آخر.",
+  completedRecoverObserved: "تغيّرت حالة الحدث بالفعل على الخادم (أصبح بالانتظار أو قيد الإرسال أو مُرسلًا). لا حاجة لإعادة المحاولة.",
+  changedInSheetWarning: "تغيّرت بيانات البوت أو الوجهة أو الحدث بالتزامن على الخادم. أُوقف تنفيذ القرار القديم — أغلق النافذة وراجع الحالة الحالية.",
+  retrySameKeyNote: "ما زالت الحالة مطابقة لطلبك السابق. عند إعادة المحاولة سيُستخدم نفس مفتاح العملية دون تكرار غير مقصود.",
+  retryFreshDisconnectNote: "ما زال البوت نفسه متصلًا وتسمح السياسة بطلب فصل جديد صريح. لا يحمل عقد فصل بوت المتجر مفتاح تكرار؛ اضغط للتأكيد إذا كنت متأكدًا.",
+  definiteErrorHint: "رفض الخادم هذا الطلب صراحةً ولا ينبغي إعادة المحاولة بشكل آلي.",
+  deliveryTargetInactiveHint: "لا توجد وجهة إشعارات نشطة حاليًا لإعادة الإرسال.",
+  deliveryDegradedBadge: "إشعارات متعثرة",
+  legacySetupUnavailableNote: "الإعداد اليدوي وتدوير التوكن غير متاحين في هذه البيئة.",
+  resetTokenDraft: "مسح المسودة والبدء من جديد",
+  conversationPrimaryShort: {
+    notification_bot: "المحادثات: المساعد",
+    store_bot: "المحادثات: احتياطي البوت",
+    dashboard: "المحادثات: لوحة التحكم",
+  },
 };
 
 const en: MerchantV2TelegramCopy = {
@@ -229,6 +269,28 @@ const en: MerchantV2TelegramCopy = {
   checkingStatus: "Checking…",
   startNotReceivedHint: "We haven't received Start yet. Open the bot with this button, tap Start, and check again.",
   checkFailedRetry: "Couldn't check right now. Try again.",
+  offlineNotice: "You are offline. Linking, confirmation, disconnect, rotation, testing, and recovery actions are paused until connection returns.",
+  verificationStaleBadge: "Verification unavailable",
+  verificationCheckingBadge: "Checking…",
+  checkStatusInSheet: "Check status now",
+  checkingStatusInSheet: "Checking…",
+  completedStorefrontDisconnected: "The server confirms the Store Bot is already disconnected. No retry needed.",
+  completedAssistantDisconnected: "The server confirms the Merchant Assistant is already disconnected. No retry needed.",
+  completedRotateObserved: "The bot generation or linking attempt changed on the server. Review the updated state before taking another action.",
+  completedRecoverObserved: "This event has already moved on the server (pending, processing, or sent). No retry needed.",
+  changedInSheetWarning: "The bot, target, or event changed concurrently on the server. Retrying the old decision is blocked — close this sheet and review the current state.",
+  retrySameKeyNote: "The server state still matches your previous request. Retrying reuses the exact same operation key.",
+  retryFreshDisconnectNote: "The same bot is still connected and policy permits a fresh explicit disconnect request. This endpoint does not accept an operation key; confirm only if you want to disconnect now.",
+  definiteErrorHint: "The server explicitly rejected this request. Do not retry blindly.",
+  deliveryTargetInactiveHint: "No active notification target is currently available to retry delivery.",
+  deliveryDegradedBadge: "Delivery degraded",
+  legacySetupUnavailableNote: "Manual token setup and rotation are unavailable in this environment.",
+  resetTokenDraft: "Clear draft and start over",
+  conversationPrimaryShort: {
+    notification_bot: "Messages: Assistant",
+    store_bot: "Messages: Store Bot fallback",
+    dashboard: "Messages: Dashboard only",
+  },
 };
 
 export const merchantV2TelegramCopy: Record<Locale, MerchantV2TelegramCopy> = { ar, en };

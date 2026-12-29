@@ -5,24 +5,36 @@ import type { ChannelCopy } from "@/i18n/channel";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { myStoreCopy } from "@/i18n/my-store";
-import { postJson } from "@/ui/api";
+import { ApiClientError, getJson, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
+import { useMerchantOnline } from "@/ui/merchant-online";
 import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice } from "../index";
 import { ManagedBotPanelV2 } from "./managed-bot-panel-v2";
-import type { ChannelStatusDto } from "./types";
+import { classifyTelegramErrorCode, type SheetOutcome } from "./recovery";
+import type { ChannelStatusDto, ManagedBotAttemptDto } from "./types";
 import styles from "./telegram.module.css";
 
 function newKey(): string {
   return crypto.randomUUID();
 }
 
+type DisconnectIntent = {
+  connectionId: string | null;
+  botUsername: string | null;
+  status: string | null;
+  attemptId: string | null;
+};
+
 /**
  * M74–M78 — Storefront Telegram Bot panel (buyer-facing).
- * Keeps legacy DOM contracts expected by existing browser regressions:
- * - `#channel-title` followed by sibling `.connection-state[data-state=...]`
- * - `.channel-panel`, `.channel-state`, `.store-link-panel`, `#storefront-buyer-link`
- * Rebuilds the entire UI with Deep Sapphire v2.1 + Calm Dark v2.2 tokens and adds
- * a Bottom Sheet confirmation for Disconnect (never native confirm dialog).
+ * - Keeps `#channel-title` followed by sibling `.connection-state[data-state=...]`
+ * - Emits live updates to M73 Hub via onStatusChange / onManagedAttemptChange / onStaleChange.
+ * - Uses `useMerchantOnline()` to block mutations while offline.
+ * - Aligns `canDisconnectOrCancel` and `manualSetupAllowed` strictly with backend route gates.
+ * - Provides safe in-sheet recovery for `POST /channel/telegram/disconnect` (which takes NO
+ *   operationKey): on uncertain error, disables blind retry until explicit read-only
+ *   `GET /channel` runs inside the open Sheet, isolates older polling responses via fenceRef,
+ *   and distinguishes completed / changed / same-connection outcomes.
  */
 export function StoreBotPanelV2({
   storeId,
@@ -36,9 +48,13 @@ export function StoreBotPanelV2({
   approved,
   disabled,
   managed,
+  manualSetupAllowed,
   owner,
   canShareStore,
   disconnectAllowed,
+  onStatusChange,
+  onManagedAttemptChange,
+  onStaleChange,
 }: {
   storeId: string;
   storeName: string;
@@ -51,30 +67,53 @@ export function StoreBotPanelV2({
   approved: boolean;
   disabled: boolean;
   managed: boolean;
+  manualSetupAllowed: boolean;
   owner: boolean;
   canShareStore: boolean;
   disconnectAllowed: boolean;
+  onStatusChange?: (status: ChannelStatusDto) => void;
+  onManagedAttemptChange?: (attempt: ManagedBotAttemptDto | null) => void;
+  onStaleChange?: (stale: boolean) => void;
 }) {
+  const online = useMerchantOnline();
   const [status, setStatus] = useState(initialStatus);
   const [botToken, setBotToken] = useState("");
   const [linkKey, setLinkKey] = useState(() => newKey());
-  const [pending, setPending] = useState<"link" | "confirm" | "disconnect" | null>(null);
+  const [linkUncertain, setLinkUncertain] = useState(false);
+  const [pending, setPending] = useState<"link" | "confirm" | "disconnect" | "check_sheet" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
   const [tokenMissing, setTokenMissing] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const [disconnectOutcome, setDisconnectOutcome] = useState<SheetOutcome | null>(null);
+  const [disconnectVerifiedRetry, setDisconnectVerifiedRetry] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<"idle" | "copied" | "failed">("idle");
+
+  const busyRef = useRef(false);
+  const fenceRef = useRef(0);
+  const disconnectIntentRef = useRef<DisconnectIntent | null>(null);
   const refreshRef = useRef<(manual?: boolean) => void>(() => {});
   const tokenInput = useRef<HTMLInputElement>(null);
   const buyerLinkInput = useRef<HTMLInputElement>(null);
+  const prevOnlineRef = useRef(online);
   const confirmKeyRef = useRef<{ attemptId: string; key: string }>({
     attemptId: initialStatus.attempt?.id ?? "",
     key: newKey(),
   });
   const settingsCopy = myStoreCopy[locale];
+
+  const applyStatus = (next: ChannelStatusDto) => {
+    setStatus(next);
+    onStatusChange?.(next);
+    onStaleChange?.(false);
+  };
+
+  // Sync controlled initialStatus changes without clobbering uncommitted local state.
+  useEffect(() => {
+    setStatus(initialStatus);
+  }, [initialStatus]);
 
   const attempt = status.attempt;
   const active = status.connection?.status === "active";
@@ -82,16 +121,17 @@ export function StoreBotPanelV2({
   const polling = awaitingTelegram || attempt?.state === "candidate_recorded";
 
   useEffect(() => {
-    if (!awaitingTelegram || active || disabled || !approved || pending === "disconnect") return;
+    if (!awaitingTelegram || active || disabled || !approved || pending === "disconnect" || disconnectOpen) return;
     let cancelled = false;
     let request: AbortController | null = null;
 
     async function refresh(manual = false) {
-      if (cancelled) return;
+      if (cancelled || !navigator.onLine) return;
       if (request) {
         if (!manual) return;
         request.abort();
       }
+      const fence = fenceRef.current;
       const controller = new AbortController();
       request = controller;
       if (manual) {
@@ -107,13 +147,14 @@ export function StoreBotPanelV2({
         });
         if (!response.ok) throw new Error("Status unavailable");
         const payload = (await response.json()) as { status: ChannelStatusDto };
-        if (cancelled || controller.signal.aborted) return;
-        setStatus(payload.status);
+        if (cancelled || controller.signal.aborted || fence !== fenceRef.current) return;
+        applyStatus(payload.status);
         if (manual && payload.status.attempt?.state === "awaiting_telegram") {
           setCheckFeedback(v2Copy.startNotReceivedHint);
         }
       } catch {
-        if (manual && !cancelled) {
+        if (manual && !cancelled && fence === fenceRef.current) {
+          onStaleChange?.(true);
           setCheckFeedback(v2Copy.checkFailedRetry);
         }
       } finally {
@@ -127,7 +168,7 @@ export function StoreBotPanelV2({
       void refresh(manual);
     };
     const resume = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible" && navigator.onLine) void refresh();
     };
     const timer = window.setInterval(resume, 4_000);
     window.addEventListener("focus", resume);
@@ -140,16 +181,27 @@ export function StoreBotPanelV2({
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [active, approved, awaitingTelegram, disabled, pending, storeId, v2Copy.checkFailedRetry, v2Copy.startNotReceivedHint]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, approved, awaitingTelegram, disabled, disconnectOpen, pending, storeId, v2Copy.checkFailedRetry, v2Copy.startNotReceivedHint]);
+
+  // On reconnect: trigger read-only status refresh if awaiting Telegram; never auto-mutate.
+  useEffect(() => {
+    if (!prevOnlineRef.current && online && awaitingTelegram && !active && !disabled && approved) {
+      refreshRef.current(false);
+    }
+    prevOnlineRef.current = online;
+  }, [online, awaitingTelegram, active, disabled, approved]);
 
   async function startLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || pending) return;
+    if (!online || disabled || pending || busyRef.current || !manualSetupAllowed) return;
     if (!botToken.trim()) {
       setTokenMissing(true);
       tokenInput.current?.focus();
       return;
     }
+    busyRef.current = true;
+    fenceRef.current += 1;
     setPending("link");
     setError(null);
     setDisconnectNotice(null);
@@ -159,18 +211,24 @@ export function StoreBotPanelV2({
         { botToken, operationKey: linkKey },
         { csrf },
       );
-      setStatus(result.status);
+      applyStatus(result.status);
       setBotToken("");
+      setLinkUncertain(false);
       setLinkKey(newKey());
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      setLinkUncertain(classifyTelegramErrorCode(code) === "uncertain");
+      setError(errorMessage(errors, code));
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
 
   async function confirmLink() {
-    if (!attempt || !status.connection || pending) return;
+    if (!online || !attempt || !status.connection || pending || busyRef.current) return;
+    busyRef.current = true;
+    fenceRef.current += 1;
     setPending("confirm");
     setError(null);
     setDisconnectNotice(null);
@@ -188,19 +246,97 @@ export function StoreBotPanelV2({
         },
         { csrf },
       );
-      setStatus(result.status);
+      applyStatus(result.status);
       confirmKeyRef.current = { attemptId: "", key: newKey() };
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      if (classifyTelegramErrorCode(code) === "uncertain") onStaleChange?.(true);
+      setError(errorMessage(errors, code));
     } finally {
+      busyRef.current = false;
+      setPending(null);
+    }
+  }
+
+  function openDisconnectSheet() {
+    if (!owner || disabled || !disconnectAllowed || !(active || polling)) return;
+    // Capture the exact connection/attempt identity so concurrent changes are caught.
+    disconnectIntentRef.current = {
+      connectionId: status.connection?.id ?? null,
+      botUsername: status.connection?.botUsername ?? null,
+      status: status.connection?.status ?? null,
+      attemptId: status.attempt?.id ?? null,
+    };
+    setDisconnectOutcome(null);
+    setDisconnectVerifiedRetry(false);
+    setDisconnectOpen(true);
+  }
+
+  async function checkDisconnectStatusInSheet() {
+    if (!online || busyRef.current) return;
+    busyRef.current = true;
+    const fence = ++fenceRef.current;
+    setPending("check_sheet");
+    try {
+      const payload = await getJson<{ status: ChannelStatusDto }>(
+        `/api/stores/${storeId}/channel`,
+        { timeoutMs: 12_000 },
+      );
+      if (fence !== fenceRef.current) return;
+      applyStatus(payload.status);
+      const intent = disconnectIntentRef.current;
+      const nextConn = payload.status.connection;
+      if (!nextConn || nextConn.status === "suspended") {
+        setDisconnectVerifiedRetry(false);
+        setDisconnectOutcome({
+          kind: "completed",
+          message: v2Copy.completedStorefrontDisconnected,
+        });
+        setDisconnectNotice(v2Copy.storeBotDisconnectedNote);
+        return;
+      }
+      const sameIdentity =
+        intent !== null &&
+        nextConn.id === intent.connectionId &&
+        nextConn.botUsername === intent.botUsername &&
+        (payload.status.attempt?.id ?? null) === intent.attemptId &&
+        nextConn.status === intent.status;
+      if (!sameIdentity) {
+        setDisconnectVerifiedRetry(false);
+        setDisconnectOutcome({
+          kind: "changed",
+          message: v2Copy.changedInSheetWarning,
+        });
+        return;
+      }
+      setDisconnectVerifiedRetry(true);
+      setDisconnectOutcome({
+        kind: "uncertain",
+        message: v2Copy.retryFreshDisconnectNote,
+      });
+    } catch (caught) {
+      if (fence !== fenceRef.current) return;
+      onStaleChange?.(true);
+      const code = caught instanceof ApiClientError ? caught.code : "network";
+      setDisconnectVerifiedRetry(false);
+      setDisconnectOutcome({
+        kind: "uncertain",
+        message: errorMessage(errors, code),
+      });
+    } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
 
   async function performDisconnect() {
-    if (!owner || disabled || pending || (active && !disconnectAllowed)) return;
+    if (!online || !owner || disabled || pending || busyRef.current || !disconnectAllowed) return;
+    if (disconnectOutcome && !disconnectVerifiedRetry) return;
+    busyRef.current = true;
+    const fence = ++fenceRef.current;
     setPending("disconnect");
-    setDisconnectError(null);
+    setDisconnectOutcome(null);
+    setDisconnectVerifiedRetry(false);
     setError(null);
     try {
       const result = await postJson<{ status: ChannelStatusDto }>(
@@ -208,17 +344,28 @@ export function StoreBotPanelV2({
         {},
         { csrf },
       );
-      setStatus(result.status);
+      if (fence !== fenceRef.current) return;
+      applyStatus(result.status);
+      onManagedAttemptChange?.(null);
       setChecking(false);
       setCheckFeedback(null);
       setBotToken("");
       setLinkKey(newKey());
       setCopyFeedback("idle");
+      disconnectIntentRef.current = null;
       setDisconnectOpen(false);
       setDisconnectNotice(v2Copy.storeBotDisconnectedNote);
     } catch (caught) {
-      setDisconnectError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      if (fence !== fenceRef.current) return;
+      const code = caught instanceof ApiClientError ? caught.code : "internal";
+      const kind = classifyTelegramErrorCode(code);
+      if (kind === "uncertain") onStaleChange?.(true);
+      setDisconnectOutcome({
+        kind,
+        message: errorMessage(errors, code),
+      });
     } finally {
+      busyRef.current = false;
       setPending(null);
     }
   }
@@ -251,6 +398,7 @@ export function StoreBotPanelV2({
   function resetAttempt() {
     setLinkKey(newKey());
     setBotToken("");
+    setLinkUncertain(false);
     setError(null);
   }
 
@@ -283,8 +431,17 @@ export function StoreBotPanelV2({
           ? settingsCopy.connectionSuspended
           : copy.state.unlinked;
 
-  const canDisconnectOrCancel = owner && !disabled && (active ? disconnectAllowed : polling);
-  const showDisconnectBlockedNote = owner && !disabled && active && !disconnectAllowed;
+  // Strict route parity: disconnect route blocks BOTH disconnect and cancel under Stage Managed Policy.
+  const canDisconnectOrCancel = owner && !disabled && disconnectAllowed && (active || polling);
+  const showDisconnectBlockedNote = owner && !disabled && !disconnectAllowed && (active || polling);
+
+  const confirmDisabled =
+    !online ||
+    pending !== null ||
+    disconnectOutcome?.kind === "completed" ||
+    disconnectOutcome?.kind === "changed" ||
+    disconnectOutcome?.kind === "definite" ||
+    (disconnectOutcome?.kind === "uncertain" && !disconnectVerifiedRetry);
 
   return (
     <section
@@ -432,6 +589,7 @@ export function StoreBotPanelV2({
               locale={locale}
               errors={errors}
               v2Copy={v2Copy}
+              onAttemptChange={onManagedAttemptChange}
             />
           ) : null}
 
@@ -452,7 +610,7 @@ export function StoreBotPanelV2({
                       className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                       type="button"
                       onClick={confirmLink}
-                      disabled={pending !== null}
+                      disabled={!online || pending !== null}
                     >
                       {pending === "confirm" ? copy.confirming : copy.confirm}
                     </button>
@@ -480,7 +638,7 @@ export function StoreBotPanelV2({
                     <button
                       type="button"
                       className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                      disabled={checking}
+                      disabled={!online || checking}
                       onClick={() => refreshRef.current(true)}
                     >
                       <MerchantIcon name="refresh" size={16} />
@@ -513,7 +671,7 @@ export function StoreBotPanelV2({
                 </p>
               ) : null}
 
-              {!managed && ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
+              {!managed && manualSetupAllowed && ["expired", "ambiguous", "superseded"].includes(attempt.state) ? (
                 <div className={styles.actionRow}>
                   <button
                     className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
@@ -527,7 +685,7 @@ export function StoreBotPanelV2({
             </div>
           ) : null}
 
-          {!managed && (!attempt || ["expired", "ambiguous", "superseded"].includes(attempt.state)) ? (
+          {!managed && manualSetupAllowed && (!attempt || ["expired", "ambiguous", "superseded"].includes(attempt.state)) ? (
             <form
               className={`form-card form-card-flat ${styles.formBlock}`}
               onSubmit={startLink}
@@ -549,6 +707,7 @@ export function StoreBotPanelV2({
                   maxLength={200}
                   required
                   ref={tokenInput}
+                  disabled={!online || pending === "link" || linkUncertain}
                   aria-invalid={tokenMissing ? true : undefined}
                   aria-describedby={
                     tokenMissing
@@ -575,13 +734,27 @@ export function StoreBotPanelV2({
                 <button
                   className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                   type="submit"
-                  disabled={pending !== null}
+                  disabled={!online || pending !== null}
                   aria-busy={pending === "link" ? true : undefined}
                 >
                   {pending === "link" ? copy.creating : copy.create}
                 </button>
+                {linkUncertain ? (
+                  <button
+                    className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                    type="button"
+                    disabled={pending !== null}
+                    onClick={resetAttempt}
+                  >
+                    {v2Copy.resetTokenDraft}
+                  </button>
+                ) : null}
               </div>
             </form>
+          ) : !managed && !manualSetupAllowed ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="info" icon="lock">
+              {v2Copy.legacySetupUnavailableNote}
+            </MerchantNotice>
           ) : null}
         </>
       )}
@@ -597,11 +770,8 @@ export function StoreBotPanelV2({
           <button
             type="button"
             className={`button button-secondary ${styles.actionBtn} ${active ? styles.actionDestructive : styles.actionSecondary}`}
-            onClick={() => {
-              setDisconnectError(null);
-              setDisconnectOpen(true);
-            }}
-            disabled={pending !== null}
+            onClick={openDisconnectSheet}
+            disabled={!online || pending !== null}
             data-merchant-v2="m77-disconnect-trigger"
           >
             <MerchantIcon name="unlink" size={16} />
@@ -610,53 +780,95 @@ export function StoreBotPanelV2({
         </div>
       ) : null}
 
-      {error ? (
+      {error && !disconnectOpen ? (
         <p className={`form-error ${styles.legacyNoticeOverride}`} data-tone="error" role="alert">
           {error}
         </p>
       ) : null}
 
-      {!active && approved && !managed ? (
+      {!active && approved && !managed && manualSetupAllowed ? (
         <p className={`form-note ${styles.mutedText}`}>{copy.approvalNote}</p>
       ) : null}
 
       <MerchantBottomSheet
         open={disconnectOpen}
         onClose={() => {
-          if (pending === "disconnect") return;
+          if (pending === "disconnect" || pending === "check_sheet") return;
           setDisconnectOpen(false);
         }}
         title={active ? v2Copy.disconnectTitleStorefront : v2Copy.cancelAttemptStorefront}
         closeLabel={v2Copy.closeLabel}
         footer={
           <div className={styles.sheetFooterRow}>
+            {disconnectOutcome?.kind === "uncertain" ? (
+              <MerchantButton
+                variant="secondary"
+                disabled={!online || pending !== null}
+                loading={pending === "check_sheet"}
+                onClick={() => void checkDisconnectStatusInSheet()}
+                data-merchant-v2="m77-disconnect-check-status"
+              >
+                {pending === "check_sheet" ? v2Copy.checkingStatusInSheet : v2Copy.checkStatusInSheet}
+              </MerchantButton>
+            ) : null}
             <MerchantButton
               variant="secondary"
-              disabled={pending === "disconnect"}
+              disabled={pending === "disconnect" || pending === "check_sheet"}
               onClick={() => setDisconnectOpen(false)}
             >
-              {v2Copy.keepConnected}
+              {disconnectOutcome?.kind === "completed" || disconnectOutcome?.kind === "changed"
+                ? v2Copy.closeLabel
+                : v2Copy.keepConnected}
             </MerchantButton>
-            <MerchantButton
-              variant="destructive"
-              loading={pending === "disconnect"}
-              onClick={() => void performDisconnect()}
-              data-merchant-v2="m77-disconnect-confirm"
-            >
-              {active ? v2Copy.disconnectConfirmStorefront : v2Copy.cancelAttemptStorefront}
-            </MerchantButton>
+            {disconnectOutcome?.kind !== "completed" && disconnectOutcome?.kind !== "changed" ? (
+              <MerchantButton
+                variant="destructive"
+                loading={pending === "disconnect"}
+                disabled={confirmDisabled}
+                onClick={() => void performDisconnect()}
+                data-merchant-v2="m77-disconnect-confirm"
+              >
+                {active ? v2Copy.disconnectConfirmStorefront : v2Copy.cancelAttemptStorefront}
+              </MerchantButton>
+            ) : null}
           </div>
         }
       >
         <div className={styles.sheetStack} data-merchant-v2="m77-disconnect-sheet">
+          {!online ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {v2Copy.offlineNotice}
+            </MerchantNotice>
+          ) : null}
           <p className={styles.bodyText}>{v2Copy.disconnectBodyStorefront}</p>
           <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
             {v2Copy.disconnectImpactStorefront}
           </MerchantNotice>
-          {disconnectError ? (
-            <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">
-              <p className={styles.bodyText}>{disconnectError}</p>
-              <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+          {disconnectOutcome ? (
+            <MerchantNotice
+              className={styles.noticeIsolate}
+              tone={
+                disconnectOutcome.kind === "completed"
+                  ? "info"
+                  : disconnectOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              icon={
+                disconnectOutcome.kind === "completed"
+                  ? "checkCircle"
+                  : disconnectOutcome.kind === "changed"
+                    ? "warning"
+                    : "error"
+              }
+              data-merchant-v2={`m77-disconnect-outcome-${disconnectOutcome.kind}`}
+            >
+              <p className={styles.bodyText}>{disconnectOutcome.message}</p>
+              {disconnectOutcome.kind === "uncertain" && !disconnectVerifiedRetry ? (
+                <p className={styles.mutedText}>{v2Copy.uncertainActionHint}</p>
+              ) : disconnectOutcome.kind === "definite" ? (
+                <p className={styles.mutedText}>{v2Copy.definiteErrorHint}</p>
+              ) : null}
             </MerchantNotice>
           ) : null}
         </div>

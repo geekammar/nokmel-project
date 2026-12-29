@@ -35,7 +35,6 @@ function assistantBadge(
 ): { tone: StatusTone; text: string; icon: "checkCircle" | "warning" | "clock" | "circle" | "info" } {
   switch (state) {
     case "ready":
-      // Ready is recorded evidence, not a delivery guarantee — never success green.
       return { tone: "info", text: notificationsCopy.states.ready, icon: "info" };
     case "connected_untested":
       return { tone: "warning", text: notificationsCopy.states.connected_untested, icon: "warning" };
@@ -54,16 +53,22 @@ function assistantBadge(
 
 /**
  * M73 — Telegram Hub navigation cards.
- * Separates the buyer-facing Store Bot from the optional Merchant Assistant.
- * Each card displays exactly one honest status derived from the server projection.
+ * Synchronized live with StoreBotPanelV2, NotificationBotPanelV2, Delivery Health,
+ * and Conversation Pairing via TelegramWorkspaceV2.
+ * Never shows historical connected/ready as current when verification is stale.
  */
 export function TelegramHubNavV2({
   locale,
   storeBotState,
   storeBotUsername,
+  storeBotStale = false,
   assistantState,
   assistantUsername,
   testOutcome,
+  assistantStale = false,
+  assistantChecking = false,
+  assistantDegraded = false,
+  conversationPrimary = null,
   readOnly,
   unavailableStoreBot,
   unavailableAssistant,
@@ -74,9 +79,14 @@ export function TelegramHubNavV2({
   locale: Locale;
   storeBotState: StoreBotHubSummary;
   storeBotUsername: string | null;
+  storeBotStale?: boolean;
   assistantState: AssistantConnectionState;
   assistantUsername: string | null;
   testOutcome: "none" | "current" | "stale" | "failed" | "unknown";
+  assistantStale?: boolean;
+  assistantChecking?: boolean;
+  assistantDegraded?: boolean;
+  conversationPrimary?: "notification_bot" | "store_bot" | "dashboard" | null;
   readOnly: boolean;
   unavailableStoreBot: boolean;
   unavailableAssistant: boolean;
@@ -87,7 +97,8 @@ export function TelegramHubNavV2({
   const storefrontMeta = storeBotBadge(storeBotState, locale, storeCopy);
   const assistantMeta = assistantBadge(assistantState, notificationsCopy);
   const showAssistantTestPill =
-    assistantState === "ready" || assistantState === "connected_untested" || assistantState === "attention";
+    !assistantStale &&
+    (assistantState === "ready" || assistantState === "connected_untested" || assistantState === "attention");
 
   return (
     <section className={styles.hubSection} data-merchant-v2="m73-telegram-hub">
@@ -107,14 +118,20 @@ export function TelegramHubNavV2({
               <p className={styles.hubCardTitle}>{storeCopy.storeBot}</p>
               <p className={styles.hubCardDesc}>{storeCopy.customerBotHint}</p>
               <div className={styles.hubCardMeta}>
-                <MerchantStatusBadge
-                  tone={unavailableStoreBot ? "neutral" : storefrontMeta.tone}
-                  icon={unavailableStoreBot ? "lock" : storefrontMeta.icon}
-                  className={styles.badgeIsolate}
-                >
-                  {storefrontMeta.text}
-                </MerchantStatusBadge>
-                {storeBotUsername ? (
+                {storeBotStale ? (
+                  <MerchantStatusBadge tone="warning" icon="warning" className={styles.badgeIsolate}>
+                    {v2Copy.verificationStaleBadge}
+                  </MerchantStatusBadge>
+                ) : (
+                  <MerchantStatusBadge
+                    tone={unavailableStoreBot ? "neutral" : storefrontMeta.tone}
+                    icon={unavailableStoreBot ? "lock" : storefrontMeta.icon}
+                    className={styles.badgeIsolate}
+                  >
+                    {storefrontMeta.text}
+                  </MerchantStatusBadge>
+                )}
+                {storeBotUsername && !storeBotStale ? (
                   <span className={styles.mutedText} dir="ltr">
                     @{storeBotUsername}
                   </span>
@@ -140,14 +157,24 @@ export function TelegramHubNavV2({
               <p className={styles.hubCardTitle}>{storeCopy.notificationBot}</p>
               <p className={styles.hubCardDesc}>{storeCopy.merchantBotHint}</p>
               <div className={styles.hubCardMeta}>
-                <MerchantStatusBadge
-                  tone={unavailableAssistant ? "neutral" : assistantMeta.tone}
-                  icon={unavailableAssistant ? "lock" : assistantMeta.icon}
-                  className={styles.badgeIsolate}
-                >
-                  {assistantMeta.text}
-                </MerchantStatusBadge>
-                {assistantUsername ? (
+                {assistantStale ? (
+                  <MerchantStatusBadge
+                    tone={assistantChecking ? "info" : "warning"}
+                    icon={assistantChecking ? "clock" : "warning"}
+                    className={styles.badgeIsolate}
+                  >
+                    {assistantChecking ? v2Copy.verificationCheckingBadge : v2Copy.verificationStaleBadge}
+                  </MerchantStatusBadge>
+                ) : (
+                  <MerchantStatusBadge
+                    tone={unavailableAssistant ? "neutral" : assistantMeta.tone}
+                    icon={unavailableAssistant ? "lock" : assistantMeta.icon}
+                    className={styles.badgeIsolate}
+                  >
+                    {assistantMeta.text}
+                  </MerchantStatusBadge>
+                )}
+                {assistantUsername && !assistantStale ? (
                   <span className={styles.mutedText} dir="ltr">
                     @{assistantUsername}
                   </span>
@@ -159,6 +186,16 @@ export function TelegramHubNavV2({
                     className={styles.badgeIsolate}
                   >
                     {v2Copy.testEvidenceShort[testOutcome]}
+                  </MerchantStatusBadge>
+                ) : null}
+                {!assistantStale && assistantDegraded ? (
+                  <MerchantStatusBadge tone="warning" icon="warning" className={styles.badgeIsolate}>
+                    {v2Copy.deliveryDegradedBadge}
+                  </MerchantStatusBadge>
+                ) : null}
+                {!assistantStale && conversationPrimary ? (
+                  <MerchantStatusBadge tone="neutral" icon="conversations" className={styles.badgeIsolate}>
+                    {v2Copy.conversationPrimaryShort[conversationPrimary]}
                   </MerchantStatusBadge>
                 ) : null}
               </div>

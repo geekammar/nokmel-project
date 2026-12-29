@@ -5,6 +5,7 @@ import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { ApiClientError, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
+import { useMerchantOnline } from "@/ui/merchant-online";
 import { openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "@/ui/telegram-bot-link";
 import { MerchantIcon, MerchantNotice } from "../index";
 import type { ManagedBotAttemptDto } from "./types";
@@ -57,9 +58,10 @@ const labels = {
 /**
  * M74 / M75 / M76 / M79 — Rebuilt Managed Bot lifecycle panel.
  * Reuses POST /api/stores/:storeId/managed-bots/:purpose verbatim.
- * - Explicit start only (never auto-starts or auto-provisions on mount/reload/return).
- * - Semantic status read on mount, window focus, visibilitychange, and bounded polling.
- * - Zero BotFather token input; zero storage of short-lived deep links or proofs.
+ * - Explicit start only (never auto-starts or auto-provisions on mount/reload/return/reconnect).
+ * - Semantic status read on mount, window focus, visibilitychange, reconnect, and bounded polling.
+ * - Offline blocks all mutations via useMerchantOnline().
+ * - Emits onAttemptChange so M73 Hub stays synchronized without page reloads.
  */
 export function ManagedBotPanelV2({
   storeId,
@@ -68,6 +70,7 @@ export function ManagedBotPanelV2({
   locale,
   errors,
   v2Copy,
+  onAttemptChange,
 }: {
   storeId: string;
   purpose: "storefront" | "merchant";
@@ -75,7 +78,9 @@ export function ManagedBotPanelV2({
   locale: Locale;
   errors: Record<string, string>;
   v2Copy: MerchantV2TelegramCopy;
+  onAttemptChange?: (attempt: ManagedBotAttemptDto | null) => void;
 }) {
+  const online = useMerchantOnline();
   const copy = labels[locale];
   const createdLabel = purpose === "merchant" ? copy.createdMerchant : copy.created;
   const recoverLabel = purpose === "merchant" ? copy.recoverMerchant : copy.recover;
@@ -91,6 +96,17 @@ export function ManagedBotPanelV2({
   const busyRef = useRef(false);
   const mountedRef = useRef(false);
   const readRef = useRef<() => Promise<boolean>>(async () => false);
+  const onAttemptChangeRef = useRef(onAttemptChange);
+  const prevOnlineRef = useRef(online);
+
+  useEffect(() => {
+    onAttemptChangeRef.current = onAttemptChange;
+  }, [onAttemptChange]);
+
+  const applyAttempt = (next: ManagedBotAttemptDto | null) => {
+    setAttempt(next);
+    onAttemptChangeRef.current?.(next);
+  };
 
   const stateRef = useRef({ attempt, expired });
   const runPollRef = useRef<() => void>(() => {});
@@ -98,6 +114,14 @@ export function ManagedBotPanelV2({
     stateRef.current = { attempt, expired };
     runPollRef.current();
   }, [attempt, expired]);
+
+  // On reconnect: perform a read-only status check, never an auto-mutation.
+  useEffect(() => {
+    if (!prevOnlineRef.current && online && ready) {
+      void readRef.current();
+    }
+    prevOnlineRef.current = online;
+  }, [online, ready]);
 
   useEffect(() => {
     let disposed = false;
@@ -123,7 +147,7 @@ export function ManagedBotPanelV2({
           { csrf, timeoutMs: STATUS_TIMEOUT_MS },
         );
         if (disposed || fence !== mutationRef.current) return false;
-        setAttempt(result.attempt);
+        applyAttempt(result.attempt);
         setExpired(false);
         setError(null);
         setCheckFailed(false);
@@ -131,7 +155,7 @@ export function ManagedBotPanelV2({
       } catch (caught) {
         if (disposed || fence !== mutationRef.current) return false;
         if (caught instanceof ApiClientError && caught.code === "forbidden") {
-          setAttempt(null);
+          applyAttempt(null);
           setExpired(false);
         }
         setCheckFailed(true);
@@ -166,7 +190,7 @@ export function ManagedBotPanelV2({
         ) {
           return;
         }
-        if (document.visibilityState === "visible") await read();
+        if (document.visibilityState === "visible" && navigator.onLine) await read();
         run();
       }, POLL_MS);
     }
@@ -174,7 +198,7 @@ export function ManagedBotPanelV2({
     runPollRef.current = run;
 
     const resume = () => {
-      if (disposed || document.visibilityState !== "visible") return;
+      if (disposed || document.visibilityState !== "visible" || !navigator.onLine) return;
       const live = stateRef.current.attempt;
       if (!live || live.expired) {
         void read();
@@ -219,16 +243,17 @@ export function ManagedBotPanelV2({
   }, [attempt]);
 
   async function retryCheck() {
+    if (!online || busyRef.current) return;
     setPending(true);
     try {
       await readRef.current();
     } finally {
-      setPending(false);
+      if (mountedRef.current) setPending(false);
     }
   }
 
   async function submit() {
-    if (!ready || checkFailed || busyRef.current) return;
+    if (!online || !ready || checkFailed || busyRef.current) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
     setPending(true);
@@ -251,10 +276,12 @@ export function ManagedBotPanelV2({
       );
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
-      setAttempt(result.attempt);
+      applyAttempt(result.attempt);
       openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setPending(false);
@@ -262,7 +289,7 @@ export function ManagedBotPanelV2({
   }
 
   async function recoverExisting() {
-    if (!attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
+    if (!online || !attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
     setPending(true);
@@ -279,10 +306,12 @@ export function ManagedBotPanelV2({
       );
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
-      setAttempt(result.attempt);
+      applyAttempt(result.attempt);
       setRecoveryUsername("");
     } catch (caught) {
-      setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setPending(false);
@@ -311,7 +340,7 @@ export function ManagedBotPanelV2({
             <button
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
               type="button"
-              disabled={pending}
+              disabled={!online || pending}
               onClick={retryCheck}
             >
               <MerchantIcon name="refresh" size={16} />
@@ -342,7 +371,7 @@ export function ManagedBotPanelV2({
             <button
               type="button"
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={pending}
+              disabled={!online || pending}
               onClick={retryCheck}
             >
               <MerchantIcon name="refresh" size={16} />
@@ -424,7 +453,7 @@ export function ManagedBotPanelV2({
                 <button
                   type="button"
                   className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                  disabled={pending}
+                  disabled={!online || pending}
                   aria-busy={pending ? true : undefined}
                   onClick={retryCheck}
                 >
@@ -442,7 +471,7 @@ export function ManagedBotPanelV2({
                 <button
                   type="button"
                   className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
-                  disabled={!ready || pending}
+                  disabled={!online || !ready || pending}
                   aria-busy={!ready || pending ? true : undefined}
                   aria-describedby={!ready ? `managed-${purpose}-checking` : undefined}
                   onClick={submit}
@@ -478,6 +507,7 @@ export function ManagedBotPanelV2({
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
+                disabled={!online || pending}
                 value={recoveryUsername}
                 onChange={(event) => setRecoveryUsername(event.target.value)}
                 placeholder={v2Copy.recoveryUsernamePlaceholder}
@@ -487,7 +517,7 @@ export function ManagedBotPanelV2({
               <button
                 className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                 type="button"
-                disabled={pending || !recoveryUsername.trim()}
+                disabled={!online || pending || !recoveryUsername.trim()}
                 onClick={recoverExisting}
               >
                 {v2Copy.recoveryAction}

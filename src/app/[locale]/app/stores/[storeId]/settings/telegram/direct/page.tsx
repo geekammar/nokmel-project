@@ -15,6 +15,7 @@ import {
   type ManagedBotPurpose,
 } from "@/modules/channels";
 import { directCreationDisplayName, directCreationEnabled } from "@/shared/direct-creation";
+import { hasStageManagedPolicy } from "@/shared/staging-managed";
 import { getStoreSettings } from "@/modules/stores";
 import { MerchantIcon, MerchantNotice, MerchantPageHeading } from "@/ui/merchant-v2";
 import { DirectCreationFormV2 } from "@/ui/merchant-v2/telegram";
@@ -39,8 +40,9 @@ export default async function DirectBotCreationPage({
   params: Promise<{ locale: string; storeId: string }>;
   searchParams: Promise<{ purpose?: string | string[]; return?: string | string[] }>;
 }) {
-  // Two independent gates: TG-01 flag and managed-bot configuration.
-  if (!directCreationEnabled() || !managedBotsEnabled()) notFound();
+  // Three independent gates matching Telegram Hub eligibility:
+  // Stage managed policy blocks the experiment, and both TG-01 & managed-bot flags must be open.
+  if (hasStageManagedPolicy() || !directCreationEnabled() || !managedBotsEnabled()) notFound();
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const query = await searchParams;

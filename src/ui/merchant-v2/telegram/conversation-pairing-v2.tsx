@@ -6,6 +6,7 @@ import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { postJson } from "@/ui/api";
 import type { EndpointStatus, RouteReadinessDto } from "@/ui/conversation-types";
+import { useMerchantOnline } from "@/ui/merchant-online";
 import { openTelegramBot } from "@/ui/telegram-bot-link";
 import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
 import styles from "./telegram.module.css";
@@ -93,9 +94,10 @@ type Result = { updated: true } | { challenge: Challenge };
 
 /**
  * M81 — Single-path conversation pairing & explicit consent controls.
- * All interactive consent / start / reuse / confirm / test / revoke / policy actions
- * live here to prevent duplicate controls between NotificationBotPanel and ConversationPairing.
- * Reuses POST /api/stores/:storeId/conversations/telegram-pairing verbatim.
+ * - Offline blocks all pairing mutations via useMerchantOnline().
+ * - Uses synchronous busyRef guard to prevent double-click races.
+ * - When mounted inside TelegramWorkspaceV2, calls onPairingUpdated() instead of
+ *   router.refresh() so uncommitted drafts and operation keys stay preserved.
  */
 export function ConversationPairingV2({
   csrf,
@@ -103,16 +105,20 @@ export function ConversationPairingV2({
   readiness,
   storeId,
   v2Copy,
+  onPairingUpdated,
 }: {
   csrf: string;
   locale: Locale;
   readiness: RouteReadinessDto;
   storeId: string;
   v2Copy: MerchantV2TelegramCopy;
+  onPairingUpdated?: () => void;
 }) {
+  const online = useMerchantOnline();
   const copy = labels[locale];
   const router = useRouter();
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const busyRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [enabled, setEnabled] = useState(!readiness.merchantRelayDisabled);
@@ -131,6 +137,8 @@ export function ConversationPairingV2({
   }, []);
 
   async function submit(body: Record<string, unknown>) {
+    if (!online || busyRef.current) return null;
+    busyRef.current = true;
     setPending(true);
     setNotice(null);
     try {
@@ -144,7 +152,11 @@ export function ConversationPairingV2({
           setFallback(true);
           setEnabled(true);
         }
-        router.refresh();
+        if (onPairingUpdated) {
+          onPairingUpdated();
+        } else {
+          router.refresh();
+        }
         setNotice({ ok: true, text: body.action === "test" ? copy.tested : copy.saved });
       }
       return result;
@@ -152,6 +164,7 @@ export function ConversationPairingV2({
       setNotice({ ok: false, text: copy.failed });
       return null;
     } finally {
+      busyRef.current = false;
       setPending(false);
     }
   }
@@ -182,7 +195,7 @@ export function ConversationPairingV2({
             <input
               type="checkbox"
               checked={enabled}
-              disabled={pending}
+              disabled={!online || pending}
               onChange={(event) => setEnabled(event.target.checked)}
             />
             <span>{copy.enable}</span>
@@ -191,7 +204,7 @@ export function ConversationPairingV2({
             <input
               type="checkbox"
               checked={fallback}
-              disabled={pending || !enabled}
+              disabled={!online || pending || !enabled}
               onChange={(event) => setFallback(event.target.checked)}
             />
             <span>{copy.fallback}</span>
@@ -202,7 +215,7 @@ export function ConversationPairingV2({
               <button
                 type="submit"
                 className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                disabled={pending}
+                disabled={!online || pending}
               >
                 {copy.save}
               </button>
@@ -219,6 +232,7 @@ export function ConversationPairingV2({
               route={route}
               copy={copy}
               v2Copy={v2Copy}
+              online={online}
               pending={pending}
               submit={submit}
               active={endpoint.active}
@@ -250,6 +264,7 @@ function PairingRouteV2({
   consented,
   copy,
   v2Copy,
+  online,
   disabled,
   pending,
   reuseAvailable,
@@ -261,6 +276,7 @@ function PairingRouteV2({
   consented: boolean;
   copy: (typeof labels)[keyof typeof labels];
   v2Copy: MerchantV2TelegramCopy;
+  online: boolean;
   disabled: boolean;
   pending: boolean;
   reuseAvailable: boolean;
@@ -287,6 +303,7 @@ function PairingRouteV2({
         : "neutral";
 
   async function confirmRevoke() {
+    if (!online) return;
     setRevokeError(null);
     const result = await submit({ action: "revoke", route });
     if (result && "updated" in result) {
@@ -362,7 +379,7 @@ function PairingRouteV2({
                 maxLength={22}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={pending}
+                disabled={!online || pending}
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
               />
@@ -371,7 +388,7 @@ function PairingRouteV2({
               <input
                 type="checkbox"
                 checked={consent}
-                disabled={pending}
+                disabled={!online || pending}
                 onChange={(event) => setConsent(event.target.checked)}
               />
               <span>{enableStoreBotFallback ? copy.storeBotConsent : copy.consent}</span>
@@ -380,7 +397,7 @@ function PairingRouteV2({
               <button
                 type="submit"
                 className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
-                disabled={!consent || !code.trim() || pending}
+                disabled={!online || !consent || !code.trim() || pending}
               >
                 {copy.confirm}
               </button>
@@ -400,7 +417,7 @@ function PairingRouteV2({
               <input
                 type="checkbox"
                 checked={consent}
-                disabled={pending}
+                disabled={!online || pending}
                 onChange={(event) => setConsent(event.target.checked)}
               />
               <span>{enableStoreBotFallback ? copy.storeBotConsent : copy.consent}</span>
@@ -409,7 +426,7 @@ function PairingRouteV2({
               <button
                 type="button"
                 className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                disabled={!consent || pending}
+                disabled={!online || !consent || pending}
                 onClick={async () => {
                   const result = await submit({
                     action: "reuse",
@@ -429,7 +446,7 @@ function PairingRouteV2({
             <button
               type="button"
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={pending}
+              disabled={!online || pending}
               onClick={async () => {
                 const result = await submit({ action: "start", route });
                 if (result && "challenge" in result) {
@@ -449,7 +466,7 @@ function PairingRouteV2({
           <button
             type="button"
             className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-            disabled={pending}
+            disabled={!online || pending}
             onClick={() => void submit({ action: "test", route })}
           >
             {copy.test}
@@ -462,7 +479,7 @@ function PairingRouteV2({
           <button
             type="button"
             className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-            disabled={pending}
+            disabled={!online || pending}
             onClick={() => {
               setRevokeError(null);
               setRevokeOpen(true);
@@ -494,6 +511,7 @@ function PairingRouteV2({
             <MerchantButton
               variant="destructive"
               loading={pending}
+              disabled={!online}
               onClick={() => void confirmRevoke()}
             >
               {v2Copy.pairingRevokeConfirmAction}
@@ -502,6 +520,11 @@ function PairingRouteV2({
         }
       >
         <div className={styles.sheetStack}>
+          {!online ? (
+            <MerchantNotice className={styles.noticeIsolate} tone="warning" icon="warning">
+              {v2Copy.offlineNotice}
+            </MerchantNotice>
+          ) : null}
           <p className={styles.bodyText}>{v2Copy.pairingRevokeConfirmBody}</p>
           {revokeError ? (
             <MerchantNotice className={styles.noticeIsolate} tone="error" icon="error">

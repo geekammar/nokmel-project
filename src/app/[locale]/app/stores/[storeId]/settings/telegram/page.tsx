@@ -23,13 +23,9 @@ import { getStoreSettings } from "@/modules/stores";
 import { MerchantIcon, MerchantNotice, MerchantStatusBadge } from "@/ui/merchant-v2";
 import { SettingsHeadingV2 } from "@/ui/merchant-v2/settings";
 import {
-  ConversationPairingV2,
-  NotificationBotPanelV2,
-  StoreBotPanelV2,
-  TelegramHubNavV2,
+  TelegramWorkspaceV2,
   type AssistantOverviewDto,
   type ChannelStatusDto,
-  type StoreBotHubSummary,
 } from "@/ui/merchant-v2/telegram";
 import telegramStyles from "@/ui/merchant-v2/telegram/telegram.module.css";
 import { ReturnSection } from "@/ui/return-section";
@@ -109,12 +105,19 @@ export default async function MerchantTelegramSettingsPage({
   const v2Copy = merchantV2TelegramCopy[locale];
   const readOnly = storeStatus === "suspended" || viewer;
   const stageManagedPolicy = hasStageManagedPolicy();
-  const enrolled = allowsStagingManagedOwner(storeId, principal.userId) && (!stageManagedPolicy || managedBotsEnabled());
+  const globallyManaged = managedBotsEnabled();
+  const enrolled = allowsStagingManagedOwner(storeId, principal.userId) && (!stageManagedPolicy || globallyManaged);
   const telegramApproved = enrolled && process.env.TELEGRAM_LINKING_APPROVED === "true";
   const notificationBotApproved = enrolled && process.env.TELEGRAM_NOTIFICATION_BOT_APPROVED === "true";
-  const disconnectAllowed = !stageManagedPolicy;
+  // Exact backend route gate parity:
+  // - channel/telegram/link & notifications/bot/setup reject when stage policy OR globally managed
+  // - channel/telegram/disconnect rejects under stage policy; owner required
+  // - notifications/bot/disconnect rejects under stage policy; owner required when globally managed
+  const manualSetupAllowed = !stageManagedPolicy && !globallyManaged;
+  const storefrontDisconnectAllowed = !stageManagedPolicy && isStoreOwner;
+  const assistantDisconnectAllowed = !stageManagedPolicy && (!globallyManaged || isStoreOwner);
   const canUseDirectCreation =
-    !stageManagedPolicy && directCreationEnabled() && managedBotsEnabled() && isStoreOwner && !readOnly;
+    !stageManagedPolicy && directCreationEnabled() && globallyManaged && isStoreOwner && !readOnly;
   const directStorefront = canUseDirectCreation && telegramApproved && channelStatus.connection?.status !== "active";
   const directMerchant = canUseDirectCreation && notificationBotApproved && notifications.bot?.status !== "active";
 
@@ -190,19 +193,6 @@ export default async function MerchantTelegramSettingsPage({
     },
   };
 
-  const storeBotHubState: StoreBotHubSummary =
-    serializedChannel.connection?.status === "active"
-      ? serializedChannel.connection.buyerLink
-        ? "connected"
-        : "needs_attention"
-      : serializedChannel.connection?.status === "suspended"
-        ? "suspended"
-        : serializedChannel.connection?.status === "linking" ||
-            serializedChannel.attempt?.state === "awaiting_telegram" ||
-            serializedChannel.attempt?.state === "candidate_recorded"
-          ? "linking"
-          : "unlinked";
-
   return (
     <div className={telegramStyles.workspace} data-merchant-v2="telegram-page">
       <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
@@ -219,65 +209,30 @@ export default async function MerchantTelegramSettingsPage({
 
       {sectionAnchor ? <ReturnSection anchor={sectionAnchor} /> : null}
 
-      <TelegramHubNavV2
-        locale={locale}
-        storeBotState={storeBotHubState}
-        storeBotUsername={serializedChannel.connection?.botUsername ?? null}
-        assistantState={serializedNotifications.readiness.state}
-        assistantUsername={serializedNotifications.bot?.botUsername ?? null}
-        testOutcome={serializedNotifications.readiness.testEvidence.outcome}
-        readOnly={readOnly}
-        unavailableStoreBot={!telegramApproved && serializedChannel.connection?.status !== "active"}
-        unavailableAssistant={!notificationBotApproved && serializedNotifications.bot?.status !== "active"}
-        storeCopy={channelNavigation}
-        notificationsCopy={notificationsCopy[locale]}
-        v2Copy={v2Copy}
-      />
-
-      <StoreBotPanelV2
+      <TelegramWorkspaceV2
+        key={storeId}
         storeId={storeId}
         storeName={storeName}
         locale={locale}
-        status={serializedChannel}
         csrf={csrf}
-        copy={channelCopy[locale]}
-        v2Copy={v2Copy}
-        errors={identity.errors}
-        managed={enrolled && managedBotsEnabled()}
-        owner={isStoreOwner}
-        approved={telegramApproved}
-        disabled={readOnly}
-        canShareStore={storeStatus === "active"}
-        disconnectAllowed={disconnectAllowed}
-      />
-
-      <NotificationBotPanelV2
-        key={storeId}
-        storeId={storeId}
-        locale={locale}
-        initialOverview={serializedNotifications}
+        initialChannel={serializedChannel}
+        initialNotifications={serializedNotifications}
+        conversationReadiness={conversationReadiness}
         showDeliveryDetails={sectionAnchor === "notification-delivery-status"}
-        csrf={csrf}
-        copy={viewer ? { ...notificationsCopy[locale], readOnly: identity.app.viewerNotice } : notificationsCopy[locale]}
+        channelLabels={channelCopy[locale]}
+        storeLabels={channelNavigation}
+        assistantLabels={viewer ? { ...notificationsCopy[locale], readOnly: identity.app.viewerNotice } : notificationsCopy[locale]}
         v2Copy={v2Copy}
         errors={identity.errors}
-        managed={enrolled && managedBotsEnabled()}
+        managed={enrolled && globallyManaged}
         owner={isStoreOwner}
-        approved={notificationBotApproved}
-        disabled={readOnly}
-        disconnectAllowed={disconnectAllowed}
-        conversationSettings={
-          conversationReadiness ? (
-            <ConversationPairingV2
-              key={storeId}
-              csrf={csrf}
-              locale={locale}
-              readiness={conversationReadiness}
-              storeId={storeId}
-              v2Copy={v2Copy}
-            />
-          ) : null
-        }
+        telegramApproved={telegramApproved}
+        notificationBotApproved={notificationBotApproved}
+        readOnly={readOnly}
+        canShareStore={storeStatus === "active"}
+        storefrontDisconnectAllowed={storefrontDisconnectAllowed}
+        assistantDisconnectAllowed={assistantDisconnectAllowed}
+        manualSetupAllowed={manualSetupAllowed}
       />
 
       {/* Closed TG-01 direct-creation experiment stays gated and after the primary linking panels. */}
