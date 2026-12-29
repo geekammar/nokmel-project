@@ -7,7 +7,7 @@ import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { catalogListLocation, type CatalogListContext } from "@/shared/catalog-list-location";
 import { localizedCategoryName } from "@/shared/category-name";
-import { ApiClientError, postJson } from "@/ui/api";
+import { ApiClientError, clearUncertainOperation, getUncertainEpoch, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { formatMoneyMinor, parseMoneyInput, parseStockInput } from "@/ui/money";
@@ -344,6 +344,8 @@ export function ProductCreateView({
     setBusy(true);
     setError(null);
     let latest = current;
+    const holdId = `product-create:${storeId}`;
+    const startEpoch = getUncertainEpoch();
     try {
       const endpoint = `/api/stores/${storeId}/products`;
       const id = await finishQuickProduct(
@@ -359,14 +361,22 @@ export function ProductCreateView({
               featuredOffer?: boolean;
             };
             replayed?: boolean;
-          }>(endpoint, input, { csrf, timeoutMs: 30_000 });
+          }>(endpoint, input, {
+            csrf,
+            timeoutMs: 30_000,
+            uncertainHold: { id: holdId, scope: storeId, domain: "catalog" },
+          });
           return { ...result.product, replayed: result.replayed ?? result.product.replayed };
         },
         async (id, expectedRevision, operationKey) => {
           await postJson(
             `${endpoint}/${encodeURIComponent(id)}/publish`,
             { expectedRevision, operationKey },
-            { csrf, timeoutMs: 30_000 },
+            {
+              csrf,
+              timeoutMs: 30_000,
+              uncertainHold: { id: `${holdId}:publish`, scope: storeId, domain: "catalog" },
+            },
           );
         },
         (value) => {
@@ -377,11 +387,15 @@ export function ProductCreateView({
           }
         },
       );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId);
+      clearUncertainOperation(`${holdId}:publish`);
       writeStored(draftKey, null);
       writeStored(draftImagesKey, null);
       writeStored(recoveryKey, null);
       router.push(catalogListLocation(`${productsPath}/${encodeURIComponent(id)}`, listContext));
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
       const e = caught instanceof ApiClientError ? caught : new ApiClientError("internal");
       const knownRejection = [
         "invalid_input",
@@ -390,6 +404,9 @@ export function ProductCreateView({
         "media_invalid",
         "upload_disabled",
       ].includes(e.code);
+      if (!latest.saved && knownRejection) {
+        clearUncertainOperation(holdId);
+      }
       if (!latest.saved && knownRejection && !checkpoint(null)) notify("recovery_storage");
       else notify(e.code, !latest.saved && knownRejection ? e.field : undefined);
       gallery.endSave();

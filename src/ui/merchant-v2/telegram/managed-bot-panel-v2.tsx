@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
-import { ApiClientError, postJson } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  isUncertainTransportError,
+  postJson,
+  postReadOnlyManagedBotStatus,
+} from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "@/ui/telegram-bot-link";
@@ -141,9 +147,11 @@ export function ManagedBotPanelV2({
       const fence = mutationRef.current;
       inflight = true;
       try {
-        const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
-          endpoint,
-          { action: "status" },
+        // F-004: Verified strictly read-only (`start === false` performs zero DB writes
+        // and zero Telegram calls). Narrow helper prevents false pending warnings in M89.
+        const result = await postReadOnlyManagedBotStatus<{ attempt: ManagedBotAttemptDto | null }>(
+          storeId,
+          purpose,
           { csrf, timeoutMs: STATUS_TIMEOUT_MS },
         );
         if (disposed || fence !== mutationRef.current) return false;
@@ -258,13 +266,18 @@ export function ManagedBotPanelV2({
     const fence = ++mutationRef.current;
     setPending(true);
     setError(null);
+    const holdId = `managed-bot:${storeId}:${purpose}`;
     try {
       if (attempt?.botUsername) {
         const { deepLink } = await postJson<{ deepLink: string | null }>(
           endpoint,
           { action: "provision", attemptId: attempt.id },
-          { csrf },
+          {
+            csrf,
+            uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+          },
         );
+        clearUncertainOperation(holdId);
         if (!mountedRef.current || fence !== mutationRef.current) return;
         if (!deepLink || !openTelegramBot(deepLink)) window.location.reload();
         return;
@@ -272,13 +285,18 @@ export function ManagedBotPanelV2({
       const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
         endpoint,
         { action: "start" },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(holdId);
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
       openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
@@ -294,6 +312,7 @@ export function ManagedBotPanelV2({
     const fence = ++mutationRef.current;
     setPending(true);
     setError(null);
+    const holdId = `managed-bot:${storeId}:${purpose}:recover`;
     try {
       const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
         endpoint,
@@ -302,13 +321,18 @@ export function ManagedBotPanelV2({
           attemptId: attempt.id,
           username: recoveryUsername,
         },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(holdId);
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
       setRecoveryUsername("");
     } catch (caught) {
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }

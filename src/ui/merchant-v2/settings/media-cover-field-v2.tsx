@@ -68,19 +68,18 @@ export function MediaCoverFieldV2({
   const attemptRef = useRef<{ file: File; operationKey: string; uncertain: boolean } | null>(null);
   const attemptSeq = useRef(0);
   const errorId = useId();
-  const holdId = `media-cover:${storeId}:${errorId}`;
+  const holdId = `media:${storeId}:store_cover`;
   const pending = outcome.kind === "uploading";
   const uploadDisabled = disabled || !online || !mediaAvailable || pending;
 
   useEffect(() => {
     if (outcome.kind === "uncertain_error") {
       setUncertainOperation({ id: holdId, scope: storeId, domain: "media_upload" });
-    } else {
+    } else if (outcome.kind === "uploaded_pending_save" || outcome.kind === "definite_error") {
       clearUncertainOperation(holdId);
     }
-    return () => {
-      clearUncertainOperation(holdId);
-    };
+    // Intentionally keep any active uncertain upload hold across same-store SPA navigation.
+    // uploadMediaFile also sets a per-operationKey hold synchronously inside postJson.
   }, [holdId, outcome.kind, storeId]);
 
   async function runUpload(file: File, operationKey: string, previouslyUncertain: boolean) {
@@ -113,6 +112,7 @@ export function MediaCoverFieldV2({
       });
       // Ignore stale response if the merchant removed/discarded/replaced while in-flight.
       if (attemptSeq.current !== seq) return;
+      clearUncertainOperation(`media:${storeId}:store_cover:${operationKey}`);
       attemptRef.current = null;
       setCanRetry(false);
       onUploaded(mediaId);
@@ -132,6 +132,7 @@ export function MediaCoverFieldV2({
         setCanRetry(true);
         setOutcome({ kind: "uncertain_error", message });
       } else {
+        clearUncertainOperation(`media:${storeId}:store_cover:${operationKey}`);
         attemptRef.current = null;
         setCanRetry(false);
         setOutcome({ kind: "definite_error", message });

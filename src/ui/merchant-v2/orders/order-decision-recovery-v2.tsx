@@ -4,8 +4,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
-  useId,
   useRef,
   useState,
   useTransition,
@@ -16,14 +14,30 @@ import type { OrderDetailCopy } from "@/i18n/order-detail";
 import { clearUncertainOperation, setUncertainOperation } from "@/ui/api";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { merchantScopeFromPath } from "@/ui/merchant-resume";
+import { useWorkspaceSlot } from "@/ui/workspace-drafts";
 import { MerchantButton, MerchantIcon } from "../index";
 import styles from "./orders.module.css";
 
+type HoldDomain = "orders" | "payment_review";
 type Uncertain = {
   decisionState: string;
   checkStamp: string | null;
-  retryOriginal: () => void;
+  retryOriginal: (() => void) | null;
+  domain: HoldDomain;
 };
+type OpaqueOrderHoldMarker = {
+  decisionState: string;
+  domain: HoldDomain;
+};
+
+function orderIdFromPath(pathname: string | null): string {
+  const match = pathname?.match(/\/orders\/([^/?#]+)/);
+  return match?.[1] ?? "unknown";
+}
+
+export function orderDecisionHoldId(storeId: string, orderId: string): string {
+  return `order-decision:${storeId}:${orderId}`;
+}
 
 type Gate = {
   online: boolean;
@@ -32,10 +46,13 @@ type Gate = {
   changed: boolean;
   checked: boolean;
   checking: boolean;
+  canRetry: boolean;
+  holdId: string;
+  storeScope: string;
   copy: OrderDetailCopy;
   begin: () => boolean;
   finish: () => void;
-  uncertain: (retryOriginal: () => void, domain?: "orders" | "payment_review") => void;
+  uncertain: (retryOriginal: () => void, domain?: HoldDomain) => void;
   checkOrder: () => void;
   retry: () => void;
   continueUpdated: (onAfter?: () => void) => void;
@@ -106,15 +123,26 @@ export function OrderOutcomeNoticeV2({
               <span>{copy.checkDecision}</span>
             </MerchantButton>
             {checked && !checking ? (
-              <MerchantButton
-                variant="primary"
-                compact
-                disabled={!online}
-                onClick={gate.retry}
-                data-merchant-v2="order-outcome-retry"
-              >
-                {copy.retryOriginal}
-              </MerchantButton>
+              gate.canRetry ? (
+                <MerchantButton
+                  variant="primary"
+                  compact
+                  disabled={!online}
+                  onClick={gate.retry}
+                  data-merchant-v2="order-outcome-retry"
+                >
+                  {copy.retryOriginal}
+                </MerchantButton>
+              ) : (
+                <MerchantButton
+                  variant="secondary"
+                  compact
+                  onClick={() => gate.continueUpdated(onContinue)}
+                  data-merchant-v2="order-outcome-continue"
+                >
+                  {copy.continueDecision}
+                </MerchantButton>
+              )
             ) : null}
           </>
         )}
@@ -145,36 +173,47 @@ export function OrderDecisionRecoveryV2({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const holdId = useId();
+  const storeScope = merchantScopeFromPath(pathname ?? "")?.storeId ?? "";
+  const orderId = orderIdFromPath(pathname);
+  const holdId = orderDecisionHoldId(storeScope || "unknown", orderId);
+  const slot = useWorkspaceSlot<OpaqueOrderHoldMarker>(`order-hold:${holdId}`);
   const online = useMerchantOnline();
   const [checking, startTransition] = useTransition();
-  const hold = useRef<Uncertain | null>(null);
+  const [initialMarker] = useState<OpaqueOrderHoldMarker | null>(() => slot.read() ?? null);
+  const hold = useRef<Uncertain | null>(
+    initialMarker
+      ? {
+          decisionState: initialMarker.decisionState,
+          checkStamp: null,
+          retryOriginal: null,
+          domain: initialMarker.domain,
+        }
+      : null,
+  );
   const busy = useRef(false);
   const [pending, setPending] = useState(false);
-  const [held, setHeld] = useState<Uncertain | null>(null);
+  const [held, setHeld] = useState<Uncertain | null>(hold.current);
   const [sheetRecoveryOwner, setSheetRecoveryOwner] = useState<string | null>(null);
-  const storeScope = merchantScopeFromPath(pathname ?? "")?.storeId ?? "";
 
-  function remember(next: Uncertain | null, domain: "orders" | "payment_review" = "orders") {
+  function remember(next: Uncertain | null, domain: HoldDomain = next?.domain ?? "orders") {
     hold.current = next;
     setHeld(next);
     if (next && storeScope) {
+      slot.write({ decisionState: next.decisionState, domain });
       setUncertainOperation({
-        id: `order-decision:${holdId}`,
+        id: holdId,
         scope: storeScope,
         domain,
       });
     } else if (!next) {
-      clearUncertainOperation(`order-decision:${holdId}`);
+      slot.clear();
+      clearUncertainOperation(holdId);
     }
   }
 
-  useEffect(() => {
-    const id = `order-decision:${holdId}`;
-    return () => {
-      clearUncertainOperation(id);
-    };
-  }, [holdId]);
+  // Intentionally do NOT clear the store-scoped uncertain hold on unmount:
+  // same-store SPA navigation (Orders -> Products -> Settings) is NOT abandonment.
+  // Security reauthorization / logout clears all holds via clearAllUncertainOperations().
 
   const changed = held !== null && decisionState !== held.decisionState;
   const checked = held !== null && held.checkStamp !== null && held.checkStamp !== readStamp;
@@ -186,6 +225,9 @@ export function OrderDecisionRecoveryV2({
     changed,
     checked,
     checking,
+    canRetry: held?.retryOriginal !== null,
+    holdId,
+    storeScope,
     copy,
     sheetRecoveryOwner,
     setSheetRecoveryOwner,
@@ -200,7 +242,7 @@ export function OrderDecisionRecoveryV2({
       setPending(false);
     },
     uncertain(retryOriginal, domain = "orders") {
-      remember({ decisionState, checkStamp: null, retryOriginal }, domain);
+      remember({ decisionState, checkStamp: null, retryOriginal, domain }, domain);
     },
     checkOrder() {
       if (!navigator.onLine || !hold.current) return;
@@ -209,8 +251,9 @@ export function OrderDecisionRecoveryV2({
     },
     retry() {
       const current = hold.current;
-      // Never allow retry when decisionState changed since the uncertain write.
-      if (!navigator.onLine || !current || busy.current || decisionState !== current.decisionState) return;
+      // Never allow retry when decisionState changed since the uncertain write
+      // or when the in-memory callback was cleared by same-store navigation.
+      if (!navigator.onLine || !current || !current.retryOriginal || busy.current || decisionState !== current.decisionState) return;
       remember(null);
       current.retryOriginal();
     },

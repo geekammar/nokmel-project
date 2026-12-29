@@ -465,89 +465,137 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
   expect(pageErrors, "unexpected page errors during 08A integrated audit").toEqual([]);
 });
 
-test("08A P1 REPRO: product-edit, settings (useMerchantEditSave) and same-store unmount Safe Update bypass", async ({
+test("08A P1 REPRO 1: product-edit lost response after real DB commit blocks M89 Safe Update", async ({
   page,
 }, info) => {
-  const { storeId, productId, orderId } = await seedAuditStoreFixture();
+  const { storeId, productId } = await seedAuditStoreFixture();
   const revB = "b".repeat(40);
-  const findings: Record<string, unknown> = {};
+  const updatedProductName = "شاي المزرعة الأخضر المعدّل";
 
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "en");
   await page.route("**/api/healthz", (route) => route.fulfill({ json: { sha: revB } }));
 
-  // -------------------------------------------------------------------
-  // REPRO 1: product-edit-view.tsx lost response after real DB commit
-  // -------------------------------------------------------------------
   await page.goto(`/en/app/stores/${storeId}/products/${productId}`, { waitUntil: "networkidle" });
   const nameInput = page.locator("#product-name");
   await expect(nameInput).toBeVisible({ timeout: 20_000 });
-  await nameInput.fill("شاي المزرعة الأخضر المعدّل");
+  await nameInput.fill(updatedProductName);
+  let postCount = 0;
+  let serverStatus = 0;
   await page.route(`**/api/stores/${storeId}/products/${productId}`, async (route) => {
     if (route.request().method() === "POST") {
+      postCount += 1;
       const res = await route.fetch();
-      findings.productEditServerStatus = res.status();
+      serverStatus = res.status();
       await route.abort("connectionreset");
       return;
     }
     await route.continue();
   });
+  const reqDone = page.waitForEvent("requestfailed",(req) =>
+    req.url().includes(`/api/stores/${storeId}/products/${productId}`) && req.method() === "POST",
+  );
   await page.locator('form button[type="submit"]').first().click();
-  await page.waitForTimeout(800);
+  await reqDone;
   await triggerResume(page);
   await expect(page.locator('[data-merchant-v2="m89-reopen-trigger"]')).toBeVisible();
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
   const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
   await expect(sheet).toBeVisible();
-  const prodWarningVisible = (await page.locator('[data-merchant-v2="m89-uncertain-warning"]').count()) > 0;
-  const prodConfirmDisabled = await page.locator('[data-merchant-v2="m89-confirm-reopen"]').isDisabled();
-  await page.screenshot({ path: info.outputPath("08a-p1-repro-product-edit-m89-bypass.png") });
-  findings.repro1_productEdit = {
-    uncertainWarningVisible: prodWarningVisible,
-    confirmReopenDisabled: prodConfirmDisabled,
-    bugReproduced: !prodWarningVisible && !prodConfirmDisabled,
-  };
-  await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
-  await page.unroute(`**/api/stores/${storeId}/products/${productId}`);
+  await expect(page.locator('[data-merchant-v2="m89-uncertain-warning"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath("08b-repro1-product-edit-blocked.png") });
 
-  // -------------------------------------------------------------------
-  // REPRO 2: storefront-settings-v2.tsx (useMerchantEditSave) lost response
-  // -------------------------------------------------------------------
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    const [row] = await db
+      .select({ name: products.name, revision: products.revision })
+      .from(products)
+      .where(eq(products.id, productId));
+    expect(serverStatus).toBe(200);
+    expect(postCount).toBe(1);
+    expect(row?.name).toBe(updatedProductName);
+    expect(row?.revision).toBe(1);
+    writeFileSync(
+      info.outputPath("08b-repro1-product-edit.json"),
+      JSON.stringify({ serverStatus, postCount, dbRow: row, blockedM89: true }, null, 2),
+    );
+  } finally {
+    await close();
+  }
+});
+
+test("08A P1 REPRO 2: storefront-settings (useMerchantEditSave) lost response blocks M89 Safe Update", async ({
+  page,
+}, info) => {
+  const { storeId } = await seedAuditStoreFixture();
+  const revB = "b".repeat(40);
+  const updatedStoreName = "Audit Store Updated Name";
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "en");
+  await page.route("**/api/healthz", (route) => route.fulfill({ json: { sha: revB } }));
+
   await page.goto(`/en/app/stores/${storeId}/settings/storefront`, { waitUntil: "networkidle" });
-  await page.locator("#store-name-en").fill("Audit Store Updated Name");
+  await page.locator("#store-name-en").fill(updatedStoreName);
+  let postCount = 0;
+  let serverStatus = 0;
   await page.route(`**/api/stores/${storeId}/settings`, async (route) => {
     if (route.request().method() === "POST") {
+      postCount += 1;
       const res = await route.fetch();
-      findings.settingsServerStatus = res.status();
+      serverStatus = res.status();
       await route.abort("connectionreset");
       return;
     }
     await route.continue();
   });
+  const reqDone = page.waitForEvent("requestfailed",(req) =>
+    req.url().includes(`/api/stores/${storeId}/settings`) && req.method() === "POST",
+  );
   await page.locator('form button[type="submit"]').first().click();
-  await page.waitForTimeout(800);
+  await reqDone;
   await triggerResume(page);
   await expect(page.locator('[data-merchant-v2="m89-reopen-trigger"]')).toBeVisible();
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
+  const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
   await expect(sheet).toBeVisible();
-  const setWarningVisible = (await page.locator('[data-merchant-v2="m89-uncertain-warning"]').count()) > 0;
-  const setConfirmDisabled = await page.locator('[data-merchant-v2="m89-confirm-reopen"]').isDisabled();
-  await page.screenshot({ path: info.outputPath("08a-p1-repro-settings-m89-bypass.png") });
-  findings.repro2_storefrontSettings = {
-    uncertainWarningVisible: setWarningVisible,
-    confirmReopenDisabled: setConfirmDisabled,
-    bugReproduced: !setWarningVisible && !setConfirmDisabled,
-  };
-  await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
-  await page.unroute(`**/api/stores/${storeId}/settings`);
+  await expect(page.locator('[data-merchant-v2="m89-uncertain-warning"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath("08b-repro2-settings-blocked.png") });
 
-  // -------------------------------------------------------------------
-  // REPRO 3: order-decision-recovery-v2.tsx same-store SPA unmount clears hold
-  // -------------------------------------------------------------------
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    const [row] = await db.select({ nameEn: stores.nameEn }).from(stores).where(eq(stores.id, storeId));
+    expect(serverStatus).toBe(200);
+    expect(postCount).toBe(1);
+    expect(row?.nameEn).toBe(updatedStoreName);
+    writeFileSync(
+      info.outputPath("08b-repro2-settings.json"),
+      JSON.stringify({ serverStatus, postCount, dbRow: row, blockedM89: true }, null, 2),
+    );
+  } finally {
+    await close();
+  }
+});
+
+test("08A P1 REPRO 3: order decision hold survives same-store SPA navigation and shows recovery on return", async ({
+  page,
+}, info) => {
+  const { storeId, orderId } = await seedAuditStoreFixture();
+  const revB = "b".repeat(40);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "en");
+  await page.route("**/api/healthz", (route) => route.fulfill({ json: { sha: revB } }));
+
   await page.goto(`/en/app/stores/${storeId}/orders/${orderId}`, { waitUntil: "networkidle" });
+  let postCount = 0;
+  let serverStatus = 0;
   await page.route(`**/api/stores/${storeId}/orders/${orderId}/commands`, async (route) => {
+    postCount += 1;
     const res = await route.fetch();
-    findings.orderCommandServerStatus = res.status();
+    serverStatus = res.status();
     await route.abort("connectionreset");
   });
   await page.locator('[data-merchant-v2="order-primary-cta"]').click();
@@ -555,7 +603,8 @@ test("08A P1 REPRO: product-edit, settings (useMerchantEditSave) and same-store 
   await triggerResume(page);
   await expect(page.locator('[data-merchant-v2="m89-reopen-trigger"]')).toBeVisible();
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
-  const orderHoldBeforeNav = (await page.locator('[data-merchant-v2="m89-uncertain-warning"]').count()) > 0;
+  await expect(page.locator('[data-merchant-v2="m89-uncertain-warning"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeDisabled();
   await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
 
   // Navigate to Products inside the SAME store via SPA bottom nav link
@@ -564,31 +613,37 @@ test("08A P1 REPRO: product-edit, settings (useMerchantEditSave) and same-store 
   await page.waitForLoadState("networkidle");
   await expect(page.locator('[data-merchant-v2="m89-reopen-trigger"]')).toBeVisible();
   await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
+  const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
   await expect(sheet).toBeVisible();
-  const orderHoldAfterNav = (await page.locator('[data-merchant-v2="m89-uncertain-warning"]').count()) > 0;
-  const orderConfirmDisabledAfterNav = await page.locator('[data-merchant-v2="m89-confirm-reopen"]').isDisabled();
-  await page.screenshot({ path: info.outputPath("08a-p1-repro-unmount-clears-hold.png") });
-  findings.repro3_sameStoreUnmount = {
-    holdActiveOnOrderPage: orderHoldBeforeNav,
-    holdActiveAfterSameStoreNav: orderHoldAfterNav,
-    confirmDisabledAfterSameStoreNav: orderConfirmDisabledAfterNav,
-    bugReproduced: orderHoldBeforeNav && !orderHoldAfterNav && !orderConfirmDisabledAfterNav,
-  };
+  await expect(page.locator('[data-merchant-v2="m89-uncertain-warning"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath("08b-repro3-same-store-nav-held.png") });
+  await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
 
-  // Persist complete evidence JSON BEFORE asserting real P1 bugs so artifacts are always uploaded.
-  writeFileSync(info.outputPath("08a-recovery-repro.json"), JSON.stringify(findings, null, 2));
+  // Navigate BACK to Orders -> Order detail via SPA (same JS heap)
+  await page.locator(`nav a[href="/en/app/stores/${storeId}/orders"]`).first().click();
+  await page.waitForURL(`**/en/app/stores/${storeId}/orders`);
+  await page.locator(`a[href*="/orders/${orderId}"]`).first().click();
+  await page.waitForURL(`**/orders/${orderId}`);
+  await expect(page.locator('[data-testid="order-outcome"]')).toBeVisible();
 
-  // Honest assertions — intentionally NOT weakened; failures prove P1 Safe Update gaps exist.
-  expect(
-    prodConfirmDisabled,
-    "P1 GAP: product-edit-view lost response must block M89 Safe Update confirm",
-  ).toBe(true);
-  expect(
-    setConfirmDisabled,
-    "P1 GAP: storefront-settings (useMerchantEditSave) lost response must block M89 Safe Update confirm",
-  ).toBe(true);
-  expect(
-    orderHoldAfterNav,
-    "P1 GAP: uncertain order hold must survive same-store navigation before M89 Safe Update",
-  ).toBe(true);
+  // Explicit check + continueUpdated resolves hold cleanly!
+  await page.locator('[data-merchant-v2="order-outcome-check"]').click();
+  const cont = page.locator('[data-merchant-v2="order-outcome-continue"]');
+  await expect(cont).toBeVisible({ timeout: 15_000 });
+  await cont.click();
+  await expect(page.locator('[data-testid="order-outcome"]')).toHaveCount(0);
+
+  // Now M89 Safe Update Confirm is re-enabled!
+  await page.locator('[data-merchant-v2="m89-reopen-trigger"]').click();
+  await expect(page.locator('[data-merchant-v2="m89-uncertain-warning"]')).toHaveCount(0);
+  await expect(page.locator('[data-merchant-v2="m89-confirm-reopen"]')).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("08b-repro3-resolved-m89-enabled.png") });
+
+  expect(serverStatus).toBe(200);
+  expect(postCount).toBe(1);
+  writeFileSync(
+    info.outputPath("08b-repro3-same-store-unmount.json"),
+    JSON.stringify({ serverStatus, postCount, heldAfterSameStoreNav: true, resolvedAndEnabled: true }, null, 2),
+  );
 });

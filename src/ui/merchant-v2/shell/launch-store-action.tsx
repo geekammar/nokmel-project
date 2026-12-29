@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { postJson } from "../../api";
+import { clearUncertainOperation, getUncertainEpoch, isUncertainTransportError, postJson } from "../../api";
 import { errorMessage } from "../../error-message";
 import { MerchantButton } from "../components/button";
 import { MerchantIcon } from "../components/icons";
@@ -35,11 +35,26 @@ export function MerchantLaunchStoreAction({
     if (pending || done) return;
     setPending(true);
     setError(null);
+    const holdId = `store-launch:${storeId}`;
+    const startEpoch = getUncertainEpoch();
     try {
-      await postJson(`/api/stores/${storeId}/launch`, { operationKey }, { csrf });
+      await postJson(
+        `/api/stores/${storeId}/launch`,
+        { operationKey },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "launch" },
+        },
+      );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId);
       setDone(true);
       router.refresh();
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (!isUncertainTransportError(caught)) {
+        clearUncertainOperation(holdId);
+      }
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
       setPending(false);

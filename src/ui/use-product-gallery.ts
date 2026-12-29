@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES, PRODUCT_IMAGE_LIMIT } from "@/shared/media";
+import { ApiClientError, clearUncertainOperation, isUncertainTransportError } from "./api";
 import { uploadMediaFile } from "./media-upload";
 
 type Transfer = { file: File; operationKey: string } & (
@@ -57,18 +58,23 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
 
   async function upload(key: string, transfer: Transfer) {
     const { file, operationKey } = transfer;
+    const holdId = `media:${storeId}:product_image:${operationKey}`;
     try {
       if (!MEDIA_CONTENT_TYPES.some((type) => type === file.type) || file.size === 0 || file.size > MEDIA_MAX_BYTES) {
-        throw new Error("media_invalid");
+        throw new ApiClientError("media_invalid");
       }
       const mediaId = await uploadMediaFile({
         storeId, csrf, kind: "product_image", file, operationKey,
         timeoutMs: 30_000,
         onSending: () => updateSlot(key, { transfer: { file, operationKey, status: "uploading" } }),
       });
+      clearUncertainOperation(holdId);
       updateSlot(key, { mediaId, transfer: undefined });
     } catch (caught) {
       const error = caught instanceof Error ? caught.message : "internal";
+      if (!isUncertainTransportError(caught)) {
+        clearUncertainOperation(holdId);
+      }
       if (error === "upload_disabled") setServerDisabled(true);
       updateSlot(key, { transfer: { file, operationKey, status: "failed", error } });
     }
@@ -105,6 +111,9 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
   function remove(key: string) {
     const slot = current.current.find((entry) => entry.key === key);
     if (saving.current || !slot || (slot.transfer && slot.transfer.status !== "failed")) return;
+    if (slot.transfer) {
+      clearUncertainOperation(`media:${storeId}:product_image:${slot.transfer.operationKey}`);
+    }
     if (slot.transfer && slot.mediaId) updateSlot(key, { transfer: undefined });
     else commit(current.current.filter((entry) => entry.key !== key));
   }

@@ -101,12 +101,8 @@ export function StoreBotPanelV2({
     const holdId = `telegram-store-bot:${storeId}`;
     if (linkUncertain || disconnectOutcome?.kind === "uncertain") {
       setUncertainOperation({ id: holdId, scope: storeId, domain: "telegram" });
-    } else {
-      clearUncertainOperation(holdId);
     }
-    return () => {
-      clearUncertainOperation(holdId);
-    };
+    // Intentionally do NOT clear on unmount; clear on confirmed resolution or verified status check.
   }, [disconnectOutcome?.kind, linkUncertain, storeId]);
 
   const busyRef = useRef(false);
@@ -222,9 +218,13 @@ export function StoreBotPanelV2({
       const result = await postJson<{ status: ChannelStatusDto }>(
         `/api/stores/${storeId}/channel/telegram/link`,
         { botToken, operationKey: linkKey },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-store-bot:${storeId}`, scope: storeId, domain: "telegram" },
+        },
       );
       applyStatus(result.status);
+      clearUncertainOperation(`telegram-store-bot:${storeId}`);
       setBotToken("");
       setLinkUncertain(false);
       setLinkKey(newKey());
@@ -257,9 +257,13 @@ export function StoreBotPanelV2({
           attemptId: attempt.id,
           operationKey,
         },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-store-bot:${storeId}:confirm`, scope: storeId, domain: "telegram" },
+        },
       );
       applyStatus(result.status);
+      clearUncertainOperation(`telegram-store-bot:${storeId}:confirm`);
       confirmKeyRef.current = { attemptId: "", key: newKey() };
     } catch (caught) {
       const code = caught instanceof ApiClientError ? caught.code : "internal";
@@ -355,7 +359,10 @@ export function StoreBotPanelV2({
       const result = await postJson<{ status: ChannelStatusDto }>(
         `/api/stores/${storeId}/channel/telegram/disconnect`,
         {},
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-store-bot:${storeId}`, scope: storeId, domain: "telegram" },
+        },
       );
       if (fence !== fenceRef.current) return;
       applyStatus(result.status);

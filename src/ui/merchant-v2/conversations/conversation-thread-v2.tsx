@@ -166,16 +166,9 @@ export function ConversationThreadV2({
     } else {
       clearUncertainOperation(sendHoldId);
     }
-    return () => {
-      clearUncertainOperation(sendHoldId);
-    };
+    // Intentionally do NOT clear sendHoldId or retryHoldId on unmount:
+    // WorkspaceSlot preserves the uncertain attempt across same-store SPA navigation.
   }, [sendHoldId, storeId, uncertainAttempt]);
-
-  useEffect(() => {
-    return () => {
-      clearUncertainOperation(retryHoldId);
-    };
-  }, [retryHoldId]);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const recoveryRef = useRef<HTMLElement | null>(null);
   const history = useRef<HTMLDivElement | null>(null);
@@ -400,7 +393,10 @@ export function ConversationThreadV2({
     const submittedKey = submission.current.operationKey;
     retain(draft, replyToId, locked);
     try {
-      const result = await postJson<SendResponse>(`${baseUrl}/messages`, payload, { csrf });
+      const result = await postJson<SendResponse>(`${baseUrl}/messages`, payload, {
+        csrf,
+        uncertainHold: { id: sendHoldId, scope: storeId, domain: "conversations" },
+      });
       setConversation(result.conversation);
       mergeHistory([result.message], true);
       if (slot.read()?.attempt?.operationKey === submittedKey) slot.clear();
@@ -451,7 +447,11 @@ export function ConversationThreadV2({
       const result = await postJson<{ message: MessageDto; queued: boolean; replayed: boolean }>(
         `${baseUrl}/messages/${message.id}/retry`,
         { operationKey },
-        { csrf, timeoutMs: 25_000 },
+        {
+          csrf,
+          timeoutMs: 25_000,
+          uncertainHold: { id: retryHoldId, scope: storeId, domain: "conversations" },
+        },
       );
       retryRequests.current.delete(message.id);
       if (retryRequests.current.size === 0) clearUncertainOperation(retryHoldId);
@@ -527,12 +527,17 @@ export function ConversationThreadV2({
   async function changeStatus(action: "close" | "reopen", fromComposer = false) {
     if (!navigator.onLine || busy.current || readOnly) return;
     begin(action);
+    const statusHoldId = `conversation-status:${storeId}:${conversation.id}`;
     try {
       const result = await postJson<StatusResponse>(
         `${baseUrl}/status`,
         { action, expectedVersion: conversation.version },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: statusHoldId, scope: storeId, domain: "conversations" },
+        },
       );
+      clearUncertainOperation(statusHoldId);
       focusStatus.current = fromComposer;
       setConversation(result.conversation);
       setNotice({

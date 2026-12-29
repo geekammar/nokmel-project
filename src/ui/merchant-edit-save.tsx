@@ -3,7 +3,14 @@
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
-import { ApiClientError, getJson, postJson } from "./api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getJson,
+  getUncertainEpoch,
+  postJson,
+  type UncertainOperationDomain,
+} from "./api";
 
 const EDIT_WRITE_TIMEOUT_MS = 15_000;
 const EDIT_READ_TIMEOUT_MS = 10_000;
@@ -14,6 +21,17 @@ type EditRow = { id: string; storeId: string; revision: number };
 type EditRecovery = { kind: "uncertain"; intent: string; checked: boolean } | { kind: "review" };
 type EditNotice = EditRecovery | { kind: "abandoned" };
 type EditReply<T> = { kind: "saved"; row: T } | { kind: "error"; error: unknown } | { kind: "ignored" };
+
+function editHoldDomain(endpoint: string, resultKey: EditResultKey): UncertainOperationDomain {
+  if (resultKey === "category") return "catalog";
+  if (resultKey === "zone" || endpoint.includes("/shipping-fulfillment")) return "shipping";
+  if (endpoint.includes("/cash-on-delivery") || endpoint.includes("/wallet")) return "payments";
+  return "settings";
+}
+
+export function editHoldId(endpoint: string): string {
+  return `edit:${endpoint}`;
+}
 
 export function editIntent<T extends EditPayload>(endpoint: string, body: T): string {
   return JSON.stringify([endpoint, body]);
@@ -60,6 +78,15 @@ export function useMerchantEditSave<T extends EditRow>({
   const command = useRef<{ intent: string; operationKey: string; csrf: string; checked: boolean } | null>(null);
   const [pending, setPending] = useState(false);
   const [recovery, setRecovery] = useState<EditRecovery | null>(null);
+  const holdId = editHoldId(endpoint);
+  const holdDomain = editHoldDomain(endpoint, resultKey);
+
+  function abandon() {
+    command.current = null;
+    mustReview.current = false;
+    clearUncertainOperation(holdId);
+    setRecovery(null);
+  }
 
   async function save(body: EditPayload): Promise<EditReply<T>> {
     const intent = editIntent(endpoint, body);
@@ -74,6 +101,7 @@ export function useMerchantEditSave<T extends EditRow>({
     const previouslyUncertain = command.current !== null;
     command.current ??= { intent, operationKey: crypto.randomUUID(), csrf, checked: false };
     const current = command.current;
+    const startEpoch = getUncertainEpoch();
     inFlight.current = true;
     setPending(true);
 
@@ -84,9 +112,11 @@ export function useMerchantEditSave<T extends EditRow>({
         const latest = await getJson<Partial<Record<EditResultKey, EditRow>>>(endpoint, {
           timeoutMs: EDIT_READ_TIMEOUT_MS,
         });
+        if (startEpoch !== getUncertainEpoch()) return { kind: "ignored" };
         if (!isEligibleEditRead(latest?.[resultKey], id, storeId, body.expectedRevision)) {
           command.current = null;
           mustReview.current = true;
+          clearUncertainOperation(holdId);
           setRecovery({ kind: "review" });
         } else {
           current.checked = true;
@@ -96,20 +126,30 @@ export function useMerchantEditSave<T extends EditRow>({
       }
 
       const result = await postJson<Partial<Record<EditResultKey, T>>>(
-        endpoint, { ...body, operationKey: current.operationKey }, { csrf, timeoutMs: EDIT_WRITE_TIMEOUT_MS },
+        endpoint,
+        { ...body, operationKey: current.operationKey },
+        {
+          csrf,
+          timeoutMs: EDIT_WRITE_TIMEOUT_MS,
+          uncertainHold: { id: holdId, scope: storeId, domain: holdDomain },
+        },
       );
+      if (startEpoch !== getUncertainEpoch()) return { kind: "ignored" };
       command.current = null;
       const row = result?.[resultKey];
       // These endpoints can replay a receipt while returning a newer live
       // row. Never rebase an old draft or display success against that row.
       if (!isExactEditResult(row, id, storeId, body.expectedRevision)) {
         mustReview.current = true;
+        clearUncertainOperation(holdId);
         setRecovery({ kind: "review" });
         return { kind: "ignored" };
       }
+      clearUncertainOperation(holdId);
       setRecovery(null);
       return { kind: "saved", row };
     } catch (error) {
+      if (startEpoch !== getUncertainEpoch()) return { kind: "ignored" };
       const outcome = editSaveFailure(error, previouslyUncertain);
       if (outcome === "uncertain") {
         current.checked = false;
@@ -117,6 +157,9 @@ export function useMerchantEditSave<T extends EditRow>({
       } else {
         command.current = null;
         mustReview.current = outcome === "review";
+        // Clear hold on definite rejection OR confirmed review transition
+        // (server returned authoritative response resolving the prior uncertainty).
+        clearUncertainOperation(holdId);
         setRecovery(outcome === "review" ? { kind: "review" } : null);
       }
       return outcome === "error" ? { kind: "error", error } : { kind: "ignored" };
@@ -134,7 +177,7 @@ export function useMerchantEditSave<T extends EditRow>({
     if (pending) return common.saving;
     return recovery?.kind === "uncertain" ? common.editRecovery.retry : normal;
   };
-  return { save, pending, recovery, blocked, label };
+  return { save, abandon, pending, recovery, blocked, label };
 }
 
 export function MerchantEditRecovery({

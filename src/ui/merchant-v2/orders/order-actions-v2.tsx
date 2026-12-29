@@ -133,7 +133,11 @@ export function OrderActionsV2({
           operationKey,
           ...fields,
         },
-        { csrf, timeoutMs: 25_000 },
+        {
+          csrf,
+          timeoutMs: 25_000,
+          uncertainHold: { id: gate.holdId, scope: storeId, domain: "orders" },
+        },
       );
       setCarrier("");
       setTrackingNumber("");

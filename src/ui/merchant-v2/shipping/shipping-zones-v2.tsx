@@ -11,7 +11,7 @@ import {
   type ShippingZoneCreateReceipt,
   type ShippingZoneCreateValues,
 } from "@/shared/shipping-zone-create";
-import { ApiClientError, getJson, postJson } from "@/ui/api";
+import { ApiClientError, clearUncertainOperation, getJson, postJson } from "@/ui/api";
 import { canonicalDigest } from "@/ui/create-recovery-proof";
 import { errorMessage } from "@/ui/error-message";
 import { MerchantEditRecovery, useMerchantEditSave } from "@/ui/merchant-edit-save";
@@ -678,6 +678,7 @@ function AddZoneFormV2({
     confirmed: { fee: number; previous: boolean } | null,
   ) {
     clearShippingZoneCreateMarker(current.scope, current);
+    clearUncertainOperation(`zone-create:${storeId}`);
     if (slot.read()?.key === current.key && slot.read()?.scope === current.scope) slot.clear();
     attempt.current = null;
     setRecovery(null);
@@ -793,7 +794,11 @@ function AddZoneFormV2({
       const result = await postJson<{ zone: ShippingZoneItem & { storeId: string } }>(
         endpoint,
         { ...current.body, operationKey: current.key },
-        { csrf, timeoutMs: 15_000 },
+        {
+          csrf,
+          timeoutMs: 15_000,
+          uncertainHold: { id: `zone-create:${storeId}`, scope: storeId, domain: "shipping" },
+        },
       );
       if (!sameScope()) return;
       const zone = result?.zone;

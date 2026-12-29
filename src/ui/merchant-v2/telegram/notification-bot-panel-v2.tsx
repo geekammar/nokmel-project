@@ -181,7 +181,8 @@ export function NotificationBotPanelV2({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      clearUncertainOperation(`telegram-assistant:${storeId}`);
+      // Intentionally do NOT clear telegram-assistant hold on unmount;
+      // preserve across same-store SPA navigation.
     };
   }, [storeId]);
 
@@ -194,9 +195,9 @@ export function NotificationBotPanelV2({
     const holdId = `telegram-assistant:${storeId}`;
     if (hasUncertain) {
       setUncertainOperation({ id: holdId, scope: storeId, domain: "telegram" });
-    } else {
-      clearUncertainOperation(holdId);
     }
+    // Intentionally do NOT blindly clear on mount/unmount: holds are cleared
+    // strictly on confirmed outcome, verified status read, or explicit abandon.
   }, [
     disconnectOutcome?.kind,
     rotateOutcome?.kind,
@@ -526,8 +527,12 @@ export function NotificationBotPanelV2({
           operationKey,
           rotate,
         },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-assistant:${storeId}`, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(`telegram-assistant:${storeId}`);
       applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       setToken("");
       setSetupUncertain(false);
@@ -601,8 +606,12 @@ export function NotificationBotPanelV2({
           attemptId: attempt.id,
           operationKey,
         },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-assistant:${storeId}:confirm`, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(`telegram-assistant:${storeId}:confirm`);
       applyMutationResult({ bot: result.status.bot, attempt: result.status.attempt });
       confirmKeyRef.current = { attemptId: "", key: newKey() };
       scheduleRead();
@@ -629,8 +638,14 @@ export function NotificationBotPanelV2({
       }>(
         `/api/stores/${storeId}/notifications/bot/test`,
         { operationKey },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-assistant:${storeId}:test`, scope: storeId, domain: "telegram" },
+        },
       );
+      if (result.result.status !== "unknown") {
+        clearUncertainOperation(`telegram-assistant:${storeId}:test`);
+      }
       applyMutationResult();
       setNotice(
         result.result.status === "sent"
@@ -674,8 +689,12 @@ export function NotificationBotPanelV2({
       await postJson(
         `/api/stores/${storeId}/notifications/bot/disconnect`,
         { operationKey },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-assistant:${storeId}`, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(`telegram-assistant:${storeId}`);
       applyMutationResult();
       disconnectKeyRef.current = newKey();
       disconnectIntentRef.current = null;
@@ -711,8 +730,12 @@ export function NotificationBotPanelV2({
       await postJson(
         `/api/stores/${storeId}/notifications/events/${eventId}/recover`,
         { operationKey },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: `telegram-assistant:${storeId}:recover:${eventId}`, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(`telegram-assistant:${storeId}:recover:${eventId}`);
       applyMutationResult();
       delete recoverKeysRef.current[eventId];
       if (isUnknownSheet) {

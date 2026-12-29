@@ -180,10 +180,10 @@ describe("Merchant V2 platform (M83–M90) SSR, guards & contracts", () => {
     // Media upload has no dedicated status read endpoint
     expect(byId.get("media_upload")?.statusReadOrReceipt).toBeNull();
 
-    // Concurrency control separated from idempotency
+    // Concurrency control separated from idempotency (corrected in 08B F-003)
     expect(byId.get("order_command")?.idempotencyMechanism).toBe("operationKey");
     expect(byId.get("order_command")?.concurrencyControl).toBe("expectedVersion");
-    expect(byId.get("settings_storefront_save")?.idempotencyMechanism).toBe("none");
+    expect(byId.get("settings_storefront_save")?.idempotencyMechanism).toBe("operationKey");
     expect(byId.get("settings_storefront_save")?.concurrencyControl).toBe("expectedRevision");
 
     // Verify every cited component path exists in repository

@@ -73,11 +73,33 @@ export function subscribePendingStoreWrite(listener: () => void): () => void {
   return () => { pendingStoreWriteListeners.delete(listener); };
 }
 
+export type UncertainOperationDomain =
+  | "orders"
+  | "payment_review"
+  | "conversations"
+  | "telegram"
+  | "media_upload"
+  | "catalog"
+  | "settings"
+  | "payments"
+  | "shipping"
+  | "launch";
+
 export type UncertainOperationEntry = {
   id: string;
   scope: string;
-  domain: "orders" | "payment_review" | "conversations" | "telegram" | "media_upload" | "catalog";
+  domain: UncertainOperationDomain;
 };
+
+// Monotonically incremented whenever clearAllUncertainOperations() runs
+// (logout / session invalidation / CSRF change / security reauth). Async
+// callers capture this before dispatch so late responses can never
+// re-register stale holds after a session boundary.
+let recoveryEpoch = 0;
+export function getUncertainEpoch(): number {
+  return recoveryEpoch;
+}
+
 const uncertainOperations = new Map<string, UncertainOperationEntry>();
 const uncertainListeners = new Set<() => void>();
 function notifyUncertainOperations() {
@@ -94,15 +116,27 @@ export function clearUncertainOperation(id: string): void {
   notifyUncertainOperations();
 }
 export function clearAllUncertainOperations(): void {
+  recoveryEpoch += 1;
   if (uncertainOperations.size === 0) return;
   uncertainOperations.clear();
   notifyUncertainOperations();
 }
 export function hasUncertainOperation(scope?: string | null): boolean {
-  if (uncertainOperations.size === 0) return false;
-  if (!scope) return false;
+  if (uncertainOperations.size === 0 || !scope) return false;
   for (const entry of uncertainOperations.values()) {
     if (entry.scope === scope) return true;
+  }
+  return false;
+}
+/**
+ * Returns true if ANY store OTHER than `activeScope` has an unresolved
+ * uncertain hold in this tab. Intentionally returns a boolean only so
+ * callers never leak store names, IDs, or operation domains across stores.
+ */
+export function hasOtherScopeUncertainOperation(activeScope?: string | null): boolean {
+  if (uncertainOperations.size === 0) return false;
+  for (const entry of uncertainOperations.values()) {
+    if (!activeScope || entry.scope !== activeScope) return true;
   }
   return false;
 }
@@ -120,10 +154,19 @@ export function subscribeUncertainOperations(listener: () => void): () => void {
   return () => { uncertainListeners.delete(listener); };
 }
 
+export function isUncertainTransportError(error: unknown): boolean {
+  if (!(error instanceof ApiClientError)) return true;
+  return error.code === "network" || error.code === "internal";
+}
+
 export async function postJson<T>(
   url: string,
   body: unknown,
-  options: { csrf?: string; timeoutMs?: number } = {},
+  options: {
+    csrf?: string;
+    timeoutMs?: number;
+    uncertainHold?: UncertainOperationEntry;
+  } = {},
 ): Promise<T> {
   // A known-offline attempt is different from losing a response after sending.
   // Block merchant writes before fetch; never queue or replay them on reconnect.
@@ -131,18 +174,50 @@ export async function postJson<T>(
     throw new ApiClientError("offline_before_send");
   }
   const storeWrite = url.startsWith("/api/stores/");
+  const startEpoch = recoveryEpoch;
   if (storeWrite) {
     pendingStoreWrites += 1;
     notifyPendingStoreWrites();
   }
   try {
     return await sendJson<T>(url, body, options);
+  } catch (error) {
+    // Register the uncertain hold SYNCHRONOUSLY before `finally` decrements
+    // `pendingStoreWrites`, closing the race window where M89 could reload
+    // between request failure and React effect commit.
+    if (
+      storeWrite &&
+      options.uncertainHold &&
+      startEpoch === recoveryEpoch &&
+      isUncertainTransportError(error)
+    ) {
+      setUncertainOperation(options.uncertainHold);
+    }
+    throw error;
   } finally {
     if (storeWrite) {
       pendingStoreWrites -= 1;
       notifyPendingStoreWrites();
     }
   }
+}
+
+/**
+ * Narrow, single-purpose helper for managed-bot status polling (`action: "status"`).
+ * Verified read-only in `src/modules/channels/managed-bot-provisioning.ts`:
+ * when `start === false`, zero DB writes and zero Telegram requests occur.
+ * Intentionally NOT a generic `trackWrite: false` option so write guards cannot be bypassed.
+ */
+export async function postReadOnlyManagedBotStatus<T>(
+  storeId: string,
+  purpose: "storefront" | "merchant",
+  options: { csrf?: string; timeoutMs?: number } = {},
+): Promise<T> {
+  const url = `/api/stores/${encodeURIComponent(storeId)}/managed-bots/${purpose}`;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new ApiClientError("offline_before_send");
+  }
+  return sendJson<T>(url, { action: "status" }, options);
 }
 
 async function sendJson<T>(url: string, body: unknown, options: { csrf?: string; timeoutMs?: number }): Promise<T> {

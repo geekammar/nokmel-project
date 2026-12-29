@@ -5,7 +5,7 @@ import { useRef, useState, useTransition } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { localizedCategoryName } from "@/shared/category-name";
-import { ApiClientError, postJson } from "@/ui/api";
+import { ApiClientError, clearUncertainOperation, getUncertainEpoch, isUncertainTransportError, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { MerchantEditRecovery, useMerchantEditSave } from "@/ui/merchant-edit-save";
 import { useMerchantOnline } from "@/ui/merchant-online";
@@ -56,10 +56,12 @@ export function CategoryManagerView({
     const neighbor = categories[index + delta];
     if (!online || moveLock.current || refreshing || disabled || !category || !neighbor) return;
     const intent = `${category.id}:${neighbor.id}:${delta}`;
-    const command =
-      uncertain.current?.intent === intent
-        ? uncertain.current
-        : { intent, key: crypto.randomUUID() };
+    const previouslyUncertain = uncertain.current?.intent === intent;
+    const command = previouslyUncertain
+      ? uncertain.current!
+      : { intent, key: crypto.randomUUID() };
+    const holdId = `category-move:${storeId}`;
+    const startEpoch = getUncertainEpoch();
     uncertain.current = command;
     moveLock.current = true;
     setMoving(true);
@@ -73,16 +75,30 @@ export function CategoryManagerView({
           direction: delta === -1 ? "up" : "down",
           operationKey: command.key,
         },
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "catalog" },
+        },
       );
+      if (startEpoch !== getUncertainEpoch()) return;
       uncertain.current = null;
+      clearUncertainOperation(holdId);
       setMoveStatus(copy.orderSaved);
       startTransition(() => router.refresh());
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      const uncertainErr = isUncertainTransportError(caught);
       setMoveError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       if (caught instanceof ApiClientError && caught.code === "stale_revision") {
+        // Authoritative conflict supersedes the stale move attempt.
         uncertain.current = null;
+        clearUncertainOperation(holdId);
         startTransition(() => router.refresh());
+      } else if (!uncertainErr && !previouslyUncertain) {
+        // F-014: Clear key on definite rejection when no prior attempt was uncertain.
+        // Never discard an uncertain key just because a subsequent call hit a definite error.
+        uncertain.current = null;
+        clearUncertainOperation(holdId);
       }
     } finally {
       moveLock.current = false;

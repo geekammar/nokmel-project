@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CATEGORY_CREATE_EXPECTED_HEADER, CATEGORY_CREATE_RECEIPT_HEADER, type CategoryCreateInput } from "@/shared/category-create-recovery";
-import { ApiClientError, getJson, postJson } from "./api";
+import { ApiClientError, clearUncertainOperation, getJson, postJson } from "./api";
 import {
   categoryCreateExpected, categoryCreateProof, categoryCreateScope, checkpointCategoryCreate,
   exactCategoryCreateInput, finishCategoryCreate, freezeCategoryCreate, readCategoryCreateMarker,
@@ -69,8 +69,10 @@ export function useCategoryCreation({ enabled, storeId, csrf }: { enabled: boole
       return await categoryCreateProof(csrf, scope, receipt.key, originalIntent) === receipt.proof;
     };
 
+    const holdId = `category-create:${storeId}`;
     const complete = (receipt: CategoryCreateMarker) => {
       finishCategoryCreate(scope, receipt);
+      clearUncertainOperation(holdId);
       if (exactCategoryCreateInput(slot.read(), scope, receipt)) slot.clear();
       setConfirmed(null);
       setStep("ready");
@@ -99,7 +101,9 @@ export function useCategoryCreation({ enabled, storeId, csrf }: { enabled: boole
       }
       if (savedInput && (first || step === "retry")) {
         const response = await postJson<{ category?: unknown }>(endpoint, { ...savedInput, operationKey: marker.key }, {
-          csrf, timeoutMs: 15_000,
+          csrf,
+          timeoutMs: 15_000,
+          uncertainHold: { id: holdId, scope: storeId, domain: "catalog" },
         });
         if (!current()) return ignore;
         if (!isConfirmedCreatedCategory(response?.category, storeId) || !await confirmsIntent(response.category, marker)) {

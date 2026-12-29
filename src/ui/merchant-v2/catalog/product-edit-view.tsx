@@ -7,7 +7,13 @@ import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import type { Locale } from "@/i18n/locale";
 import { localizedCategoryName } from "@/shared/category-name";
-import { ApiClientError, postJson } from "@/ui/api";
+import {
+  clearUncertainOperation,
+  getUncertainEpoch,
+  isUncertainTransportError,
+  postJson,
+} from "@/ui/api";
+import { useWorkspaceSlot } from "@/ui/workspace-drafts";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { parseMoneyInput, parseStockInput } from "@/ui/money";
@@ -147,6 +153,14 @@ export function ProductEditView({
 }) {
   const router = useRouter();
   const online = useMerchantOnline();
+  const holdId = `product-edit:${storeId}:${product.id}`;
+  const slot = useWorkspaceSlot<{ kind: "unknown" | "review" }>(`product-hold:${product.id}`);
+  const [recovery, setRecovery] = useState<
+    { kind: "unknown"; attempt: EditAttempt } | { kind: "review" } | null
+  >(() => {
+    const retained = slot.read();
+    return retained ? { kind: "review" } : null;
+  });
 
   const [categoryId, setCategoryId] = useState(product.categoryId);
   const editableName = product.name != null && product.nameLocale != null;
@@ -172,9 +186,6 @@ export function ProductEditView({
   const [saved, setSaved] = useState(() => snapshot(product, primaryLocale));
   const [confirmedOnHand, setConfirmedOnHand] = useState(product.onHand);
   const [pending, setPending] = useState<"save" | "publish" | "archive" | null>(null);
-  const [recovery, setRecovery] = useState<
-    { kind: "unknown"; attempt: EditAttempt } | { kind: "review" } | null
-  >(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -305,10 +316,16 @@ export function ProductEditView({
     setFieldError(null);
     setNotice(null);
     const path = action === "save" ? productApi : `${productApi}/${action}`;
+    const startEpoch = getUncertainEpoch();
     try {
       const result = await postJson<{
         product: Pick<EditableProduct, "id" | "revision" | "status" | "imageMediaIds" | "onHand">;
-      }>(path, attempt.operation.payload, { csrf, timeoutMs: 25_000 });
+      }>(path, attempt.operation.payload, {
+        csrf,
+        timeoutMs: 25_000,
+        uncertainHold: { id: holdId, scope: storeId, domain: "catalog" },
+      });
+      if (startEpoch !== getUncertainEpoch()) return;
       const receipt = productEditReceipt(
         attempt.operation,
         product.id,
@@ -316,13 +333,18 @@ export function ProductEditView({
         attempt.cleanPublishOnHand,
       );
       if (receipt === "unknown") {
+        slot.write({ kind: "unknown" });
         setRecovery({ kind: "unknown", attempt });
         return;
       }
       if (receipt === "review") {
+        slot.write({ kind: "review" });
+        clearUncertainOperation(holdId);
         setRecovery({ kind: "review" });
         return;
       }
+      slot.clear();
+      clearUncertainOperation(holdId);
       setRecovery(null);
       setRevision(result.product.revision);
       setStatus(result.product.status);
@@ -344,14 +366,22 @@ export function ProductEditView({
       );
       router.refresh();
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
       const code = caught instanceof Error ? caught.message : "internal";
       const resolution = productEditFailure(code, retrying);
       if (resolution === "unknown") {
+        slot.write({ kind: "unknown" });
         setRecovery({ kind: "unknown", attempt });
       } else if (resolution === "review") {
+        slot.write({ kind: "review" });
+        clearUncertainOperation(holdId);
         setRecovery({ kind: "review" });
         if (code !== "stale_revision" && code !== "conflict") setError(errorMessage(errors, code));
       } else {
+        if (!isUncertainTransportError(caught) && !retrying) {
+          slot.clear();
+          clearUncertainOperation(holdId);
+        }
         const field = action === "save" && caught instanceof ApiClientError ? (caught.field ?? null) : null;
         setErrorCode(code);
         setFieldError(field);

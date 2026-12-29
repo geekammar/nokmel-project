@@ -140,7 +140,11 @@ export function PaymentReviewPanelV2({
           expectedVersion,
           operationKey: keys.current[key],
         },
-        { csrf, timeoutMs: 25_000 },
+        {
+          csrf,
+          timeoutMs: 25_000,
+          uncertainHold: { id: gate.holdId, scope: storeId, domain: "payment_review" },
+        },
       );
       blockVersion();
       keys.current = {};

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
-import { postJson } from "@/ui/api";
+import { clearUncertainOperation, isUncertainTransportError, postJson } from "@/ui/api";
 import type { EndpointStatus, RouteReadinessDto } from "@/ui/conversation-types";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { openTelegramBot } from "@/ui/telegram-bot-link";
@@ -141,12 +141,17 @@ export function ConversationPairingV2({
     busyRef.current = true;
     setPending(true);
     setNotice(null);
+    const holdId = `conversation-pairing:${storeId}:${String(body.action ?? "policy")}`;
     try {
       const result = await postJson<Result>(
         `/api/stores/${storeId}/conversations/telegram-pairing`,
         body,
-        { csrf },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+        },
       );
+      clearUncertainOperation(holdId);
       if ("updated" in result) {
         if (body.enableStoreBotFallback === true) {
           setFallback(true);
@@ -160,7 +165,8 @@ export function ConversationPairingV2({
         setNotice({ ok: true, text: body.action === "test" ? copy.tested : copy.saved });
       }
       return result;
-    } catch {
+    } catch (caught) {
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId);
       setNotice({ ok: false, text: copy.failed });
       return null;
     } finally {

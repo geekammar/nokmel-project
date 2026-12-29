@@ -42,6 +42,9 @@ export type MerchantV2PlatformCopy = {
     pendingBody: string;
     uncertainTitle: string;
     uncertainBody: string;
+    otherScopeTitle: string;
+    otherScopeBody: string;
+    otherScopeAcknowledge: string;
     offlineTitle: string;
     offlineBody: string;
     domains: {
@@ -51,6 +54,10 @@ export type MerchantV2PlatformCopy = {
       telegram: string;
       media_upload: string;
       catalog: string;
+      settings: string;
+      payments: string;
+      shipping: string;
+      launch: string;
     };
     confirmButton: string;
     cancelButton: string;
@@ -100,6 +107,9 @@ const ar: MerchantV2PlatformCopy = {
     pendingBody: "انتظر حتى تنتهي عملية الحفظ أو الإرسال الحالية قبل إعادة فتح اللوحة.",
     uncertainTitle: "توجد عملية غير مؤكدة النتيجة",
     uncertainBody: "انتهى الطلب السابق دون حسم مؤكد لنتيجته ({domains}). راجع حالة الاسترداد داخل الصفحة أولًا حتى لا تُفقد بيانات الاستعادة أو تتكرر العملية.",
+    otherScopeTitle: "توجد عملية غير محسومة في متجر آخر",
+    otherScopeBody: "لا تزال هناك عملية غير مؤكدة النتيجة داخل متجر آخر في هذا التبويب. إعادة فتح اللوحة ستُحمّل المستند من جديد وتُفقد سياق الاسترداد المحفوظ في الذاكرة.",
+    otherScopeAcknowledge: "أفهم أن إعادة الفتح ستُفقد سياق الاسترداد في المتجر الآخر.",
     offlineTitle: "أنت غير متصل الآن",
     offlineBody: "لا يمكن إعادة فتح اللوحة أثناء انقطاع الاتصال. ستتمكن من المتابعة بعد عودة الاتصال والتحقق من الوصول.",
     domains: {
@@ -109,6 +119,10 @@ const ar: MerchantV2PlatformCopy = {
       telegram: "تيليجرام",
       media_upload: "رفع الوسائط",
       catalog: "الكتالوج",
+      settings: "إعدادات المتجر",
+      payments: "الدفع",
+      shipping: "الشحن والاستلام",
+      launch: "نشر المتجر",
     },
     confirmButton: "إعادة فتح الآن",
     cancelButton: "البقاء في الصفحة",
@@ -158,6 +172,9 @@ const en: MerchantV2PlatformCopy = {
     pendingBody: "Wait for the current save or send to finish before reopening the dashboard.",
     uncertainTitle: "An operation has an unconfirmed outcome",
     uncertainBody: "A previous request ended without a confirmed result ({domains}). Check its recovery status on the page first so recovery state is not lost or duplicated.",
+    otherScopeTitle: "An unresolved operation exists in another store",
+    otherScopeBody: "Another store open earlier in this tab has an unconfirmed operation. Reloading the dashboard replaces the document and discards its in-memory recovery context.",
+    otherScopeAcknowledge: "I understand reloading will discard recovery context in the other store.",
     offlineTitle: "You’re offline right now",
     offlineBody: "Reopening is disabled while offline. Reconnect so access and the server version can be rechecked safely.",
     domains: {
@@ -167,6 +184,10 @@ const en: MerchantV2PlatformCopy = {
       telegram: "Telegram",
       media_upload: "Media upload",
       catalog: "Catalog",
+      settings: "Store settings",
+      payments: "Payments",
+      shipping: "Shipping & pickup",
+      launch: "Store launch",
     },
     confirmButton: "Reopen now",
     cancelButton: "Stay on page",

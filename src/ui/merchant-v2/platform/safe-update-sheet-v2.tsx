@@ -1,10 +1,11 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { Locale } from "@/i18n/locale";
 import { merchantV2PlatformCopy } from "@/i18n/merchant-v2-platform";
 import {
   getUncertainDomainsKey,
+  hasOtherScopeUncertainOperation,
   hasPendingStoreWrite,
   hasUncertainOperation,
   subscribePendingStoreWrite,
@@ -20,8 +21,9 @@ import styles from "./platform.module.css";
  * Strictly separates:
  * 1. Offline (`!online`)
  * 2. Active HTTP request in progress (`hasPendingStoreWrite()`)
- * 3. Settled-but-uncertain recovery hold (`hasUncertainOperation(scope)`)
- * 4. Unsaved draft warning (confirm enabled, explicit consent)
+ * 3. Settled-but-uncertain recovery hold in current store (`hasUncertainOperation(scope)`)
+ * 4. Generic, non-leaking unresolved hold in another store (`hasOtherScopeUncertainOperation(scope)`)
+ * 5. Unsaved draft warning (confirm enabled, explicit consent)
  * Re-checks live browser & memory guards synchronously inside confirm.
  */
 export function SafeUpdateSheetV2({
@@ -39,9 +41,10 @@ export function SafeUpdateSheetV2({
   resumeReady: boolean;
   scope: string | null;
   onClose: () => void;
-  onConfirmReload: () => void;
+  onConfirmReload: (allowDiscardOtherScope?: boolean) => void;
 }) {
   const copy = merchantV2PlatformCopy[locale].update;
+  const [ackOtherScope, setAckOtherScope] = useState(false);
   const hasPending = useSyncExternalStore(
     subscribePendingStoreWrite,
     hasPendingStoreWrite,
@@ -52,6 +55,11 @@ export function SafeUpdateSheetV2({
     () => getUncertainDomainsKey(scope),
     () => "",
   );
+  const hasOtherScopeUncertain = useSyncExternalStore(
+    subscribeUncertainOperations,
+    () => hasOtherScopeUncertainOperation(scope),
+    () => false,
+  );
   const hasUncertain = uncertainDomainsKey.length > 0;
   const domainLabels = hasUncertain
     ? uncertainDomainsKey
@@ -60,7 +68,8 @@ export function SafeUpdateSheetV2({
         .join(locale === "ar" ? "، " : ", ")
     : "";
 
-  const blocked = !online || !resumeReady || hasPending || hasUncertain;
+  const otherScopeBlocked = !hasUncertain && hasOtherScopeUncertain && !ackOtherScope;
+  const blocked = !online || !resumeReady || hasPending || hasUncertain || otherScopeBlocked;
 
   function handleConfirm() {
     // Re-check live runtime state synchronously at confirmation time rather
@@ -69,14 +78,18 @@ export function SafeUpdateSheetV2({
     if (!resumeReady) return;
     if (hasPendingStoreWrite()) return;
     if (hasUncertainOperation(scope)) return;
-    onConfirmReload();
+    if (hasOtherScopeUncertainOperation(scope) && !ackOtherScope) return;
+    onConfirmReload(ackOtherScope);
   }
 
   return (
     <div data-merchant-v2-scope="">
       <MerchantBottomSheet
         open={open}
-        onClose={onClose}
+        onClose={() => {
+          setAckOtherScope(false);
+          onClose();
+        }}
         title={copy.sheetTitle}
         closeLabel={copy.sheetClose}
         footer={
@@ -95,7 +108,10 @@ export function SafeUpdateSheetV2({
               type="button"
               variant="secondary"
               fullWidth
-              onClick={onClose}
+              onClick={() => {
+                setAckOtherScope(false);
+                onClose();
+              }}
               data-merchant-v2="m89-cancel-reopen"
             >
               {copy.cancelButton}
@@ -134,6 +150,28 @@ export function SafeUpdateSheetV2({
             >
               {copy.uncertainBody.replace("{domains}", domainLabels)}
             </MerchantNotice>
+          ) : hasOtherScopeUncertain ? (
+            <>
+              <MerchantNotice
+                tone="warning"
+                icon="warning"
+                role="alert"
+                title={copy.otherScopeTitle}
+                data-merchant-v2="m89-other-scope-warning"
+              >
+                {copy.otherScopeBody}
+              </MerchantNotice>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: "0.625rem", minHeight: "44px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={ackOtherScope}
+                  onChange={(event) => setAckOtherScope(event.target.checked)}
+                  data-merchant-v2="m89-other-scope-ack"
+                  style={{ marginTop: "0.25rem", minWidth: "20px", minHeight: "20px" }}
+                />
+                <span>{copy.otherScopeAcknowledge}</span>
+              </label>
+            </>
           ) : (
             <MerchantNotice
               tone="info"
