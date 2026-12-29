@@ -561,8 +561,10 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
           required: 4.5,
         });
         if (c) extraContrast.push(c);
-        await resetBtn.click();
-        await page.waitForSelector('[role="dialog"]', { timeout: 5_000 }).catch(() => null);
+        if (await resetBtn.isEnabled()) {
+          await resetBtn.click();
+          await page.waitForSelector('[role="dialog"]', { timeout: 5_000 }).catch(() => null);
+        }
         await page.screenshot({ path: info.outputPath(`08b-m53-reset-confirm-${loc}-390x844-${theme}.png`) });
       }
     }

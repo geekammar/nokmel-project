@@ -227,7 +227,9 @@ test("07A-R1 FIX 01 & 03: Skip link preserves invite fragment across AR/EN & off
     await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
     await expect(page.locator('[data-merchant-v2="login-submit"]')).toHaveAttribute("aria-disabled", "true");
     await page.locator("#login-password").press("Enter");
-    await expect(page.locator("form .form-error")).toContainText("غير متصل");
+    // F-011: Single authoritative offline notice (no duplicate red form-error).
+    await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toContainText("لا يوجد اتصال");
+    await expect(page.locator("form .form-error")).toHaveCount(0);
     expect(loginPosts).toBe(0);
     await settleMerchantTheme(page, "light");
     await page.screenshot({ path: info.outputPath("m01-offline-ar-390x844-light.png"), fullPage: true });
