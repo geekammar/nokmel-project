@@ -24,12 +24,12 @@ export default function MerchantReadError({ retry }: { retry: () => void }) {
     >
       <span hidden data-merchant-appearance-scope="" />
       <main id="auth-main" className={authStyles.main}>
-        <MerchantCard>
+        <MerchantCard aria-labelledby="merchant-read-heading">
           <div className={authStyles.stateHero}>
             <span className={`${authStyles.stateIconCircle} ${authStyles.stateIconError}`} aria-hidden="true">
               <MerchantIcon name="error" size={26} />
             </span>
-            <h1 className={authStyles.stateTitle}>{copy.title}</h1>
+            <h1 id="merchant-read-heading" className={authStyles.stateTitle}>{copy.title}</h1>
           </div>
           <MerchantNotice tone="error" icon="error" role="alert">
             {copy.error}
