@@ -150,7 +150,7 @@ test("the settings index lists familiar links and does not render the forms at o
     .getByRole("link", { name: "متجري", exact: true }).click();
   await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/settings$/);
 
-  for (const name of ["هوية المتجر والواجهة", "متجرك على تيليجرام", "إشعارات التاجر", "الدفع", "الشحن والتنفيذ"]) {
+  for (const name of ["هوية المتجر والواجهة", "متجرك على تيليجرام", "إشعارات التاجر", "طرق الدفع", "الشحن والاستلام"]) {
     await expect(page.getByRole("link", { name: new RegExp(name) })).toBeVisible();
   }
   // No settings forms are rendered on the index (the header logout form is not a setting).
@@ -158,7 +158,7 @@ test("the settings index lists familiar links and does not render the forms at o
   await expect(page.getByRole("heading", { level: 2, name: "بوت المتجر على تيليجرام" })).toHaveCount(0);
 
   // Each entry opens its own page.
-  await page.getByRole("link", { name: /الدفع/ }).click();
+  await page.getByRole("link", { name: /طرق الدفع/ }).click();
   await expect(page).toHaveURL(/\/ar\/app\/stores\/[0-9a-f-]+\/settings\/payments$/);
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 2, name: "فودافون كاش — تحويل يدوي" })).toBeVisible();

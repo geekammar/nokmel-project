@@ -434,16 +434,11 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(page.locator(".badge-draft")).toBeVisible();
 
   await page.goto(`/ar/app/stores/${storeId}/products`);
+  await page.locator('nav a[href*="status=draft"]').first().click();
+  await expect(page).toHaveURL(/status=draft/);
   const search = page.getByRole("search", { name: "البحث في المنتجات" });
   const query = search.getByLabel("البحث في المنتجات");
-  const status = search.getByLabel("حالة النشر");
   await query.fill(productName);
-  await status.selectOption("draft");
-  const filterBox = await status.boundingBox();
-  const submitBox = await search.getByRole("button", { name: "بحث", exact: true }).boundingBox();
-  // AR places the submit control on the left, beside (not touching) the status filter.
-  expect(filterBox!.x - (submitBox!.x + submitBox!.width)).toBeGreaterThanOrEqual(8);
-  expect(Math.abs(filterBox!.y + filterBox!.height - submitBox!.y - submitBox!.height)).toBeLessThan(2);
   await search.getByRole("button", { name: "بحث", exact: true }).click();
   await expect(page).toHaveURL(/status=draft/);
   const results = page.locator(".product-list-item");
@@ -497,11 +492,11 @@ test("Catalog back links restore only same-store search, status and pagination",
     const ar = locale === "ar";
     const listPath = `/${locale}/app/stores/${store}/products`;
     await page.goto(listPath);
+    await page.locator('nav a[href*="status=draft"]').first().click();
+    await expect(page).toHaveURL(/status=draft/);
     const filters = page.getByRole("search");
     const search = filters.getByRole("searchbox");
-    const status = filters.getByRole("combobox");
     await search.fill(term);
-    await status.selectOption("draft");
     await filters.getByRole("button", { name: ar ? "بحث" : "Search", exact: true }).click();
     await expect(page).toHaveURL(/status=draft/);
     await expect(page.locator(".product-list-item")).toHaveCount(20);

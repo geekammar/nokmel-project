@@ -33,6 +33,6 @@ export function conversationContextLabel(
     case "product":
       return `${copy.context.product}: ${displaySnapshotName(context, locale)}`;
     case "order":
-      return `${copy.context.order} \u2066#${context.number}\u2069`;
+      return `${copy.context.order} #${context.number}`;
   }
 }

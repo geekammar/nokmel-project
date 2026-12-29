@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import {
   categories,
@@ -31,6 +31,8 @@ async function signIn(page: Page, locale: "ar" | "en", email = "merchant-d@examp
   await expect(page).toHaveURL(merchantLanding(locale));
 }
 
+const createdStoreIds: string[] = [];
+
 async function seedStoreWithOrder(nameEn = "Recovery Store") {
   const storeId = await createOrderStore("active", [
     {
@@ -41,6 +43,7 @@ async function seedStoreWithOrder(nameEn = "Recovery Store") {
       customerName: "عميل الاسترداد",
     },
   ]);
+  createdStoreIds.push(storeId);
   const { db, close } = createDatabase(databaseUrl!);
   try {
     return await db.transaction(async (tx) => {
@@ -137,6 +140,16 @@ async function triggerResume(page: Page) {
   }
 }
 
+test.afterAll(async () => {
+  if (!databaseUrl || createdStoreIds.length === 0) return;
+  const { db, close } = createDatabase(databaseUrl);
+  try {
+    await db.delete(stores).where(inArray(stores.id, createdStoreIds));
+  } finally {
+    await close();
+  }
+});
+
 test("08B recovery C: definite 400/403/409 errors do not hold M89 uncertain warning", async ({
   page,
 }, info) => {
@@ -157,7 +170,9 @@ test("08B recovery C: definite 400/403/409 errors do not hold M89 uncertain warn
           status,
           contentType: "application/json",
           body: JSON.stringify({
-            error: status === 409 ? "stale_revision" : status === 403 ? "csrf_invalid" : "validation_error",
+            error: {
+              code: status === 409 ? "stale_revision" : status === 403 ? "csrf_invalid" : "validation_error",
+            },
           }),
         });
         return;
@@ -353,7 +368,7 @@ test("08B P2/P3 visual checks: F-011 auth offline single notice & F-017 wallet i
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await page.locator("#login-email").fill("merchant-d@example.test");
   await page.locator("#login-password").fill(password);
-  await page.locator('[data-merchant-v2="login-submit"]').click();
+  await page.locator("#login-password").press("Enter");
   await expect(page.locator('[data-merchant-v2="auth-offline-notice"]')).toBeVisible();
   const errorBoxes = await page.locator("form .form-error").count();
   expect(errorBoxes, "offline login must not duplicate the offline banner as a form-error").toBe(0);

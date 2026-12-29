@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createDatabase } from "../../src/db/create-database";
 import {
   categories,
@@ -45,6 +45,8 @@ async function signIn(page: Page, locale: "ar" | "en", email = "merchant-d@examp
   await expect(page).toHaveURL(merchantLanding(locale));
 }
 
+const createdStoreIds: string[] = [];
+
 async function seedAuditStoreFixture() {
   const storeId = await createOrderStore("active", [
     {
@@ -55,6 +57,7 @@ async function seedAuditStoreFixture() {
       customerName: "عميل التدقيق",
     },
   ]);
+  createdStoreIds.push(storeId);
   const { db, close } = createDatabase(databaseUrl!);
   try {
     return await db.transaction(async (tx) => {
@@ -153,6 +156,16 @@ async function triggerResume(page: Page) {
   }
 }
 
+test.afterAll(async () => {
+  if (!databaseUrl || createdStoreIds.length === 0) return;
+  const { db, close } = createDatabase(databaseUrl);
+  try {
+    await db.delete(stores).where(inArray(stores.id, createdStoreIds));
+  } finally {
+    await close();
+  }
+});
+
 test("08A integrated audit: responsive, touch targets, a11y, console/hydration, perf & carry-forward captures", async ({
   page,
 }, info) => {
@@ -204,7 +217,7 @@ test("08A integrated audit: responsive, touch targets, a11y, console/hydration, 
     { id: "order-detail-en", screenIds: "M30", path: `/en/app/stores/${storeId}/orders/${orderId}`, locale: "en" },
     { id: "settings-hub-en", screenIds: "M53(int:M45)", path: `/en/app/stores/${storeId}/settings`, locale: "en" },
     { id: "storefront-en", screenIds: "M54(int:M46-M53)", path: `/en/app/stores/${storeId}/settings/storefront`, locale: "en" },
-    { id: "preview-en", screenIds: "M58(int:M48)", path: `/en/app/stores/${storeId}/preview`, locale: "en" },
+    { id: "preview-en", screenIds: "M58(int:M48)", path: `/en/app/stores/${storeId}/preview?lang=en`, locale: "en" },
     { id: "fulfillment-en", screenIds: "M59(int:M50)", path: `/en/app/stores/${storeId}/settings/fulfillment`, locale: "en" },
     { id: "payments-en", screenIds: "M63(int:M55-M56)", path: `/en/app/stores/${storeId}/settings/payments`, locale: "en" },
     { id: "shipping-en", screenIds: "M66(int:M57-M62)", path: `/en/app/stores/${storeId}/settings/shipping`, locale: "en" },

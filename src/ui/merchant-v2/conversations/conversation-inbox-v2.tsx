@@ -228,7 +228,14 @@ export function ConversationInboxV2({
                     </span>
 
                     <p className={styles.rowContext}>
-                      <bdi>{conversationContextLabel(conversation.context, copy, locale)}</bdi>
+                      {conversation.context.kind === "order" ? (
+                        <bdi>
+                          {copy.context.order}{" "}
+                          <bdi dir="ltr">#{conversation.context.number}</bdi>
+                        </bdi>
+                      ) : (
+                        <bdi>{conversationContextLabel(conversation.context, copy, locale)}</bdi>
+                      )}
                     </p>
 
                     <p className={styles.rowSnippet}>

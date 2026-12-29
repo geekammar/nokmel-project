@@ -112,21 +112,23 @@ for (const locale of ["ar", "en"] as const) {
     await expect(categories).toHaveAttribute("href", `${base}/products/categories`);
     const form = page.getByRole("search");
     const submit = form.getByRole("button", { name: locale === "ar" ? "بحث" : "Search", exact: true });
+    const draftChip = page.locator('nav a[href*="status=draft"]').first();
     for (const width of [320, 360, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await expectMobileHeaderContained(page, locale, width);
       const [primary, secondary, status, search] = await Promise.all(
-        [add, categories, form.getByRole("combobox"), submit].map(control => control.boundingBox()),
+        [add, categories, draftChip, submit].map(control => control.boundingBox()),
       );
-      for (const [first, second] of [[primary!, secondary!], [status!, search!]]) {
+      for (const [first, second] of [[primary!, secondary!]]) {
         expect(Math.abs(first.y - second.y)).toBeLessThan(1);
         expect(Math.abs(first.height - second.height)).toBeLessThan(1);
         expect(Math.min(first.height, second.height)).toBeGreaterThanOrEqual(44);
         const gap = locale === "ar" ? first.x - second.x - second.width : second.x - first.x - first.width;
         expect(gap).toBeGreaterThanOrEqual(8);
       }
-      // The submit action is not reduced to its short translated label.
-      expect(search!.width).toBeGreaterThanOrEqual(status!.width / 2);
+      // Single authoritative status chip row + full-height submit control.
+      expect(status!.height).toBeGreaterThanOrEqual(44);
+      expect(search!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
     await add.click();

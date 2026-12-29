@@ -187,7 +187,7 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByText(copy.noBuyerLink)).toBeVisible();
   await expect(page.getByRole("link", { name: copy.openStore })).toHaveCount(0);
   await expect(page.getByText(copy.shareStore)).toHaveCount(0);
-  await page.getByRole("link", { name: /Shipping & fulfillment/ }).click();
+  await page.getByRole("link", { name: /Shipping & pickup/ }).click();
   await expect(page).toHaveURL(`${path}/shipping`, { timeout: 20_000 });
 
   const method = page.getByRole("group", { name: shipping.methodTitle });
@@ -272,7 +272,7 @@ test("pickup eligibility, independent contact fields and inventory re-enable rev
   await expect(page.getByText(wallet.saved)).toBeVisible();
   await page.goto(path);
   await expect(page.getByRole("link", { name: /^Payments/ })).toContainText(copy.pickupBlocked);
-  await expect(page.getByRole("link", { name: /Shipping & fulfillment/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Shipping & pickup/ })).toBeVisible();
 });
 
 for (const locale of ["ar", "en"] as const) {
