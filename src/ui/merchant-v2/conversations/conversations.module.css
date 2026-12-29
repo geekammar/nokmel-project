@@ -553,8 +553,8 @@
 }
 
 .historyViewport {
-  /* Fits >=2 messages AND composer comfortably above bottom nav on 320–412px */
-  block-size: clamp(128px, calc(100dvh - 468px - var(--store-nav-height, 68px)), 480px);
+  /* Fits messages AND composer (including buyer-route notice) above bottom nav on 320–412px */
+  block-size: clamp(112px, calc(100dvh - 515px - var(--store-nav-height, 68px)), 480px);
   overflow-y: auto;
   overflow-x: hidden;
   padding-inline-end: 2px;
