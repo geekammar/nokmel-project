@@ -45,6 +45,7 @@ export function MediaCoverFieldV2({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
   const failedAttempt = useRef<{ file: File; operationKey: string } | null>(null);
   const errorId = useId();
   const uploadDisabled = disabled || !online || !mediaAvailable || pending;
@@ -54,15 +55,18 @@ export function MediaCoverFieldV2({
     setStatus(null);
     if (file.size === 0 || file.size > MEDIA_MAX_BYTES) {
       failedAttempt.current = null;
+      setCanRetry(false);
       setError(errorMessage(errors, "media_invalid"));
       return;
     }
     if (!MEDIA_CONTENT_TYPES.includes(file.type as (typeof MEDIA_CONTENT_TYPES)[number])) {
       failedAttempt.current = null;
+      setCanRetry(false);
       setError(errorMessage(errors, "media_invalid"));
       return;
     }
     failedAttempt.current = { file, operationKey };
+    setCanRetry(false);
     setPending(true);
     onPendingChange?.(true);
     try {
@@ -74,9 +78,11 @@ export function MediaCoverFieldV2({
         operationKey,
       });
       failedAttempt.current = null;
+      setCanRetry(false);
       onUploaded(mediaId);
       setStatus(copy.saved);
     } catch (caught) {
+      setCanRetry(true);
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
     } finally {
       setPending(false);
@@ -140,7 +146,7 @@ export function MediaCoverFieldV2({
             {v2Copy.coverRemoveAction}
           </MerchantButton>
         ) : null}
-        {failedAttempt.current && error ? (
+        {canRetry && error ? (
           <MerchantButton
             variant="secondary"
             compact

@@ -4,7 +4,9 @@ import type { ChannelCopy } from "@/i18n/channel";
 import type { DashboardCopy } from "@/i18n/dashboard";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
-import type { MyStoreCopy } from "@/i18n/my-store";
+import type { myStoreCopy } from "@/i18n/my-store";
+
+type MyStoreCopy = (typeof myStoreCopy)["ar"];
 import {
   MerchantIcon,
   MerchantLinkButton,
