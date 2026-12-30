@@ -160,7 +160,6 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     let active = true;
     let reauthorizing = false;
     let current: AbortController | null = null;
-    let retryTransportOnReconnect = false;
 
     const changeState = (next: ResumeState) => {
       // A hidden tab can be suspended before React is able to commit state.
@@ -184,7 +183,6 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     const stopCheck = () => {
       const previous = current;
       current = null;
-      retryTransportOnReconnect = false;
       previous?.abort();
     };
     const reauthorizeDocument = () => {
@@ -204,7 +202,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       changeState("checking");
       window.location.reload();
     };
-    const resume = async (reconnecting = false) => {
+    const resume = async () => {
       if (reauthorizing || isHidden()) return;
       if (initialCsrf !== readCookie(CSRF_COOKIE)) {
         reauthorizeDocument();
@@ -215,22 +213,18 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
         changeState("offline");
         return;
       }
-      if (current) {
-        retryTransportOnReconnect ||= reconnecting;
-        return;
-      }
-      retryTransportOnReconnect = reconnecting;
+      if (current) return;
       changeState("checking");
       const request = new AbortController();
       current = request;
       const path = window.location.pathname;
-      const timeout = window.setTimeout(() => request.abort(), 5000);
+      const timeout = window.setTimeout(() => request.abort(), 15_000);
       let retryPath = false;
       try {
         // Neither a visibility recheck nor a revision change replaces private
         // React state. Only verified access can reveal the mounted workspace.
         const result = await checkMerchantResume(fetch, path, openedRevision, request.signal, () =>
-          retryTransportOnReconnect && active && current === request && !isHidden() &&
+          active && current === request && !isHidden() &&
           navigator.onLine && window.location.pathname === path && initialCsrf === readCookie(CSRF_COOKIE),
         );
         if (!active || current !== request || isHidden()) return;
@@ -267,7 +261,6 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
         request.abort();
         if (current === request) {
           current = null;
-          retryTransportOnReconnect = false;
           if (retryPath) void resume();
         }
       }
@@ -280,7 +273,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       changeState(navigator.onLine ? "checking" : "offline");
     };
     retryAccess.current = () => { void resume(); };
-    const reconnect = () => { setReconnected(true); void resume(true); };
+    const reconnect = () => { setReconnected(true); void resume(); };
     const visibility = () => {
       if (isHidden()) suspend();
       else void resume();
