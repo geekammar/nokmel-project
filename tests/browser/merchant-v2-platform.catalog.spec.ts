@@ -307,6 +307,38 @@ test("07B-R1: M83-M90 visual matrix, all 7 revision transitions, offline Update 
   await expect(page.locator("#store-name-en")).toBeVisible();
 
   // ------------------------------------------------------------------
+  // Actual foreground event, with temporary network/server failure followed
+  // by the real authenticated HEAD. Never replace the document or the draft.
+  const originalName = await page.locator("#store-name-en").inputValue();
+  await page.locator("#store-name-en").fill("Unsaved mobile resume draft");
+  const originalDocument = await page.evaluate(() => performance.timeOrigin);
+  let foregroundChecks = 0;
+  const accessPattern = /\/api\/auth\/merchant-access\?storeId=/;
+  await page.route(accessPattern, async route => {
+    foregroundChecks += 1;
+    if (foregroundChecks === 1) await route.fulfill({ status: 503 });
+    else await route.continue();
+  });
+  const foregroundAccess = page.waitForResponse(res =>
+    res.url().includes("/api/auth/merchant-access") && res.status() === 204);
+  const maskedWhileHidden = await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const masked = Boolean(document.querySelector("[data-merchant-resume-hold]"));
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return masked;
+  });
+  expect(maskedWhileHidden).toBe(true);
+  await foregroundAccess;
+  await expect(page.locator("#store-name-en")).toBeVisible();
+  await expect(page.locator("#store-name-en")).toHaveValue("Unsaved mobile resume draft");
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
+  expect(foregroundChecks).toBe(2);
+  await page.unroute(accessPattern);
+  await page.locator("#store-name-en").fill(originalName);
+
+  // ------------------------------------------------------------------
   // M89 (AR): ALL 7 Revision Transitions + Offline While Open + Focus Restore
   // ------------------------------------------------------------------
   const revB = "b".repeat(40);
