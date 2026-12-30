@@ -8,7 +8,8 @@ export function isDiscoveryStagingService(): boolean {
   return process.env.NODE_ENV === "production" &&
     isProtectedRenderStaging() &&
     process.env.RENDER_SERVICE_ID === "srv-dcj6akuc6qcc73af6skg" &&
-    process.env.APP_ORIGIN === "https://nokmel-rnd02c-staging.onrender.com";
+    (process.env.APP_ORIGIN === "https://nokmel-rnd02c-staging.onrender.com" ||
+      process.env.APP_ORIGIN === "https://staging.nokmel.tech");
 }
 
 /** Separate Production identity. Never treat a Stage marker or the Stage
@@ -24,6 +25,7 @@ export function isDiscoveryProductionService(): boolean {
       service === "srv-dcj6akuc6qcc73af6skg" ||
       service !== e.NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID ||
       !e.APP_ORIGIN || e.APP_ORIGIN === "https://nokmel-rnd02c-staging.onrender.com" ||
+      e.APP_ORIGIN === "https://staging.nokmel.tech" ||
       e.APP_ORIGIN !== e.NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN) return false;
   try {
     const origin = new URL(e.APP_ORIGIN);
