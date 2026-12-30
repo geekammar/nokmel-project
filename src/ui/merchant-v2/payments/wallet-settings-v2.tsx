@@ -364,7 +364,12 @@ export function WalletSettingsV2({
       )}
 
       <div className={styles.recoveryWrap} data-merchant-v2="m56-recovery">
-        <MerchantEditRecovery copy={common.editRecovery} recovery={mutation.recovery} blocked={blocked} />
+        <MerchantEditRecovery
+          copy={common.editRecovery}
+          recovery={mutation.recovery}
+          blocked={blocked}
+          onDismiss={mutation.acknowledgeReview}
+        />
       </div>
 
       {error ? (

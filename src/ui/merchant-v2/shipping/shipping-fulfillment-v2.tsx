@@ -994,6 +994,7 @@ export function ShippingFulfillmentV2({
             recovery={mutation.recovery}
             blocked={blocked}
             copy={zoneCommon.editRecovery}
+            onDismiss={mutation.acknowledgeReview}
           />
         </div>
 

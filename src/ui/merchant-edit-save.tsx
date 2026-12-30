@@ -116,7 +116,7 @@ export function useMerchantEditSave<T extends EditRow>({
         if (!isEligibleEditRead(latest?.[resultKey], id, storeId, body.expectedRevision)) {
           command.current = null;
           mustReview.current = true;
-          clearUncertainOperation(holdId);
+          clearUncertainOperation(holdId, startEpoch);
           setRecovery({ kind: "review" });
         } else {
           current.checked = true;
@@ -141,11 +141,11 @@ export function useMerchantEditSave<T extends EditRow>({
       // row. Never rebase an old draft or display success against that row.
       if (!isExactEditResult(row, id, storeId, body.expectedRevision)) {
         mustReview.current = true;
-        clearUncertainOperation(holdId);
+        clearUncertainOperation(holdId, startEpoch);
         setRecovery({ kind: "review" });
         return { kind: "ignored" };
       }
-      clearUncertainOperation(holdId);
+      clearUncertainOperation(holdId, startEpoch);
       setRecovery(null);
       return { kind: "saved", row };
     } catch (error) {
@@ -159,7 +159,7 @@ export function useMerchantEditSave<T extends EditRow>({
         mustReview.current = outcome === "review";
         // Clear hold on definite rejection OR confirmed review transition
         // (server returned authoritative response resolving the prior uncertainty).
-        clearUncertainOperation(holdId);
+        clearUncertainOperation(holdId, startEpoch);
         setRecovery(outcome === "review" ? { kind: "review" } : null);
       }
       return outcome === "error" ? { kind: "error", error } : { kind: "ignored" };
@@ -181,30 +181,58 @@ export function useMerchantEditSave<T extends EditRow>({
 }
 
 export function MerchantEditRecovery({
-  recovery, blocked, copy,
+  recovery, blocked, copy, onDismiss, dismissLabel,
 }: {
   recovery: EditNotice | null;
   blocked: boolean;
   copy: CatalogCopy["common"]["editRecovery"];
+  onDismiss?: () => void;
+  dismissLabel?: string;
 }) {
   if (!recovery) return null;
-  return <EditRecoveryNotice recovery={recovery} blocked={blocked} copy={copy} />;
+  return (
+    <EditRecoveryNotice
+      recovery={recovery}
+      blocked={blocked}
+      copy={copy}
+      onDismiss={onDismiss}
+      dismissLabel={dismissLabel}
+    />
+  );
 }
 
 function EditRecoveryNotice({
-  recovery, blocked, copy,
+  recovery, blocked, copy, onDismiss, dismissLabel,
 }: {
   recovery: EditNotice;
   blocked: boolean;
   copy: CatalogCopy["common"]["editRecovery"];
+  onDismiss?: () => void;
+  dismissLabel?: string;
 }) {
   const pathname = usePathname();
+  const isArabic = /[\u0600-\u06FF]/.test(copy.openLatest);
+  const resolvedDismissLabel =
+    dismissLabel ?? (isArabic ? "راجعت الحالة — تجاهل التنبيه والمتابعة" : "Reviewed — dismiss notice");
   const message = recovery.kind === "abandoned" ? copy.abandoned
     : blocked ? copy.review : recovery.kind === "uncertain" && recovery.checked ? copy.checked : copy.uncertain;
   return (
-    <div>
+    <div data-merchant-v2="edit-recovery-notice">
       <p className="form-error" role="alert">{message}</p>
-      <a href={pathname} target="_blank" rel="noopener noreferrer">{copy.openLatest}</a>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
+        <a href={pathname} target="_blank" rel="noopener noreferrer">{copy.openLatest}</a>
+        {onDismiss && recovery.kind !== "abandoned" ? (
+          <button
+            type="button"
+            className="button button-secondary button-small"
+            style={{ minBlockSize: "44px" }}
+            onClick={onDismiss}
+            data-merchant-v2="edit-recovery-dismiss"
+          >
+            {resolvedDismissLabel}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

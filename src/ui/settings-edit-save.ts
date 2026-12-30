@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { clearUncertainOperation } from "./api";
+import { clearUncertainOperation, getUncertainEpoch } from "./api";
 import { editHoldId, useMerchantEditSave } from "./merchant-edit-save";
 import { useWorkspaceSlot } from "./workspace-drafts";
 
 /**
  * Settings drafts survive navigation within the same merchant workspace. Do
  * not forget an unconfirmed request just because its form was unmounted.
- * A returning copy needs a fresh authorized tab; never persist or resend it.
+ * A returning copy exposes an explicit review/dismiss resolution path; never
+ * persist or silently resend the old mutation.
  */
 export function useSettingsEditSave<T extends { id: string; storeId: string; revision: number }>({
   endpoint, storeId, csrf,
@@ -29,8 +30,10 @@ export function useSettingsEditSave<T extends { id: string; storeId: string; rev
     },
     async save(body: EditBody) {
       if (requiresFreshTab || edit.blocked(body)) return { kind: "ignored" } as const;
+      const startEpoch = getUncertainEpoch();
       slot.write(true);
       const reply = await edit.save(body);
+      if (startEpoch !== getUncertainEpoch()) return { kind: "ignored" } as const;
       if (reply.kind === "saved" || reply.kind === "error") slot.clear();
       return reply;
     },

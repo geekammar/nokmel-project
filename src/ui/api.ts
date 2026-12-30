@@ -94,32 +94,45 @@ export type UncertainOperationEntry = {
 // Monotonically incremented whenever clearAllUncertainOperations() runs
 // (logout / session invalidation / CSRF change / security reauth). Async
 // callers capture this before dispatch so late responses can never
-// re-register stale holds after a session boundary.
+// re-register or clear holds across a session boundary.
 let recoveryEpoch = 0;
+let nextHoldToken = 0;
 export function getUncertainEpoch(): number {
   return recoveryEpoch;
 }
 
 const uncertainOperations = new Map<string, UncertainOperationEntry>();
+const uncertainHoldTokens = new Map<string, string>();
 const uncertainListeners = new Set<() => void>();
 function notifyUncertainOperations() {
   for (const listener of uncertainListeners) listener();
 }
-export function setUncertainOperation(entry: UncertainOperationEntry): void {
+export function setUncertainOperation(entry: UncertainOperationEntry, expectedEpoch?: number): void {
+  if (expectedEpoch !== undefined && expectedEpoch !== recoveryEpoch) return;
   const prev = uncertainOperations.get(entry.id);
   if (prev && prev.scope === entry.scope && prev.domain === entry.domain) return;
   uncertainOperations.set(entry.id, entry);
+  if (!uncertainHoldTokens.has(entry.id)) {
+    nextHoldToken += 1;
+    uncertainHoldTokens.set(entry.id, `h${nextHoldToken}`);
+  }
   notifyUncertainOperations();
 }
-export function clearUncertainOperation(id: string): void {
+export function clearUncertainOperation(id: string, expectedEpoch?: number): void {
+  if (expectedEpoch !== undefined && expectedEpoch !== recoveryEpoch) return;
+  uncertainHoldTokens.delete(id);
   if (!uncertainOperations.delete(id)) return;
   notifyUncertainOperations();
 }
 export function clearAllUncertainOperations(): void {
   recoveryEpoch += 1;
+  uncertainHoldTokens.clear();
   if (uncertainOperations.size === 0) return;
   uncertainOperations.clear();
   notifyUncertainOperations();
+}
+export function hasUncertainHoldId(id: string): boolean {
+  return uncertainOperations.has(id);
 }
 export function hasUncertainOperation(scope?: string | null): boolean {
   if (uncertainOperations.size === 0 || !scope) return false;
@@ -139,6 +152,21 @@ export function hasOtherScopeUncertainOperation(activeScope?: string | null): bo
     if (!activeScope || entry.scope !== activeScope) return true;
   }
   return false;
+}
+/**
+ * Opaque, non-leaking signature representing the exact set of holds outside
+ * `activeScope`. SafeUpdateSheetV2 binds its explicit acknowledgment checkbox
+ * to this signature so a newly added hold in another store requires fresh consent.
+ */
+export function getOtherScopeHoldSignature(activeScope?: string | null): string {
+  if (uncertainOperations.size === 0) return "";
+  const tokens: string[] = [];
+  for (const [id, entry] of uncertainOperations.entries()) {
+    if (!activeScope || entry.scope !== activeScope) {
+      tokens.push(uncertainHoldTokens.get(id) ?? "");
+    }
+  }
+  return tokens.filter(Boolean).sort().join(",");
 }
 /** Returns a referentially stable comma-joined list of uncertain domains for `scope`. */
 export function getUncertainDomainsKey(scope?: string | null): string {
@@ -191,7 +219,7 @@ export async function postJson<T>(
       startEpoch === recoveryEpoch &&
       isUncertainTransportError(error)
     ) {
-      setUncertainOperation(options.uncertainHold);
+      setUncertainOperation(options.uncertainHold, startEpoch);
     }
     throw error;
   } finally {

@@ -5,10 +5,18 @@ import { useRef, useState, useTransition } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { localizedCategoryName } from "@/shared/category-name";
-import { ApiClientError, clearUncertainOperation, getUncertainEpoch, isUncertainTransportError, postJson } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getUncertainEpoch,
+  hasUncertainHoldId,
+  isUncertainTransportError,
+  postJson,
+} from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { MerchantEditRecovery, useMerchantEditSave } from "@/ui/merchant-edit-save";
 import { useMerchantOnline } from "@/ui/merchant-online";
+import { useWorkspaceSlot } from "@/ui/workspace-drafts";
 import {
   MerchantButton,
   MerchantCard,
@@ -48,8 +56,22 @@ export function CategoryManagerView({
   const [refreshing, startTransition] = useTransition();
   const [moveStatus, setMoveStatus] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const holdId = `category-move:${storeId}`;
+  const moveHoldSlot = useWorkspaceSlot<{ intent: string }>(`category-move-hold:${storeId}`);
+  const [hasMoveHold, setHasMoveHold] = useState<boolean>(
+    () => Boolean(moveHoldSlot.read()) || hasUncertainHoldId(holdId),
+  );
   const moveLock = useRef(false);
   const uncertain = useRef<{ intent: string; key: string } | null>(null);
+
+  function dismissMoveHold() {
+    uncertain.current = null;
+    moveHoldSlot.clear();
+    clearUncertainOperation(holdId);
+    setHasMoveHold(false);
+    setMoveError(null);
+    startTransition(() => router.refresh());
+  }
 
   async function move(index: number, delta: -1 | 1) {
     const category = categories[index];
@@ -60,7 +82,6 @@ export function CategoryManagerView({
     const command = previouslyUncertain
       ? uncertain.current!
       : { intent, key: crypto.randomUUID() };
-    const holdId = `category-move:${storeId}`;
     const startEpoch = getUncertainEpoch();
     uncertain.current = command;
     moveLock.current = true;
@@ -82,7 +103,9 @@ export function CategoryManagerView({
       );
       if (startEpoch !== getUncertainEpoch()) return;
       uncertain.current = null;
-      clearUncertainOperation(holdId);
+      moveHoldSlot.clear();
+      clearUncertainOperation(holdId, startEpoch);
+      setHasMoveHold(false);
       setMoveStatus(copy.orderSaved);
       startTransition(() => router.refresh());
     } catch (caught) {
@@ -92,13 +115,20 @@ export function CategoryManagerView({
       if (caught instanceof ApiClientError && caught.code === "stale_revision") {
         // Authoritative conflict supersedes the stale move attempt.
         uncertain.current = null;
-        clearUncertainOperation(holdId);
+        moveHoldSlot.clear();
+        clearUncertainOperation(holdId, startEpoch);
+        setHasMoveHold(false);
         startTransition(() => router.refresh());
       } else if (!uncertainErr && !previouslyUncertain) {
         // F-014: Clear key on definite rejection when no prior attempt was uncertain.
         // Never discard an uncertain key just because a subsequent call hit a definite error.
         uncertain.current = null;
-        clearUncertainOperation(holdId);
+        moveHoldSlot.clear();
+        clearUncertainOperation(holdId, startEpoch);
+        setHasMoveHold(false);
+      } else {
+        moveHoldSlot.write({ intent });
+        setHasMoveHold(true);
       }
     } finally {
       moveLock.current = false;
@@ -131,6 +161,23 @@ export function CategoryManagerView({
             <span>{arranging ? copy.doneArranging : copy.arrange}</span>
           </MerchantButton>
         </div>
+      ) : null}
+
+      {hasMoveHold ? (
+        <MerchantNotice tone="warning" icon="warning" data-merchant-v2="category-move-recovery">
+          <div className={styles.categoryActions}>
+            <span>{common.editRecovery.uncertain}</span>
+            <MerchantButton
+              variant="secondary"
+              compact
+              disabled={moving || refreshing}
+              onClick={dismissMoveHold}
+              data-merchant-v2="category-move-abandon"
+            >
+              {copy.defaultLocale === "ar" ? "تجاهل المحاولة وتحديث" : "Dismiss & refresh"}
+            </MerchantButton>
+          </div>
+        </MerchantNotice>
       ) : null}
 
       {moveError ? (
@@ -348,6 +395,7 @@ function CategoryRowV2({
         recovery={abandonedEdit ? { kind: "abandoned" } : mutation.recovery}
         blocked={toggleBlocked}
         copy={common.editRecovery}
+        onDismiss={mutation.abandon}
       />
 
       {editing && !disabled ? (

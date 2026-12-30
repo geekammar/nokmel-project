@@ -302,6 +302,7 @@ export function SalesProcessV2({
         recovery={mutation.recovery}
         blocked={blocked}
         copy={common.editRecovery}
+        onDismiss={mutation.abandon}
       />
       {error ? (
         <MerchantNotice

@@ -225,7 +225,12 @@ export function CodSettingsV2({
       ) : null}
 
       <div className={styles.recoveryWrap} data-merchant-v2="m55-recovery">
-        <MerchantEditRecovery copy={common.editRecovery} recovery={mutation.recovery} blocked={blocked} />
+        <MerchantEditRecovery
+          copy={common.editRecovery}
+          recovery={mutation.recovery}
+          blocked={blocked}
+          onDismiss={mutation.acknowledgeReview}
+        />
       </div>
 
       {error ? (

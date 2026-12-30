@@ -11,7 +11,7 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
-import { clearUncertainOperation, setUncertainOperation } from "@/ui/api";
+import { clearUncertainOperation, getUncertainEpoch, setUncertainOperation } from "@/ui/api";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { merchantScopeFromPath } from "@/ui/merchant-resume";
 import { useWorkspaceSlot } from "@/ui/workspace-drafts";
@@ -52,7 +52,7 @@ type Gate = {
   copy: OrderDetailCopy;
   begin: () => boolean;
   finish: () => void;
-  uncertain: (retryOriginal: () => void, domain?: HoldDomain) => void;
+  uncertain: (retryOriginal: () => void, domain?: HoldDomain, expectedEpoch?: number) => void;
   checkOrder: () => void;
   retry: () => void;
   continueUpdated: (onAfter?: () => void) => void;
@@ -194,7 +194,12 @@ export function OrderDecisionRecoveryV2({
   const [held, setHeld] = useState<Uncertain | null>(initialUncertain);
   const [sheetRecoveryOwner, setSheetRecoveryOwner] = useState<string | null>(null);
 
-  function remember(next: Uncertain | null, domain: HoldDomain = next?.domain ?? "orders") {
+  function remember(
+    next: Uncertain | null,
+    domain: HoldDomain = next?.domain ?? "orders",
+    expectedEpoch?: number,
+  ) {
+    if (expectedEpoch !== undefined && expectedEpoch !== getUncertainEpoch()) return;
     hold.current = next;
     setHeld(next);
     if (next && storeScope) {
@@ -203,10 +208,10 @@ export function OrderDecisionRecoveryV2({
         id: holdId,
         scope: storeScope,
         domain,
-      });
+      }, expectedEpoch);
     } else if (!next) {
       slot.clear();
-      clearUncertainOperation(holdId);
+      clearUncertainOperation(holdId, expectedEpoch);
     }
   }
 
@@ -240,8 +245,8 @@ export function OrderDecisionRecoveryV2({
       busy.current = false;
       setPending(false);
     },
-    uncertain(retryOriginal, domain = "orders") {
-      remember({ decisionState, checkStamp: null, retryOriginal, domain }, domain);
+    uncertain(retryOriginal, domain = "orders", expectedEpoch) {
+      remember({ decisionState, checkStamp: null, retryOriginal, domain }, domain, expectedEpoch);
     },
     checkOrder() {
       if (!navigator.onLine || !hold.current) return;

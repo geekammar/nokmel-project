@@ -699,6 +699,7 @@ export function StorefrontSettingsV2({
         recovery={mutation.recovery}
         blocked={blocked}
         copy={common.editRecovery}
+        onDismiss={mutation.acknowledgeReview}
       />
 
       <div className={styles.saveCard}>

@@ -1,12 +1,18 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { useId, useRef, useState, type ChangeEvent } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES } from "@/shared/media";
-import { ApiClientError, clearUncertainOperation, setUncertainOperation } from "@/ui/api";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getUncertainEpoch,
+  hasUncertainHoldId,
+} from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { uploadMediaFile } from "@/ui/media-upload";
+import { useWorkspaceSlot } from "@/ui/workspace-drafts";
 import { MerchantButton, MerchantIcon, MerchantNotice } from "../index";
 import { classifyCoverUploadError } from "./smart-eligibility";
 import styles from "./settings.module.css";
@@ -63,24 +69,45 @@ export function MediaCoverFieldV2({
   online?: boolean;
   mediaAvailable?: boolean;
 }) {
-  const [outcome, setOutcome] = useState<UploadOutcome>({ kind: "idle" });
+  const holdSlot = useWorkspaceSlot<{ operationKey: string }>(`media-cover-hold:${storeId}`);
+  const [returningHoldKey, setReturningHoldKey] = useState<string | null>(() => {
+    const saved = holdSlot.read();
+    if (!saved) return null;
+    if (hasUncertainHoldId(`media:${storeId}:store_cover:${saved.operationKey}`)) {
+      return saved.operationKey;
+    }
+    return null;
+  });
+  const [outcome, setOutcome] = useState<UploadOutcome>(() => {
+    const saved = holdSlot.read();
+    if (saved && hasUncertainHoldId(`media:${storeId}:store_cover:${saved.operationKey}`)) {
+      return { kind: "uncertain_error", message: errorMessage(errors, "network") };
+    }
+    return { kind: "idle" };
+  });
   const [canRetry, setCanRetry] = useState(false);
   const attemptRef = useRef<{ file: File; operationKey: string; uncertain: boolean } | null>(null);
+  const activeHoldKeyRef = useRef<string | null>(returningHoldKey);
   const attemptSeq = useRef(0);
   const errorId = useId();
-  const holdId = `media:${storeId}:store_cover`;
   const pending = outcome.kind === "uploading";
   const uploadDisabled = disabled || !online || !mediaAvailable || pending;
 
-  useEffect(() => {
-    if (outcome.kind === "uncertain_error") {
-      setUncertainOperation({ id: holdId, scope: storeId, domain: "media_upload" });
-    } else if (outcome.kind === "uploaded_pending_save" || outcome.kind === "definite_error") {
-      clearUncertainOperation(holdId);
+  function coverHoldId(operationKey: string) {
+    return `media:${storeId}:store_cover:${operationKey}`;
+  }
+
+  function releaseCoverAttempt(operationKey: string | null | undefined, expectedEpoch?: number) {
+    if (!operationKey) return;
+    clearUncertainOperation(coverHoldId(operationKey), expectedEpoch);
+    if (activeHoldKeyRef.current === operationKey) {
+      activeHoldKeyRef.current = null;
     }
-    // Intentionally keep any active uncertain upload hold across same-store SPA navigation.
-    // uploadMediaFile also sets a per-operationKey hold synchronously inside postJson.
-  }, [holdId, outcome.kind, storeId]);
+    if (holdSlot.read()?.operationKey === operationKey) {
+      holdSlot.clear();
+    }
+    setReturningHoldKey((prev) => (prev === operationKey ? null : prev));
+  }
 
   async function runUpload(file: File, operationKey: string, previouslyUncertain: boolean) {
     if (file.size === 0 || file.size > MEDIA_MAX_BYTES) {
@@ -97,7 +124,9 @@ export function MediaCoverFieldV2({
     }
 
     const seq = ++attemptSeq.current;
+    const startEpoch = getUncertainEpoch();
     attemptRef.current = { file, operationKey, uncertain: previouslyUncertain };
+    activeHoldKeyRef.current = operationKey;
     setCanRetry(false);
     setOutcome({ kind: "uploading" });
     onPendingChange?.(true);
@@ -110,15 +139,24 @@ export function MediaCoverFieldV2({
         csrf,
         operationKey,
       });
-      // Ignore stale response if the merchant removed/discarded/replaced while in-flight.
-      if (attemptSeq.current !== seq) return;
-      clearUncertainOperation(`media:${storeId}:store_cover:${operationKey}`);
+      if (startEpoch !== getUncertainEpoch()) return;
+      // Superseded by discard/remove/replace while in-flight: clear only this attempt's hold.
+      if (attemptSeq.current !== seq) {
+        releaseCoverAttempt(operationKey, startEpoch);
+        return;
+      }
+      releaseCoverAttempt(operationKey, startEpoch);
       attemptRef.current = null;
       setCanRetry(false);
       onUploaded(mediaId);
       setOutcome({ kind: "uploaded_pending_save" });
     } catch (caught) {
-      if (attemptSeq.current !== seq) return;
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (attemptSeq.current !== seq) {
+        // Explicit discard/remove/replace superseded this attempt; never leave an orphan hold.
+        releaseCoverAttempt(operationKey, startEpoch);
+        return;
+      }
       const code =
         caught instanceof ApiClientError
           ? caught.code
@@ -129,16 +167,18 @@ export function MediaCoverFieldV2({
       const message = errorMessage(errors, code);
       if (classification === "uncertain") {
         attemptRef.current = { file, operationKey, uncertain: true };
+        activeHoldKeyRef.current = operationKey;
+        holdSlot.write({ operationKey });
         setCanRetry(true);
         setOutcome({ kind: "uncertain_error", message });
       } else {
-        clearUncertainOperation(`media:${storeId}:store_cover:${operationKey}`);
+        releaseCoverAttempt(operationKey, startEpoch);
         attemptRef.current = null;
         setCanRetry(false);
         setOutcome({ kind: "definite_error", message });
       }
     } finally {
-      if (attemptSeq.current === seq) {
+      if (startEpoch === getUncertainEpoch() && attemptSeq.current === seq) {
         onPendingChange?.(false);
       }
     }
@@ -148,7 +188,10 @@ export function MediaCoverFieldV2({
     const file = event.currentTarget.files?.[0];
     event.target.value = "";
     if (!file || pending) return;
-    // Replacing the file starts a fresh operationKey and discards any old retry handle.
+    // Replacing the file explicitly abandons any prior uncertain attempt hold and starts fresh.
+    const priorKey = activeHoldKeyRef.current ?? attemptRef.current?.operationKey ?? returningHoldKey;
+    attemptSeq.current += 1;
+    releaseCoverAttempt(priorKey);
     attemptRef.current = null;
     setCanRetry(false);
     await runUpload(file, crypto.randomUUID(), false);
@@ -160,10 +203,20 @@ export function MediaCoverFieldV2({
     await runUpload(active.file, active.operationKey, true);
   }
 
-  function handleRemove() {
-    // Removing the cover invalidates any prior failed/uncertain retry handle so it
-    // can never resurrect a cover the merchant explicitly removed.
+  function handleDiscardAttempt() {
+    const priorKey = activeHoldKeyRef.current ?? attemptRef.current?.operationKey ?? returningHoldKey;
     attemptSeq.current += 1;
+    releaseCoverAttempt(priorKey);
+    attemptRef.current = null;
+    setCanRetry(false);
+    setOutcome({ kind: "idle" });
+  }
+
+  function handleRemove() {
+    // Removing the cover explicitly abandons any prior failed/uncertain retry handle and hold.
+    const priorKey = activeHoldKeyRef.current ?? attemptRef.current?.operationKey ?? returningHoldKey;
+    attemptSeq.current += 1;
+    releaseCoverAttempt(priorKey);
     attemptRef.current = null;
     setCanRetry(false);
     setOutcome({ kind: "idle" });
@@ -229,6 +282,17 @@ export function MediaCoverFieldV2({
           >
             <MerchantIcon name="refresh" size={16} />
             <span>{v2Copy.coverRetryAction}</span>
+          </MerchantButton>
+        ) : null}
+        {outcome.kind === "uncertain_error" ? (
+          <MerchantButton
+            variant="secondary"
+            compact
+            onClick={handleDiscardAttempt}
+            disabled={disabled || pending}
+            data-merchant-v2="m47-discard-upload"
+          >
+            <span>{v2Copy.discardAction}</span>
           </MerchantButton>
         ) : null}
       </div>

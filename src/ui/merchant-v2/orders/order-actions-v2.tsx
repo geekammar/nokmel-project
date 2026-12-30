@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { MerchantV2OrdersCopy } from "@/i18n/merchant-v2-orders";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { OrdersCopy } from "@/i18n/orders";
-import { postJson } from "@/ui/api";
+import { getUncertainEpoch, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import {
   MerchantBottomSheet,
@@ -124,6 +124,7 @@ export function OrderActionsV2({
     const key = JSON.stringify([revision, command, fields]);
     const operationKey = submission.keys.get(key) ?? crypto.randomUUID();
     submission.keys.set(key, operationKey);
+    const startEpoch = getUncertainEpoch();
     try {
       await postJson(
         `/api/stores/${storeId}/orders/${orderId}/commands`,
@@ -139,6 +140,7 @@ export function OrderActionsV2({
           uncertainHold: { id: gate.holdId, scope: storeId, domain: "orders" },
         },
       );
+      if (startEpoch !== getUncertainEpoch()) return;
       setCarrier("");
       setTrackingNumber("");
       setExtraCommand(null);
@@ -148,12 +150,13 @@ export function OrderActionsV2({
       setNotice(copy.notices.success);
       refreshAfterChange();
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
       const code = caught instanceof Error ? caught.message : "internal";
       if (code === "network" || code === "internal") {
         if (command === "cancel") gate.setSheetRecoveryOwner(sheetOwnerId);
         gate.uncertain(() => {
           void run(command, fields);
-        });
+        }, "orders", startEpoch);
         return;
       }
       setError(errorMessage(errors, code));

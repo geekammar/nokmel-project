@@ -13,6 +13,7 @@ import {
   getUncertainEpoch,
   isUncertainTransportError,
   postJson,
+  setUncertainOperation,
 } from "@/ui/api";
 import { useWorkspaceSlot } from "@/ui/workspace-drafts";
 import { errorMessage } from "@/ui/error-message";
@@ -335,17 +336,19 @@ export function ProductEditView({
       );
       if (receipt === "unknown") {
         slot.write({ kind: "unknown" });
+        // HTTP 200 with malformed/unknown receipt does not trigger postJson's catch block.
+        setUncertainOperation({ id: holdId, scope: storeId, domain: "catalog" }, startEpoch);
         setRecovery({ kind: "unknown", attempt });
         return;
       }
       if (receipt === "review") {
         slot.write({ kind: "review" });
-        clearUncertainOperation(holdId);
+        clearUncertainOperation(holdId, startEpoch);
         setRecovery({ kind: "review" });
         return;
       }
       slot.clear();
-      clearUncertainOperation(holdId);
+      clearUncertainOperation(holdId, startEpoch);
       setRecovery(null);
       setRevision(result.product.revision);
       setStatus(result.product.status);
@@ -372,16 +375,17 @@ export function ProductEditView({
       const resolution = productEditFailure(code, retrying);
       if (resolution === "unknown") {
         slot.write({ kind: "unknown" });
+        setUncertainOperation({ id: holdId, scope: storeId, domain: "catalog" }, startEpoch);
         setRecovery({ kind: "unknown", attempt });
       } else if (resolution === "review") {
         slot.write({ kind: "review" });
-        clearUncertainOperation(holdId);
+        clearUncertainOperation(holdId, startEpoch);
         setRecovery({ kind: "review" });
         if (code !== "stale_revision" && code !== "conflict") setError(errorMessage(errors, code));
       } else {
         if (!isUncertainTransportError(caught) && !retrying) {
           slot.clear();
-          clearUncertainOperation(holdId);
+          clearUncertainOperation(holdId, startEpoch);
         }
         const field = action === "save" && caught instanceof ApiClientError ? (caught.field ?? null) : null;
         setErrorCode(code);
@@ -462,6 +466,16 @@ export function ProductEditView({
   function retrySameOperation() {
     if (!online || disabled || pending || recovery?.kind !== "unknown" || !gallery.beginSave()) return;
     void submitAttempt(recovery.attempt, true);
+  }
+
+  function abandonRecovery() {
+    slot.clear();
+    clearUncertainOperation(holdId);
+    setRecovery(null);
+    setError(null);
+    setErrorCode(null);
+    setFieldError(null);
+    router.refresh();
   }
 
   const f = common.productForm;
@@ -939,6 +953,14 @@ export function ProductEditView({
                 >
                   {copy.reviewOperation}
                 </MerchantLinkButton>
+                <MerchantButton
+                  variant="secondary"
+                  disabled={pending !== null}
+                  onClick={abandonRecovery}
+                  data-merchant-v2="product-recovery-abandon"
+                >
+                  {locale === "ar" ? "راجعت الحالة — متابعة وتحديث" : "Reviewed — dismiss & refresh"}
+                </MerchantButton>
               </div>
             </MerchantNotice>
           ) : null}

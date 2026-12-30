@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import type { Locale } from "@/i18n/locale";
 import { merchantV2PlatformCopy } from "@/i18n/merchant-v2-platform";
 import {
+  getOtherScopeHoldSignature,
   getUncertainDomainsKey,
   hasOtherScopeUncertainOperation,
   hasPendingStoreWrite,
@@ -41,10 +42,10 @@ export function SafeUpdateSheetV2({
   resumeReady: boolean;
   scope: string | null;
   onClose: () => void;
-  onConfirmReload: (allowDiscardOtherScope?: boolean) => void;
+  onConfirmReload: (ackedOtherScopeSignature?: string) => void;
 }) {
   const copy = merchantV2PlatformCopy[locale].update;
-  const [ackOtherScope, setAckOtherScope] = useState(false);
+  const [ackedSignature, setAckedSignature] = useState<string | null>(null);
   const hasPending = useSyncExternalStore(
     subscribePendingStoreWrite,
     hasPendingStoreWrite,
@@ -55,11 +56,13 @@ export function SafeUpdateSheetV2({
     () => getUncertainDomainsKey(scope),
     () => "",
   );
-  const hasOtherScopeUncertain = useSyncExternalStore(
+  const otherScopeSignature = useSyncExternalStore(
     subscribeUncertainOperations,
-    () => hasOtherScopeUncertainOperation(scope),
-    () => false,
+    () => getOtherScopeHoldSignature(scope),
+    () => "",
   );
+  const hasOtherScopeUncertain = otherScopeSignature.length > 0;
+  const ackOtherScope = ackedSignature !== null && ackedSignature === otherScopeSignature;
   const hasUncertain = uncertainDomainsKey.length > 0;
   const domainLabels = hasUncertain
     ? uncertainDomainsKey
@@ -78,8 +81,9 @@ export function SafeUpdateSheetV2({
     if (!resumeReady) return;
     if (hasPendingStoreWrite()) return;
     if (hasUncertainOperation(scope)) return;
-    if (hasOtherScopeUncertainOperation(scope) && !ackOtherScope) return;
-    onConfirmReload(ackOtherScope);
+    const liveOtherSig = getOtherScopeHoldSignature(scope);
+    if (hasOtherScopeUncertainOperation(scope) && ackedSignature !== liveOtherSig) return;
+    onConfirmReload(liveOtherSig);
   }
 
   return (
@@ -87,7 +91,7 @@ export function SafeUpdateSheetV2({
       <MerchantBottomSheet
         open={open}
         onClose={() => {
-          setAckOtherScope(false);
+          setAckedSignature(null);
           onClose();
         }}
         title={copy.sheetTitle}
@@ -109,7 +113,7 @@ export function SafeUpdateSheetV2({
               variant="secondary"
               fullWidth
               onClick={() => {
-                setAckOtherScope(false);
+                setAckedSignature(null);
                 onClose();
               }}
               data-merchant-v2="m89-cancel-reopen"
@@ -165,7 +169,9 @@ export function SafeUpdateSheetV2({
                 <input
                   type="checkbox"
                   checked={ackOtherScope}
-                  onChange={(event) => setAckOtherScope(event.target.checked)}
+                  onChange={(event) =>
+                    setAckedSignature(event.target.checked ? otherScopeSignature : null)
+                  }
                   data-merchant-v2="m89-other-scope-ack"
                   style={{ marginTop: "0.25rem", minWidth: "20px", minHeight: "20px" }}
                 />

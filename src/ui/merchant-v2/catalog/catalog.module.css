@@ -351,6 +351,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+}
+
+.facts > * {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .stockText {

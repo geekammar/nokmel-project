@@ -3,14 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   clearAllUncertainOperations,
   clearUncertainOperation,
+  getOtherScopeHoldSignature,
   getUncertainEpoch,
   hasOtherScopeUncertainOperation,
+  hasUncertainHoldId,
   hasUncertainOperation,
   setUncertainOperation,
 } from "../../src/ui/api";
 import { MERCHANT_RECOVERY_OPERATION_MATRIX } from "../../src/ui/merchant-v2/platform/recovery-contracts";
 
-describe("MERCHANT-V2-08B F-003: recovery contract matrix drift checks", () => {
+describe("MERCHANT-V2-08B / 08B-R1: recovery contract matrix & lifecycle drift checks", () => {
   it("verifies every declared routeFile and componentPath exists on disk", () => {
     for (const op of MERCHANT_RECOVERY_OPERATION_MATRIX) {
       expect(existsSync(op.routeFile), `missing routeFile for ${op.id}: ${op.routeFile}`).toBe(true);
@@ -58,24 +60,84 @@ describe("MERCHANT-V2-08B F-003: recovery contract matrix drift checks", () => {
     expect(panel).not.toMatch(/postJson[\s\S]{0,120}action:\s*"status"/);
   });
 
-  it("verifies recovery hold isolation, other-scope flag, and epoch bump on clearAll", () => {
-    clearAllUncertainOperations();
-    const epochBefore = getUncertainEpoch();
+  it("verifies 08B-R1 FIX 01: cover upload uses single per-operationKey hold identity and discard path", () => {
+    const cover = readFileSync("src/ui/merchant-v2/settings/media-cover-field-v2.tsx", "utf8");
+    expect(cover).not.toMatch(/const holdId = `media:\$\{storeId\}:store_cover`/);
+    expect(cover).not.toContain("setUncertainOperation");
+    expect(cover).toContain("m47-discard-upload");
+    expect(cover).toContain("getUncertainEpoch");
+  });
 
-    setUncertainOperation({ id: "op-a", scope: "store-a", domain: "catalog" });
-    expect(hasUncertainOperation("store-a")).toBe(true);
+  it("verifies 08B-R1 FIX 02: product edit sets hold on unknown HTTP receipt and offers abandon action", () => {
+    const prodEdit = readFileSync("src/ui/merchant-v2/catalog/product-edit-view.tsx", "utf8");
+    expect(prodEdit).toMatch(/receipt === "unknown"[\s\S]{0,220}setUncertainOperation/);
+    expect(prodEdit).toContain("product-recovery-abandon");
+    const catMgr = readFileSync("src/ui/merchant-v2/catalog/category-manager-view.tsx", "utf8");
+    expect(catMgr).toContain("category-move-abandon");
+    const editSave = readFileSync("src/ui/merchant-edit-save.tsx", "utf8");
+    expect(editSave).toContain("edit-recovery-dismiss");
+  });
+
+  it("verifies 08B-R1 FIX 03: all async recovery owners guard against stale recoveryEpoch", () => {
+    for (const file of [
+      "src/ui/merchant-v2/orders/order-actions-v2.tsx",
+      "src/ui/merchant-v2/orders/payment-review-panel-v2.tsx",
+      "src/ui/merchant-v2/orders/order-decision-recovery-v2.tsx",
+      "src/ui/merchant-v2/settings/media-cover-field-v2.tsx",
+      "src/ui/use-product-gallery.ts",
+      "src/ui/merchant-v2/telegram/managed-bot-panel-v2.tsx",
+    ]) {
+      const src = readFileSync(file, "utf8");
+      expect(src, `${file} must guard async mutations with getUncertainEpoch()`).toContain("getUncertainEpoch");
+    }
+    const managed = readFileSync("src/ui/merchant-v2/telegram/managed-bot-panel-v2.tsx", "utf8");
+    expect(managed).toContain("!hasUncertainOperation(storeId)");
+    expect(managed).toContain("managed-bot-recovery-dismiss");
+  });
+
+  it("verifies epoch-guarded hold ops and non-leaking other-scope signature invalidation", () => {
+    clearAllUncertainOperations();
+    const epoch1 = getUncertainEpoch();
+
+    setUncertainOperation({ id: "op-a", scope: "store-secret-alpha", domain: "catalog" }, epoch1);
+    expect(hasUncertainOperation("store-secret-alpha")).toBe(true);
     expect(hasUncertainOperation("store-b")).toBe(false);
     expect(hasOtherScopeUncertainOperation("store-b")).toBe(true);
-    expect(hasOtherScopeUncertainOperation("store-a")).toBe(false);
+    expect(hasOtherScopeUncertainOperation("store-secret-alpha")).toBe(false);
 
-    // Resolving one hold in store-a does not clear a second independent hold.
-    setUncertainOperation({ id: "op-a2", scope: "store-a", domain: "settings" });
-    clearUncertainOperation("op-a");
-    expect(hasUncertainOperation("store-a")).toBe(true);
+    const sig1 = getOtherScopeHoldSignature("store-b");
+    expect(sig1).toMatch(/^h\d+$/);
+    expect(sig1).not.toContain("store-secret-alpha");
+    expect(sig1).not.toContain("catalog");
+
+    // A second independent hold in another store changes the signature so old M89 ack expires.
+    setUncertainOperation({ id: "op-a2", scope: "store-secret-alpha", domain: "settings" }, epoch1);
+    const sig2 = getOtherScopeHoldSignature("store-b");
+    expect(sig2).not.toBe(sig1);
+    expect(sig2).not.toContain("settings");
+
+    // Resolving one hold in store-a does not clear the second independent hold.
+    clearUncertainOperation("op-a", epoch1);
+    expect(hasUncertainOperation("store-secret-alpha")).toBe(true);
+    expect(hasUncertainHoldId("op-a")).toBe(false);
+    expect(hasUncertainHoldId("op-a2")).toBe(true);
+
+    // Session boundary bumps epoch and clears all holds.
+    clearAllUncertainOperations();
+    const epoch2 = getUncertainEpoch();
+    expect(epoch2).toBeGreaterThan(epoch1);
+    expect(hasUncertainOperation("store-secret-alpha")).toBe(false);
+    expect(hasOtherScopeUncertainOperation("store-b")).toBe(false);
+    expect(getOtherScopeHoldSignature("store-b")).toBe("");
+
+    // Late set/clear using stale epoch1 are atomic no-ops.
+    setUncertainOperation({ id: "late-op", scope: "store-secret-alpha", domain: "orders" }, epoch1);
+    expect(hasUncertainOperation("store-secret-alpha")).toBe(false);
+
+    setUncertainOperation({ id: "fresh-op", scope: "store-b", domain: "orders" }, epoch2);
+    clearUncertainOperation("fresh-op", epoch1);
+    expect(hasUncertainHoldId("fresh-op")).toBe(true);
 
     clearAllUncertainOperations();
-    expect(getUncertainEpoch()).toBeGreaterThan(epochBefore);
-    expect(hasUncertainOperation("store-a")).toBe(false);
-    expect(hasOtherScopeUncertainOperation("store-b")).toBe(false);
   });
 });

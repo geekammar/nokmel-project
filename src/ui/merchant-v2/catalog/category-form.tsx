@@ -267,6 +267,7 @@ export function CategoryFormV2({
         recovery={mutation.recovery}
         blocked={editBlocked}
         copy={common.editRecovery}
+        onDismiss={mutation.abandon}
       />
 
       {!category && creation.step === "check" ? (

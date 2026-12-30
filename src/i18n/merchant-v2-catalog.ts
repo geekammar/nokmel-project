@@ -104,7 +104,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
     defaultCategoryHint: "عند ترك القسم تلقائيًا سيُربط المنتج بالقسم الافتراضي المتاح للمتجر.",
     categoryDisableImpact: "تعطيل قسم يخفي منتجاته المنشورة عن المشترين مؤقتًا حتى يُعاد تفعيله أو تُنقل المنتجات لقسم مفعّل.",
     totalOnHandLabel: "المخزون الكلي",
-    listedForSaleHint: "معروض للبيع (تحقق من الحجوزات داخل المنتج)",
+    listedForSaleHint: "معروض للبيع · تحقق من المحجوز",
     preview: {
       openSheet: "معاينة المنتج",
       sheetTitle: "معاينة المنتج والنشر",
@@ -188,7 +188,7 @@ export const merchantV2CatalogCopy: Record<Locale, MerchantV2CatalogCopy> = {
     defaultCategoryHint: "Leaving category on automatic links the product to the store’s default available category.",
     categoryDisableImpact: "Disabling a category temporarily hides its published products from buyers until re-enabled or moved.",
     totalOnHandLabel: "On-hand stock",
-    listedForSaleHint: "Listed for sale (check reservations inside product)",
+    listedForSaleHint: "Listed · check reservations",
     preview: {
       openSheet: "Preview product",
       sheetTitle: "Product preview & publish",

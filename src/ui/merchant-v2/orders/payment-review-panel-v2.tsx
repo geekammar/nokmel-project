@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { MerchantV2OrdersCopy } from "@/i18n/merchant-v2-orders";
 import type { OrderDetailCopy } from "@/i18n/order-detail";
 import type { PaymentsCopy } from "@/i18n/payments";
-import { postJson } from "@/ui/api";
+import { getUncertainEpoch, postJson } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import {
   MerchantBottomSheet,
@@ -130,6 +130,7 @@ export function PaymentReviewPanelV2({
     setStatus(null);
     const key = JSON.stringify([expectedVersion, decision, submittedReason]);
     keys.current[key] ??= crypto.randomUUID();
+    const startEpoch = getUncertainEpoch();
     try {
       await postJson(
         `/api/stores/${storeId}/orders/${orderId}/payment/review`,
@@ -146,6 +147,7 @@ export function PaymentReviewPanelV2({
           uncertainHold: { id: gate.holdId, scope: storeId, domain: "payment_review" },
         },
       );
+      if (startEpoch !== getUncertainEpoch()) return;
       blockVersion();
       keys.current = {};
       setReason("");
@@ -154,12 +156,13 @@ export function PaymentReviewPanelV2({
       setStatus(copy.success);
       router.refresh();
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
       const code = caught instanceof Error ? caught.message : "internal";
       if (code === "network" || code === "internal") {
         if (decision === "rejected") gate.setSheetRecoveryOwner(sheetOwnerId);
         gate.uncertain(() => {
           void review(decision);
-        }, "payment_review");
+        }, "payment_review", startEpoch);
         return;
       }
       setError(errorMessage(errors, code));

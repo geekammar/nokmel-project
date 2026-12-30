@@ -549,6 +549,7 @@ function ZoneRowV2({
                 recovery={mutation.recovery}
                 blocked={blocked}
                 copy={common.editRecovery}
+                onDismiss={mutation.abandon}
               />
             </div>
           </form>

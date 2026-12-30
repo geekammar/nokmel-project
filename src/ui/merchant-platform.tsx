@@ -12,6 +12,7 @@ import { checkMerchantResume, merchantScopeFromPath } from "./merchant-resume";
 import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
 import {
   clearAllUncertainOperations,
+  getOtherScopeHoldSignature,
   hasOtherScopeUncertainOperation,
   hasPendingStoreWrite,
   hasUncertainOperation,
@@ -338,12 +339,17 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     }
   }
 
-  function handleConfirmReload(allowDiscardOtherScope = false) {
+  function handleConfirmReload(ackedOtherScopeSignature?: string) {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (resumeStateRef.current !== "ready") return;
     if (hasPendingStoreWrite()) return;
     if (hasUncertainOperation(currentScopeRef.current)) return;
-    if (hasOtherScopeUncertainOperation(currentScopeRef.current) && !allowDiscardOtherScope) return;
+    if (
+      hasOtherScopeUncertainOperation(currentScopeRef.current) &&
+      ackedOtherScopeSignature !== getOtherScopeHoldSignature(currentScopeRef.current)
+    ) {
+      return;
+    }
     setUpdateSheetOpen(false);
     setSheetRevision(null);
     window.location.reload();

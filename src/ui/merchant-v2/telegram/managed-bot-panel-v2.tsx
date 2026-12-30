@@ -6,9 +6,13 @@ import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import {
   ApiClientError,
   clearUncertainOperation,
+  getUncertainEpoch,
+  hasUncertainHoldId,
+  hasUncertainOperation,
   isUncertainTransportError,
   postJson,
   postReadOnlyManagedBotStatus,
+  subscribeUncertainOperations,
 } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
@@ -260,13 +264,33 @@ export function ManagedBotPanelV2({
     }
   }
 
+  const holdId = `managed-bot:${storeId}:${purpose}`;
+  const recoverHoldId = `managed-bot:${storeId}:${purpose}:recover`;
+  const [hasManagedHold, setHasManagedHold] = useState(
+    () => hasUncertainHoldId(holdId) || hasUncertainHoldId(recoverHoldId),
+  );
+
+  useEffect(() => {
+    const sync = () =>
+      setHasManagedHold(hasUncertainHoldId(holdId) || hasUncertainHoldId(recoverHoldId));
+    sync();
+    return subscribeUncertainOperations(sync);
+  }, [holdId, recoverHoldId]);
+
+  function dismissManagedHold() {
+    clearUncertainOperation(holdId);
+    clearUncertainOperation(recoverHoldId);
+    setError(null);
+    void readRef.current();
+  }
+
   async function submit() {
     if (!online || !ready || checkFailed || busyRef.current) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
     setPending(true);
     setError(null);
-    const holdId = `managed-bot:${storeId}:${purpose}`;
     try {
       if (attempt?.botUsername) {
         const { deepLink } = await postJson<{ deepLink: string | null }>(
@@ -277,9 +301,14 @@ export function ManagedBotPanelV2({
             uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
           },
         );
-        clearUncertainOperation(holdId);
+        if (startEpoch !== getUncertainEpoch()) return;
+        clearUncertainOperation(holdId, startEpoch);
         if (!mountedRef.current || fence !== mutationRef.current) return;
-        if (!deepLink || !openTelegramBot(deepLink)) window.location.reload();
+        if (!deepLink || !openTelegramBot(deepLink)) {
+          // Never force a full-document reload over another unresolved store hold.
+          if (!hasUncertainOperation(storeId)) window.location.reload();
+          else void readRef.current();
+        }
         return;
       }
       const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
@@ -290,13 +319,15 @@ export function ManagedBotPanelV2({
           uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
         },
       );
-      clearUncertainOperation(holdId);
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId, startEpoch);
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
       openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
-      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId);
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId, startEpoch);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
@@ -310,9 +341,9 @@ export function ManagedBotPanelV2({
     if (!online || !attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
     setPending(true);
     setError(null);
-    const holdId = `managed-bot:${storeId}:${purpose}:recover`;
     try {
       const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
         endpoint,
@@ -323,16 +354,18 @@ export function ManagedBotPanelV2({
         },
         {
           csrf,
-          uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+          uncertainHold: { id: recoverHoldId, scope: storeId, domain: "telegram" },
         },
       );
-      clearUncertainOperation(holdId);
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(recoverHoldId, startEpoch);
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
       setRecoveryUsername("");
     } catch (caught) {
-      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId);
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(recoverHoldId, startEpoch);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
@@ -549,6 +582,32 @@ export function ManagedBotPanelV2({
             </div>
           </div>
         </details>
+      ) : null}
+
+      {hasManagedHold ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          data-merchant-v2="managed-bot-recovery"
+        >
+          <div className={styles.actionRow}>
+            <span>
+              {locale === "ar"
+                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة الحالية أو تجاهل التحذير."
+                : "The previous bot request was not confirmed. Check status or dismiss this warning."}
+            </span>
+            <button
+              type="button"
+              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+              disabled={pending}
+              onClick={dismissManagedHold}
+              data-merchant-v2="managed-bot-recovery-dismiss"
+            >
+              {locale === "ar" ? "تجاهل التحذير وتحديث الحالة" : "Dismiss & check status"}
+            </button>
+          </div>
+        </MerchantNotice>
       ) : null}
 
       {error ? (
