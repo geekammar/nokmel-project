@@ -1,4 +1,5 @@
 import { isManagerIdentity } from "./manager-identities";
+import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
@@ -149,22 +150,29 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     }
 
     const challenge = generateChannelSecret();
-    const suffix = randomBytes(10).toString("hex");
-    const prefix = input.purpose === "storefront" ? "nks" : "nkm";
-    const stem = (store.nameEn || store.name).normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 12).replace(/_+$/, "");
-    const merchantUsername = `${/^[a-z]/.test(stem) ? stem : "nokmel"}_${suffix.slice(0, 8)}_agent_bot`;
-    const [next] = await tx.insert(managedBotAttempts).values({
-      storeId: input.storeId,
-      ownerId: input.owner.userId,
-      purpose: input.purpose,
-      managerBotId: manager.botId,
-      suggestedUsername: input.purpose === "merchant" ? merchantUsername : `${prefix}_${suffix}_bot`,
-      challengeHash: hashChannelSecret(challenge),
-      challengeCiphertext: encryptChannelSecret(challenge),
-      createdAt: now,
-      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
-    }).returning();
-    return { kind: "live", attempt: next } as const;
+    // The username index covers historical attempts too. Prefer the readable
+    // name, then retry with a short discriminator on an internal collision.
+    // The atomic insert prevents races between two independent stores.
+    for (let retry = 0; retry < 5; retry++) {
+      const suffix = randomBytes(10).toString("hex");
+      const stem = (store.nameEn || store.name).normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 12).replace(/_+$/, "");
+      const merchantUsername = `${/^[a-z]/.test(stem) ? stem : "nokmel"}_${suffix.slice(0, 8)}_agent_bot`;
+      const suggestedUsername = input.purpose === "merchant" ? merchantUsername : suggestedStoreBotUsername(store.name, store.nameEn, retry ? suffix.slice(0, 6) : "");
+      if (isManagerIdentity(null, suggestedUsername)) continue;
+      const [next] = await tx.insert(managedBotAttempts).values({
+        storeId: input.storeId,
+        ownerId: input.owner.userId,
+        purpose: input.purpose,
+        managerBotId: manager.botId,
+        suggestedUsername,
+        challengeHash: hashChannelSecret(challenge),
+        challengeCiphertext: encryptChannelSecret(challenge),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+      }).onConflictDoNothing({ target: managedBotAttempts.suggestedUsername }).returning();
+      if (next) return { kind: "live", attempt: next } as const;
+    }
+    throw new AppError("conflict", 409);
   });
   if (result.kind === "none") return null;
   if (isManagerIdentity(result.attempt.childBotId, result.attempt.suggestedUsername)) return null;
