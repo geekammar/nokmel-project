@@ -888,6 +888,10 @@ test("text presets are previewed locally, respect manual labels and save through
       nameAr: "متجر القوالب", nameEn: "Preset fixture",
       greetingAr: "أهلًا بكم", greetingEn: "Welcome",
       supportPhone: "+201000000066",
+      // Preserve a deliberately non-default, already canonical menu on preset save.
+      // An empty persisted menu is normalized by the existing settings contract.
+      storefrontOrder: ["products", "categories", "offers", "search", "cart", "orders", "contact", "locale"],
+      hiddenStorefrontEntries: ["offers"],
       storefrontLabelOverrides: { en: { browse: "My custom shop" } },
     }).where(eq(stores.id, storeId));
     const [before] = await db.select().from(stores).where(eq(stores.id, storeId));

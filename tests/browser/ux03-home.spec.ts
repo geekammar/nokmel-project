@@ -97,9 +97,14 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("هوية المتجر");
   await expect(nextCard).toContainText("أكمل هوية المتجر");
 
-  // The promoted step is not repeated among the three other steps and optional bot.
+  // Required steps and optional actions are intentionally separate.
+  // The promoted step must not be repeated in the three remaining rows.
   const steps = page.locator('[data-merchant-v2="home-m09"] ol > li');
-  await expect(steps).toHaveCount(4);
+  await expect(steps).toHaveCount(3);
+  const optional = page.locator('[data-merchant-v2="optional-setup"]');
+  await expect(optional.locator('[data-merchant-v2-row="step-assistant-optional"]')).toBeVisible();
+  await expect(optional.locator('[data-merchant-v2-row="step-customize-optional"]')).toHaveAttribute("href", /customize=labels#storefront-labels-title$/);
+  await expect(page.locator('[data-merchant-v2="setup-progress"] progress')).toHaveAttribute("value", "0");
   await expect(page.locator('[data-merchant-v2-row="step-identity"]')).toHaveCount(0);
   await expect(nextCard).toHaveAttribute("aria-current", "step");
   await expect(page.locator('[data-merchant-v2-row="step-catalog"]')).toContainText("أول منتج منشور");
