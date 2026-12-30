@@ -540,7 +540,15 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
       await expect(page2.getByRole("alert").filter({ hasText: /latest saved version/i })).toBeVisible();
       await expect(page2.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
       expect(postKeys).toHaveLength(1);
-      await captureFocused(page2, info, page2.locator('[data-merchant-v2="settings-save-button"]'), "concurrent-revision-error", "en", "dark");
+      // Avoid awaiting unbounded animation promises in the second browser context.
+      // Keep the same real conflict assertion, computed theme, geometry and screenshot.
+      await test.step("Capture concurrent revision conflict", async () => {
+        await page2.emulateMedia({ colorScheme: "dark" });
+        await expect(page2.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+        await page2.locator('[data-merchant-v2="settings-save-button"]').scrollIntoViewIfNeeded();
+        await expect.poll(() => page2.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+        await page2.screenshot({ path: info.outputPath("concurrent-revision-error-en-390x844-dark.png"), animations: "disabled", timeout: 15_000 });
+      });
 
       const [afterConflict] = await db.select({ nameEn: stores.nameEn }).from(stores).where(eq(stores.id, storeId));
       expect(afterConflict.nameEn).toBe("Tab 1 Winner");
