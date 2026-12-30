@@ -109,8 +109,8 @@ export function OrdersListView({
         })}
       </nav>
 
-      <section aria-labelledby="attention-title" style={{ display: "grid", gap: "var(--mv2-space-md)" }}>
-        <div className={styles.sectionHeader}>
+      <section aria-labelledby="attention-title" className={styles.listSection}>
+        <div className={styles.srOnly}>
           <h2 id="attention-title" className={styles.sectionTitle}>
             {firstPageWithoutOrders ? copy.common.empty : titles[activeView]}
           </h2>
@@ -202,9 +202,10 @@ function OrderRowV2({
   paymentsCopy: PaymentsCopy;
   placedAt: string;
 }) {
-  const targetHref = transferQueue ? `${detailHref}#order-payment` : detailHref;
-  const ctaLabel = transferQueue ? copy.list.openTransfer : copy.common.openOrder;
-  const hasImportantNextStep = !transferQueue && (order.controlledCod || order.nextAction.action !== null);
+  const reviewTransfer = order.nextAction.action === "review_transfer";
+  const targetHref = transferQueue || reviewTransfer ? `${detailHref}#order-payment` : detailHref;
+  const ctaLabel = transferQueue ? copy.list.openTransfer : reviewTransfer ? copy.next.actions.review_transfer : copy.common.openOrder;
+  const hasImportantNextStep = !transferQueue && !reviewTransfer && (order.controlledCod || order.nextAction.action !== null);
   const nextLabel = order.controlledCod
     ? detailCopy.controlledCod
     : order.nextAction.action
@@ -227,14 +228,16 @@ function OrderRowV2({
             </MerchantStatusBadge>
           ) : null}
         </div>
+      </div>
+
+      <div className={styles.orderCustomerRow}>
+        <bdi className={styles.orderCustomer} dir="auto">{order.customerName ?? copy.common.notSet}</bdi>
         <bdi className={`order-total ${styles.orderTotalValue}`}>
           {formatMoneyMinor(order.totalMinor, locale, order.currency)}
         </bdi>
       </div>
 
       <p className={styles.orderMeta}>
-        <bdi dir="auto">{order.customerName ?? copy.common.notSet}</bdi>
-        {" · "}
         <time dateTime={order.createdAt.toISOString()}>{placedAt}</time>
         {" · "}
         {copy.list.fulfillmentMethod[order.fulfillmentMethod]}
