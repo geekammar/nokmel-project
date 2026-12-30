@@ -137,6 +137,11 @@ export function ProductListView({
         <MerchantButton type="submit" variant="secondary" aria-label={copy.catalogSearch.apply}>
           <MerchantIcon name="search" size={20} />
         </MerchantButton>
+        {filtered ? (
+          <Link className={styles.textLink} href={productsHref}>
+            {copy.catalogSearch.reset}
+          </Link>
+        ) : null}
       </form>
       {/* Quick status chips (M17) */}
       <nav aria-label={v2Copy.filterLabel} className={styles.chipBar}>
@@ -158,12 +163,6 @@ export function ProductListView({
           );
         })}
       </nav>
-
-      {filtered ? (
-        <Link className={styles.textLink} href={productsHref}>
-          {copy.catalogSearch.reset}
-        </Link>
-      ) : null}
 
       {/* M18: Distinct Empty Catalog vs Empty Search/Filter */}
       {isEmptyCatalog ? (

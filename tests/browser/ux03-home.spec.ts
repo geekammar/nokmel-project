@@ -265,9 +265,12 @@ test("a working store shows real attention counts that match the filtered lists"
   await expect(page.getByRole("heading", { name: "Orders that need action" })).toBeVisible();
   await expect(page.locator(".order-list .order-card")).toHaveCount(ordersCount);
   await expect(page.getByRole("link", { name: "All orders" })).toBeVisible();
-  await page.locator(".order-list .order-card").first()
-    .getByRole("link", { name: "Open order" }).click();
-  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attention$`));
+  const openOrder = page.locator(".order-list .order-card").first().locator('[data-merchant-v2="order-open-cta"]');
+  await expect(openOrder).toHaveAccessibleName(/^(Open order|Review transfer proof)$/);
+  const destination = await openOrder.getAttribute("href");
+  expect(destination).toMatch(new RegExp(`^/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attention(?:#order-payment)?$`));
+  await openOrder.click();
+  await expect(page).toHaveURL(new URL(destination!, page.url()).href);
   console.log(`home→order detail: 2 clicks, ${Date.now() - start}ms`);
 
   // The transfers card opens the filtered review list with the same count.

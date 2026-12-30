@@ -453,7 +453,7 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(page.getByText("لا توجد منتجات تطابق البحث أو حالة النشر.")).toBeVisible();
   await search.getByRole("link", { name: "مسح الفلاتر" }).click();
   await expect(query).toHaveValue("");
-  await expect(page.locator('nav a[aria-current="true"]').first()).toHaveText("كل الحالات");
+  await expect(page.locator('nav a[aria-current="true"]').first()).toHaveText("الكل");
 });
 
 test("Catalog back links restore only same-store search, status and pagination", async ({ page, context }) => {

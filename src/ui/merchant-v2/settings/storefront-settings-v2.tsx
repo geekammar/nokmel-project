@@ -860,14 +860,14 @@ function StorefrontOrderEditor({
                 <span>{ar ? "انقل إلى الموضع" : "Move to position"}</span>
                 <select
                   className={styles.select}
-                  value={index}
+                  value={index + 1}
                   disabled={disabled}
                   onChange={(event) => {
-                    move(entry, Number(event.target.value));
+                    move(entry, Number(event.target.value) - 1);
                     setPositionMenu(null);
                   }}
                 >
-                  {order.map((_, target) => <option key={target} value={target}>{target + 1}</option>)}
+                  {order.map((_, target) => <option key={target} value={target + 1}>{target + 1}</option>)}
                 </select>
               </label>
             ) : null}

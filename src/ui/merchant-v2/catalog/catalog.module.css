@@ -914,6 +914,7 @@
 }
 .listSearch > input { min-inline-size: 0; min-block-size: 44px; }
 .listSearch > button { min-inline-size: 44px; min-block-size: 44px; padding-inline: 0.75rem; }
+.listSearch > a { grid-column: 1 / -1; justify-self: start; }
 .listStack .chipBar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

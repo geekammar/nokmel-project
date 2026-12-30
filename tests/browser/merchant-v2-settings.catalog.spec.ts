@@ -832,7 +832,9 @@ test("M52 touch drag, keyboard and tap ordering share the existing save contract
     await handle("offers").press("ArrowUp");
     await expect.poll(order).toEqual(["offers", "products", "cart", "categories", "contact", "search", "orders", "locale"]);
     await handle("categories").press("Enter");
-    await row("categories").getByRole("combobox", { name: "Move to position" }).selectOption("1");
+    const position = row("categories").getByRole("combobox", { name: "Move to position" });
+    await expect(position).toHaveValue("4");
+    await position.selectOption({ label: "2" });
     const finalOrder = ["offers", "categories", "products", "cart", "contact", "search", "orders", "locale"];
     await expect.poll(order).toEqual(finalOrder);
     await row("offers").getByRole("checkbox").uncheck();
