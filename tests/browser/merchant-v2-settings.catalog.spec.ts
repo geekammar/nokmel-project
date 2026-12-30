@@ -526,6 +526,8 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
       await page.locator('[data-merchant-v2="settings-save-button"]').click();
       await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
 
+      // Bring the second document forward before waiting for visual animation frames.
+      await page2.bringToFront();
       // Page 2 tries saving stale revision -> MUST NOT overwrite Tab 1 Winner!
       const postKeys: string[] = [];
       page2.on("request", (req) => {
@@ -542,9 +544,11 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
 
       const [afterConflict] = await db.select({ nameEn: stores.nameEn }).from(stores).where(eq(stores.id, storeId));
       expect(afterConflict.nameEn).toBe("Tab 1 Winner");
+      await page2.close();
     } finally {
       await ctx2.close();
     }
+    await page.bringToFront();
 
     // Uncertain save recovery screenshot (commit succeeded, response lost)
     await page.route(`**/api/stores/${storeId}/settings`, async (route) => {
@@ -791,7 +795,10 @@ test("M52 touch drag, keyboard and tap ordering share the existing save contract
   const initial = ["products", "cart", "offers", "categories", "contact", "search", "orders", "locale"];
   const { db, close } = createDatabase(databaseUrl!);
   try {
-    await db.update(stores).set({ storefrontOrder: initial, supportPhone: "+201000000066" }).where(eq(stores.id, storeId));
+    // This test exercises the full settings save contract, which requires both greetings.
+    const greetingAr = "أهلًا بكم في متجر الاختبار";
+    const greetingEn = "Welcome to the test store";
+    await db.update(stores).set({ storefrontOrder: initial, supportPhone: "+201000000066", greetingAr, greetingEn }).where(eq(stores.id, storeId));
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page, ownerEmail, "en");
     await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
@@ -846,11 +853,12 @@ test("M52 touch drag, keyboard and tap ordering share the existing save contract
     expect(before.order).toEqual(initial);
     const save = page.waitForResponse((response) => response.url().endsWith(`/api/stores/${storeId}/settings`) && response.request().method() === "POST");
     await page.locator('[data-merchant-v2="settings-save-button"]').click();
-    expect((await save).ok()).toBe(true);
+    expect((await save).status()).toBe(200);
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
     await expect.poll(async () => {
-      const [saved] = await db.select({ order: stores.storefrontOrder, hidden: stores.hiddenStorefrontEntries }).from(stores).where(eq(stores.id, storeId));
-      return { order: saved.order, hidden: saved.hidden.includes("offers") };
-    }).toEqual({ order: finalOrder, hidden: true });
+      const [saved] = await db.select({ order: stores.storefrontOrder, hidden: stores.hiddenStorefrontEntries, greetingAr: stores.greetingAr, greetingEn: stores.greetingEn }).from(stores).where(eq(stores.id, storeId));
+      return { order: saved.order, hidden: saved.hidden.includes("offers"), greetingAr: saved.greetingAr, greetingEn: saved.greetingEn };
+    }).toEqual({ order: finalOrder, hidden: true, greetingAr, greetingEn });
     await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
     await waitForHydratedForm(page);
     await page.locator(".advanced-options > summary").click();
