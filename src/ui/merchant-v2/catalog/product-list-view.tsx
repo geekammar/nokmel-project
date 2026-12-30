@@ -6,7 +6,6 @@ import { localizedCategoryName } from "@/shared/category-name";
 import { formatMoneyMinor } from "@/ui/money";
 import {
   MerchantButton,
-  MerchantCard,
   MerchantEmptyState,
   MerchantIcon,
   MerchantLinkButton,
@@ -76,7 +75,7 @@ export function ProductListView({
   const filtered = Boolean(search || productStatus);
 
   const filterChips: Array<{ value: ProductPublishStatus | undefined; label: string }> = [
-    { value: undefined, label: copy.catalogSearch.all },
+    { value: undefined, label: locale === "ar" ? "الكل" : "All" },
     { value: "published", label: labels.productStatus.published },
     { value: "draft", label: labels.productStatus.draft },
     { value: "archived", label: labels.productStatus.archived },
@@ -87,7 +86,7 @@ export function ProductListView({
 
   return (
     <div
-      className={styles.stack}
+      className={`${styles.stack} ${styles.listStack}`}
       data-merchant-v2={isEmptyCatalog || isEmptyFiltered ? "m18-empty-catalog" : "m17-products-list"}
     >
       {suspended ? (
@@ -113,6 +112,32 @@ export function ProductListView({
         </MerchantLinkButton>
       </div>
 
+      <form
+        className={styles.listSearch}
+        key={JSON.stringify([search, productStatus ?? ""])}
+        action={productsHref}
+        method="get"
+        role="search"
+        aria-label={copy.catalogSearch.label}
+      >
+        <label className="visually-hidden" htmlFor="catalog-product-search">
+          {copy.catalogSearch.label}
+        </label>
+        <input
+          id="catalog-product-search"
+          className={styles.fieldControl}
+          type="search"
+          name="q"
+          dir="auto"
+          maxLength={80}
+          defaultValue={search}
+          placeholder={copy.catalogSearch.label}
+        />
+        {productStatus ? <input type="hidden" name="status" value={productStatus} /> : null}
+        <MerchantButton type="submit" variant="secondary" aria-label={copy.catalogSearch.apply}>
+          <MerchantIcon name="search" size={20} />
+        </MerchantButton>
+      </form>
       {/* Quick status chips (M17) */}
       <nav aria-label={v2Copy.filterLabel} className={styles.chipBar}>
         {filterChips.map((chip) => {
@@ -134,50 +159,11 @@ export function ProductListView({
         })}
       </nav>
 
-      {/* Search & status form (M17) preserving existing GET contract */}
-      <MerchantCard>
-        <form
-          className={styles.searchForm}
-          key={JSON.stringify([search, productStatus ?? ""])}
-          action={productsHref}
-          method="get"
-          role="search"
-          aria-label={copy.catalogSearch.label}
-        >
-          <div className={styles.searchRow}>
-            <div className={styles.fieldGroup}>
-              <label className={styles.fieldLabel} htmlFor="catalog-product-search">
-                {copy.catalogSearch.label}
-              </label>
-              <input
-                id="catalog-product-search"
-                className={styles.fieldControl}
-                type="search"
-                name="q"
-                dir="auto"
-                maxLength={80}
-                defaultValue={search}
-              />
-            </div>
-          </div>
-          <div className={styles.filterRow}>
-            {/* F-008: Status pill chips above are the single authoritative filter control;
-                preserve current status via hidden input when submitting a search query. */}
-            {productStatus ? (
-              <input type="hidden" name="status" value={productStatus} />
-            ) : null}
-            <MerchantButton type="submit" variant="secondary">
-              <MerchantIcon name="search" size={18} />
-              <span>{copy.catalogSearch.apply}</span>
-            </MerchantButton>
-          </div>
-          {filtered ? (
-            <Link className={styles.textLink} href={productsHref}>
-              {copy.catalogSearch.reset}
-            </Link>
-          ) : null}
-        </form>
-      </MerchantCard>
+      {filtered ? (
+        <Link className={styles.textLink} href={productsHref}>
+          {copy.catalogSearch.reset}
+        </Link>
+      ) : null}
 
       {/* M18: Distinct Empty Catalog vs Empty Search/Filter */}
       {isEmptyCatalog ? (
@@ -235,6 +221,11 @@ export function ProductListView({
                 className={`${styles.productItem} product-list-item`}
                 data-merchant-v2-row={`product-${product.id}`}
               >
+                <Link
+                  className={styles.productRowLink}
+                  href={catalogListLocation(`${productsHref}/${product.id}`, listContext)}
+                  aria-labelledby={`product-title-${product.id}`}
+                >
                 {product.imageMediaId ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -253,21 +244,18 @@ export function ProductListView({
                 )}
 
                 <div className={styles.productMain}>
-                  <Link
-                    className={styles.productName}
-                    href={catalogListLocation(`${productsHref}/${product.id}`, listContext)}
-                  >
+                  <span className={styles.productName} id={`product-title-${product.id}`}>
                     <span className="visually-hidden">{copy.openProduct}: </span>
                     <bdi lang={product.nameLocale ?? undefined} dir="auto">
                       {name}
                     </bdi>
-                  </Link>
+                  </span>
                   <p className={styles.productMeta}>
-                    <bdi dir="auto">{category}</bdi>
-                    <span aria-hidden="true">·</span>
                     <bdi className={styles.price} dir="auto">
                       {formatMoneyMinor(product.priceMinor, locale, currency)}
                     </bdi>
+                    <span aria-hidden="true">·</span>
+                    <bdi dir="auto">{category}</bdi>
                   </p>
                   <div className={styles.facts}>
                     <MerchantStatusBadge
@@ -292,8 +280,9 @@ export function ProductListView({
                 </div>
 
                 <span className={styles.trailingIcon} aria-hidden="true">
-                  <MerchantIcon name="edit" size={18} />
+                  <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={18} />
                 </span>
+                </Link>
               </li>
             );
           })}
