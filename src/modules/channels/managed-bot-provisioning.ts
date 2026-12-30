@@ -157,7 +157,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       const suffix = randomBytes(10).toString("hex");
       const stem = (store.nameEn || store.name).normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 12).replace(/_+$/, "");
       const merchantUsername = `${/^[a-z]/.test(stem) ? stem : "nokmel"}_${suffix.slice(0, 8)}_agent_bot`;
-      const suggestedUsername = input.purpose === "merchant" ? merchantUsername : suggestedStoreBotUsername(store.name, store.nameEn, retry ? suffix.slice(0, 6) : "");
+      const suggestedUsername = input.purpose === "merchant" ? merchantUsername : suggestedStoreBotUsername(store.name, store.nameEn, retry, suffix.slice(0, 6));
       if (isManagerIdentity(null, suggestedUsername)) continue;
       const [next] = await tx.insert(managedBotAttempts).values({
         storeId: input.storeId,
