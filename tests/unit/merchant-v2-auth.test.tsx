@@ -97,6 +97,12 @@ describe("Merchant V2 auth SSR rendering", () => {
     expect(html).toContain('data-merchant-v2="skip-to-main"');
     expect(html).toContain("<button type=\"button\"");
     expect(html).not.toContain('href="#auth-main"');
+    expect(html).toContain('data-merchant-v2="auth-appearance-select"');
+    expect(html).toContain('aria-label="المظهر"');
+    for (const mode of ["system", "light", "dark"]) {
+      expect(html).toContain(`value="${mode}"`);
+    }
+    expect(html).not.toContain('data-appearance-choice=');
   });
 
   test("M01 LoginFormV2 keeps submit disabled before hydration, no default errors, and invitation-only copy", () => {
@@ -117,7 +123,7 @@ describe("Merchant V2 auth SSR rendering", () => {
     expect(html).toContain('id="login-password"');
     expect(html).toContain('type="password"');
     expect(html).toContain("disabled");
-    expect(html).toContain(identityCopy.ar.login.invitationOnly);
+    expect(html).toContain(merchantV2AuthCopy.ar.login.invitationOnly);
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain("m08-return-notice");
     expect(html).not.toContain("reset-password");
