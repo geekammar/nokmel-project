@@ -12,6 +12,9 @@ export type MerchantV2AuthCopy = {
     controlsLabel: string;
   };
   login: {
+    title: string;
+    description: string;
+    invitationOnly: string;
     passwordShow: string;
     passwordHide: string;
     returnNoticeTitle: string;
@@ -89,13 +92,16 @@ const ar: MerchantV2AuthCopy = {
     skipToMain: "انتقل إلى المحتوى الرئيسي",
     appearanceLabel: "المظهر",
     appearanceChoices: {
-      system: "النظام",
+      system: "تلقائي (حسب الجهاز)",
       light: "فاتح",
       dark: "داكن",
     },
     controlsLabel: "إعدادات العرض واللغة",
   },
   login: {
+    title: "مرحبًا بك في نكمل",
+    description: "سجّل الدخول لإدارة متجرك.",
+    invitationOnly: "ليس لديك حساب؟ اطلب دعوة من إدارة نكمل.",
     passwordShow: "إظهار الأحرف",
     passwordHide: "إخفاء الأحرف",
     returnNoticeTitle: "سجّل الدخول للمتابعة",
@@ -173,13 +179,16 @@ const en: MerchantV2AuthCopy = {
     skipToMain: "Skip to main content",
     appearanceLabel: "Appearance",
     appearanceChoices: {
-      system: "System",
+      system: "Automatic (device)",
       light: "Light",
       dark: "Dark",
     },
     controlsLabel: "Display and language settings",
   },
   login: {
+    title: "Welcome to Nokmel",
+    description: "Sign in to manage your store.",
+    invitationOnly: "Don’t have an account? Request an invitation from Nokmel.",
     passwordShow: "Show characters",
     passwordHide: "Hide characters",
     returnNoticeTitle: "Sign in to continue",
