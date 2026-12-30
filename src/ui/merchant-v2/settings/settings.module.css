@@ -368,7 +368,7 @@ details[open] > .shareSummary::after {
 }
 
 .orderRow {
-  display: flex !important;
+  display: grid !important;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -796,3 +796,83 @@ details[open] > .shareSummary::after {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* M52: touch-friendly drag grip + explicit no-drag position control. */
+.orderList > [role="status"] { position: absolute; }
+.orderList .dragOrderRow {
+  grid-template-columns: 44px 28px minmax(0, 1fr);
+  gap: 0.375rem;
+  padding: 0.25rem 0.375rem;
+  align-items: center;
+  min-block-size: 52px;
+}
+.dragHandle {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mv2-radius-sm);
+  background: transparent;
+  color: var(--mv2-muted);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.dragHandle:active { cursor: grabbing; }
+.dragHandle:focus-visible, .switchInput:focus-visible + .switchTrack { outline: 2px solid var(--mv2-focus); outline-offset: 2px; }
+.dragHandle:disabled { color: var(--mv2-disabled-text); cursor: not-allowed; }
+.gripDots { inline-size: 14px; block-size: 21px; background: radial-gradient(circle, currentColor 2px, transparent 2.5px) 0 0 / 7px 7px; }
+.orderPosition {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--mv2-surface);
+  color: var(--mv2-muted);
+  font-size: var(--mv2-text-caption);
+}
+.switchLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  color: var(--mv2-text);
+  font-size: var(--mv2-text-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+.switchLabel > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.requiredHint { display: block; color: var(--mv2-muted); font-size: var(--mv2-text-micro); font-weight: 400; }
+.switchControl { position: relative; display: grid; place-items: center; inline-size: 48px; block-size: 44px; flex: 0 0 48px; }
+.switchInput { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.switchInput:disabled { cursor: not-allowed; }
+.switchTrack {
+  pointer-events: none;
+  display: block;
+  inline-size: 44px;
+  block-size: 26px;
+  border: 1px solid var(--mv2-control-border);
+  border-radius: var(--mv2-radius-full);
+  background: var(--mv2-surface);
+}
+.switchTrack::before {
+  content: "";
+  display: block;
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 3px;
+  border-radius: 50%;
+  background: var(--mv2-muted);
+}
+.switchInput:checked + .switchTrack { background: var(--mv2-primary); border-color: var(--mv2-primary); }
+.switchInput:checked + .switchTrack::before { margin-inline-start: auto; background: var(--mv2-on-primary); }
+.switchInput:disabled + .switchTrack { opacity: 0.65; }
+.dragSource { opacity: 0.65; }
+.dragTarget { outline: 2px solid var(--mv2-focus); outline-offset: -2px; }
+.positionMenu { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.5rem; color: var(--mv2-text); font-size: var(--mv2-text-caption); }
+.positionMenu select { min-block-size: 44px; min-inline-size: 0; flex: 1; }
