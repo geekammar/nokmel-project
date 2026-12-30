@@ -33,7 +33,8 @@ export function historicalCodScope(storeId: string) {
   // different environment's schema to classify an ordinary order. The DB
   // terminal guard remains authoritative even on a rollback/misconfiguration.
   return storeId === ROOH_COD_STORE && process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&
-    process.env.RENDER_SERVICE_ID === COD_STAGE_SERVICE && process.env.APP_ORIGIN === COD_STAGE_ORIGIN;
+    process.env.RENDER_SERVICE_ID === COD_STAGE_SERVICE &&
+    (process.env.APP_ORIGIN === COD_STAGE_ORIGIN || process.env.APP_ORIGIN === "https://staging.nokmel.tech");
 }
 function environmentFor(id: string) {
   return process.env.NODE_ENV === "production" && process.env.NOKMEL_DEPLOYMENT_ENV === "staging" &&

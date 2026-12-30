@@ -103,7 +103,7 @@ export function mediaUploadPolicy(storeId?: string): "legacy" | "protected-stagi
       env.NODE_ENV !== "production" ||
       env.NOKMEL_DEPLOYMENT_ENV !== "production" ||
       env.NOKMEL_STAGING_ACCESS_ENABLED !== "false" ||
-      env.APP_ORIGIN === STAGE_APP_ORIGIN ||
+      (env.APP_ORIGIN === STAGE_APP_ORIGIN || env.APP_ORIGIN === "https://staging.nokmel.tech") ||
       usesStagingMediaPolicy() ||
       hasOtherStagingEnvFlag(env) ||
       env.MEDIA_STAGING_APPROVED === "true" ||

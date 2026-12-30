@@ -53,7 +53,8 @@ function validBrowserAppAuthPin(appOrigin: string): boolean {
   const pinnedService = process.env.NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID;
   return !!actualService && /^srv-[a-z0-9]+$/.test(actualService) &&
     actualService === pinnedService &&
-    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com$/.test(new URL(appOrigin).host);
+    (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com$/.test(new URL(appOrigin).host) ||
+      (actualService === "srv-dcj6akuc6qcc73af6skg" && appOrigin === "https://staging.nokmel.tech"));
 }
 
 function isBrowserAppSurface(pathname: string): boolean {
