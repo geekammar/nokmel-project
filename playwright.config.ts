@@ -52,7 +52,10 @@ if (!conversationsDatabaseUrl || catalogDatabaseUrl || managedBotDatabaseUrl) {
 }
 if (catalogDatabaseUrl) {
   webServers.push({
-    command: "pnpm dev --hostname 127.0.0.1 --port 3101",
+    // CI run 52845098010: Turbopack panicked with transient_ref_count underflow
+    // after 132 tests, taking down the catalog server. Use Webpack only for
+    // this browser fixture in CI; keep local dev and the production build unchanged.
+    command: `pnpm dev ${process.env.CI ? "--webpack " : ""}--hostname 127.0.0.1 --port 3101`,
     url: `${catalogOrigin}/api/healthz`,
     env: {
       DATABASE_URL: catalogDatabaseUrl,
