@@ -89,7 +89,7 @@ export default async function MerchantProductsPage({
 
       <MerchantPageHeading
         title={creating ? copy.products.createTitle : copy.products.title}
-        description={creating ? copy.products.createDescription : copy.products.description}
+        description={creating ? copy.products.createDescription : undefined}
       />
 
       {creating ? (
