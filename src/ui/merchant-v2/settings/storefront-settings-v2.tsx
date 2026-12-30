@@ -18,7 +18,7 @@ import { MerchantEditRecovery } from "@/ui/merchant-edit-save";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { useSettingsEditSave } from "@/ui/settings-edit-save";
 import { useSettingsDraft, useWorkspaceSlot } from "@/ui/workspace-drafts";
-import { MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
+import { MerchantButton, MerchantNotice, MerchantStatusBadge } from "../index";
 import { MediaCoverFieldV2 } from "./media-cover-field-v2";
 import {
   resolveSmartPresentationState,
@@ -703,7 +703,7 @@ function StorefrontOrderEditor({
   const listRef = useRef<HTMLDivElement>(null);
   const attempt = useRef<DragAttempt | null>(null);
   const frame = useRef<number | null>(null);
-  const lastDragAt = useRef(0);
+  const suppressDragClick = useRef(false);
   const [drag, setDrag] = useState<{ entry: StorefrontAction; target: number } | null>(null);
   const [positionMenu, setPositionMenu] = useState<StorefrontAction | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -764,7 +764,7 @@ function StorefrontOrderEditor({
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     if (current?.moved) {
-      lastDragAt.current = Date.now();
+      suppressDragClick.current = true;
       if (commit) move(current.entry, current.target);
     }
     setDrag(null);
@@ -777,6 +777,7 @@ function StorefrontOrderEditor({
 
   function startDrag(event: PointerEvent<HTMLButtonElement>, entry: StorefrontAction, index: number) {
     if (disabled || !event.isPrimary || event.button !== 0 || attempt.current) return;
+    suppressDragClick.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
     attempt.current = { entry, pointerId: event.pointerId, startY: event.clientY, y: event.clientY, moved: false, target: index };
   }
@@ -820,7 +821,11 @@ function StorefrontOrderEditor({
               onPointerCancel={() => stopDrag(false)}
               onLostPointerCapture={() => { if (attempt.current?.entry === entry) stopDrag(false); }}
               onClick={(event) => {
-                if (disabled || (event.detail > 0 && Date.now() - lastDragAt.current < 400)) return;
+                if (disabled) return;
+                if (event.detail > 0 && suppressDragClick.current) {
+                  suppressDragClick.current = false;
+                  return;
+                }
                 setPositionMenu((current) => current === entry ? null : entry);
               }}
               onKeyDown={(event) => {
