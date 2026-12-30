@@ -30,14 +30,15 @@ function latinStem(value: string): string {
   }).join("").toLowerCase().replace(/^[^a-z]+/, "");
 }
 
-/** Exact lowercase storage matches normalized Telegram events. A short random
- * discriminator is added only when the readable suggestion was already used.
- * Telegram permits 5–32 characters and the normal bot suffix.
+/** Exact lowercase storage matches normalized Telegram events.
+ * Prefer name+bot, then name+storebot on a local conflict. A short
+ * discriminator is needed only after both readable suggestions conflict.
+ * Telegram remains the authority on actual username availability.
  */
-export function suggestedStoreBotUsername(name: string, nameEn?: string | null, discriminator = ""): string {
-  const suffix = "storebot";
+export function suggestedStoreBotUsername(name: string, nameEn?: string | null, retry = 0, discriminator = ""): string {
   const stem = (nameEn ? latinStem(nameEn) : "") || latinStem(name) || "nokmel";
-  const tail = discriminator.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6);
+  const suffix = retry === 0 && stem.length >= 2 ? "bot" : "storebot";
+  const tail = retry >= 2 ? discriminator.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6) : "";
   const prefix = stem.slice(0, 32 - suffix.length - tail.length);
   return prefix + tail + suffix;
 }
