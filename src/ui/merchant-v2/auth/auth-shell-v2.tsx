@@ -123,34 +123,6 @@ export function AuthShellV2({
           <span className={styles.wordmark}>{brand}</span>
         </Link>
         <nav className={styles.controls} aria-label={copy.controlsLabel}>
-          <div
-            className={styles.themeGroup}
-            role="radiogroup"
-            aria-label={copy.appearanceLabel}
-            data-merchant-v2="auth-appearance-group"
-          >
-            {choices.map((choice) => {
-              const selected = mode === choice;
-              return (
-                <button
-                  key={choice}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  data-appearance-choice={choice}
-                  onClick={() => selectAppearance(choice)}
-                  className={[
-                    styles.themeBtn,
-                    selected ? styles.themeBtnActive : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                >
-                  {copy.appearanceChoices[choice]}
-                </button>
-              );
-            })}
-          </div>
           <Link
             className={styles.localeLink}
             href={localeHref}
@@ -167,6 +139,22 @@ export function AuthShellV2({
             <MerchantIcon name="language" size={16} />
             <span>{languageLabel}</span>
           </Link>
+          <label className={styles.appearanceControl} title={copy.appearanceLabel}>
+            <MerchantIcon name="contrast" size={21} />
+            <select
+              className={styles.appearanceSelect}
+              aria-label={copy.appearanceLabel}
+              value={mode}
+              data-merchant-v2="auth-appearance-select"
+              onChange={(event) => selectAppearance(event.target.value as Appearance)}
+            >
+              {choices.map((choice) => (
+                <option key={choice} value={choice}>
+                  {copy.appearanceChoices[choice]}
+                </option>
+              ))}
+            </select>
+          </label>
         </nav>
       </header>
       <main

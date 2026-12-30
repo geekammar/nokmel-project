@@ -506,6 +506,20 @@ test("07A-R1 FIX 04 & 05: Complete M01–M08 responsive matrix, long names, WCAG
     // M01 login + error + offline (AR/EN × Light/Dark × 5 viewports)
     for (const loc of ["ar", "en"] as const) {
       await page.goto(`/${loc}/login`);
+      await expect(page.locator('[data-merchant-v2="login-submit"]')).toBeEnabled();
+      await expect(page.locator("h1")).toHaveText(loc === "ar" ? "مرحبًا بك في نكمل" : "Welcome to Nokmel");
+      const appearance = page.locator('[data-merchant-v2="auth-appearance-select"]');
+      await expect(appearance).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 640 });
+      const brandBox = await page.locator('[data-merchant-v2="auth-brand"]').boundingBox();
+      const appearanceBox = await appearance.boundingBox();
+      expect(brandBox).not.toBeNull();
+      expect(appearanceBox).not.toBeNull();
+      expect(Math.abs(brandBox!.y - appearanceBox!.y)).toBeLessThan(12);
+      for (const choice of ["dark", "light", "system"] as const) {
+        await appearance.selectOption(choice);
+        await expect.poll(() => page.evaluate(() => document.documentElement.dataset.merchantAppearance ?? "system")).toBe(choice);
+      }
       await sweepMatrix(page, responsive, "M01", "default", loc, '[data-merchant-v2="login-submit"]');
       await page.setViewportSize({ width: 390, height: 844 });
       await settleMerchantTheme(page, "light");
@@ -532,7 +546,7 @@ test("07A-R1 FIX 04 & 05: Complete M01–M08 responsive matrix, long names, WCAG
     }
     await sampleTouchTarget(page, touchTargets, "M01", "skip-to-main", '[data-merchant-v2="skip-to-main"]');
     await sampleTouchTarget(page, touchTargets, "M01", "locale-switch", '[data-merchant-v2="auth-locale-switch"]');
-    await sampleTouchTarget(page, touchTargets, "M01", "theme-system", '[data-appearance-choice="system"]');
+    await sampleTouchTarget(page, touchTargets, "M01", "appearance-picker", '[data-merchant-v2="auth-appearance-select"]');
     await sampleTouchTarget(page, touchTargets, "M01", "password-toggle", '[data-merchant-v2="toggle-password"]');
     await sampleTouchTarget(page, touchTargets, "M01", "login-submit", '[data-merchant-v2="login-submit"]');
 

@@ -179,7 +179,7 @@ export function LoginFormV2({
           </MerchantButton>
 
           {showInvitationNote ? (
-            <p className={styles.note}>{copy.invitationOnly}</p>
+            <p className={styles.note}>{v2.invitationOnly}</p>
           ) : null}
         </form>
       </MerchantCard>

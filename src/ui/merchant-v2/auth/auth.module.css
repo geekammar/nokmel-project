@@ -49,8 +49,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--mv2-space-sm);
-  background: var(--mv2-surface);
-  border-block-end: 1px solid var(--mv2-border);
+  background: var(--mv2-bg);
   padding-block: var(--mv2-space-sm);
   padding-block-start: calc(var(--mv2-space-sm) + var(--mv2-safe-top));
   padding-inline-start: max(var(--mv2-space-gutter), var(--mv2-safe-left));
@@ -112,9 +111,8 @@
 
 .controls {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--mv2-space-sm);
+  gap: 4px;
   margin-inline-start: auto;
 }
 
@@ -125,10 +123,10 @@
   gap: 6px;
   min-block-size: var(--mv2-touch-min);
   min-inline-size: var(--mv2-touch-min);
-  padding-inline: var(--mv2-space-md);
-  border-radius: var(--mv2-radius);
-  border: 1px solid var(--mv2-control-border);
-  background: var(--mv2-surface);
+  padding-inline: 8px;
+  border-radius: var(--mv2-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--mv2-secondary-text);
   font-size: var(--mv2-text-label);
   font-weight: 600;
@@ -147,53 +145,40 @@
   outline-offset: 2px;
 }
 
-.themeGroup {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--mv2-control-border);
-  border-radius: var(--mv2-radius);
-  background: var(--mv2-surface-subtle);
-  padding: 2px;
-  gap: 2px;
-}
-
-.themeBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-block-size: 38px;
-  min-inline-size: 44px;
-  padding-inline: 8px;
-  border: 0;
-  border-radius: calc(var(--mv2-radius) - 2px);
-  background: transparent;
-  color: var(--mv2-muted);
-  font-family: inherit;
-  font-size: var(--mv2-text-micro);
-  font-weight: 600;
+/* The native select opens the platform's accessible appearance picker.
+ * Its visible affordance is one compact contrast icon, not three header buttons. */
+.appearanceControl {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--mv2-touch-min);
+  block-size: var(--mv2-touch-min);
+  flex: none;
+  border-radius: var(--mv2-radius-sm);
+  color: var(--mv2-secondary-text);
   cursor: pointer;
-  transition: background-color var(--mv2-duration-state) ease-out,
-    color var(--mv2-duration-state) ease-out;
 }
 
-/* Guarantee 44px tap height without bloating compact header visually */
-.themeBtn {
-  min-block-size: var(--mv2-touch-min);
-}
-
-.themeBtn:hover {
+.appearanceControl:hover {
   color: var(--mv2-text);
+  background: var(--mv2-secondary-hover);
 }
 
-.themeBtn:focus-visible {
+.appearanceControl:focus-within {
   outline: 3px solid var(--mv2-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
-.themeBtnActive {
-  background: var(--mv2-surface);
+.appearanceSelect {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  opacity: 0;
+  cursor: pointer;
   color: var(--mv2-text);
-  box-shadow: 0 1px 2px rgba(25, 43, 80, 0.08);
+  background: var(--mv2-surface);
+  font: inherit;
 }
 
 /* Main centered single-column flow */
@@ -585,10 +570,6 @@
 @media (max-width: 400px) {
   .header {
     padding-inline: var(--mv2-space-md);
-  }
-  .themeBtn {
-    min-inline-size: 44px;
-    padding-inline: 6px;
   }
   .main {
     padding-block: var(--mv2-space-gutter);

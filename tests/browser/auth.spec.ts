@@ -8,7 +8,7 @@ test("the TG-01 direct-creation spike stays closed without its flag", async ({ p
 });
 
 
-test("team sign-in keeps a validated merchant deep link across a language round trip", async ({ page }) => {
+test("sign-in keeps a validated merchant deep link across a language round trip", async ({ page }) => {
   const route = "/app/stores/00000000-0000-4000-8000-000000000001/orders?view=attention";
   const login = (locale: string) => `/${locale}/login?next=${encodeURIComponent(`/${locale}${route}`)}`;
 
@@ -28,16 +28,18 @@ for (const width of [360, 1280]) {
     await page.goto("/ar/login");
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("دخول الفريق");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("مرحبًا بك في نكمل");
     await expect(page.getByLabel("البريد الإلكتروني")).toBeVisible();
     await expect(page.getByLabel("كلمة المرور")).toBeVisible();
-    await expect(page.getByText("لا يوجد تسجيل عام")).toBeVisible();
+    await expect(page.getByText("ليس لديك حساب؟ اطلب دعوة من إدارة نكمل.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /إنشاء حساب|التسجيل/ })).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     await page.getByRole("link", { name: "English" }).click();
     await expect(page).toHaveURL(/\/en\/login$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Team sign in");
-    await expect(page.getByText("Public signup is closed")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome to Nokmel");
+    await expect(page.getByText("Don’t have an account? Request an invitation from Nokmel.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /sign up|create account|register/i })).toHaveCount(0);
   });
 
   test(`login failure is explained without credentials in the URL at ${width}px`, async ({ page }) => {
