@@ -151,6 +151,19 @@ export function SettingsHubView({
         )}
       </section>
 
+      {storeStatus !== "suspended" ? (
+        <MerchantList>
+          <MerchantListRow
+            href={`${settingsHref}/storefront?customize=labels#storefront-labels-title`}
+            title={locale === "ar" ? "تخصيص أزرار المتجر" : "Customize store buttons"}
+            subtitle={locale === "ar" ? "اختر نشاطك وخصص المسميات مع معاينة مباشرة" : "Choose an activity, edit labels and preview"}
+            leading={<MerchantIcon name="edit" size={18} />}
+            leadingTone="primary"
+            dataTestAttr="quick-customize-labels"
+          />
+        </MerchantList>
+      ) : null}
+
       {groups.map(({ id, title, entries }) => (
         <section
           key={id}

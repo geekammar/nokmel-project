@@ -138,7 +138,7 @@ export async function loadHomeViewModel(
       : !catalogDone
         ? { key: "catalog" as const, href: catalogHref }
         : !botDone
-          ? { key: "storefrontBot" as const, href: `${base}/settings/telegram` }
+          ? { key: "storefrontBot" as const, href: `${base}/settings/telegram?return=storefront#channel-title` }
           : { key: "preview" as const, href: `${base}/preview` };
     return {
       kind: "draft",

@@ -196,7 +196,7 @@ test("draft Home opens first-product authoring without an existing category in A
     expect(automaticCategory?.slug).toBe("general");
 
     await page.goto(enBase);
-    await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${enBase}/settings/telegram`);
+    await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${enBase}/settings/telegram?return=storefront#channel-title`);
     await expect(page.locator('[data-merchant-v2-row="step-catalog"]'))
       .toHaveAttribute("href", `${enBase}/products`);
   } finally {
@@ -375,7 +375,7 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
         const base = `/${locale}/app/stores/${storeId}`;
         const state = locale === "ar" ? "يحتاج إلى إصلاح" : "Needs attention";
         await page.goto(base);
-        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/telegram`);
+        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/telegram?return=storefront#channel-title`);
         await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText(state);
         await page.goto(`${base}/settings`);
         await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);

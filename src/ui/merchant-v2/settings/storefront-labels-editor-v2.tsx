@@ -14,11 +14,20 @@ import {
 } from "@/shared/storefront-labels";
 import type { StorefrontAction } from "@/shared/storefront-menu";
 import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
+import { matchStorefrontPreset, presetLabelOverrides, storefrontPresets, type StorefrontPresetId } from "./storefront-presets";
 import styles from "./settings.module.css";
 
 const editorCopy = {
   ar: {
-    sectionTitle: "تخصيص مسميات واجهة المتجر",
+    sectionTitle: "تخصيص أزرار المتجر",
+    presetTitle: "ماذا تبيع في متجرك؟",
+    presetHint: "اختر نشاطك لنجهز المسميات بالعربية والإنجليزية. هذا لا يغير طريقة البيع أو الدفع أو التسليم.",
+    presetCustom: "مسميات مخصصة",
+    presetSelected: "المسميات الحالية",
+    replaceTitle: "استبدال المسميات المخصصة؟",
+    replaceBody: "سيستبدل القالب مسمياتك الحالية في المسودة فقط. لن يتغير المتجر قبل حفظ الإعدادات.",
+    replaceAction: "استبدال المسميات",
+    manualTitle: "تعديل المسميات يدويًا",
     sectionHint: "اكتب المسميات التي يراها العميل. اترك الحقل فارغًا أو استخدم زر الاستعادة ليعود النص الافتراضي لـ نكمل. الحفظ لا يغيّر السلة أو الطلبات.",
     optional: "اختياري",
     customized: "مخصّص",
@@ -77,7 +86,15 @@ const editorCopy = {
     },
   },
   en: {
-    sectionTitle: "Storefront label customization",
+    sectionTitle: "Customize store buttons",
+    presetTitle: "What do you sell?",
+    presetHint: "Choose a preset for Arabic and English labels. Sales, payment and fulfillment settings will not change.",
+    presetCustom: "Custom labels",
+    presetSelected: "Current labels",
+    replaceTitle: "Replace custom labels?",
+    replaceBody: "This preset will replace your current labels in the draft only. Your store will not change until you save settings.",
+    replaceAction: "Replace labels",
+    manualTitle: "Edit labels manually",
     sectionHint: "Write the labels buyers see. Leave a field empty or use reset to inherit Nokmel's default. Saving never changes carts or orders.",
     optional: "Optional",
     customized: "Customized",
@@ -301,6 +318,8 @@ export function StorefrontLabelsEditorV2({
   hiddenEntries,
   disabled,
   errorField,
+  quickCustomize = false,
+  quickSaveDisabled = true,
 }: {
   locale: EditorLocale;
   v2Copy: MerchantV2SettingsCopy;
@@ -310,11 +329,14 @@ export function StorefrontLabelsEditorV2({
   hiddenEntries: string[];
   disabled: boolean;
   errorField: string | null;
+  quickCustomize?: boolean;
+  quickSaveDisabled?: boolean;
 }) {
   const copy = editorCopy[locale];
   const [previewLocale, setPreviewLocale] = useState<StorefrontLabelLocale>(locale);
   const [surface, setSurface] = useState<PreviewSurface>("home");
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(quickCustomize);
+  const [pendingPreset, setPendingPreset] = useState<StorefrontPresetId | null>(null);
   const [resetSheetOpen, setResetSheetOpen] = useState(false);
   const container = useRef<HTMLElement>(null);
 
@@ -332,6 +354,22 @@ export function StorefrontLabelsEditorV2({
   const hasAnyOverride = Object.values(value).some(
     (labelsByLocale) => labelsByLocale && Object.keys(labelsByLocale).length > 0,
   );
+
+  const selectedPreset = matchStorefrontPreset(value);
+  const applyPreset = (id: StorefrontPresetId) => {
+    if (disabled) return;
+    onChange(presetLabelOverrides(id));
+    setPreviewOpen(true);
+    setPendingPreset(null);
+  };
+  const choosePreset = (id: StorefrontPresetId) => {
+    if (disabled || id === selectedPreset) {
+      if (!disabled) setPreviewOpen(true);
+      return;
+    }
+    if (selectedPreset === null && hasAnyOverride) setPendingPreset(id);
+    else applyPreset(id);
+  };
 
   return (
     <section
@@ -352,8 +390,103 @@ export function StorefrontLabelsEditorV2({
         </MerchantStatusBadge>
       </div>
 
-      <p className={styles.noteText}>{v2Copy.textCustomizationBoundaryNote}</p>
+      <div className={styles.presetSection} data-merchant-v2="storefront-presets">
+        <h4 className={styles.sectionTitle}>{copy.presetTitle}</h4>
+        <p className={styles.noteText}>{copy.presetHint}</p>
+        <div className={styles.presetGrid} role="group" aria-label={copy.presetTitle}>
+          {storefrontPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              disabled={disabled}
+              aria-pressed={selectedPreset === preset.id}
+              className={styles.presetCard}
+              onClick={() => choosePreset(preset.id)}
+              data-storefront-preset={preset.id}
+            >
+              <span className={styles.presetTitle}>
+                {preset.title[locale]}
+                {selectedPreset === preset.id ? <MerchantIcon name="checkCircle" size={18} /> : null}
+              </span>
+              <span className={styles.noteText}>{preset.example[locale]}</span>
+            </button>
+          ))}
+        </div>
+        <p role="status" className={styles.noteText} data-merchant-v2="storefront-preset-state">
+          {selectedPreset === null ? copy.presetCustom : `${copy.presetSelected}: ${storefrontPresets.find((p) => p.id === selectedPreset)?.title[locale]}`}
+        </p>
+      </div>
 
+      <section className={`storefront-label-preview ${styles.disclosure}`}>
+        <button
+          type="button"
+          className={styles.disclosureSummary}
+          style={{ inlineSize: "100%", border: 0, background: "transparent", fontFamily: "inherit" }}
+          aria-expanded={previewOpen}
+          onClick={() => setPreviewOpen((open) => !open)}
+        >
+          <span>{copy.previewTitle}</span>
+          <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
+        </button>
+        {previewOpen ? (
+          <div className={styles.disclosureBody}>
+            <div className={styles.actionRow}>
+              <div className={styles.actionRow} role="group" aria-label={copy.previewLocale}>
+                <MerchantButton
+                  variant={previewLocale === "ar" ? "primary" : "secondary"}
+                  compact
+                  aria-pressed={previewLocale === "ar"}
+                  onClick={() => setPreviewLocale("ar")}
+                >
+                  {copy.arabic}
+                </MerchantButton>
+                <MerchantButton
+                  variant={previewLocale === "en" ? "primary" : "secondary"}
+                  compact
+                  aria-pressed={previewLocale === "en"}
+                  onClick={() => setPreviewLocale("en")}
+                >
+                  {copy.english}
+                </MerchantButton>
+              </div>
+              <div className={styles.actionRow} role="group">
+                {(["home", "product", "cart"] as const).map((entry) => (
+                  <MerchantButton
+                    key={entry}
+                    variant={surface === entry ? "primary" : "secondary"}
+                    compact
+                    aria-pressed={surface === entry}
+                    onClick={() => setSurface(entry)}
+                  >
+                    {copy[entry]}
+                  </MerchantButton>
+                ))}
+              </div>
+            </div>
+            <p className={styles.noteText}>{copy.previewHint}</p>
+            {surface === "home" ? (
+              <MenuPreview labels={labels} copy={editorCopy[previewLocale]} locale={previewLocale} order={order} hiddenEntries={hiddenEntries} />
+            ) : surface === "product" ? (
+              <ProductPreview labels={labels} copy={editorCopy[previewLocale]} locale={previewLocale} />
+            ) : (
+              <CartPreview labels={labels} copy={editorCopy[previewLocale]} locale={previewLocale} />
+            )}
+          </div>
+        ) : null}
+      </section>
+      {quickCustomize ? (
+        <MerchantButton
+          type="submit"
+          fullWidth
+          disabled={quickSaveDisabled}
+          onClick={() => document.getElementById("storefront-save")?.scrollIntoView({ block: "end" })}
+          data-merchant-v2="quick-label-save"
+        >
+          {locale === "ar" ? "حفظ الإعدادات" : "Save settings"}
+        </MerchantButton>
+      ) : null}
+      <h4 className={styles.sectionTitle}>{copy.manualTitle}</h4>
+      <p className={styles.noteText}>{v2Copy.textCustomizationBoundaryNote}</p>
       <div className={styles.labelsList}>
         {storefrontLabelKeys.map((key) => {
           const defaultAr = storefrontLabelRegistry[key].ar;
@@ -364,8 +497,8 @@ export function StorefrontLabelsEditorV2({
             <details className={`storefront-label-row ${styles.labelRow}`} key={key}>
               <summary className={styles.labelRowSummary}>
                 <span>
-                  {copy.labelNames[key]}
-                  {arValue || enValue ? ` · ${copy.customized}` : ""}
+                  <span className={styles.manualRowLabel}>{copy.labelNames[key]}</span>
+                  <strong className={styles.manualRowValue}><bdi>{resolveStorefrontLabels(value, locale)[key]}</bdi></strong>
                 </span>
                 <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
               </summary>
@@ -445,64 +578,27 @@ export function StorefrontLabelsEditorV2({
         </MerchantButton>
       </div>
 
-      <section className={`storefront-label-preview ${styles.disclosure}`}>
-        <button
-          type="button"
-          className={styles.disclosureSummary}
-          style={{ inlineSize: "100%", border: 0, background: "transparent", fontFamily: "inherit" }}
-          aria-expanded={previewOpen}
-          onClick={() => setPreviewOpen((open) => !open)}
-        >
-          <span>{copy.previewTitle}</span>
-          <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
-        </button>
-        {previewOpen ? (
-          <div className={styles.disclosureBody}>
-            <div className={styles.actionRow}>
-              <div className={styles.actionRow} role="group" aria-label={copy.previewLocale}>
-                <MerchantButton
-                  variant={previewLocale === "ar" ? "primary" : "secondary"}
-                  compact
-                  aria-pressed={previewLocale === "ar"}
-                  onClick={() => setPreviewLocale("ar")}
-                >
-                  {copy.arabic}
-                </MerchantButton>
-                <MerchantButton
-                  variant={previewLocale === "en" ? "primary" : "secondary"}
-                  compact
-                  aria-pressed={previewLocale === "en"}
-                  onClick={() => setPreviewLocale("en")}
-                >
-                  {copy.english}
-                </MerchantButton>
-              </div>
-              <div className={styles.actionRow} role="group">
-                {(["home", "product", "cart"] as const).map((entry) => (
-                  <MerchantButton
-                    key={entry}
-                    variant={surface === entry ? "primary" : "secondary"}
-                    compact
-                    aria-pressed={surface === entry}
-                    onClick={() => setSurface(entry)}
-                  >
-                    {copy[entry]}
-                  </MerchantButton>
-                ))}
-              </div>
-            </div>
-            <p className={styles.noteText}>{copy.previewHint}</p>
-            {surface === "home" ? (
-              <MenuPreview labels={labels} copy={copy} locale={previewLocale} order={order} hiddenEntries={hiddenEntries} />
-            ) : surface === "product" ? (
-              <ProductPreview labels={labels} copy={copy} locale={previewLocale} />
-            ) : (
-              <CartPreview labels={labels} copy={copy} locale={previewLocale} />
-            )}
-          </div>
-        ) : null}
-      </section>
 
+
+      <MerchantBottomSheet
+        open={pendingPreset !== null}
+        onClose={() => setPendingPreset(null)}
+        title={copy.replaceTitle}
+        closeLabel={v2Copy.resetAllCancelAction}
+        footer={
+          <div className={styles.actionRow}>
+            <MerchantButton disabled={disabled} onClick={() => { if (pendingPreset) applyPreset(pendingPreset); }} data-merchant-v2="preset-replace-confirm">
+              {copy.replaceAction}
+            </MerchantButton>
+            <MerchantButton variant="secondary" onClick={() => setPendingPreset(null)} data-merchant-v2="preset-replace-cancel">
+              {v2Copy.resetAllCancelAction}
+            </MerchantButton>
+          </div>
+        }
+      >
+        <p className={styles.noteText}>{copy.replaceBody}</p>
+        {pendingPreset ? <p className={styles.sectionTitle}>{storefrontPresets.find((preset) => preset.id === pendingPreset)?.title[locale]}</p> : null}
+      </MerchantBottomSheet>
       <MerchantBottomSheet
         open={resetSheetOpen}
         onClose={() => setResetSheetOpen(false)}
@@ -513,6 +609,7 @@ export function StorefrontLabelsEditorV2({
             <MerchantButton
               variant="destructive"
               compact
+              disabled={disabled}
               onClick={() => {
                 onChange({});
                 setResetSheetOpen(false);

@@ -78,6 +78,7 @@ export function StorefrontSettingsV2({
   disabled,
   mediaAvailable = true,
   openAdvanced = false,
+  quickCustomize = false,
   conversationsEnabled,
   smartEligibility,
 }: {
@@ -93,6 +94,7 @@ export function StorefrontSettingsV2({
   disabled: boolean;
   mediaAvailable?: boolean;
   openAdvanced?: boolean;
+  quickCustomize?: boolean;
   conversationsEnabled: boolean;
   smartEligibility: SmartStorefrontEligibility;
 }) {
@@ -415,6 +417,20 @@ export function StorefrontSettingsV2({
         <div className={styles.disclosureBody}>
           <p className={styles.noteText}>{copy.advancedHint}</p>
 
+          {/* M53 — Storefront Label Customization */}
+          <StorefrontLabelsEditorV2
+            locale={locale}
+            v2Copy={v2Copy}
+            value={labelOverrides}
+            onChange={(value) => draft.change("labelOverrides", value)}
+            order={order}
+            hiddenEntries={hiddenEntries}
+            disabled={disabled || pending}
+            errorField={fieldError}
+            quickCustomize={quickCustomize}
+            quickSaveDisabled={!draft.dirty || !online || disabled || pending || coverPending || blocked}
+          />
+
           {/* M49 — Store Content Language & Currency */}
           <div className={styles.fieldGrid} data-merchant-v2="m49-store-language">
             <div className={styles.field}>
@@ -480,18 +496,6 @@ export function StorefrontSettingsV2({
               <p className={styles.noteText}>{v2Copy.orgCategoryHint}</p>
             </div>
           </fieldset>
-
-          {/* M53 — Storefront Label Customization */}
-          <StorefrontLabelsEditorV2
-            locale={locale}
-            v2Copy={v2Copy}
-            value={labelOverrides}
-            onChange={(value) => draft.change("labelOverrides", value)}
-            order={order}
-            hiddenEntries={hiddenEntries}
-            disabled={disabled || pending}
-            errorField={fieldError}
-          />
 
           {/* M51 — Classic / Smart Storefront */}
           <div className={styles.field} data-merchant-v2="m51-smart-mode">
@@ -654,7 +658,7 @@ export function StorefrontSettingsV2({
         onDismiss={mutation.acknowledgeReview}
       />
 
-      <div className={styles.saveCard}>
+      <div id="storefront-save" className={styles.saveCard}>
         <MerchantButton
           type="submit"
           variant="primary"

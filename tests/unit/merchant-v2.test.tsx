@@ -201,6 +201,9 @@ describe("Merchant v2 Home M09–M15 & M90", () => {
     expect(html).toContain("يتطلب محفظة يدوية جاهزة فقط");
     expect(html).not.toContain("تُطبّق سياسة الشحن ووسائل الدفع المفعّلة");
     expect(html).toContain("اختياري");
+    expect(html).toContain('data-merchant-v2="setup-progress"');
+    expect(html).toContain('value="1"');
+    expect(html).toContain("customize=labels");
   });
 
   test("M10: shows launch CTA only when selfLaunch and csrf exist, with honest independent copy", () => {
@@ -238,6 +241,9 @@ describe("Merchant v2 Home M09–M15 & M90", () => {
     );
     expect(withoutLaunch).toContain('data-merchant-v2="home-m10"');
     expect(withoutLaunch).toContain("@sample_store_bot");
+    expect(withoutLaunch).toContain('data-merchant-v2="setup-progress"');
+    expect(withoutLaunch).toContain('value="3"');
+    expect(withoutLaunch).toContain('return=merchant#notifications-title');
     expect(withoutLaunch).not.toContain('data-merchant-v2="launch-action"');
 
     const withLaunch = renderToStaticMarkup(

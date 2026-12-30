@@ -879,3 +879,62 @@ test("M52 touch drag, keyboard and tap ordering share the existing save contract
     await close();
   }
 });
+
+test("text presets are previewed locally, respect manual labels and save through the real settings contract", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active");
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    await db.update(stores).set({
+      nameAr: "متجر القوالب", nameEn: "Preset fixture",
+      greetingAr: "أهلًا بكم", greetingEn: "Welcome",
+      supportPhone: "+201000000066",
+      storefrontLabelOverrides: { en: { browse: "My custom shop" } },
+    }).where(eq(stores.id, storeId));
+    const [before] = await db.select().from(stores).where(eq(stores.id, storeId));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, ownerEmail, "en");
+    await page.goto(`/en/app/stores/${storeId}/settings/storefront?customize=labels#storefront-labels-title`);
+    await waitForHydratedForm(page);
+    const editor = page.locator('[data-merchant-v2="m53-labels-editor"]');
+    const course = editor.locator('[data-storefront-preset="courses"]');
+    await expect(course).toBeVisible();
+    let posts = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/api/stores/${storeId}/settings`)) posts += 1;
+    });
+    await course.click();
+    await page.locator('[data-merchant-v2="preset-replace-cancel"]').click();
+    await expect(editor.locator(".telegram-preview")).toContainText("My custom shop");
+    await course.click();
+    await page.locator('[data-merchant-v2="preset-replace-confirm"]').click();
+    await expect(course).toHaveAttribute("aria-pressed", "true");
+    await expect(editor.locator(".telegram-preview")).toContainText("All courses");
+    await editor.locator(".storefront-label-preview").getByRole("button", { name: "العربية", exact: true }).click();
+    await expect(editor.locator(".telegram-preview")).toContainText("كل الدورات");
+    await editor.locator(".storefront-label-preview").getByRole("button", { name: "Product", exact: true }).click();
+    await expect(editor.locator(".telegram-preview")).toContainText("أضف الدورة للسلة");
+    expect(posts).toBe(0);
+    const [unsaved] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(unsaved.storefrontLabelOverrides).toEqual(before.storefrontLabelOverrides);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await captureFocused(page, info, course, "storefront-preset-courses", "en", "dark");
+    const response = page.waitForResponse((r) => r.url().endsWith(`/api/stores/${storeId}/settings`) && r.request().method() === "POST");
+    await page.locator('[data-merchant-v2="quick-label-save"]').click();
+    expect((await response).status()).toBe(200);
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+    expect(posts).toBe(1);
+    const [saved] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(saved.storefrontLabelOverrides?.ar?.browse).toBe("كل الدورات");
+    expect(saved.storefrontLabelOverrides?.en?.browse).toBe("All courses");
+    expect(saved.storefrontOrder).toEqual(before.storefrontOrder);
+    expect(saved.hiddenStorefrontEntries).toEqual(before.hiddenStorefrontEntries);
+    expect(saved.greetingEn).toBe(before.greetingEn);
+    await page.goto(`/ar/app/stores/${storeId}/settings/storefront?customize=labels#storefront-labels-title`);
+    await waitForHydratedForm(page);
+    await expect(course).toHaveAttribute("aria-pressed", "true");
+    await expect(editor.locator(".telegram-preview")).toContainText("كل الدورات");
+    await captureFocused(page, info, course, "storefront-preset-courses", "ar", "light", 320, 640);
+  } finally {
+    await close();
+  }
+});

@@ -471,7 +471,7 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
 
   await page.locator(".advanced-options > summary").click();
   const editor = page.locator(".storefront-label-editor");
-  await expect(editor.getByRole("heading", { name: "Storefront label customization" })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "Customize store buttons" })).toBeVisible();
   const cartRow = editor.locator(".storefront-label-row", { hasText: "Cart term" });
   const checkoutRow = editor.locator(".storefront-label-row", { hasText: "Start checkout button" });
   await expect(editor.locator(".storefront-label-row")).toHaveCount(10);

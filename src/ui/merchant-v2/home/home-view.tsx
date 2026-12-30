@@ -248,6 +248,58 @@ function PolicySummary({
   );
 }
 
+/** Progress is based exclusively on verified server facts, not visits or clicks.
+ * Preview, checkout review, and optional integrations are not counted as requirements.
+ */
+function SetupProgress({ model, locale }: { model: MerchantDraftHomeModel; locale: "ar" | "en" }) {
+  const done = [model.steps.identityDone, model.steps.catalogDone, model.steps.botDone].filter(Boolean).length;
+  const label = locale === "ar" ? "خطوات التجهيز الأساسية" : "Essential setup steps";
+  return (
+    <div className={styles.setupProgress} data-merchant-v2="setup-progress">
+      <div className={styles.progressCaption}>
+        <span>{label}</span>
+        <strong><bdi>{new Intl.NumberFormat(locale).format(done)}/{new Intl.NumberFormat(locale).format(3)}</bdi></strong>
+      </div>
+      <progress aria-label={label} value={done} max={3} className={styles.progressBar} />
+    </div>
+  );
+}
+
+function OptionalSetup({ model, copy, base, locale }: {
+  model: MerchantDraftHomeModel;
+  copy: MerchantHomeCopy;
+  base: string;
+  locale: "ar" | "en";
+}) {
+  const ar = locale === "ar";
+  const assistantReady = model.assistantState === "ready";
+  return (
+    <section className={styles.section} aria-labelledby="mv2-optional-setup" data-merchant-v2="optional-setup">
+      <h2 className={styles.sectionHeading} id="mv2-optional-setup">{ar ? "اجعل متجرك مناسبًا لك" : "Make the store yours"}</h2>
+      <MerchantList>
+        <MerchantListRow
+          href={`${base}/settings/telegram?return=merchant#notifications-title`}
+          title={<>{copy.setup.assistantLabel} <span className={styles.optionalBadge}>{copy.setup.optional}</span></>}
+          subtitle={`${ar ? "إشعارات الطلبات على Telegram، منفصل عن بوت العملاء" : "Order alerts on Telegram, separate from the customer bot"} • ${copy.setup.assistantStateLabel}`}
+          leading={<MerchantIcon name={assistantReady ? "checkCircle" : "circle"} size={20} />}
+          leadingTone={assistantReady ? "success" : "neutral"}
+          dataTestAttr="step-assistant-optional"
+        />
+        {model.canWrite ? (
+          <MerchantListRow
+            href={`${base}/settings/storefront?customize=labels#storefront-labels-title`}
+            title={ar ? "تخصيص أزرار المتجر" : "Customize store buttons"}
+            subtitle={ar ? "اختياري · اختر نشاطك لتجهيز المسميات" : "Optional · choose your activity for ready-made labels"}
+            leading={<MerchantIcon name="edit" size={20} />}
+            leadingTone="neutral"
+            dataTestAttr="step-customize-optional"
+          />
+        ) : null}
+      </MerchantList>
+    </section>
+  );
+}
+
 /** M09 & M10 — Draft store setup or ready-to-launch view. */
 function DraftHomeView({
   model,
@@ -301,7 +353,7 @@ function DraftHomeView({
       key: "storefrontBot",
       done: model.steps.botDone,
       current: model.next.key === "storefrontBot",
-      href: `${base}/settings/telegram`,
+      href: `${base}/settings/telegram?return=storefront#channel-title`,
       label: copy.setup.storefrontBot.stateLabel[model.steps.botState],
       detail: model.steps.botUsername
         ? `@${model.steps.botUsername}`
@@ -325,7 +377,7 @@ function DraftHomeView({
       <div className={styles.container} data-merchant-v2="home-m10">
         <MerchantCard emphasis>
           <div className={styles.heroCopy}>
-            <p className={styles.kicker}>{copy.setup.nextStepTitle}</p>
+            <SetupProgress model={model} locale={locale} />
             <h2 className={styles.heroTitle}>{copy.setup.readyTitle}</h2>
             <p className={styles.heroBody}>
               {selfLaunch && csrf ? copy.setup.launchIndependentNote : copy.setup.readyNoLaunchNote}
@@ -388,6 +440,7 @@ function DraftHomeView({
         </section>
 
         <PolicySummary model={model} copy={copy} base={base} locale={locale} />
+        <OptionalSetup model={model} copy={copy} base={base} locale={locale} />
       </div>
     );
   }
@@ -398,6 +451,7 @@ function DraftHomeView({
       {model.canWrite ? (
         <MerchantCard emphasis>
           <div className={styles.heroCopy}>
+            <SetupProgress model={model} locale={locale} />
             <p className={styles.kicker}>{copy.setup.nextStepTitle}</p>
             <h2 className={styles.heroTitle}>{next.label}</h2>
             <p className={styles.heroBody}>{next.detail}</p>
@@ -462,23 +516,11 @@ function DraftHomeView({
                 dataTestAttr={`step-${row.key}`}
               />
             ))}
-          <MerchantListRow
-            href={`${base}/settings/telegram?return=merchant#notifications-title`}
-            title={
-              <>
-                {copy.setup.assistantLabel}{" "}
-                <span className={styles.optionalBadge}>{copy.setup.optional}</span>
-              </>
-            }
-            subtitle={`${copy.setup.assistantDetail} • ${copy.setup.assistantStateLabel}`}
-            leading={<MerchantIcon name="circle" size={20} />}
-            leadingTone="neutral"
-            dataTestAttr="step-assistant-optional"
-          />
         </MerchantList>
       </section>
 
       <PolicySummary model={model} copy={copy} base={base} locale={locale} />
+      <OptionalSetup model={model} copy={copy} base={base} locale={locale} />
     </div>
   );
 }

@@ -876,3 +876,22 @@ details[open] > .shareSummary::after {
 .dragTarget { outline: 2px solid var(--mv2-focus); outline-offset: -2px; }
 .positionMenu { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.5rem; color: var(--mv2-text); font-size: var(--mv2-text-caption); }
 .positionMenu select { min-block-size: 44px; min-inline-size: 0; flex: 1; }
+
+/* Storefront text presets — same merchant theme and draft form. */
+.presetSection { display: grid; gap: var(--mv2-space-sm); min-inline-size: 0; }
+.presetGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mv2-space-sm); }
+.presetCard {
+  display: flex; flex-direction: column; align-items: stretch; text-align: start;
+  justify-content: center; gap: 4px; min-block-size: 76px; min-inline-size: 0;
+  border: 1px solid var(--mv2-control-border); border-radius: var(--mv2-radius-md);
+  background: var(--mv2-surface); color: var(--mv2-text); padding: 10px;
+  font: inherit; cursor: pointer; overflow-wrap: anywhere;
+}
+.presetCard[aria-pressed="true"] { border-color: var(--mv2-focus); background: var(--mv2-surface-subtle); box-shadow: inset 0 0 0 1px var(--mv2-focus); }
+.presetCard:focus-visible { outline: 2px solid var(--mv2-focus); outline-offset: 2px; }
+.presetCard:disabled { cursor: not-allowed; }
+.presetTitle { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-weight: 600; font-size: var(--mv2-text-label); }
+.presetTitle svg { flex: none; color: var(--mv2-link); }
+.manualRowLabel { display: block; font-size: var(--mv2-text-caption); font-weight: 400; color: var(--mv2-muted); }
+.manualRowValue { display: block; overflow-wrap: anywhere; color: var(--mv2-text); font-weight: 600; }
+@media (max-width: 360px) { .presetGrid { grid-template-columns: minmax(0, 1fr); } }
