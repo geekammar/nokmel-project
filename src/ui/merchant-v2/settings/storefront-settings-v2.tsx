@@ -11,12 +11,12 @@ import {
   storefrontMenuLabels,
   type CategoryLayout,
 } from "@/shared/storefront-menu";
-import { ApiClientError } from "@/ui/api";
+import { ApiClientError, clearUncertainOperation } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { MerchantEditRecovery } from "@/ui/merchant-edit-save";
 import { useMerchantOnline } from "@/ui/merchant-online";
 import { useSettingsEditSave } from "@/ui/settings-edit-save";
-import { useSettingsDraft } from "@/ui/workspace-drafts";
+import { useSettingsDraft, useWorkspaceSlot } from "@/ui/workspace-drafts";
 import { MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
 import { MediaCoverFieldV2 } from "./media-cover-field-v2";
 import {
@@ -172,6 +172,7 @@ export function StorefrontSettingsV2({
   const [coverJustDetached, setCoverJustDetached] = useState(false);
   const [coverJustSavedAttached, setCoverJustSavedAttached] = useState(false);
   const [coverResetToken, setCoverResetToken] = useState(0);
+  const coverHoldSlot = useWorkspaceSlot<{ operationKey: string }>(`media-cover-hold:${storeId}`);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -658,6 +659,11 @@ export function StorefrontSettingsV2({
             type="button"
             disabled={pending || coverPending || mutation.recovery !== null}
             onClick={() => {
+              const priorCoverHold = coverHoldSlot.read();
+              if (priorCoverHold) {
+                clearUncertainOperation(`media:${storeId}:store_cover:${priorCoverHold.operationKey}`);
+                coverHoldSlot.clear();
+              }
               draft.accept(initial, settings.settingsRevision);
               setSavedMode(settings.telegramStorefrontMode);
               setSavedCoverMediaId(settings.coverMediaId);

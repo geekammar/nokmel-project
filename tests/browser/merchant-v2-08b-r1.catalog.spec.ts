@@ -207,7 +207,7 @@ test("08B-R1 FIX 02: returning product-edit & storefront-settings & malformed re
   page,
 }, info) => {
   const { storeId, productId } = await seedCatalogStore("ResolvePathStore");
-  const revB = "a".repeat(40);
+  const revB = "b".repeat(40);
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "en");
   await page.route("**/api/healthz", (route) => route.fulfill({ json: { sha: revB } }));
