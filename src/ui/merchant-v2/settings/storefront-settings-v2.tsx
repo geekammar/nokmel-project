@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { MerchantV2SettingsCopy } from "@/i18n/merchant-v2-settings";
 import type { StorefrontLabelOverridesByLocale } from "@/shared/storefront-labels";
@@ -10,6 +10,7 @@ import {
   isStorefrontOrder,
   storefrontMenuLabels,
   type CategoryLayout,
+  type StorefrontAction,
 } from "@/shared/storefront-menu";
 import { ApiClientError, clearUncertainOperation } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
@@ -132,15 +133,6 @@ export function StorefrontSettingsV2({
   } = draft.values;
   const { revision } = draft;
   const ar = locale === "ar";
-  const labelIndex = ar ? 0 : 1;
-
-  function moveAction(index: number, offset: number) {
-    const next = [...order];
-    const target = index + offset;
-    if (target < 0 || target >= next.length) return;
-    [next[target], next[index]] = [next[index], next[target]];
-    draft.change("order", next);
-  }
 
   const mutation = useSettingsEditSave<SavedSettings>({
     endpoint: `/api/stores/${storeId}/settings`,
@@ -459,63 +451,17 @@ export function StorefrontSettingsV2({
               {ar ? "أزرار الرئيسية في Telegram" : "Telegram home menu"}
             </legend>
             <p className={styles.noteText}>{v2Copy.orgRequiredNote}</p>
-            <div className={styles.orderList}>
-              {order.map((entry, index) => {
-                const required = entry === "products" || entry === "cart";
-                const label =
-                  entry === "products"
-                    ? ar
-                      ? "كل المنتجات"
-                      : "All products"
-                    : entry === "cart"
-                      ? ar
-                        ? "السلة"
-                        : "Cart"
-                      : storefrontMenuLabels[entry][labelIndex];
-                return (
-                  <div key={entry} className={`storefront-menu-option storefront-order-row ${styles.orderRow}`}>
-                    <label className={styles.checkLabel}>
-                      <input
-                        type="checkbox"
-                        className={styles.checkInput}
-                        checked={required || !hiddenEntries.includes(entry)}
-                        disabled={required}
-                        onChange={(event) => {
-                          const visible = event.target.checked;
-                          draft.change(
-                            "hiddenEntries",
-                            visible
-                              ? hiddenEntries.filter((item) => item !== entry)
-                              : [...hiddenEntries, entry],
-                          );
-                        }}
-                      />
-                      <span>{label}</span>
-                    </label>
-                    <div className={styles.reorderGroup}>
-                      <button
-                        className={styles.reorderBtn}
-                        type="button"
-                        disabled={index === 0}
-                        aria-label={ar ? `تقديم ${label}` : `Move ${label} up`}
-                        onClick={() => moveAction(index, -1)}
-                      >
-                        <MerchantIcon name="arrowUp" size={16} />
-                      </button>
-                      <button
-                        className={styles.reorderBtn}
-                        type="button"
-                        disabled={index === order.length - 1}
-                        aria-label={ar ? `تأخير ${label}` : `Move ${label} down`}
-                        onClick={() => moveAction(index, 1)}
-                      >
-                        <MerchantIcon name="arrowDown" size={16} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <StorefrontOrderEditor
+              order={order}
+              hiddenEntries={hiddenEntries}
+              locale={locale}
+              disabled={disabled || pending}
+              onOrderChange={(next) => draft.change("order", next)}
+              onVisibilityChange={(entry, visible) => draft.change(
+                "hiddenEntries",
+                visible ? hiddenEntries.filter((item) => item !== entry) : [...hiddenEntries, entry],
+              )}
+            />
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor="telegram-categories">
                 {ar ? "طريقة عرض الأقسام" : "Category layout"}
@@ -726,5 +672,204 @@ export function StorefrontSettingsV2({
         ) : null}
       </div>
     </form>
+  );
+}
+
+type DragAttempt = {
+  entry: StorefrontAction;
+  pointerId: number;
+  startY: number;
+  y: number;
+  moved: boolean;
+  target: number;
+};
+
+function StorefrontOrderEditor({
+  order,
+  hiddenEntries,
+  locale,
+  disabled,
+  onOrderChange,
+  onVisibilityChange,
+}: {
+  order: StorefrontAction[];
+  hiddenEntries: string[];
+  locale: "ar" | "en";
+  disabled: boolean;
+  onOrderChange: (order: StorefrontAction[]) => void;
+  onVisibilityChange: (entry: StorefrontAction, visible: boolean) => void;
+}) {
+  const ar = locale === "ar";
+  const listRef = useRef<HTMLDivElement>(null);
+  const attempt = useRef<DragAttempt | null>(null);
+  const frame = useRef<number | null>(null);
+  const lastDragAt = useRef(0);
+  const [drag, setDrag] = useState<{ entry: StorefrontAction; target: number } | null>(null);
+  const [positionMenu, setPositionMenu] = useState<StorefrontAction | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+
+  function labelOf(entry: StorefrontAction) {
+    if (entry === "products") return ar ? "كل المنتجات" : "All products";
+    if (entry === "cart") return ar ? "السلة" : "Cart";
+    return storefrontMenuLabels[entry][ar ? 0 : 1];
+  }
+
+  function move(entry: StorefrontAction, target: number) {
+    if (disabled) return;
+    const from = order.indexOf(entry);
+    if (from < 0 || target < 0 || target >= order.length || from === target) return;
+    const next = [...order];
+    next.splice(from, 1);
+    next.splice(target, 0, entry);
+    onOrderChange(next);
+    setAnnouncement(ar ? `تم نقل ${labelOf(entry)} إلى الموضع ${target + 1}` : `Moved ${labelOf(entry)} to position ${target + 1}`);
+  }
+
+  function updateTarget(current: DragAttempt) {
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-storefront-entry]") ?? []);
+    if (!rows.length) return;
+    const target = rows.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return current.y < rect.top + rect.height / 2;
+    });
+    // Position is the row nearest the pointer, including above/below the list.
+    const index = target < 0 ? rows.length - 1 : Math.max(0, target - 1);
+    const nearest = rows.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return current.y >= rect.top && current.y <= rect.bottom;
+    });
+    const next = nearest < 0 ? index : nearest;
+    if (current.target !== next || !current.moved) current.target = next;
+    setDrag((previous) => previous?.entry === current.entry && previous.target === next ? previous : { entry: current.entry, target: next });
+  }
+
+  function animateDrag() {
+    const current = attempt.current;
+    if (!current?.moved || disabled || listRef.current?.closest("fieldset")?.disabled) {
+      if (current) stopDrag(false);
+      frame.current = null;
+      return;
+    }
+    const nav = document.querySelector<HTMLElement>('[data-merchant-v2="nav"]');
+    const bottom = Math.min(window.innerHeight, nav?.getBoundingClientRect().top ?? window.innerHeight);
+    if (current.y > bottom - 48) window.scrollBy(0, 10);
+    else if (current.y < 100) window.scrollBy(0, -10);
+    updateTarget(current);
+    frame.current = requestAnimationFrame(animateDrag);
+  }
+
+  function stopDrag(commit: boolean) {
+    const current = attempt.current;
+    attempt.current = null;
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    if (current?.moved) {
+      lastDragAt.current = Date.now();
+      if (commit) move(current.entry, current.target);
+    }
+    setDrag(null);
+  }
+
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    attempt.current = null;
+  }, []);
+
+  function startDrag(event: PointerEvent<HTMLButtonElement>, entry: StorefrontAction, index: number) {
+    if (disabled || !event.isPrimary || event.button !== 0 || attempt.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    attempt.current = { entry, pointerId: event.pointerId, startY: event.clientY, y: event.clientY, moved: false, target: index };
+  }
+
+  function trackDrag(event: PointerEvent<HTMLButtonElement>) {
+    const current = attempt.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (disabled) { stopDrag(false); return; }
+    current.y = event.clientY;
+    if (!current.moved && Math.abs(current.y - current.startY) < 8) return;
+    current.moved = true;
+    setPositionMenu(null);
+    updateTarget(current);
+    if (frame.current === null) frame.current = requestAnimationFrame(animateDrag);
+  }
+
+  return (
+    <div className={styles.orderList} ref={listRef} data-merchant-v2="storefront-reorder-list">
+      {order.map((entry, index) => {
+        const required = entry === "products" || entry === "cart";
+        const label = labelOf(entry);
+        const visible = required || !hiddenEntries.includes(entry);
+        return (
+          <div
+            key={entry}
+            data-storefront-entry={entry}
+            className={`storefront-menu-option storefront-order-row ${styles.orderRow} ${styles.dragOrderRow}${drag?.entry === entry ? ` ${styles.dragSource}` : ""}${drag && drag.entry !== entry && drag.target === index ? ` ${styles.dragTarget}` : ""}`}
+          >
+            <button
+              type="button"
+              className={styles.dragHandle}
+              disabled={disabled}
+              aria-label={ar ? `ترتيب ${label}` : `Reorder ${label}`}
+              aria-expanded={positionMenu === entry}
+              data-merchant-v2="storefront-drag-handle"
+              onPointerDown={(event) => startDrag(event, entry, index)}
+              onPointerMove={trackDrag}
+              onPointerUp={(event) => {
+                if (attempt.current?.pointerId === event.pointerId) stopDrag(true);
+              }}
+              onPointerCancel={() => stopDrag(false)}
+              onLostPointerCapture={() => { if (attempt.current?.entry === entry) stopDrag(false); }}
+              onClick={(event) => {
+                if (disabled || (event.detail > 0 && Date.now() - lastDragAt.current < 400)) return;
+                setPositionMenu((current) => current === entry ? null : entry);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  stopDrag(false);
+                  setPositionMenu(null);
+                } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  move(entry, index + (event.key === "ArrowUp" ? -1 : 1));
+                }
+              }}
+            >
+              <span className={styles.gripDots} aria-hidden="true" />
+            </button>
+            <span className={styles.orderPosition} aria-hidden="true">{index + 1}</span>
+            <label className={styles.switchLabel}>
+              <span>{label}{required ? <small className={styles.requiredHint}>{ar ? "دائمًا ظاهر" : "Always visible"}</small> : null}</span>
+              <span className={styles.switchControl}>
+                <input
+                  type="checkbox"
+                  className={styles.switchInput}
+                  aria-label={label}
+                  checked={visible}
+                  disabled={required || disabled}
+                  onChange={(event) => onVisibilityChange(entry, event.target.checked)}
+                />
+                <span className={styles.switchTrack} aria-hidden="true" />
+              </span>
+            </label>
+            {positionMenu === entry ? (
+              <label className={styles.positionMenu}>
+                <span>{ar ? "انقل إلى الموضع" : "Move to position"}</span>
+                <select
+                  className={styles.select}
+                  value={index}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    move(entry, Number(event.target.value));
+                    setPositionMenu(null);
+                  }}
+                >
+                  {order.map((_, target) => <option key={target} value={target}>{target + 1}</option>)}
+                </select>
+              </label>
+            ) : null}
+          </div>
+        );
+      })}
+      <span className="visually-hidden" role="status">{announcement}</span>
+    </div>
   );
 }
