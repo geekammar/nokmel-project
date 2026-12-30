@@ -310,6 +310,23 @@
   overflow-wrap: anywhere;
 }
 
+/* The two resume actions have one consistent hierarchy and width in both
+ * directions. On Android the official-app anchor is directly tappable. */
+.managedActions {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mv2-space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.managedActions > .actionBtn {
+  inline-size: 100% !important;
+}
+.managedRecoveryDisclosure {
+  inline-size: 100% !important;
+  box-sizing: border-box;
+}
+
 /* Action rows — touch-safe 44px minimum */
 .actionRow {
   display: flex;
