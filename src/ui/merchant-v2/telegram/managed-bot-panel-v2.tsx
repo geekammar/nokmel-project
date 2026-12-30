@@ -30,11 +30,10 @@ const labels = {
     storefront: "إنشاء بوت المتجر",
     merchant: "إنشاء بوت مساعد التاجر",
     open: "متابعة في Telegram",
-    waiting: "اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.",
+    waiting: "افتح Telegram واضغط «بدء». يمكنك تعديل الاسم والمعرّف المقترحين قبل الإنشاء.",
     link: "فتح البوت وتأكيد الربط",
     recover: "استكمال ربط البوت الموجود",
     recoverMerchant: "استكمال ربط المساعد الموجود",
-    retryOpen: "لم يفتح Telegram؟",
     accountHint: "أكد حساب Telegram:",
     confirm: "افتح البوت واضغط بدء لإكمال الربط.",
     created: "البوت جاهز للتأكيد",
@@ -49,11 +48,10 @@ const labels = {
     storefront: "Create storefront bot",
     merchant: "Create Merchant Assistant",
     open: "Continue in Telegram",
-    waiting: "Tap Start in Telegram, create the bot with the suggested username, then return here.",
+    waiting: "Open Telegram and tap Start. You can edit the suggested name and username before creating the bot.",
     link: "Open bot and verify",
     recover: "Resume linking the existing bot",
     recoverMerchant: "Resume linking the existing assistant",
-    retryOpen: "Telegram did not open?",
     accountHint: "Confirm Telegram account:",
     confirm: "Open the bot and tap Start to finish linking.",
     created: "Bot ready to verify",
@@ -428,33 +426,12 @@ export function ManagedBotPanelV2({
           <p className={`form-note ${styles.bodyText}`} role="status">
             {copy.waiting}
           </p>
-          <div className={styles.actionRow}>
-            <button
-              type="button"
-              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={!online || pending}
-              onClick={retryCheck}
-            >
-              <MerchantIcon name="refresh" size={16} />
-              <span>{copy.retryCheck}</span>
-            </button>
-            {managerHref?.startsWith("intent:") ? (
-              <details key={attempt.id} className={styles.disclosure}>
-                <summary className={styles.disclosureSummary}>{copy.retryOpen}</summary>
-                <a
-                  className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary} ${styles.disclosureDirectAction}`}
-                  href={managerHref}
-                  rel="noreferrer"
-                >
-                  <MerchantIcon name="externalLink" size={16} />
-                  <span>{copy.open}</span>
-                </a>
-              </details>
-            ) : managerHref ? (
+          <div className={styles.managedActions}>
+            {managerHref ? (
               <a
                 className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                 href={managerHref}
-                target={purpose === "storefront" ? "_blank" : undefined}
+                target={!managerHref.startsWith("intent:") && purpose === "storefront" ? "_blank" : undefined}
                 rel="noreferrer"
               >
                 <MerchantIcon name="externalLink" size={16} />
@@ -465,6 +442,15 @@ export function ManagedBotPanelV2({
                 {copy.checkFailed}
               </p>
             )}
+            <button
+              type="button"
+              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+              disabled={!online || pending}
+              onClick={retryCheck}
+            >
+              <MerchantIcon name="refresh" size={16} />
+              <span>{copy.retryCheck}</span>
+            </button>
           </div>
         </div>
       ) : (
@@ -552,7 +538,7 @@ export function ManagedBotPanelV2({
       )}
 
       {attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
-        <details className={styles.disclosure} data-merchant-v2="m76-recover-existing">
+        <details className={`${styles.disclosure} ${styles.managedRecoveryDisclosure}`} data-merchant-v2="m76-recover-existing">
           <summary className={styles.disclosureSummary}>{v2Copy.recoveryTitle}</summary>
           <div className={styles.disclosureBody}>
             <p className={styles.mutedText}>{v2Copy.recoveryIntro}</p>

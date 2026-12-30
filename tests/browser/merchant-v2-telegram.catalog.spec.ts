@@ -541,7 +541,17 @@ test("M73–M82 R1: Live Hub sync, In-Sheet recovery (A–G), M77 safety, M82 ta
   await page.locator('[data-merchant-v2="m77-disconnect-trigger"]').click();
   await expect(page.locator('[data-merchant-v2="m77-disconnect-sheet"]')).toBeVisible();
   // Real server call in catalog env (CHANNEL_SECRET_KEY absent) fails -> sheet stays open, confirm disabled, Check status shown!
-  await page.locator('[data-merchant-v2="m77-disconnect-confirm"]').click();
+  // Synchronize with the actual POST response: the full parallel CI suite can
+  // leave the confirmation pending for longer than the default UI assertion timeout.
+  const [disconnectResponse] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api/stores/${storeId}/channel/telegram/disconnect`,
+      { timeout: 30_000 },
+    ),
+    page.locator('[data-merchant-v2="m77-disconnect-confirm"]').click(),
+  ]);
+  expect(disconnectResponse.ok(), "Unconfigured real disconnect must fail").toBe(false);
   await expect(page.locator('[data-merchant-v2="m77-disconnect-outcome-uncertain"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="m77-disconnect-confirm"]')).toBeDisabled();
   await expect(page.locator('[data-merchant-v2="m77-disconnect-check-status"]')).toBeVisible();

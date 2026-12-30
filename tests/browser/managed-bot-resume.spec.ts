@@ -345,7 +345,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   const openLink = page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']");
   await expect(openLink).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
-  await expect(page.getByText("اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.")).toBeVisible();
+  await expect(page.getByText("افتح Telegram واضغط «بدء». يمكنك تعديل الاسم والمعرّف المقترحين قبل الإنشاء.")).toBeVisible();
   const firstHref = (await openLink.getAttribute("href"))!;
 
   // Reload: a server status read restores the same attempt — never a new one.
@@ -467,18 +467,23 @@ for (const purpose of ["storefront", "merchant"] as const) {
     const create = page.getByRole("button", { name: purpose === "storefront" ? "Create storefront bot" : "Create Merchant Assistant" });
     await create.click();
     const fallback = page.locator(`a.button[href^="intent://resolve?domain=${username}&start=${challenge}"]`);
-    const retry = fallback.locator("..").locator("summary");
-    await expect(retry).toBeVisible();
-    await expect(fallback).toBeHidden();
-    await retry.click();
+    const panel = page.locator(`[data-merchant-v2="m75-waiting-${purpose}"]`);
+    const check = panel.getByRole("button", { name: "Check again" });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(fallback).toHaveCount(1);
     await expect(fallback).toBeVisible();
+    await expect(check).toBeVisible();
     await expect(fallback).toHaveAttribute("href", /#Intent;scheme=tg;package=org\.telegram\.messenger;S\.browser_fallback_url=/);
+    const primary = (await fallback.boundingBox())!;
+    const secondary = (await check.boundingBox())!;
+    expect(Math.abs(primary.width - secondary.width)).toBeLessThanOrEqual(1);
+    expect(primary.y).toBeLessThan(secondary.y);
+    expect(primary.height).toBeGreaterThanOrEqual(44);
+    await expectNoHorizontalScroll(page, 360);
     expect(starts).toBe(1);
     await page.reload();
     await waitForHydration(page);
-    await expect(retry).toBeVisible();
-    await expect(fallback).toBeHidden();
-    await retry.click();
+    await expect(fallback).toHaveCount(1);
     await expect(fallback).toBeVisible();
     expect(starts).toBe(1);
   });

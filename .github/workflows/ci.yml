@@ -105,7 +105,8 @@ jobs:
 
   catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Run every catalog test in two fresh server lifetimes to avoid Turbopack crashes.
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:18
@@ -137,7 +138,13 @@ jobs:
           MEDIA_STAGING_APPROVED: "true"
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:browser:catalog
+      - name: Catalog browser tests (two isolated server lifetimes)
+        run: |
+          status=0
+          for shard in 1 2; do
+            pnpm test:browser:catalog --reporter=list --shard="$shard/2" --output="test-results/catalog-shard-$shard" || status=$?
+          done
+          exit "$status"
       - name: Upload merchant dashboard browser evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

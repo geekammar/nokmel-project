@@ -633,8 +633,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
       token: manager.token,
       chatId: event.userId,
       text: ar
-        ? (input.purpose === "merchant" ? "أنشئ مساعدك، ويمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء اضغط العودة إلى نكمل لتأكيد الربط." : "أنشئ البوت بالاسم المقترح، وسيظهر في لوحة نكمل لإكمال الربط.")
-        : (input.purpose === "merchant" ? "Create your assistant. You can edit its name and username, then return to Nokmel to confirm." : "Create the bot with the suggested username, then return to Nokmel to finish linking."),
+        ? (input.purpose === "merchant" ? "أنشئ مساعدك، ويمكنك تعديل الاسم واسم المستخدم. بعد الإنشاء اضغط العودة إلى نكمل لتأكيد الربط." : "أنشئ بوت متجرك. يمكنك تعديل الاسم والمعرّف المقترحين، ثم عد إلى نكمل لإكمال الربط.")
+        : (input.purpose === "merchant" ? "Create your assistant. You can edit its name and username, then return to Nokmel to confirm." : "Create your store bot. You can edit the suggested name and username, then return to Nokmel to finish linking."),
       label: ar ? "إنشاء البوت" : "Create bot",
       requestId: Buffer.from(request.attempt.id.slice(0, 8), "hex").readInt32BE(),
       suggestedName: input.purpose === "merchant" ? (ar ? "مساعد متجري" : "My Store Assistant") : Array.from(request.name).slice(0, 48).join(""),
