@@ -345,7 +345,7 @@ test("owner resumes the awaiting storefront attempt across reload and a new tab 
   const openLink = page.locator(".channel-state a.button[href^='https://t.me/fixturestore_bot']");
   await expect(openLink).toBeVisible();
   await expect(page.getByRole("button", { name: "نسخ رابط المتجر" })).toHaveCount(0);
-  await expect(page.getByText("اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.")).toBeVisible();
+  await expect(page.getByText("افتح Telegram واضغط «بدء». يمكنك تعديل الاسم والمعرّف المقترحين قبل الإنشاء.")).toBeVisible();
   const firstHref = (await openLink.getAttribute("href"))!;
 
   // Reload: a server status read restores the same attempt — never a new one.
