@@ -57,9 +57,10 @@ for (const locale of ["ar", "en"] as const) {
     await expect(heading).toHaveAttribute("dir", "auto");
     await page.goto(`/${locale}/app/stores/${storeId}/products`);
     const productLink = page.locator(`.product-list-item a[href*="/${productId}"]`);
-    await expect(productLink.locator("bdi")).toHaveText(original.name);
-    await expect(productLink.locator("bdi")).toHaveAttribute("lang", "en");
-    await expect(productLink.locator("bdi")).toHaveAttribute("dir", "auto");
+    const productTitle = productLink.locator('[id^="product-title-"] bdi');
+    await expect(productTitle).toHaveText(original.name);
+    await expect(productTitle).toHaveAttribute("lang", "en");
+    await expect(productTitle).toHaveAttribute("dir", "auto");
     await productLink.click();
     await expect(heading).toBeVisible();
     const copy = catalogCopy[locale];

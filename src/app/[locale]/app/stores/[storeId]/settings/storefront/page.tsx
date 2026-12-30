@@ -27,10 +27,13 @@ export const dynamic = "force-dynamic";
 
 export default async function MerchantStorefrontSettingsPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/storefront">) {
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
-  const destination = `/${locale}/app/stores/${storeId}/settings/storefront`;
+  const { customize } = await searchParams;
+  const quickCustomize = customize === "labels";
+  const destination = `/${locale}/app/stores/${storeId}/settings/storefront${quickCustomize ? "?customize=labels" : ""}`;
   const principal = await requireUserPage(locale, destination);
   const csrf = await pageCsrfToken(locale);
   const db = database();
@@ -127,6 +130,12 @@ export default async function MerchantStorefrontSettingsPage({
         </MerchantLinkButton>
       </SettingsHeadingV2>
 
+      {settings.status === "draft" && !readOnly ? (
+        <MerchantLinkButton href={`/${locale}/app/stores/${storeId}`} variant="secondary" compact data-merchant-v2="return-to-setup">
+          {locale === "ar" ? "العودة إلى تجهيز المتجر" : "Back to store setup"}
+        </MerchantLinkButton>
+      ) : null}
+
       {settings.status === "suspended" ? (
         <MerchantNotice className={settingsStyles.noticeIsolate} tone="warning" icon="lock">
           {myStoreCopy[locale].suspended}
@@ -145,7 +154,8 @@ export default async function MerchantStorefrontSettingsPage({
         errors={identity.errors}
         disabled={readOnly}
         mediaAvailable={!usesScopedMediaPolicy() || mediaUploadsEnabled(storeId)}
-        openAdvanced={false}
+        openAdvanced={quickCustomize}
+        quickCustomize={quickCustomize}
         conversationsEnabled={conversationsEnabled(storeId)}
         smartEligibility={smartEligibility}
       />

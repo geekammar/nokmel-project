@@ -260,8 +260,10 @@ test("merchant configures Vodafone Cash and reviews transfer proof on a phone in
     { hasText: "Review transfer proof" },
   );
   await expect(attention).toHaveCount(1);
-  await attention.getByRole("link", { name: "Open order" }).click();
-  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders\/[0-9a-f-]+$/);
+  const reviewLink = attention.getByRole("link", { name: "Review transfer proof", exact: true });
+  await expect(reviewLink).toHaveAttribute("href", /#order-payment$/);
+  await reviewLink.click();
+  await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+\/orders\/[0-9a-f-]+#order-payment$/);
   const orderId = new URL(page.url()).pathname.split("/")[6];
   await waitForHydration(page);
   await expect(page.getByRole("heading", { level: 2, name: "Transfer proof review" })).toBeVisible();

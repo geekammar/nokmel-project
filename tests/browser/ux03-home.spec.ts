@@ -97,9 +97,14 @@ test("an empty new store shows one next step, the setup details and no zero pane
   await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText("هوية المتجر");
   await expect(nextCard).toContainText("أكمل هوية المتجر");
 
-  // The promoted step is not repeated among the three other steps and optional bot.
+  // Required steps and optional actions are intentionally separate.
+  // The promoted step must not be repeated in the three remaining rows.
   const steps = page.locator('[data-merchant-v2="home-m09"] ol > li');
-  await expect(steps).toHaveCount(4);
+  await expect(steps).toHaveCount(3);
+  const optional = page.locator('[data-merchant-v2="optional-setup"]');
+  await expect(optional.locator('[data-merchant-v2-row="step-assistant-optional"]')).toBeVisible();
+  await expect(optional.locator('[data-merchant-v2-row="step-customize-optional"]')).toHaveAttribute("href", /customize=labels#storefront-labels-title$/);
+  await expect(page.locator('[data-merchant-v2="setup-progress"] progress')).toHaveAttribute("value", "0");
   await expect(page.locator('[data-merchant-v2-row="step-identity"]')).toHaveCount(0);
   await expect(nextCard).toHaveAttribute("aria-current", "step");
   await expect(page.locator('[data-merchant-v2-row="step-catalog"]')).toContainText("أول منتج منشور");
@@ -196,7 +201,7 @@ test("draft Home opens first-product authoring without an existing category in A
     expect(automaticCategory?.slug).toBe("general");
 
     await page.goto(enBase);
-    await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${enBase}/settings/telegram`);
+    await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${enBase}/settings/telegram?return=storefront#channel-title`);
     await expect(page.locator('[data-merchant-v2-row="step-catalog"]'))
       .toHaveAttribute("href", `${enBase}/products`);
   } finally {
@@ -265,9 +270,12 @@ test("a working store shows real attention counts that match the filtered lists"
   await expect(page.getByRole("heading", { name: "Orders that need action" })).toBeVisible();
   await expect(page.locator(".order-list .order-card")).toHaveCount(ordersCount);
   await expect(page.getByRole("link", { name: "All orders" })).toBeVisible();
-  await page.locator(".order-list .order-card").first()
-    .getByRole("link", { name: "Open order" }).click();
-  await expect(page).toHaveURL(new RegExp(`/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attention$`));
+  const openOrder = page.locator(".order-list .order-card").first().locator('[data-merchant-v2="order-open-cta"]');
+  await expect(openOrder).toHaveAccessibleName(/^(Open order|Review transfer proof)$/);
+  const destination = await openOrder.getAttribute("href");
+  expect(destination).toMatch(new RegExp(`^/en/app/stores/${storeId}/orders/[0-9a-f-]+\\?view=attention(?:#order-payment)?$`));
+  await openOrder.click();
+  await expect(page).toHaveURL(new URL(destination!, page.url()).href);
   console.log(`home→order detail: 2 clicks, ${Date.now() - start}ms`);
 
   // The transfers card opens the filtered review list with the same count.
@@ -372,7 +380,7 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
         const base = `/${locale}/app/stores/${storeId}`;
         const state = locale === "ar" ? "يحتاج إلى إصلاح" : "Needs attention";
         await page.goto(base);
-        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/telegram`);
+        await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveAttribute("href", `${base}/settings/telegram?return=storefront#channel-title`);
         await expect(page.locator('[data-merchant-v2="home-m09"]')).toContainText(state);
         await page.goto(`${base}/settings`);
         await expect(page.locator('main a[href$="#channel-title"]')).toContainText(state);

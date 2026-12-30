@@ -23,29 +23,27 @@ export async function settleMerchantTheme(
   await page.emulateMedia({ colorScheme });
   const expectedBody = colorScheme === "dark" ? "rgb(18, 26, 41)" : "rgb(245, 247, 251)";
   await expect(page.locator("body")).toHaveCSS("background-color", expectedBody);
-  await page.evaluate(async () => {
-    if ("fonts" in document) {
-      await document.fonts.ready;
+  // Font loading is observable and bounded; never await browser animation or
+  // requestAnimationFrame promises indefinitely (especially after a tab closes).
+  await expect.poll(() => page.evaluate(() => document.fonts.status), { timeout: 10_000 }).toBe("loaded");
+  await page.evaluate(() => {
+    // Match Playwright's animations: "disabled" screenshot behavior: finish
+    // finite running transitions before measuring computed colors. Do not
+    // advance paused or infinite animations or modify application styles.
+    for (const animation of document.getAnimations()) {
+      const timing = animation.effect?.getComputedTiming();
+      if (
+        timing && Number.isFinite(timing.endTime) &&
+        animation.playbackRate !== 0 &&
+        (animation.playState === "running" || animation.pending)
+      ) {
+        animation.finish();
+      }
     }
-    const animations = document.getAnimations();
-    await Promise.allSettled(
-      animations.map((anim) => {
-        try {
-          if (anim.effect?.getComputedTiming().iterations !== Infinity) {
-            return anim.finished;
-          }
-        } catch {
-          // Ignore animations that cancel during theme switching.
-        }
-        return Promise.resolve();
-      }),
-    );
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
+    // Force the final layout synchronously, even in an occluded browser page.
+    document.documentElement.getBoundingClientRect();
   });
-  // Ensure 150ms color transitions finish even under headless throttling.
-  await page.waitForTimeout(220);
+  await expect(page.locator("body")).toHaveCSS("background-color", expectedBody);
 }
 
 /**

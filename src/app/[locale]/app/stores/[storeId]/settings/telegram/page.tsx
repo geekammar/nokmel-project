@@ -20,7 +20,7 @@ import { blocksConversationTransport, conversationsEnabled } from "@/modules/con
 import { directCreationEnabled } from "@/shared/direct-creation";
 import { isMerchantWriter } from "@/modules/identity";
 import { getStoreSettings } from "@/modules/stores";
-import { MerchantIcon, MerchantNotice, MerchantStatusBadge } from "@/ui/merchant-v2";
+import { MerchantIcon, MerchantLinkButton, MerchantNotice, MerchantStatusBadge } from "@/ui/merchant-v2";
 import { SettingsHeadingV2 } from "@/ui/merchant-v2/settings";
 import {
   TelegramWorkspaceV2,
@@ -196,6 +196,11 @@ export default async function MerchantTelegramSettingsPage({
   return (
     <div className={telegramStyles.workspace} data-merchant-v2="telegram-page">
       <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
+      {storeStatus === "draft" && !readOnly ? (
+        <MerchantLinkButton href={`/${locale}/app/stores/${storeId}`} variant="secondary" compact data-merchant-v2="return-to-setup">
+          {locale === "ar" ? "العودة إلى تجهيز المتجر" : "Back to store setup"}
+        </MerchantLinkButton>
+      ) : null}
 
       {storeStatus === "suspended" ? (
         <MerchantNotice className={telegramStyles.noticeIsolate} tone="warning" icon="lock">

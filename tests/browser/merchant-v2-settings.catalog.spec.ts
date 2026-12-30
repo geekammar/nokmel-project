@@ -526,6 +526,8 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
       await page.locator('[data-merchant-v2="settings-save-button"]').click();
       await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
 
+      // Bring the second document forward before waiting for visual animation frames.
+      await page2.bringToFront();
       // Page 2 tries saving stale revision -> MUST NOT overwrite Tab 1 Winner!
       const postKeys: string[] = [];
       page2.on("request", (req) => {
@@ -538,13 +540,23 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
       await expect(page2.getByRole("alert").filter({ hasText: /latest saved version/i })).toBeVisible();
       await expect(page2.locator('[data-merchant-v2="settings-save-button"]')).toBeDisabled();
       expect(postKeys).toHaveLength(1);
-      await captureFocused(page2, info, page2.locator('[data-merchant-v2="settings-save-button"]'), "concurrent-revision-error", "en", "dark");
+      // Avoid awaiting unbounded animation promises in the second browser context.
+      // Keep the same real conflict assertion, computed theme, geometry and screenshot.
+      await test.step("Capture concurrent revision conflict", async () => {
+        await page2.emulateMedia({ colorScheme: "dark" });
+        await expect(page2.locator("body")).toHaveCSS("background-color", "rgb(18, 26, 41)");
+        await page2.locator('[data-merchant-v2="settings-save-button"]').scrollIntoViewIfNeeded();
+        await expect.poll(() => page2.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+        await page2.screenshot({ path: info.outputPath("concurrent-revision-error-en-390x844-dark.png"), animations: "disabled", timeout: 15_000 });
+      });
 
       const [afterConflict] = await db.select({ nameEn: stores.nameEn }).from(stores).where(eq(stores.id, storeId));
       expect(afterConflict.nameEn).toBe("Tab 1 Winner");
+      await page2.close();
     } finally {
       await ctx2.close();
     }
+    await page.bringToFront();
 
     // Uncertain save recovery screenshot (commit succeeded, response lost)
     await page.route(`**/api/stores/${storeId}/settings`, async (route) => {
@@ -784,4 +796,149 @@ test("captures full Settings Hub, M44-M54 visual matrix, expanded WCAG contrast 
     info.outputPath("merchant-v2-settings-responsive.json"),
     JSON.stringify(responsiveMatrix, null, 2),
   );
+});
+
+test("M52 touch drag, keyboard and tap ordering share the existing save contract", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active");
+  const initial = ["products", "cart", "offers", "categories", "contact", "search", "orders", "locale"];
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    // This test exercises the full settings save contract, which requires both greetings.
+    const greetingAr = "أهلًا بكم في متجر الاختبار";
+    const greetingEn = "Welcome to the test store";
+    await db.update(stores).set({ storefrontOrder: initial, supportPhone: "+201000000066", greetingAr, greetingEn }).where(eq(stores.id, storeId));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, ownerEmail, "en");
+    await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+    await page.locator(".advanced-options > summary").click();
+    const list = page.locator('[data-merchant-v2="storefront-reorder-list"]');
+    const rows = list.locator("[data-storefront-entry]");
+    const order = () => rows.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-storefront-entry")));
+    const row = (entry: string) => list.locator(`[data-storefront-entry="${entry}"]`);
+    const handle = (entry: string) => row(entry).locator('[data-merchant-v2="storefront-drag-handle"]');
+    await expect.poll(order).toEqual(initial);
+    await expect(row("products").getByRole("checkbox")).toBeDisabled();
+    await expect(row("cart").getByRole("checkbox")).toBeDisabled();
+
+    // Genuine browser touch pointer events; drop Offers over Cart.
+    await row("cart").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const from = await handle("offers").boundingBox();
+    const to = await handle("cart").boundingBox();
+    expect(from).not.toBeNull();
+    expect(to).not.toBeNull();
+    const session = await page.context().newCDPSession(page);
+    try {
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      const x = from!.x + from!.width / 2;
+      const y = from!.y + from!.height / 2;
+      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: (y + to!.y + to!.height / 2) / 2 }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: to!.y + to!.height / 2 }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await session.detach();
+    }
+    await expect.poll(order).toEqual(["products", "offers", "cart", "categories", "contact", "search", "orders", "locale"]);
+
+    // Keyboard change and explicit tap/select alternative.
+    await handle("offers").focus();
+    await handle("offers").press("ArrowUp");
+    await expect.poll(order).toEqual(["offers", "products", "cart", "categories", "contact", "search", "orders", "locale"]);
+    await handle("categories").press("Enter");
+    const position = row("categories").getByRole("combobox", { name: "Move to position" });
+    await expect(position).toHaveValue("4");
+    await position.selectOption({ label: "2" });
+    const finalOrder = ["offers", "categories", "products", "cart", "contact", "search", "orders", "locale"];
+    await expect.poll(order).toEqual(finalOrder);
+    await row("offers").getByRole("checkbox").uncheck();
+    await expect(row("products").getByRole("checkbox")).toBeChecked();
+    await expect(row("cart").getByRole("checkbox")).toBeChecked();
+
+    // Nothing persists until explicit Save; then verify database, reload and RTL.
+    const [before] = await db.select({ order: stores.storefrontOrder }).from(stores).where(eq(stores.id, storeId));
+    expect(before.order).toEqual(initial);
+    const save = page.waitForResponse((response) => response.url().endsWith(`/api/stores/${storeId}/settings`) && response.request().method() === "POST");
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    expect((await save).status()).toBe(200);
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+    await expect.poll(async () => {
+      const [saved] = await db.select({ order: stores.storefrontOrder, hidden: stores.hiddenStorefrontEntries, greetingAr: stores.greetingAr, greetingEn: stores.greetingEn }).from(stores).where(eq(stores.id, storeId));
+      return { order: saved.order, hidden: saved.hidden.includes("offers"), greetingAr: saved.greetingAr, greetingEn: saved.greetingEn };
+    }).toEqual({ order: finalOrder, hidden: true, greetingAr, greetingEn });
+    await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+    await page.locator(".advanced-options > summary").click();
+    await expect.poll(order).toEqual(finalOrder);
+    await expect(row("offers").getByRole("checkbox")).not.toBeChecked();
+    await verifyComputedTheme(page, "dark");
+    await row("cart").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: info.outputPath("m52-drag-reorder-ar-390x844-dark.png"), animations: "disabled" });
+  } finally {
+    await close();
+  }
+});
+
+test("text presets are previewed locally, respect manual labels and save through the real settings contract", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active");
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    await db.update(stores).set({
+      nameAr: "متجر القوالب", nameEn: "Preset fixture",
+      greetingAr: "أهلًا بكم", greetingEn: "Welcome",
+      supportPhone: "+201000000066",
+      // Preserve a deliberately non-default, already canonical menu on preset save.
+      // An empty persisted menu is normalized by the existing settings contract.
+      storefrontOrder: ["products", "categories", "offers", "search", "cart", "orders", "contact", "locale"],
+      hiddenStorefrontEntries: ["offers"],
+      storefrontLabelOverrides: { en: { browse: "My custom shop" } },
+    }).where(eq(stores.id, storeId));
+    const [before] = await db.select().from(stores).where(eq(stores.id, storeId));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, ownerEmail, "en");
+    await page.goto(`/en/app/stores/${storeId}/settings/storefront?customize=labels#storefront-labels-title`);
+    await waitForHydratedForm(page);
+    const editor = page.locator('[data-merchant-v2="m53-labels-editor"]');
+    const course = editor.locator('[data-storefront-preset="courses"]');
+    await expect(course).toBeVisible();
+    let posts = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/api/stores/${storeId}/settings`)) posts += 1;
+    });
+    await course.click();
+    await page.locator('[data-merchant-v2="preset-replace-cancel"]').click();
+    await expect(editor.locator(".telegram-preview")).toContainText("My custom shop");
+    await course.click();
+    await page.locator('[data-merchant-v2="preset-replace-confirm"]').click();
+    await expect(course).toHaveAttribute("aria-pressed", "true");
+    await expect(editor.locator(".telegram-preview")).toContainText("All courses");
+    await editor.locator(".storefront-label-preview").getByRole("button", { name: "العربية", exact: true }).click();
+    await expect(editor.locator(".telegram-preview")).toContainText("كل الدورات");
+    await editor.locator(".storefront-label-preview").getByRole("button", { name: "Product", exact: true }).click();
+    await expect(editor.locator(".telegram-preview")).toContainText("أضف الدورة للسلة");
+    expect(posts).toBe(0);
+    const [unsaved] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(unsaved.storefrontLabelOverrides).toEqual(before.storefrontLabelOverrides);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await captureFocused(page, info, course, "storefront-preset-courses", "en", "dark");
+    const response = page.waitForResponse((r) => r.url().endsWith(`/api/stores/${storeId}/settings`) && r.request().method() === "POST");
+    await page.locator('[data-merchant-v2="quick-label-save"]').click();
+    expect((await response).status()).toBe(200);
+    await expect(page.locator('[data-merchant-v2="settings-save-success"]')).toBeVisible();
+    expect(posts).toBe(1);
+    const [saved] = await db.select().from(stores).where(eq(stores.id, storeId));
+    expect(saved.storefrontLabelOverrides?.ar?.browse).toBe("كل الدورات");
+    expect(saved.storefrontLabelOverrides?.en?.browse).toBe("All courses");
+    expect(saved.storefrontOrder).toEqual(before.storefrontOrder);
+    expect(saved.hiddenStorefrontEntries).toEqual(before.hiddenStorefrontEntries);
+    expect(saved.greetingEn).toBe(before.greetingEn);
+    await page.goto(`/ar/app/stores/${storeId}/settings/storefront?customize=labels#storefront-labels-title`);
+    await waitForHydratedForm(page);
+    await expect(course).toHaveAttribute("aria-pressed", "true");
+    await expect(editor.locator(".telegram-preview")).toContainText("كل الدورات");
+    await captureFocused(page, info, course, "storefront-preset-courses", "ar", "light", 320, 640);
+  } finally {
+    await close();
+  }
 });

@@ -275,3 +275,11 @@
   font-size: var(--mv2-text-caption);
   color: var(--mv2-muted);
 }
+
+.setupProgress { display: grid; gap: 6px; min-inline-size: 0; margin-block-end: var(--mv2-space-xs); }
+.progressCaption { display: flex; align-items: center; justify-content: space-between; gap: var(--mv2-space-sm); font-size: var(--mv2-text-caption); color: var(--mv2-muted); }
+.progressCaption strong { color: var(--mv2-text); }
+.progressBar { display: block; inline-size: 100%; block-size: 8px; border: 0; border-radius: var(--mv2-radius-full); background: var(--mv2-surface-subtle); accent-color: var(--mv2-primary); overflow: hidden; }
+.progressBar::-webkit-progress-bar { background: var(--mv2-surface-subtle); border-radius: var(--mv2-radius-full); }
+.progressBar::-webkit-progress-value { background: var(--mv2-primary); border-radius: var(--mv2-radius-full); }
+.progressBar::-moz-progress-bar { background: var(--mv2-primary); border-radius: var(--mv2-radius-full); }

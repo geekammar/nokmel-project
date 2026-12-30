@@ -902,3 +902,87 @@
   background: var(--mv2-error-bg);
   border-color: var(--mv2-error);
 }
+
+/* Compact Stitch-inspired list presentation, scoped to M17/M18. */
+.listStack { gap: 0.625rem; }
+.listSearch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.375rem;
+  align-items: center;
+  min-inline-size: 0;
+}
+.listSearch > input { min-inline-size: 0; min-block-size: 44px; }
+.listSearch > button { min-inline-size: 44px; min-block-size: 44px; padding-inline: 0.75rem; }
+.listSearch > a { grid-column: 1 / -1; justify-self: start; }
+.listStack .chipBar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--mv2-border);
+  border-radius: var(--mv2-radius-md);
+  background: var(--mv2-surface-subtle);
+}
+.listStack .chip {
+  min-inline-size: 0;
+  padding-inline: 0.25rem;
+  border-radius: var(--mv2-radius-sm);
+  background: transparent;
+  border-color: transparent;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: var(--mv2-text-caption);
+}
+.listStack .chipActive {
+  background: var(--mv2-primary);
+  color: var(--mv2-on-primary);
+  border-color: var(--mv2-primary);
+}
+.listStack .chip:hover:not(.chipActive) { background: var(--mv2-secondary-hover); }
+.listStack .productList {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--mv2-border);
+  background: var(--mv2-surface);
+}
+.listStack .productList .productItem {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.625rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.listStack .productList .productItem + .productItem { border-block-start: 1px solid var(--mv2-border); }
+.listStack .productList .productItem:hover { background: var(--mv2-surface-subtle); }
+.listStack .productList .productItem .productName {
+  min-block-size: 44px;
+  line-height: 1.35;
+  font-size: var(--mv2-text-body);
+}
+.listStack .productMain { gap: 0.25rem; }
+.listStack .productMeta { gap: 0.25rem; line-height: 1.35; }
+.listStack .facts { gap: 0.25rem; }
+.listStack .facts > span { max-inline-size: 100%; }
+.listStack .stockText, .listStack .stockMuted { line-height: 1.35; }
+.listStack .productName::after { min-block-size: 44px; }
+.listStack .trailingIcon { display: flex; align-items: center; justify-content: center; }
+
+.listStack .productList .productItem { display: block; padding: 0; }
+.productRowLink {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  padding: 0.625rem;
+  color: var(--mv2-text);
+  text-decoration: none;
+}
+.productRowLink:focus-visible { outline: 3px solid var(--mv2-focus); outline-offset: -3px; }
+.listStack .productList .productItem .productName { min-block-size: 0; }
+.listStack .productName::after { content: none; }
