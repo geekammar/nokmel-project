@@ -388,3 +388,31 @@ test("managed Stage admits exact POST paths only with separate pinned edge proof
   vi.stubEnv("NOKMEL_STAGING_SYNTHETIC_CONVERSATIONS", "true");
   expect(evaluateStagingAccess("/api/channels/managed/telegram/storefront/webhook", null, "https", valid).allowed).toBe(false);
 });
+
+test("the exact custom Stage domain is app-auth only on the pinned Stage service", () => {
+  configureAppAuth();
+  const host = "staging.nokmel.tech";
+  vi.stubEnv("APP_ORIGIN", "https://" + host);
+  vi.stubEnv("RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+  const req = (pathname: string, headers: Record<string, string> = {}) => new NextRequest(
+    "https://" + host + pathname, { headers: { host, "x-forwarded-proto": "https", ...headers } },
+  );
+  expect(proxy(req("/ar/login")).status).toBe(200);
+  expect(proxy(req("/ar/login")).headers.get("cache-control")).toContain("no-store");
+  expect(proxy(req("/ar/login")).headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  expect(proxy(req("/ar/login", {host: "nokmel-rnd02c-staging.onrender.com"})).status).toBe(403);
+  expect(proxy(req("/ar/login", {"x-forwarded-host": "app.nokmel.tech"})).status).toBe(403);
+  expect(proxy(req("/ar/login", {"x-forwarded-proto": "http"})).status).toBe(403);
+  expect(proxy(req("/api/internal/notifications/scheduler")).status).toBe(404);
+  expect(proxy(req("/api/public/catalog")).status).toBe(404);
+  expect(evaluateStagingAccess("/ar/login", null, "https").allowed).toBe(true);
+
+  vi.stubEnv("RENDER_SERVICE_ID", "srv-other");
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-other");
+  expect(evaluateStagingAccess("/ar/login", null, "https")).toMatchObject({allowed: false, reason: "misconfigured"});
+  vi.stubEnv("RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
+  vi.stubEnv("APP_ORIGIN", "https://staging.nokmel.tech.evil.example");
+  expect(evaluateStagingAccess("/ar/login", null, "https").allowed).toBe(false);
+});
