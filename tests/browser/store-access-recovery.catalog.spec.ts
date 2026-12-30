@@ -26,7 +26,7 @@ for (const locale of ["en", "ar"] as const) {
       data: { email: "merchant-d@example.test", password: process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple", locale },
     })).status()).toBe(200);
     await page.goto(workspace);
-    await expect(page.locator(".store-nav")).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="nav"]')).toBeVisible();
 
     const url = process.env.E2E_DATABASE_URL;
     if (!url) throw new Error("E2E_DATABASE_URL is required.");
@@ -43,7 +43,7 @@ for (const locale of ["en", "ar"] as const) {
     const copy = dashboardCopy[locale].notFound;
     await expect(page.getByRole("heading", { level: 1, name: copy.title })).toBeVisible();
     await expect(page.getByText(copy.body, { exact: true })).toBeVisible();
-    await expect(page.locator(".store-nav")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="nav"]')).toHaveCount(0);
     const back = page.getByRole("link", { name: copy.back });
     await expect(back).toHaveAttribute("href", base);
     await back.click();
@@ -51,6 +51,6 @@ for (const locale of ["en", "ar"] as const) {
     const allowed = page.locator(`a[href="${base}/stores/${retained}"]`);
     await expect(allowed).toBeVisible();
     await allowed.click();
-    await expect(page.locator(".store-nav")).toBeVisible();
+    await expect(page.locator('[data-merchant-v2="nav"]')).toBeVisible();
   });
 }

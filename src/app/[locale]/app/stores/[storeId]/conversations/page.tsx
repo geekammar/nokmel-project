@@ -1,19 +1,19 @@
-import { conversationAvailability } from "@/shared/conversation-availability";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
 import { decodeInboxCursor, encodeInboxCursor } from "@/http/conversation-cursor";
 import { conversationsCopy } from "@/i18n/conversations";
 import { isLocale } from "@/i18n/locale";
+import { merchantV2ConversationsCopy } from "@/i18n/merchant-v2-conversations";
 import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, listInbox } from "@/modules/conversations";
 import { AppError, isMerchantWriter } from "@/modules/identity";
-import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { getStoreSettings } from "@/modules/stores";
-import { ConversationInbox } from "@/ui/conversation-inbox";
+import { conversationAvailability } from "@/shared/conversation-availability";
 import { conversationInboxHref } from "@/ui/conversation-context";
+import { ConversationDisabledView, ConversationInboxV2 } from "@/ui/merchant-v2/conversations";
 import { requireUserPage } from "../../../../_lib/page-session";
+import { isStoreRouteUnavailable } from "../../../../_lib/store-route-unavailable";
 import { toConversationDto, toMessageDto } from "./dto";
-import "./conversations.css";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +31,7 @@ export default async function MerchantConversationsPage({
     conversationInboxHref(locale, storeId, cursorValue, waitingOnly),
   );
   const copy = conversationsCopy[locale];
+  const v2Copy = merchantV2ConversationsCopy[locale];
   const db = database();
 
   let storeName: string;
@@ -38,7 +39,8 @@ export default async function MerchantConversationsPage({
   let storeStatus: "draft" | "active" | "suspended";
   try {
     const settings = await getStoreSettings(db, principal, storeId);
-    storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
+    storeName =
+      (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
     canWrite = isMerchantWriter(settings.access.role);
@@ -49,19 +51,14 @@ export default async function MerchantConversationsPage({
     throw error;
   }
 
-  const enabled = conversationsEnabled(storeId);
-  if (!enabled) {
+  if (!conversationsEnabled(storeId)) {
     return (
-      <div className="workspace-main">
-        <div className="section-heading workspace-heading store-heading">
-          <h1>{copy.inbox.title}</h1>
-          <p className="muted">{storeName}</p>
-        </div>
-        <section className="panel" aria-labelledby="conversations-disabled-title">
-          <h2 id="conversations-disabled-title">{copy.inbox.disabledTitle}</h2>
-          <p className="muted">{copy.inbox.disabledDetail}</p>
-        </section>
-      </div>
+      <ConversationDisabledView
+        locale={locale}
+        storeName={storeName}
+        copy={copy}
+        v2Copy={v2Copy}
+      />
     );
   }
 
@@ -87,7 +84,7 @@ export default async function MerchantConversationsPage({
   }
 
   return (
-    <ConversationInbox
+    <ConversationInboxV2
       key={`${locale}/${storeId}/${waitingOnly}/${cursorValue ?? ""}`}
       locale={locale}
       storeId={storeId}
@@ -105,6 +102,7 @@ export default async function MerchantConversationsPage({
         readiness,
       }}
       copy={copy}
+      v2Copy={v2Copy}
     />
   );
 }

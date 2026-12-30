@@ -1,4 +1,6 @@
 import { merchantLanding, merchantStorePath, openMerchantStore } from "./fixtures/merchant-landing";
+import { measureContrast, settleMerchantTheme, type ContrastMeasurement } from "./fixtures/merchant-v2-visual";
+import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { SESSION_COOKIE } from "../../src/shared/cookies";
 
@@ -38,9 +40,9 @@ for (const locale of ["ar", "en"] as const) {
     await expect(link).toHaveAttribute("crossorigin", "use-credentials");
     await expect(page.locator("link[rel=apple-touch-icon]")).toHaveAttribute("href", "/merchant-install/nokmel-v1-192.png");
     await openMerchantStore(page, ar ? "متجر أ" : "Store A");
-    await expect(page.locator(".store-switcher")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="store-switcher-trigger"]')).toHaveCount(0);
     await page.waitForFunction(() => {
-      const item = document.querySelector(".store-account-menu");
+      const item = document.querySelector('[data-merchant-v2="account-trigger"]');
       return item && Object.keys(item).some((key) => key.startsWith("__reactProps$"));
     });
     // Inject asymmetric safe-area lengths to verify CSS behavior without
@@ -55,21 +57,21 @@ for (const locale of ["ar", "en"] as const) {
       const style = getComputedStyle(el);
       return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat);
     });
-    const header = await padding(".store-header");
+    const header = await padding('[data-merchant-v2="header"]');
     expect(header[0]).toBeGreaterThanOrEqual(36);
     expect(header[1]).toBeGreaterThanOrEqual(41);
     expect(header[3]).toBeGreaterThanOrEqual(29);
-    const nav = await padding(".store-nav");
+    const nav = await padding('[data-merchant-v2="nav"]');
     expect(nav[2]).toBeGreaterThanOrEqual(24);
     expect(nav[1]).toBeGreaterThanOrEqual(41);
     expect(nav[3]).toBeGreaterThanOrEqual(29);
-    const body = await padding(".store-body");
+    const body = await padding('[data-merchant-v2="body"]');
     expect(body[1]).toBe(41);
     expect(body[3]).toBe(29);
     await page.evaluate(() => {
       for (const edge of ["top", "left", "right", "bottom"]) document.documentElement.style.removeProperty("--merchant-safe-" + edge);
     });
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator('[data-merchant-v2="account-trigger"]').click();
     const help = page.getByRole("button", { name: ar ? "طريقة التثبيت على الهاتف" : "How to install on your phone" });
     const install = page.getByRole("button", { name: ar ? "تثبيت لوحة التاجر" : "Install merchant dashboard" });
     // Capture a native offer after hydration in this deterministic fixture.
@@ -84,11 +86,12 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page.locator("body")).toHaveAttribute("data-test-prompt-count", "1");
     await help.click();
     await expect(help).toHaveAttribute("aria-expanded", "true");
+    const contrastResults: ContrastMeasurement[] = [];
     for (const [width, height] of [[360, 640], [390, 844], [412, 915], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
-        const panel = page.locator(".store-account-actions");
+        await settleMerchantTheme(page, theme);
+        const panel = page.locator("dialog[open]");
         await expect(panel).toBeVisible();
         const bounds = await panel.boundingBox();
         expect(bounds).not.toBeNull();
@@ -96,12 +99,74 @@ for (const locale of ["ar", "en"] as const) {
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height + 1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        await page.screenshot({ path: testInfo.outputPath(`account-${locale}-${theme}-${width}.png`) });
+
+        // Verify >= 44×44 touch targets on all segmented controls & close button in M16.
+        const touchTargets = panel.locator('[data-appearance-choice], a[lang="ar"], a[lang="en"], [aria-label="إغلاق"], [aria-label="Close"], [data-merchant-v2="sign-out"]');
+        const count = await touchTargets.count();
+        for (let i = 0; i < count; i += 1) {
+          const box = await touchTargets.nth(i).boundingBox();
+          expect(box, `M16 control #${i} visible at ${width}px ${locale}`).not.toBeNull();
+          expect(box!.width, `M16 control #${i} width >= 44 at ${width}px ${locale}`).toBeGreaterThanOrEqual(44);
+          expect(box!.height, `M16 control #${i} height >= 44 at ${width}px ${locale}`).toBeGreaterThanOrEqual(44);
+        }
+
+        if (width === 390) {
+          const signOutContrast = await measureContrast(page, '[data-merchant-v2="sign-out"]', {
+            label: "M16 sign-out button",
+            theme,
+            locale,
+            viewport: `${width}x${height}`,
+            required: 4.5,
+          });
+          if (signOutContrast) {
+            contrastResults.push(signOutContrast);
+            expect(signOutContrast.ratio, `sign-out contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+          const activeSegContrast = await measureContrast(
+            page,
+            'dialog[open] [role="radio"][aria-checked="true"]',
+            {
+              label: "M16 active segmented button",
+              theme,
+              locale,
+              viewport: `${width}x${height}`,
+              required: 4.5,
+            },
+          );
+          if (activeSegContrast) {
+            contrastResults.push(activeSegContrast);
+            expect(activeSegContrast.ratio, `active segment contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+          const inactiveSegContrast = await measureContrast(
+            page,
+            'dialog[open] [role="radio"][aria-checked="false"]',
+            {
+              label: "M16 inactive segmented button",
+              theme,
+              locale,
+              viewport: `${width}x${height}`,
+              required: 4.5,
+            },
+          );
+          if (inactiveSegContrast) {
+            contrastResults.push(inactiveSegContrast);
+            expect(inactiveSegContrast.ratio, `inactive segment contrast ${locale} ${theme}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+
+        await page.screenshot({
+          path: testInfo.outputPath(`account-${locale}-${theme}-${width}.png`),
+          animations: "disabled",
+        });
       }
     }
+    writeFileSync(
+      testInfo.outputPath(`m16-contrast-${locale}.json`),
+      `${JSON.stringify(contrastResults, null, 2)}\n`,
+    );
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
     await expect(help.or(install)).toHaveCount(0);
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator("dialog[open]").getByRole("button", { name: ar ? "إغلاق" : "Close" }).click();
 
     const writes: string[] = [];
     page.on("request", (request) => {
@@ -123,7 +188,7 @@ for (const locale of ["ar", "en"] as const) {
     await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[a-f0-9-]+/orders$`));
     const privatePage = await page.request.get(page.url());
     expect(privatePage.headers()["cache-control"]).toContain("no-store");
-    await page.locator(".store-account-menu > summary").click();
+    await page.locator('[data-merchant-v2="account-trigger"]').click();
     const dormant = await context.newPage();
     await dormant.goto(page.url());
     await expect(dormant.locator(".store-shell")).toBeVisible();
@@ -330,9 +395,22 @@ test("a release change and rollback offer a voluntary reopen without discarding 
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(reopen).toBeVisible();
   await expect(form).toHaveValue("Draft kept across release checks");
-  page.once("dialog", dialog => dialog.dismiss());
+  // M89 Safe Update uses MerchantBottomSheet (zero window.confirm/window.alert).
   await reopen.click();
+  const sheet = page.locator('[data-merchant-v2="m89-update-sheet"]');
+  await expect(sheet).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="m89-unsaved-warning"]')).toBeVisible();
+  await page.screenshot({ path: "docs/evidence/ux02/m89-safe-update-sheet-en-1280x720-light.png" });
+  await page.locator('[data-merchant-v2="m89-cancel-reopen"]').click();
+  await expect(sheet).toBeHidden();
   await expect(form).toHaveValue("Draft kept across release checks");
+  // Defer update hides the banner for this revision without reloading.
+  await page.locator('[data-merchant-v2="m89-defer-update"]').click();
+  await expect(reopen).toHaveCount(0);
+  // A different revision surfaces the banner again (rollback or new deploy).
+  revision = "c".repeat(40);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(reopen).toBeVisible();
   // The server returns to the original revision. The old offer must clear.
   revision = opened;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));

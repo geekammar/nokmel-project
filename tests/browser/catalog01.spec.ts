@@ -164,7 +164,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await page.getByLabel("رابط المنتج").fill("catalog01-tea");
   await page.locator("#new-product-description").fill("وصف تجريبي لمسار القسم.");
   await page.getByLabel("السعر").fill("45.00");
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
   await expectNoHorizontalScroll(page, 390);
 
   const addCategory = page.locator('a[href$="/products/categories?from=product"]');
@@ -193,7 +193,7 @@ test("CATALOG-01: automatic category is optional and visiting category managemen
   await expect(page.locator("#new-product-slug")).toHaveValue("catalog01-tea");
   await expect(page.locator("#new-product-description")).toHaveValue("وصف تجريبي لمسار القسم.");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Editing after a same-session restore dismisses the notice.
   const name = page.getByLabel("اسم المنتج", { exact: true });
@@ -434,16 +434,11 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(page.locator(".badge-draft")).toBeVisible();
 
   await page.goto(`/ar/app/stores/${storeId}/products`);
+  await page.locator('nav a[href*="status=draft"]').first().click();
+  await expect(page).toHaveURL(/status=draft/);
   const search = page.getByRole("search", { name: "البحث في المنتجات" });
   const query = search.getByLabel("البحث في المنتجات");
-  const status = search.getByLabel("حالة النشر");
   await query.fill(productName);
-  await status.selectOption("draft");
-  const filterBox = await status.boundingBox();
-  const submitBox = await search.getByRole("button", { name: "بحث", exact: true }).boundingBox();
-  // AR places the submit control on the left, beside (not touching) the status filter.
-  expect(filterBox!.x - (submitBox!.x + submitBox!.width)).toBeGreaterThanOrEqual(8);
-  expect(Math.abs(filterBox!.y + filterBox!.height - submitBox!.y - submitBox!.height)).toBeLessThan(2);
   await search.getByRole("button", { name: "بحث", exact: true }).click();
   await expect(page).toHaveURL(/status=draft/);
   const results = page.locator(".product-list-item");
@@ -453,13 +448,12 @@ test("WP-B: create and edit product categories without leaving the form, then fi
   await expect(results.first()).toContainText(updatedCategoryName);
   await expectNoHorizontalScroll(page, 360);
 
-  await status.selectOption("published");
-  await search.getByRole("button", { name: "بحث", exact: true }).click();
+  await page.locator('nav a[href*="status=published"]').first().click();
   await expect(page).toHaveURL(/status=published/);
   await expect(page.getByText("لا توجد منتجات تطابق البحث أو حالة النشر.")).toBeVisible();
   await search.getByRole("link", { name: "مسح الفلاتر" }).click();
   await expect(query).toHaveValue("");
-  await expect(status).toHaveValue("");
+  await expect(page.locator('nav a[aria-current="true"]').first()).toHaveText("كل الحالات");
 });
 
 test("Catalog back links restore only same-store search, status and pagination", async ({ page, context }) => {
@@ -497,11 +491,11 @@ test("Catalog back links restore only same-store search, status and pagination",
     const ar = locale === "ar";
     const listPath = `/${locale}/app/stores/${store}/products`;
     await page.goto(listPath);
+    await page.locator('nav a[href*="status=draft"]').first().click();
+    await expect(page).toHaveURL(/status=draft/);
     const filters = page.getByRole("search");
     const search = filters.getByRole("searchbox");
-    const status = filters.getByRole("combobox");
     await search.fill(term);
-    await status.selectOption("draft");
     await filters.getByRole("button", { name: ar ? "بحث" : "Search", exact: true }).click();
     await expect(page).toHaveURL(/status=draft/);
     await expect(page.locator(".product-list-item")).toHaveCount(20);
@@ -526,7 +520,7 @@ test("Catalog back links restore only same-store search, status and pagination",
     await back.click();
     await expect(page).toHaveURL(destination);
     await expect(search).toHaveValue(term);
-    await expect(status).toHaveValue("draft");
+    await expect(page.locator('nav a[href*="status=draft"][aria-current="true"]').first()).toBeVisible();
     await expect(rows).toHaveCount(1);
 
     await page.getByRole("link", { name: ar ? "الأقسام" : "Categories", exact: true }).click();
@@ -608,7 +602,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await page.locator("#new-product-description").fill("وصف تجريبي لمنتج طويل الاسم بدون صورة.");
   await page.getByLabel("رابط المنتج").fill(publishedSlug);
   await page.getByLabel("السعر").fill("123.45");
-  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByLabel("المخزون الكلي").fill("0");
   await expect(page.getByLabel("اسم المنتج بالإنجليزية")).toHaveCount(0);
   await page.getByRole("button", { name: "إضافة المنتج ونشره" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
@@ -629,7 +623,7 @@ test("CATALOG-01: compact list separates publication from availability and respe
   await openProductDetails(page);
   await page.getByLabel("رابط المنتج").fill(draftSlug);
   await page.getByLabel("السعر").fill("10.00");
-  await page.getByLabel("المخزون المتاح").fill("0");
+  await page.getByLabel("المخزون الكلي").fill("0");
   await page.getByRole("button", { name: "حفظ كمسودة" }).click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/[0-9a-f-]+$`), {
     timeout: 30_000,
@@ -926,8 +920,12 @@ test("existing product replays only the same committed save, publish and archive
       await route.abort("failed");
     });
 
-    if (operation === "archive") page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: action, exact: true }).click();
+    if (operation === "archive") {
+      const archiveSheet = page.locator('[data-merchant-v2="m26-archive-sheet"]');
+      await expect(archiveSheet).toBeVisible();
+      await page.locator('[data-merchant-v2="confirm-archive-button"]').click();
+    }
     const retry = page.getByRole("button", { name: "Retry the same request" });
     await expect(retry).toBeEnabled({ timeout: 30_000 });
     await expect(name).toHaveValue(operation === "save" ? "Recovery fixture edited" : "Recovery fixture saved elsewhere");

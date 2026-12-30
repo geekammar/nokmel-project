@@ -11,7 +11,7 @@ test.skip(
 
 async function waitForHydration(page: Page) {
   await page.waitForFunction(() => {
-    const root = document.querySelector("form, .channel-panel, .store-nav");
+    const root = document.querySelector('form, .channel-panel, [data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES, PRODUCT_IMAGE_LIMIT } from "@/shared/media";
+import {
+  ApiClientError,
+  clearUncertainOperation,
+  getUncertainEpoch,
+  isUncertainTransportError,
+} from "./api";
 import { uploadMediaFile } from "./media-upload";
 
 type Transfer = { file: File; operationKey: string } & (
@@ -17,6 +23,7 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
   const [slots, setSlots] = useState<Slot[]>(() => initialIds.map((mediaId) => ({ key: mediaId, mediaId })));
   const current = useRef(slots);
   const saving = useRef(false);
+  const discardedKeys = useRef(new Set<string>());
   const [serverDisabled, setServerDisabled] = useState(false);
   const canUpload = available && !serverDisabled;
   const blocked = slots.some(({ transfer }) => transfer !== undefined);
@@ -57,18 +64,34 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
 
   async function upload(key: string, transfer: Transfer) {
     const { file, operationKey } = transfer;
+    const holdId = `media:${storeId}:product_image:${operationKey}`;
+    const startEpoch = getUncertainEpoch();
     try {
       if (!MEDIA_CONTENT_TYPES.some((type) => type === file.type) || file.size === 0 || file.size > MEDIA_MAX_BYTES) {
-        throw new Error("media_invalid");
+        throw new ApiClientError("media_invalid");
       }
       const mediaId = await uploadMediaFile({
         storeId, csrf, kind: "product_image", file, operationKey,
         timeoutMs: 30_000,
-        onSending: () => updateSlot(key, { transfer: { file, operationKey, status: "uploading" } }),
+        onSending: () => {
+          if (startEpoch !== getUncertainEpoch() || discardedKeys.current.has(operationKey)) return;
+          updateSlot(key, { transfer: { file, operationKey, status: "uploading" } });
+        },
       });
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId, startEpoch);
+      if (discardedKeys.current.has(operationKey)) return;
       updateSlot(key, { mediaId, transfer: undefined });
     } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (discardedKeys.current.has(operationKey)) {
+        clearUncertainOperation(holdId, startEpoch);
+        return;
+      }
       const error = caught instanceof Error ? caught.message : "internal";
+      if (!isUncertainTransportError(caught)) {
+        clearUncertainOperation(holdId, startEpoch);
+      }
       if (error === "upload_disabled") setServerDisabled(true);
       updateSlot(key, { transfer: { file, operationKey, status: "failed", error } });
     }
@@ -105,6 +128,10 @@ export function useProductGallery(initialIds: string[], storeId: string, csrf: s
   function remove(key: string) {
     const slot = current.current.find((entry) => entry.key === key);
     if (saving.current || !slot || (slot.transfer && slot.transfer.status !== "failed")) return;
+    if (slot.transfer) {
+      discardedKeys.current.add(slot.transfer.operationKey);
+      clearUncertainOperation(`media:${storeId}:product_image:${slot.transfer.operationKey}`);
+    }
     if (slot.transfer && slot.mediaId) updateSlot(key, { transfer: undefined });
     else commit(current.current.filter((entry) => entry.key !== key));
   }

@@ -3,6 +3,7 @@ export {
   type TelegramChannelStatus,
   type TelegramCandidate,
 } from "./connections";
+export { storefrontPresentation } from "./storefront-presentation";
 export { startTelegramBotLink, type StartedTelegramLink } from "./start-link";
 export { confirmTelegramBotLink, type ConfirmedTelegramLink } from "./confirm-link";
 export { handleTelegramWebhook, type WebhookOutcome } from "./webhook";

@@ -1,0 +1,131 @@
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--mv2-surface);
+  border: 1px solid var(--mv2-border);
+  border-radius: var(--mv2-radius-md);
+  overflow: hidden;
+}
+
+.item + .item {
+  border-block-start: 1px solid var(--mv2-border);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mv2-space-md);
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding-inline: var(--mv2-space-gutter);
+  padding-block: var(--mv2-space-md);
+  color: var(--mv2-text);
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  text-align: start;
+  min-inline-size: 0;
+}
+
+.interactive {
+  cursor: pointer;
+  transition: background-color var(--mv2-duration-state) ease-out;
+}
+
+.interactive:hover {
+  background: var(--mv2-surface-subtle);
+}
+
+.interactive:focus-visible {
+  outline: 3px solid var(--mv2-focus);
+  outline-offset: -3px;
+}
+
+.main {
+  display: flex;
+  align-items: center;
+  gap: var(--mv2-space-md);
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.leadingTile {
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: var(--mv2-radius);
+}
+
+.tileWarning {
+  background: var(--mv2-warning-bg);
+  color: var(--mv2-warning);
+}
+
+.tileInfo {
+  background: var(--mv2-info-bg);
+  color: var(--mv2-info);
+}
+
+.tilePrimary {
+  background: var(--mv2-surface-selected);
+  color: var(--mv2-primary);
+}
+
+.tileSuccess {
+  background: var(--mv2-success-bg);
+  color: var(--mv2-success);
+}
+
+.tileNeutral {
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-muted);
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.title {
+  font-size: var(--mv2-text-label);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--mv2-text);
+  overflow-wrap: anywhere;
+}
+
+.subtitle {
+  font-size: var(--mv2-text-caption);
+  line-height: 1.45;
+  color: var(--mv2-muted);
+  overflow-wrap: anywhere;
+}
+
+.trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mv2-space-xs);
+  flex: none;
+  color: var(--mv2-muted);
+}
+
+.chevron {
+  display: inline-flex;
+  color: var(--mv2-muted);
+}
+
+:dir(rtl) .chevron {
+  transform: scaleX(-1);
+}

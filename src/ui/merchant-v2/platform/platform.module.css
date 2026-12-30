@@ -1,0 +1,184 @@
+/* Nokmel Merchant V2 — Platform, Install, Network, Resume & Safe Update (M83–M90)
+ * Scoped to [data-merchant-v2-scope] using official Deep Sapphire v2.1 / Calm Dark v2.2 tokens.
+ */
+
+.banner {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mv2-space-sm) var(--mv2-space-md);
+  padding-block: var(--mv2-space-sm);
+  padding-block-start: calc(var(--mv2-space-sm) + var(--mv2-safe-top));
+  padding-inline-start: max(var(--mv2-space-gutter), var(--mv2-safe-left));
+  padding-inline-end: max(var(--mv2-space-gutter), var(--mv2-safe-right));
+  border-block-end: 1px solid var(--mv2-warning-border);
+  background: var(--mv2-warning-bg);
+  color: var(--mv2-warning);
+  font-size: var(--mv2-text-label);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+:dir(rtl) .banner {
+  padding-inline-start: max(var(--mv2-space-gutter), var(--mv2-safe-right));
+  padding-inline-end: max(var(--mv2-space-gutter), var(--mv2-safe-left));
+}
+
+.bannerInfo {
+  border-block-end-color: var(--mv2-info-border);
+  background: var(--mv2-info-bg);
+  color: var(--mv2-info);
+}
+
+.bannerBody {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mv2-space-sm);
+  min-inline-size: 0;
+  flex: 1 1 14rem;
+  justify-content: center;
+  text-align: start;
+}
+
+.bannerIcon {
+  flex: none;
+  display: inline-flex;
+}
+
+.bannerActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mv2-space-sm);
+}
+
+/* M86 Privacy Shield — masks workspace synchronously without leaking private DOM */
+.shield {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: var(--mv2-space-lg);
+  padding-block-start: calc(var(--mv2-space-lg) + var(--mv2-safe-top));
+  padding-block-end: calc(var(--mv2-space-lg) + var(--mv2-safe-bottom));
+  padding-inline-start: max(var(--mv2-space-gutter), var(--mv2-safe-left));
+  padding-inline-end: max(var(--mv2-space-gutter), var(--mv2-safe-right));
+  background: var(--mv2-bg);
+  color: var(--mv2-text);
+  overflow-y: auto;
+}
+
+.shieldCard {
+  inline-size: 100%;
+  max-inline-size: 26rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--mv2-space-md);
+}
+
+.shieldIcon {
+  inline-size: 56px;
+  block-size: 56px;
+  border-radius: var(--mv2-radius-full);
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-primary);
+  display: inline-grid;
+  place-items: center;
+}
+
+.shieldIconWarning {
+  background: var(--mv2-warning-bg);
+  color: var(--mv2-warning);
+}
+
+.shieldTitle {
+  margin: 0;
+  font-size: var(--mv2-text-heading);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--mv2-text);
+}
+
+.shieldBody {
+  margin: 0;
+  font-size: var(--mv2-text-label);
+  line-height: 1.6;
+  color: var(--mv2-muted);
+}
+
+/* M83 / M84 Install UI */
+.installContainer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-sm);
+  inline-size: 100%;
+}
+
+.installHelp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-sm);
+  padding: var(--mv2-space-md);
+  border-radius: var(--mv2-radius);
+  border: 1px solid var(--mv2-border);
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-text);
+}
+
+.installHelpTitle {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--mv2-space-sm);
+  font-size: var(--mv2-text-label);
+  font-weight: 700;
+  color: var(--mv2-text);
+}
+
+.installSteps {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-xs);
+  font-size: var(--mv2-text-caption);
+  line-height: 1.55;
+  color: var(--mv2-text);
+}
+
+.installHint {
+  margin: 0;
+  font-size: var(--mv2-text-caption);
+  line-height: 1.55;
+  color: var(--mv2-muted);
+}
+
+/* M89 Safe Update Sheet body & footer */
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-md);
+}
+
+.sheetFooter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv2-space-sm);
+  inline-size: 100%;
+}
+
+.sheetMeta {
+  margin: 0;
+  font-size: var(--mv2-text-caption);
+  color: var(--mv2-muted);
+  line-height: 1.5;
+}

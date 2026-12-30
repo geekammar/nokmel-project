@@ -10,7 +10,7 @@ test.skip(!process.env.E2E_DATABASE_URL, "E2E_DATABASE_URL is required for ux04 
 
 async function waitForNav(page: Page) {
   await page.waitForFunction(() => {
-    const root = document.querySelector(".store-nav");
+    const root = document.querySelector('[data-merchant-v2="nav"]');
     return Boolean(root && Object.keys(root).some((key) => key.startsWith("__reactProps$")));
   });
 }
@@ -66,10 +66,10 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
   await login(page, "merchant-c@example.test", "ar");
   await openStore(page, "Store C", "ar");
 
-  const brand = page.locator(".store-header-brand");
+  const brand = page.locator('[data-merchant-v2="brand-link"]');
   await expect(brand).toBeVisible();
-  await expect(brand.locator(".store-header-mark-light")).toBeVisible();
-  await expect(brand.locator(".store-header-wordmark")).toHaveText("نكمل");
+  await expect(brand.locator("[data-mv2-mark-light]")).toBeVisible();
+  await expect(brand.locator('[data-merchant-v2="wordmark"]')).toHaveText("نكمل");
 
   // The approved dark-surface asset is prepared for dark output.
   const prefersDark = await page.evaluate(
@@ -81,8 +81,8 @@ test("the shell header shows the approved Completion Mark next to the wordmark",
   await page.goto("/en/app");
   await openMerchantStore(page, "Store C");
   await expect(page).toHaveURL(/\/en\/app\/stores\/[0-9a-f-]+$/);
-  await expect(page.locator(".store-header-wordmark")).toHaveText("Nokmel");
-  const weight = await page.locator(".store-header-wordmark").evaluate(
+  await expect(page.locator('[data-merchant-v2="wordmark"]')).toHaveText("Nokmel");
+  const weight = await page.locator('[data-merchant-v2="wordmark"]').evaluate(
     (node) => getComputedStyle(node).fontWeight,
   );
   expect(Number(weight)).toBe(600);
@@ -123,7 +123,7 @@ test("mobile merchant can leave and return to unsaved settings, then discard the
   await page.getByRole("radio", { name: /Store pickup/ }).check();
   const instructions = page.locator("#pickup-instructions-en");
   await instructions.fill("Pick up after 3");
-  await page.locator(".store-nav a").first().click();
+  await page.locator('[data-merchant-v2="nav"] a').first().click();
   await expect(page).not.toHaveURL(base + "/settings/shipping");
   await page.goBack();
   await expect(instructions).toHaveValue("Pick up after 3");
@@ -518,8 +518,8 @@ test("merchant previews, saves and resets storefront labels on a phone", async (
   await checkoutRow.locator("summary").click();
   await expect(cartRow.getByLabel("English")).toHaveValue("");
 
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reset all labels" }).click();
+  await page.locator('[data-merchant-v2="m53-reset-all-confirm"]').click();
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByText("Store settings saved.")).toBeVisible();
   await page.reload();
@@ -549,19 +549,19 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await expectNoHorizontalScroll(page, 360);
 
   // A draft with only stock entered survives a reload.
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
   const draftKey = await page.waitForFunction((id) =>
     Object.keys(sessionStorage).find(key => key.startsWith("nokmel:quick-product:") && key.endsWith(`:${id}`)), storeId,
   ).then(handle => handle.jsonValue());
   await page.reload();
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Type the draft, leave to add the category, come back.
   await page.getByLabel("اسم المنتج", { exact: true }).fill("شاي متجر ج");
   await openProductDetails(page);
   await page.locator("#new-product-slug").fill("store-c-tea");
   await page.getByLabel("السعر").fill("45.00");
-  await page.getByLabel("المخزون المتاح").fill("7");
+  await page.getByLabel("المخزون الكلي").fill("7");
 
   await page.locator('a[href$="/products/categories?from=product"]').click();
   await expect(page).toHaveURL(new RegExp(`/ar/app/stores/${storeId}/products/categories\\?from=product$`));
@@ -581,7 +581,7 @@ test("products support automatic or merchant-managed categories and keep a non-s
   await expect(page.getByText("استعدنا مسودة المنتج غير المحفوظة.")).toBeVisible();
   await expect(page.getByLabel("اسم المنتج", { exact: true })).toHaveValue("شاي متجر ج");
   await expect(page.getByLabel("السعر")).toHaveValue("45.00");
-  await expect(page.getByLabel("المخزون المتاح")).toHaveValue("7");
+  await expect(page.getByLabel("المخزون الكلي")).toHaveValue("7");
 
   // Create the product; the draft is cleared afterwards.
   await page.getByRole("button", { name: "حفظ كمسودة" }).click();
@@ -819,13 +819,13 @@ test("WEB-01: unknown and other merchants' stores share one localized 404 with a
 test("Starter: direct home uses the localized store name with a fallback", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page, "merchant-f@example.test", "ar");
-  await expect(page.locator(".store-header-name")).toHaveText("متجر و");
+  await expect(page.locator('[data-merchant-v2="store-name"]')).toHaveText("متجر و");
   await page.goto("/en/app");
-  await expect(page.locator(".store-header-name")).toHaveText("Store F");
+  await expect(page.locator('[data-merchant-v2="store-name"]')).toHaveText("Store F");
   // A brand-new store without localized names falls back to the base name.
   await page.context().clearCookies();
   await login(page, "merchant-c@example.test", "ar");
-  await expect(page.locator(".store-header-name")).toHaveText(/Store C|متجر ج/);
+  await expect(page.locator('[data-merchant-v2="store-name"]')).toHaveText(/Store C|متجر ج/);
 });
 
 test("WEB-01: Telegram opens with the store bot and a labelled link state", async ({ page }) => {

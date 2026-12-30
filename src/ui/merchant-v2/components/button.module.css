@@ -1,0 +1,99 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mv2-space-sm);
+  min-block-size: var(--mv2-touch-comfortable);
+  padding-inline: var(--mv2-space-lg);
+  padding-block: var(--mv2-space-md);
+  border: 1px solid transparent;
+  border-radius: var(--mv2-radius);
+  font-family: inherit;
+  font-size: var(--mv2-text-label);
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--mv2-duration-state) ease-out,
+    border-color var(--mv2-duration-state) ease-out,
+    color var(--mv2-duration-state) ease-out;
+}
+
+.button:focus-visible {
+  outline: 3px solid var(--mv2-focus);
+  outline-offset: 2px;
+}
+
+.button:disabled,
+.button[aria-disabled="true"] {
+  background: var(--mv2-disabled-bg);
+  color: var(--mv2-disabled-text);
+  border-color: transparent;
+  cursor: not-allowed;
+}
+
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.compact {
+  min-block-size: var(--mv2-touch-min);
+  padding-inline: var(--mv2-space-gutter);
+  padding-block: var(--mv2-space-sm);
+}
+
+.fullWidth {
+  inline-size: 100%;
+}
+
+.primary {
+  background: var(--mv2-primary);
+  color: var(--mv2-on-primary);
+}
+
+.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-primary-hover);
+}
+
+.primary:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-primary-pressed);
+}
+
+.secondary {
+  background: var(--mv2-secondary-bg);
+  color: var(--mv2-secondary-text);
+  border-color: var(--mv2-control-border);
+}
+
+.secondary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-secondary-hover);
+}
+
+.secondary:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-secondary-pressed);
+}
+
+.ghost {
+  background: transparent;
+  color: var(--mv2-link);
+}
+
+.ghost:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-surface-subtle);
+}
+
+.destructive {
+  background: var(--mv2-error-bg);
+  color: var(--mv2-error);
+  border-color: var(--mv2-error-border);
+}
+
+.destructive:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mv2-error);
+  color: light-dark(#ffffff, #192b50);
+  border-color: var(--mv2-error);
+}
+
+.destructive:focus-visible {
+  outline-color: var(--mv2-error);
+}

@@ -1,24 +1,29 @@
-import { conversationAvailability } from "@/shared/conversation-availability";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
 import { decodeHistoryCursor, decodeInboxCursor, encodeHistoryCursor } from "@/http/conversation-cursor";
 import { conversationsCopy } from "@/i18n/conversations";
 import { isLocale } from "@/i18n/locale";
-import { loadConversationRouteReadiness } from "@/modules/channels";
+import { merchantV2ConversationsCopy } from "@/i18n/merchant-v2-conversations";
 import { getMerchantProduct } from "@/modules/catalog";
+import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
 import { AppError, isMerchantWriter } from "@/modules/identity";
-import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { getMerchantOrder } from "@/modules/orders";
 import { getStoreSettings } from "@/modules/stores";
+import { conversationAvailability } from "@/shared/conversation-availability";
 import { ConversationBuyerIdentity } from "@/ui/conversation-buyer-identity";
 import { conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
-import { RouteReadinessPanel } from "@/ui/conversation-readiness";
-import { ConversationThread } from "@/ui/conversation-thread";
+import { MerchantIcon, MerchantNotice } from "@/ui/merchant-v2";
+import {
+  ConversationDisabledView,
+  ConversationThreadV2,
+  RouteReadinessPanelV2,
+} from "@/ui/merchant-v2/conversations";
+import convStyles from "@/ui/merchant-v2/conversations/conversations.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { toConversationDto, toMessageDto } from "../dto";
-import "../conversations.css";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +54,7 @@ export default async function MerchantConversationPage({
     `${conversationInboxHref(locale, storeId)}/${conversationId}${threadQuery.size ? `?${threadQuery}` : ""}`,
   );
   const copy = conversationsCopy[locale];
+  const v2Copy = merchantV2ConversationsCopy[locale];
   const db = database();
   const enabled = conversationsEnabled(storeId);
 
@@ -57,7 +63,8 @@ export default async function MerchantConversationPage({
   let storeStatus: "draft" | "active" | "suspended";
   try {
     const settings = await getStoreSettings(db, principal, storeId);
-    storeName = (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
+    storeName =
+      (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
       settings.settings.name;
     storeStatus = settings.access.storeStatus;
     canWrite = isMerchantWriter(settings.access.role);
@@ -70,17 +77,13 @@ export default async function MerchantConversationPage({
 
   if (!enabled) {
     return (
-      <div className="workspace-main">
-        <p>
-          <Link className="text-link workspace-back" href={backHref}>
-            {copy.detail.back}
-          </Link>
-        </p>
-        <section className="panel" aria-labelledby="conversation-disabled-title">
-          <h1 id="conversation-disabled-title">{copy.inbox.disabledTitle}</h1>
-          <p className="muted">{copy.inbox.disabledDetail}</p>
-        </section>
-      </div>
+      <ConversationDisabledView
+        locale={locale}
+        storeName={storeName}
+        backHref={backHref}
+        copy={copy}
+        v2Copy={v2Copy}
+      />
     );
   }
 
@@ -113,45 +116,105 @@ export default async function MerchantConversationPage({
   try {
     if (ref.kind === "product") {
       await getMerchantProduct(db, principal, storeId, ref.id);
-      contextLink = { href: `/${locale}/app/stores/${storeId}/products/${ref.id}`, label: copy.detail.viewProduct };
+      contextLink = {
+        href: `/${locale}/app/stores/${storeId}/products/${ref.id}`,
+        label: copy.detail.viewProduct,
+      };
     } else if (ref.kind === "order") {
       const order = await getMerchantOrder(db, principal, storeId, ref.id);
       if (order.buyerId === conversation.buyerId) {
-        contextLink = { href: `/${locale}/app/stores/${storeId}/orders/${ref.id}`, label: copy.detail.viewOrder };
+        contextLink = {
+          href: `/${locale}/app/stores/${storeId}/orders/${ref.id}`,
+          label: copy.detail.viewOrder,
+        };
       }
     }
   } catch (error) {
     if (error instanceof AppError && error.code === "membership_revoked") notFound();
-    if (!(error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code))) throw error;
+    if (!(error instanceof AppError && ["forbidden", "not_found", "invalid_input"].includes(error.code))) {
+      throw error;
+    }
   }
 
-  return (
-    <div className="workspace-main conversations-workspace" data-testid="conversation-detail">
-      <div className="section-heading store-heading">
-        <p>
-          <Link className="text-link workspace-back" href={backHref}>
-            {copy.detail.back}
-          </Link>
-        </p>
-        <div className="conversation-heading">
-          <div>
-            <h1><ConversationBuyerIdentity buyer={initialConversation} copy={copy} /></h1>
-            <p className="conversation-identity"><bdi>{storeName}</bdi> · {copy.detail.channel}</p>
-          </div>
-          <div className="conversation-commerce">
-            <bdi>{context}</bdi>
-            {contextLink ? <Link className="text-link" href={contextLink.href}>{contextLink.label}</Link> : null}
-          </div>
-        </div>
-      </div>
+  const contextMarker =
+    ref.kind === "product" ? "m38" : ref.kind === "order" ? "m39" : "m38-general";
 
-      {readiness.dashboardOnly ? <p className="form-notice" role="status">{copy.stagingDashboardOnly}</p> : null}
-      <ConversationThread
+  return (
+    <div
+      className={`workspace-main conversations-workspace ${convStyles.workspace} ${convStyles.threadPage}`}
+      data-testid="conversation-detail"
+      data-merchant-v2={`conversation-detail-${contextMarker}`}
+    >
+      <header className={convStyles.threadHeaderCompact}>
+        <div className={convStyles.threadHeaderTop}>
+          <Link
+            className={`text-link workspace-back ${convStyles.backIconLink}`}
+            href={backHref}
+            aria-label={copy.detail.back}
+            title={copy.detail.back}
+          >
+            <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={20} />
+          </Link>
+          <div className={convStyles.threadIdentity}>
+            <h1 className={convStyles.threadTitleCompact}>
+              <ConversationBuyerIdentity buyer={initialConversation} copy={copy} />
+            </h1>
+            <span className={convStyles.srOnly}>
+              {storeName} · {copy.detail.channel}
+            </span>
+          </div>
+          {ref.kind === "order" || ref.kind === "product" ? (
+            <details className={convStyles.contextNoteDisclosure} data-merchant-v2="thread-context-note">
+              <summary className={convStyles.contextNoteSummary} aria-label={v2Copy.contextDetailsToggle}>
+                <MerchantIcon name="info" size={16} />
+              </summary>
+              <div className={convStyles.contextNoteBody}>
+                <p className={convStyles.noteText}>
+                  {ref.kind === "order" ? v2Copy.orderConversationBoundary : v2Copy.snapshotPriceNote}
+                </p>
+                <p className={convStyles.noteText}>
+                  <bdi>{storeName}</bdi> · {copy.detail.channel}
+                </p>
+              </div>
+            </details>
+          ) : null}
+        </div>
+        <div className={convStyles.contextBarCompact} data-merchant-v2="conversation-context-bar">
+          <span className={convStyles.contextLabelCompact}>
+            <bdi>{context}</bdi>
+          </span>
+          {contextLink ? (
+            <Link
+              className={convStyles.contextActionLink}
+              href={contextLink.href}
+              data-merchant-v2="conversation-context-link"
+            >
+              <span>{contextLink.label}</span>
+              <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={14} />
+            </Link>
+          ) : null}
+        </div>
+      </header>
+
+      {readiness.dashboardOnly ? (
+        <MerchantNotice
+          className={convStyles.noticeIsolate}
+          tone="info"
+          icon="info"
+          role="status"
+          data-merchant-v2="thread-dashboard-only"
+        >
+          {copy.stagingDashboardOnly}
+        </MerchantNotice>
+      ) : null}
+
+      <ConversationThreadV2
         key={conversation.id}
         locale={locale}
         storeId={storeId}
         csrf={csrf}
         copy={copy}
+        v2Copy={v2Copy}
         initialConversation={initialConversation}
         initialMessages={initialMessages}
         initialNextCursor={initialNextCursor}
@@ -159,9 +222,21 @@ export default async function MerchantConversationPage({
         {...availability}
       />
 
-      <details className="conversation-route-details">
-        <summary>{copy.readiness.title}</summary>
-        <RouteReadinessPanel readiness={readiness} storeId={storeId} locale={locale} copy={copy} showBuyer />
+      <details className={convStyles.disclosure} data-merchant-v2="thread-readiness-disclosure">
+        <summary className={convStyles.disclosureSummary}>
+          <span>{copy.readiness.title}</span>
+          <MerchantIcon name={locale === "ar" ? "chevronStart" : "chevronEnd"} size={16} />
+        </summary>
+        <div className={convStyles.disclosureBody}>
+          <RouteReadinessPanelV2
+            readiness={readiness}
+            storeId={storeId}
+            locale={locale}
+            copy={copy}
+            v2Copy={v2Copy}
+            showBuyer
+          />
+        </div>
       </details>
     </div>
   );

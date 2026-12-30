@@ -63,6 +63,10 @@ if (catalogDatabaseUrl) {
       RENDER_GIT_COMMIT: "a".repeat(40),
       MEDIA_UPLOAD_MODE: "database-staging",
       MEDIA_STAGING_APPROVED: "true",
+      // Isolated synthetic pilot bot ID for M51 Smart eligibility browser verification only.
+      TELEGRAM_STOREFRONT_PILOT_BOT_IDS: "999999000001",
+      TELEGRAM_RICH_STOREFRONT_ENABLED: "true",
+      TELEGRAM_QUANTITY_WIDGET_ENABLED: "true",
       NOKMEL_E2E: "1",
     },
     reuseExistingServer: false,
@@ -100,6 +104,7 @@ if (conversationsDatabaseUrl) {
 
 export default defineConfig({
   testDir: "./tests/browser",
+  workers: conversationsDatabaseUrl ? 1 : undefined,
   use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:3100" },
   projects: [
     {

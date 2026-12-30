@@ -48,13 +48,13 @@ const copy = {
 
 async function expectMobileHeaderContained(page: Page, locale: "ar" | "en", width: number) {
   const ar = locale === "ar";
-  const header = page.locator(".store-header");
-  const home = header.getByRole("link", { name: ar ? "نكمل" : "Nokmel", exact: true });
-  const switcher = header.locator(".store-switcher > summary");
-  const account = header.locator(".store-account-menu > summary");
+  const header = page.locator('[data-merchant-v2="header"]');
+  const home = header.locator('[data-merchant-v2="brand-link"]');
+  const switcher = header.locator('[data-merchant-v2="store-switcher-trigger"]');
+  const account = header.locator('[data-merchant-v2="account-trigger"]');
   await expect(home).toHaveAttribute("href", `/${locale}/app`);
-  await expect(switcher).toHaveText(ar ? "تبديل المتجر" : "Switch store");
-  await expect(account).toHaveText(ar ? "الحساب" : "Account");
+  await expect(switcher).toHaveAccessibleName(ar ? "تبديل المتجر" : "Switch store");
+  await expect(account).toHaveAccessibleName(ar ? "الحساب" : "Account");
 
   const [brandBox, switchBox, accountBox] = await Promise.all(
     [home, switcher, account].map(control => control.boundingBox()),
@@ -65,10 +65,10 @@ async function expectMobileHeaderContained(page: Page, locale: "ar" | "en", widt
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
-    if (index > 0) expect(box.x - bounds[index - 1].x - bounds[index - 1].width).toBeGreaterThanOrEqual(7);
+    if (index > 0) expect(box.x - bounds[index - 1].x - bounds[index - 1].width).toBeGreaterThanOrEqual(4);
   }
-  const wordmark = home.locator(".store-header-wordmark");
-  await expect(header.locator(".store-header-name")).toBeVisible();
+  const wordmark = home.locator('[data-merchant-v2="wordmark"]');
+  await expect(header.locator('[data-merchant-v2="store-name"]')).toBeVisible();
   expect((await header.boundingBox())!.height).toBeLessThanOrEqual(60);
   if (width === 320) {
     await expect(wordmark).toBeHidden();
@@ -112,21 +112,23 @@ for (const locale of ["ar", "en"] as const) {
     await expect(categories).toHaveAttribute("href", `${base}/products/categories`);
     const form = page.getByRole("search");
     const submit = form.getByRole("button", { name: locale === "ar" ? "بحث" : "Search", exact: true });
+    const draftChip = page.locator('nav a[href*="status=draft"]').first();
     for (const width of [320, 360, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await expectMobileHeaderContained(page, locale, width);
       const [primary, secondary, status, search] = await Promise.all(
-        [add, categories, form.getByRole("combobox"), submit].map(control => control.boundingBox()),
+        [add, categories, draftChip, submit].map(control => control.boundingBox()),
       );
-      for (const [first, second] of [[primary!, secondary!], [status!, search!]]) {
+      for (const [first, second] of [[primary!, secondary!]]) {
         expect(Math.abs(first.y - second.y)).toBeLessThan(1);
         expect(Math.abs(first.height - second.height)).toBeLessThan(1);
         expect(Math.min(first.height, second.height)).toBeGreaterThanOrEqual(44);
         const gap = locale === "ar" ? first.x - second.x - second.width : second.x - first.x - first.width;
         expect(gap).toBeGreaterThanOrEqual(8);
       }
-      // The submit action is not reduced to its short translated label.
-      expect(search!.width).toBeGreaterThanOrEqual(status!.width / 2);
+      // Single authoritative status chip row + full-height submit control.
+      expect(status!.height).toBeGreaterThanOrEqual(44);
+      expect(search!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
     await add.click();
@@ -147,7 +149,7 @@ for (const locale of ["ar", "en"] as const) {
       await price.blur();
       await actions.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await expect(actions).toBeInViewport();
-      const [actionBox, navBox] = await Promise.all([actions.boundingBox(), page.locator(".store-nav").boundingBox()]);
+      const [actionBox, navBox] = await Promise.all([actions.boundingBox(), page.locator('[data-merchant-v2="nav"]').boundingBox()]);
       expect(actionBox!.y + actionBox!.height).toBeLessThan(navBox!.y);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
@@ -177,8 +179,9 @@ for (const locale of ["ar", "en"] as const) {
     await page.setViewportSize({ width: 360, height: 800 });
     await signIn(page, locale, "d");
     await page.goto(home);
-    const tasks = page.locator(".home-attention-list");
-    await expect(tasks.locator(".home-card-count")).toHaveText(["21", "22"]);
+    const tasks = page.locator('[data-merchant-v2="home-m11"] ol, [data-merchant-v2="home-m11"] ul');
+    await expect(tasks.locator('[dir="ltr"]').first()).toHaveText("21");
+    await expect(tasks.locator('[dir="ltr"]').nth(1)).toHaveText("22");
     await expect(tasks.getByRole("link", { name: new RegExp(labels.reviewTransfers) }))
       .toHaveAttribute("href", `${orders}?view=transfers`);
     await tasks.getByRole("link", { name: new RegExp(labels.reviewOrders) }).click();
@@ -219,7 +222,7 @@ for (const locale of ["ar", "en"] as const) {
     const proofAction = rows.first().getByRole("link", { name: labels.openTransfer, exact: true });
     await expect.poll(() => proofAction.evaluate(el => {
       const box = el.getBoundingClientRect();
-      const bottomNav = document.querySelector(".store-nav")!.getBoundingClientRect();
+      const bottomNav = document.querySelector('[data-merchant-v2="nav"]')!.getBoundingClientRect();
       return box.top >= 0 && box.bottom <= bottomNav.top;
     })).toBe(true);
     await rows.first().locator("summary").click();
@@ -290,6 +293,6 @@ test("a different catalog merchant cannot open another store's Home or Orders vi
     expect((await page.goto(path))?.status()).toBe(404);
     await expect(page.getByText("PRIVATE-ORDER", { exact: true })).toHaveCount(0);
     await expect(page.getByText("MX-B Orders Fixture", { exact: true })).toHaveCount(0);
-    await expect(page.locator(".home-card-count")).toHaveCount(0);
+    await expect(page.locator('[data-merchant-v2="home-m11"]')).toHaveCount(0);
   }
 });

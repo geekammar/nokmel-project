@@ -1,13 +1,11 @@
 import { redirect } from "next/navigation";
 import { database } from "@/db/client";
-import Link from "next/link";
 import type { Locale } from "@/i18n/locale";
 import { conversationsEnabled } from "@/modules/conversations";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { listStoresForMerchant } from "@/modules/stores";
-import { MerchantInstallAction } from "@/ui/merchant-platform";
-import { PageHeader } from "@/ui/page-header";
+import { AuthShellV2, StoreChooserV2, type ChooserStore } from "@/ui/merchant-v2/auth";
 import { pageCsrfToken, requireUserPage } from "../_lib/page-session";
 
 export async function MerchantStoreChooser({ locale, destination }: {
@@ -17,62 +15,52 @@ export async function MerchantStoreChooser({ locale, destination }: {
   const principal = await requireUserPage(locale, destination ? `/${locale}${path}` : undefined);
   const csrf = await pageCsrfToken(locale);
   const allStores = await listStoresForMerchant(database(), principal);
-  const stores = destination === "conversations" ? allStores.filter(store => conversationsEnabled(store.id)) : allStores;
-  function href(id: string) { return `/${locale}/app/stores/${id}${destination ? "/" + destination : ""}`; }
-  if (stores.length === 1) redirect(href(stores[0].id));
-  if (destination && !stores.length) redirect(`/${locale}/app`);
-  const destinationTitle = destination === "orders" ? (locale === "ar" ? "الطلبات" : "Orders")
-    : (locale === "ar" ? "المحادثات" : "Conversations");
+  const filteredStores = destination === "conversations"
+    ? allStores.filter((store) => conversationsEnabled(store.id))
+    : allStores;
+  function href(id: string) {
+    return `/${locale}/app/stores/${id}${destination ? "/" + destination : ""}`;
+  }
+  if (filteredStores.length === 1) redirect(href(filteredStores[0].id));
+  if (destination && !filteredStores.length) redirect(`/${locale}/app`);
+
+  const stores: ChooserStore[] = filteredStores.map((store) => ({
+    id: store.id,
+    name: store.name,
+    nameAr: store.nameAr,
+    nameEn: store.nameEn,
+    status: store.status,
+    role: store.role,
+    href: href(store.id),
+  }));
+
+  const other = locale === "ar" ? "en" : "ar";
   const copy = identityCopy[locale];
   const catalog = catalogCopy[locale];
 
   return (
-    <div className="shell auth-shell merchant-chooser">
-      <PageHeader
+    <AuthShellV2
+      locale={locale}
+      brand={copy.common.brand}
+      languageLabel={copy.common.language}
+      localeHref={`/${other}${path}`}
+      preserveHash={false}
+      wide
+      pageId={stores.length === 0 ? "m07-page" : "m06-page"}
+    >
+      <StoreChooserV2
         locale={locale}
-        path={path}
-        copy={copy.common}
-        errors={copy.errors}
+        destination={destination}
+        userEmail={principal.email}
         csrf={csrf}
         isAdmin={principal.isPlatformAdmin}
+        stores={stores}
+        showInstallAction={!destination && stores.some((store) => store.status === "active")}
+        copy={copy.app}
+        labels={copy.labels}
+        errors={copy.errors}
+        openLabel={catalog.common.open}
       />
-      <main className="app-main">
-        <div className="section-heading">
-          <h1>{destination ? destinationTitle : copy.app.title}</h1>
-          <p>{destination ? (locale === "ar" ? "اختر المتجر الذي تريد فتحه." : "Choose the store you want to open.") : copy.app.description}</p>
-        </div>
-        {stores.length === 0 ? (
-          <section className="panel empty-panel">
-            <h2>{copy.app.emptyTitle}</h2>
-            <p className="muted">{copy.app.emptyBody}</p>
-          </section>
-        ) : (
-          <ul className="store-grid">
-            {stores.map((store) => (
-              <li className="panel store-card" key={store.id}>
-                <div className="store-card-heading">
-                  <h2 dir="auto">{(locale === "ar" ? store.nameAr : store.nameEn) || store.name}</h2>
-                  <span className={`badge badge-${store.status}`}>
-                    {copy.labels.storeStatus[store.status]}
-                  </span>
-                </div>
-                <p className="muted">
-                  {copy.app.role}: {copy.labels.role[store.role]}
-                </p>
-                {store.status === "suspended" ? (
-                  <p className="badge badge-readonly">{copy.app.readOnly}</p>
-                ) : null}
-                <Link className="button button-secondary" href={href(store.id)}>
-                  {catalog.common.open}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        {!destination && stores.some(store => store.status === "active") ? (
-          <div className="merchant-install-entry"><MerchantInstallAction locale={locale} /></div>
-        ) : null}
-      </main>
-    </div>
+    </AuthShellV2>
   );
 }

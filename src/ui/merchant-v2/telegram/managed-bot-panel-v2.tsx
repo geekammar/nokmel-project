@@ -1,0 +1,624 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { Locale } from "@/i18n/locale";
+import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
+import {
+  ApiClientError,
+  canReloadSafely,
+  clearUncertainOperation,
+  getUncertainEpoch,
+  hasUncertainHoldId,
+  isUncertainTransportError,
+  postJson,
+  postReadOnlyManagedBotStatus,
+  subscribeUncertainOperations,
+} from "@/ui/api";
+import { errorMessage } from "@/ui/error-message";
+import { useMerchantOnline } from "@/ui/merchant-online";
+import { openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "@/ui/telegram-bot-link";
+import { MerchantIcon, MerchantNotice } from "../index";
+import type { ManagedBotAttemptDto } from "./types";
+import styles from "./telegram.module.css";
+
+const POLL_MS = 4_000;
+const STATUS_TIMEOUT_MS = 15_000;
+
+const labels = {
+  ar: {
+    storefront: "إنشاء بوت المتجر",
+    merchant: "إنشاء بوت مساعد التاجر",
+    open: "متابعة في Telegram",
+    waiting: "اضغط «بدء» في Telegram وأنشئ البوت بالاسم المقترح، ثم عد هنا.",
+    link: "فتح البوت وتأكيد الربط",
+    recover: "استكمال ربط البوت الموجود",
+    recoverMerchant: "استكمال ربط المساعد الموجود",
+    retryOpen: "لم يفتح Telegram؟",
+    accountHint: "أكد حساب Telegram:",
+    confirm: "افتح البوت واضغط بدء لإكمال الربط.",
+    created: "البوت جاهز للتأكيد",
+    createdMerchant: "المساعد جاهز للتأكيد",
+    expired: "لم يكتمل الربط.",
+    newAttempt: "إعادة المحاولة",
+    checking: "جارٍ التحقق من حالة الربط…",
+    checkFailed: "تعذّر التحقق من الربط.",
+    retryCheck: "أعد التحقق",
+  },
+  en: {
+    storefront: "Create storefront bot",
+    merchant: "Create Merchant Assistant",
+    open: "Continue in Telegram",
+    waiting: "Tap Start in Telegram, create the bot with the suggested username, then return here.",
+    link: "Open bot and verify",
+    recover: "Resume linking the existing bot",
+    recoverMerchant: "Resume linking the existing assistant",
+    retryOpen: "Telegram did not open?",
+    accountHint: "Confirm Telegram account:",
+    confirm: "Open the bot and tap Start to finish linking.",
+    created: "Bot ready to verify",
+    createdMerchant: "Assistant ready to verify",
+    expired: "Linking was not completed.",
+    newAttempt: "Try again",
+    checking: "Checking the link status…",
+    checkFailed: "Could not check the connection.",
+    retryCheck: "Check again",
+  },
+} as const;
+
+/**
+ * M74 / M75 / M76 / M79 — Rebuilt Managed Bot lifecycle panel.
+ * Reuses POST /api/stores/:storeId/managed-bots/:purpose verbatim.
+ * - Explicit start only (never auto-starts or auto-provisions on mount/reload/return/reconnect).
+ * - Semantic status read on mount, window focus, visibilitychange, reconnect, and bounded polling.
+ * - Offline blocks all mutations via useMerchantOnline().
+ * - Emits onAttemptChange so M73 Hub stays synchronized without page reloads.
+ */
+export function ManagedBotPanelV2({
+  storeId,
+  purpose,
+  csrf,
+  locale,
+  errors,
+  v2Copy,
+  onAttemptChange,
+}: {
+  storeId: string;
+  purpose: "storefront" | "merchant";
+  csrf: string;
+  locale: Locale;
+  errors: Record<string, string>;
+  v2Copy: MerchantV2TelegramCopy;
+  onAttemptChange?: (attempt: ManagedBotAttemptDto | null) => void;
+}) {
+  const router = useRouter();
+  const online = useMerchantOnline();
+  const copy = labels[locale];
+  const createdLabel = purpose === "merchant" ? copy.createdMerchant : copy.created;
+  const recoverLabel = purpose === "merchant" ? copy.recoverMerchant : copy.recover;
+  const endpoint = `/api/stores/${storeId}/managed-bots/${purpose}`;
+  const [attempt, setAttempt] = useState<ManagedBotAttemptDto | null>(null);
+  const [ready, setReady] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [recoveryUsername, setRecoveryUsername] = useState("");
+  const mutationRef = useRef(0);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(false);
+  const readRef = useRef<() => Promise<boolean>>(async () => false);
+  const onAttemptChangeRef = useRef(onAttemptChange);
+  const prevOnlineRef = useRef(online);
+
+  useEffect(() => {
+    onAttemptChangeRef.current = onAttemptChange;
+  }, [onAttemptChange]);
+
+  const applyAttempt = (next: ManagedBotAttemptDto | null) => {
+    setAttempt(next);
+    onAttemptChangeRef.current?.(next);
+  };
+
+  const stateRef = useRef({ attempt, expired });
+  const runPollRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    stateRef.current = { attempt, expired };
+    runPollRef.current();
+  }, [attempt, expired]);
+
+  // On reconnect: perform a read-only status check, never an auto-mutation.
+  useEffect(() => {
+    if (!prevOnlineRef.current && online && ready) {
+      void readRef.current();
+    }
+    prevOnlineRef.current = online;
+  }, [online, ready]);
+
+  useEffect(() => {
+    let disposed = false;
+    mountedRef.current = true;
+    let inflight = false;
+    let timer: number | undefined;
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    async function read(): Promise<boolean> {
+      if (disposed || inflight || busyRef.current) return false;
+      const fence = mutationRef.current;
+      inflight = true;
+      try {
+        // F-004: Verified strictly read-only (`start === false` performs zero DB writes
+        // and zero Telegram calls). Narrow helper prevents false pending warnings in M89.
+        const result = await postReadOnlyManagedBotStatus<{ attempt: ManagedBotAttemptDto | null }>(
+          storeId,
+          purpose,
+          { csrf, timeoutMs: STATUS_TIMEOUT_MS },
+        );
+        if (disposed || fence !== mutationRef.current) return false;
+        applyAttempt(result.attempt);
+        setExpired(false);
+        setError(null);
+        setCheckFailed(false);
+        return true;
+      } catch (caught) {
+        if (disposed || fence !== mutationRef.current) return false;
+        if (caught instanceof ApiClientError && caught.code === "forbidden") {
+          applyAttempt(null);
+          setExpired(false);
+        }
+        setCheckFailed(true);
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+        return false;
+      } finally {
+        inflight = false;
+      }
+    }
+    readRef.current = read;
+
+    function run() {
+      if (disposed) return;
+      clearTimer();
+      const live = stateRef.current.attempt;
+      if (
+        !live ||
+        live.expired ||
+        (!live.managerLink && !live.recoveryPending) ||
+        Date.parse(live.expiresAt) <= Date.now()
+      ) {
+        return;
+      }
+      timer = window.setTimeout(async () => {
+        if (disposed) return;
+        const latest = stateRef.current.attempt;
+        if (
+          !latest ||
+          latest.expired ||
+          (!latest.managerLink && !latest.recoveryPending) ||
+          Date.parse(latest.expiresAt) <= Date.now()
+        ) {
+          return;
+        }
+        if (document.visibilityState === "visible" && navigator.onLine) await read();
+        run();
+      }, POLL_MS);
+    }
+
+    runPollRef.current = run;
+
+    const resume = () => {
+      if (disposed || document.visibilityState !== "visible" || !navigator.onLine) return;
+      const live = stateRef.current.attempt;
+      if (!live || live.expired) {
+        void read();
+        return;
+      }
+      void read();
+      run();
+    };
+
+    void (async () => {
+      const ok = await read();
+      if (disposed) return;
+      setCheckFailed(!ok);
+      setReady(true);
+      run();
+    })();
+
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      disposed = true;
+      mountedRef.current = false;
+      mutationRef.current += 1;
+      runPollRef.current = () => {};
+      readRef.current = async () => false;
+      clearTimer();
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [csrf, endpoint, errors, purpose, storeId]);
+
+  useEffect(() => {
+    if (!attempt || attempt.expired || attempt.recover || attempt.botUsername) return;
+    const remaining = Date.parse(attempt.expiresAt) - Date.now();
+    const timer = window.setTimeout(() => {
+      if (stateRef.current.attempt?.id === attempt.id) {
+        void readRef.current();
+        setExpired(true);
+      }
+    }, Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [attempt]);
+
+  async function retryCheck() {
+    if (!online || busyRef.current) return;
+    setPending(true);
+    try {
+      await readRef.current();
+    } finally {
+      if (mountedRef.current) setPending(false);
+    }
+  }
+
+  const holdId = `managed-bot:${storeId}:${purpose}`;
+  const recoverHoldId = `managed-bot:${storeId}:${purpose}:recover`;
+  const [hasManagedHold, setHasManagedHold] = useState(
+    () => hasUncertainHoldId(holdId) || hasUncertainHoldId(recoverHoldId),
+  );
+
+  useEffect(() => {
+    const sync = () =>
+      setHasManagedHold(hasUncertainHoldId(holdId) || hasUncertainHoldId(recoverHoldId));
+    sync();
+    return subscribeUncertainOperations(sync);
+  }, [holdId, recoverHoldId]);
+
+  function dismissManagedHold() {
+    clearUncertainOperation(holdId);
+    clearUncertainOperation(recoverHoldId);
+    setError(null);
+    void readRef.current();
+  }
+
+  async function submit() {
+    if (!online || !ready || checkFailed || busyRef.current) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
+    setPending(true);
+    setError(null);
+    try {
+      if (attempt?.botUsername) {
+        const { deepLink } = await postJson<{ deepLink: string | null }>(
+          endpoint,
+          { action: "provision", attemptId: attempt.id },
+          {
+            csrf,
+            uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+          },
+        );
+        if (startEpoch !== getUncertainEpoch()) return;
+        clearUncertainOperation(holdId, startEpoch);
+        if (!mountedRef.current || fence !== mutationRef.current) return;
+        if (!deepLink || !openTelegramBot(deepLink)) {
+          // Never force a full-document reload over any pending write or unresolved
+          // hold (this store or another store). Read current status, and refresh
+          // server props via router.refresh() only when no other work is active.
+          if (canReloadSafely(storeId)) router.refresh();
+          void readRef.current();
+        }
+        return;
+      }
+      const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
+        endpoint,
+        { action: "start" },
+        {
+          csrf,
+          uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
+        },
+      );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId, startEpoch);
+      if (!mountedRef.current || fence !== mutationRef.current) return;
+      setExpired(false);
+      applyAttempt(result.attempt);
+      openNewManagedBotAttempt(result.attempt.managerLink);
+    } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId, startEpoch);
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPending(false);
+    }
+  }
+
+  async function recoverExisting() {
+    if (!online || !attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
+    setPending(true);
+    setError(null);
+    try {
+      const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
+        endpoint,
+        {
+          action: "recover-existing",
+          attemptId: attempt.id,
+          username: recoveryUsername,
+        },
+        {
+          csrf,
+          uncertainHold: { id: recoverHoldId, scope: storeId, domain: "telegram" },
+        },
+      );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(recoverHoldId, startEpoch);
+      if (!mountedRef.current || fence !== mutationRef.current) return;
+      setExpired(false);
+      applyAttempt(result.attempt);
+      setRecoveryUsername("");
+    } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      if (!isUncertainTransportError(caught)) clearUncertainOperation(recoverHoldId, startEpoch);
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPending(false);
+    }
+  }
+
+  const managerHref = attempt?.managerLink ? telegramBotHref(attempt.managerLink) : null;
+  const serverExpired = attempt?.expired === true;
+  const showExpired = serverExpired || (expired && !attempt);
+
+  return (
+    <div
+      className={`channel-state ${styles.stateStack}`}
+      aria-live="polite"
+      data-merchant-v2={`managed-bot-${purpose}`}
+    >
+      {attempt?.recoveryPending && !attempt.expired && !checkFailed ? (
+        <div className={styles.stateStack} data-merchant-v2="m76-recovery-pending">
+          <p className={styles.assistantIdentity} dir="ltr">
+            @{attempt.recoveryUsername}
+          </p>
+          <MerchantNotice className={styles.noticeIsolate} tone="info" icon="info">
+            {v2Copy.recoveryPendingNote}
+          </MerchantNotice>
+          <div className={styles.actionRow}>
+            <button
+              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+              type="button"
+              disabled={!online || pending}
+              onClick={retryCheck}
+            >
+              <MerchantIcon name="refresh" size={16} />
+              <span>{copy.retryCheck}</span>
+            </button>
+          </div>
+        </div>
+      ) : attempt?.managerLink && !checkFailed && !attempt.expired ? (
+        <div className={styles.stateStack} data-merchant-v2={`m75-waiting-${purpose}`}>
+          <ol className={styles.stepsList}>
+            <li className={styles.stepItem}>
+              <span className={styles.stepNum} dir="ltr">1</span>
+              <span>{v2Copy.stepCreate}</span>
+            </li>
+            <li className={styles.stepItem}>
+              <span className={styles.stepNum} dir="ltr">2</span>
+              <span>{v2Copy.stepStart}</span>
+            </li>
+            <li className={styles.stepItem}>
+              <span className={styles.stepNum} dir="ltr">3</span>
+              <span>{v2Copy.stepConfirm}</span>
+            </li>
+          </ol>
+          <p className={`form-note ${styles.bodyText}`} role="status">
+            {copy.waiting}
+          </p>
+          <div className={styles.actionRow}>
+            <button
+              type="button"
+              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+              disabled={!online || pending}
+              onClick={retryCheck}
+            >
+              <MerchantIcon name="refresh" size={16} />
+              <span>{copy.retryCheck}</span>
+            </button>
+            {managerHref?.startsWith("intent:") ? (
+              <details key={attempt.id} className={styles.disclosure}>
+                <summary className={styles.disclosureSummary}>{copy.retryOpen}</summary>
+                <a
+                  className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary} ${styles.disclosureDirectAction}`}
+                  href={managerHref}
+                  rel="noreferrer"
+                >
+                  <MerchantIcon name="externalLink" size={16} />
+                  <span>{copy.open}</span>
+                </a>
+              </details>
+            ) : managerHref ? (
+              <a
+                className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
+                href={managerHref}
+                target={purpose === "storefront" ? "_blank" : undefined}
+                rel="noreferrer"
+              >
+                <MerchantIcon name="externalLink" size={16} />
+                <span>{copy.open}</span>
+              </a>
+            ) : (
+              <p className={`form-error ${styles.fieldError}`} role="alert">
+                {copy.checkFailed}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className={styles.stateStack}>
+          {attempt?.botUsername ? (
+            <div className={styles.stateStack} data-merchant-v2={`m75-ready-confirm-${purpose}`}>
+              <p
+                className={`form-success ${styles.legacyNoticeOverride}`}
+                data-tone="success"
+              >
+                {createdLabel} <span dir="ltr">@{attempt.botUsername}</span>
+              </p>
+              <p className={`form-note ${styles.mutedText}`}>{copy.confirm}</p>
+              <p className={`form-note ${styles.mutedText}`}>
+                {copy.accountHint}{" "}
+                <bdi>{attempt.telegramUsername ? `@${attempt.telegramUsername}` : attempt.telegramUserId}</bdi>
+              </p>
+            </div>
+          ) : null}
+          {showExpired ? (
+            <div className={styles.stateStack}>
+              <p
+                className={`form-error ${styles.legacyNoticeOverride}`}
+                data-tone="error"
+              >
+                {copy.expired}
+              </p>
+              {attempt?.canRecover ? (
+                <p className={`form-note ${styles.mutedText}`}>{v2Copy.recoveryExpiredHint}</p>
+              ) : null}
+            </div>
+          ) : null}
+          {!ready ? (
+            <p
+              className={`form-note ${styles.mutedText}`}
+              id={`managed-${purpose}-checking`}
+              role="status"
+              aria-busy="true"
+            >
+              {copy.checking}
+            </p>
+          ) : null}
+          {ready && checkFailed ? (
+            <div className={styles.stateStack}>
+              <p className={`form-note ${styles.mutedText}`}>{copy.checkFailed}</p>
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                  disabled={!online || pending}
+                  aria-busy={pending ? true : undefined}
+                  onClick={retryCheck}
+                >
+                  <MerchantIcon name="refresh" size={16} />
+                  <span>{copy.retryCheck}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.stateStack}>
+              {!attempt?.botUsername && !showExpired ? (
+                <p className={styles.mutedText}>{v2Copy.managedFlowNote}</p>
+              ) : null}
+              <div className={styles.actionRow}>
+                <button
+                  type="button"
+                  className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
+                  disabled={!online || !ready || pending}
+                  aria-busy={!ready || pending ? true : undefined}
+                  aria-describedby={!ready ? `managed-${purpose}-checking` : undefined}
+                  onClick={submit}
+                >
+                  {attempt?.botUsername
+                    ? attempt.recover
+                      ? recoverLabel
+                      : copy.link
+                    : showExpired
+                      ? copy.newAttempt
+                      : copy[purpose]}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
+        <details className={styles.disclosure} data-merchant-v2="m76-recover-existing">
+          <summary className={styles.disclosureSummary}>{v2Copy.recoveryTitle}</summary>
+          <div className={styles.disclosureBody}>
+            <p className={styles.mutedText}>{v2Copy.recoveryIntro}</p>
+            <div className={styles.field}>
+              <label className={`form-note ${styles.fieldLabel}`} htmlFor={`${purpose}-recovery-username`}>
+                {locale === "ar" ? "اسم المستخدم الحالي للبوت" : "Current bot username"}
+              </label>
+              <input
+                id={`${purpose}-recovery-username`}
+                className={styles.input}
+                dir="ltr"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                disabled={!online || pending}
+                value={recoveryUsername}
+                onChange={(event) => setRecoveryUsername(event.target.value)}
+                placeholder={v2Copy.recoveryUsernamePlaceholder}
+              />
+            </div>
+            <div className={styles.actionRow}>
+              <button
+                className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                type="button"
+                disabled={!online || pending || !recoveryUsername.trim()}
+                onClick={recoverExisting}
+              >
+                {v2Copy.recoveryAction}
+              </button>
+            </div>
+          </div>
+        </details>
+      ) : null}
+
+      {hasManagedHold ? (
+        <MerchantNotice
+          className={styles.noticeIsolate}
+          tone="warning"
+          icon="warning"
+          data-merchant-v2="managed-bot-recovery"
+        >
+          <div className={styles.actionRow}>
+            <span>
+              {locale === "ar"
+                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة الحالية أو تجاهل التحذير."
+                : "The previous bot request was not confirmed. Check status or dismiss this warning."}
+            </span>
+            <button
+              type="button"
+              className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+              disabled={pending}
+              onClick={dismissManagedHold}
+              data-merchant-v2="managed-bot-recovery-dismiss"
+            >
+              {locale === "ar" ? "تجاهل التحذير وتحديث الحالة" : "Dismiss & check status"}
+            </button>
+          </div>
+        </MerchantNotice>
+      ) : null}
+
+      {error ? (
+        <p className={`form-error ${styles.legacyNoticeOverride}`} data-tone="error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

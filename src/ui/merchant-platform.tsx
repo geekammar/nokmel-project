@@ -1,54 +1,45 @@
 "use client";
 
 import {
-  createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import styles from "./merchant-platform.module.css";
 import { appearanceChanged, appearanceStorageKey } from "./appearance-preference";
 import { useMerchantOnline } from "./merchant-online";
-import { checkMerchantResume } from "./merchant-resume";
+import { checkMerchantResume, merchantScopeFromPath } from "./merchant-resume";
 import { redactMerchantTabDrafts } from "./merchant-tab-privacy";
-import { hasPendingStoreWrite, readCookie } from "./api";
+import {
+  clearAllUncertainOperations,
+  getOtherScopeHoldSignature,
+  hasOtherScopeUncertainOperation,
+  hasPendingStoreWrite,
+  hasUncertainOperation,
+  readCookie,
+} from "./api";
 import { CSRF_COOKIE } from "@/shared/cookies";
 import type { Locale } from "@/i18n/locale";
+import "./merchant-v2/tokens.css";
+import {
+  MerchantInstallPanelV2,
+  PlatformStatusBannerV2,
+  ResumeShieldV2,
+  SafeUpdateSheetV2,
+  type InstallMode,
+  type ResumeState,
+} from "./merchant-v2/platform";
 
-type InstallEvent = Event & { prompt(): Promise<unknown> };
-type InstallMode = "unavailable" | "manual" | "ios" | "native" | "installed";
-type ResumeState = "ready" | "checking" | "offline" | "unverified";
-const Install = createContext<{ mode: InstallMode; prompt(): Promise<void> } | null>(null);
-const labels = {
-  ar: {
-    install: "تثبيت لوحة التاجر", help: "طريقة التثبيت على الهاتف",
-    manual: "افتح قائمة المتصفح واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية» إذا كان الخيار متاحًا. لو فتحت اللوحة من تيليجرام ولم تجد الخيار، افتح الرابط في متصفح هاتفك. التثبيت اختياري.",
-    ios: "افتح الرابط في Safari، ثم اضغط «مشاركة» واختر «إضافة إلى الشاشة الرئيسية» إن كان الخيار متاحًا.",
-    offline: "أنت غير متصل. انتظر عودة الاتصال قبل الحفظ أو الإرسال.",
-    restored: "عاد الاتصال. راجع حالة أي عملية لم تتأكد نتيجتها قبل تكرارها.",
-    update: "يتوفر إصدار آخر من اللوحة. أكمل عملك واحفظه قبل إعادة الفتح.",
-    reopen: "إعادة فتح اللوحة", confirmReopen: "إعادة فتح اللوحة الآن؟ ستفقد أي تعديلات لم تحفظها.",
-    waiting: "انتظر حتى تعرف نتيجة الحفظ أو الإرسال قبل إعادة فتح اللوحة.",
-    dismiss: "إغلاق",
-    checking: "جارٍ التأكد من إمكانية الوصول للمتجر.",
-    resumeOffline: "اتصل بالإنترنت للعودة إلى اللوحة. لم تُرسل تغييراتك غير المحفوظة تلقائيًا.",
-    unverified: "تعذّر التأكد من إمكانية الوصول للمتجر. تعديلاتك ما زالت موجودة في هذا التبويب.",
-    retry: "حاول مرة أخرى",
-  },
-  en: {
-    install: "Install merchant dashboard", help: "How to install on your phone",
-    manual: "In your browser menu, choose Install app or Add to Home Screen if available. If you opened the dashboard in Telegram and don’t see the option, open the link in your phone’s browser. Installing is optional.",
-    ios: "Open the link in Safari, tap Share, then choose Add to Home Screen if available.",
-    offline: "You’re offline. Wait for a connection before saving or sending.",
-    restored: "Back online. Check the status of any unconfirmed action before trying it again.",
-    update: "The dashboard version has changed. Finish and save your work before reopening it.",
-    reopen: "Reopen dashboard", confirmReopen: "Reopen now? Changes you haven’t saved will be lost.",
-    waiting: "Wait for the current save or send to finish before reopening the dashboard.",
-    dismiss: "Dismiss",
-    checking: "Checking your access to the store.",
-    resumeOffline: "Reconnect to return to the dashboard. Unsaved changes are not sent automatically.",
-    unverified: "Couldn’t verify access. Your changes are still in this tab.",
-    retry: "Try again",
-  },
-} as const;
+type InstallEvent = Event & {
+  prompt(): Promise<unknown>;
+  userChoice?: Promise<{ outcome?: "accepted" | "dismissed" }>;
+};
+
+const Install = createContext<{
+  mode: InstallMode;
+  dismissed: boolean;
+  prompt(): Promise<void>;
+} | null>(null);
 
 function isAppleMobile() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -62,20 +53,61 @@ function fallbackMode(): InstallMode {
   return isAppleMobile() ? "ios" : "manual";
 }
 
+type RevisionState =
+  | { status: "unchecked" }
+  | { status: "known"; sha: string }
+  | { status: "unknown" };
+
 export function MerchantPlatform({ locale, revision, children }: { locale: Locale; revision: string | null; children: ReactNode }) {
+  const pathname = usePathname();
+  const currentScope = merchantScopeFromPath(pathname ?? "")?.storeId ?? null;
+  const currentScopeRef = useRef<string | null>(currentScope);
   const retryAccess = useRef<() => void>(() => {});
   const workspace = useRef<HTMLDivElement>(null);
   const prompt = useRef<InstallEvent | null>(null);
+  const updateTriggerRef = useRef<HTMLElement | null>(null);
   const [mode, setMode] = useState<InstallMode>("unavailable");
+  const [installDismissed, setInstallDismissed] = useState(false);
   const online = useMerchantOnline();
   // An RSC refresh after a rollout must not discard in-progress work. Offer a
   // fresh document only on explicit user action; the same check covers rollback.
+  // Explicitly separate "unchecked", "known", and "unknown" so a failed /healthz
+  // check never keeps presenting a stale revision as current server truth.
   const [openedRevision] = useState(revision);
-  const [serverRevision, setServerRevision] = useState<string | null>(null);
-  const updateAvailable = !!openedRevision && (serverRevision ?? revision) !== openedRevision;
+  const [revisionState, setRevisionState] = useState<RevisionState>({ status: "unchecked" });
+  const [dismissedRevision, setDismissedRevision] = useState<string | null>(null);
+  const [updateSheetOpen, setUpdateSheetOpen] = useState(false);
+  const [sheetRevision, setSheetRevision] = useState<string | null>(null);
+  const sheetRevisionRef = useRef<string | null>(null);
+  const activeServerRevision =
+    revisionState.status === "known"
+      ? revisionState.sha
+      : revisionState.status === "unchecked"
+        ? revision
+        : null;
+  const revisionChanged = Boolean(
+    openedRevision && activeServerRevision && activeServerRevision !== openedRevision,
+  );
+  const updateAvailable = revisionChanged && activeServerRevision !== dismissedRevision;
   const [reconnected, setReconnected] = useState(false);
   const [resumeState, setResumeState] = useState<ResumeState>("ready");
-  const copy = labels[locale];
+  const resumeStateRef = useRef<ResumeState>("ready");
+  const isSheetVisible =
+    updateSheetOpen &&
+    resumeState === "ready" &&
+    updateAvailable &&
+    sheetRevision !== null &&
+    sheetRevision === activeServerRevision;
+
+  useEffect(() => {
+    currentScopeRef.current = currentScope;
+  }, [currentScope]);
+  useEffect(() => {
+    sheetRevisionRef.current = sheetRevision;
+  }, [sheetRevision]);
+  useEffect(() => {
+    resumeStateRef.current = resumeState;
+  }, [resumeState]);
 
   // The localized root may replace its html attributes during a client-side
   // language switch without executing the initial document restoration script.
@@ -105,7 +137,11 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       prompt.current = install;
       setMode("native");
     };
-    const installed = () => { prompt.current = null; setMode("installed"); };
+    const installed = () => {
+      prompt.current = null;
+      setInstallDismissed(false);
+      setMode("installed");
+    };
     update();
     window.addEventListener("beforeinstallprompt", capture);
     window.addEventListener("appinstalled", installed);
@@ -138,8 +174,11 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
         // the mounted form: its draft/operation state remains in memory.
         if (next !== "ready") {
           for (const dialog of view.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
+          setUpdateSheetOpen(false);
+          setSheetRevision(null);
         }
       }
+      resumeStateRef.current = next;
       setResumeState(next);
     };
     const stopCheck = () => {
@@ -152,6 +191,11 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       if (reauthorizing) return;
       stopCheck();
       redactMerchantTabDrafts();
+      // Security-driven reauthorization takes precedence over voluntary
+      // recovery holds; clear memory-only holds before reloading document.
+      clearAllUncertainOperations();
+      setUpdateSheetOpen(false);
+      setSheetRevision(null);
       if (!navigator.onLine) {
         changeState("offline");
         return;
@@ -198,7 +242,21 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
           retryPath = true;
           return;
         }
-        if (result.revision) setServerRevision(result.revision);
+        if (result.revision) {
+          setRevisionState({ status: "known", sha: result.revision });
+          if (sheetRevisionRef.current && sheetRevisionRef.current !== result.revision) {
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }
+          if (openedRevision && result.revision === openedRevision) {
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }
+        } else {
+          setRevisionState({ status: "unknown" });
+          setUpdateSheetOpen(false);
+          setSheetRevision(null);
+        }
         if (result.access === "denied") {
           reauthorizeDocument();
           return;
@@ -253,40 +311,99 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     if (!event) return;
     prompt.current = null; // One browser event can only be consumed once.
     setMode(fallbackMode());
-    try { await event.prompt(); } catch { /* Browser help remains available. */ }
+    try {
+      await event.prompt();
+      const choice = await event.userChoice;
+      if (choice?.outcome === "dismissed") setInstallDismissed(true);
+    } catch {
+      /* Browser help remains available. */
+    }
     // Only appinstalled/standalone are positive installation signals.
   }
 
-  return <Install.Provider value={{ mode, prompt: askToInstall }}>
-    {resumeState === "ready" && (!online || reconnected || updateAvailable) ? <aside className={styles.notice} role="status" aria-live="polite">
-      {!online ? copy.offline : updateAvailable ? <>{copy.update}{" "}
-        <button type="button" className="button button-secondary" onClick={() => {
-          if (hasPendingStoreWrite()) { window.alert(copy.waiting); return; }
-          if (window.confirm(copy.confirmReopen)) window.location.reload();
-        }}>{copy.reopen}</button>
-      </> : <>{copy.restored}{" "}
-        <button type="button" className="button button-secondary" onClick={() => setReconnected(false)}>{copy.dismiss}</button>
-      </>}
-    </aside> : null}
-    {resumeState !== "ready" ? <section className={styles.access} role="status">
-      <p>{resumeState === "checking" ? copy.checking : resumeState === "offline" ? copy.resumeOffline : copy.unverified}</p>
-      {resumeState !== "checking" ? <button type="button" className="button button-secondary" disabled={!online}
-        onClick={() => retryAccess.current()}>{copy.retry}</button> : null}
-    </section> : null}
-    <div className={styles.workspace} ref={workspace}>{children}</div>
-  </Install.Provider>;
+  function openUpdateSheet() {
+    if (!online || resumeStateRef.current !== "ready" || !updateAvailable || !activeServerRevision) return;
+    if (document.activeElement instanceof HTMLElement) {
+      updateTriggerRef.current = document.activeElement;
+    }
+    setSheetRevision(activeServerRevision);
+    setUpdateSheetOpen(true);
+  }
+
+  function closeUpdateSheet() {
+    setUpdateSheetOpen(false);
+    setSheetRevision(null);
+    const trigger = updateTriggerRef.current;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus());
+    }
+  }
+
+  function handleConfirmReload(ackedOtherScopeSignature?: string) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (resumeStateRef.current !== "ready") return;
+    if (hasPendingStoreWrite()) return;
+    if (hasUncertainOperation(currentScopeRef.current)) return;
+    if (
+      hasOtherScopeUncertainOperation(currentScopeRef.current) &&
+      ackedOtherScopeSignature !== getOtherScopeHoldSignature(currentScopeRef.current)
+    ) {
+      return;
+    }
+    setUpdateSheetOpen(false);
+    setSheetRevision(null);
+    window.location.reload();
+  }
+
+  return (
+    <Install.Provider value={{ mode, dismissed: installDismissed, prompt: askToInstall }}>
+      {resumeState === "ready" ? (
+        <PlatformStatusBannerV2
+          locale={locale}
+          online={online}
+          updateAvailable={updateAvailable}
+          reconnected={reconnected}
+          onOpenUpdate={openUpdateSheet}
+          onDeferUpdate={() => {
+            setDismissedRevision(activeServerRevision);
+            setUpdateSheetOpen(false);
+            setSheetRevision(null);
+          }}
+          onDismissReconnected={() => setReconnected(false)}
+        />
+      ) : null}
+      <SafeUpdateSheetV2
+        locale={locale}
+        open={isSheetVisible}
+        online={online}
+        resumeReady={resumeState === "ready"}
+        scope={currentScope}
+        onClose={closeUpdateSheet}
+        onConfirmReload={handleConfirmReload}
+      />
+      {resumeState !== "ready" ? (
+        <ResumeShieldV2
+          locale={locale}
+          state={resumeState}
+          online={online}
+          onRetry={() => retryAccess.current()}
+        />
+      ) : null}
+      <div className={styles.workspace} ref={workspace}>{children}</div>
+    </Install.Provider>
+  );
 }
 
-/** Account menu only: no nag, first-order interruption or install tracking. */
+/** Account menu / Store chooser only: no nag, first-order interruption or install tracking. */
 export function MerchantInstallAction({ locale }: { locale: Locale }) {
   const install = useContext(Install);
-  const [open, setOpen] = useState(false);
-  const helpId = useId();
-  if (!install || install.mode === "installed" || install.mode === "unavailable") return null;
-  const copy = labels[locale];
-  if (install.mode === "native") return <button type="button" className="button button-secondary" onClick={install.prompt}>{copy.install}</button>;
-  return <div>
-    <button type="button" className="button button-secondary" aria-expanded={open} aria-controls={helpId} onClick={() => setOpen(!open)}>{copy.help}</button>
-    <p hidden={!open} id={helpId}>{install.mode === "ios" ? copy.ios : copy.manual}</p>
-  </div>;
+  if (!install) return null;
+  return (
+    <MerchantInstallPanelV2
+      locale={locale}
+      mode={install.mode}
+      dismissed={install.dismissed}
+      onPromptNative={install.prompt}
+    />
+  );
 }

@@ -130,6 +130,7 @@ export async function uploadMediaFile({
   timeoutMs?: number;
 }): Promise<string> {
   const dataBase64 = await toBase64(file);
+  const resolvedKey = operationKey ?? crypto.randomUUID();
   onSending?.();
   const result = await postJson<UploadResult>(
     `/api/stores/${storeId}/media`,
@@ -138,9 +139,17 @@ export async function uploadMediaFile({
       filename: file.name,
       contentType: file.type,
       dataBase64,
-      operationKey: operationKey ?? crypto.randomUUID(),
+      operationKey: resolvedKey,
     },
-    { csrf, timeoutMs },
+    {
+      csrf,
+      timeoutMs,
+      uncertainHold: {
+        id: `media:${storeId}:${kind}:${resolvedKey}`,
+        scope: storeId,
+        domain: "media_upload",
+      },
+    },
   );
   return result.media.id;
 }

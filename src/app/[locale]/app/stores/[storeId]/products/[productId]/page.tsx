@@ -1,16 +1,21 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { isLocale } from "@/i18n/locale";
 import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
+import { isLocale } from "@/i18n/locale";
+import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { getMerchantProduct, listCategories } from "@/modules/catalog";
-import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
-import { mediaUploadsEnabled } from "@/modules/media";
+import { loadSalesSettings } from "@/modules/checkout";
 import { isMerchantWriter } from "@/modules/identity";
+import { sumActiveReservations } from "@/modules/inventory";
+import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
-import { ProductEditForm } from "@/ui/product-edit-form";
+import { MerchantIcon, MerchantPageHeading } from "@/ui/merchant-v2";
+import { ProductEditView } from "@/ui/merchant-v2/catalog";
+import catalogStyles from "@/ui/merchant-v2/catalog/catalog.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
+import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
 import { catalogListLocation, parseCatalogListContext } from "../navigation";
 
 export const dynamic = "force-dynamic";
@@ -35,18 +40,21 @@ export default async function ProductEditPage({
   let categories;
   let settings;
   let salesProcess;
+  let salesStatus;
   try {
-    const [productResult, categoryRows, storeSettings, sales] = await Promise.all([
+    const [productResult, categoryRows, storeSettings, sales, checkoutSales] = await Promise.all([
       getMerchantProduct(db, principal, storeId, productId),
       listCategories(db, principal, storeId),
       getStoreSettings(db, principal, storeId),
       getSalesProcessSettings(db, principal, storeId),
+      loadSalesSettings(db, storeId),
     ]);
     product = productResult.product;
     access = productResult.access;
     categories = categoryRows;
     settings = storeSettings.settings;
     salesProcess = sales;
+    salesStatus = checkoutSales;
   } catch (error) {
     if (isStoreRouteUnavailable(error)) {
       notFound();
@@ -55,31 +63,54 @@ export default async function ProductEditPage({
   }
 
   const copy = catalogCopy[locale];
+  const v2Copy = merchantV2CatalogCopy[locale];
   const identity = identityCopy[locale];
+  const storeStatus: "draft" | "active" | "paused" | "suspended" =
+    access.storeStatus === "active" && !salesStatus.orderIntakeEnabled
+      ? "paused"
+      : access.storeStatus;
+
+  // Reuse the exact domain reservation helper used by getBuyerProduct (authorized above).
+  let reservedQuantity: number | null = null;
+  let availableQuantity: number | null = null;
+  if (salesProcess.inventoryTrackingEnabled) {
+    const reservedMap = await sumActiveReservations(db, access.storeId, [product.skuId]);
+    reservedQuantity = reservedMap.get(product.skuId) ?? 0;
+    availableQuantity = Math.max(0, product.onHand - reservedQuantity);
+  }
 
   return (
-    <div className="workspace-main">
-      <div className="section-heading store-heading">
-        <Link
-          className="text-link workspace-back"
-          href={catalogListLocation(productsHref, listContext)}
-        >
-          {copy.products.backToProducts}
-        </Link>
-        <h1><bdi lang={product.nameLocale ?? undefined} dir="auto">{locale === "ar" ? product.nameAr : product.nameEn}</bdi></h1>
-      </div>
-      <ProductEditForm
+    <div className={catalogStyles.stack}>
+      <Link className={`${catalogStyles.backLink} workspace-back`} href={catalogListLocation(productsHref, listContext)}>
+        <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
+        <span>{copy.products.backToProducts}</span>
+      </Link>
+
+      <MerchantPageHeading
+        title={
+          <bdi lang={product.nameLocale ?? undefined} dir="auto">
+            {locale === "ar" ? product.nameAr : product.nameEn}
+          </bdi>
+        }
+        description={copy.product.description}
+      />
+
+      <ProductEditView
         key={product.id}
         mediaAvailable={mediaUploadsEnabled(storeId)}
         trackingEnabled={salesProcess.inventoryTrackingEnabled}
+        reservedQuantity={reservedQuantity}
+        availableQuantity={availableQuantity}
         primaryLocale={settings.defaultLocale}
         storeId={storeId}
+        storeStatus={storeStatus}
         locale={locale}
         product={product}
         categories={categories}
         csrf={csrf}
         currency={settings.currency}
         copy={copy.product}
+        v2Copy={v2Copy}
         common={copy.common}
         categoryCopy={copy.categories}
         categoryAction={copy.products}

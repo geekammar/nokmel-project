@@ -1,8 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 import { isLocale } from "@/i18n/locale";
 import { identityCopy } from "@/i18n/identity";
-import { LoginForm } from "@/ui/login-form";
-import { PageHeader } from "@/ui/page-header";
+import { AuthShellV2, LoginFormV2 } from "@/ui/merchant-v2/auth";
+import authStyles from "@/ui/merchant-v2/auth/auth.module.css";
 import { assertFounderReturnPath, assertReturnPath } from "@/http/return-path";
 import { optionalPageSession } from "../_lib/page-session";
 
@@ -25,16 +25,26 @@ export default async function LoginPage({ params, searchParams }: PageProps<"/[l
   const localizedReturn = returnTo ? `/${other}${returnTo.slice(3)}` : null;
   const localeHref = `/${other}/login${localizedReturn ? `?next=${encodeURIComponent(localizedReturn)}` : ""}`;
   const copy = identityCopy[locale];
+
   return (
-    <div className="shell auth-shell">
-      <PageHeader locale={locale} path="/login" localeHref={localeHref} copy={copy.common} />
-      <main className="auth-main">
-        <div className="auth-intro">
-          <h1>{copy.login.title}</h1>
-          <p>{copy.login.description}</p>
-        </div>
-        <LoginForm locale={locale} copy={copy.login} errors={copy.errors} returnTo={returnTo} />
-      </main>
-    </div>
+    <AuthShellV2
+      locale={locale}
+      brand={copy.common.brand}
+      languageLabel={copy.common.language}
+      localeHref={localeHref}
+      preserveHash={false}
+      pageId={returnTo ? "m08-login-page" : "m01-login-page"}
+    >
+      <div className={authStyles.intro}>
+        <h1 className={authStyles.title}>{copy.login.title}</h1>
+        <p className={authStyles.description}>{copy.login.description}</p>
+      </div>
+      <LoginFormV2
+        locale={locale}
+        copy={copy.login}
+        errors={copy.errors}
+        returnTo={returnTo}
+      />
+    </AuthShellV2>
   );
 }

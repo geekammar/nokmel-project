@@ -337,7 +337,7 @@ test("cancellation with a lost response reads the order instead of cancelling tw
     await expect(outcome.getByRole("alert")).toContainText("لم تتأكد");
     await captureUncertainOrder(page, info, "ar");
     await expect(page.locator("#order-action-detail")).toBeDisabled();
-    await expect(page.getByRole("button", { name: labels.ar.accept, exact: true })).toBeDisabled();
+    await expect(page.locator('[data-merchant-v2="order-primary-cta"]')).toBeDisabled();
     await outcome.getByRole("button", { name: "تحقّق من حالة الطلب" }).click();
     await expect(outcome.getByRole("alert")).toContainText("تغيّرت حالة الطلب");
     await expect(page.locator(".badge-order-cancelled")).toBeVisible();
