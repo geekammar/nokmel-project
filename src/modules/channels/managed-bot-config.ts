@@ -57,7 +57,7 @@ function independentManagerConfig() {
   const env = process.env;
   // The Stage service may never use a non-Stage namespace, even if a marker
   // was lost. Unknown deployments and old/partial configurations stay closed.
-  if (env.RENDER_SERVICE_ID === stageService || env.APP_ORIGIN === stageOrigin || env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
+  if (env.RENDER_SERVICE_ID === stageService || env.APP_ORIGIN === stageOrigin || env.APP_ORIGIN === "https://staging.nokmel.tech" || env.NOKMEL_STAGING_ACCESS_ENABLED === "true" ||
       env.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID || requestsDirectStagingTelegram()) return invalid();
   const family = env.NOKMEL_DEPLOYMENT_ENV === "production" && env.NODE_ENV === "production" ? "NOKMEL_PRODUCTION" :
     env.NOKMEL_DEPLOYMENT_ENV === "test" && env.NODE_ENV !== "production" && !env.RENDER_SERVICE_ID && env.RENDER !== "true" && !env.VERCEL ? "NOKMEL_TEST" : null;
