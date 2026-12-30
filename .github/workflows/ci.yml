@@ -105,7 +105,8 @@ jobs:
 
   catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Webpack-backed catalog fixture has a slower cold start; retain every test.
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:18
@@ -137,7 +138,7 @@ jobs:
           MEDIA_STAGING_APPROVED: "true"
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:browser:catalog
+      - run: pnpm test:browser:catalog --reporter=list
       - name: Upload merchant dashboard browser evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
