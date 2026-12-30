@@ -219,7 +219,15 @@ test("07B-R1: M83-M90 visual matrix, all 7 revision transitions, offline Update 
   // ------------------------------------------------------------------
   // M83 (AR): Native prompt single-use, dismissed note & Android/Telegram steps
   // ------------------------------------------------------------------
-  await page.locator('[data-merchant-v2="account-trigger"]').click();
+  const accountTrigger = page.locator('[data-merchant-v2="account-trigger"]');
+  await expect(accountTrigger).toBeVisible();
+  // Wait for React hydration on the SSR header button before clicking so the drawer opens reliably.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-merchant-v2="account-trigger"]');
+    return !!el && Object.keys(el).some((key) => key.startsWith("__reactProps$"));
+  });
+  await accountTrigger.click();
+  await expect(accountTrigger).toHaveAttribute("aria-expanded", "true");
   const anyInstallBtn = page.locator('[data-merchant-v2="install-help-button"], [data-merchant-v2="install-native-button"]');
   await expect(anyInstallBtn.first()).toBeVisible();
   await page.evaluate(() => {
