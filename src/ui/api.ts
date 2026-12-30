@@ -154,6 +154,18 @@ export function hasOtherScopeUncertainOperation(activeScope?: string | null): bo
   return false;
 }
 /**
+ * Tab-global guard for optional navigation/refresh fallbacks. Returns false if
+ * ANY store write is still pending or ANY store (active or other) holds an
+ * unresolved uncertain operation in memory. Never blocks security reauth.
+ */
+export function canReloadSafely(scope?: string | null): boolean {
+  return (
+    !hasPendingStoreWrite() &&
+    !hasUncertainOperation(scope) &&
+    !hasOtherScopeUncertainOperation(scope)
+  );
+}
+/**
  * Opaque, non-leaking signature representing the exact set of holds outside
  * `activeScope`. SafeUpdateSheetV2 binds its explicit acknowledgment checkbox
  * to this signature so a newly added hold in another store requires fresh consent.

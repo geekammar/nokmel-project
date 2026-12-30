@@ -91,7 +91,8 @@ describe("MERCHANT-V2-08B / 08B-R1: recovery contract matrix & lifecycle drift c
       expect(src, `${file} must guard async mutations with getUncertainEpoch()`).toContain("getUncertainEpoch");
     }
     const managed = readFileSync("src/ui/merchant-v2/telegram/managed-bot-panel-v2.tsx", "utf8");
-    expect(managed).toContain("!hasUncertainOperation(storeId)");
+    expect(managed).toContain("canReloadSafely(storeId)");
+    expect(managed).not.toContain("window.location.reload");
     expect(managed).toContain("managed-bot-recovery-dismiss");
   });
 

@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import {
   ApiClientError,
+  canReloadSafely,
   clearUncertainOperation,
   getUncertainEpoch,
   hasUncertainHoldId,
-  hasUncertainOperation,
   isUncertainTransportError,
   postJson,
   postReadOnlyManagedBotStatus,
@@ -90,6 +91,7 @@ export function ManagedBotPanelV2({
   v2Copy: MerchantV2TelegramCopy;
   onAttemptChange?: (attempt: ManagedBotAttemptDto | null) => void;
 }) {
+  const router = useRouter();
   const online = useMerchantOnline();
   const copy = labels[locale];
   const createdLabel = purpose === "merchant" ? copy.createdMerchant : copy.created;
@@ -305,9 +307,11 @@ export function ManagedBotPanelV2({
         clearUncertainOperation(holdId, startEpoch);
         if (!mountedRef.current || fence !== mutationRef.current) return;
         if (!deepLink || !openTelegramBot(deepLink)) {
-          // Never force a full-document reload over another unresolved store hold.
-          if (!hasUncertainOperation(storeId)) window.location.reload();
-          else void readRef.current();
+          // Never force a full-document reload over any pending write or unresolved
+          // hold (this store or another store). Read current status, and refresh
+          // server props via router.refresh() only when no other work is active.
+          if (canReloadSafely(storeId)) router.refresh();
+          void readRef.current();
         }
         return;
       }
