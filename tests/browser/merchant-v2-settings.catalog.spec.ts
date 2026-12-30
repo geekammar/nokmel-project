@@ -785,3 +785,79 @@ test("captures full Settings Hub, M44-M54 visual matrix, expanded WCAG contrast 
     JSON.stringify(responsiveMatrix, null, 2),
   );
 });
+
+test("M52 touch drag, keyboard and tap ordering share the existing save contract", async ({ page }, info) => {
+  const { storeId } = await createFixtureStore("active");
+  const initial = ["products", "cart", "offers", "categories", "contact", "search", "orders", "locale"];
+  const { db, close } = createDatabase(databaseUrl!);
+  try {
+    await db.update(stores).set({ storefrontOrder: initial, supportPhone: "+201000000066" }).where(eq(stores.id, storeId));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, ownerEmail, "en");
+    await page.goto(`/en/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+    await page.locator(".advanced-options > summary").click();
+    const list = page.locator('[data-merchant-v2="storefront-reorder-list"]');
+    const rows = list.locator("[data-storefront-entry]");
+    const order = () => rows.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-storefront-entry")));
+    const row = (entry: string) => list.locator(`[data-storefront-entry="${entry}"]`);
+    const handle = (entry: string) => row(entry).locator('[data-merchant-v2="storefront-drag-handle"]');
+    await expect.poll(order).toEqual(initial);
+    await expect(row("products").getByRole("checkbox")).toBeDisabled();
+    await expect(row("cart").getByRole("checkbox")).toBeDisabled();
+
+    // Genuine browser touch pointer events; drop Offers over Cart.
+    await row("cart").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    const from = await handle("offers").boundingBox();
+    const to = await handle("cart").boundingBox();
+    expect(from).not.toBeNull();
+    expect(to).not.toBeNull();
+    const session = await page.context().newCDPSession(page);
+    try {
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      const x = from!.x + from!.width / 2;
+      const y = from!.y + from!.height / 2;
+      await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: (y + to!.y + to!.height / 2) / 2 }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: to!.y + to!.height / 2 }] });
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await session.detach();
+    }
+    await expect.poll(order).toEqual(["products", "offers", "cart", "categories", "contact", "search", "orders", "locale"]);
+
+    // Keyboard change and explicit tap/select alternative.
+    await handle("offers").focus();
+    await handle("offers").press("ArrowUp");
+    await expect.poll(order).toEqual(["offers", "products", "cart", "categories", "contact", "search", "orders", "locale"]);
+    await handle("categories").press("Enter");
+    await row("categories").getByRole("combobox", { name: "Move to position" }).selectOption("1");
+    const finalOrder = ["offers", "categories", "products", "cart", "contact", "search", "orders", "locale"];
+    await expect.poll(order).toEqual(finalOrder);
+    await row("offers").getByRole("checkbox").uncheck();
+    await expect(row("products").getByRole("checkbox")).toBeChecked();
+    await expect(row("cart").getByRole("checkbox")).toBeChecked();
+
+    // Nothing persists until explicit Save; then verify database, reload and RTL.
+    const [before] = await db.select({ order: stores.storefrontOrder }).from(stores).where(eq(stores.id, storeId));
+    expect(before.order).toEqual(initial);
+    const save = page.waitForResponse((response) => response.url().endsWith(`/api/stores/${storeId}/settings`) && response.request().method() === "POST");
+    await page.locator('[data-merchant-v2="settings-save-button"]').click();
+    expect((await save).ok()).toBe(true);
+    await expect.poll(async () => {
+      const [saved] = await db.select({ order: stores.storefrontOrder, hidden: stores.hiddenStorefrontEntries }).from(stores).where(eq(stores.id, storeId));
+      return { order: saved.order, hidden: saved.hidden.includes("offers") };
+    }).toEqual({ order: finalOrder, hidden: true });
+    await page.goto(`/ar/app/stores/${storeId}/settings/storefront`);
+    await waitForHydratedForm(page);
+    await page.locator(".advanced-options > summary").click();
+    await expect.poll(order).toEqual(finalOrder);
+    await expect(row("offers").getByRole("checkbox")).not.toBeChecked();
+    await verifyComputedTheme(page, "dark");
+    await row("cart").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: info.outputPath("m52-drag-reorder-ar-390x844-dark.png"), animations: "disabled" });
+  } finally {
+    await close();
+  }
+});
