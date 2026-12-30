@@ -11,26 +11,50 @@ export function merchantScopeFromPath(pathname: string): { storeId: string; conv
   return thread ? { storeId: store[1], conversations: true, threadId: thread[1] } : { storeId: store[1] };
 }
 
+// Bound each independent request so a stalled mobile connection or public
+// revision check cannot consume the entire foreground access deadline.
+function boundedSignal(parent: AbortSignal, timeoutMs: number) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (parent.aborted) abort();
+  else parent.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
+  return {
+    signal: controller.signal,
+    dispose() {
+      clearTimeout(timer);
+      parent.removeEventListener("abort", abort);
+      controller.abort();
+    },
+  };
+}
+
 async function readPublicRevision(request: typeof fetch, signal: AbortSignal): Promise<string | null> {
+  const deadline = boundedSignal(signal, 2500);
   try {
     const response = await request("/api/healthz", {
-      cache: "no-store", credentials: "omit", redirect: "error", signal,
+      cache: "no-store", credentials: "omit", redirect: "error", signal: deadline.signal,
     });
     if (!response.ok) return null;
     const { sha }: { sha?: unknown } = await response.json();
     return typeof sha === "string" && /^[a-f0-9]{40}$/i.test(sha) ? sha.toLowerCase() : null;
   } catch {
     return null;
+  } finally {
+    deadline.dispose();
   }
 }
 
 async function statusOnly(request: typeof fetch, path: string, signal: AbortSignal): Promise<number | null> {
+  const deadline = boundedSignal(signal, 4500);
   try {
     return (await request(path, {
-      method: "HEAD", cache: "no-store", credentials: "same-origin", redirect: "error", signal,
+      method: "HEAD", cache: "no-store", credentials: "same-origin", redirect: "error", signal: deadline.signal,
     })).status;
   } catch {
     return null;
+  } finally {
+    deadline.dispose();
   }
 }
 
@@ -40,12 +64,11 @@ function accessFor(status: number | null, success: number): Access {
   return "unverified";
 }
 
-/** Chromium can signal online before its transport is ready. One short,
- * abortable delay keeps the second HEAD inside the original access deadline. */
-async function waitForReconnectTransport(signal: AbortSignal): Promise<void> {
+/** A foreground resume may race the mobile network. Never retry a denial. */
+async function waitForTransport(signal: AbortSignal, delayMs: number): Promise<void> {
   if (signal.aborted) return;
   await new Promise<void>(resolve => {
-    const timer = setTimeout(finish, 150);
+    const timer = setTimeout(finish, delayMs);
     function finish() {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
@@ -67,13 +90,16 @@ export async function checkMerchantResume(
   const accessPath = "/api/auth/merchant-access" + (scope ? "?" + query.toString() : "");
   const health = readPublicRevision(request, signal);
   let status = await statusOnly(request, accessPath, signal);
-  // A real HTTP response is authoritative even when it does not grant
-  // access. Only lack of a response during reconnect merits another HEAD.
-  if (status === null && !signal.aborted && canRetryTransport?.()) {
-    await waitForReconnectTransport(signal);
-    if (!signal.aborted && canRetryTransport()) {
-      status = await statusOnly(request, accessPath, signal);
-    }
+  // Retry only temporary transport/server failures, never an access denial,
+  // missing route, or rate-limit response. Each retry proves the same scope.
+  const transient = (value: number | null) =>
+    value === null || value === 408 || value === 500 || value === 502 ||
+    value === 503 || value === 504;
+  for (const delay of [200, 600]) {
+    if (!transient(status) || signal.aborted || !canRetryTransport?.()) break;
+    await waitForTransport(signal, delay);
+    if (signal.aborted || !canRetryTransport()) break;
+    status = await statusOnly(request, accessPath, signal);
   }
   if (status === 401 || status === 403) return { revision: null, access: "denied" };
   const revision = await health;
