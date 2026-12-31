@@ -1,6 +1,6 @@
 import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
-import { historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
+import { findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
 import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
@@ -47,7 +47,14 @@ function supportsExistingRecovery(purpose: ManagedBotPurpose) {
   return purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery" || isDiscoveryProductionEnabled();
 }
 
-function ownerView(attempt: ManagedBotAttempt, username: string) {
+function knownRecoveryView(attempt: ManagedBotAttempt, known: ManagedBotAttempt | null = null) {
+  return {
+    knownRecoveryUsername: known?.suggestedUsername ?? null,
+    knownRecoveryRequested: Boolean(known && parseHistoricalRecovery(attempt.managerStartUpdateId)?.rotationRequested),
+  };
+}
+
+function ownerView(attempt: ManagedBotAttempt, username: string, known: ManagedBotAttempt | null = null) {
   const historical = parseHistoricalRecovery(attempt.managerStartUpdateId);
   return {
     id: attempt.id,
@@ -58,13 +65,14 @@ function ownerView(attempt: ManagedBotAttempt, username: string) {
     canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
     recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
     recoveryUsername: historical?.username ?? attempt.suggestedUsername,
-    managerLink: attempt.challengeCiphertext
+    ...knownRecoveryView(attempt, known),
+    managerLink: !known && attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
       : null,
   };
 }
 
-function expiredView(attempt: ManagedBotAttempt) {
+function expiredView(attempt: ManagedBotAttempt, known: ManagedBotAttempt | null = null) {
   // A reload after the deadline must explain the state instead of looking fresh.
   return {
     id: attempt.id,
@@ -74,6 +82,7 @@ function expiredView(attempt: ManagedBotAttempt) {
     botUsername: null,
     managerLink: null,
     expired: true,
+    ...knownRecoveryView(attempt, known),
     canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
   };
 }
@@ -114,7 +123,8 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     const [current] = await findAttempt(tx, input, manager.botId, now);
     if (current) {
       assertOwner(current, input.owner.userId);
-      return { kind: "live", attempt: current } as const;
+      const known = await findKnownHistoricalRecovery(tx, current, now);
+      return { kind: "live", attempt: current, known } as const;
     }
     // A proven child bound to this store, purpose and owner resumes the same
     // bot for either role instead of creating a duplicate on retry.
@@ -128,7 +138,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       isNull(managedBotAttempts.revokedAt),
     )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
     if (created) return { kind: "recover", attempt: created } as const;
-    if (!input.start) {
+    {
       const [latest] = await tx.select().from(managedBotAttempts).where(and(
         eq(managedBotAttempts.storeId, input.storeId),
         eq(managedBotAttempts.purpose, input.purpose),
@@ -138,9 +148,11 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       )).orderBy(desc(managedBotAttempts.createdAt)).limit(1);
       if (latest && latest.expiresAt <= now) {
         assertOwner(latest, input.owner.userId);
-        return { kind: "expired", attempt: latest } as const;
+        const known = await findKnownHistoricalRecovery(tx, latest, now);
+        // Never create another bot when an exact recoverable child already exists.
+        if (!input.start || known) return { kind: "expired", attempt: latest, known } as const;
       }
-      return { kind: "none", attempt: null } as const;
+      if (!input.start) return { kind: "none", attempt: null } as const;
     }
     if (bot?.status === "linking" && bot.verified) {
       const links = input.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
@@ -182,9 +194,10 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
   if (result.kind === "recover") {
     return { ...ownerView(result.attempt, manager.username), managerLink: null, recover: true };
   }
+  const known = "known" in result ? result.known ?? null : null;
   return result.kind === "expired"
-    ? expiredView(result.attempt)
-    : ownerView(result.attempt, manager.username);
+    ? expiredView(result.attempt, known)
+    : ownerView(result.attempt, manager.username, known);
 }
 
 // Re-arm an already proven request for an exact existing bot username.
@@ -211,6 +224,30 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     if (!(await managedTelegramIdentityMatches(tx, input.storeId, input.owner.userId, latest.telegramUserId))) {
       throw new AppError("forbidden", 403);
     }
+    const pendingHistorical = parseHistoricalRecovery(latest.managerStartUpdateId);
+    if (pendingHistorical && pendingHistorical.username !== username) throw new AppError("conflict", 409);
+    const [reserved] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.suggestedUsername, username)).limit(1);
+    if (reserved && reserved.id !== latest.id) {
+      // A globally reserved username is never reassigned. Only an explicit
+      // same-owner recovery of a never-provisioned, revoked child is eligible.
+      if (!historicalRecoveryEnabled() || !isSameHistoricalOwner(reserved, latest)) {
+        throw new AppError("conflict", 409);
+      }
+      const [old] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, reserved.id)).for("update").limit(1);
+      if (!old || old.suggestedUsername !== username || !isSameHistoricalOwner(old, latest) ||
+          !(await historicalRecoveryTargetSafe(tx, old, now))) throw new AppError("conflict", 409);
+      const marker = pendingHistorical?.attemptId === old.id
+        ? latest.managerStartUpdateId
+        : historicalRecoveryMarker(old, latest);
+      if (!marker) throw new AppError("conflict", 409);
+      const [next] = await tx.update(managedBotAttempts).set({
+        managerStartUpdateId: marker, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
+        expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+      }).where(eq(managedBotAttempts.id, latest.id)).returning();
+      if (!next) throw new AppError("conflict", 409);
+      return next;
+    }
+    if (pendingHistorical) throw new AppError("conflict", 409);
     // Lock in the same order as managed provisioning: store, attempt, target.
     // Production may leave an identity-free storefront row after a failed
     // installation. It is not an owned bot; only recover it when there is no
@@ -246,30 +283,6 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
         .where(and(eq(notificationBots.storeId, input.storeId), eq(notificationBots.provider, "telegram"))).limit(1);
       if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
     }
-    const pendingHistorical = parseHistoricalRecovery(latest.managerStartUpdateId);
-    if (pendingHistorical && pendingHistorical.username !== username) throw new AppError("conflict", 409);
-    const [reserved] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.suggestedUsername, username)).limit(1);
-    if (reserved && reserved.id !== latest.id) {
-      // A globally reserved username is never reassigned. Only an explicit
-      // same-owner recovery of a never-provisioned, revoked child is eligible.
-      if (!isDiscoveryProductionEnabled() || input.purpose !== "storefront" || !isSameHistoricalOwner(reserved, latest)) {
-        throw new AppError("conflict", 409);
-      }
-      const [old] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, reserved.id)).for("update").limit(1);
-      if (!old || old.suggestedUsername !== username || !isSameHistoricalOwner(old, latest) ||
-          !(await historicalRecoveryTargetSafe(tx, old, now))) throw new AppError("conflict", 409);
-      const marker = pendingHistorical?.attemptId === old.id
-        ? latest.managerStartUpdateId
-        : historicalRecoveryMarker(old, latest);
-      if (!marker) throw new AppError("conflict", 409);
-      const [next] = await tx.update(managedBotAttempts).set({
-        managerStartUpdateId: marker, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
-        expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
-      }).where(eq(managedBotAttempts.id, latest.id)).returning();
-      if (!next) throw new AppError("conflict", 409);
-      return next;
-    }
-    if (pendingHistorical) throw new AppError("conflict", 409);
     const [next] = await tx.update(managedBotAttempts).set({
       suggestedUsername: username, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
       expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
@@ -280,7 +293,93 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     if (isUniqueViolation(error)) throw new AppError("conflict", 409);
     throw error;
   });
-  return ownerView(attempt, manager.username);
+  // Use the read-only view so known historical candidates remain available even
+  // when the owner first entered the username through the manual fallback.
+  return (await managedBotAttempt(db, { ...input, start: false })) ?? ownerView(attempt, manager.username);
+}
+
+/** The explicit user action can renew the proof for a single known historical
+ * bot, without asking for its username or displaying any token. The manager
+ * update, NOT the synchronous token response, grants restoration. */
+export async function recoverKnownManagedBot(db: Database, input: ManagedRequest & {
+  attemptId: unknown;
+  managerProvider: TelegramManagerProvider;
+  provider: TelegramProvider;
+}) {
+  if (!historicalRecoveryEnabled() || !input.managerProvider.replaceManagedBotToken) throw new AppError("invalid_input", 400);
+  const manager = managedBotConfig(input.purpose);
+  const attemptId = assertUuid(input.attemptId, "attemptId");
+  const now = input.now ?? new Date();
+  const readStatus = () => managedBotAttempt(db, { ...input, start: false });
+  // Only this authenticated explicit action may arm the exact historical row.
+  // Store + latest attempt + unclaimed target are rechecked before both writes.
+  const reserve = (requestRefresh: boolean) => db.transaction(async tx => {
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, input.storeId)).for("update").limit(1);
+    if (!store || store.status === "suspended" || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    const [current] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, input.purpose),
+      eq(managedBotAttempts.managerBotId, manager.botId), isNull(managedBotAttempts.revokedAt),
+    )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
+    if (!current || current.id !== attemptId || current.ownerId !== input.owner.userId) {
+      // An authenticated update may already have restored the canonical child.
+      return null;
+    }
+    const historical = await findKnownHistoricalRecovery(tx, current, now);
+    if (!historical?.childBotId) throw new AppError("conflict", 409);
+    const parsed = parseHistoricalRecovery(current.managerStartUpdateId);
+    if (parsed?.rotationRequested) {
+      // The merchant may reopen an expired confirmation window, but never
+      // automatically repeat a token rotation (even after timeout or reload).
+      if (!requestRefresh && current.expiresAt <= now) {
+        await tx.update(managedBotAttempts).set({
+          expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+        }).where(eq(managedBotAttempts.id, current.id));
+      }
+      return null;
+    }
+    const marker = parsed ? current.managerStartUpdateId : historicalRecoveryMarker(historical, current);
+    if (!marker || (requestRefresh && !parsed)) throw new AppError("conflict", 409);
+    const challenge = generateChannelSecret();
+    await tx.update(managedBotAttempts).set({
+      managerStartUpdateId: requestRefresh ? marker + ":requested" : marker,
+      challengeCiphertext: null, challengeHash: hashChannelSecret(challenge),
+      expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+    }).where(eq(managedBotAttempts.id, current.id));
+    return { botId: historical.childBotId, username: historical.suggestedUsername };
+  });
+
+  const armed = await reserve(false);
+  if (!armed) return readStatus();
+  // Read the current token only to verify that Telegram still delegates this
+  // exact bot to the manager. Never persist it, expose it or trust it as owner
+  // proof. Foreign webhooks are not ours to disturb.
+  try {
+    const token = await input.managerProvider.getManagedBotToken({ token: manager.token, botId: armed.botId });
+    if (token.split(":")[0] !== armed.botId) throw new AppError("conflict", 409);
+    const identity = await input.provider.getMe({ token });
+    if (identity.id !== armed.botId || identity.username.toLowerCase() !== armed.username ||
+        await input.provider.getWebhookUrl({ token }) !== "") throw new AppError("conflict", 409);
+  } catch (error) {
+    if (error instanceof TelegramProviderError) throw new AppError("channel_provider_error", 502);
+    throw error;
+  }
+  const requested = await reserve(true);
+  if (!requested) return readStatus();
+  if (requested.botId !== armed.botId || requested.username !== armed.username) throw new AppError("conflict", 409);
+  try {
+    // Never automatically retry a mutation that may have succeeded remotely.
+    // No new bot, no claim, no webhook and no restored attempt until the
+    // separately authenticated, newer exact manager event arrives.
+    const replacement = await input.managerProvider.replaceManagedBotToken({ token: manager.token, botId: requested.botId });
+    if (replacement.split(":")[0] !== requested.botId) throw new AppError("channel_provider_error", 502);
+  } catch {
+    // The durable requested marker deliberately survives uncertain outcomes;
+    // the owner can recheck status and use the explicit recovery fallback.
+  }
+  return readStatus();
 }
 
 export async function provisionManagedBot(db: Database, input: ManagedRequest & {
