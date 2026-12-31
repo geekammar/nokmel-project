@@ -274,6 +274,12 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
     };
     retryAccess.current = () => { void resume(); };
     const reconnect = () => { setReconnected(true); void resume(); };
+    // Android may restore window focus after a failed visibility/online check
+    // without emitting another connectivity event. Recover only a shielded
+    // workspace, never recheck/mask a currently interactive ready document.
+    const recoverOnFocus = () => {
+      if (resumeStateRef.current === "unverified" || resumeStateRef.current === "offline") void resume();
+    };
     const visibility = () => {
       if (isHidden()) suspend();
       else void resume();
@@ -285,6 +291,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       if (event.persisted) void resume();
     };
     window.addEventListener("online", reconnect);
+    window.addEventListener("focus", recoverOnFocus);
     window.addEventListener("pagehide", hideSnapshot);
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", visibility);
@@ -293,6 +300,7 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       stopCheck();
       retryAccess.current = () => {};
       window.removeEventListener("online", reconnect);
+      window.removeEventListener("focus", recoverOnFocus);
       window.removeEventListener("pagehide", hideSnapshot);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", visibility);
