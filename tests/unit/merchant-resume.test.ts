@@ -23,8 +23,29 @@ test("resumes with a public no-credential revision and a private status-only che
   await expect(checkMerchantResume(fetch, path, opened, signal)).resolves.toEqual({ revision: opened, access: "allowed" });
   expect(fetch.mock.calls).toEqual([
     ["/api/healthz", { credentials: "omit", cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) }],
-    [accessEndpoint, { method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) }],
+    [accessEndpoint, { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) }],
   ]);
+});
+
+test("a HEAD-only previous revision remains compatible without broadening access", async () => {
+  for (const [status, access] of [[204, "allowed"], [403, "denied"], [200, "unverified"]] as const) {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ sha: rollback }))
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    await expect(checkMerchantResume(fetch, path, opened, signal, () => true)).resolves.toMatchObject({ access });
+    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, init?.method])).toEqual([
+      [accessEndpoint, "GET"], [accessEndpoint, "HEAD"],
+    ]);
+  }
+});
+
+test("a successful-looking intermediary HTML response never grants access", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: opened }))
+    .mockResolvedValueOnce(new Response("<html>Proxy challenge</html>", { status: 200 }));
+  await expect(checkMerchantResume(fetch, path, opened, signal, () => true)).resolves.toMatchObject({ access: "unverified" });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 test.each([[200, "allowed"], [403, "denied"], [500, "unverified"]])("old build requires positive scoped access (legacy status %i)", async (status, access) => {
@@ -71,7 +92,7 @@ test("a foreground retry recovers from a transport failure with the same scope",
     .resolves.toEqual({ revision: opened, access: "allowed" });
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(fetch.mock.calls[2]?.[0]).toEqual(fetch.mock.calls[1]?.[0]);
-  expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error" });
+  expect(fetch.mock.calls[2]?.[1]).toMatchObject({ method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" });
 });
 
 test.each([401, 403, 404, 429])("foreground retry never repeats an HTTP %i result", async status => {
