@@ -277,11 +277,18 @@ export function ManagedBotPanelV2({
     return subscribeUncertainOperations(sync);
   }, [holdId, recoverHoldId]);
 
-  function dismissManagedHold() {
-    clearUncertainOperation(holdId);
-    clearUncertainOperation(recoverHoldId);
-    setError(null);
-    void readRef.current();
+  async function dismissManagedHold() {
+    if (!online || busyRef.current) return;
+    setPending(true);
+    const epoch = getUncertainEpoch();
+    try {
+      if (await readRef.current()) {
+        clearUncertainOperation(holdId, epoch);
+        clearUncertainOperation(recoverHoldId, epoch);
+      }
+    } finally {
+      if (mountedRef.current) setPending(false);
+    }
   }
 
   async function submit() {
@@ -674,17 +681,17 @@ export function ManagedBotPanelV2({
           <div className={styles.actionRow}>
             <span>
               {locale === "ar"
-                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة الحالية أو تجاهل التحذير."
-                : "The previous bot request was not confirmed. Check status or dismiss this warning."}
+                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة قبل إعادة المحاولة."
+                : "The previous bot request was not confirmed. Check its status before retrying."}
             </span>
             <button
               type="button"
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={pending}
-              onClick={dismissManagedHold}
+              disabled={!online || pending}
+              onClick={() => void dismissManagedHold()}
               data-merchant-v2="managed-bot-recovery-dismiss"
             >
-              {locale === "ar" ? "تجاهل التحذير وتحديث الحالة" : "Dismiss & check status"}
+              {locale === "ar" ? "تحقّق من حالة الربط" : "Check link status"}
             </button>
           </div>
         </MerchantNotice>

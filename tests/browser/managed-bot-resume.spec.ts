@@ -1071,3 +1071,45 @@ for (const purpose of ["storefront", "merchant"] as const) {
     expect(mutations).toBe(1);
   });
 }
+
+
+for (const { purpose, locale } of [
+  { purpose: "storefront", locale: "ar" },
+  { purpose: "merchant", locale: "en" },
+] as const) {
+  test(`cancel ${purpose} recovery in ${locale} and allow a fresh attempt`, async ({ page }) => {
+    const candidate = {
+      id: randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      managerLink: null, telegramUserId: "42", telegramUsername: "owner",
+      botUsername: null, canRecover: true, knownRecoveryUsername: "known_fixture_bot",
+      recoveryPending: true, knownRecoveryRequested: true,
+    };
+    let cancelled = false;
+    let mutations = 0;
+    await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = route.request().postDataJSON();
+      if (body.action !== "status") {
+        expect(body).toEqual({ action: "cancel", attemptId: candidate.id });
+        cancelled = true;
+        mutations += 1;
+      }
+      await route.fulfill({ json: { attempt: cancelled ? null : candidate } });
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", locale);
+    await openStore(page, "Store D", locale);
+    await openTelegramSettings(page, locale);
+    const panel = page.locator(`[data-merchant-v2="managed-bot-${purpose}"]`);
+    const cancel = panel.locator('[data-merchant-v2="managed-bot-cancel"]');
+    await expect(cancel).toHaveText(locale === "ar" ? "إلغاء محاولة الربط والبدء من جديد" : "Cancel linking and start over");
+    await cancel.click();
+    await expect(cancel).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: purpose === "merchant" ? "Create Merchant Assistant" : "إنشاء بوت المتجر", exact: true })).toBeVisible();
+    await page.reload();
+    await waitForHydration(page);
+    await expect(cancel).toHaveCount(0);
+    expect(mutations).toBe(1);
+    await expectNoHorizontalScroll(page, 360);
+  });
+}
