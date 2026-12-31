@@ -807,3 +807,80 @@ test("Production storefront recovery route can re-arm an identity-free failed li
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
   expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
 });
+
+
+test("Production recovery preserves a revoked unconfirmed child's reservation and requires a fresh exact manager update", async () => {
+  for (const purpose of ["STOREFRONT", "MERCHANT"]) {
+    for (const field of ["USERNAME", "ID", "TOKEN", "WEBHOOK_SECRET"])
+      vi.stubEnv(`NOKMEL_TEST_${purpose}_MANAGER_${field}`, undefined);
+  }
+  for (const [key, value] of Object.entries({
+    NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "production",
+    NOKMEL_STAGING_ACCESS_ENABLED: "false", RENDER_SERVICE_ID: "srv-productionfixture",
+    NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID: "srv-productionfixture",
+    NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN: dashboard, NOKMEL_PRODUCTION_DISCOVERY_ENABLED: "true",
+    TELEGRAM_LINKING_APPROVED: "true",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_USERNAME: "fixturestore_bot",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_ID: "10001",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_TOKEN: managers.storefront,
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_USERNAME: "fixturemerchant_bot",
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_ID: "10002",
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
+  })) vi.stubEnv(key, value);
+  const f = await fixture();
+  const req = f.request("storefront");
+  const original = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(original.managerLink)}` }) }, { updateId: 600000 });
+  const username = "historical_recovery_bot";
+  await prepareManagedMerchantRecovery(db, { ...req, attemptId: original.id, username });
+  const bot = { id: 45105, is_bot: true, username };
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 600001 });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  const [connection] = await db.insert(channelConnections).values({
+    storeId: f.store.id, linkedByUserId: f.owner.userId,
+    botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+    webhookSecretCiphertext: "fixture", webhookUrl: ingress + "/fixture",
+  }).returning();
+  await db.insert(channelLinkAttempts).values({
+    storeId: f.store.id, connectionId: connection.id, secretHash: "fixture",
+    managedProvisioningId: original.id, state: "superseded", expiresAt: new Date(Date.now() - 1000),
+  });
+  await db.update(managedBotAttempts).set({ revokedAt: new Date(), expiresAt: new Date(Date.now() - 1000) }).where(eq(managedBotAttempts.id, original.id));
+  const current = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(current.managerLink)}` }) }, { updateId: 600010 });
+  routeMerchantRequest.mockResolvedValue({ db, principal: f.owner, access: { role: "owner" }, storeId: f.store.id });
+  const recover = () => managedBotsRoute(new NextRequest(
+    dashboard + `/api/stores/${f.store.id}/managed-bots/storefront`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "recover-existing", attemptId: current.id, username }) },
+  ), { params: Promise.resolve({ storeId: f.store.id, purpose: "storefront" }) });
+  await db.update(managedBotAttempts).set({ provisionedAt: new Date() }).where(eq(managedBotAttempts.id, original.id));
+  expect((await recover()).status).toBe(409);
+  await db.update(managedBotAttempts).set({ provisionedAt: null }).where(eq(managedBotAttempts.id, original.id));
+  const result = await recover();
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ attempt: { id: current.id, recoveryPending: true, recoveryUsername: username, botUsername: null, managerLink: null } });
+  expect((await recover()).status).toBe(200);
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: current.id, recoveryPending: true, recoveryUsername: username, botUsername: null });
+  const [stillRevoked] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, original.id));
+  expect(stillRevoked.revokedAt).not.toBeNull();
+  expect(stillRevoked.childBotId).toBe(String(bot.id));
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 600009 });
+  await f.event("storefront", { managed_bot: { user: { id: 99, is_bot: false }, bot } }, { updateId: 600011 });
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot: { ...bot, id: 45106 } } }, { updateId: 600012 });
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot: { ...bot, username: "different_bot" } } }, { updateId: 600013 });
+  const [pending] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, current.id));
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot: { id: 45106, is_bot: true, username: pending.suggestedUsername } } }, { updateId: 600014 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: current.id, botUsername: null, recoveryPending: true });
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 600015 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: original.id, botUsername: username, recoveryPending: false });
+  const [superseded] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, current.id));
+  expect(superseded.revokedAt).not.toBeNull();
+  expect(superseded.childBotId).toBeNull();
+  const [restored] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, original.id));
+  expect(restored.childBotId).toBe(String(bot.id));
+  expect(restored.revokedAt).toBeNull();
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+});
