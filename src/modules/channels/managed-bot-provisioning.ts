@@ -1,4 +1,6 @@
 import { isManagerIdentity } from "./manager-identities";
+import { isUniqueViolation } from "@/shared/postgres-errors";
+import { historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
 import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
@@ -46,6 +48,7 @@ function supportsExistingRecovery(purpose: ManagedBotPurpose) {
 }
 
 function ownerView(attempt: ManagedBotAttempt, username: string) {
+  const historical = parseHistoricalRecovery(attempt.managerStartUpdateId);
   return {
     id: attempt.id,
     expiresAt: attempt.expiresAt,
@@ -54,7 +57,7 @@ function ownerView(attempt: ManagedBotAttempt, username: string) {
     botUsername: attempt.childBotId ? attempt.suggestedUsername : null,
     canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
     recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
-    recoveryUsername: attempt.suggestedUsername,
+    recoveryUsername: historical?.username ?? attempt.suggestedUsername,
     managerLink: attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
       : null,
@@ -243,12 +246,39 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
         .where(and(eq(notificationBots.storeId, input.storeId), eq(notificationBots.provider, "telegram"))).limit(1);
       if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
     }
+    const pendingHistorical = parseHistoricalRecovery(latest.managerStartUpdateId);
+    if (pendingHistorical && pendingHistorical.username !== username) throw new AppError("conflict", 409);
+    const [reserved] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.suggestedUsername, username)).limit(1);
+    if (reserved && reserved.id !== latest.id) {
+      // A globally reserved username is never reassigned. Only an explicit
+      // same-owner recovery of a never-provisioned, revoked child is eligible.
+      if (!isDiscoveryProductionEnabled() || input.purpose !== "storefront" || !isSameHistoricalOwner(reserved, latest)) {
+        throw new AppError("conflict", 409);
+      }
+      const [old] = await tx.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, reserved.id)).for("update").limit(1);
+      if (!old || old.suggestedUsername !== username || !isSameHistoricalOwner(old, latest) ||
+          !(await historicalRecoveryTargetSafe(tx, old, now))) throw new AppError("conflict", 409);
+      const marker = pendingHistorical?.attemptId === old.id
+        ? latest.managerStartUpdateId
+        : historicalRecoveryMarker(old, latest);
+      if (!marker) throw new AppError("conflict", 409);
+      const [next] = await tx.update(managedBotAttempts).set({
+        managerStartUpdateId: marker, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
+        expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
+      }).where(eq(managedBotAttempts.id, latest.id)).returning();
+      if (!next) throw new AppError("conflict", 409);
+      return next;
+    }
+    if (pendingHistorical) throw new AppError("conflict", 409);
     const [next] = await tx.update(managedBotAttempts).set({
       suggestedUsername: username, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
       expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
     }).where(eq(managedBotAttempts.id, latest.id)).returning();
     if (!next) throw new AppError("conflict", 409);
     return next;
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) throw new AppError("conflict", 409);
+    throw error;
   });
   return ownerView(attempt, manager.username);
 }

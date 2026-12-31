@@ -41,7 +41,7 @@ export function parseManagedBotUpdate(body: Buffer) {
     const userId = telegramId(user?.id);
     const botId = telegramId(bot?.id);
     return userId && botId && user?.is_bot === false && bot?.is_bot === true
-      ? { type: "updated" as const, userId, botId, username: usernameOf(bot?.username) }
+      ? { type: "updated" as const, userId, botId, username: usernameOf(bot?.username), updateId: String(updateId) }
       : null;
   }
   const message = objectOf(update.message);

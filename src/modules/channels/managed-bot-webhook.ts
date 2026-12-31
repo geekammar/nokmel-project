@@ -1,7 +1,8 @@
 import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
-import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, notLike, or, sql } from "drizzle-orm";
+import { completeHistoricalRecovery, HISTORICAL_RECOVERY_PREFIX } from "./historical-managed-recovery";
 import {
   channelConnections, managedBotAttempts, managedBotEnrollments, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
@@ -118,6 +119,15 @@ export async function handleManagedBotWebhook(db: Database, input: {
   );
 
   const discovery = stage?.mode === "discovery" || isDiscoveryProductionEnabled();
+  if (input.purpose === "storefront" && originalEvent.type === "updated" && originalEvent.username &&
+      await completeHistoricalRecovery(db, {
+        managerBotId: manager.botId, userId: originalEvent.userId, botId: originalEvent.botId,
+        username: originalEvent.username, updateId: originalEvent.updateId, now,
+      })) return;
+  // A pending historical recovery can only be completed using the exact
+  // historical child ID; never correlate it to a different new bot.
+  const notHistoricalRecovery = or(isNull(managedBotAttempts.managerStartUpdateId),
+    notLike(managedBotAttempts.managerStartUpdateId, HISTORICAL_RECOVERY_PREFIX + "%"));
   let recoveryUpdate = false;
   let discoveryCreationUpdate = false;
   // Discovery also accepts Telegram’s managed_bot creation update, but only
@@ -127,7 +137,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     const possible = await db.select({ id: managedBotAttempts.id, challenge: managedBotAttempts.challengeCiphertext }).from(managedBotAttempts).where(and(
       scope, gt(managedBotAttempts.expiresAt, now),
       eq(managedBotAttempts.telegramUserId, originalEvent.userId), eq(managedBotAttempts.suggestedUsername, originalEvent.username),
-      isNull(managedBotAttempts.childBotId),
+      isNull(managedBotAttempts.childBotId), notHistoricalRecovery,
       discovery ? undefined : isNull(managedBotAttempts.challengeCiphertext),
       isNotNull(managedBotAttempts.managerStartUpdateId),
     )).limit(2);
@@ -483,7 +493,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${manager.botId + ":" + event.userId}, 0))`);
       const eligible = and(scope, gt(managedBotAttempts.expiresAt, now),
         eq(managedBotAttempts.telegramUserId, event.userId),
-        isNull(managedBotAttempts.childBotId));
+        isNull(managedBotAttempts.childBotId), notHistoricalRecovery);
       // Never let a new attempt adopt a bot already bound to any store or role.
       const [knownChild] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
         .where(eq(managedBotAttempts.childBotId, event.botId)).limit(1);
@@ -521,7 +531,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           gt(managedBotAttempts.expiresAt, now),
           eq(managedBotAttempts.telegramUserId, event.userId),
           eq(managedBotAttempts.suggestedUsername, candidate.suggestedUsername),
-          updateProof,
+          updateProof, notHistoricalRecovery,
           isNull(managedBotAttempts.childBotId),
         )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;
