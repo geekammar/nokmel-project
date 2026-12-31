@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
-import { categories, products } from "@/db/schema";
+import { categories, products, productDeliveryContent } from "@/db/schema";
 import {
   AppError,
   assertUuid,
@@ -46,7 +46,7 @@ export async function publishProduct(
     }
 
     const [current] = await tx
-      .select({ revision: products.revision, status: products.status, categoryId: products.categoryId })
+      .select({ revision: products.revision, status: products.status, categoryId: products.categoryId, automaticDelivery: products.automaticDelivery })
       .from(products)
       .where(and(eq(products.id, productId), eq(products.storeId, access.storeId)))
       .for("update")
@@ -54,6 +54,11 @@ export async function publishProduct(
     if (!current) throw new AppError("not_found", 404);
     if (current.revision !== expectedRevision) throw new AppError("stale_revision", 409);
     if (current.status === "published") throw new AppError("conflict", 409);
+    if (current.automaticDelivery) {
+      const [delivery] = await tx.select({ message: productDeliveryContent.message }).from(productDeliveryContent)
+        .where(and(eq(productDeliveryContent.productId, productId), eq(productDeliveryContent.storeId, storeId)));
+      if (!delivery?.message.trim()) throw new AppError("invalid_input", 400, { field: "deliveryMessage" });
+    }
 
     const [category] = await tx
       .select({ enabled: categories.enabled })

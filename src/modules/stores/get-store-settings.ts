@@ -22,6 +22,7 @@ export type StoreSettings = {
   hiddenStorefrontEntries: string[];
   storefrontOrder: string[];
   storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
+  automaticDeliveryDefault: boolean;
   categoryLayout: "grouped" | "expanded";
   telegramDefaultZoneId: string | null;
   telegramStorefrontMode: "classic" | "smart";
@@ -62,6 +63,7 @@ export async function getStoreSettings(
       hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
       storefrontOrder: stores.storefrontOrder,
       storefrontLabelOverrides: stores.storefrontLabelOverrides,
+      automaticDeliveryDefault: stores.automaticDeliveryDefault,
       categoryLayout: stores.categoryLayout,
       telegramDefaultZoneId: stores.telegramDefaultZoneId,
       telegramStorefrontMode: stores.telegramStorefrontMode,

@@ -74,6 +74,7 @@ const commerceModules = [
   "checkout",
   "conversations",
   "identity",
+  "fulfillment",
   "inventory",
   "media",
   "notifications",

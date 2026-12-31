@@ -38,3 +38,4 @@ export {
 } from "./get-buyer-category";
 export { listBuyerCategories, type BuyerCategory } from "./list-buyer-categories";
 export type { MerchantProduct } from "./load-product";
+export { getProductDelivery, saveProductDelivery } from "./product-delivery";

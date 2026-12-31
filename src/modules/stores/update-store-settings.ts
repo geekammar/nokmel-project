@@ -36,6 +36,7 @@ export type UpdatedStoreSettings = {
   hiddenStorefrontEntries: string[];
   storefrontOrder: string[];
   storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
+  automaticDeliveryDefault: boolean;
   categoryLayout: "grouped" | "expanded";
   telegramStorefrontMode: "classic" | "smart";
   defaultLocale: "ar" | "en";
@@ -67,6 +68,7 @@ export async function updateStoreSettings(
     hiddenStorefrontEntries?: unknown;
     storefrontOrder?: unknown;
     storefrontLabelOverrides?: unknown;
+    automaticDeliveryDefault?: unknown;
     categoryLayout?: unknown;
     telegramStorefrontMode?: unknown;
     defaultLocale: unknown;
@@ -96,6 +98,8 @@ export async function updateStoreSettings(
   if (storefrontOrder !== undefined && !isStorefrontOrder(storefrontOrder)) {
     throw new AppError("invalid_input", 400, { field: "storefrontOrder" });
   }
+  const { automaticDeliveryDefault } = input;
+  if (automaticDeliveryDefault !== undefined && typeof automaticDeliveryDefault !== "boolean") throw new AppError("invalid_input", 400, { field: "automaticDeliveryDefault" });
   const storefrontLabelOverrides = input.storefrontLabelOverrides === undefined
     ? undefined
     : assertStorefrontLabelOverrides(input.storefrontLabelOverrides);
@@ -122,6 +126,7 @@ export async function updateStoreSettings(
     expectedRevision, nameAr, nameEn, greetingAr, greetingEn, supportPhone, inquiryRecipient,
     hiddenStorefrontEntries, storefrontOrder, labelIntent, categoryLayout, telegramStorefrontMode,
     defaultLocale, currency, cover,
+    ...(automaticDeliveryDefault === undefined ? [] : [automaticDeliveryDefault]),
   ])).digest("hex");
 
   return db.transaction(async (tx) => {
@@ -142,6 +147,7 @@ export async function updateStoreSettings(
           hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
           storefrontOrder: stores.storefrontOrder,
           storefrontLabelOverrides: stores.storefrontLabelOverrides,
+          automaticDeliveryDefault: stores.automaticDeliveryDefault,
           categoryLayout: stores.categoryLayout,
           telegramStorefrontMode: stores.telegramStorefrontMode,
           defaultLocale: stores.defaultLocale,
@@ -192,6 +198,7 @@ export async function updateStoreSettings(
         inquiryRecipient,
         storefrontOrder,
         storefrontLabelOverrides,
+        automaticDeliveryDefault,
         categoryLayout,
         telegramStorefrontMode,
         hiddenStorefrontEntries,
@@ -213,6 +220,7 @@ export async function updateStoreSettings(
         hiddenStorefrontEntries: stores.hiddenStorefrontEntries,
         storefrontOrder: stores.storefrontOrder,
         storefrontLabelOverrides: stores.storefrontLabelOverrides,
+          automaticDeliveryDefault: stores.automaticDeliveryDefault,
         categoryLayout: stores.categoryLayout,
         telegramStorefrontMode: stores.telegramStorefrontMode,
         defaultLocale: stores.defaultLocale,

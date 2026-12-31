@@ -45,6 +45,7 @@ export async function POST(
       hiddenStorefrontEntries: body.hiddenStorefrontEntries,
       storefrontOrder: body.storefrontOrder,
       storefrontLabelOverrides: body.storefrontLabelOverrides,
+      automaticDeliveryDefault: body.automaticDeliveryDefault,
       categoryLayout: body.categoryLayout,
       telegramStorefrontMode: body.telegramStorefrontMode,
       defaultLocale: body.defaultLocale,

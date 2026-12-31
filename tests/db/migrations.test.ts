@@ -43,7 +43,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 43, tag: "0043_staging_cod_neon_guard" } as const;
+const latestMigration = { idx: 44, tag: "0044_private_product_delivery" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -65,7 +65,7 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
         values (${user.id}, 'founder.mfa.verify', ${user.id}, 'succeeded', 'routine')
       `);
       const snapshot = () => db.execute(sql`
-        select to_jsonb(o) - 'other_area_selected' as "order", to_jsonb(s) - 'other_area_shipping_fee_minor' as store,
+        select to_jsonb(o) - 'other_area_selected' as "order", to_jsonb(s) - 'other_area_shipping_fee_minor' - 'automatic_delivery_default' as store,
                to_jsonb(a) - 'discovery_store_id' - 'discovery_evidence_id' as audit
         from orders o join stores s on s.id = o.store_id
         cross join administrative_audit_events a where o.id = ${fixture.order.id} and a.actor_user_id = ${user.id}
@@ -111,7 +111,7 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
   const viewerAndLocks = journal.entries.slice(38);
-  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment", "0042_staging_cod_permits", "0043_staging_cod_neon_guard"]);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment", "0042_staging_cod_permits", "0043_staging_cod_neon_guard", "0044_private_product_delivery"]);
   const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
     hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
     createdAt: String(when),
@@ -883,7 +883,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
     try {
       const fixture = await seedConversationFixture(db);
       const legacyRows = () => db.execute(sql`
-        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' - 'other_area_shipping_fee_minor' as store,
+        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' - 'other_area_shipping_fee_minor' - 'automatic_delivery_default' as store,
                to_jsonb(o) - 'other_area_selected' as "order"
         from stores s join orders o on o.store_id = s.id
         where o.id = ${fixture.order.id}
@@ -1673,7 +1673,7 @@ test("0034 expands only product content; preserves legacy data and never infers 
       const id = fixture.product.id;
       await db.execute(sql`update products set description_ar = '', description_en = 'Only English' where id = ${id}`);
       const snapshot = () => db.execute(sql`
-        select to_jsonb(p) - array['name','description','name_locale','description_locale'] as product,
+        select to_jsonb(p) - array['name','description','name_locale','description_locale','automatic_delivery'] as product,
           (select to_jsonb(o) from orders o where id = ${fixture.order.id}) as historic_order,
           (select lines from checkout_quotes q where q.id = (select quote_id from orders where id = ${fixture.order.id})) as quote_lines
         from products p where p.id = ${id}`);

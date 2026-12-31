@@ -14,6 +14,7 @@ import {
   type Principal,
 } from "../identity";
 import { releaseOrderReservations } from "../inventory";
+import { releasePaidOrderDeliveryTx } from "../fulfillment";
 import { enqueuePaymentVerifiedTx } from "../notifications/enqueue";
 import { findOperation, lockOperation, recordOperation } from "../operations";
 import {
@@ -213,6 +214,7 @@ export async function reviewManualPayment(
     });
 
     if (!evidence.late && decision === "verified") {
+      await releasePaidOrderDeliveryTx(tx, access.storeId, orderId, now);
       await enqueuePaymentVerifiedTx(tx, {
         storeId: access.storeId,
         orderId,
