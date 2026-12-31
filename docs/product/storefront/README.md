@@ -17,3 +17,7 @@ Owner sources for deeper work are Telegram Storefront Design v2.2 and Adaptive S
 ## Conversation UX — manual transfers
 
 Keep one durable order/payment instruction message with the amount, recipient, deadline and a primary proof action. On proof entry, send only the sender-phone question, then only the screenshot/reference prompt. Retain the original payment instructions and existing direct-input compatibility. Proof acknowledgement identifies the order and pending merchant review without repeating the amount or claiming payment verification. Resume and validation remain scoped to the same buyer/order; never recreate an order for a presentation retry. Apply the same principle to new checkout prompts: one requested action, no redundant instructions, and keep durable receipts intact.
+
+## Managed-bot recovery
+
+When Telegram creates a managed bot under a changed username, use the existing recovery action with its exact current username (including the `bot` suffix), then regenerate only that bot's token in BotFather to trigger a fresh manager-authenticated update. Do not share tokens or create another bot. Recovery preserves the original enrolled owner, store and purpose; the authenticated update must prove the exact username and numeric child identity. Discovery Production can recover an identity-free failed storefront link only when it has no prior verification or activation, provider claim, or live child-link attempt. Existing linked identities and claims remain protected. Complete the usual child confirmation deep link after provisioning.

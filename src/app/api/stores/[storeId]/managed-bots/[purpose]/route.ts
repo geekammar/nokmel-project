@@ -33,7 +33,9 @@ export async function POST(
       }
       return apiJson({ attempt });
     }
-    if (body.action === "recover-existing" && (purpose === "merchant" || stagingManagedEnrollment()?.mode === "discovery")) {
+    // The provisioning service owns the environment policy for recovery,
+    // including Production Discovery. Keep its status and action gates aligned.
+    if (body.action === "recover-existing") {
       const attempt = await prepareManagedMerchantRecovery(db, { ...input, attemptId: body.attemptId, username: body.username });
       return apiJson({ attempt });
     }
