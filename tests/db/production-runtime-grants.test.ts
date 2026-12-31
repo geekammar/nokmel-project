@@ -90,6 +90,22 @@ test("historical bootstrap and incremental 0044 grant contract deny elevated ope
     await apply(database, hash);
     await apply(database, hash); // exact reapplication is harmless.
     expect((await counts())[0]).toMatchObject({ readable: 66, insertable: 65, updateable: 45, executable: 3 });
+    const botGrant = await readFile(new URL("../../scripts/managed-bot-runtime-grants.sql", import.meta.url), "utf8");
+    const applyBotGrant = (target: string) => migrator!.begin(async (tx) => {
+      await tx`SELECT set_config('nokmel.release_database', ${target}, true),
+        set_config('nokmel.release_migrator', ${migrationRole}, true),
+        set_config('nokmel.release_runtime', ${runtimeRole}, true),
+        set_config('nokmel.release_migration_hash', ${hash}, true)`;
+      await tx.unsafe(botGrant).simple();
+    });
+    const [beforeBotGrants] = await migrator`SELECT
+      has_column_privilege(${runtimeRole}, 'public.channel_connections', 'provider_bot_id', 'UPDATE') AS storefront,
+      has_column_privilege(${runtimeRole}, 'public.notification_bots', 'provider_bot_id', 'UPDATE') AS merchant`;
+    expect(beforeBotGrants).toEqual({ storefront: false, merchant: false });
+    await expect(applyBotGrant("wrong_release_target")).rejects.toThrow(/wrong or unspecified release target/i);
+    await applyBotGrant(database);
+    await applyBotGrant(database);
+    expect((await counts())[0]).toMatchObject({ readable: 66, insertable: 65, updateable: 45, executable: 3 });
     endpoint.username = runtimeRole;
     runtime = postgres(endpoint.toString(), { max: 1, prepare: false, ssl: false });
     const [identity] = await runtime`SELECT current_user AS actor, current_database() AS db`;
@@ -107,6 +123,11 @@ test("historical bootstrap and incremental 0044 grant contract deny elevated ope
     await expect(runtime`UPDATE public.product_delivery_content SET store_id=store_id WHERE false`).rejects.toThrow(/permission denied/);
     await expect(runtime`DELETE FROM public.order_delivery_snapshots WHERE false`).rejects.toThrow(/permission denied/);
     await expect(runtime`DELETE FROM public.product_delivery_content WHERE false`).rejects.toThrow(/permission denied/);
+    await runtime`UPDATE public.channel_connections SET provider_bot_id=provider_bot_id WHERE false`;
+    await runtime`UPDATE public.notification_bots SET provider_bot_id=provider_bot_id WHERE false`;
+    await expect(runtime`UPDATE public.provider_bot_claims SET provider_bot_id=provider_bot_id WHERE false`).rejects.toThrow(/permission denied/);
+    await expect(runtime`UPDATE public.channel_connections SET store_id=store_id WHERE false`).rejects.toThrow(/permission denied/);
+    await expect(runtime`UPDATE public.notification_bots SET store_id=store_id WHERE false`).rejects.toThrow(/permission denied/);
     await expect(runtime`CREATE TABLE public.runtime_forbidden(id integer)`).rejects.toThrow(/permission denied/);
     await expect(runtime`SELECT * FROM drizzle.__drizzle_migrations`).rejects.toThrow(/permission denied/);
     await expect(runtime`DELETE FROM public.administrative_audit_events WHERE false`).rejects.toThrow(/permission denied/);
