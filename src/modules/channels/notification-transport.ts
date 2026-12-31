@@ -26,6 +26,8 @@ import {
   TelegramProviderError,
   type TelegramProvider,
 } from "./telegram-provider";
+import { loadReleasedOrderDelivery } from "../fulfillment";
+import { sendDigitalDelivery } from "./digital-delivery";
 import { assertAppOrigin } from "./validation";
 
 function errorResult(error: unknown): NotificationDeliveryResult {
@@ -171,6 +173,25 @@ export function createNotificationTransport(
       const order = await getBuyerOrder(db, actor, intent.orderId);
       if (!order) {
         return { outcome: "terminal", errorCode: "order_missing" };
+      }
+      if (intent.kind === "digital_delivery") {
+        const lineId = intent.payload.deliveryLineId;
+        if (typeof lineId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(lineId)) {
+          return { outcome: "terminal", errorCode: "delivery_intent_invalid" };
+        }
+        const [content] = await loadReleasedOrderDelivery(db, actor, order.id, lineId);
+        if (!content) return { outcome: "terminal", errorCode: "delivery_not_released" };
+        try {
+          const result = await sendDigitalDelivery(input.provider, {
+            token: botTokenFor(connection), chatId: buyer.providerUserId, locale: buyer.locale,
+          }, content);
+          if (!Number.isSafeInteger(result.messageId) || result.messageId < 1) {
+            return { outcome: "unknown", errorCode: "delivery_response_ambiguous" };
+          }
+          return { outcome: "sent", providerMessageId: result.messageId };
+        } catch (error) {
+          return errorResult(error);
+        }
       }
       const [storefront] = await db
         .select({ labelOverrides: stores.storefrontLabelOverrides })

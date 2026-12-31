@@ -75,7 +75,7 @@ export async function createProduct(
     }
 
     // Lock before selecting the default: concurrent first products share one category.
-    const storeQuery = tx.select({ tracking: stores.inventoryTrackingEnabled }).from(stores)
+    const storeQuery = tx.select({ tracking: stores.inventoryTrackingEnabled, automaticDeliveryDefault: stores.automaticDeliveryDefault }).from(stores)
       .where(eq(stores.id, access.storeId));
     const [store] = await storeQuery.for(categoryId === null ? "no key update" : "share");
     if (!store) throw new AppError("not_found", 404);
@@ -89,7 +89,8 @@ export async function createProduct(
     for (let attempt = 0; attempt < 4 && !product; attempt++) {
       const slug = chosenSlug ?? suggestCatalogSlug(content.values.name!, attempt > 0, "product");
       [product] = await tx.insert(products).values({
-        storeId: access.storeId, categoryId: resolvedCategoryId, slug,
+        storeId: access.storeId, categoryId: resolvedCategoryId,
+        automaticDelivery: store.automaticDeliveryDefault, slug,
         ...content.values, saleEnabled, featuredOffer, status: "draft", revision: 0, createdBy: actor!.userId,
         createdAt: now, updatedAt: now,
       }).onConflictDoNothing({ target: [products.storeId, products.slug] }).returning({ id: products.id });

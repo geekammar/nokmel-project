@@ -52,6 +52,7 @@ export async function getBuyerProduct(
         eq(products.storeId, storeId),
         eq(products.id, productId),
         eq(products.status, "published"),
+        eq(products.automaticDelivery, false),
         eq(productSkus.isDefault, true),
         eq(categories.enabled, true),
       ),

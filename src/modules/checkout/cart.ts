@@ -141,7 +141,7 @@ export async function loadCartItems(
       onHand: inventory.onHand,
       categoryEnabled: categories.enabled,
       productStatus: products.status,
-      saleEnabled: products.saleEnabled,
+      saleEnabled: sql<boolean>`${products.saleEnabled} and not ${products.automaticDelivery}`,
       actualProductId: products.id,
     })
     .from(checkoutCartItems)
@@ -254,7 +254,7 @@ async function assertSellableSku(tx: Executor, storeId: string, skuId: string): 
   const [row] = await tx
     .select({
       productStatus: products.status,
-      saleEnabled: products.saleEnabled,
+      saleEnabled: sql<boolean>`${products.saleEnabled} and not ${products.automaticDelivery}`,
       categoryEnabled: categories.enabled,
       priceMinor: productSkus.priceMinor,
     })

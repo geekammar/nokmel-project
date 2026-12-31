@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Database, Executor, Transaction } from "@/db/types";
+import type { Executor, Transaction } from "@/db/types";
 import { memberships, sessions, stores } from "@/db/schema";
 import { AppError } from "./errors";
 import { isMerchantWriter, isSupportedMerchantRole, type SupportedMerchantRole } from "./merchant-roles";
@@ -123,12 +123,13 @@ export async function requireMerchantAccess(
 }
 
 export async function requireMerchantWorkspaceAccess(
-  db: Database,
+  db: Executor,
   principal: Principal | null,
   storeId: string,
   mode: "read" | "write",
+  options?: { lock: true },
 ): Promise<MerchantAccess> {
-  const access = await loadMerchantAccess(db, principal, storeId, mode);
+  const access = await loadMerchantAccess(db, principal, storeId, mode, options?.lock);
   if (mode === "write" && access.storeStatus === "suspended") {
     throw new AppError("store_suspended", 403);
   }

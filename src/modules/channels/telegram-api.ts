@@ -98,16 +98,18 @@ async function call(
   photo?: Blob | Blob[],
   classifyDelivery = false,
   lane: "child" | "manager" | "operator-cleanup" | ChildTarget = "child",
+  document?: { blob: Blob; filename: string },
 ): Promise<unknown> {
   requireTelegramNetwork();
   await assertStagingTelegramTransport(token, method, payload, lane);
   let form: FormData | undefined;
-  if (photo) {
+  if (photo || document) {
     form = new FormData();
     for (const [key, value] of Object.entries(payload)) {
       if (value !== undefined) form.set(key, typeof value === "string" ? value : JSON.stringify(value));
     }
-    const files = Array.isArray(photo) ? photo.map((blob, index) => [`gallery${index}`, blob] as const) : [["image", photo] as const];
+    if (document) form.set("document", document.blob, document.filename);
+    const files = Array.isArray(photo) ? photo.map((blob, index) => [`gallery${index}`, blob] as const) : photo ? [["image", photo] as const] : [];
     for (const [name, blob] of files) {
       const extension = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
       form.set(name, blob, `${name}.${extension}`);
@@ -295,6 +297,21 @@ function buildTelegramProvider(readAndNoticeLane: "child" | "manager"): Telegram
     },
     async sendClassifiedMessage(input) {
       const result = await sendMessage(input, true);
+      return { messageId: messageIdOf(result) };
+    },
+
+    async sendDocument(input) {
+      if (!input.caption.trim() || input.caption.length > 1024 ||
+          input.document.type !== "application/pdf" || input.document.size < 5 || input.document.size > 2 * 1024 * 1024 ||
+          input.filename.length > 120 || !/^[^/\\\p{C}]+\.pdf$/iu.test(input.filename)) {
+        throw new TelegramProviderError("provider_rejected");
+      }
+      const result = await call(input.token, "sendDocument", {
+        chat_id: input.chatId,
+        caption: input.caption,
+        disable_content_type_detection: true,
+        reply_markup: keyboardPayload(input.keyboard),
+      }, undefined, true, "child", { blob: input.document, filename: input.filename });
       return { messageId: messageIdOf(result) };
     },
 

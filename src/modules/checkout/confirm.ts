@@ -68,7 +68,7 @@ async function lockProducts(
         id: products.id,
         categoryId: products.categoryId,
         status: products.status,
-        saleEnabled: products.saleEnabled,
+        saleEnabled: sql<boolean>`${products.saleEnabled} and not ${products.automaticDelivery}`,
         name: products.name, nameLocale: products.nameLocale, nameAr: products.nameAr, nameEn: products.nameEn,
       })
       .from(products)

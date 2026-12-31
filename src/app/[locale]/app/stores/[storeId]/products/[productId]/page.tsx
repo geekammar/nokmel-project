@@ -5,7 +5,7 @@ import { catalogCopy } from "@/i18n/catalog";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
 import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
-import { getMerchantProduct, listCategories } from "@/modules/catalog";
+import { getMerchantProduct, listCategories, getProductDelivery } from "@/modules/catalog";
 import { loadSalesSettings } from "@/modules/checkout";
 import { isMerchantWriter } from "@/modules/identity";
 import { sumActiveReservations } from "@/modules/inventory";
@@ -13,6 +13,7 @@ import { mediaUploadsEnabled } from "@/modules/media";
 import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
 import { MerchantIcon, MerchantPageHeading } from "@/ui/merchant-v2";
 import { ProductEditView } from "@/ui/merchant-v2/catalog";
+import { ProductDeliveryForm } from "@/ui/merchant-v2/catalog/product-delivery-form";
 import catalogStyles from "@/ui/merchant-v2/catalog/catalog.module.css";
 import { pageCsrfToken, requireUserPage } from "../../../../../_lib/page-session";
 import { isStoreRouteUnavailable } from "../../../../../_lib/store-route-unavailable";
@@ -62,6 +63,8 @@ export default async function ProductEditPage({
     throw error;
   }
 
+  const delivery = isMerchantWriter(access.role)
+    ? await getProductDelivery(db, principal, storeId, productId) : null;
   const copy = catalogCopy[locale];
   const v2Copy = merchantV2CatalogCopy[locale];
   const identity = identityCopy[locale];
@@ -118,6 +121,8 @@ export default async function ProductEditPage({
         errors={identity.errors}
         disabled={access.storeStatus === "suspended" || !isMerchantWriter(access.role)}
       />
+      {delivery && <ProductDeliveryForm initial={delivery} storeId={storeId} productId={productId} locale={locale} csrf={csrf}
+        disabled={access.storeStatus === "suspended" || product.status === "archived"} />}
     </div>
   );
 }

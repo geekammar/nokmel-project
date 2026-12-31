@@ -8,6 +8,7 @@ import {
   type Order,
   type OrderLine,
 } from "@/db/schema";
+import { snapshotOrderDeliveryTx } from "../fulfillment";
 import { assertBuyerActor } from "./actor";
 import {
   assertOrderId,
@@ -141,6 +142,7 @@ export async function insertOrderTx(
       })),
     )
     .returning();
+  await snapshotOrderDeliveryTx(tx, input.storeId, order.id);
   return { ...order, lines };
 }
 

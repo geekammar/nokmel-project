@@ -43,7 +43,7 @@ import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { createDisposableDatabase, openDatabase, type DisposableDatabase } from "./support";
 
 const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-const latestMigration = { idx: 43, tag: "0043_staging_cod_neon_guard" } as const;
+const latestMigration = { idx: 44, tag: "0044_private_product_delivery" } as const;
 const fullMigrationCount = latestMigration.idx + 1;
 let disposable: DisposableDatabase;
 
@@ -65,7 +65,7 @@ test("0031 upgrades exact 0030 without backfill or changing Founder and commerce
         values (${user.id}, 'founder.mfa.verify', ${user.id}, 'succeeded', 'routine')
       `);
       const snapshot = () => db.execute(sql`
-        select to_jsonb(o) - 'other_area_selected' as "order", to_jsonb(s) - 'other_area_shipping_fee_minor' as store,
+        select to_jsonb(o) - 'other_area_selected' as "order", to_jsonb(s) - 'other_area_shipping_fee_minor' - 'automatic_delivery_default' as store,
                to_jsonb(a) - 'discovery_store_id' - 'discovery_evidence_id' as audit
         from orders o join stores s on s.id = o.store_id
         cross join administrative_audit_events a where o.id = ${fixture.order.id} and a.actor_user_id = ${user.id}
@@ -111,7 +111,7 @@ test("0038 adds a viewer without rewriting memberships and the new reader still 
   const latest = journal.entries.at(-1)!;
   expect(latest).toMatchObject(latestMigration);
   const viewerAndLocks = journal.entries.slice(38);
-  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment", "0042_staging_cod_permits", "0043_staging_cod_neon_guard"]);
+  expect(viewerAndLocks.map(({ tag }) => tag)).toEqual(["0038_merchant_viewer_role", "0039_scoped_membership_lock", "0040_scoped_channel_buyers", "0041_managed_bot_enrollment", "0042_staging_cod_permits", "0043_staging_cod_neon_guard", "0044_private_product_delivery"]);
   const newLedger = await Promise.all(viewerAndLocks.map(async ({ tag, when }) => ({
     hash: createHash("sha256").update(await readFile(join(migrations, `${tag}.sql`), "utf8")).digest("hex"),
     createdAt: String(when),
@@ -290,10 +290,12 @@ test("migrations create the identity schema once on a clean database", async () 
       "notification_intents",
       "notification_targets",
       "operation_keys",
+      "order_delivery_snapshots",
       "order_events",
       "order_lines",
       "order_number_counters",
       "orders",
+      "product_delivery_content",
       "product_skus",
       "products",
       "provider_bot_claims",
@@ -413,9 +415,9 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
-            and table_name not in ('managed_bot_enrollments', 'staging_cod_permits')
+            and table_name not in ('managed_bot_enrollments', 'staging_cod_permits', 'product_delivery_content', 'order_delivery_snapshots')
             and not (table_name = 'categories' and column_name = 'display_position')
-            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
+            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale','automatic_delivery'))
             and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
@@ -426,7 +428,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'pickup_customer_phone_requirement', 'quantity_selection_enabled',
               'inventory_tracking_enabled', 'inventory_tracking_reviewed_at',
               'delivery_customer_name_requirement', 'order_intake_enabled', 'order_intake_revision',
-              'other_area_shipping_fee_minor'
+              'other_area_shipping_fee_minor', 'automatic_delivery_default'
             ))
             and not (table_name = 'checkout_carts' and column_name in (
               'customer_name_skipped', 'customer_phone_skipped', 'other_area_selected'
@@ -454,13 +456,15 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
             and c.relname <> 'provider_bot_claims'
-            and c.relname not in ('managed_bot_enrollments', 'staging_cod_permits')
+            and c.relname not in ('managed_bot_enrollments', 'staging_cod_permits', 'product_delivery_content', 'order_delivery_snapshots')
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid',
               'products_has_readable_name','products_name_ar_not_null','products_name_en_not_null'))
             and not (c.relname = 'order_lines' and con.conname in ('order_lines_product_name_snapshot',
               'order_lines_name_ar_not_null','order_lines_name_en_not_null'))
+            and con.conname not in ('order_lines_id_store_unique', 'products_automatic_delivery_not_null', 'stores_automatic_delivery_default_not_null',
+              'notification_intents_order_kind_unique', 'notification_intents_delivery_payload')
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
@@ -883,7 +887,7 @@ test("0026 upgrades populated 0025 without backfilling audit or changing legacy 
     try {
       const fixture = await seedConversationFixture(db);
       const legacyRows = () => db.execute(sql`
-        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' - 'other_area_shipping_fee_minor' as store,
+        select to_jsonb(s) - 'order_intake_enabled' - 'order_intake_revision' - 'other_area_shipping_fee_minor' - 'automatic_delivery_default' as store,
                to_jsonb(o) - 'other_area_selected' as "order"
         from stores s join orders o on o.store_id = s.id
         where o.id = ${fixture.order.id}
@@ -988,7 +992,7 @@ test("0029 lets a founder add proof without changing a historical invitation or 
     const database = await createDisposableDatabase("invitation_upgrade", legacy);
     const { db, close } = openDatabase(database.url);
     try {
-      const password = "legacy-upgrade-test-password";
+      const password = randomBytes(24).toString("hex");
       const founder = await bootstrapFirstAdmin(db, { email: "invitation-founder@example.test", password });
       const { principal } = await seedVerifiedFounder(db, founder);
       // Write only the columns available to the legacy binary.
@@ -1066,7 +1070,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
 
       // Seed realistic legacy managed storefront (active, encrypted secret) and merchant (active + linking).
       const sfBotId = "81101";
-      const sfSecret = "legacy-storefront-webhook-secret-token";
+      const sfSecret = randomBytes(32).toString("base64url");
       const sfSecretHash = hashChannelSecret(sfSecret);
       const sfWebhookUrl = `https://telegram.nokmel.test/api/channels/telegram/${fixture.first.storeBot.id}/webhook`;
       await db.execute(sql`
@@ -1094,7 +1098,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       });
 
       const mBotId = fixture.first.merchantBot.providerBotId!;
-      const mSecret = "legacy-merchant-webhook-secret-token";
+      const mSecret = randomBytes(32).toString("base64url");
       const mSecretHash = hashChannelSecret(mSecret);
       const mWebhookUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${fixture.first.merchantBot.id}/webhook`;
       await db.execute(sql`
@@ -1133,7 +1137,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
         role: "owner",
       });
       const lmBotId = "81198";
-      const lmSecret = "legacy-linking-merchant-secret";
+      const lmSecret = randomBytes(32).toString("base64url");
       const lmRowId = randomUUID();
       const lmUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${lmRowId}/webhook`;
       const [lmAttempt] = await db.insert(managedBotAttempts).values({
@@ -1487,7 +1491,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       await expect(
         startTelegramBotLink(db, ownerPrincipal, {
           storeId: otherStore.id,
-          botToken: "81101:AAcrossStoreBackfillToken",
+          botToken: `81101:${randomBytes(27).toString("base64url")}`,
           appOrigin: "https://nokmel.test",
           operationKey: randomUUID(),
           provider: fakeProvider,
@@ -1505,7 +1509,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       await expect(
         startTelegramBotLink(db, ownerPrincipal, {
           storeId: otherStore.id,
-          botToken: "81101:AAafterDisconnectToken",
+          botToken: `81101:${randomBytes(27).toString("base64url")}`,
           appOrigin: "https://nokmel.test",
           operationKey: randomUUID(),
           provider: fakeProvider,
@@ -1568,7 +1572,7 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
   try {
     const founder = await bootstrapFirstAdmin(adminDb.db, {
       email: "claims-runtime-owner@example.test",
-      password: "runtime-role-test-password",
+      password: randomBytes(24).toString("hex"),
     });
     const [store] = await adminDb.db.insert(stores).values({
       name: "Runtime Claim Store",
@@ -1633,7 +1637,7 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
     await expect(
       startTelegramBotLink(runtimeDb, ownerPrincipal, {
         storeId: store.id,
-        botToken: "93101:AAleastPrivilegeRuntimeToken",
+        botToken: `93101:${randomBytes(27).toString("base64url")}`,
         appOrigin: "https://nokmel.test",
         operationKey: randomUUID(),
         provider: fakeProvider,
@@ -1673,7 +1677,7 @@ test("0034 expands only product content; preserves legacy data and never infers 
       const id = fixture.product.id;
       await db.execute(sql`update products set description_ar = '', description_en = 'Only English' where id = ${id}`);
       const snapshot = () => db.execute(sql`
-        select to_jsonb(p) - array['name','description','name_locale','description_locale'] as product,
+        select to_jsonb(p) - array['name','description','name_locale','description_locale','automatic_delivery'] as product,
           (select to_jsonb(o) from orders o where id = ${fixture.order.id}) as historic_order,
           (select lines from checkout_quotes q where q.id = (select quote_id from orders where id = ${fixture.order.id})) as quote_lines
         from products p where p.id = ${id}`);

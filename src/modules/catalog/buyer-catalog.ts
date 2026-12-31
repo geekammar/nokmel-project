@@ -72,7 +72,7 @@ function buyerCatalogRows(db: Executor) {
 }
 
 function visibleProducts(storeId: string) {
-  return and(eq(products.storeId, storeId), eq(products.status, "published"), eq(categories.enabled, true));
+  return and(eq(products.storeId, storeId), eq(products.status, "published"), eq(products.automaticDelivery, false), eq(categories.enabled, true));
 }
 
 export async function hasPublishedBuyerCatalogItem(

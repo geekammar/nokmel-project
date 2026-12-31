@@ -8,8 +8,8 @@ export type StorefrontPresetId = "physical" | "digital" | "courses" | "services"
 type Localized = Record<"ar" | "en", string>;
 type Preset = { id: StorefrontPresetId; title: Localized; example: Localized; overrides: StorefrontLabelOverridesByLocale };
 
-// Presets affect text only. No product kind, digital delivery, booking, payment,
-// fulfillment, bot state, menu visibility, or order is changed by this list.
+// Label overrides remain independent; the merchant settings form explicitly
+// applies the selected activity to the new-product delivery default.
 export const storefrontPresets: readonly Preset[] = [
   {
     id: "physical",

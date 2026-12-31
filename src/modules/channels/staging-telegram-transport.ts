@@ -9,7 +9,7 @@ import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./ma
 import { TelegramProviderError } from "./telegram-provider";
 import { stagingChildBinding, stagingChildProof } from "./staging-managed-proof";
 
-const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "editMessageMedia", "deleteMessage"]);
+const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "sendDocument", "editMessageMedia", "deleteMessage"]);
 const readMethods = new Set(["getMe", "getWebhookInfo"]);
 
 /** Only an authenticated, currently leased wallet-proof update may authorize
@@ -142,6 +142,7 @@ export async function assertStagingTelegramTransport(
   if (method === "getFile" && scope.mode === "discovery" && purpose === "storefront" &&
       Object.keys(payload).length === 1 &&
       await canDownloadDiscoveryPaymentProof(db, binding.storeId, botId, payload.file_id)) return;
+  if (method === "sendDocument" && purpose !== "storefront") return deny();
   if (childChatMethods.has(method)) {
     const actor = String(payload.chat_id);
     if (scope.mode !== "discovery") {

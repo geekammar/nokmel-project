@@ -1,5 +1,6 @@
 import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import { sql } from "drizzle-orm";
+import { pin as stagingCodPin } from "@/shared/staging-cod-attestation";
 import type {
   ContextRef, ContextSnapshot, ConversationStatus, DeliveryFailure, DeliveryStatus, SenderRole,
 } from "@/modules/conversations";
@@ -157,6 +158,7 @@ export const inventoryReservationStatus = pgEnum("inventory_reservation_status",
 export const notificationIntentKind = pgEnum("notification_intent_kind", [
   "order_receipt",
   "wallet_instructions",
+  "digital_delivery",
 ]);
 export const manualPaymentAttemptState = pgEnum("manual_payment_attempt_state", [
   "sender_phone",
@@ -279,6 +281,7 @@ export const stores = pgTable(
     inventoryTrackingReviewedAt: timestamp("inventory_tracking_reviewed_at", { withTimezone: true }),
     cashOnDeliveryEnabled: boolean("cash_on_delivery_enabled").notNull().default(true),
     hiddenStorefrontEntries: text("hidden_storefront_entries").array().notNull().default(sql`ARRAY[]::text[]`),
+    automaticDeliveryDefault: boolean("automatic_delivery_default").notNull().default(false),
     storefrontLabelOverrides: jsonb("storefront_label_overrides")
       .$type<StorefrontLabelOverridesByLocale>().notNull().default({}),
     defaultLocale: storeLocale("default_locale").notNull().default("ar"),
@@ -866,6 +869,7 @@ export const products = pgTable(
     nameLocale: storeLocale("name_locale"),
     descriptionLocale: storeLocale("description_locale"),
     saleEnabled: boolean("sale_enabled").notNull().default(true),
+    automaticDelivery: boolean("automatic_delivery").notNull().default(false),
     featuredOffer: boolean("featured_offer").notNull().default(false),
     status: productStatus("status").notNull().default("draft"),
     revision: integer("revision").notNull().default(0),
@@ -899,6 +903,37 @@ export const products = pgTable(
       columns: [table.categoryId, table.storeId],
       foreignColumns: [categories.id, categories.storeId],
     }).onDelete("restrict"),
+  ],
+);
+
+// Private content: never join these fields into a customer/catalog projection.
+export const productDeliveryContent = pgTable(
+  "product_delivery_content",
+  {
+    productId: uuid("product_id").primaryKey(),
+    storeId: uuid("store_id").notNull(),
+    message: text("message").notNull(),
+    url: text("url"),
+    fileName: text("file_name"),
+    fileBytes: bytea("file_bytes"),
+    revision: integer("revision").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("product_delivery_content_store_idx").on(table.storeId),
+    foreignKey({
+      name: "product_delivery_content_product_store_fk",
+      columns: [table.productId, table.storeId],
+      foreignColumns: [products.id, products.storeId],
+    }).onDelete("cascade"),
+    check("product_delivery_content_message_valid", sql`length(trim(${table.message})) between 1 and 1000`),
+    check("product_delivery_content_url_valid", sql`${table.url} is null or length(${table.url}) between 1 and 2048`),
+    check("product_delivery_content_file_valid", sql`(
+      (${table.fileName} is null and ${table.fileBytes} is null) or
+      (${table.fileName} is not null and ${table.fileBytes} is not null and
+       length(${table.fileName}) between 1 and 120 and octet_length(${table.fileBytes}) between 1 and 2097152)
+    )`),
+    check("product_delivery_content_revision_valid", sql`${table.revision} >= 1`),
   ],
 );
 
@@ -1621,6 +1656,7 @@ export const orderLines = pgTable(
       and ${table.nameAr} is not null and ${table.nameEn} is not null
     )`),
     unique("order_lines_order_sku_unique").on(table.orderId, table.skuId),
+    unique("order_lines_id_store_unique").on(table.id, table.storeId),
     check("order_lines_unit_price_nonnegative", sql`${table.unitPriceMinor} >= 0`),
     check("order_lines_quantity_positive", sql`${table.quantity} > 0`),
     check("order_lines_total_nonnegative", sql`${table.lineTotalMinor} >= 0`),
@@ -1639,6 +1675,32 @@ export const orderLines = pgTable(
       columns: [table.productId, table.storeId],
       foreignColumns: [products.id, products.storeId],
     }).onDelete("restrict"),
+  ],
+);
+
+// Immutable order-line content snapshot and one durable payment-release event.
+export const orderDeliverySnapshots = pgTable(
+  "order_delivery_snapshots",
+  {
+    orderLineId: uuid("order_line_id").primaryKey(),
+    storeId: uuid("store_id").notNull(),
+    message: text("message").notNull(),
+    url: text("url"),
+    fileName: text("file_name"),
+    fileBytes: bytea("file_bytes"),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: "order_delivery_snapshots_line_store_fk",
+      columns: [table.orderLineId, table.storeId],
+      foreignColumns: [orderLines.id, orderLines.storeId],
+    }).onDelete("cascade"),
+    check("order_delivery_snapshots_message_valid", sql`length(trim(${table.message})) between 1 and 1000`),
+    check("order_delivery_snapshots_file_valid", sql`(
+      (${table.fileName} is null and ${table.fileBytes} is null) or
+      (${table.fileName} is not null and ${table.fileBytes} is not null and octet_length(${table.fileBytes}) between 1 and 2097152)
+    )`),
   ],
 );
 
@@ -1699,7 +1761,16 @@ export const notificationIntents = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
   },
   (table) => [
-    unique("notification_intents_order_kind_unique").on(table.orderId, table.kind),
+    uniqueIndex("notification_intents_order_kind_delivery_unique").on(
+      table.orderId, table.kind, sql`coalesce(${table.payload}->>'deliveryLineId', '')`,
+    ),
+    check("notification_intents_delivery_payload", sql`(
+      (${table.kind}::text = 'digital_delivery'
+        AND jsonb_typeof(${table.payload}) = 'object'
+        AND coalesce(${table.payload}->>'deliveryLineId', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        AND ${table.payload} = jsonb_build_object('deliveryLineId', ${table.payload}->>'deliveryLineId'))
+      OR (${table.kind}::text <> 'digital_delivery' AND NOT (${table.payload} ? 'deliveryLineId'))
+    )`),
     index("notification_intents_status_created_idx").on(table.status, table.createdAt),
     index("notification_intents_dispatch_idx").on(
       table.status,
@@ -2471,8 +2542,8 @@ export const stagingCodPermits = pgTable("staging_cod_permits", {
   consumedAt: timestamp("consumed_at", { withTimezone: true }),
   consumedOrderId: uuid("consumed_order_id").unique(),
 }, (t) => [
-  check("staging_cod_permit_scope", sql`${t.storeId} = '58b86706-ffac-446d-9d2f-c79896bf08df'::uuid
-    and ${t.serviceId} = 'srv-dcj6akuc6qcc73af6skg' and ${t.releaseSha} collate pg_catalog."C" ~ '^[0-9a-f]{40}$'`),
+  check("staging_cod_permit_scope", sql`${t.storeId} = ${sql.raw("'" + stagingCodPin.store.replaceAll("'", "''") + "'")}::uuid
+    and ${t.serviceId} = ${sql.raw("'" + stagingCodPin.service.replaceAll("'", "''") + "'")} and ${t.releaseSha} collate pg_catalog."C" ~ '^[0-9a-f]{40}$'`),
   check("staging_cod_permit_window", sql`isfinite(${t.approvedAt}) and isfinite(${t.expiresAt})
     and ${t.expiresAt} > ${t.approvedAt} and ${t.expiresAt} <= ${t.approvedAt} + interval '4 hours'`),
   check("staging_cod_permit_money", sql`${t.unitPriceMinor} > 0 and ${t.shippingFeeMinor} >= 0

@@ -21,7 +21,7 @@ const editorCopy = {
   ar: {
     sectionTitle: "تخصيص أزرار المتجر",
     presetTitle: "ماذا تبيع في متجرك؟",
-    presetHint: "اختر نشاطك لنجهز المسميات بالعربية والإنجليزية. هذا لا يغير طريقة البيع أو الدفع أو التسليم.",
+    presetHint: "اختر نشاطك لنجهز المسميات بالعربية والإنجليزية. الدورات والمنتجات الرقمية تجعل التسليم التلقائي افتراضيًا للمنتجات الجديدة فقط.",
     presetCustom: "مسميات مخصصة",
     presetSelected: "المسميات الحالية",
     replaceTitle: "استبدال المسميات المخصصة؟",
@@ -88,7 +88,7 @@ const editorCopy = {
   en: {
     sectionTitle: "Customize store buttons",
     presetTitle: "What do you sell?",
-    presetHint: "Choose a preset for Arabic and English labels. Sales, payment and fulfillment settings will not change.",
+    presetHint: "Choose bilingual labels. Courses and digital products also default new products to automatic delivery.",
     presetCustom: "Custom labels",
     presetSelected: "Current labels",
     replaceTitle: "Replace custom labels?",
@@ -314,6 +314,7 @@ export function StorefrontLabelsEditorV2({
   v2Copy,
   value,
   onChange,
+  onPreset,
   order,
   hiddenEntries,
   disabled,
@@ -325,6 +326,7 @@ export function StorefrontLabelsEditorV2({
   v2Copy: MerchantV2SettingsCopy;
   value: StorefrontLabelOverridesByLocale;
   onChange: (next: StorefrontLabelOverridesByLocale) => void;
+  onPreset?: (id: StorefrontPresetId) => void;
   order: StorefrontAction[];
   hiddenEntries: string[];
   disabled: boolean;
@@ -359,12 +361,13 @@ export function StorefrontLabelsEditorV2({
   const applyPreset = (id: StorefrontPresetId) => {
     if (disabled) return;
     onChange(presetLabelOverrides(id));
+    onPreset?.(id);
     setPreviewOpen(true);
     setPendingPreset(null);
   };
   const choosePreset = (id: StorefrontPresetId) => {
     if (disabled || id === selectedPreset) {
-      if (!disabled) setPreviewOpen(true);
+      if (!disabled) { onPreset?.(id); setPreviewOpen(true); }
       return;
     }
     if (selectedPreset === null && hasAnyOverride) setPendingPreset(id);

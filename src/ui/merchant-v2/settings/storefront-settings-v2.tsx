@@ -38,6 +38,7 @@ type Settings = {
   hiddenStorefrontEntries: string[];
   storefrontOrder: string[];
   storefrontLabelOverrides: StorefrontLabelOverridesByLocale;
+  automaticDeliveryDefault?: boolean;
   categoryLayout: CategoryLayout;
   telegramStorefrontMode: "classic" | "smart";
   defaultLocale: "ar" | "en";
@@ -111,6 +112,7 @@ export function StorefrontSettingsV2({
       ? settings.storefrontOrder
       : [...defaultStorefrontOrder],
     labelOverrides: settings.storefrontLabelOverrides,
+    automaticDeliveryDefault: settings.automaticDeliveryDefault ?? false,
     categoryLayout: settings.categoryLayout,
     telegramStorefrontMode: settings.telegramStorefrontMode,
     supportPhone: settings.supportPhone,
@@ -127,6 +129,7 @@ export function StorefrontSettingsV2({
     hiddenEntries,
     order,
     labelOverrides,
+    automaticDeliveryDefault,
     categoryLayout,
     telegramStorefrontMode,
     supportPhone,
@@ -152,6 +155,7 @@ export function StorefrontSettingsV2({
     hiddenStorefrontEntries: hiddenEntries,
     storefrontOrder: order,
     storefrontLabelOverrides: labelOverrides,
+    automaticDeliveryDefault,
     categoryLayout,
     telegramStorefrontMode,
     defaultLocale,
@@ -195,6 +199,7 @@ export function StorefrontSettingsV2({
             ? saved.storefrontOrder
             : [...defaultStorefrontOrder],
           labelOverrides: saved.storefrontLabelOverrides,
+          automaticDeliveryDefault: saved.automaticDeliveryDefault ?? false,
           categoryLayout: saved.categoryLayout,
           telegramStorefrontMode: saved.telegramStorefrontMode,
           supportPhone: saved.supportPhone,
@@ -423,6 +428,7 @@ export function StorefrontSettingsV2({
             v2Copy={v2Copy}
             value={labelOverrides}
             onChange={(value) => draft.change("labelOverrides", value)}
+            onPreset={(id) => draft.change("automaticDeliveryDefault", id === "courses" || id === "digital")}
             order={order}
             hiddenEntries={hiddenEntries}
             disabled={disabled || pending}
@@ -430,6 +436,12 @@ export function StorefrontSettingsV2({
             quickCustomize={quickCustomize}
             quickSaveDisabled={!draft.dirty || !online || disabled || pending || coverPending || blocked}
           />
+
+          <label className={styles.fieldLabel}>
+            <input type="checkbox" checked={automaticDeliveryDefault} disabled={disabled || pending}
+              onChange={(event) => draft.change("automaticDeliveryDefault", event.target.checked)} />
+            {" "}{ar ? "التسليم التلقائي افتراضيًا للمنتجات الجديدة" : "Automatic delivery by default for new products"}
+          </label>
 
           {/* M49 — Store Content Language & Currency */}
           <div className={styles.fieldGrid} data-merchant-v2="m49-store-language">
