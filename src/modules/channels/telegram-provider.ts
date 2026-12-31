@@ -107,6 +107,14 @@ export type TelegramProvider = {
   }): Promise<void>;
   sendMessage(input: TelegramSendMessage): Promise<{ messageId: number }>;
   sendClassifiedMessage?(input: TelegramSendMessage): Promise<{ messageId: number }>;
+  sendDocument?(input: {
+    token: string;
+    chatId: string;
+    document: Blob;
+    filename: string;
+    caption: string;
+    keyboard?: TelegramKeyboard;
+  }): Promise<{ messageId: number }>;
   editMessageText(input: {
     token: string;
     chatId: string;
