@@ -6,7 +6,7 @@ export async function reconnectMerchant(page: Page, storeId: string) {
     const url = new URL(response.url());
     return url.pathname === "/api/auth/merchant-access"
       && url.searchParams.get("storeId") === storeId
-      && response.request().method() === "HEAD";
+      && response.request().method() === "GET";
   });
   await page.context().setOffline(false);
   expect((await recheck).status()).toBe(204);

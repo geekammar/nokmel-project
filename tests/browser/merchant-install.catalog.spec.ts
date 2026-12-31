@@ -204,6 +204,10 @@ for (const locale of ["ar", "en"] as const) {
     const access = await signedOutShortcut.request.head("/api/auth/merchant-access");
     expect(access.status()).toBe(403);
     expect(access.headers()["cache-control"]).toContain("no-store");
+    const getAccess = await signedOutShortcut.request.get("/api/auth/merchant-access");
+    expect(getAccess.status()).toBe(403);
+    expect(getAccess.headers()["cache-control"]).toContain("no-store");
+    expect(await getAccess.text()).toBe("");
     await signedOutShortcut.goto(shortcut);
     await expect(signedOutShortcut).toHaveURL(new RegExp(`/${locale}/login\\?next=`));
     expect(new URL(signedOutShortcut.url()).searchParams.get("next")).toBe(shortcut);
@@ -242,13 +246,36 @@ test("a failed resume recheck masks the workspace without losing unsaved input, 
   await expect(retry).toBeVisible();
   await expect(form).toBeHidden();
   await page.unroute(filter);
-  const recheck = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  const recheck = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "GET");
   await retry.click();
   const response = await recheck;
   expect(response.status()).toBe(204);
   expect(response.headers()["cache-control"]).toContain("no-store");
   await expect(form).toBeVisible();
   await expect(form).toHaveValue("Unsaved name for private tab");
+  // Emulate the production proxy rejecting HEAD while GET reaches the real
+  // authenticated endpoint. A new foreground focus must recover the existing
+  // shield, not navigate or clear this document's draft.
+  await page.route(filter, route => route.fulfill({ status: 503 }));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(retry).toBeVisible();
+  await page.unroute(filter);
+  await page.route(filter, route => route.request().method() === "HEAD"
+    ? route.fulfill({ status: 405 }) : route.continue());
+  const focusAccess = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "GET");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect((await focusAccess).status()).toBe(204);
+  await expect(form).toBeVisible();
+  await expect(form).toHaveValue("Unsaved name for private tab");
+  await page.unroute(filter);
+  // Already-open old clients still send HEAD; both methods return no body.
+  const endpoint = `/api/auth/merchant-access?storeId=${new URL(page.url()).pathname.split("/")[4]}`;
+  for (const method of ["GET", "HEAD"] as const) {
+    const result = await page.request.fetch(endpoint, { method });
+    expect(result.status()).toBe(204);
+    expect(result.headers()["cache-control"]).toContain("no-store");
+    expect(await result.text()).toBe("");
+  }
   expect(otherRequests).toEqual([]);
 });
 
@@ -297,7 +324,7 @@ test("merchant restore shields an offline or unchecked snapshot, preserving the 
   await expect(page.getByText("Checking your access to the store.")).toBeVisible();
   await expect(form).toBeAttached();
   await expect(form).toBeHidden();
-  const accepted = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  const accepted = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "GET");
   releaseAllowed();
   expect((await accepted).status()).toBe(204);
   await expect(form).toBeVisible();
@@ -313,7 +340,7 @@ test("merchant restore shields an offline or unchecked snapshot, preserving the 
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect(page.getByText("Checking your access to the store.")).toBeVisible();
   await expect(form).toBeHidden();
-  const refusal = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "HEAD");
+  const refusal = page.waitForResponse(response => filter.test(response.url()) && response.request().method() === "GET");
   releaseDenied();
   expect((await refusal).status()).toBe(403);
   await expect(page).toHaveURL(/\/en\/login/);
@@ -321,7 +348,7 @@ test("merchant restore shields an offline or unchecked snapshot, preserving the 
   expect(writes).toEqual([]);
 });
 
-test("reconnect retries one failed access HEAD without losing a draft or replaying a write", async ({ page }) => {
+test("reconnect retries one failed access GET without losing a draft or replaying a write", async ({ page }) => {
   await page.goto("/en/login");
   await page.getByLabel("Email").fill("merchant-a@example.test");
   await page.getByLabel("Password").fill(process.env.E2E_MERCHANT_PASSWORD ?? "correct horse battery staple");
@@ -345,7 +372,7 @@ test("reconnect retries one failed access HEAD without losing a draft or replayi
     url.searchParams.get("storeId") === store.split("/").at(-1);
   let attempts = 0;
   await page.route(target, async route => {
-    expect(route.request().method()).toBe("HEAD");
+    expect(route.request().method()).toBe("GET");
     attempts += 1;
     if (attempts === 1) await route.abort("internetdisconnected");
     else await route.continue();
@@ -358,10 +385,10 @@ test("reconnect retries one failed access HEAD without losing a draft or replayi
   await page.context().setOffline(false);
   const [access] = await Promise.all([
     verified,
-    expect.poll(() => attempts, { message: "one automatic retry after a lost HEAD" }).toBe(2),
+    expect.poll(() => attempts, { message: "one automatic retry after a lost status GET" }).toBe(2),
   ]);
   expect(access.status()).toBe(204);
-  expect(access.request().method()).toBe("HEAD");
+  expect(access.request().method()).toBe("GET");
   expect(attempts).toBe(2);
   await expect(page.getByRole("status").filter({ hasText: "Back online" })).toBeVisible();
   await expect(form).toBeEditable();

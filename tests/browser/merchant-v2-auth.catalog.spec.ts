@@ -712,6 +712,10 @@ test("07B restoration: 07A unique regressions (wrong proof, single-store redirec
 
     const deniedOther = await page.request.head(`/api/auth/merchant-access?storeId=${s1}`);
     expect(deniedOther.status()).toBe(403);
+    const deniedOtherGet = await page.request.get(`/api/auth/merchant-access?storeId=${s1}`);
+    expect(deniedOtherGet.status()).toBe(403);
+    expect(deniedOtherGet.headers()["cache-control"]).toContain("no-store");
+    expect(await deniedOtherGet.text()).toBe("");
     await page.goto("/en/admin");
     await expect(page).toHaveURL(/\/en\/app/);
 
@@ -756,6 +760,7 @@ test("07B restoration: 07A unique regressions (wrong proof, single-store redirec
     await page.locator('[data-merchant-v2="chooser-sign-out"]').click();
     await expect(page).toHaveURL(/\/ar\/login$/);
     expect((await page.request.head("/api/auth/merchant-access")).status()).toBe(403);
+    expect((await page.request.get("/api/auth/merchant-access")).status()).toBe(403);
   } finally {
     await connection.close();
   }

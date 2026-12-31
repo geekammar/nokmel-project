@@ -45,11 +45,11 @@ async function readPublicRevision(request: typeof fetch, signal: AbortSignal): P
   }
 }
 
-async function statusOnly(request: typeof fetch, path: string, signal: AbortSignal): Promise<number | null> {
+async function statusOnly(request: typeof fetch, path: string, signal: AbortSignal, method: "GET" | "HEAD" = "GET"): Promise<number | null> {
   const deadline = boundedSignal(signal, 4500);
   try {
     return (await request(path, {
-      method: "HEAD", cache: "no-store", credentials: "same-origin", redirect: "error", signal: deadline.signal,
+      method, cache: "no-store", credentials: "same-origin", redirect: "error", signal: deadline.signal,
     })).status;
   } catch {
     return null;
@@ -89,7 +89,15 @@ export async function checkMerchantResume(
   if (scope?.threadId) query.set("threadId", scope.threadId);
   const accessPath = "/api/auth/merchant-access" + (scope ? "?" + query.toString() : "");
   const health = readPublicRevision(request, signal);
+  // Use the status-only GET so a mobile/edge HEAD conversion cannot strand a
+  // valid session. 405 alone can indicate a previous deployment's HEAD-only
+  // route. It is safe to ask that exact route; only its 204 is sufficient proof.
+  let method: "GET" | "HEAD" = "GET";
   let status = await statusOnly(request, accessPath, signal);
+  if (status === 405 && !signal.aborted && (!canRetryTransport || canRetryTransport())) {
+    method = "HEAD";
+    status = await statusOnly(request, accessPath, signal, method);
+  }
   // Retry only temporary transport/server failures, never an access denial,
   // missing route, or rate-limit response. Each retry proves the same scope.
   const transient = (value: number | null) =>
@@ -99,7 +107,7 @@ export async function checkMerchantResume(
     if (!transient(status) || signal.aborted || !canRetryTransport?.()) break;
     await waitForTransport(signal, delay);
     if (signal.aborted || !canRetryTransport()) break;
-    status = await statusOnly(request, accessPath, signal);
+    status = await statusOnly(request, accessPath, signal, method);
   }
   if (status === 401 || status === 403) return { revision: null, access: "denied" };
   const revision = await health;
@@ -110,7 +118,7 @@ export async function checkMerchantResume(
     const store = `/api/stores/${scope.storeId}`;
     const legacyPath = scope.conversations ? `${store}/conversations${scope.threadId ? "/" + scope.threadId : ""}?limit=1`
       : `${store}/channel`;
-    const legacy = await statusOnly(request, legacyPath, signal);
+    const legacy = await statusOnly(request, legacyPath, signal, "HEAD");
     return { revision, access: legacy === 404 && scope.conversations ? "denied" : accessFor(legacy, 200) };
   }
   return { revision, access: accessFor(status, 204) };
