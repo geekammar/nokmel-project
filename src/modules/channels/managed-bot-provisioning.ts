@@ -1,9 +1,9 @@
 import { isManagerIdentity } from "./manager-identities";
 import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
-  channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, stores,
+  channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores,
   type ManagedBotAttempt,
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
@@ -197,10 +197,6 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     const [store] = await tx.select({ status: stores.status }).from(stores)
       .where(eq(stores.id, input.storeId)).for("update").limit(1);
     if (!store || store.status === "suspended" || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
-    const bots = input.purpose === "merchant" ? notificationBots : channelConnections;
-    const [bot] = await tx.select({ status: bots.status }).from(bots)
-      .where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).limit(1);
-    if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
     const [latest] = await tx.select().from(managedBotAttempts).where(and(
       eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, input.purpose),
       eq(managedBotAttempts.managerBotId, manager.botId), isNull(managedBotAttempts.revokedAt),
@@ -208,6 +204,44 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     if (!latest || latest.id !== attemptId || latest.ownerId !== input.owner.userId ||
         latest.childBotId || latest.provisionedAt || !latest.telegramUserId || !latest.managerStartUpdateId) {
       throw new AppError("conflict", 409);
+    }
+    if (!(await managedTelegramIdentityMatches(tx, input.storeId, input.owner.userId, latest.telegramUserId))) {
+      throw new AppError("forbidden", 403);
+    }
+    // Lock in the same order as managed provisioning: store, attempt, target.
+    // Production may leave an identity-free storefront row after a failed
+    // installation. It is not an owned bot; only recover it when there is no
+    // provider claim, previous activation, or outstanding child-link proof.
+    if (input.purpose === "storefront") {
+      const [bot] = await tx.select({
+        id: channelConnections.id, status: channelConnections.status,
+        providerBotId: channelConnections.providerBotId, verified: channelConnections.providerVerifiedAt,
+        activated: channelConnections.activatedAt,
+      }).from(channelConnections).where(and(
+        eq(channelConnections.storeId, input.storeId), eq(channelConnections.provider, "telegram"),
+      )).for("update").limit(1);
+      if (bot?.status === "active") throw new AppError("conflict", 409);
+      if (bot?.status === "linking") {
+        if (!isDiscoveryProductionEnabled() || bot.providerBotId || bot.verified || bot.activated) {
+          throw new AppError("conflict", 409);
+        }
+        const [claim] = await tx.select({ id: providerBotClaims.providerBotId }).from(providerBotClaims).where(and(
+          eq(providerBotClaims.provider, "telegram"),
+          or(eq(providerBotClaims.targetRowId, bot.id), and(
+            eq(providerBotClaims.storeId, input.storeId), eq(providerBotClaims.role, "storefront"),
+          )),
+        )).limit(1);
+        const [pending] = await tx.select({ id: channelLinkAttempts.id }).from(channelLinkAttempts).where(and(
+          eq(channelLinkAttempts.storeId, input.storeId),
+          inArray(channelLinkAttempts.state, ["awaiting_telegram", "candidate_recorded"]),
+          gt(channelLinkAttempts.expiresAt, now),
+        )).limit(1);
+        if (claim || pending) throw new AppError("conflict", 409);
+      }
+    } else {
+      const [bot] = await tx.select({ status: notificationBots.status }).from(notificationBots)
+        .where(and(eq(notificationBots.storeId, input.storeId), eq(notificationBots.provider, "telegram"))).limit(1);
+      if (bot?.status === "active" || bot?.status === "linking") throw new AppError("conflict", 409);
     }
     const [next] = await tx.update(managedBotAttempts).set({
       suggestedUsername: username, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
