@@ -15,7 +15,7 @@
     "test": "vitest run tests/unit",
     "test:db": "vitest run tests/db",
     "test:browser": "playwright test",
-    "test:browser:catalog": "playwright test --project=catalog",
+    "test:browser:catalog": "node scripts/catalog-ci-isolate.mjs && playwright test --project=catalog",
     "test:browser:conversations": "node --conditions=react-server node_modules/@playwright/test/cli.js test --project=conversations",
     "test:browser:founder": "tsx --conditions=react-server tests/browser/founder-mfa.ts",
     "test:browser:founder-console": "tsx --conditions=react-server tests/browser/founder-console.ts",
