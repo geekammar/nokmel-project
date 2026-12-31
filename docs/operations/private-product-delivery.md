@@ -36,8 +36,25 @@ mixed carts, and existing physical checkout. The store default applies only to n
 parallel changes have taken the same index. Existing records default to standard.
 Follow the approved release-policy and apply on Staging before Production.
 Before any grant, verify the actual runtime identity and approved database,
-the exact migration ledger/hash and role membership. The existing fresh-only bootstrap and its runtime-grant test require a separately reviewed update for 0044; they remain unchanged in this draft. CI is expected to block on the old pinned schema/ledger assertions until that update is approved. **Never rerun the fresh-only bootstrap on an existing database**. Incremental grants needed on existing environments (use
-only the separately verified environment runtime role):
+the exact migration ledger/hash and role membership. Keep the historical
+fresh-only bootstrap pinned to 0000..0043. CI exercises that exact bootstrap,
+then migrates forward through 0044 and exercises the narrow incremental ACL.
+**Never rerun the fresh-only bootstrap on an existing database**.
+
+For an existing approved target, after applying 0044 and verifying the exact
+release artifact, run `scripts/digital-delivery-runtime-grants.sql` as the
+verified migrator in a single explicit transaction. Set transaction-local
+`nokmel.release_database`, `nokmel.release_migrator`,
+`nokmel.release_runtime`, and `nokmel.release_migration_hash` from the
+independently approved target identities and SHA-256 of the reviewed 0044
+migration file. Connect only to the separately verified target. No target
+identity, secret or production connection string belongs in this script.
+The SQL checks identity, exact ledger, migration hash, baseline runtime
+restrictions and rejects elevated delivery grants. It is not an automatic
+production release or migration runner.
+
+Incremental grants needed on existing environments (use only the separately
+verified environment runtime role):
 
 - SELECT and INSERT on public.product_delivery_content;
 - UPDATE (message, url, file_name, file_bytes, revision, updated_at) on that table;
