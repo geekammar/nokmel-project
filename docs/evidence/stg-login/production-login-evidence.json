@@ -1,0 +1,17 @@
+{
+  "origin": "https://nokmel-rebuild-staging.vercel.app",
+  "checkedAt": "2026-12-02T22:58:56.019Z",
+  "loginPage": {
+    "url": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+    "title": "نكمل",
+    "formMethod": "post"
+  },
+  "failedLogin": {
+    "responses": [
+      500
+    ],
+    "message": "حدث خطأ غير متوقع. أعد المحاولة لاحقًا.",
+    "finalUrl": "https://nokmel-rebuild-staging.vercel.app/ar/login",
+    "title": "نكمل"
+  }
+}
