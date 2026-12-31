@@ -273,3 +273,15 @@ it("normalizes legacy display forms without trusting an absent or unrelated nume
   expect(isManagerChildRow({ providerBotId: "84444", botUsername: "@NokmelNotif_BOT" })).toBe(true);
   expect(isManagerChildRow({ providerBotId: "84444", botUsername: "independent_child_bot" })).toBe(false);
 });
+
+ it("can explicitly refresh only the supplied managed bot ID and never silently retries", async () => {
+  const token = "111111:abcdefghijklmnopqrstuvwxyz";
+  const issued = "123456:abcdefghijklmnopqrstuvwxyz";
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ok: true, result: issued }));
+  vi.stubGlobal("fetch", fetch);
+  const provider = createTelegramManagerProvider();
+  await expect(provider.replaceManagedBotToken!({ token, botId: "123456" })).resolves.toBe(issued);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toContain("/replaceManagedBotToken");
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ user_id: 123456 });
+});
