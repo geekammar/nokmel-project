@@ -38,7 +38,7 @@ type PendingAction =
 
 type ReadState = "current" | "checking" | "stale";
 
-type DisconnectIntent = { botId: string; generation: number };
+type DisconnectIntent = { botId: string; generation: number; status: "active" | "linking" | "revoked" };
 type RotateIntent = { botId: string; generation: number; attemptId: string | null };
 type RecoverIntent = {
   eventId: string;
@@ -423,7 +423,7 @@ export function NotificationBotPanelV2({
       setNotice(v2Copy.assistantDisconnectedNote);
       return;
     }
-    if (!intent || fresh.bot.id !== intent.botId || fresh.bot.generation !== intent.generation) {
+    if (!intent || fresh.bot.id !== intent.botId || fresh.bot.generation !== intent.generation || fresh.bot.status !== intent.status) {
       setDisconnectVerifiedRetry(false);
       setDisconnectOutcome({ kind: "changed", message: v2Copy.changedInSheetWarning });
       return;
@@ -668,7 +668,7 @@ export function NotificationBotPanelV2({
 
   function openDisconnectSheet() {
     if (!bot || !disconnectAllowed || actionsBlocked || !online) return;
-    disconnectIntentRef.current = { botId: bot.id, generation: bot.generation };
+    disconnectIntentRef.current = { botId: bot.id, generation: bot.generation, status: bot.status };
     setDisconnectOutcome(null);
     setDisconnectVerifiedRetry(false);
     setDisconnectOpen(true);
@@ -686,9 +686,10 @@ export function NotificationBotPanelV2({
     setNotice(null);
     const operationKey = disconnectKeyRef.current;
     try {
+      if (!disconnectIntentRef.current) return;
       await postJson(
         `/api/stores/${storeId}/notifications/bot/disconnect`,
-        { operationKey },
+        { operationKey, ...disconnectIntentRef.current },
         {
           csrf,
           uncertainHold: { id: `telegram-assistant:${storeId}`, scope: storeId, domain: "telegram" },
@@ -1015,6 +1016,20 @@ export function NotificationBotPanelV2({
                   {copy.expires}: <span dir="ltr">{expires}</span>
                 </p>
               ) : null}
+            </div>
+          ) : null}
+
+          {bot?.status === "linking" && !managedPanelVisible && canDisconnect ? (
+            <div className={styles.actionRow}>
+              <button
+                className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                type="button"
+                onClick={openDisconnectSheet}
+                disabled={!online || pending !== null || actionsBlocked}
+                data-merchant-v2="m80-cancel-link-trigger"
+              >
+                {locale === "ar" ? "إلغاء محاولة الربط والبدء من جديد" : "Cancel linking and start over"}
+              </button>
             </div>
           ) : null}
 
@@ -1487,7 +1502,7 @@ export function NotificationBotPanelV2({
           if (pending === "disconnect" || pending === "check_sheet") return;
           setDisconnectOpen(false);
         }}
-        title={v2Copy.disconnectTitleAssistant}
+        title={bot?.status === "linking" ? (locale === "ar" ? "إلغاء محاولة الربط" : "Cancel linking") : v2Copy.disconnectTitleAssistant}
         closeLabel={v2Copy.closeLabel}
         footer={
           <div className={styles.sheetFooterRow}>
@@ -1519,7 +1534,7 @@ export function NotificationBotPanelV2({
                 onClick={() => void performDisconnect()}
                 data-merchant-v2="m80-disconnect-confirm"
               >
-                {v2Copy.disconnectConfirmAssistant}
+                {bot?.status === "linking" ? (locale === "ar" ? "إلغاء محاولة الربط" : "Cancel linking") : v2Copy.disconnectConfirmAssistant}
               </MerchantButton>
             ) : null}
           </div>
@@ -1772,3 +1787,4 @@ export function NotificationBotPanelV2({
     </section>
   );
 }
+

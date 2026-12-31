@@ -27,6 +27,7 @@ function newKey(): string {
 type DisconnectIntent = {
   connectionId: string | null;
   botUsername: string | null;
+  providerBotId: string | null;
   status: string | null;
   attemptId: string | null;
 };
@@ -276,11 +277,12 @@ export function StoreBotPanelV2({
   }
 
   function openDisconnectSheet() {
-    if (!owner || disabled || !disconnectAllowed || !(active || polling)) return;
+    if (!owner || disabled || !disconnectAllowed || !(active || (status.connection?.status === "linking" && (polling || !!status.connection.providerBotId)))) return;
     // Capture the exact connection/attempt identity so concurrent changes are caught.
     disconnectIntentRef.current = {
       connectionId: status.connection?.id ?? null,
       botUsername: status.connection?.botUsername ?? null,
+      providerBotId: status.connection?.providerBotId ?? null,
       status: status.connection?.status ?? null,
       attemptId: status.attempt?.id ?? null,
     };
@@ -316,6 +318,7 @@ export function StoreBotPanelV2({
         intent !== null &&
         nextConn.id === intent.connectionId &&
         nextConn.botUsername === intent.botUsername &&
+        nextConn.providerBotId === intent.providerBotId &&
         (payload.status.attempt?.id ?? null) === intent.attemptId &&
         nextConn.status === intent.status;
       if (!sameIdentity) {
@@ -349,6 +352,7 @@ export function StoreBotPanelV2({
   async function performDisconnect() {
     if (!online || !owner || disabled || pending || busyRef.current || !disconnectAllowed) return;
     if (disconnectOutcome && !disconnectVerifiedRetry) return;
+    if (!disconnectIntentRef.current) return;
     busyRef.current = true;
     const fence = ++fenceRef.current;
     setPending("disconnect");
@@ -358,7 +362,7 @@ export function StoreBotPanelV2({
     try {
       const result = await postJson<{ status: ChannelStatusDto }>(
         `/api/stores/${storeId}/channel/telegram/disconnect`,
-        {},
+        disconnectIntentRef.current,
         {
           csrf,
           uncertainHold: { id: `telegram-store-bot:${storeId}`, scope: storeId, domain: "telegram" },
@@ -460,8 +464,8 @@ export function StoreBotPanelV2({
           : copy.state.unlinked;
 
   // Strict route parity: disconnect route blocks BOTH disconnect and cancel under Stage Managed Policy.
-  const canDisconnectOrCancel = owner && !disabled && disconnectAllowed && (active || polling);
-  const showDisconnectBlockedNote = owner && !disabled && !disconnectAllowed && (active || polling);
+  const canDisconnectOrCancel = owner && !disabled && disconnectAllowed && (active || (status.connection?.status === "linking" && (polling || !!status.connection.providerBotId)));
+  const showDisconnectBlockedNote = owner && !disabled && !disconnectAllowed && (active || (status.connection?.status === "linking" && (polling || !!status.connection.providerBotId)));
 
   const confirmDisabled =
     !online ||
@@ -908,3 +912,4 @@ export function StoreBotPanelV2({
     </section>
   );
 }
+

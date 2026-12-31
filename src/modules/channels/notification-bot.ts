@@ -924,7 +924,7 @@ export async function confirmNotificationBotLink(
 export async function disconnectNotificationBot(
   db: Database,
   actor: Principal | null,
-  input: { storeId: unknown; operationKey: unknown; now?: Date },
+  input: { storeId: unknown; operationKey: unknown; now?: Date; expected?: { botId: unknown; generation: unknown; status: unknown } },
 ): Promise<{ disconnected: boolean; replayed: boolean }> {
   const storeId = assertUuid(input.storeId, "storeId");
   const operationKey = assertUuid(input.operationKey, "operationKey");
@@ -936,22 +936,13 @@ export async function disconnectNotificationBot(
     await lockOperation(tx, actor!.userId, operation, operationKey);
     const existing = await findOperation(tx, actor!.userId, operation, operationKey);
     if (existing) return { replayed: true as const };
+    await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, access.storeId)).for("update").limit(1);
     await lockActiveStore(tx, access.storeId);
 
     const managed = await tx.select().from(managedBotAttempts).where(and(
       eq(managedBotAttempts.storeId, access.storeId), eq(managedBotAttempts.purpose, "merchant"),
       isNull(managedBotAttempts.revokedAt),
     )).for("update");
-    if (managed.length && !(await activeEnrolledManagedOwner(tx, access.storeId, actor!.userId))) {
-      throw new AppError("forbidden", 403);
-    }
-    for (const attempt of managed) {
-      await tx.update(managedBotAttempts).set({
-        revokedAt: now, challengeCiphertext: null,
-        managerStartUpdateId: CANCELLED_MANAGED_PREFIX + (attempt.managerStartUpdateId ?? ""),
-      }).where(eq(managedBotAttempts.id, attempt.id));
-    }
-
     const [bot] = await tx
       .select()
       .from(notificationBots)
@@ -964,10 +955,50 @@ export async function disconnectNotificationBot(
       .for("update")
       .limit(1);
     if (!bot) throw new AppError("not_found", 404);
+    if (input.expected && (input.expected.botId !== bot.id || input.expected.generation !== bot.generation ||
+        input.expected.status !== bot.status)) throw new AppError("conflict", 409);
+    if (bot.status === "revoked" && !bot.providerBotId) {
+      await recordOperation(tx, actor!.userId, operation, operationKey, { botId: bot.id, storeId: access.storeId }, now);
+      return { replayed: false as const };
+    }
+    // A manually rotated current bot is not the older managed child.
+    // Preserve that separate, unrevoked recovery proof for the legacy path.
+    const [latest] = await tx.select({ managedId: notificationBotAttempts.managedProvisioningId })
+      .from(notificationBotAttempts).where(eq(notificationBotAttempts.botId, bot.id))
+      .orderBy(desc(notificationBotAttempts.createdAt), desc(notificationBotAttempts.id)).limit(1);
+    const matching = managed.filter(row => row.id === latest?.managedId || (bot.providerBotId && row.childBotId === bot.providerBotId));
+    if (matching.length && !(await activeEnrolledManagedOwner(tx, access.storeId, actor!.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    for (const attempt of matching) {
+      await tx.update(managedBotAttempts).set({
+        revokedAt: now, challengeCiphertext: null,
+        managerStartUpdateId: CANCELLED_MANAGED_PREFIX + (attempt.managerStartUpdateId ?? ""),
+      }).where(eq(managedBotAttempts.id, attempt.id));
+    }
 
+
+    await clearNotificationBotTx(tx, access.storeId, bot, now);
+
+    await recordOperation(
+      tx,
+      actor!.userId,
+      operation,
+      operationKey,
+      { botId: bot.id, storeId: access.storeId },
+      now,
+    );
+    return { replayed: false as const };
+  });
+  return { disconnected: true, replayed: result.replayed };
+}
+
+/** Shared transactional local teardown; never calls Telegram or deletes history. */
+export async function clearNotificationBotTx(tx: Transaction, storeId: string,
+  bot: { id: string; providerBotId: string | null }, now: Date) {
     await handleClaimOnRowRewriteOrDisconnect(tx, {
       role: "merchant",
-      storeId: access.storeId,
+      storeId,
       rowId: bot.id,
       existingProviderBotId: bot.providerBotId,
       incomingBotId: null,
@@ -1007,19 +1038,8 @@ export async function disconnectNotificationBot(
         ),
       );
 
-    await deactivateMerchantTargetTx(tx, { storeId: access.storeId, now });
+    await deactivateMerchantTargetTx(tx, { storeId, now });
 
-    await recordOperation(
-      tx,
-      actor!.userId,
-      operation,
-      operationKey,
-      { botId: bot.id, storeId: access.storeId },
-      now,
-    );
-    return { replayed: false as const };
-  });
-  return { disconnected: true, replayed: result.replayed };
 }
 
 export async function testNotificationBot(

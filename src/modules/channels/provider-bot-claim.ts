@@ -269,6 +269,10 @@ export async function handleClaimOnRowRewriteOrDisconnect(
     .for("update")
     .limit(1);
   if (!claim) return;
+  if (claim.storeId !== input.storeId || claim.role !== input.role || claim.targetRowId !== input.rowId) {
+    throw new AppError(takenCode(input.role), 409);
+  }
+
 
   const isSameBotRewrite =
     input.incomingBotId !== null && input.incomingBotId === input.existingProviderBotId;
@@ -940,3 +944,4 @@ export async function recoverClaimAfterCompletionDbFailure(
       ),
     );
 }
+

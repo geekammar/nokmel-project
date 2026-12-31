@@ -9,7 +9,7 @@ import { POST as managedBotsRoute } from "@/app/api/stores/[storeId]/managed-bot
 const routeMerchantRequest = vi.hoisted(() => vi.fn());
 vi.mock("@/http/merchant-request", () => ({ merchantRequest: routeMerchantRequest }));
 import {
-  confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
+  confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, disconnectNotificationBot, disconnectStorefrontBot, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
   managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot, cancelManagedBotAttempt, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
@@ -996,4 +996,80 @@ test.each(["storefront", "merchant"] as const)("cancelling %s known recovery pre
   expect(old.suggestedUsername).toBe(username);
   expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledTimes(1);
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
+});
+
+
+test.each(["storefront", "merchant"] as const)("cancel an installed but unconfirmed %s child, then link a new one and fence stale disconnects", async purpose => {
+  const f = await fixture();
+  const req = f.request(purpose);
+  const otherPurpose = purpose === "storefront" ? "merchant" : "storefront";
+  const other = (await managedBotAttempt(db, { ...f.request(otherPurpose), start: true }))!;
+  const install = async (botId: number) => {
+    const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+    await f.event(purpose, { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+    const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
+    f.botNames.set(String(botId), username);
+    await f.event(purpose, { message: message(42, { managed_bot_created: { bot: { id: botId, is_bot: true, username } } }) });
+    const input = { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider };
+    await provisionManagedBot(db, input);
+    return { attempt, input, username, botId };
+  };
+  const first = await install(purpose === "storefront" ? 49101 : 49102);
+  const table = purpose === "storefront" ? channelConnections : notificationBots;
+  const [installed] = await db.select().from(table).where(eq(table.storeId, f.store.id));
+  expect(installed.status).toBe("linking");
+  const oldStatus = purpose === "storefront" ? await getTelegramChannelStatus(db, f.owner, f.store.id)
+    : await getNotificationBotStatus(db, f.owner, f.store.id);
+  const webhookCount = f.provider.setWebhook.mock.calls.length;
+  expect(await cancelManagedBotAttempt(db, first.input)).toBeNull();
+  expect(f.provider.setWebhook).toHaveBeenCalledTimes(webhookCount);
+  await expect(provisionManagedBot(db, first.input)).rejects.toMatchObject({ status: 404 });
+  const [afterCancel] = await db.select().from(table).where(eq(table.storeId, f.store.id));
+  expect(afterCancel.providerBotId).toBeNull();
+  expect(afterCancel.status).toBe(purpose === "storefront" ? "suspended" : "revoked");
+
+  const second = await install(purpose === "storefront" ? 49103 : 49104);
+  expect(second.attempt.id).not.toBe(first.attempt.id);
+  expect(await cancelManagedBotAttempt(db, first.input)).toMatchObject({ id: second.attempt.id });
+  if ("connection" in oldStatus) {
+    await expect(disconnectStorefrontBot(db, f.owner, f.store.id, new Date(), {
+      connectionId: oldStatus.connection!.id, providerBotId: oldStatus.connection!.providerBotId,
+      status: oldStatus.connection!.status, attemptId: oldStatus.attempt!.id,
+    })).rejects.toMatchObject({ status: 409 });
+  } else {
+    await expect(disconnectNotificationBot(db, f.owner, {
+      storeId: f.store.id, operationKey: randomUUID(),
+      expected: { botId: oldStatus.bot!.id, generation: oldStatus.bot!.generation, status: oldStatus.bot!.status },
+    })).rejects.toMatchObject({ status: 409 });
+  }
+  const [still] = await db.select().from(table).where(eq(table.storeId, f.store.id));
+  expect(still.providerBotId).toBe(String(second.botId));
+  expect(await managedBotAttempt(db, { ...f.request(otherPurpose), start: false })).toMatchObject({ id: other.id });
+
+  // Once the second bot is confirmed, cancel is inadmissible: only disconnect.
+  const status = purpose === "storefront" ? await getTelegramChannelStatus(db, f.owner, f.store.id)
+    : await getNotificationBotStatus(db, f.owner, f.store.id);
+  const id = ("connection" in status ? status.connection : status.bot)!.id;
+  const childProof = { secretHeader: f.provider.setWebhook.mock.lastCall![0].secretToken, rawBody: Buffer.from(JSON.stringify({
+    update_id: ++updateId, message: message(42, { text: `/start ${challenge(status.attempt!.deepLink)}` }),
+  })) };
+  const confirmation = { storeId: f.store.id, attemptId: status.attempt!.id, operationKey: randomUUID() };
+  if ("connection" in status) {
+    await handleTelegramWebhook(db, { ...childProof, connectionId: id, provider: f.provider, appOrigin: dashboard });
+    await confirmTelegramBotLink(db, f.owner, { ...confirmation, connectionId: id });
+    await expect(cancelManagedBotAttempt(db, second.input)).rejects.toMatchObject({ status: 409 });
+    await disconnectStorefrontBot(db, f.owner, f.store.id, new Date(), {
+      connectionId: id, providerBotId: String(second.botId), status: "active", attemptId: status.attempt!.id,
+    });
+  } else {
+    await handleNotificationBotWebhook(db, { ...childProof, botId: id, provider: f.provider });
+    await confirmNotificationBotLink(db, f.owner, { ...confirmation, botId: id });
+    await expect(cancelManagedBotAttempt(db, second.input)).rejects.toMatchObject({ status: 409 });
+    await disconnectNotificationBot(db, f.owner, {
+      storeId: f.store.id, operationKey: randomUUID(), expected: { botId: id, generation: status.bot!.generation, status: "active" },
+    });
+  }
+  await expect(provisionManagedBot(db, second.input)).rejects.toMatchObject({ status: 404 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toBeNull();
+  expect((await managedBotAttempt(db, { ...req, start: true }))?.id).not.toBe(second.attempt.id);
 });
