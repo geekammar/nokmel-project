@@ -195,4 +195,6 @@ export type TelegramManagerProvider = {
   }): Promise<{ messageId: number }>;
   restrictManagedBotToOwner(input: { token: string; botId: string }): Promise<void>;
   getManagedBotToken(input: { token: string; botId: string }): Promise<string>;
+  /** Explicit historical recovery only; never used for status or normal linking. */
+  replaceManagedBotToken?(input: { token: string; botId: string }): Promise<string>;
 };
