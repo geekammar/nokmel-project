@@ -1,6 +1,6 @@
 # Stage COD: Neon isolation and migration 0043
 
-**Source/CI only. No grant, role, hosted migration, deploy, test window or permit is authorized.**
+**Code and CI are not permission to run this workflow. No grant, role, hosted migration, deploy, test window or permit is authorized by this document.**
 Staging and Neon stay on Free. Keep Rooh public intake closed. This does not change
 0042, COD, stock, storefronts, tokens or Telegram. No Production path.
 
@@ -153,3 +153,13 @@ rows. Unproved termination/unknown write or LO drift: keep disarmed, retain evid
 alert the owner/Lead; never auto-retry a mutation, delete LOs or re-enable the login.
 Logical postflight and credential retirement are separate evidence; to establish complete
 rollback also verify the Telegram/provider and normal test order/cancellation gates.
+
+## Dedicated migration runner (manual, native owner approvals)
+
+The reviewed SQL and journal are pinned to the merged #217 release `5514ad99b1b43bc061965e146f2f6119b4e47f6d`. This operator only installs the 0043 definition and its normal Drizzle ledger entry. It never runs COD, changes ACLs, creates logins, deploys, or contacts Telegram. Do not run while any Telegram or COD window is open; freeze writers, preserve existing bot history, and keep general intake closed throughout.
+
+1. After the operational PR itself is reviewed, merged and green on the exact protected main, separately authorize configuration of the **existing-checked** Environment `nokmel-staging-migration-0043`. Configure the sole exact owner reviewer, no administrator bypass, custom branch rule `main` only. Pin its numeric ID in repository variable `NOKMEL_STAGE_0043_ENVIRONMENT_ID`. The approved custodian supplies the five `NOKMEL_STAGE_0043_*` migration secrets directly within that Environment. No COD issuer credential belongs here. Never grant access to another branch, reuse a PR secret, display a URL or make a missing Environment by dispatching.
+2. From `.github/workflows/staging-0043.yml` (protected main, first attempt), dispatch `inspect`, then natively review it. Require the exact approved isolated target, canonical role/ownership and configured 0041/0042 ACLs, intact ledger of 43 rows, original operator source, no issuer/permits/large objects, closed intake and one active merchant owner. If already `0043-ready`, inspect only; do not apply again.
+3. Dispatch `plan` against that successful Inspect run with a separate native owner review. Record its id and 64-hex digest and review the SQL: one existing routine definition, one ledger append, **no grants or role changes**. The digest binds target, source, operator commit, exact Plan run, function OID/ACL, data witnesses and expected ledger. If the data, source or target drifts, start with Inspect rather than forcing the old plan.
+4. Only after independent Apply authorization, dispatch `apply` with that Plan id/digest. In GitHub's native environment review enter `APPLY 0043 <PLAN_RUN_ID> <DIGEST>`. In the common serialized migration group, the runner locks the ledger, rechecks the plan, applies via Drizzle in that transaction, and independently confirms the committed target and row versions. The version witness compares existing bot/order/link history without exporting its contents. If the connection fails around commit or a postcheck drifts, do not retry Apply: inspect first and investigate. No automatic down migration or ledger deletion.
+5. Report the run IDs and successful fresh 44-row readback with same function identity/ACL, new body hash above and unchanged store witnesses. A PASS here is not proof of COD issuance, operational host isolation or Telegram acceptance.
