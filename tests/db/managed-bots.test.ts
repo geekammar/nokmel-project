@@ -11,7 +11,7 @@ vi.mock("@/http/merchant-request", () => ({ merchantRequest: routeMerchantReques
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
-  managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
+  managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot, cancelManagedBotAttempt, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
 import { stagingChildProof } from "@/modules/channels/staging-managed-proof";
 import type { Principal } from "@/modules/identity";
@@ -940,4 +940,60 @@ test.each(["storefront", "merchant"] as const)("Discovery Stage %s known recover
   const table = purpose === "storefront" ? channelConnections : notificationBots;
   const [installed] = await db.select().from(table).where(eq(table.storeId, f.store.id));
   expect(installed).toMatchObject({ status: "linking", providerBotId: String(botId) });
+});
+
+
+
+test.each(["storefront", "merchant"] as const)("cancel %s manager attempt is scoped, idempotent and allows a fresh start", async purpose => {
+  const f = await fixture();
+  const req = f.request(purpose);
+  const otherPurpose = purpose === "storefront" ? "merchant" : "storefront";
+  const other = (await managedBotAttempt(db, { ...f.request(otherPurpose), start: true }))!;
+  const first = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await expect(cancelManagedBotAttempt(db, { ...req, owner: f.member, attemptId: first.id })).rejects.toMatchObject({ status: 403 });
+  await expect(cancelManagedBotAttempt(db, { ...req, attemptId: other.id })).rejects.toMatchObject({ status: 404 });
+  await db.update(managedBotAttempts).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(managedBotAttempts.id, first.id));
+  expect(await cancelManagedBotAttempt(db, { ...req, attemptId: first.id })).toBeNull();
+  const next = (await managedBotAttempt(db, { ...req, start: true }))!;
+  expect(next.id).not.toBe(first.id);
+  expect(await cancelManagedBotAttempt(db, { ...req, attemptId: first.id })).toMatchObject({ id: next.id });
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(first.managerLink)}` }) });
+  const [cancelled] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, first.id));
+  expect(cancelled.revokedAt).not.toBeNull();
+  expect(cancelled.challengeCiphertext).toBeNull();
+  expect(await managedBotAttempt(db, { ...f.request(otherPurpose), start: false })).toMatchObject({ id: other.id });
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+});
+
+test.each(["storefront", "merchant"] as const)("cancelling %s known recovery preserves the old identity and prevents a delayed update from restoring it", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const original = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(original.managerLink)}` }) }, { updateId: 810000 });
+  const username = f.managerProvider.requestManagedBot.mock.calls[0][0].suggestedUsername;
+  const bot = { id: purpose === "storefront" ? 48101 : 48102, is_bot: true, username };
+  f.botNames.set(String(bot.id), username);
+  await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 810001 });
+  await db.update(managedBotAttempts).set({ revokedAt: new Date(), expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(managedBotAttempts.id, original.id));
+  const current = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(current.managerLink)}` }) }, { updateId: 810010 });
+  const action = { ...req, attemptId: current.id, managerProvider: f.managerProvider, provider: f.provider };
+  f.managerProvider.replaceManagedBotToken.mockRejectedValueOnce(new TelegramProviderError("ambiguous"));
+  expect(await recoverKnownManagedBot(db, action)).toMatchObject({ knownRecoveryRequested: true });
+  expect(await cancelManagedBotAttempt(db, action)).toBeNull();
+  const next = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(next.managerLink)}` }) }, { updateId: 810020 });
+  await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 810021 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({
+    id: next.id, botUsername: null, knownRecoveryUsername: null,
+  });
+  const [old] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, original.id));
+  expect(old.revokedAt).not.toBeNull();
+  expect(old.childBotId).toBe(String(bot.id));
+  expect(old.suggestedUsername).toBe(username);
+  expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledTimes(1);
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
 });

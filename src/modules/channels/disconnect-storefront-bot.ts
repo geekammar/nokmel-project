@@ -1,7 +1,8 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { channelConnections, channelLinkAttempts, managedBotAttempts } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { AppError, hasLockedActiveOwner, type Principal } from "../identity";
+import { CANCELLED_MANAGED_PREFIX } from "./historical-managed-recovery";
 import { activeEnrolledManagedOwner } from "./managed-bot-binding";
 import { handleClaimOnRowRewriteOrDisconnect } from "./provider-bot-claim";
 import { encryptChannelSecret, generateChannelSecret, hashChannelSecret } from "./secret-box";
@@ -23,7 +24,8 @@ export async function disconnectStorefrontBot(
     // Lock order: stores (activeEnrolledManagedOwner) -> managed_bot_attempts ->
     // channel_connections -> provider_bot_claims.
     await tx.update(managedBotAttempts)
-      .set({ revokedAt: now, challengeCiphertext: null })
+      .set({ revokedAt: now, challengeCiphertext: null,
+        managerStartUpdateId: sql`${CANCELLED_MANAGED_PREFIX} || coalesce(${managedBotAttempts.managerStartUpdateId}, '')` })
       .where(and(
         eq(managedBotAttempts.storeId, storeId),
         eq(managedBotAttempts.purpose, "storefront"),
@@ -76,3 +78,4 @@ export async function disconnectStorefrontBot(
       ));
   });
 }
+

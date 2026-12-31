@@ -1,8 +1,9 @@
 import { isManagerChildRow, isManagerIdentity } from "./manager-identities";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
-import { lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
+import { activeEnrolledManagedOwner, lockManagedBinding, assertManagedConfirmation } from "./managed-bot-binding";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { CANCELLED_MANAGED_PREFIX } from "./historical-managed-recovery";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Database, Executor, Transaction } from "@/db/types";
 import {
   managedBotAttempts,
@@ -937,6 +938,20 @@ export async function disconnectNotificationBot(
     if (existing) return { replayed: true as const };
     await lockActiveStore(tx, access.storeId);
 
+    const managed = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, access.storeId), eq(managedBotAttempts.purpose, "merchant"),
+      isNull(managedBotAttempts.revokedAt),
+    )).for("update");
+    if (managed.length && !(await activeEnrolledManagedOwner(tx, access.storeId, actor!.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    for (const attempt of managed) {
+      await tx.update(managedBotAttempts).set({
+        revokedAt: now, challengeCiphertext: null,
+        managerStartUpdateId: CANCELLED_MANAGED_PREFIX + (attempt.managerStartUpdateId ?? ""),
+      }).where(eq(managedBotAttempts.id, attempt.id));
+    }
+
     const [bot] = await tx
       .select()
       .from(notificationBots)
@@ -1304,3 +1319,4 @@ export async function testNotificationBot(
   });
   return { status, errorCode, testedAt: prepared.testedAt, replayed: false };
 }
+

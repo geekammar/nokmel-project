@@ -347,6 +347,7 @@ export function ManagedBotPanelV2({
     const startEpoch = getUncertainEpoch();
     setPending(true);
     setError(null);
+    let verifyAfter = false;
     try {
       const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
         endpoint,
@@ -368,13 +369,52 @@ export function ManagedBotPanelV2({
       setRecoveryUsername("");
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
-      if (!isUncertainTransportError(caught)) clearUncertainOperation(recoverHoldId, startEpoch);
+      verifyAfter = isUncertainTransportError(caught);
+      if (!verifyAfter) clearUncertainOperation(recoverHoldId, startEpoch);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
     } finally {
       busyRef.current = false;
-      if (mountedRef.current) setPending(false);
+      if (mountedRef.current) {
+        setPending(false);
+        if (verifyAfter) void readRef.current();
+      }
+    }
+  }
+
+  async function cancelAttempt() {
+    if (!online || !ready || !attempt || checkFailed || busyRef.current) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
+    setPending(true);
+    setError(null);
+    let verifyAfter = false;
+    try {
+      const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
+        endpoint, { action: "cancel", attemptId: attempt.id },
+        { csrf, uncertainHold: { id: holdId, scope: storeId, domain: "telegram" } },
+      );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId, startEpoch);
+      clearUncertainOperation(recoverHoldId, startEpoch);
+      if (!mountedRef.current || fence !== mutationRef.current) return;
+      setExpired(false);
+      setRecoveryUsername("");
+      applyAttempt(result.attempt);
+    } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      verifyAfter = isUncertainTransportError(caught);
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setPending(false);
+        if (verifyAfter) void readRef.current();
+      }
     }
   }
 
@@ -610,6 +650,20 @@ export function ManagedBotPanelV2({
         </details>
       ) : null}
 
+      {attempt && ready && !checkFailed ? (
+        <div className={styles.actionRow}>
+          <button
+            className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+            type="button"
+            disabled={!online || pending}
+            onClick={() => void cancelAttempt()}
+            data-merchant-v2="managed-bot-cancel"
+          >
+            {locale === "ar" ? "إلغاء محاولة الربط والبدء من جديد" : "Cancel linking and start over"}
+          </button>
+        </div>
+      ) : null}
+
       {hasManagedHold ? (
         <MerchantNotice
           className={styles.noticeIsolate}
@@ -644,3 +698,4 @@ export function ManagedBotPanelV2({
     </div>
   );
 }
+
