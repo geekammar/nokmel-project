@@ -290,10 +290,12 @@ test("migrations create the identity schema once on a clean database", async () 
       "notification_intents",
       "notification_targets",
       "operation_keys",
+      "order_delivery_snapshots",
       "order_events",
       "order_lines",
       "order_number_counters",
       "orders",
+      "product_delivery_content",
       "product_skus",
       "products",
       "provider_bot_claims",
@@ -413,9 +415,9 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and table_name <> 'administrative_audit_events'
             and table_name <> 'invitation_recipient_proofs'
             and table_name <> 'provider_bot_claims'
-            and table_name not in ('managed_bot_enrollments', 'staging_cod_permits')
+            and table_name not in ('managed_bot_enrollments', 'staging_cod_permits', 'product_delivery_content', 'order_delivery_snapshots')
             and not (table_name = 'categories' and column_name = 'display_position')
-            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale'))
+            and not (table_name = 'products' and column_name in ('name','description','name_locale','description_locale','automatic_delivery'))
             and not (table_name = 'order_lines' and column_name in ('name','name_locale'))
             and table_name not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and table_name not like 'founder_%'
@@ -426,7 +428,7 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'pickup_customer_phone_requirement', 'quantity_selection_enabled',
               'inventory_tracking_enabled', 'inventory_tracking_reviewed_at',
               'delivery_customer_name_requirement', 'order_intake_enabled', 'order_intake_revision',
-              'other_area_shipping_fee_minor'
+              'other_area_shipping_fee_minor', 'automatic_delivery_default'
             ))
             and not (table_name = 'checkout_carts' and column_name in (
               'customer_name_skipped', 'customer_phone_skipped', 'other_area_selected'
@@ -454,13 +456,14 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
             and c.relname <> 'administrative_audit_events'
             and c.relname <> 'invitation_recipient_proofs'
             and c.relname <> 'provider_bot_claims'
-            and c.relname not in ('managed_bot_enrollments', 'staging_cod_permits')
+            and c.relname not in ('managed_bot_enrollments', 'staging_cod_permits', 'product_delivery_content', 'order_delivery_snapshots')
             and c.relname not in ('discovery_profiles', 'discovery_notes', 'value_observations', 'commercial_evidence')
             and c.relname not like 'founder_%'
             and not (c.relname = 'products' and con.conname in ('products_original_name_valid','products_original_description_valid',
               'products_has_readable_name','products_name_ar_not_null','products_name_en_not_null'))
             and not (c.relname = 'order_lines' and con.conname in ('order_lines_product_name_snapshot',
               'order_lines_name_ar_not_null','order_lines_name_en_not_null'))
+            and con.conname not in ('order_lines_id_store_unique', 'products_automatic_delivery_not_null', 'stores_automatic_delivery_default_not_null')
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
