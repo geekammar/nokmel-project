@@ -11,7 +11,7 @@ vi.mock("@/http/merchant-request", () => ({ merchantRequest: routeMerchantReques
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
-  managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
+  managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot, resumeManagedNotificationLink, TelegramProviderError, testNotificationBot, type TelegramProvider,
 } from "@/modules/channels";
 import { stagingChildProof } from "@/modules/channels/staging-managed-proof";
 import type { Principal } from "@/modules/identity";
@@ -90,6 +90,7 @@ async function fixture(enrolled = true) {
     requestManagedBot: vi.fn<TelegramManagerProvider["requestManagedBot"]>(async () => ({ messageId: 1 })),
     restrictManagedBotToOwner: vi.fn(async () => undefined),
     getManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId))),
+    replaceManagedBotToken: vi.fn(async ({ botId }: { token: string; botId: string }) => tokenFor(Number(botId), "D")),
   };
   const event = (
     purpose: ManagedBotPurpose,
@@ -858,9 +859,25 @@ test("Production recovery preserves a revoked unconfirmed child's reservation an
   await db.update(managedBotAttempts).set({ provisionedAt: new Date() }).where(eq(managedBotAttempts.id, original.id));
   expect((await recover()).status).toBe(409);
   await db.update(managedBotAttempts).set({ provisionedAt: null }).where(eq(managedBotAttempts.id, original.id));
+  // Status detects the exact previous child without requiring its username.
+  const known = await managedBotAttempt(db, { ...req, start: false });
+  expect(known).toMatchObject({ id: current.id, knownRecoveryUsername: username, knownRecoveryRequested: false, managerLink: null });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  const oneClick = { ...req, attemptId: current.id, managerProvider: f.managerProvider, provider: f.provider };
+  await expect(recoverKnownManagedBot(db, { ...oneClick, owner: f.member })).rejects.toMatchObject({ status: 403 });
+  f.botNames.set(String(bot.id), username);
+  f.provider.getWebhookUrl.mockResolvedValueOnce("https://foreign.example.test/webhook");
+  await expect(recoverKnownManagedBot(db, oneClick)).rejects.toMatchObject({ status: 409 });
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+  const [one, two] = await Promise.all([recoverKnownManagedBot(db, oneClick), recoverKnownManagedBot(db, oneClick)]);
+  expect(one).toMatchObject({ id: current.id, knownRecoveryUsername: username, knownRecoveryRequested: true, botUsername: null });
+  expect(two).toMatchObject({ id: current.id, knownRecoveryUsername: username, knownRecoveryRequested: true, botUsername: null });
+  expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledTimes(1);
+  expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledWith({ token: managers.storefront, botId: String(bot.id) });
+  // The manual path remains a fallback and cannot reset the rotation fence.
   const result = await recover();
   expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject({ attempt: { id: current.id, recoveryPending: true, recoveryUsername: username, botUsername: null, managerLink: null } });
+  expect(await result.json()).toMatchObject({ attempt: { id: current.id, recoveryPending: true, recoveryUsername: username, botUsername: null, managerLink: null, knownRecoveryRequested: true } });
   expect((await recover()).status).toBe(200);
   expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: current.id, recoveryPending: true, recoveryUsername: username, botUsername: null });
   const [stillRevoked] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, original.id));
@@ -881,6 +898,46 @@ test("Production recovery preserves a revoked unconfirmed child's reservation an
   const [restored] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, original.id));
   expect(restored.childBotId).toBe(String(bot.id));
   expect(restored.revokedAt).toBeNull();
-  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledTimes(1);
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
+});
+
+test.each(["storefront", "merchant"] as const)("Discovery Stage %s known recovery handles uncertain refresh without replay", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const original = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(original.managerLink)}` }) }, { updateId: 700000 });
+  const username = f.managerProvider.requestManagedBot.mock.calls[0][0].suggestedUsername;
+  const botId = purpose === "storefront" ? 45201 : 45202;
+  const bot = { id: botId, is_bot: true, username };
+  f.botNames.set(String(botId), username);
+  await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 700001 });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+
+  // The bot was created but installation never started: no target row exists.
+  await db.update(managedBotAttempts).set({ revokedAt: new Date(), expiresAt: new Date(Date.now() - 1000) })
+    .where(eq(managedBotAttempts.id, original.id));
+
+  const current = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(42, { text: `/start ${challenge(current.managerLink)}` }) }, { updateId: 700010 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ knownRecoveryUsername: username });
+  f.managerProvider.replaceManagedBotToken.mockRejectedValueOnce(new TelegramProviderError("ambiguous"));
+  const action = { ...req, attemptId: current.id, managerProvider: f.managerProvider, provider: f.provider };
+  expect(await recoverKnownManagedBot(db, action)).toMatchObject({ knownRecoveryRequested: true, botUsername: null });
+  expect(await recoverKnownManagedBot(db, action)).toMatchObject({ knownRecoveryRequested: true, botUsername: null });
+  expect(f.managerProvider.replaceManagedBotToken).toHaveBeenCalledTimes(1);
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+  await f.event(purpose, { managed_bot: { user: { id: 99, is_bot: false }, bot } }, { updateId: 700011 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ botUsername: null, knownRecoveryRequested: true });
+  await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 700012 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: original.id, botUsername: username });
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+  // The normal restricted Stage provisioning path must work after recovery;
+  // no grants or bypass of the child confirmation.
+  await provisionManagedBot(db, { ...req, attemptId: original.id, managerProvider: f.managerProvider, provider: f.provider });
+  expect(f.provider.setWebhook).toHaveBeenCalledOnce();
+  const table = purpose === "storefront" ? channelConnections : notificationBots;
+  const [installed] = await db.select().from(table).where(eq(table.storeId, f.store.id));
+  expect(installed).toMatchObject({ status: "linking", providerBotId: String(botId) });
 });

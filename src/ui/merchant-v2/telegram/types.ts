@@ -47,6 +47,8 @@ export type ManagedBotAttemptDto = {
   canRecover?: boolean;
   recoveryPending?: boolean;
   recoveryUsername?: string;
+  knownRecoveryUsername?: string | null;
+  knownRecoveryRequested?: boolean;
 };
 
 export type ConversationEndpointStatusDto =

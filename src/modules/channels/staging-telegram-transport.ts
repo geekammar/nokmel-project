@@ -8,6 +8,7 @@ import { founderStageManagerPair, managedBotsEnabled, stagingManagerDiagnosticsC
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 import { TelegramProviderError } from "./telegram-provider";
 import { stagingChildBinding, stagingChildProof } from "./staging-managed-proof";
+import { historicalRecoveryTransportProof } from "./historical-managed-recovery";
 
 const childChatMethods = new Set(["sendMessage", "editMessageText", "sendRichMessage", "sendPhoto", "sendDocument", "editMessageMedia", "deleteMessage"]);
 const readMethods = new Set(["getMe", "getWebhookInfo"]);
@@ -114,6 +115,12 @@ export async function assertStagingTelegramTransport(
       }
       return deny();
     }
+    // The revoked historical child is not admitted to ordinary transport.
+    // Only this exact manager proof permits the one recovery refresh or preflight read.
+    if (scope.mode === "discovery" && (method === "getManagedBotToken" || method === "replaceManagedBotToken") &&
+        Object.keys(payload).length === 1 &&
+        await historicalRecoveryTransportProof(db, managerPurpose, managers[managerPurpose].botId,
+          String(payload.user_id), method === "replaceManagedBotToken")) return;
     if (!["getManagedBotToken", "setManagedBotAccessSettings", "getManagedBotAccessSettings"].includes(method) ||
         !(await stagingChildProof(db, managerPurpose, String(payload.user_id)))) return deny();
     if (method === "setManagedBotAccessSettings" && (managerPurpose !== "merchant" ||
@@ -130,7 +137,15 @@ export async function assertStagingTelegramTransport(
       binding = proof;
     }
   }
-  if (!purpose || !binding) return deny();
+  if (!purpose || !binding) {
+    // Exact historical preflight reads only; never enable its ingress or delivery.
+    if (scope.mode === "discovery" && readMethods.has(method) && !Object.keys(payload).length) {
+      for (const candidate of ["storefront", "merchant"] as const) {
+        if (await historicalRecoveryTransportProof(db, candidate, managers[candidate].botId, botId, false)) return;
+      }
+    }
+    return deny();
+  }
   if (readMethods.has(method) || method === "setMyCommands" || method === "answerCallbackQuery") return;
   if (method === "setWebhook") {
     const table = purpose === "merchant" ? notificationBots : channelConnections;

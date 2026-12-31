@@ -1026,3 +1026,48 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     await removeAssistantFixture(fixture);
   }
 });
+
+for (const purpose of ["storefront", "merchant"] as const) {
+  test(`known ${purpose} recovery is one explicit action and no token or username entry`, async ({ page }) => {
+    const candidate = {
+      id: randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      managerLink: null, telegramUserId: "42", telegramUsername: "owner",
+      botUsername: null, canRecover: true, knownRecoveryUsername: "known_fixture_bot",
+      recoveryPending: false, knownRecoveryRequested: false,
+    };
+    let mutations = 0;
+    let requested = false;
+    let proved = false;
+    await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = route.request().postDataJSON();
+      if (body.action !== "status") {
+        expect(body).toEqual({ action: "recover-known", attemptId: candidate.id });
+        mutations += 1;
+        requested = true;
+      }
+      await route.fulfill({ json: { attempt: proved
+        ? { ...candidate, botUsername: candidate.knownRecoveryUsername, knownRecoveryUsername: null, knownRecoveryRequested: false, recoveryPending: false }
+        : { ...candidate, knownRecoveryRequested: requested, recoveryPending: requested } } });
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", "en");
+    await openStore(page, "Store D", "en");
+    await openTelegramSettings(page, "en");
+    const panel = page.locator(`[data-merchant-v2="managed-bot-${purpose}"]`);
+    const known = panel.locator('[data-merchant-v2="m76-known-recovery"]');
+    await expect(known).toContainText("@known_fixture_bot");
+    await expect(panel.locator("input")).toHaveCount(0);
+    expect(mutations).toBe(0);
+    await known.locator('[data-merchant-v2="m76-resume-known"]').click();
+    await expect(known).toContainText("Waiting for Telegram confirmation");
+    expect(mutations).toBe(1);
+    await page.reload();
+    await waitForHydration(page);
+    await expect(known).toContainText("Waiting for Telegram confirmation");
+    proved = true;
+    await known.getByRole("button", { name: "Check again" }).click();
+    await expect(panel.locator(`[data-merchant-v2="m75-ready-confirm-${purpose}"]`)).toBeVisible();
+    expect(mutations).toBe(1);
+  });
+}

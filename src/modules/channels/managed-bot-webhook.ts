@@ -119,9 +119,9 @@ export async function handleManagedBotWebhook(db: Database, input: {
   );
 
   const discovery = stage?.mode === "discovery" || isDiscoveryProductionEnabled();
-  if (input.purpose === "storefront" && originalEvent.type === "updated" && originalEvent.username &&
+  if (originalEvent.type === "updated" && originalEvent.username &&
       await completeHistoricalRecovery(db, {
-        managerBotId: manager.botId, userId: originalEvent.userId, botId: originalEvent.botId,
+        purpose: input.purpose, managerBotId: manager.botId, userId: originalEvent.userId, botId: originalEvent.botId,
         username: originalEvent.username, updateId: originalEvent.updateId, now,
       })) return;
   // A pending historical recovery can only be completed using the exact
