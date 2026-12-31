@@ -36,7 +36,7 @@ export {
 } from "./telegram-provider";
 export { LINK_ATTEMPT_TTL_MS, WEBHOOK_BODY_MAX_BYTES } from "./validation";
 export { createTelegramManagerProvider, createTelegramManagerAccount } from "./telegram-api";
-export { managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot } from "./managed-bot-provisioning";
+export { managedBotAttempt, provisionManagedBot, prepareManagedMerchantRecovery, recoverKnownManagedBot, cancelManagedBotAttempt } from "./managed-bot-provisioning";
 export {
   managedBotPurpose, managedBotUsername, managedBotsEnabled, telegramWebhookOrigin,
   type ManagedBotPurpose,
@@ -84,3 +84,4 @@ export { activeOperatorForPage, isManagerReadbackStage } from "./stage-manager-p
 export { parseManagerOperation, runStageManagerOperation } from "./stage-manager-operator";
 
 export { ensureDiscoveryManagerWebhook } from "./discovery-manager-webhook";
+

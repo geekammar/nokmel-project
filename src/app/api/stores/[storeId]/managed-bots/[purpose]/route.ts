@@ -6,7 +6,7 @@ import { readJsonObject } from "@/http/request";
 import { AppError } from "@/modules/identity";
 import {
   createTelegramManagerProvider, createTelegramProvider, managedBotAttempt, ensureDiscoveryManagerWebhook,
-  managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink, prepareManagedMerchantRecovery, recoverKnownManagedBot,
+  managedBotPurpose, managedBotsEnabled, provisionManagedBot, resumeManagedNotificationLink, prepareManagedMerchantRecovery, recoverKnownManagedBot, cancelManagedBotAttempt,
 } from "@/modules/channels";
 
 export async function POST(
@@ -35,6 +35,10 @@ export async function POST(
     }
     // The provisioning service owns the environment policy for recovery,
     // including Production Discovery. Keep its status and action gates aligned.
+    if (body.action === "cancel") {
+      const attempt = await cancelManagedBotAttempt(db, { ...input, attemptId: body.attemptId });
+      return apiJson({ attempt });
+    }
     if (body.action === "recover-known") {
       const attempt = await recoverKnownManagedBot(db, {
         ...input, attemptId: body.attemptId,
@@ -62,3 +66,4 @@ export async function POST(
     return apiError(error);
   }
 }
+

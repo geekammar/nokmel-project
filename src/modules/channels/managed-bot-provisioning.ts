@@ -1,6 +1,6 @@
 import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
-import { findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
+import { CANCELLED_MANAGED_PREFIX, findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
 import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
@@ -15,10 +15,11 @@ import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofMan
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { allowsStagingManagedOwner, hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
-import { startNotificationBotLink } from "./notification-bot";
+import { clearNotificationBotTx, startNotificationBotLink } from "./notification-bot";
 import {
   decryptChannelSecret, encryptChannelSecret, generateChannelSecret, hashChannelSecret,
 } from "./secret-box";
+import { clearStorefrontConnectionTx } from "./disconnect-storefront-bot";
 import { startTelegramBotLink } from "./start-link";
 import {
   TelegramProviderError, type TelegramManagerProvider, type TelegramProvider,
@@ -198,6 +199,66 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
   return result.kind === "expired"
     ? expiredView(result.attempt, known)
     : ownerView(result.attempt, manager.username, known);
+}
+
+/** Cancel the exact unfinished manager attempt without touching a provider or
+ * releasing bot identity. An exact installed but unconfirmed child uses
+ * the existing local teardown transaction. A stale retry cannot cancel a newer attempt. */
+export async function cancelManagedBotAttempt(db: Database, input: ManagedRequest & { attemptId: unknown }) {
+  const manager = managedBotConfig(input.purpose);
+  const attemptId = assertUuid(input.attemptId, "attemptId");
+  const now = input.now ?? new Date();
+  await db.transaction(async tx => {
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, input.storeId)).for("update").limit(1);
+    if (!store || store.status === "suspended" || !(await preProofManagedOwnerEligible(tx, input.storeId, input.owner.userId))) {
+      throw new AppError("forbidden", 403);
+    }
+    const scope = and(eq(managedBotAttempts.storeId, input.storeId),
+      eq(managedBotAttempts.purpose, input.purpose), eq(managedBotAttempts.managerBotId, manager.botId));
+    const [attempt] = await tx.select().from(managedBotAttempts).where(and(scope,
+      eq(managedBotAttempts.id, attemptId))).for("update").limit(1);
+    if (!attempt || attempt.ownerId !== input.owner.userId) throw new AppError("not_found", 404);
+    if (attempt.revokedAt && attempt.managerStartUpdateId?.startsWith(CANCELLED_MANAGED_PREFIX)) return;
+    const live = await tx.select().from(managedBotAttempts).where(and(scope,
+      isNull(managedBotAttempts.revokedAt))).orderBy(desc(managedBotAttempts.createdAt)).for("update");
+    if (attempt.revokedAt || live[0]?.id !== attempt.id ||
+        live.some(row => row.ownerId !== input.owner.userId)) throw new AppError("conflict", 409);
+    const bots = input.purpose === "storefront" ? channelConnections : notificationBots;
+    const links = input.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
+    const [target] = await tx.select({ id: bots.id, status: bots.status, providerBotId: bots.providerBotId, verified: bots.providerVerifiedAt })
+      .from(bots).where(and(eq(bots.storeId, input.storeId), eq(bots.provider, "telegram"))).for("update").limit(1);
+    const [latestLink] = await tx.select({ id: links.id, managedId: links.managedProvisioningId, state: links.state })
+      .from(links).where(eq(links.storeId, input.storeId))
+      .orderBy(desc(links.createdAt), desc(links.id)).limit(1);
+    if (target?.status === "active") throw new AppError("conflict", 409);
+    const ownChild = latestLink?.managedId === attempt.id && target?.status === "linking";
+    const hasPendingLink = latestLink?.state === "awaiting_telegram" || latestLink?.state === "candidate_recorded";
+    if (ownChild && target) {
+      // Stage post-installation disconnect is not authorized by the existing
+      // runtime identity permissions. Leave the existing policy fail-closed.
+      if (hasStageManagedPolicy()) throw new AppError("linking_disabled", 503);
+      if (!(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId)) ||
+          (target.providerBotId && target.providerBotId !== attempt.childBotId)) throw new AppError("conflict", 409);
+    } else if (target?.providerBotId || target?.verified || hasPendingLink || attempt.provisionedAt) {
+      throw new AppError("conflict", 409);
+    }
+    // Retain every historical reservation. Explicit abandonment must not be
+    // interpreted as automatic historical recovery on the next request.
+    const known = await findKnownHistoricalRecovery(tx, attempt, now);
+    const rows = known ? [...live, known] : live;
+    for (const row of rows) {
+      await tx.update(managedBotAttempts).set({
+        revokedAt: row.revokedAt ?? now, challengeCiphertext: null,
+        managerStartUpdateId: CANCELLED_MANAGED_PREFIX + (row.managerStartUpdateId ?? ""),
+      }).where(eq(managedBotAttempts.id, row.id));
+    }
+    if (ownChild && target) {
+      const clear = input.purpose === "storefront" ? clearStorefrontConnectionTx : clearNotificationBotTx;
+      await clear(tx, input.storeId, target, now);
+    }
+  });
+  return managedBotAttempt(db, { ...input, start: false });
 }
 
 // Re-arm an already proven request for an exact existing bot username.
@@ -473,3 +534,4 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
     ? startNotificationBotLink(db, input.owner, { ...common, ensureOwnerOnly: () => input.managerProvider.restrictManagedBotToOwner({ token: manager.token, botId: attempt.childBotId! }) })
     : startTelegramBotLink(db, input.owner, common);
 }
+

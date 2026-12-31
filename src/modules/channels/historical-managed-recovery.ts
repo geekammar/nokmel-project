@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, ne, notLike, or } from "drizzle-orm";
 import { channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores, type ManagedBotAttempt } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
@@ -15,6 +15,7 @@ export function historicalRecoveryEnabled() {
 // This is a pending recovery proof marker, not a manager Start delivery marker.
 // Keep the previous revoked attempt and its globally unique child identity intact
 // until a new manager-authenticated update proves that exact child and owner.
+export const CANCELLED_MANAGED_PREFIX = "cancelled:";
 export const HISTORICAL_RECOVERY_PREFIX = "historical-recovery:";
 const markerPattern = /^historical-recovery:([0-9a-f-]{36}):([a-z][a-z0-9_]{1,28}bot):((?:sent:|ambiguous:)?[0-9]+)(:requested)?$/;
 export function parseHistoricalRecovery(raw: string | null) {
@@ -32,7 +33,7 @@ export function isSameHistoricalOwner(old: ManagedBotAttempt, current: ManagedBo
     old.purpose === current.purpose && old.managerBotId === current.managerBotId &&
     !!old.revokedAt && !!old.childBotId && !old.provisionedAt && !current.childBotId && !current.provisionedAt &&
     !!old.telegramUserId && old.telegramUserId === current.telegramUserId && !!old.managerStartUpdateId &&
-    old.createdAt < current.createdAt && !isManagerIdentity(old.childBotId, old.suggestedUsername);
+    !old.managerStartUpdateId.startsWith(CANCELLED_MANAGED_PREFIX) && old.createdAt < current.createdAt && !isManagerIdentity(old.childBotId, old.suggestedUsername);
 }
 
 // Caller holds the store and attempt locks. Reject prior confirmed/claimed
@@ -79,7 +80,7 @@ export async function findKnownHistoricalRecovery(tx: Transaction, current: Mana
     eq(managedBotAttempts.purpose, current.purpose), eq(managedBotAttempts.managerBotId, current.managerBotId),
     eq(managedBotAttempts.telegramUserId, current.telegramUserId), isNotNull(managedBotAttempts.revokedAt),
     isNotNull(managedBotAttempts.childBotId), isNull(managedBotAttempts.provisionedAt),
-    isNotNull(managedBotAttempts.managerStartUpdateId), lt(managedBotAttempts.createdAt, current.createdAt),
+    isNotNull(managedBotAttempts.managerStartUpdateId), notLike(managedBotAttempts.managerStartUpdateId, CANCELLED_MANAGED_PREFIX + "%"), lt(managedBotAttempts.createdAt, current.createdAt),
     marker ? eq(managedBotAttempts.id, marker.attemptId) : undefined,
   )).limit(2);
   if (rows.length !== 1) return null;
@@ -154,3 +155,4 @@ export async function completeHistoricalRecovery(db: Database, input: {
     return true;
   });
 }
+

@@ -19,9 +19,12 @@ export async function POST(
     const result = await disconnectNotificationBot(db, principal, {
       storeId,
       operationKey: body.operationKey,
+      expected: managedBotsEnabled() || body.botId !== undefined
+        ? { botId: body.botId, generation: body.generation, status: body.status } : undefined,
     });
     return apiJson({ result });
   } catch (error) {
     return apiError(error);
   }
 }
+

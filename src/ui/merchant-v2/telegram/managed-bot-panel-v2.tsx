@@ -277,11 +277,18 @@ export function ManagedBotPanelV2({
     return subscribeUncertainOperations(sync);
   }, [holdId, recoverHoldId]);
 
-  function dismissManagedHold() {
-    clearUncertainOperation(holdId);
-    clearUncertainOperation(recoverHoldId);
-    setError(null);
-    void readRef.current();
+  async function dismissManagedHold() {
+    if (!online || busyRef.current) return;
+    setPending(true);
+    const epoch = getUncertainEpoch();
+    try {
+      if (await readRef.current()) {
+        clearUncertainOperation(holdId, epoch);
+        clearUncertainOperation(recoverHoldId, epoch);
+      }
+    } finally {
+      if (mountedRef.current) setPending(false);
+    }
   }
 
   async function submit() {
@@ -347,6 +354,7 @@ export function ManagedBotPanelV2({
     const startEpoch = getUncertainEpoch();
     setPending(true);
     setError(null);
+    let verifyAfter = false;
     try {
       const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
         endpoint,
@@ -368,13 +376,52 @@ export function ManagedBotPanelV2({
       setRecoveryUsername("");
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
-      if (!isUncertainTransportError(caught)) clearUncertainOperation(recoverHoldId, startEpoch);
+      verifyAfter = isUncertainTransportError(caught);
+      if (!verifyAfter) clearUncertainOperation(recoverHoldId, startEpoch);
       if (mountedRef.current && fence === mutationRef.current) {
         setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
     } finally {
       busyRef.current = false;
-      if (mountedRef.current) setPending(false);
+      if (mountedRef.current) {
+        setPending(false);
+        if (verifyAfter) void readRef.current();
+      }
+    }
+  }
+
+  async function cancelAttempt() {
+    if (!online || !ready || !attempt || checkFailed || busyRef.current) return;
+    busyRef.current = true;
+    const fence = ++mutationRef.current;
+    const startEpoch = getUncertainEpoch();
+    setPending(true);
+    setError(null);
+    let verifyAfter = false;
+    try {
+      const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
+        endpoint, { action: "cancel", attemptId: attempt.id },
+        { csrf, uncertainHold: { id: holdId, scope: storeId, domain: "telegram" } },
+      );
+      if (startEpoch !== getUncertainEpoch()) return;
+      clearUncertainOperation(holdId, startEpoch);
+      clearUncertainOperation(recoverHoldId, startEpoch);
+      if (!mountedRef.current || fence !== mutationRef.current) return;
+      setExpired(false);
+      setRecoveryUsername("");
+      applyAttempt(result.attempt);
+    } catch (caught) {
+      if (startEpoch !== getUncertainEpoch()) return;
+      verifyAfter = isUncertainTransportError(caught);
+      if (mountedRef.current && fence === mutationRef.current) {
+        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setPending(false);
+        if (verifyAfter) void readRef.current();
+      }
     }
   }
 
@@ -610,6 +657,20 @@ export function ManagedBotPanelV2({
         </details>
       ) : null}
 
+      {attempt && ready && !checkFailed ? (
+        <div className={styles.actionRow}>
+          <button
+            className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+            type="button"
+            disabled={!online || pending}
+            onClick={() => void cancelAttempt()}
+            data-merchant-v2="managed-bot-cancel"
+          >
+            {locale === "ar" ? "إلغاء محاولة الربط والبدء من جديد" : "Cancel linking and start over"}
+          </button>
+        </div>
+      ) : null}
+
       {hasManagedHold ? (
         <MerchantNotice
           className={styles.noticeIsolate}
@@ -620,17 +681,17 @@ export function ManagedBotPanelV2({
           <div className={styles.actionRow}>
             <span>
               {locale === "ar"
-                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة الحالية أو تجاهل التحذير."
-                : "The previous bot request was not confirmed. Check status or dismiss this warning."}
+                ? "لم يتأكد طلب البوت السابق. تحقّق من الحالة قبل إعادة المحاولة."
+                : "The previous bot request was not confirmed. Check its status before retrying."}
             </span>
             <button
               type="button"
               className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={pending}
-              onClick={dismissManagedHold}
+              disabled={!online || pending}
+              onClick={() => void dismissManagedHold()}
               data-merchant-v2="managed-bot-recovery-dismiss"
             >
-              {locale === "ar" ? "تجاهل التحذير وتحديث الحالة" : "Dismiss & check status"}
+              {locale === "ar" ? "تحقّق من حالة الربط" : "Check link status"}
             </button>
           </div>
         </MerchantNotice>
@@ -644,3 +705,4 @@ export function ManagedBotPanelV2({
     </div>
   );
 }
+

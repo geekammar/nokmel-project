@@ -2,7 +2,7 @@ import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, notLike, or, sql } from "drizzle-orm";
-import { completeHistoricalRecovery, HISTORICAL_RECOVERY_PREFIX } from "./historical-managed-recovery";
+import { CANCELLED_MANAGED_PREFIX, completeHistoricalRecovery, HISTORICAL_RECOVERY_PREFIX } from "./historical-managed-recovery";
 import {
   channelConnections, managedBotAttempts, managedBotEnrollments, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
@@ -511,6 +511,15 @@ export async function handleManagedBotWebhook(db: Database, input: {
       if (exactMatches.length > 1) return;
       let candidate = exactMatches[0];
       if (!candidate && (input.purpose === "merchant" || discovery) && event.createdAt) {
+        // After explicit cancellation, username-less correlation is unsafe:
+        // an older Telegram creation dialog may still be open. Only exact
+        // reserved usernames can identify a fresh request for this account.
+        const [cancelled] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+          eq(managedBotAttempts.managerBotId, manager.botId), eq(managedBotAttempts.purpose, input.purpose),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          sql`${managedBotAttempts.managerStartUpdateId} like ${CANCELLED_MANAGED_PREFIX + "%"}`,
+        )).limit(1);
+        if (cancelled) return;
         const possible = await tx.select().from(managedBotAttempts).where(and(
           eligible, isNotNull(managedBotAttempts.managerStartUpdateId), isNotNull(managedBotAttempts.challengeCiphertext),
         )).limit(2);
@@ -672,3 +681,4 @@ export async function handleManagedBotWebhook(db: Database, input: {
     throw error;
   }
 }
+
