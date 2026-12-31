@@ -915,12 +915,7 @@ test.each(["storefront", "merchant"] as const)("Discovery Stage %s known recover
   await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 700001 });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
 
-  const target = {
-    storeId: f.store.id, botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
-    webhookSecretCiphertext: "fixture", webhookUrl: ingress + "/fixture",
-  };
-  if (purpose === "storefront") await db.insert(channelConnections).values({ ...target, linkedByUserId: f.owner.userId });
-  else await db.insert(notificationBots).values({ ...target, createdByUserId: f.owner.userId });
+  // The bot was created but installation never started: no target row exists.
   await db.update(managedBotAttempts).set({ revokedAt: new Date(), expiresAt: new Date(Date.now() - 1000) })
     .where(eq(managedBotAttempts.id, original.id));
 
@@ -938,4 +933,11 @@ test.each(["storefront", "merchant"] as const)("Discovery Stage %s known recover
   await f.event(purpose, { managed_bot: { user: { id: 42, is_bot: false }, bot } }, { updateId: 700012 });
   expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ id: original.id, botUsername: username });
   expect(f.provider.setWebhook).not.toHaveBeenCalled();
+  // The normal restricted Stage provisioning path must work after recovery;
+  // no grants or bypass of the child confirmation.
+  await provisionManagedBot(db, { ...req, attemptId: original.id, managerProvider: f.managerProvider, provider: f.provider });
+  expect(f.provider.setWebhook).toHaveBeenCalledOnce();
+  const table = purpose === "storefront" ? channelConnections : notificationBots;
+  const [installed] = await db.select().from(table).where(eq(table.storeId, f.store.id));
+  expect(installed).toMatchObject({ status: "linking", providerBotId: String(botId) });
 });
