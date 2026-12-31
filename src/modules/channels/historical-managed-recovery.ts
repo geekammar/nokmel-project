@@ -45,10 +45,14 @@ export async function historicalRecoveryTargetSafe(tx: Transaction, old: Managed
     id: bots.id, status: bots.status, botId: bots.providerBotId,
     verified: bots.providerVerifiedAt, activated: bots.activatedAt,
   }).from(bots).where(and(eq(bots.storeId, old.storeId), eq(bots.provider, "telegram"))).for("update").limit(1);
-  if (!target || target.status !== "linking" || target.botId || target.verified || target.activated) return false;
+  // Before installation there may be no target at all. Stage can pre-bind
+  // the verified identity on a fresh insert, but cannot update a legacy
+  // identity-free row (the Stage runtime deliberately lacks that privilege).
+  if (target && (stagingManagedEnrollment()?.mode === "discovery" ||
+      target.status !== "linking" || target.botId || target.verified || target.activated)) return false;
   const [claim] = await tx.select({ id: providerBotClaims.providerBotId }).from(providerBotClaims).where(and(
     eq(providerBotClaims.provider, "telegram"), or(eq(providerBotClaims.providerBotId, old.childBotId),
-      eq(providerBotClaims.targetRowId, target.id), and(eq(providerBotClaims.storeId, old.storeId), eq(providerBotClaims.role, old.purpose))),
+      target ? eq(providerBotClaims.targetRowId, target.id) : undefined, and(eq(providerBotClaims.storeId, old.storeId), eq(providerBotClaims.role, old.purpose))),
   )).limit(1);
   const [storefront] = await tx.select({ id: channelConnections.id }).from(channelConnections).where(and(eq(channelConnections.provider, "telegram"), eq(channelConnections.providerBotId, old.childBotId))).limit(1);
   const [merchant] = await tx.select({ id: notificationBots.id }).from(notificationBots).where(and(eq(notificationBots.provider, "telegram"), eq(notificationBots.providerBotId, old.childBotId))).limit(1);
