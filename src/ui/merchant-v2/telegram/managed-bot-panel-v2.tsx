@@ -339,17 +339,18 @@ export function ManagedBotPanelV2({
     }
   }
 
-  async function recoverExisting() {
-    if (!online || !attempt || !ready || checkFailed || busyRef.current || !recoveryUsername.trim()) return;
+  async function recoverExisting(known = false) {
+    if (!online || !attempt || !ready || checkFailed || busyRef.current ||
+        (known ? !attempt.knownRecoveryUsername : !recoveryUsername.trim())) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
     const startEpoch = getUncertainEpoch();
     setPending(true);
     setError(null);
     try {
-      const result = await postJson<{ attempt: ManagedBotAttemptDto }>(
+      const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
         endpoint,
-        {
+        known ? { action: "recover-known", attemptId: attempt.id } : {
           action: "recover-existing",
           attemptId: attempt.id,
           username: recoveryUsername,
@@ -380,6 +381,7 @@ export function ManagedBotPanelV2({
   const managerHref = attempt?.managerLink ? telegramBotHref(attempt.managerLink) : null;
   const serverExpired = attempt?.expired === true;
   const showExpired = serverExpired || (expired && !attempt);
+  const knownRecovery = !attempt?.botUsername && attempt?.knownRecoveryUsername;
 
   return (
     <div
@@ -387,7 +389,41 @@ export function ManagedBotPanelV2({
       aria-live="polite"
       data-merchant-v2={`managed-bot-${purpose}`}
     >
-      {attempt?.recoveryPending && !attempt.expired && !checkFailed ? (
+      {knownRecovery && attempt && !checkFailed ? (
+        <div className={styles.stateStack} data-merchant-v2="m76-known-recovery">
+          <p className={styles.assistantIdentity} dir="ltr">@{knownRecovery}</p>
+          <MerchantNotice className={styles.noticeIsolate} tone="info" icon="info">
+            {attempt.knownRecoveryRequested
+              ? locale === "ar" ? "ننتظر تأكيد Telegram. سنحدّث حالة الربط تلقائيًا." : "Waiting for Telegram confirmation. Status updates automatically."
+              : locale === "ar" ? "وجدنا البوت السابق. استكمل ربطه دون إنشاء بوت آخر. قد يجدّد نكمل رمز الوصول آليًا للتحقق." : "We found the existing bot. Resume linking without creating another bot. Nokmel may refresh its access token to verify it."}
+          </MerchantNotice>
+          <div className={styles.actionRow}>
+            {!attempt.knownRecoveryRequested || attempt.expired ? (
+              <button className={`button ${styles.actionBtn} ${styles.actionPrimary}`} type="button"
+                disabled={!online || pending || !ready} onClick={() => void recoverExisting(true)}
+                data-merchant-v2="m76-resume-known">
+                {attempt.knownRecoveryRequested ? copy.retryCheck : recoverLabel}
+              </button>
+            ) : (
+              <button className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`} type="button"
+                disabled={!online || pending} onClick={retryCheck}>
+                <MerchantIcon name="refresh" size={16} />
+                <span>{copy.retryCheck}</span>
+              </button>
+            )}
+          </div>
+          {attempt.knownRecoveryRequested && !attempt.expired ? (
+            <details className={styles.disclosure}>
+              <summary className={styles.disclosureSummary}>
+                {locale === "ar" ? "لم يصل التأكيد؟ خيارات الاستعادة" : "No confirmation? Recovery options"}
+              </summary>
+              <div className={styles.disclosureBody}>
+                <p className={styles.mutedText}>{v2Copy.recoveryPendingNote}</p>
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : attempt?.recoveryPending && !attempt.expired && !checkFailed ? (
         <div className={styles.stateStack} data-merchant-v2="m76-recovery-pending">
           <p className={styles.assistantIdentity} dir="ltr">
             @{attempt.recoveryUsername}
@@ -537,7 +573,7 @@ export function ManagedBotPanelV2({
         </div>
       )}
 
-      {attempt?.canRecover && !attempt.recoveryPending && !checkFailed ? (
+      {attempt?.canRecover && !knownRecovery && !attempt.recoveryPending && !checkFailed ? (
         <details className={`${styles.disclosure} ${styles.managedRecoveryDisclosure}`} data-merchant-v2="m76-recover-existing">
           <summary className={styles.disclosureSummary}>{v2Copy.recoveryTitle}</summary>
           <div className={styles.disclosureBody}>
@@ -565,7 +601,7 @@ export function ManagedBotPanelV2({
                 className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                 type="button"
                 disabled={!online || pending || !recoveryUsername.trim()}
-                onClick={recoverExisting}
+                onClick={() => void recoverExisting()}
               >
                 {v2Copy.recoveryAction}
               </button>
