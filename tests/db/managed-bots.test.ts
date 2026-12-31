@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { channelConnections, managedBotAttempts, managedBotEnrollments, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
+import { channelConnections, channelLinkAttempts, managedBotAttempts, managedBotEnrollments, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
 import type { Database } from "@/db/types";
+import { NextRequest } from "next/server";
+import { POST as managedBotsRoute } from "@/app/api/stores/[storeId]/managed-bots/[purpose]/route";
+
+const routeMerchantRequest = vi.hoisted(() => vi.fn());
+vi.mock("@/http/merchant-request", () => ({ merchantRequest: routeMerchantRequest }));
 import {
   confirmNotificationBotLink, confirmTelegramBotLink, createTelegramProvider, getNotificationBotStatus,
   getTelegramChannelStatus, handleManagedBotWebhook, handleNotificationBotWebhook, handleTelegramWebhook,
@@ -732,6 +737,71 @@ test("Discovery storefront can recover the existing bot without starting another
   await expect(prepareManagedMerchantRecovery(db, { ...req, attemptId: attempt.id, username })).resolves.toMatchObject({ recoveryPending: true, managerLink: null });
   const bot = { id: 45103, is_bot: true, username };
   await f.event("storefront", { managed_bot: { user: { id: 99, is_bot: false }, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+});
+
+test("Production storefront recovery route can re-arm an identity-free failed link, but not a pending or owned bot", async () => {
+  for (const purpose of ["STOREFRONT", "MERCHANT"]) {
+    for (const field of ["USERNAME", "ID", "TOKEN", "WEBHOOK_SECRET"])
+      vi.stubEnv(`NOKMEL_TEST_${purpose}_MANAGER_${field}`, undefined);
+  }
+  for (const [key, value] of Object.entries({
+    NODE_ENV: "production", NOKMEL_DEPLOYMENT_ENV: "production",
+    NOKMEL_STAGING_ACCESS_ENABLED: "false", RENDER_SERVICE_ID: "srv-productionfixture",
+    NOKMEL_PRODUCTION_DISCOVERY_SERVICE_ID: "srv-productionfixture",
+    NOKMEL_PRODUCTION_DISCOVERY_APP_ORIGIN: dashboard, NOKMEL_PRODUCTION_DISCOVERY_ENABLED: "true",
+    TELEGRAM_LINKING_APPROVED: "true",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_USERNAME: "fixturestore_bot",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_ID: "10001",
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_TOKEN: managers.storefront,
+    NOKMEL_PRODUCTION_STOREFRONT_MANAGER_WEBHOOK_SECRET: secrets.storefront,
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_USERNAME: "fixturemerchant_bot",
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_ID: "10002",
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_TOKEN: managers.merchant,
+    NOKMEL_PRODUCTION_MERCHANT_MANAGER_WEBHOOK_SECRET: secrets.merchant,
+  })) vi.stubEnv(key, value);
+  const f = await fixture();
+  const req = f.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const username = "recovered_production_bot";
+  const [connection] = await db.insert(channelConnections).values({
+    storeId: f.store.id, linkedByUserId: f.owner.userId,
+    botTokenCiphertext: "fixture", webhookSecretHash: "fixture",
+    webhookSecretCiphertext: "fixture", webhookUrl: ingress + "/fixture",
+  }).returning();
+  const [pending] = await db.insert(channelLinkAttempts).values({
+    storeId: f.store.id, connectionId: connection.id, secretHash: "fixture",
+    expiresAt: new Date(Date.now() + 600_000),
+  }).returning();
+
+  routeMerchantRequest.mockResolvedValue({ db, principal: f.owner, access: { role: "owner" }, storeId: f.store.id });
+  const recover = (name = username) => managedBotsRoute(new NextRequest(
+    dashboard + `/api/stores/${f.store.id}/managed-bots/storefront`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "recover-existing", attemptId: attempt.id, username: name }) },
+  ), { params: Promise.resolve({ storeId: f.store.id, purpose: "storefront" }) });
+  expect((await recover("not_a_bot_username")).status).toBe(400);
+  expect((await recover()).status).toBe(409);
+  await db.update(channelLinkAttempts).set({ state: "superseded" }).where(eq(channelLinkAttempts.id, pending.id));
+  await db.update(channelConnections).set({ providerBotId: "45104" }).where(eq(channelConnections.id, connection.id));
+  expect((await recover()).status).toBe(409);
+  await db.update(channelConnections).set({ providerBotId: null }).where(eq(channelConnections.id, connection.id));
+  vi.stubEnv("NOKMEL_PRODUCTION_DISCOVERY_ENABLED", "false");
+  expect((await recover()).status).toBe(400);
+  vi.stubEnv("NOKMEL_PRODUCTION_DISCOVERY_ENABLED", "true");
+  // Recovery still requires the owner and the existing persisted Telegram proof.
+  routeMerchantRequest.mockResolvedValueOnce({ db, principal: f.member, access: { role: "member" }, storeId: f.store.id });
+  expect((await recover()).status).toBe(403);
+  const response = await recover("@" + username);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ attempt: { id: attempt.id, recoveryPending: true, recoveryUsername: username, managerLink: null } });
+  const bot = { id: 45104, is_bot: true, username };
+  await f.event("storefront", { managed_bot: { user: { id: 99, is_bot: false }, bot } });
+  expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
+  await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot: { ...bot, username: "another_bot" } } });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBeNull();
   await f.event("storefront", { managed_bot: { user: { id: 42, is_bot: false }, bot } });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
