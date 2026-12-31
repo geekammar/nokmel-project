@@ -17,15 +17,22 @@ fulfillment. The merchant editor uses the user's own locale.
 - Digital products are excluded from public catalog/detail and rejected by cart,
   quote and locked confirmation until compatible digital payment is integrated.
   Existing physical and pickup commerce is unchanged; no fake payment status.
-- This PR also snapshots content on order creation and releases the immutable entitlement exactly once after verified payment. Only the authenticated paid buyer can retrieve it through the internal transport contract. It does **not** connect the entitlement to a live channel sender or implement a new payment method. It is a draft and must not be released as
-  complete automatic fulfillment. The current payment model is COD/manual wallet.
+- This PR also snapshots content on order creation and releases the immutable
+  entitlement exactly once after verified payment. It creates one durable
+  notification intent per released order line. The storefront Telegram
+  adapter checks the paid buyer and sends the message with an optional HTTPS
+  button and PDF attachment in one provider call. The existing dispatcher
+  retries definite retryable failures; ambiguous sends remain unknown to
+  avoid duplicates. The queue contains only the snapshot ID, not private
+  delivery content. Live buyer acceptance must be verified before release.
+  The current payment model is COD/manual wallet.
   Selling digital goods inside Telegram requires Stars; see
   https://core.telegram.org/bots/payments-stars. Do not bypass this with manual
   wallet checkout, external payment links or a fake paid event.
 
 ## Next slice (before release)
 
-Implement supported digital payment and a no-shipping checkout, extend the verified-status contract, and connect the released order-line entitlement to a retryable channel adapter and a paid-buyer-only download or attachment. Link and file remain optional; message is mandatory.
+Implement supported digital payment and a no-shipping checkout, and extend the verified-status contract. The existing adapter then consumes the released entitlement; no new transport is needed. Link and file remain optional; message is mandatory.
 No course-platform integration. Test duplicate payment events, refunds,
 cross-tenant/buyer access, file limits, failed transport, stale carts/quotes,
 mixed carts, and existing physical checkout. The store default applies only to newly created products.

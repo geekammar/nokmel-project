@@ -1,5 +1,6 @@
 import { type ProductNameSnapshot } from "@/shared/product-name-snapshot";
 import { sql } from "drizzle-orm";
+import { pin as stagingCodPin } from "@/shared/staging-cod-attestation";
 import type {
   ContextRef, ContextSnapshot, ConversationStatus, DeliveryFailure, DeliveryStatus, SenderRole,
 } from "@/modules/conversations";
@@ -157,6 +158,7 @@ export const inventoryReservationStatus = pgEnum("inventory_reservation_status",
 export const notificationIntentKind = pgEnum("notification_intent_kind", [
   "order_receipt",
   "wallet_instructions",
+  "digital_delivery",
 ]);
 export const manualPaymentAttemptState = pgEnum("manual_payment_attempt_state", [
   "sender_phone",
@@ -1759,7 +1761,16 @@ export const notificationIntents = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
   },
   (table) => [
-    unique("notification_intents_order_kind_unique").on(table.orderId, table.kind),
+    uniqueIndex("notification_intents_order_kind_delivery_unique").on(
+      table.orderId, table.kind, sql`coalesce(${table.payload}->>'deliveryLineId', '')`,
+    ),
+    check("notification_intents_delivery_payload", sql`(
+      (${table.kind}::text = 'digital_delivery'
+        AND jsonb_typeof(${table.payload}) = 'object'
+        AND coalesce(${table.payload}->>'deliveryLineId', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        AND ${table.payload} = jsonb_build_object('deliveryLineId', ${table.payload}->>'deliveryLineId'))
+      OR (${table.kind}::text <> 'digital_delivery' AND NOT (${table.payload} ? 'deliveryLineId'))
+    )`),
     index("notification_intents_status_created_idx").on(table.status, table.createdAt),
     index("notification_intents_dispatch_idx").on(
       table.status,
@@ -2531,8 +2542,8 @@ export const stagingCodPermits = pgTable("staging_cod_permits", {
   consumedAt: timestamp("consumed_at", { withTimezone: true }),
   consumedOrderId: uuid("consumed_order_id").unique(),
 }, (t) => [
-  check("staging_cod_permit_scope", sql`${t.storeId} = '58b86706-ffac-446d-9d2f-c79896bf08df'::uuid
-    and ${t.serviceId} = 'srv-dcj6akuc6qcc73af6skg' and ${t.releaseSha} collate pg_catalog."C" ~ '^[0-9a-f]{40}$'`),
+  check("staging_cod_permit_scope", sql`${t.storeId} = ${sql.raw("'" + stagingCodPin.store.replaceAll("'", "''") + "'")}::uuid
+    and ${t.serviceId} = ${sql.raw("'" + stagingCodPin.service.replaceAll("'", "''") + "'")} and ${t.releaseSha} collate pg_catalog."C" ~ '^[0-9a-f]{40}$'`),
   check("staging_cod_permit_window", sql`isfinite(${t.approvedAt}) and isfinite(${t.expiresAt})
     and ${t.expiresAt} > ${t.approvedAt} and ${t.expiresAt} <= ${t.approvedAt} + interval '4 hours'`),
   check("staging_cod_permit_money", sql`${t.unitPriceMinor} > 0 and ${t.shippingFeeMinor} >= 0

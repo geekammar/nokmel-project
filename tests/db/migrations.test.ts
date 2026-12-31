@@ -463,7 +463,8 @@ test("0019 upgrades populated 0018, retains checkout/order/payment/notification 
               'products_has_readable_name','products_name_ar_not_null','products_name_en_not_null'))
             and not (c.relname = 'order_lines' and con.conname in ('order_lines_product_name_snapshot',
               'order_lines_name_ar_not_null','order_lines_name_en_not_null'))
-            and con.conname not in ('order_lines_id_store_unique', 'products_automatic_delivery_not_null', 'stores_automatic_delivery_default_not_null')
+            and con.conname not in ('order_lines_id_store_unique', 'products_automatic_delivery_not_null', 'stores_automatic_delivery_default_not_null',
+              'notification_intents_order_kind_unique', 'notification_intents_delivery_payload')
             and con.conname <> 'sessions_mfa_evidence_pair'
             and con.conname not like 'stores_storefront_label_overrides%'
             and con.conname <> 'checkout_quotes_quantity_limit_range'
@@ -991,7 +992,7 @@ test("0029 lets a founder add proof without changing a historical invitation or 
     const database = await createDisposableDatabase("invitation_upgrade", legacy);
     const { db, close } = openDatabase(database.url);
     try {
-      const password = "legacy-upgrade-test-password";
+      const password = randomBytes(24).toString("hex");
       const founder = await bootstrapFirstAdmin(db, { email: "invitation-founder@example.test", password });
       const { principal } = await seedVerifiedFounder(db, founder);
       // Write only the columns available to the legacy binary.
@@ -1069,7 +1070,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
 
       // Seed realistic legacy managed storefront (active, encrypted secret) and merchant (active + linking).
       const sfBotId = "81101";
-      const sfSecret = "legacy-storefront-webhook-secret-token";
+      const sfSecret = randomBytes(32).toString("base64url");
       const sfSecretHash = hashChannelSecret(sfSecret);
       const sfWebhookUrl = `https://telegram.nokmel.test/api/channels/telegram/${fixture.first.storeBot.id}/webhook`;
       await db.execute(sql`
@@ -1097,7 +1098,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       });
 
       const mBotId = fixture.first.merchantBot.providerBotId!;
-      const mSecret = "legacy-merchant-webhook-secret-token";
+      const mSecret = randomBytes(32).toString("base64url");
       const mSecretHash = hashChannelSecret(mSecret);
       const mWebhookUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${fixture.first.merchantBot.id}/webhook`;
       await db.execute(sql`
@@ -1136,7 +1137,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
         role: "owner",
       });
       const lmBotId = "81198";
-      const lmSecret = "legacy-linking-merchant-secret";
+      const lmSecret = randomBytes(32).toString("base64url");
       const lmRowId = randomUUID();
       const lmUrl = `https://telegram.nokmel.test/api/channels/notification/telegram/${lmRowId}/webhook`;
       const [lmAttempt] = await db.insert(managedBotAttempts).values({
@@ -1490,7 +1491,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       await expect(
         startTelegramBotLink(db, ownerPrincipal, {
           storeId: otherStore.id,
-          botToken: "81101:AAcrossStoreBackfillToken",
+          botToken: `81101:${randomBytes(27).toString("base64url")}`,
           appOrigin: "https://nokmel.test",
           operationKey: randomUUID(),
           provider: fakeProvider,
@@ -1508,7 +1509,7 @@ test("0032 upgrades populated 0031 safely across widget/non-widget storefronts a
       await expect(
         startTelegramBotLink(db, ownerPrincipal, {
           storeId: otherStore.id,
-          botToken: "81101:AAafterDisconnectToken",
+          botToken: `81101:${randomBytes(27).toString("base64url")}`,
           appOrigin: "https://nokmel.test",
           operationKey: randomUUID(),
           provider: fakeProvider,
@@ -1571,7 +1572,7 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
   try {
     const founder = await bootstrapFirstAdmin(adminDb.db, {
       email: "claims-runtime-owner@example.test",
-      password: "runtime-role-test-password",
+      password: randomBytes(24).toString("hex"),
     });
     const [store] = await adminDb.db.insert(stores).values({
       name: "Runtime Claim Store",
@@ -1636,7 +1637,7 @@ test("0032 least-privilege runtime grant supports link/disconnect and blocks ide
     await expect(
       startTelegramBotLink(runtimeDb, ownerPrincipal, {
         storeId: store.id,
-        botToken: "93101:AAleastPrivilegeRuntimeToken",
+        botToken: `93101:${randomBytes(27).toString("base64url")}`,
         appOrigin: "https://nokmel.test",
         operationKey: randomUUID(),
         provider: fakeProvider,
