@@ -1,0 +1,28 @@
+{
+    "orders": [
+        {
+            "orderNumber": "NK-001000",
+            "paymentMethod": "cod",
+            "paymentStatus": "cod_collected",
+            "fulfillmentStatus": "collected",
+            "revision": 5,
+            "carrier": null,
+            "trackingNumber": null
+        },
+        {
+            "orderNumber": "NK-001001",
+            "paymentMethod": "manual_wallet",
+            "paymentStatus": "wallet_verified",
+            "fulfillmentStatus": "delivered",
+            "revision": 6,
+            "carrier": null,
+            "trackingNumber": null
+        }
+    ],
+    "receipts": {
+        "total": 2,
+        "pending": 2,
+        "sent": 0
+    },
+    "notificationTargets": 0
+}

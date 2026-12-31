@@ -1,0 +1,89 @@
+{
+  "storeId": "12f9c8fa-bd51-4c5f-896f-4e5671cd7a07",
+  "productId": "2a4f012c-cb78-403c-ac8e-0c68b0cd18af",
+  "northStoreId": "12f9c8fa-bd51-4c5f-896f-4e5671cd7a07",
+  "southStoreId": "1c7c39e6-d590-45b3-afd3-d4416477b722",
+  "clicks": 17,
+  "timings": {
+    "inviteAccepted": 4242,
+    "identitySaved": 6849,
+    "categoryAdded": 9008,
+    "productPublished": 11242,
+    "zoneSaved": 13070
+  },
+  "statuses": {
+    "northToSouth": 404,
+    "southToNorth": 404,
+    "tg01": 404
+  },
+  "clickLog": [
+    {
+      "label": "north accept invitation",
+      "at": 2569
+    },
+    {
+      "label": "open north store",
+      "at": 4242
+    },
+    {
+      "label": "next setup step identity",
+      "at": 4905
+    },
+    {
+      "label": "save identity",
+      "at": 5941
+    },
+    {
+      "label": "nav home after identity",
+      "at": 6849
+    },
+    {
+      "label": "next setup step catalog",
+      "at": 7662
+    },
+    {
+      "label": "add category",
+      "at": 8180
+    },
+    {
+      "label": "nav products",
+      "at": 9008
+    },
+    {
+      "label": "create product draft",
+      "at": 9505
+    },
+    {
+      "label": "publish product",
+      "at": 10371
+    },
+    {
+      "label": "nav settings",
+      "at": 11242
+    },
+    {
+      "label": "open shipping settings",
+      "at": 11417
+    },
+    {
+      "label": "open add-zone form",
+      "at": 12086
+    },
+    {
+      "label": "save shipping zone",
+      "at": 12180
+    },
+    {
+      "label": "nav home after setup",
+      "at": 13070
+    },
+    {
+      "label": "south accept invitation",
+      "at": 14661
+    },
+    {
+      "label": "open south store",
+      "at": 15470
+    }
+  ]
+}

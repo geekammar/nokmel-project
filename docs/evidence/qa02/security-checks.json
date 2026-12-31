@@ -1,0 +1,8 @@
+{
+  "anonStatus": 200,
+  "anonUrl": "https://nokmel-rebuild-qa-ammarjab.vercel.app/ar/login",
+  "anonRedirectedToLogin": true,
+  "noCsrfStatus": 403,
+  "crossStoreApiStatus": 405,
+  "crossStorePageStatus": 404
+}
