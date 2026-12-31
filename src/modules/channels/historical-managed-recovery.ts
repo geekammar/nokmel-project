@@ -1,19 +1,25 @@
-import { and, desc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
-import { channelConnections, channelLinkAttempts, managedBotAttempts, notificationBots, providerBotClaims, stores, type ManagedBotAttempt } from "@/db/schema";
+import { and, desc, eq, gt, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
+import { channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores, type ManagedBotAttempt } from "@/db/schema";
 import type { Database, Transaction } from "@/db/types";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches } from "./managed-bot-binding";
 import { isManagerIdentity } from "./manager-identities";
 import { LINK_ATTEMPT_TTL_MS } from "./validation";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
+import { stagingManagedEnrollment } from "@/shared/staging-managed";
+import type { ManagedBotPurpose } from "./managed-bot-config";
+
+export function historicalRecoveryEnabled() {
+  return isDiscoveryProductionEnabled() || stagingManagedEnrollment()?.mode === "discovery";
+}
 
 // This is a pending recovery proof marker, not a manager Start delivery marker.
 // Keep the previous revoked attempt and its globally unique child identity intact
 // until a new manager-authenticated update proves that exact child and owner.
 export const HISTORICAL_RECOVERY_PREFIX = "historical-recovery:";
-const markerPattern = /^historical-recovery:([0-9a-f-]{36}):([a-z][a-z0-9_]{1,28}bot):((?:sent:|ambiguous:)?[0-9]+)$/;
+const markerPattern = /^historical-recovery:([0-9a-f-]{36}):([a-z][a-z0-9_]{1,28}bot):((?:sent:|ambiguous:)?[0-9]+)(:requested)?$/;
 export function parseHistoricalRecovery(raw: string | null) {
   const match = raw && markerPattern.exec(raw);
-  return match ? { attemptId: match[1], username: match[2], startProof: match[3] } : null;
+  return match ? { attemptId: match[1], username: match[2], startProof: match[3], rotationRequested: Boolean(match[4]) } : null;
 }
 export function historicalRecoveryMarker(old: ManagedBotAttempt, current: ManagedBotAttempt) {
   const proof = current.managerStartUpdateId;
@@ -23,7 +29,7 @@ export function historicalRecoveryMarker(old: ManagedBotAttempt, current: Manage
 
 export function isSameHistoricalOwner(old: ManagedBotAttempt, current: ManagedBotAttempt) {
   return old.id !== current.id && old.storeId === current.storeId && old.ownerId === current.ownerId &&
-    old.purpose === "storefront" && current.purpose === "storefront" && old.managerBotId === current.managerBotId &&
+    old.purpose === current.purpose && old.managerBotId === current.managerBotId &&
     !!old.revokedAt && !!old.childBotId && !old.provisionedAt && !current.childBotId && !current.provisionedAt &&
     !!old.telegramUserId && old.telegramUserId === current.telegramUserId && !!old.managerStartUpdateId &&
     old.createdAt < current.createdAt && !isManagerIdentity(old.childBotId, old.suggestedUsername);
@@ -33,33 +39,84 @@ export function isSameHistoricalOwner(old: ManagedBotAttempt, current: ManagedBo
 // identities, including those owned by other stores or by the merchant bot lane.
 export async function historicalRecoveryTargetSafe(tx: Transaction, old: ManagedBotAttempt, now: Date) {
   if (!old.childBotId) return false;
+  const bots = old.purpose === "storefront" ? channelConnections : notificationBots;
+  const links = old.purpose === "storefront" ? channelLinkAttempts : notificationBotAttempts;
   const [target] = await tx.select({
-    id: channelConnections.id, status: channelConnections.status, botId: channelConnections.providerBotId,
-    verified: channelConnections.providerVerifiedAt, activated: channelConnections.activatedAt,
-  }).from(channelConnections).where(and(eq(channelConnections.storeId, old.storeId), eq(channelConnections.provider, "telegram"))).for("update").limit(1);
+    id: bots.id, status: bots.status, botId: bots.providerBotId,
+    verified: bots.providerVerifiedAt, activated: bots.activatedAt,
+  }).from(bots).where(and(eq(bots.storeId, old.storeId), eq(bots.provider, "telegram"))).for("update").limit(1);
   if (!target || target.status !== "linking" || target.botId || target.verified || target.activated) return false;
   const [claim] = await tx.select({ id: providerBotClaims.providerBotId }).from(providerBotClaims).where(and(
     eq(providerBotClaims.provider, "telegram"), or(eq(providerBotClaims.providerBotId, old.childBotId),
-      eq(providerBotClaims.targetRowId, target.id), and(eq(providerBotClaims.storeId, old.storeId), eq(providerBotClaims.role, "storefront"))),
+      eq(providerBotClaims.targetRowId, target.id), and(eq(providerBotClaims.storeId, old.storeId), eq(providerBotClaims.role, old.purpose))),
   )).limit(1);
   const [storefront] = await tx.select({ id: channelConnections.id }).from(channelConnections).where(and(eq(channelConnections.provider, "telegram"), eq(channelConnections.providerBotId, old.childBotId))).limit(1);
   const [merchant] = await tx.select({ id: notificationBots.id }).from(notificationBots).where(and(eq(notificationBots.provider, "telegram"), eq(notificationBots.providerBotId, old.childBotId))).limit(1);
-  const [link] = await tx.select({ id: channelLinkAttempts.id }).from(channelLinkAttempts).where(or(
-    and(eq(channelLinkAttempts.storeId, old.storeId), gt(channelLinkAttempts.expiresAt, now),
-      or(eq(channelLinkAttempts.state, "awaiting_telegram"), eq(channelLinkAttempts.state, "candidate_recorded"))),
-    and(eq(channelLinkAttempts.managedProvisioningId, old.id),
-      or(ne(channelLinkAttempts.state, "superseded"), isNotNull(channelLinkAttempts.confirmedAt), isNotNull(channelLinkAttempts.candidateTelegramUserId))),
+  const [link] = await tx.select({ id: links.id }).from(links).where(or(
+    and(eq(links.storeId, old.storeId), gt(links.expiresAt, now),
+      or(eq(links.state, "awaiting_telegram"), eq(links.state, "candidate_recorded"))),
+    and(eq(links.managedProvisioningId, old.id),
+      or(ne(links.state, "superseded"), isNotNull(links.confirmedAt), isNotNull(links.candidateTelegramUserId))),
   )).limit(1);
   return !claim && !storefront && !merchant && !link;
 }
 
+/** Return a single server-known, unconfirmed child. No provider operation or write.
+ * Caller holds the store lock; a pending marker fixes the exact historical row. */
+export async function findKnownHistoricalRecovery(tx: Transaction, current: ManagedBotAttempt, now: Date) {
+  if (!historicalRecoveryEnabled() || current.revokedAt || current.childBotId || current.provisionedAt ||
+      !current.telegramUserId || !current.managerStartUpdateId ||
+      !(await activeEnrolledManagedOwner(tx, current.storeId, current.ownerId)) ||
+      !(await managedTelegramIdentityMatches(tx, current.storeId, current.ownerId, current.telegramUserId))) return null;
+  const marker = parseHistoricalRecovery(current.managerStartUpdateId);
+  if (!marker && !/^(?:sent:|ambiguous:)?[0-9]+$/.test(current.managerStartUpdateId)) return null;
+  const rows = await tx.select().from(managedBotAttempts).where(and(
+    eq(managedBotAttempts.storeId, current.storeId), eq(managedBotAttempts.ownerId, current.ownerId),
+    eq(managedBotAttempts.purpose, current.purpose), eq(managedBotAttempts.managerBotId, current.managerBotId),
+    eq(managedBotAttempts.telegramUserId, current.telegramUserId), isNotNull(managedBotAttempts.revokedAt),
+    isNotNull(managedBotAttempts.childBotId), isNull(managedBotAttempts.provisionedAt),
+    isNotNull(managedBotAttempts.managerStartUpdateId), lt(managedBotAttempts.createdAt, current.createdAt),
+    marker ? eq(managedBotAttempts.id, marker.attemptId) : undefined,
+  )).limit(2);
+  if (rows.length !== 1) return null;
+  const old = rows[0];
+  if (!isSameHistoricalOwner(old, current) || (marker && marker.username !== old.suggestedUsername) ||
+      !(await historicalRecoveryTargetSafe(tx, old, now))) return null;
+  return old;
+}
+
+/** Last-mile Stage-only authority for read-only exact child checks or a singly
+ * requested token refresh. Does not authorize child delivery or webhook writes. */
+export async function historicalRecoveryTransportProof(db: Database, purpose: ManagedBotPurpose, managerBotId: string, botId: string, requireRequested: boolean) {
+  if (stagingManagedEnrollment()?.mode !== "discovery" || isManagerIdentity(botId)) return false;
+  const [old] = await db.select().from(managedBotAttempts).where(and(
+    eq(managedBotAttempts.childBotId, botId), eq(managedBotAttempts.purpose, purpose),
+    eq(managedBotAttempts.managerBotId, managerBotId), isNotNull(managedBotAttempts.revokedAt),
+  )).limit(1);
+  if (!old) return false;
+  return db.transaction(async tx => {
+    const [store] = await tx.select({ status: stores.status }).from(stores)
+      .where(eq(stores.id, old.storeId)).for("update").limit(1);
+    if (!store || store.status === "suspended") return false;
+    const [current] = await tx.select().from(managedBotAttempts).where(and(
+      eq(managedBotAttempts.storeId, old.storeId), eq(managedBotAttempts.purpose, purpose),
+      eq(managedBotAttempts.managerBotId, managerBotId), isNull(managedBotAttempts.revokedAt),
+    )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
+    const marker = parseHistoricalRecovery(current?.managerStartUpdateId ?? null);
+    const now = new Date();
+    if (!current || !marker || marker.attemptId !== old.id || current.expiresAt <= now ||
+        current.challengeCiphertext !== null || (requireRequested && !marker.rotationRequested)) return false;
+    return (await findKnownHistoricalRecovery(tx, current, now))?.childBotId === botId;
+  });
+}
+
 export async function completeHistoricalRecovery(db: Database, input: {
-  managerBotId: string; userId: string; botId: string; username: string; updateId: string; now: Date;
+  purpose: ManagedBotPurpose; managerBotId: string; userId: string; botId: string; username: string; updateId: string; now: Date;
 }) {
-  if (!isDiscoveryProductionEnabled() || isManagerIdentity(input.botId, input.username)) return false;
+  if (!historicalRecoveryEnabled() || isManagerIdentity(input.botId, input.username)) return false;
   const [candidate] = await db.select({ id: managedBotAttempts.id, storeId: managedBotAttempts.storeId }).from(managedBotAttempts).where(and(
     eq(managedBotAttempts.childBotId, input.botId), eq(managedBotAttempts.suggestedUsername, input.username),
-    eq(managedBotAttempts.purpose, "storefront"), eq(managedBotAttempts.managerBotId, input.managerBotId),
+    eq(managedBotAttempts.purpose, input.purpose), eq(managedBotAttempts.managerBotId, input.managerBotId),
     eq(managedBotAttempts.telegramUserId, input.userId), isNotNull(managedBotAttempts.revokedAt),
   )).limit(1);
   if (!candidate) return false;
@@ -67,7 +124,7 @@ export async function completeHistoricalRecovery(db: Database, input: {
     const [store] = await tx.select({ status: stores.status }).from(stores).where(eq(stores.id, candidate.storeId)).for("update").limit(1);
     if (!store || store.status === "suspended") return false;
     const [current] = await tx.select().from(managedBotAttempts).where(and(
-      eq(managedBotAttempts.storeId, candidate.storeId), eq(managedBotAttempts.purpose, "storefront"),
+      eq(managedBotAttempts.storeId, candidate.storeId), eq(managedBotAttempts.purpose, input.purpose),
       eq(managedBotAttempts.managerBotId, input.managerBotId), isNull(managedBotAttempts.revokedAt),
     )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
     const marker = parseHistoricalRecovery(current?.managerStartUpdateId ?? null);
