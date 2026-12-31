@@ -499,6 +499,17 @@ export function createTelegramManagerProvider(): TelegramManagerProvider {
         throw new TelegramProviderError("provider_rejected");
       }
     },
+    async replaceManagedBotToken({ token, botId }) {
+      const id = Number(assertTelegramProviderUserId(botId, "botId"));
+      if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
+      const result = await managerCall(token, "replaceManagedBotToken", { user_id: id });
+      try {
+        return assertBotToken(result);
+      } catch {
+        // A malformed mutation response is ambiguous, not safe to replay.
+        throw new TelegramProviderError("ambiguous");
+      }
+    },
     async getManagedBotToken({ token, botId }) {
       const id = Number(assertTelegramProviderUserId(botId, "botId"));
       if (!Number.isSafeInteger(id)) throw new TelegramProviderError("provider_rejected");
