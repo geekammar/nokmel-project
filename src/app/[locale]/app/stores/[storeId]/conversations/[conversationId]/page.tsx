@@ -10,7 +10,8 @@ import { loadConversationRouteReadiness } from "@/modules/channels";
 import { conversationsEnabled, getConversation, listMessages } from "@/modules/conversations";
 import { AppError, isMerchantWriter } from "@/modules/identity";
 import { getMerchantOrder } from "@/modules/orders";
-import { getStoreSettings } from "@/modules/stores";
+import { getSalesProcessSettings, getStoreSettings } from "@/modules/stores";
+import { sumActiveReservations } from "@/modules/inventory";
 import { conversationAvailability } from "@/shared/conversation-availability";
 import { ConversationBuyerIdentity } from "@/ui/conversation-buyer-identity";
 import { conversationContextLabel, conversationInboxHref } from "@/ui/conversation-context";
@@ -59,10 +60,12 @@ export default async function MerchantConversationPage({
   const enabled = conversationsEnabled(storeId);
 
   let storeName: string;
+  let currency: string;
   let canWrite: boolean;
   let storeStatus: "draft" | "active" | "suspended";
   try {
     const settings = await getStoreSettings(db, principal, storeId);
+    currency = settings.settings.currency;
     storeName =
       (locale === "ar" ? settings.settings.nameAr : settings.settings.nameEn) ||
       settings.settings.name;
@@ -113,9 +116,23 @@ export default async function MerchantConversationPage({
   const initialNextCursor = history.nextCursor ? encodeHistoryCursor(history.nextCursor) : null;
   const ref = conversation.contextRef;
   let contextLink: { href: string; label: string } | undefined;
+  let item: { price: string; sku: string; category: string; available: number | null } | null = null;
   try {
     if (ref.kind === "product") {
-      await getMerchantProduct(db, principal, storeId, ref.id);
+      const { product, access } = await getMerchantProduct(db, principal, storeId, ref.id);
+      if (product.status === "published") {
+        const sales = await getSalesProcessSettings(db, principal, storeId);
+        const reserved = sales.inventoryTrackingEnabled
+          ? await sumActiveReservations(db, access.storeId, [product.skuId]) : null;
+        item = {
+          price: new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en", {
+            style: "currency", currency,
+          }).format(product.priceMinor / 100),
+          sku: product.skuCode,
+          category: locale === "ar" ? product.categoryNameAr : product.categoryNameEn,
+          available: reserved ? Math.max(0, product.onHand - (reserved.get(product.skuId) ?? 0)) : null,
+        };
+      }
       contextLink = {
         href: `/${locale}/app/stores/${storeId}/products/${ref.id}`,
         label: copy.detail.viewProduct,
@@ -181,6 +198,7 @@ export default async function MerchantConversationPage({
         </div>
         <div className={convStyles.contextBarCompact} data-merchant-v2="conversation-context-bar">
           <span className={convStyles.contextLabelCompact}>
+            <MerchantIcon name={ref.kind === "product" ? "products" : ref.kind === "order" ? "orders" : "conversations"} size={18} />
             <bdi>{context}</bdi>
           </span>
           {contextLink ? (
@@ -194,6 +212,17 @@ export default async function MerchantConversationPage({
             </Link>
           ) : null}
         </div>
+        {item ? (
+          <details className={convStyles.productCard} data-merchant-v2="thread-product">
+            <summary>
+              <strong><bdi>{item.price}</bdi></strong>
+              {item.available !== null ? <span>{v2Copy.availableStock} {item.available}</span> : null}
+              <span className={convStyles.productToggle}>{v2Copy.productDetails}</span>
+            </summary>
+            <p><bdi>{item.category}</bdi> · <bdi dir="ltr">{item.sku}</bdi></p>
+            <p>{v2Copy.catalogHint}</p>
+          </details>
+        ) : null}
       </header>
 
       {readiness.dashboardOnly ? (
@@ -219,6 +248,7 @@ export default async function MerchantConversationPage({
         initialMessages={initialMessages}
         initialNextCursor={initialNextCursor}
         initialBuyerRouteReady={readiness.buyerReply.status === "ready"}
+        productPrice={item?.price ?? null}
         {...availability}
       />
 
