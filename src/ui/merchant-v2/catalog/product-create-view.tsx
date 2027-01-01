@@ -109,6 +109,7 @@ function readDraft(key: string, language: ContentLocale): Draft | null {
 const advancedFields = ["slug", "description", "descriptionLocale"];
 
 export function ProductCreateView({
+  guided,
   listContext,
   storeId,
   userId,
@@ -128,6 +129,7 @@ export function ProductCreateView({
   trackingEnabled,
   primaryLocale,
 }: {
+  guided?: boolean;
   listContext: CatalogListContext;
   storeId: string;
   userId: string;
@@ -393,7 +395,7 @@ export function ProductCreateView({
       writeStored(draftKey, null);
       writeStored(draftImagesKey, null);
       writeStored(recoveryKey, null);
-      router.push(catalogListLocation(`${productsPath}/${encodeURIComponent(id)}`, listContext));
+      router.push(guided && current.intent === "publish" ? `/${locale}/app/stores/${storeId}?setup=guide` : catalogListLocation(`${productsPath}/${encodeURIComponent(id)}`, listContext));
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       const e = caught instanceof ApiClientError ? caught : new ApiClientError("internal");

@@ -29,6 +29,7 @@ export default async function MerchantStorefrontSettingsPage({
   params,
   searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/storefront">) {
+  const guided = (await searchParams).guided === "launch";
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const { customize } = await searchParams;
@@ -120,7 +121,7 @@ export default async function MerchantStorefrontSettingsPage({
 
   return (
     <div className={settingsStyles.workspace} data-merchant-v2="storefront-settings-page">
-      <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.storefront}>
+      {!guided && (<SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.storefront}>
         <MerchantLinkButton
           href={`/${locale}/app/stores/${storeId}/preview`}
           variant="secondary"
@@ -128,9 +129,9 @@ export default async function MerchantStorefrontSettingsPage({
         >
           {copy.common.preview}
         </MerchantLinkButton>
-      </SettingsHeadingV2>
+      </SettingsHeadingV2>)}
 
-      {settings.status === "draft" && !readOnly ? (
+      {!guided && settings.status === "draft" && !readOnly ? (
         <MerchantLinkButton href={`/${locale}/app/stores/${storeId}`} variant="secondary" compact data-merchant-v2="return-to-setup">
           {locale === "ar" ? "العودة إلى تجهيز المتجر" : "Back to store setup"}
         </MerchantLinkButton>
@@ -143,6 +144,7 @@ export default async function MerchantStorefrontSettingsPage({
       ) : null}
 
       <StorefrontSettingsV2
+        guided={guided}
         locale={locale}
         storeId={storeId}
         settings={settings}

@@ -95,7 +95,7 @@ function RecipientInvitation({ token, locale, copy, errors }: InviteProps & { to
         { token, password, locale, ...(inspection.linkOnly ? { email } : { verificationCode }), ...(inspection.selfSetup ? { storeName } : {}) },
         { csrf },
       );
-      window.location.replace(result.redirectTo);
+      window.location.replace(inspection.selfSetup ? `${result.redirectTo}?setup=activity` : result.redirectTo);
     } catch (caught) {
       setSubmitError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setPending(false);

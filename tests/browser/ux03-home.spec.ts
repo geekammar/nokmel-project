@@ -845,3 +845,59 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
   });
   await context.close();
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: existing active shops can resume setup without resetting intake or opening settings`, async ({ page }) => {
+    test.setTimeout(100_000);
+    const id = await createOrderStore("active", []);
+    const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+    try {
+      await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, id));
+    } finally {
+      await close();
+    }
+    const base = `/${locale}/app/stores/${id}`;
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "merchant-d@example.test", locale);
+    await page.goto(base);
+    await page.locator('[data-launch="resume"] a').click();
+    await expect(page.locator('[data-launch="paused"]')).toBeVisible();
+    await expect(page.locator("[data-launch-task]")).toHaveCount(5);
+    await expectNoHorizontalScroll(page, 360);
+    for (const task of ["activity", "product", "telegram", "shipping", "payments"]) {
+      const link = page.locator(`[data-launch-task="${task}"]`);
+      if (task === "product" && await link.getAttribute("data-complete") === "true") continue;
+      await link.click();
+      await expect(page.locator('[data-launch="step"]')).toBeVisible();
+      expect(page.url()).not.toContain("/settings");
+      await page.locator('[data-launch="step"] > a').first().click();
+      await expect(page.locator('[data-launch="paused"]')).toBeVisible();
+    }
+  });
+}
+
+test("launch guide saves a preset and first product and resumes after reload without settings", async ({ page }) => {
+  test.setTimeout(100_000);
+  const id = await createOrderStore("draft", []);
+  const base = `/en/app/stores/${id}`;
+  await login(page, "merchant-d@example.test", "en");
+  await page.goto(base + "?setup=activity");
+  await waitForHydration(page);
+  const profile = page.locator('[data-launch="profile"]');
+  await profile.locator('[data-activity="physical"]').click();
+  for (const [index, value] of ["متجر", "Store", "مرحبًا", "Welcome", "+201000000009"].entries()) {
+    await profile.locator("input").nth(index).fill(value);
+  }
+  await profile.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.locator('[data-launch-task="activity"]')).toHaveAttribute("data-complete", "true");
+  await page.locator('[data-launch-task="product"]').click();
+  await expect(page.getByLabel("Product name", { exact: true })).toBeEditable();
+  await page.getByLabel("Product name", { exact: true }).fill("Launch guide item");
+  await page.getByLabel("Price").fill("45.00");
+  await page.getByLabel("On-hand stock").fill("4");
+  await page.getByRole("button", { name: "Add and publish" }).click();
+  await expect(page).toHaveURL(base + "?setup=guide");
+  await page.reload();
+  await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="telegram"]')).toContainText("Next");
+});

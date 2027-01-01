@@ -29,7 +29,9 @@ export const dynamic = "force-dynamic";
 
 export default async function MerchantShippingFulfillmentSettingsPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/shipping">) {
+  const guided = (await searchParams).guided === "launch";
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/settings/shipping`);
@@ -70,7 +72,7 @@ export default async function MerchantShippingFulfillmentSettingsPage({
 
   return (
     <div className={shippingStyles.workspace} data-merchant-v2="shipping-page">
-      <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.shipping} />
+      {!guided && (<SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.shipping} />)}
       {settings.storeStatus === "suspended" ? (
         <MerchantNotice className={shippingStyles.noticeIsolate} tone="warning" icon="lock">
           {copy.readOnly}

@@ -43,6 +43,7 @@ export default async function MerchantTelegramSettingsPage({
   params,
   searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/telegram">) {
+  const guided = (await searchParams).guided === "launch";
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const { return: returnSection } = await searchParams;
@@ -195,8 +196,8 @@ export default async function MerchantTelegramSettingsPage({
 
   return (
     <div className={telegramStyles.workspace} data-merchant-v2="telegram-page">
-      <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.telegram} />
-      {storeStatus === "draft" && !readOnly ? (
+      {!guided && (<SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.telegram} />)}
+      {!guided && storeStatus === "draft" && !readOnly ? (
         <MerchantLinkButton href={`/${locale}/app/stores/${storeId}`} variant="secondary" compact data-merchant-v2="return-to-setup">
           {locale === "ar" ? "العودة إلى تجهيز المتجر" : "Back to store setup"}
         </MerchantLinkButton>
@@ -241,7 +242,7 @@ export default async function MerchantTelegramSettingsPage({
       />
 
       {/* Closed TG-01 direct-creation experiment stays gated and after the primary linking panels. */}
-      {directStorefront || directMerchant ? (
+      {!guided && (directStorefront || directMerchant) ? (
         <section
           className={`panel ${telegramStyles.directExperimentCard}`}
           aria-labelledby="direct-experiment-title"
