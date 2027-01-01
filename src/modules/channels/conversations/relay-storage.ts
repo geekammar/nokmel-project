@@ -1,3 +1,4 @@
+import { telegramBuyerChatId } from "../buyer-session";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import {
   channelConnections, conversationTelegramBindings as bindings,
@@ -87,9 +88,10 @@ export async function buyerTelegramDestination(tx: Transaction, storeId: string,
   const bot = rows?.storeBot && activeStoreBot(rows.storeBot);
   if (!bot) return null;
   const buyer = await lockChannelBuyer(tx, storeId, buyerId);
-  if (!buyer || buyer.connectionId !== bot.botId || buyer.providerBotId !== bot.providerBotId
-    || !/^[1-9]\d{0,19}$/.test(buyer.providerUserId)) return null;
-  return { ...bot, telegramChatId: buyer.providerUserId, ciphertext: rows.storeBot.botTokenCiphertext,
+  if (!buyer) return null;
+  const telegramChatId = telegramBuyerChatId(buyer, bot.botId, bot.providerBotId);
+  if (!telegramChatId) return null;
+  return { ...bot, telegramChatId, ciphertext: rows.storeBot.botTokenCiphertext,
     buyer, locale: buyer.locale, bindingId: null };
 }
 
