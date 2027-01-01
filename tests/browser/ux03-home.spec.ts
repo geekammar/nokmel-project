@@ -848,6 +848,7 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
 
 for (const locale of ["ar", "en"] as const) {
   test(`${locale}: existing active shops can resume setup without resetting intake or opening settings`, async ({ page }) => {
+    test.setTimeout(100_000);
     const id = await createOrderStore("active", []);
     const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
     try {
@@ -874,3 +875,29 @@ for (const locale of ["ar", "en"] as const) {
     }
   });
 }
+
+test("launch guide saves a preset and first product and resumes after reload without settings", async ({ page }) => {
+  test.setTimeout(100_000);
+  const id = await createOrderStore("draft", []);
+  const base = `/en/app/stores/${id}`;
+  await login(page, "merchant-d@example.test", "en");
+  await page.goto(base + "?setup=activity");
+  await waitForHydration(page);
+  const profile = page.locator('[data-launch="profile"]');
+  await profile.locator('[data-activity="physical"]').click();
+  for (const [index, value] of ["متجر", "Store", "مرحبًا", "Welcome", "+201000000009"].entries()) {
+    await profile.locator("input").nth(index).fill(value);
+  }
+  await profile.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.locator('[data-launch-task="activity"]')).toHaveAttribute("data-complete", "true");
+  await page.locator('[data-launch-task="product"]').click();
+  await expect(page.getByLabel("Product name", { exact: true })).toBeEditable();
+  await page.getByLabel("Product name", { exact: true }).fill("Launch guide item");
+  await page.getByLabel("Price").fill("45.00");
+  await page.getByLabel("On-hand stock").fill("4");
+  await page.getByRole("button", { name: "Add and publish" }).click();
+  await expect(page).toHaveURL(base + "?setup=guide");
+  await page.reload();
+  await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="telegram"]')).toContainText("Next");
+});

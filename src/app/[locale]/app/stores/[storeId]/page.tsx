@@ -65,18 +65,20 @@ export default async function StoreHomePage({
   const assistantState = model.kind === "draft" ? model.assistantState : "unconfigured";
   const copy = buildMerchantHomeCopy(locale, assistantState);
 
+  const guideFirst = model.kind === "active" && !model.needsAttention && !model.orderIntakePaused && model.ordersState === "none";
   return (
     <>
-    <MerchantHomeView
-      model={model}
-      copy={copy}
-      locale={locale}
-      storeId={storeId}
-      selfLaunch={selfLaunch}
-      csrf={csrf}
-      errors={identityCopy[locale].errors}
-    />
-    <LaunchGuide {...launch} />
+      {guideFirst && <LaunchGuide {...launch} />}
+      <MerchantHomeView
+        model={model}
+        copy={copy}
+        locale={locale}
+        storeId={storeId}
+        selfLaunch={selfLaunch}
+        csrf={csrf}
+        errors={identityCopy[locale].errors}
+      />
+      {!guideFirst && <LaunchGuide {...launch} />}
     </>
   );
 }
