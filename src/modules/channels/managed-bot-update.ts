@@ -59,8 +59,15 @@ export function parseManagedBotUpdate(body: Buffer) {
       ? { type: "created" as const, userId, botId, username, updateId: String(updateId), createdAt: typeof message.date === "number" && Number.isSafeInteger(message.date) && message.date > 0 && message.date < 8_640_000_000_000 ? new Date(message.date * 1000) : null }
       : null;
   }
-  const challenge = typeof message.text === "string" && parseStartCommand(message.text)?.token;
-  return challenge
-    ? { type: "start" as const, userId, challenge, username: usernameOf(from.username), updateId: String(updateId) }
-    : null;
+  if (typeof message.text !== "string") return null;
+  const start = parseStartCommand(message.text);
+  if (!start) return null;
+  // A plain Start can be an Android/client retry. A malformed payload is
+  // not a plain Start and must never fall back to a different attempt.
+  const bare = /^\/start(?:@[A-Za-z0-9_]+)?\s*$/.test(message.text.trim());
+  const date = typeof message.date === "number" && Number.isSafeInteger(message.date) &&
+    message.date > 0 && message.date < 8_640_000_000_000 ? new Date(message.date * 1000) : null;
+  return { type: "start" as const, userId, challenge: start.token || null, bare, date,
+    locale: typeof from.language_code === "string" && /^ar(?:-|$)/i.test(from.language_code) ? "ar" as const : "en" as const,
+    username: usernameOf(from.username), updateId: String(updateId) };
 }
