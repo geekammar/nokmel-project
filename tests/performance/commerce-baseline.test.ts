@@ -181,6 +181,14 @@ test("records the disposable three-merchant commerce baseline", async () => {
     const [receipts] = await setup.db.select({ count: sql<number>`count(*)::int` }).from(schema.notificationIntents);
     expect([orders!.count, reservations!.count, receipts!.count]).toEqual([expectedOrders, expectedOrders, expectedOrders]);
 
+    // Count calls, not runner-dependent elapsed time. The original path used 17.
+    const adds = measurements.filter(({ phase }) => phase === "add_item");
+    expect(adds).toHaveLength(ROUNDS * 2);
+    for (const row of adds) {
+      expect(row.sqlCallsPerSample).toBeGreaterThan(0);
+      expect(row.sqlCallsPerSample).toBeLessThanOrEqual(13);
+    }
+
     const report = {
       commit: process.env.GITHUB_SHA ?? "local",
       node: process.version, postgres: version[0]?.version,
