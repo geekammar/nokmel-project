@@ -1113,3 +1113,36 @@ for (const { purpose, locale } of [
     await expectNoHorizontalScroll(page, 360);
   });
 }
+
+for (const { purpose, locale } of [
+  { purpose: "storefront", locale: "ar" },
+  { purpose: "merchant", locale: "en" },
+] as const) {
+  test(`custom ${purpose} candidate is confirmed explicitly in ${locale} on mobile`, async ({ page }) => {
+    const candidate = {
+      id: randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      managerLink: "https://t.me/fixturestore_bot?start=testchallenge",
+      telegramUserId: "42", telegramUsername: "owner",
+      botUsername: null, candidateUsername: "custom_fixture_bot", canRecover: true,
+    };
+    let mutations = 0;
+    await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = route.request().postDataJSON();
+      if (body.action === "status") return route.fulfill({ json: { attempt: candidate } });
+      expect(body).toEqual({ action: "provision", attemptId: candidate.id, candidateUsername: candidate.candidateUsername });
+      mutations += 1;
+      await route.fulfill({ json: { ok: true, deepLink: null } });
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "owner-d@example.test", locale);
+    await openStore(page, "Store D", locale);
+    await openTelegramSettings(page, locale);
+    const panel = page.locator(`[data-merchant-v2="managed-bot-${purpose}"]`);
+    await expect(panel.locator('[data-merchant-v2="managed-creation-candidate"]')).toContainText("@custom_fixture_bot");
+    expect(mutations).toBe(0);
+    await expectNoHorizontalScroll(page, 360);
+    await panel.getByRole("button", { name: locale === "ar" ? "ربط هذا البوت" : "Link this bot", exact: true }).click();
+    await expect.poll(() => mutations).toBe(1);
+  });
+}

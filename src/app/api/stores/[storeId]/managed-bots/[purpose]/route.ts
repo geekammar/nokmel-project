@@ -57,7 +57,7 @@ export async function POST(
     }
     if (body.action !== "provision") throw new AppError("invalid_input", 400);
     const result = await provisionManagedBot(db, {
-      ...input, attemptId: body.attemptId,
+      ...input, attemptId: body.attemptId, candidateUsername: body.candidateUsername,
       managerProvider: createTelegramManagerProvider(),
       provider: createTelegramProvider(),
     });
@@ -66,4 +66,5 @@ export async function POST(
     return apiError(error);
   }
 }
+
 

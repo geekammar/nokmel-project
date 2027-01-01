@@ -47,6 +47,7 @@ export type ManagedBotAttemptDto = {
   canRecover?: boolean;
   recoveryPending?: boolean;
   recoveryUsername?: string;
+  candidateUsername?: string | null;
   knownRecoveryUsername?: string | null;
   knownRecoveryRequested?: boolean;
 };
@@ -156,3 +157,4 @@ export function toIsoOrNull(value: string | Date | null | undefined): string | n
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : value;
 }
+

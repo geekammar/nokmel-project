@@ -1,6 +1,7 @@
 import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { CANCELLED_MANAGED_PREFIX, findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
+import { freshManagedCreationProof, parseManagedCreationCandidate, unreservedManagedCreationBot } from "./managed-creation-candidate";
 import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
@@ -63,6 +64,7 @@ function ownerView(attempt: ManagedBotAttempt, username: string, known: ManagedB
     telegramUserId: attempt.telegramUserId,
     telegramUsername: attempt.telegramUsername,
     botUsername: attempt.childBotId ? attempt.suggestedUsername : null,
+    candidateUsername: attempt.childBotId || !attempt.challengeCiphertext ? null : parseManagedCreationCandidate(attempt.managerStartUpdateId)?.username ?? null,
     canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
     recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
     recoveryUsername: historical?.username ?? attempt.suggestedUsername,
@@ -346,6 +348,7 @@ export async function prepareManagedMerchantRecovery(db: Database, input: Manage
     }
     const [next] = await tx.update(managedBotAttempts).set({
       suggestedUsername: username, challengeCiphertext: null, challengeHash: hashChannelSecret(generateChannelSecret()),
+      managerStartUpdateId: parseManagedCreationCandidate(latest.managerStartUpdateId)?.proof ?? latest.managerStartUpdateId,
       expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
     }).where(eq(managedBotAttempts.id, latest.id)).returning();
     if (!next) throw new AppError("conflict", 409);
@@ -445,6 +448,7 @@ export async function recoverKnownManagedBot(db: Database, input: ManagedRequest
 
 export async function provisionManagedBot(db: Database, input: ManagedRequest & {
   attemptId: unknown;
+  candidateUsername?: unknown;
   managerProvider: TelegramManagerProvider;
   provider: TelegramProvider;
 }) {
@@ -452,6 +456,33 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
   const now = input.now ?? new Date();
   const attemptId = assertUuid(input.attemptId, "attemptId");
   const attempt = await db.transaction(async (tx) => {
+    if (input.candidateUsername !== undefined) {
+      const [store] = await tx.select({ status: stores.status }).from(stores).where(eq(stores.id, input.storeId)).for("update").limit(1);
+      if (!store || store.status === "suspended" || !(await activeEnrolledManagedOwner(tx, input.storeId, input.owner.userId))) throw new AppError("forbidden", 403);
+      const [latest] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.storeId, input.storeId), eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.managerBotId, manager.botId), isNull(managedBotAttempts.revokedAt),
+      )).orderBy(desc(managedBotAttempts.createdAt)).for("update").limit(1);
+      if (!latest || latest.id !== attemptId || latest.ownerId !== input.owner.userId || latest.expiresAt <= now ||
+          !latest.telegramUserId || !(await managedTelegramIdentityMatches(tx, input.storeId, input.owner.userId, latest.telegramUserId))) throw new AppError("conflict", 409);
+      // A creation service message may have completed the same candidate while
+      // the dashboard was open. Only the explicitly selected username is valid.
+      if (latest.childBotId) {
+        if (latest.suggestedUsername !== input.candidateUsername) throw new AppError("conflict", 409);
+      } else {
+        const candidate = parseManagedCreationCandidate(latest.managerStartUpdateId);
+        if (!candidate?.username || !candidate.botId || !candidate.updateId || candidate.username !== input.candidateUsername ||
+            !latest.challengeCiphertext || latest.provisionedAt || isManagerIdentity(candidate.botId, candidate.username) ||
+            !freshManagedCreationProof(candidate.proof, candidate.updateId) ||
+            !(await unreservedManagedCreationBot(tx, candidate.botId, candidate.username, latest.id))) throw new AppError("conflict", 409);
+        const [selected] = await tx.update(managedBotAttempts).set({
+          childBotId: candidate.botId, suggestedUsername: candidate.username, challengeCiphertext: null,
+          managerStartUpdateId: candidate.proof,
+        }).where(eq(managedBotAttempts.id, latest.id)).returning();
+        if (!selected) throw new AppError("conflict", 409);
+        return selected;
+      }
+    }
     const [live] = await findAttempt(tx, input, manager.botId, now, attemptId);
     if (live && isManagerIdentity(live.childBotId, live.suggestedUsername)) throw new AppError("conflict", 409);
     if (live && !live.provisionedAt) return live;
@@ -491,6 +522,9 @@ export async function provisionManagedBot(db: Database, input: ManagedRequest & 
       challengeCiphertext: null,
     }).where(eq(managedBotAttempts.id, existing.id)).returning();
     return renewed;
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) throw new AppError("conflict", 409);
+    throw error;
   });
   if (!attempt) throw new AppError("not_found", 404);
   assertOwner(attempt, input.owner.userId);

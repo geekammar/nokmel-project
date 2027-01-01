@@ -2,7 +2,7 @@ import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
 import { and, eq, gt, isNotNull, isNull, notLike, or, sql } from "drizzle-orm";
-import { CANCELLED_MANAGED_PREFIX, completeHistoricalRecovery, HISTORICAL_RECOVERY_PREFIX } from "./historical-managed-recovery";
+import { completeHistoricalRecovery, HISTORICAL_RECOVERY_PREFIX } from "./historical-managed-recovery";
 import {
   channelConnections, managedBotAttempts, managedBotEnrollments, notificationBots, providerBotClaims, stores,
 } from "@/db/schema";
@@ -12,6 +12,7 @@ import { AppError } from "../identity";
 import { deactivateMerchantTargetTx } from "../notifications";
 import { activeEnrolledManagedOwner, managedTelegramIdentityMatches, preProofManagedOwnerEligible } from "./managed-bot-binding";
 import { managedBotConfig, type ManagedBotPurpose } from "./managed-bot-config";
+import { creationCandidateMarker, freshManagedCreationProof, parseManagedCreationCandidate, unreservedManagedCreationBot } from "./managed-creation-candidate";
 import { parseManagedBotUpdate } from "./managed-bot-update";
 import {
   admitClaimMutation, completeClaimMutation, isDefinitePreEffectRejection,
@@ -141,13 +142,18 @@ export async function handleManagedBotWebhook(db: Database, input: {
       discovery ? undefined : isNull(managedBotAttempts.challengeCiphertext),
       isNotNull(managedBotAttempts.managerStartUpdateId),
     )).limit(2);
-    const recovering = possible.length === 1 ? possible[0] : undefined;
+    const fallback = !possible.length && discovery ? await db.select({ id: managedBotAttempts.id, challenge: managedBotAttempts.challengeCiphertext }).from(managedBotAttempts).where(and(
+      scope, gt(managedBotAttempts.expiresAt, now),
+      eq(managedBotAttempts.telegramUserId, originalEvent.userId), isNull(managedBotAttempts.childBotId),
+      isNotNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId), notHistoricalRecovery,
+    )).limit(2) : [];
+    const recovering = possible.length === 1 ? possible[0] : fallback.length === 1 ? fallback[0] : undefined;
     const [knownChild] = recovering ? await db.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
       .where(eq(managedBotAttempts.childBotId, originalEvent.botId)).limit(1) : [];
     if (recovering && !knownChild) {
       recoveryUpdate = recovering.challenge === null;
       discoveryCreationUpdate = !recoveryUpdate && discovery;
-      resolvedEvent = { type: "created", userId: originalEvent.userId, botId: originalEvent.botId, username: originalEvent.username, createdAt: null };
+      resolvedEvent = { type: "created", userId: originalEvent.userId, botId: originalEvent.botId, username: originalEvent.username, updateId: originalEvent.updateId, createdAt: null };
     }
   }
   const event = resolvedEvent;
@@ -494,12 +500,6 @@ export async function handleManagedBotWebhook(db: Database, input: {
       const eligible = and(scope, gt(managedBotAttempts.expiresAt, now),
         eq(managedBotAttempts.telegramUserId, event.userId),
         isNull(managedBotAttempts.childBotId), notHistoricalRecovery);
-      // Never let a new attempt adopt a bot already bound to any store or role.
-      const [knownChild] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts)
-        .where(eq(managedBotAttempts.childBotId, event.botId)).limit(1);
-      const [claim] = await tx.select({ id: providerBotClaims.providerBotId }).from(providerBotClaims)
-        .where(and(eq(providerBotClaims.provider, "telegram"), eq(providerBotClaims.providerBotId, event.botId))).limit(1);
-      if (knownChild || claim) return;
       const updateProof = recoveryUpdate
         ? and(isNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId))
         : discoveryCreationUpdate
@@ -510,23 +510,17 @@ export async function handleManagedBotWebhook(db: Database, input: {
       )).limit(2);
       if (exactMatches.length > 1) return;
       let candidate = exactMatches[0];
-      if (!candidate && (input.purpose === "merchant" || discovery) && event.createdAt) {
-        // After explicit cancellation, username-less correlation is unsafe:
-        // an older Telegram creation dialog may still be open. Only exact
-        // reserved usernames can identify a fresh request for this account.
-        const [cancelled] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
-          eq(managedBotAttempts.managerBotId, manager.botId), eq(managedBotAttempts.purpose, input.purpose),
-          eq(managedBotAttempts.telegramUserId, event.userId),
-          sql`${managedBotAttempts.managerStartUpdateId} like ${CANCELLED_MANAGED_PREFIX + "%"}`,
-        )).limit(1);
-        if (cancelled) return;
+      const changedUsername = !candidate;
+      if (!candidate && (input.purpose === "merchant" || discovery) && (event.createdAt || discoveryCreationUpdate)) {
+        // Telegram does not echo request_id. Match only one fresh, owner-proven
+        // request; a cancellation does not permanently disable custom usernames.
         const possible = await tx.select().from(managedBotAttempts).where(and(
           eligible, isNotNull(managedBotAttempts.managerStartUpdateId), isNotNull(managedBotAttempts.challengeCiphertext),
         )).limit(2);
         const only = possible[0];
-        if (possible.length === 1 && only &&
-          event.createdAt.getTime() >= Math.floor(only.createdAt.getTime() / 1000) * 1000 &&
-          event.createdAt <= only.expiresAt && event.createdAt <= now) candidate = only;
+        if (possible.length === 1 && only && freshManagedCreationProof(only.managerStartUpdateId, event.updateId) &&
+          (!event.createdAt || (event.createdAt.getTime() >= Math.floor(only.createdAt.getTime() / 1000) * 1000 &&
+            event.createdAt <= only.expiresAt && event.createdAt <= now))) candidate = only;
       }
       if (!candidate ||
           !(await activeEnrolledManagedOwner(tx, candidate.storeId, candidate.ownerId)) ||
@@ -544,11 +538,23 @@ export async function handleManagedBotWebhook(db: Database, input: {
           isNull(managedBotAttempts.childBotId),
         )).for("update", { of: managedBotAttempts }).limit(1);
       const attempt = result?.attempt;
-      if (!attempt) return;
+      if (!attempt || !(await unreservedManagedCreationBot(tx, event.botId, event.username, attempt.id))) return;
+      if ((recoveryUpdate || discoveryCreationUpdate || changedUsername) &&
+          !freshManagedCreationProof(attempt.managerStartUpdateId, event.updateId)) return;
+      if (changedUsername && !event.createdAt) {
+        // A general update is not proof of creation. Show only a tentative
+        // candidate for the owner to explicitly select; no child claim or token.
+        if (!attempt.challengeCiphertext || !attempt.managerStartUpdateId) return;
+        await tx.update(managedBotAttempts).set({
+          managerStartUpdateId: creationCandidateMarker(attempt.managerStartUpdateId, event),
+        }).where(eq(managedBotAttempts.id, attempt.id));
+        return;
+      }
       // The generated username disambiguates concurrent requests from the same
       // Telegram user. The authenticated manager and numeric user/bot IDs bind it.
       await tx.update(managedBotAttempts).set({
         childBotId: event.botId, suggestedUsername: event.username, challengeCiphertext: null,
+        managerStartUpdateId: parseManagedCreationCandidate(attempt.managerStartUpdateId)?.proof ?? attempt.managerStartUpdateId,
       }).where(eq(managedBotAttempts.id, attempt.id));
       return { storeId: attempt.storeId, locale: result.locale };
     }).catch((error: unknown) => {
@@ -617,6 +623,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     if (!attempt ||
         (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return null;
 
+    if (parseManagedCreationCandidate(attempt.attempt.managerStartUpdateId)) return null;
     const prior = parseManagerStartMarker(attempt.attempt.managerStartUpdateId);
     if (prior.kind === "pending" && prior.leaseUntilMs > now.getTime()) return null;
     if ((prior.kind === "sent" || prior.kind === "ambiguous" || prior.kind === "legacy") &&
