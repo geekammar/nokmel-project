@@ -554,7 +554,7 @@
 
 .historyViewport {
   /* Fits messages AND composer (including buyer-route notice) above bottom nav on 320–412px */
-  block-size: clamp(16rem, 44dvh, 36rem);
+  block-size: clamp(112px, calc(100dvh - 515px - var(--store-nav-height, 68px)), 480px);
   overflow-y: auto;
   overflow-x: hidden;
   padding-inline-end: 2px;
@@ -1190,12 +1190,15 @@
   flex-wrap: wrap;
 }
 .productCard {
-  padding-inline: .625rem;
+  flex: 1 1 7rem;
+  min-inline-size: 0;
   font-size: var(--mv2-text-caption);
   color: var(--mv2-muted);
   overflow-wrap: anywhere;
 }
 .productCard summary {
+  flex-wrap: nowrap;
+  font-weight: 700;
   cursor: pointer;
   min-block-size: var(--mv2-touch-min);
   color: var(--mv2-text);
@@ -1211,7 +1214,7 @@
   font-size: var(--mv2-text-label);
   font-weight: 700;
 }
-.historyCard .historyViewport { block-size: clamp(16rem, 44dvh, 36rem); padding: .375rem; }
+
 .messageList { gap: .9rem !important; }
 .messageList .bubble {
   inline-size: fit-content;
@@ -1252,4 +1255,31 @@
 @media (min-width: 48rem) {
   .composerCard .composerRow { grid-template-columns: minmax(0, 1fr) auto; }
   .composerCard .composerSendBtn { min-inline-size: 8rem; }
+}
+
+@media (max-width: 48rem) {
+  .historyHeading, .composerHint, .composerMetaRow {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .composerCard .composerRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .375rem;
+  }
+  .composerCard .composerInputWrap { display: flex; align-items: center; gap: .375rem; }
+  .composerCard .composerInput { min-inline-size: 0; min-block-size: 46px; block-size: 46px; }
+  .priceAction { flex: 0 0 44px; justify-content: center; margin: 0; }
+  .priceAction span, .composerSendBtn svg { display: none; }
+  .composerCard .composerSendBtn { min-inline-size: 44px; padding-inline: .5rem; }
+}
+@media (min-height: 740px) and (max-width: 48rem) {
+  .composerCard .composerInputWrap { display: grid; }
+  .composerCard .composerRow { grid-template-columns: minmax(0, 1fr); }
+  .priceAction span { display: inline; }
+  .composerCard .composerSendBtn svg { display: inline; }
+  .composerCard .composerInput { block-size: 4rem; }
+  .historyCard .historyViewport { block-size: max(96px, calc(100dvh - 660px)); }
 }

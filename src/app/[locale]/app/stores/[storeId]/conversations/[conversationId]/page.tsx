@@ -197,10 +197,19 @@ export default async function MerchantConversationPage({
           ) : null}
         </div>
         <div className={convStyles.contextBarCompact} data-merchant-v2="conversation-context-bar">
-          <span className={convStyles.contextLabelCompact}>
-            <MerchantIcon name={ref.kind === "product" ? "products" : ref.kind === "order" ? "orders" : "conversations"} size={18} />
-            <bdi>{context}</bdi>
-          </span>
+          {item ? (
+            <details className={convStyles.productCard} data-merchant-v2="thread-product">
+              <summary title={v2Copy.productDetails}>
+                <bdi>{context}</bdi>
+                <span aria-hidden="true" className={convStyles.productToggle} />
+              </summary>
+              <p><strong><bdi>{item.price}</bdi></strong>
+                {item.available !== null ? <span> · {v2Copy.availableStock} {item.available}</span> : null}
+              </p>
+              <p><bdi>{item.category}</bdi> · <bdi dir="ltr">{item.sku}</bdi></p>
+              <p>{v2Copy.catalogHint}</p>
+            </details>
+          ) : <span className={convStyles.contextLabelCompact}><bdi>{context}</bdi></span>}
           {contextLink ? (
             <Link
               className={convStyles.contextActionLink}
@@ -212,17 +221,6 @@ export default async function MerchantConversationPage({
             </Link>
           ) : null}
         </div>
-        {item ? (
-          <details className={convStyles.productCard} data-merchant-v2="thread-product">
-            <summary>
-              <strong><bdi>{item.price}</bdi></strong>
-              {item.available !== null ? <span>{v2Copy.availableStock} {item.available}</span> : null}
-              <span className={convStyles.productToggle}>{v2Copy.productDetails}</span>
-            </summary>
-            <p><bdi>{item.category}</bdi> · <bdi dir="ltr">{item.sku}</bdi></p>
-            <p>{v2Copy.catalogHint}</p>
-          </details>
-        ) : null}
       </header>
 
       {readiness.dashboardOnly ? (

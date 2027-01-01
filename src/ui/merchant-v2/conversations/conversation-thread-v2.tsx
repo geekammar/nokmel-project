@@ -743,7 +743,7 @@ export function ConversationThreadV2({
             </button>
             <button
               type="button"
-              className={styles.bubbleActionBtn}
+              className={styles.toolbarIconBtn}
               onClick={() => {
                 const viewport = history.current;
                 if (viewport) {
@@ -757,7 +757,6 @@ export function ConversationThreadV2({
               data-merchant-v2="thread-jump-latest"
             >
               <MerchantIcon name="arrowDown" size={16} />
-              <span>{copy.detail.latest}</span>
             </button>
             {canWrite ? (
               <button
@@ -1059,11 +1058,11 @@ export function ConversationThreadV2({
               </div>
               {productPrice ? (
                 <button type="button" className={styles.priceAction}
-                  data-merchant-v2="insert-product-price"
+                  data-merchant-v2="insert-product-price" title={v2Copy.insertPrice} aria-label={v2Copy.insertPrice}
                   disabled={pending !== null || uncertainAttempt !== null || draft.length + productPrice.length + 2 > REPLY_MAX_LENGTH}
                   onClick={insertPrice}>
-                  <MerchantIcon name="add" size={16} />
-                  {v2Copy.insertPrice} <bdi>{productPrice}</bdi>
+                  <MerchantIcon name="wallet" size={18} />
+                  <span>{v2Copy.insertPrice} <bdi>{productPrice}</bdi></span>
                 </button>
               ) : null}
               <textarea
