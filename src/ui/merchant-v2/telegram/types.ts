@@ -39,6 +39,8 @@ export type ManagedBotAttemptDto = {
   id: string;
   expiresAt: string;
   managerLink: string | null;
+  switching?: boolean;
+  canSwitch?: boolean;
   creationUsername?: string;
   telegramUserId: string | null;
   telegramUsername: string | null;

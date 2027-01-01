@@ -99,6 +99,7 @@ export function ManagedBotPanelV2({
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [switchId, setSwitchId] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [recoveryUsername, setRecoveryUsername] = useState("");
@@ -333,7 +334,7 @@ export function ManagedBotPanelV2({
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
-      openNewManagedBotAttempt(result.attempt.managerLink);
+      if (!result.attempt.canSwitch && !result.attempt.switching) openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId, startEpoch);
@@ -390,7 +391,7 @@ export function ManagedBotPanelV2({
     }
   }
 
-  async function cancelAttempt() {
+  async function changeAttempt(switchAccount = false) {
     if (!online || !ready || !attempt || checkFailed || busyRef.current) return;
     busyRef.current = true;
     const fence = ++mutationRef.current;
@@ -400,7 +401,8 @@ export function ManagedBotPanelV2({
     let verifyAfter = false;
     try {
       const result = await postJson<{ attempt: ManagedBotAttemptDto | null }>(
-        endpoint, { action: "cancel", attemptId: attempt.id },
+        endpoint, switchAccount ? { action: "switch-account", attemptId: attempt.id, confirm: true }
+          : { action: "cancel", attemptId: attempt.id },
         { csrf, uncertainHold: { id: holdId, scope: storeId, domain: "telegram" } },
       );
       if (startEpoch !== getUncertainEpoch()) return;
@@ -414,7 +416,9 @@ export function ManagedBotPanelV2({
       if (startEpoch !== getUncertainEpoch()) return;
       verifyAfter = isUncertainTransportError(caught);
       if (mountedRef.current && fence === mutationRef.current) {
-        setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
+        setError(switchAccount && caught instanceof ApiClientError && caught.code === "conflict"
+          ? (locale === "ar" ? "تعذّر التبديل. راجع البوتات المرتبطة والمحاولات الأخرى أو ابدأ محاولة جديدة إذا انتهت المهلة." : "Cannot switch. Check connected bots and other attempts, or restart if expired.")
+          : errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }
     } finally {
       busyRef.current = false;
@@ -509,7 +513,7 @@ export function ManagedBotPanelV2({
             </li>
           </ol>
           <p className={`form-note ${styles.bodyText}`} role="status">
-            {creationHref
+            {attempt.switching ? (locale === "ar" ? "اختر الحساب الجديد في Telegram ثم اضغط متابعة هنا وابدأ. الرابط السابق لم يعد صالحًا." : "Select your new account in Telegram, then continue here and tap Start. The old link is invalid.") : creationHref
               ? (locale === "ar" ? "تم التحقق من حسابك. إذا أنشأت البوت بالفعل، أعد التحقق هنا قبل إنشاء بوت آخر." : "Account verified. If you already created a bot, check again before creating another.")
               : copy.waiting}
           </p>
@@ -543,8 +547,34 @@ export function ManagedBotPanelV2({
               <span>{copy.retryCheck}</span>
             </button>
           </div>
+          {attempt.canSwitch && !attempt.switching && !attempt.telegramUserId && !expired ? (
+            <div className={styles.managedActions}>
+              {switchId === attempt.id ? (
+                <>
+                  <p className={`form-note ${styles.bodyText}`} role="status">
+                    {locale === "ar"
+                      ? "تغيير حساب Telegram للمتجر؟ بعد الضغط على بدء من الحساب الجديد سيُعتمد للربط. لن تنتقل البوتات القديمة. لا تشارك الرابط الجديد."
+                      : "Switch the store’s Telegram account? Starting from the new account will authorize it. Existing bots will not transfer. Keep the new link private."}
+                  </p>
+                  <button type="button" className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
+                    disabled={!online || pending || !ready} onClick={() => { setSwitchId(null); void changeAttempt(true); }}>
+                    {locale === "ar" ? "تأكيد تغيير الحساب" : "Confirm account switch"}
+                  </button>
+                  <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                    disabled={pending} onClick={() => setSwitchId(null)}>
+                    {locale === "ar" ? "الاحتفاظ بالحساب الحالي" : "Keep current account"}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                  disabled={!online || pending || !ready} onClick={() => setSwitchId(attempt.id)}>
+                  {locale === "ar" ? "استخدام حساب Telegram آخر" : "Use another Telegram account"}
+                </button>
+              )}
+            </div>
+          ) : null}
           {managerHref && !expired ? (
-            <ManagerHelp key={attempt.id} link={attempt.managerLink} locale={locale}
+            <ManagerHelp key={attempt.id + String(!!attempt.switching)} link={attempt.managerLink} locale={locale}
               disabled={!online || pending} expiresAt={attempt.expiresAt} />
           ) : null}
         </div>
@@ -683,7 +713,7 @@ export function ManagedBotPanelV2({
             className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
             type="button"
             disabled={!online || pending}
-            onClick={() => void cancelAttempt()}
+            onClick={() => void changeAttempt()}
             data-merchant-v2="managed-bot-cancel"
           >
             {locale === "ar" ? "إلغاء محاولة الربط والبدء من جديد" : "Cancel linking and start over"}

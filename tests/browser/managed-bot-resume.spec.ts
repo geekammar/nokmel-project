@@ -456,11 +456,18 @@ for (const purpose of ["storefront", "merchant"] as const) {
     };
     let starts = 0;
     let proved = false;
+    let switched = false;
+    const fresh = "Z".repeat(43);
     await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
       if (route.request().method() !== "POST") return route.continue();
       const { action } = route.request().postDataJSON();
       if (action === "start") starts += 1;
-      await route.fulfill({ json: { attempt: starts > 0 ? { ...attempt, ...(proved ? { creationUsername: "suggested_bot", telegramUserId: "42" } : {}) } : null } });
+      if (action === "switch-account") {
+        expect(route.request().postDataJSON()).toMatchObject({ confirm: true, attemptId: attempt.id });
+        switched = true;
+      }
+      await route.fulfill({ json: { attempt: starts > 0 ? { ...attempt, canSwitch: !switched,
+        ...(switched ? { switching: !proved, managerLink: attempt.managerLink.replace(challenge, fresh) } : {}), ...(proved ? { creationUsername: "suggested_bot", telegramUserId: "42" } : {}) } : null } });
     });
     await login(page, "owner-d@example.test", "en");
     await openStore(page, "Store D", "en");
@@ -499,6 +506,16 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await expect(fallback).toHaveCount(1);
     await expect(fallback).toBeVisible();
     expect(starts).toBe(1);
+    const change = panel.getByRole("button", { name: "Use another Telegram account" });
+    await change.click();
+    await panel.getByRole("button", { name: "Keep current account" }).click();
+    expect(switched).toBe(false);
+    await change.click();
+    await panel.getByRole("button", { name: "Confirm account switch" }).click();
+    await expect(fallback).toHaveCount(0);
+    await expect(change).toHaveCount(0);
+    await expect(panel.locator(`a[href^="intent://resolve?domain=${username}&start=${fresh}"]`)).toBeVisible();
+    await expectNoHorizontalScroll(page, 360);
     proved = true;
     await check.click();
     const direct = panel.getByRole("link", { name: "Open bot creation" });

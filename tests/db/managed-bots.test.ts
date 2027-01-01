@@ -1273,3 +1273,50 @@ test.each(["storefront", "merchant"] as const)("explicit /resume recovers %s aft
   }));
   expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
 });
+
+test.each(["storefront", "merchant"] as const)("Discovery %s switches only with owner consent and a fresh challenge", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  await db.update(managedBotEnrollments).set({ telegramUserId: "42" }).where(eq(managedBotEnrollments.storeId, f.store.id));
+  const current = (await managedBotAttempt(db, { ...req, start: true }))!;
+  const send = (id: number, text: string) => f.event(purpose, { message: message(id, { text }) });
+  const old = `/start ${challenge(current.managerLink)}`;
+  await send(99, old);
+  const change = { ...req, start: false, switchAttemptId: current.id };
+  await expect(managedBotAttempt(db, { ...change, owner: f.member })).rejects.toMatchObject({ status: 403 });
+  const fresh = (await managedBotAttempt(db, change))!;
+  expect(fresh.managerLink).not.toEqual(current.managerLink);
+  expect(await managedBotAttempt(db, change)).toMatchObject({ managerLink: fresh.managerLink, switching: true });
+  const command = `/start ${challenge(fresh.managerLink)}`;
+  await send(99, old);
+  await send(42, "/resume");
+  await send(99, "/start");
+  await send(42, command);
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  const bound = async () => (await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, f.store.id)))[0].telegramUserId;
+  expect(await bound()).toBe("42");
+  await send(99, command);
+  await send(42, command);
+  expect(await bound()).toBe("99");
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await expect(managedBotAttempt(db, change)).rejects.toMatchObject({ status: 409 });
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+});
+
+test("Switch blocks a concurrent purpose and cancellation invalidates the replacement challenge", async () => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  await db.update(managedBotEnrollments).set({ telegramUserId: "42" }).where(eq(managedBotEnrollments.storeId, f.store.id));
+  const req = f.request("storefront");
+  const a = (await managedBotAttempt(db, { ...req, start: true }))!;
+  const change = { ...req, start: false, switchAttemptId: a.id };
+  const b = (await managedBotAttempt(db, { ...f.request("merchant"), start: true }))!;
+  await expect(managedBotAttempt(db, change)).rejects.toMatchObject({ status: 409 });
+  await cancelManagedBotAttempt(db, { ...f.request("merchant"), attemptId: b.id });
+  const fresh = (await managedBotAttempt(db, change))!;
+  await cancelManagedBotAttempt(db, { ...req, attemptId: a.id });
+  await f.event("storefront", { message: message(99, { text: `/start ${challenge(fresh.managerLink)}` }) });
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  expect((await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, f.store.id)))[0].telegramUserId).toBe("42");
+});
