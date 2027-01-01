@@ -1325,10 +1325,11 @@ test.each(["new", "expired", "uninvited"] as const)("Discovery storefront start 
   discoveryManagerEnv();
   const f = await fixture();
   const req = f.request("storefront");
-  const actor = 521001;
+  const offset = mode === "new" ? 0 : mode === "expired" ? 10 : 20;
+  const actor = 521001 + offset;
   const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
   await f.event("storefront", { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) });
-  const bot = { id: 59101, is_bot: true, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
+  const bot = { id: 59101 + offset, is_bot: true, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
   f.botNames.set(String(bot.id), bot.username);
   await f.event("storefront", { managed_bot: { user: { id: actor, is_bot: false }, bot } });
   await provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider });
