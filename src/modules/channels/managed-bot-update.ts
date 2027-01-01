@@ -60,11 +60,13 @@ export function parseManagedBotUpdate(body: Buffer) {
       : null;
   }
   if (typeof message.text !== "string") return null;
-  const start = parseStartCommand(message.text);
+  // Explicit recovery is a fresh user action, never a reinterpretation of a rejected payload.
+  const resume = message.text.trim() === "/resume";
+  const start = resume ? { token: "" } : parseStartCommand(message.text);
   if (!start) return null;
   // A plain Start can be an Android/client retry. A malformed payload is
   // not a plain Start and must never fall back to a different attempt.
-  const bare = /^\/start(?:@[A-Za-z0-9_]+)?\s*$/.test(message.text.trim());
+  const bare = resume || /^\/start(?:@[A-Za-z0-9_]+)?\s*$/.test(message.text.trim());
   const date = typeof message.date === "number" && Number.isSafeInteger(message.date) &&
     message.date > 0 && message.date < 8_640_000_000_000 ? new Date(message.date * 1000) : null;
   return { type: "start" as const, userId, challenge: start.token || null, bare, date,
