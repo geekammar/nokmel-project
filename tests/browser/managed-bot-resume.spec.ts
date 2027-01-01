@@ -542,7 +542,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(linkButton).toBeVisible();
   await linkButton.focus();
   await expect(linkButton).toBeFocused();
-  await expect(page.getByText("متصل — أدلة حديثة")).toHaveCount(0);
+  await expect(page.getByText("المساعد متصل للتنبيهات")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 
   // A reload and a second tab restore the same created assistant and never
@@ -754,7 +754,7 @@ test("AR/EN mobile and desktop distinguish optional setup and unknown test evide
     await expect(panel.locator(".state-message")).toContainText(optional[locale].state);
     await expect(panel.getByRole("button", { name: optional[locale].create })).toBeVisible();
     await expect(panel.getByText("Assistant connected for alerts")).toHaveCount(0);
-    await expect(panel.getByText("متصل — أدلة حديثة")).toHaveCount(0);
+    await expect(panel.getByText("المساعد متصل للتنبيهات")).toHaveCount(0);
     await expectNoHorizontalScroll(page, 360);
     await context.close();
   }
@@ -970,7 +970,7 @@ test("AR stale verification copy renders at a narrow viewport without overflow",
 
     const panel = page.locator(".notification-panel");
     const state = panel.locator(".channel-state").first().locator(".state-message");
-    await expect(state).toContainText("متصل — أدلة حديثة");
+    await expect(state).toContainText("المساعد متصل للتنبيهات");
 
     await interceptOverviewReads(page, "fail");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
