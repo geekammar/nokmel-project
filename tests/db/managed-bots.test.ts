@@ -65,7 +65,7 @@ async function user(): Promise<Principal> {
 async function fixture(enrolled = true) {
   const owner = await user();
   const member = await user();
-  const [store] = await db.insert(stores).values({ name: "Managed QA", createdBy: owner.userId }).returning();
+  const [store] = await db.insert(stores).values({ name: `QA${randomUUID().slice(0, 8)}`, createdBy: owner.userId }).returning();
   if (enrolled) await db.insert(managedBotEnrollments).values({ storeId: store.id, ownerId: owner.userId, status: "active", approvedBy: owner.userId, approvedAt: new Date(), reviewedAt: new Date() });
   await db.insert(memberships).values([
     { storeId: store.id, userId: owner.userId, role: "owner" },
@@ -1019,7 +1019,7 @@ test.each(["storefront", "merchant"] as const)("cancel an installed but unconfir
     await f.event(purpose, { message: message(42, { text: `/start ${challenge(attempt.managerLink)}` }) });
     const username = f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername;
     f.botNames.set(String(botId), username);
-    await f.event(purpose, { message: message(42, { managed_bot_created: { bot: { id: botId, is_bot: true, username } } }) });
+    await f.event(purpose, { message: message(42, { date: Math.floor(Date.now() / 1000), managed_bot_created: { bot: { id: botId, is_bot: true, username } } }) });
     const input = { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider };
     await provisionManagedBot(db, input);
     return { attempt, input, username, botId };
@@ -1038,6 +1038,8 @@ test.each(["storefront", "merchant"] as const)("cancel an installed but unconfir
   expect(afterCancel.providerBotId).toBeNull();
   expect(afterCancel.status).toBe(purpose === "storefront" ? "suspended" : "revoked");
 
+  // Simulate a second available Telegram name in this legacy exact-match fixture.
+  await db.update(stores).set({ name: `New${f.store.name}` }).where(eq(stores.id, req.storeId));
   const second = await install(purpose === "storefront" ? 49103 : 49104);
   expect(second.attempt.id).not.toBe(first.attempt.id);
   expect(await cancelManagedBotAttempt(db, first.input)).toMatchObject({ id: second.attempt.id });
@@ -1097,6 +1099,7 @@ test.each(["storefront", "merchant"] as const)("Discovery %s custom username wor
   await cancelManagedBotAttempt(db, { ...req, attemptId: first.id });
   const next = (await managedBotAttempt(db, { ...req, start: true }))!;
   await f.event(purpose, { message: message(actor, { text: `/start ${challenge(next.managerLink)}` }) }, { updateId: 910010 });
+  expect(f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername).toBe(old.username);
   expect(next).not.toHaveProperty("creationUsername");
   expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({
     creationUsername: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername,
@@ -1372,10 +1375,32 @@ test.each(["new", "expired", "uninvited"] as const)("Discovery storefront start 
   expect(await state()).toBe("active");
   expect(await send(actor, text, when, when, id)).toBe("duplicate");
   expect((await db.select().from(stores).where(eq(stores.id, req.storeId)))[0]).toMatchObject({
-    status: "active", orderIntakeEnabled: false, orderIntakeRevision: 1,
+    status: "active", orderIntakeEnabled: true, orderIntakeRevision: 1,
   });
   await send(actor + 1, "/start", when);
   const rows = await db.select().from(channelUpdates).where(eq(channelUpdates.connectionId, connectionId));
   expect(rows.filter(row => row.kind === "browse" && row.buyerId && row.status === "processed")).toHaveLength(2);
   if (mode === "expired") expect((await db.select().from(channelLinkAttempts).where(eq(channelLinkAttempts.id, link.id)))[0].state).toBe("expired");
+});
+
+test.each(["storefront", "merchant"] as const)("Discovery %s keeps a short suggestion after cancellation without trusting a late update", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const actor = purpose === "storefront" ? 611001 : 611002;
+  async function start(id: number) {
+    const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+    await f.event(purpose, { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) }, { updateId: id });
+    return { attempt, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
+  }
+  const first = await start(990001);
+  await cancelManagedBotAttempt(db, { ...req, attemptId: first.attempt.id });
+  const next = await start(990010);
+  expect(next.username).toBe(first.username);
+  const bot = { id: actor + 100, is_bot: true, username: first.username };
+  await f.event(purpose, { managed_bot: { user: { id: actor, is_bot: false }, bot } }, { updateId: 990011 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({
+    id: next.attempt.id, botUsername: null, candidateUsername: first.username,
+  });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
 });

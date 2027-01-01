@@ -105,7 +105,7 @@ async function fixture() {
   const founder = await seedVerifiedFounder(db, { id: founderUser.userId });
   const owner = await user();
   const member = await user();
-  const [store] = await db.insert(stores).values({ name: "Bootstrap QA", status: "active", createdBy: founderUser.userId }).returning();
+  const [store] = await db.insert(stores).values({ name: `Boot${randomUUID().slice(0, 8)}`, status: "active", createdBy: founderUser.userId }).returning();
   await db.insert(memberships).values([
     { storeId: store.id, userId: owner.userId, role: "owner" },
     { storeId: store.id, userId: member.userId, role: "member" },

@@ -701,7 +701,11 @@ describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairing
     expect(withInactiveTarget).toContain(merchantV2TelegramCopy.en.deliveryTargetInactiveHint);
   });
 
-  test("M81 ConversationPairingV2 separates routes and states conversations-only fallback scope", () => {
+  test.each([
+    [false, false, false, "dashboard"],
+    [true, false, false, "enable"],
+    [true, true, true, "dashboard"],
+  ] as const)("M81 active %s saved %s disabled %s selects %s without granting consent", (active, saved, disabled, mode) => {
     const html = renderToStaticMarkup(
       <ConversationPairingV2
         csrf="csrf-token"
@@ -710,13 +714,14 @@ describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairing
         v2Copy={merchantV2TelegramCopy.en}
         readiness={{
           featureEnabled: true,
-          merchantRelayDisabled: false,
+          merchantRelayDisabled: disabled,
+          hasDeliveryPreference: saved,
           storeBotFallbackEnabled: false,
           primary: "dashboard",
           notificationBot: {
             status: "not_configured",
             configured: false,
-            active: false,
+            active,
             consented: false,
             tested: false,
             reuseAvailable: false,
@@ -734,9 +739,10 @@ describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairing
       />,
     );
     expect(html).toContain('id="conversation-pairing"');
-    expect(html).toContain('aria-label="Merchant Assistant"');
+    expect(html.includes('aria-label="Merchant Assistant"')).toBe(mode === "enable");
+    expect(html).toMatch(new RegExp('<input[^>]*checked=""[^>]*value="' + mode + '"|<input[^>]*value="' + mode + '"[^>]*checked=""'));
     expect(html).not.toContain('aria-label="Store Bot (fallback)"');
     expect(html.match(/type="radio"/g)).toHaveLength(3);
-    expect(html).toContain(merchantV2TelegramCopy.en.pairingFallbackScope);
+    if (active && !disabled) expect(html).toContain(merchantV2TelegramCopy.en.pairingFallbackScope);
   });
 });

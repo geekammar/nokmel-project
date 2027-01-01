@@ -35,6 +35,7 @@ export type ConversationEndpointStatus =
 export type ConversationRouteReadiness = {
   featureEnabled: boolean;
   dashboardOnly?: true;
+  hasDeliveryPreference?: boolean;
   merchantRelayDisabled: boolean;
   storeBotFallbackEnabled: boolean;
   primary: RecipientRoute | "dashboard";
@@ -214,6 +215,7 @@ export async function loadConversationRouteReadiness(
   return {
     featureEnabled,
     ...(isSyntheticStagingConversation(storeId) ? { dashboardOnly: true as const } : {}),
+    hasDeliveryPreference: Boolean(policy),
     merchantRelayDisabled,
     storeBotFallbackEnabled,
     primary: transportBlocked ? "dashboard" : eligibility.primary,

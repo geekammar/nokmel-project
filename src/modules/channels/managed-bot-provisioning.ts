@@ -3,8 +3,8 @@ import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { CANCELLED_MANAGED_PREFIX, findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
 import { freshManagedCreationProof, parseManagedCreationCandidate, unreservedManagedCreationBot } from "./managed-creation-candidate";
-import { suggestedAssistantUsername, suggestedStoreBotUsername } from "./managed-bot-username";
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { creationUsername, suggestedAssistantUsername, suggestedStoreBotUsername } from "./managed-bot-username";
+import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
   managedBotEnrollments, channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores,
@@ -68,14 +68,14 @@ function ownerView(attempt: ManagedBotAttempt, username: string, known: ManagedB
     candidateUsername: attempt.childBotId || !attempt.challengeCiphertext ? null : parseManagedCreationCandidate(attempt.managerStartUpdateId)?.username ?? null,
     canRecover: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && attempt.managerStartUpdateId && !attempt.childBotId),
     recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
-    recoveryUsername: historical?.username ?? attempt.suggestedUsername,
+    recoveryUsername: historical?.username ?? creationUsername(attempt.suggestedUsername),
     ...knownRecoveryView(attempt, known),
     // Only a delivered creation request may expose the direct newbot shortcut.
     // It carries no proof and cannot authorize provisioning on its own.
     ...(!known && attempt.challengeCiphertext && !attempt.childBotId && attempt.telegramUserId &&
       !attempt.revokedAt && !attempt.provisionedAt && /^sent:\d+$/.test(attempt.managerStartUpdateId ?? "") &&
       (isDiscoveryProductionEnabled() || stagingManagedEnrollment()?.mode === "discovery")
-      ? { creationUsername: attempt.suggestedUsername } : {}),
+      ? { creationUsername: creationUsername(attempt.suggestedUsername) } : {}),
     managerLink: !known && attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
       : null,
@@ -208,14 +208,16 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     }
 
     const challenge = generateChannelSecret();
-    // The username index covers historical attempts too. Prefer the readable
-    // name, then retry with a short discriminator on an internal collision.
-    // The atomic insert prevents races between two independent stores.
+    const preferred = input.purpose === "merchant"
+      ? suggestedAssistantUsername(store.name, store.nameEn)
+      : suggestedStoreBotUsername(store.name, store.nameEn);
+    const suggestion = isManagerIdentity(null, preferred)
+      ? (input.purpose === "merchant" ? "myshopagentbot" : "myshopbot") : preferred;
+    if (isManagerIdentity(null, suggestion)) throw new AppError("conflict", 409);
+    // Reserve only a provisional key. The authenticated creation event atomically
+    // claims the real username and numeric bot id under both unique indexes.
     for (let retry = 0; retry < 5; retry++) {
-      const suggestedUsername = input.purpose === "merchant"
-        ? suggestedAssistantUsername(store.name, store.nameEn, retry ? String(randomInt(10 ** (retry - 1), 10 ** retry)) : "")
-        : suggestedStoreBotUsername(store.name, store.nameEn, retry, randomBytes(3).toString("hex"));
-      if (isManagerIdentity(null, suggestedUsername)) continue;
+      const suggestedUsername = suggestion + ":" + randomBytes(16).toString("hex");
       const [next] = await tx.insert(managedBotAttempts).values({
         storeId: input.storeId,
         ownerId: input.owner.userId,

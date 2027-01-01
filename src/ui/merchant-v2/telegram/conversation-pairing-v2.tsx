@@ -122,8 +122,13 @@ export function ConversationPairingV2({
   const busyRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [enabled, setEnabled] = useState(!readiness.merchantRelayDisabled);
-  const [fallback, setFallback] = useState(readiness.storeBotFallbackEnabled);
+  // No policy row means automatic defaults. Never override a saved opt-out,
+  // reuse consent or send a write just because a bot became active.
+  const savedEnabled = !readiness.merchantRelayDisabled &&
+    (readiness.hasDeliveryPreference || readiness.notificationBot.active || readiness.storeBotFallbackEnabled);
+  const [draft, setDraft] = useState<"dashboard" | "enable" | "fallback" | null>(null);
+  const enabled = draft === null ? savedEnabled : draft !== "dashboard";
+  const fallback = draft === null ? readiness.storeBotFallbackEnabled : draft === "fallback";
 
   useEffect(() => {
     const reveal = () => {
@@ -154,9 +159,8 @@ export function ConversationPairingV2({
       );
       clearUncertainOperation(holdId);
       if ("updated" in result) {
-        if (body.enableStoreBotFallback === true) {
-          setFallback(true);
-          setEnabled(true);
+        if (body.action === "policy" || body.enableStoreBotFallback === true) {
+          setDraft(null);
         }
         if (onPairingUpdated) {
           onPairingUpdated();
@@ -207,18 +211,14 @@ export function ConversationPairingV2({
                   value={mode}
                   checked={mode === (!enabled ? "dashboard" : fallback ? "fallback" : "enable")}
                   disabled={!online || pending}
-                  onChange={() => {
-                    setEnabled(mode !== "dashboard");
-                    if (mode !== "dashboard") setFallback(mode === "fallback");
-                  }}
+                  onChange={() => setDraft(mode)}
                 />
                 <span>{copy[mode]}</span>
               </label>
             ))}
           </div>
           {enabled ? <p className={styles.mutedText}>{v2Copy.pairingFallbackScope}</p> : null}
-          {enabled !== !readiness.merchantRelayDisabled ||
-          fallback !== readiness.storeBotFallbackEnabled ? (
+          {enabled !== savedEnabled || fallback !== readiness.storeBotFallbackEnabled ? (
             <div className={styles.actionRow}>
               <button
                 type="submit"
@@ -234,7 +234,7 @@ export function ConversationPairingV2({
         {(["notification_bot", "store_bot"] as const).map((route) => {
           const endpoint =
             route === "notification_bot" ? readiness.notificationBot : readiness.storeBot;
-          const unavailable = readiness.merchantRelayDisabled || !enabled ||
+          const unavailable = readiness.merchantRelayDisabled || !enabled || !savedEnabled ||
             (route === "store_bot" && (!fallback || !readiness.storeBotFallbackEnabled));
           if (unavailable && !endpoint.consented) return null;
           return (

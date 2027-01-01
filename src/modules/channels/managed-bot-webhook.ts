@@ -1,3 +1,4 @@
+import { creationUsername } from "./managed-bot-username";
 import { SWITCH_PENDING, switchSafe } from "./managed-account-switch";
 import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
@@ -138,7 +139,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
   if (originalEvent.type === "updated" && (input.purpose === "merchant" || discovery) && originalEvent.username) {
     const possible = await db.select({ id: managedBotAttempts.id, challenge: managedBotAttempts.challengeCiphertext }).from(managedBotAttempts).where(and(
       scope, gt(managedBotAttempts.expiresAt, now),
-      eq(managedBotAttempts.telegramUserId, originalEvent.userId), eq(managedBotAttempts.suggestedUsername, originalEvent.username),
+      eq(managedBotAttempts.telegramUserId, originalEvent.userId),
+      sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${originalEvent.username}`,
       isNull(managedBotAttempts.childBotId), notHistoricalRecovery,
       discovery ? undefined : isNull(managedBotAttempts.challengeCiphertext),
       isNotNull(managedBotAttempts.managerStartUpdateId),
@@ -507,11 +509,29 @@ export async function handleManagedBotWebhook(db: Database, input: {
           ? and(isNotNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId))
           : undefined;
       const exactMatches = await tx.select().from(managedBotAttempts).where(and(
-        eligible, eq(managedBotAttempts.suggestedUsername, event.username), updateProof,
+        eligible, sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${event.username}`, updateProof,
       )).limit(2);
       if (exactMatches.length > 1) return;
       let candidate = exactMatches[0];
-      const changedUsername = !candidate;
+      // A repeated public suggestion is not a unique correlation token.
+      // For a previously started, unclaimed attempt with the same actor,
+      // require the same fresh proof / explicit selection as an edited name.
+      let changedUsername = !candidate;
+      if (candidate && discovery && !recoveryUpdate && candidate.challengeCiphertext) {
+        const [previous] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+          eq(managedBotAttempts.managerBotId, manager.botId),
+          eq(managedBotAttempts.purpose, input.purpose),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          sql`${managedBotAttempts.id} <> ${candidate.id}`,
+          isNull(managedBotAttempts.childBotId), isNotNull(managedBotAttempts.managerStartUpdateId),
+          sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${event.username}`,
+        )).limit(1);
+        if (previous) {
+          if (event.createdAt && (event.createdAt.getTime() < Math.floor(candidate.createdAt.getTime() / 1000) * 1000 ||
+              event.createdAt > candidate.expiresAt || event.createdAt > now)) return;
+          changedUsername = true;
+        }
+      }
       if (!candidate && (input.purpose === "merchant" || discovery) && (event.createdAt || discoveryCreationUpdate)) {
         // Telegram does not echo request_id. Match only one fresh, owner-proven
         // request; a cancellation does not permanently disable custom usernames.
@@ -551,8 +571,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         }).where(eq(managedBotAttempts.id, attempt.id));
         return;
       }
-      // The generated username disambiguates concurrent requests from the same
-      // Telegram user. The authenticated manager and numeric user/bot IDs bind it.
+      // Never persist the provisional key as the verified child identity.
       await tx.update(managedBotAttempts).set({
         childBotId: event.botId, suggestedUsername: event.username, challengeCiphertext: null,
         managerStartUpdateId: parseManagedCreationCandidate(attempt.managerStartUpdateId)?.proof ?? attempt.managerStartUpdateId,
@@ -747,7 +766,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       suggestedName: input.purpose === "merchant"
         ? `${Array.from(request.name.trim()).slice(0, 39).join("").trim()} AgentBot`
         : Array.from(request.name).slice(0, 48).join(""),
-      suggestedUsername: request.attempt.suggestedUsername,
+      suggestedUsername: creationUsername(request.attempt.suggestedUsername),
     });
     console.info("Managed bot creation request sent.", { purpose: input.purpose, kind: event.challenge ? "challenge" : "verified-resume" });
     await db.update(managedBotAttempts).set({

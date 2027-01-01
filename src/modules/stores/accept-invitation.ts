@@ -96,7 +96,8 @@ export async function acceptInvitation(
       }
 
       const [store] = await tx
-        .select({ id: stores.id, name: stores.name, status: stores.status, createdBy: stores.createdBy })
+        .select({ id: stores.id, name: stores.name, status: stores.status, createdBy: stores.createdBy,
+          revision: stores.orderIntakeRevision, intake: stores.orderIntakeEnabled })
         .from(stores)
         .where(eq(stores.id, invitation.storeId))
         .limit(1);
@@ -164,8 +165,17 @@ export async function acceptInvitation(
       });
 
       if (selfSetup) {
-        await tx.update(stores).set({ name, nameAr: name, nameEn: name, updatedAt: writeStartedAt })
-          .where(eq(stores.id, store.id));
+        // Only the first redemption of an untouched Discovery workspace can
+        // launch it. A founder control write always wins over onboarding.
+        const launch = store.revision === 0 && store.intake;
+        await tx.update(stores).set({
+          name, nameAr: name, nameEn: name, updatedAt: writeStartedAt,
+          ...(launch ? { status: "active" as const, orderIntakeRevision: 1 } : {}),
+        }).where(eq(stores.id, store.id));
+        if (launch) await appendAdministrativeAudit(tx, {
+          action: "store.activate", actorUserId: user.id, targetId: store.id,
+          operationId: invitation.id, outcome: "succeeded", reason: "routine",
+        });
       }
 
       // A concurrent account insert can make the unique index wait even when
