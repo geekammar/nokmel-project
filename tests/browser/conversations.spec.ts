@@ -275,6 +275,18 @@ test("AR mobile: ordering, history position, keyboard reply and safe retry after
   await expect(header.locator(".conversation-buyer-ref")).toHaveText(buyerRef);
   await expect(page.getByRole("link", { name: "عرض المنتج" }))
     .toHaveAttribute("href", new RegExp(`/ar/app/stores/${storeIdOf(page)}/products/[0-9a-f-]+$`));
+  const card = page.locator('[data-merchant-v2="thread-product"]');
+  await expect(card).toBeVisible();
+  await card.locator("summary").click();
+  await expect(card.getByText(/السعر والمخزون/)).toBeVisible();
+  const price = (await card.locator("strong bdi").innerText()).trim();
+  const priceDraft = page.locator("#conversation-reply");
+  await priceDraft.fill("السعر");
+  await page.locator('[data-merchant-v2="insert-product-price"]').click();
+  await expect(priceDraft).toHaveValue("السعر " + price);
+  await expect(priceDraft).toBeFocused();
+  await priceDraft.fill("");
+  await card.locator("summary").click();
   await expect(page.locator(".message")).toHaveCount(25);
   const history = page.locator(".conversation-history");
   const oldestInitially = page.locator(".message").first();

@@ -6,6 +6,10 @@ export type MerchantV2ConversationsCopy = {
   supportSettingsLink: string;
   supportSettingsHint: string;
   noNewChatHint: string;
+  productDetails: string;
+  availableStock: string;
+  insertPrice: string;
+  catalogHint: string;
   snapshotPriceNote: string;
   noAttachmentHint: string;
   orderConversationBoundary: string;
@@ -44,7 +48,11 @@ export const merchantV2ConversationsCopy: Record<Locale, MerchantV2Conversations
     supportSettingsLink: "إعداد رقم دعم المتجر",
     supportSettingsHint: "يُدار رقم هاتف الدعم من إعدادات واجهة المتجر الحالية (معلومات الدعم أحادية الاتجاه منفصلة عن المحادثات).",
     noNewChatHint: "تظهر المحادثات هنا تلقائيًا عندما يبدأ العميل التواصل عبر متجرك.",
-    snapshotPriceNote: "بيانات المنتج أو الطلب المعروضة هنا مأخوذة من سياق المحادثة؛ الرد النصي لا يغيّر السعر أو المخزون.",
+    snapshotPriceNote: "اسم المنتج من وقت الاستفسار. السعر والمخزون من الكتالوج عند فتح الصفحة.",
+    productDetails: "تفاصيل المنتج",
+    availableStock: "المتاح",
+    insertPrice: "إدراج السعر في الرد",
+    catalogHint: "السعر والمخزون عند فتح الصفحة. حدّث الصفحة للتحقق من أي تغيير.",
     noAttachmentHint: "الردود نصية فقط حاليًا (حتى 1500 حرف).",
     orderConversationBoundary: "لإدارة حالة الطلب أو التحويل استخدم صفحة الطلب، وليس نص المحادثة.",
     replySavedNotDelivered: "تم حفظ ردك على الخادم، لكن لم يتأكد تسليمه للعميل بعد.",
@@ -80,7 +88,11 @@ export const merchantV2ConversationsCopy: Record<Locale, MerchantV2Conversations
     supportSettingsLink: "Manage store support phone",
     supportSettingsHint: "Support phone is managed in storefront settings (legacy one-way inquiry alerts remain separate from two-way conversations).",
     noNewChatHint: "Conversations appear automatically when a buyer reaches out through your store.",
-    snapshotPriceNote: "Product or order details shown here come from the conversation context; text replies never change prices or stock.",
+    snapshotPriceNote: "The name reflects the original inquiry. Price and stock are from the catalog at page load.",
+    productDetails: "Product details",
+    availableStock: "Available",
+    insertPrice: "Insert price in reply",
+    catalogHint: "Price and stock at page load. Reload the page to check for changes.",
     noAttachmentHint: "Replies are text-only right now (up to 1,500 characters).",
     orderConversationBoundary: "To update order or payment status, open the order page rather than replying in chat.",
     replySavedNotDelivered: "Your reply was saved on the server, but delivery to the customer is not confirmed yet.",

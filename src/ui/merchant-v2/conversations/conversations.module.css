@@ -1162,3 +1162,124 @@
     padding: 0.25rem 0.5rem;
   }
 }
+
+/* Keep sender identity, context and delivery readable at phone widths. */
+.inboxRowTop {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+.buyerAvatar {
+  display: grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border-radius: 50%;
+  font-size: 1rem;
+  font-weight: 700;
+  background: var(--mv2-surface-selected);
+  color: var(--mv2-link);
+}
+.rowTime { max-inline-size: 8rem; text-align: end; }
+.buyerRef { display: block; }
+.inboxRow .rowSnippet { font-size: var(--mv2-text-body); line-height: 1.55; }
+.contextLabelCompact, .priceAction, .productCard summary {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+}
+.productCard {
+  flex: 1 1 7rem;
+  min-inline-size: 0;
+  font-size: var(--mv2-text-caption);
+  color: var(--mv2-muted);
+  overflow-wrap: anywhere;
+}
+.productCard summary {
+  flex-wrap: nowrap;
+  font-weight: 700;
+  cursor: pointer;
+  min-block-size: var(--mv2-touch-min);
+  color: var(--mv2-text);
+}
+.productCard summary::-webkit-details-marker { display: none; }
+.productCard strong { font-size: var(--mv2-text-body); }
+.productCard p { margin: .25rem 0 .5rem; }
+.productToggle { margin-inline-start: auto; color: var(--mv2-link); }
+.productToggle::after { content: " ＋"; }
+.productCard[open] .productToggle::after { content: " −"; }
+.historyHeading {
+  margin: 0;
+  font-size: var(--mv2-text-label);
+  font-weight: 700;
+}
+
+.messageList { gap: .9rem !important; }
+.messageList .bubble {
+  inline-size: fit-content;
+  max-inline-size: min(92%, 38rem);
+  padding: .75rem .875rem;
+  gap: .5rem;
+  overflow-wrap: anywhere;
+  border-radius: 1rem;
+}
+.messageList .bubbleBuyer { border-start-start-radius: .2rem; }
+.messageList .bubbleMerchant { border-start-end-radius: .2rem; }
+.bubbleMerchant .bubbleSender { color: var(--mv2-link); }
+.bubble .bubbleText { font-size: 1rem; line-height: 1.65; }
+.bubbleFooter { justify-content: space-between; border-block-start: 1px solid var(--mv2-border); }
+.bubbleFooter .bubbleActionBtn { gap: .35rem; }
+.composerCard .composerRow { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+.composerCard .composerInput { min-block-size: 5.25rem; font-size: 1rem; background: var(--mv2-surface-subtle); }
+.composerCard .composerSendBtn { inline-size: 100%; gap: .5rem; }
+.priceAction {
+  justify-self: start;
+  border: 1px solid var(--mv2-control-border);
+  border-radius: var(--mv2-radius-md);
+  background: var(--mv2-surface-subtle);
+  color: var(--mv2-link);
+  font: inherit;
+  font-weight: 600;
+  font-size: var(--mv2-text-caption);
+  padding: .375rem .625rem;
+  min-block-size: var(--mv2-touch-min);
+  cursor: pointer;
+  margin-block: .25rem;
+}
+.priceAction:disabled { opacity: .6; cursor: default; }
+.priceAction:focus-visible, .productCard summary:focus-visible {
+  outline: 2px solid var(--mv2-focus);
+  outline-offset: 2px;
+}
+@media (min-width: 48rem) {
+  .composerCard .composerRow { grid-template-columns: minmax(0, 1fr) auto; }
+  .composerCard .composerSendBtn { min-inline-size: 8rem; }
+}
+
+@media (max-width: 48rem) {
+  .historyHeading, .composerHint, .composerMetaRow {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .composerCard .composerRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .375rem;
+  }
+  .composerCard .composerInputWrap { display: flex; align-items: center; gap: .375rem; }
+  .composerCard .composerInput { min-inline-size: 0; min-block-size: 46px; block-size: 46px; }
+  .priceAction { flex: 0 0 44px; justify-content: center; margin: 0; }
+  .priceAction span, .composerSendBtn svg { display: none; }
+  .composerCard .composerSendBtn { min-inline-size: 44px; padding-inline: .5rem; }
+}
+@media (min-height: 740px) and (max-width: 48rem) {
+  .composerCard .composerInputWrap { display: grid; }
+  .composerCard .composerRow { grid-template-columns: minmax(0, 1fr); }
+  .priceAction span { display: inline; }
+  .composerCard .composerSendBtn svg { display: inline; }
+  .composerCard .composerInput { block-size: 4rem; }
+  .historyCard .historyViewport { block-size: max(96px, calc(100dvh - 660px)); }
+}

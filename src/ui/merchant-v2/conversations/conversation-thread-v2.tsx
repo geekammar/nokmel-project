@@ -112,6 +112,7 @@ export function ConversationThreadV2({
   initialMessages,
   initialNextCursor,
   initialBuyerRouteReady,
+  productPrice = null,
   readOnly: initialReadOnly,
   readOnlyReason: initialReadOnlyReason,
 }: {
@@ -124,6 +125,7 @@ export function ConversationThreadV2({
   initialMessages: MessageDto[];
   initialNextCursor: string | null;
   initialBuyerRouteReady: boolean;
+  productPrice?: string | null;
   readOnly: boolean;
   readOnlyReason: ConversationReadOnlyReason;
 }) {
@@ -297,6 +299,21 @@ export function ConversationThreadV2({
     retain(value, replyToId, nextLocked);
     setError(null);
     setNotice(null);
+  }
+
+  function insertPrice() {
+    const input = textarea.current;
+    if (!input || !productPrice || pending || uncertainAttempt || busy.current) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const before = draft.slice(0, start);
+    const after = draft.slice(end);
+    const insert = (/\S$/.test(before) ? " " : "") + productPrice + (/^\S/.test(after) ? " " : "");
+    const value = before + insert + after;
+    if (value.length > REPLY_MAX_LENGTH) return;
+    changeDraft(value);
+    input.focus();
+    requestAnimationFrame(() => input.setSelectionRange(start + insert.length, start + insert.length));
   }
 
   function chooseReply(message: MessageDto) {
@@ -681,7 +698,7 @@ export function ConversationThreadV2({
       <section className={styles.historyCard} aria-labelledby="thread-history-title">
         <div className={styles.historyToolbar}>
           <div className={styles.toolbarStateGroup}>
-            <h2 id="thread-history-title" className={styles.srOnly}>
+            <h2 id="thread-history-title" className={styles.historyHeading}>
               {copy.detail.historyTitle}
             </h2>
             <div className="conversation-toolbar-state">
@@ -739,7 +756,7 @@ export function ConversationThreadV2({
               title={copy.detail.latest}
               data-merchant-v2="thread-jump-latest"
             >
-              <MerchantIcon name="arrowDown" size={18} />
+              <MerchantIcon name="arrowDown" size={16} />
             </button>
             {canWrite ? (
               <button
@@ -883,6 +900,7 @@ export function ConversationThreadV2({
                           aria-disabled={pending !== null}
                           data-merchant-v2="message-reply-action"
                         >
+                          <MerchantIcon name="back" size={15} />
                           {copy.composer.reply}
                         </button>
                       ) : null}
@@ -1038,6 +1056,15 @@ export function ConversationThreadV2({
                   {draft.length}/{REPLY_MAX_LENGTH}
                 </span>
               </div>
+              {productPrice ? (
+                <button type="button" className={styles.priceAction}
+                  data-merchant-v2="insert-product-price" title={v2Copy.insertPrice} aria-label={v2Copy.insertPrice}
+                  disabled={pending !== null || uncertainAttempt !== null || draft.length + productPrice.length + 2 > REPLY_MAX_LENGTH}
+                  onClick={insertPrice}>
+                  <MerchantIcon name="wallet" size={18} />
+                  <span>{v2Copy.insertPrice} <bdi>{productPrice}</bdi></span>
+                </button>
+              ) : null}
               <textarea
                 ref={textarea}
                 id="conversation-reply"
@@ -1062,6 +1089,7 @@ export function ConversationThreadV2({
               aria-busy={pending === "send"}
               data-merchant-v2="composer-send-button"
             >
+              <MerchantIcon name="arrowUp" size={18} />
               {pending === "send" ? copy.composer.sending : copy.composer.send}
             </MerchantButton>
           </div>

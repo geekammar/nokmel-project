@@ -216,6 +216,9 @@ export function ConversationInboxV2({
                     prefetch={false}
                   >
                     <span className={styles.inboxRowTop}>
+                      <span aria-hidden="true" className={styles.buyerAvatar}>
+                        {Array.from(buyer.trim())[0]?.toUpperCase() || <MerchantIcon name="user" size={18} />}
+                      </span>
                       <span className={styles.buyerName}>
                         <bdi>{buyer}</bdi>{" "}
                         <bdi dir="ltr" className={`conversation-buyer-ref ${styles.buyerRef}`}>
