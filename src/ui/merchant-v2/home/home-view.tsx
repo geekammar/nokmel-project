@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { MerchantLinkButton } from "../components/button";
 import { MerchantCard } from "../components/card";
 import { MerchantIcon } from "../components/icons";
@@ -845,6 +846,7 @@ function SuspendedHomeView({
 }
 
 export function MerchantHomeView({
+  launchGuide,
   model,
   copy,
   locale,
@@ -860,6 +862,7 @@ export function MerchantHomeView({
   selfLaunch?: boolean;
   csrf?: string | null;
   errors?: Record<string, string>;
+  launchGuide?: ReactNode;
 }) {
   const badgeLabel =
     model.kind === "active" && model.orderIntakePaused
@@ -877,6 +880,7 @@ export function MerchantHomeView({
         }
       />
 
+      {launchGuide}
       {model.kind === "suspended" ? (
         <SuspendedHomeView copy={copy} locale={locale} storeId={storeId} />
       ) : model.kind === "draft" ? (

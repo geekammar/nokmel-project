@@ -1,0 +1,123 @@
+.guide {
+  min-inline-size: 0;
+  color: var(--mv2-text);
+  border: 1px solid var(--mv2-border);
+  border-radius: var(--mv2-radius);
+  overflow-wrap: anywhere;
+  background: linear-gradient(color-mix(in srgb, var(--mv2-link) 6%, transparent), transparent 9rem);
+}
+
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 16px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: inherit;
+  font-size: var(--mv2-text-heading);
+}
+
+.header::-webkit-details-marker { display: none; }
+
+.count {
+  font-size: var(--mv2-text-caption);
+  font-weight: 600;
+  color: var(--mv2-link);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: 3px 10px;
+  border-radius: var(--mv2-radius-full);
+}
+
+.track {
+  grid-column: 1 / -1;
+  block-size: 6px;
+  border-radius: var(--mv2-radius-full);
+  background: var(--mv2-border);
+}
+
+.track span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--mv2-link);
+}
+
+.hint, .body p {
+  grid-column: 1 / -1;
+  color: var(--mv2-muted);
+  font-size: var(--mv2-text-caption);
+  line-height: 1.55;
+  margin: 0;
+}
+
+.guide[open] .hint { display: none; }
+.toggle, .arrow {
+  inline-size: 9px;
+  block-size: 9px;
+  border-block-end: 2px solid currentColor;
+  border-inline-end: 2px solid currentColor;
+  color: var(--mv2-muted);
+  margin-inline: 5px;
+}
+.toggle { transform: rotate(45deg); border-left: none; border-right: 2px solid currentColor; }
+.guide[open] .toggle { transform: rotate(225deg); }
+.arrow { transform: rotate(-45deg); }
+.arrow:dir(rtl) { transform: rotate(45deg); }
+
+.body { padding: 0 12px 8px; }
+.body p { padding: 4px 6px 10px; }
+.list { margin: 0; padding: 0; list-style: none; }
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-block-size: 52px;
+  gap: 12px;
+  padding: 10px;
+  color: var(--mv2-text);
+  text-decoration: none;
+  border-radius: var(--mv2-radius-md);
+  font-size: var(--mv2-text-body);
+  line-height: 1.5;
+}
+
+.marker {
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border: 1px solid var(--mv2-border);
+  border-radius: 50%;
+  font-size: var(--mv2-text-caption);
+  font-weight: 600;
+}
+.row small { display: block; font-size: var(--mv2-text-caption); color: var(--mv2-link); }
+.row[data-complete="true"] :is(.marker, small) { color: var(--mv2-success); }
+.row[data-complete="true"] .marker { background: color-mix(in srgb, currentColor 10%, transparent); border-color: transparent; }
+.row[aria-current] {
+  background: color-mix(in srgb, var(--mv2-link) 10%, transparent);
+  font-weight: 600;
+}
+.row[aria-current] .marker { border-color: currentColor; color: var(--mv2-link); }
+.preview {
+  display: grid;
+  place-items: center;
+  min-block-size: 48px;
+  margin-block-start: 6px;
+  border-block-start: 1px solid var(--mv2-border);
+  color: var(--mv2-link);
+  font-size: var(--mv2-text-label);
+  font-weight: 600;
+}
+.guide :is(summary, a):focus-visible { outline: 2px solid var(--mv2-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .row:hover { background: color-mix(in srgb, var(--mv2-link) 14%, transparent); }
+}
+
+/* While expanded, show one checklist and retain the draft's policy and optional panels. */
+.guide[open] ~ [data-merchant-v2="home-m09"] > :first-child,
+.guide[open] ~ [data-merchant-v2="home-m09"] > section[aria-labelledby="mv2-setup-steps"] {
+  display: none;
+}

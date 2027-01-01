@@ -361,7 +361,10 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveText("Connect your bot");
   await expect(page.locator('[data-merchant-v2-row="step-preview"]')).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
-  await expect(page.getByText("Done")).toHaveCount(2);
+  await expect(page.locator('[data-merchant-v2="home-m09"]').getByText("Done")).toHaveCount(2);
+  await expect(page.locator('[data-launch-task="activity"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="telegram"]')).toHaveAttribute("aria-current", "step");
   await expectNoHorizontalScroll(page, 360);
 
   const storeId = storeIdOf(page);
@@ -860,7 +863,16 @@ for (const locale of ["ar", "en"] as const) {
     await page.setViewportSize({ width: 360, height: 800 });
     await login(page, "merchant-d@example.test", locale);
     await page.goto(base);
-    await page.locator('[data-launch="resume"] a').click();
+    const guide = page.locator('[data-merchant-v2="home"] > details[data-launch="resume"]');
+    const summary = guide.locator("summary");
+    await expect(summary).toBeVisible();
+    await expect(guide).not.toHaveAttribute("open", "");
+    await summary.press("Enter");
+    await expect(guide.locator("[aria-current=step]")).toHaveCount(1);
+    await summary.press("Space");
+    await expect(guide.locator("ol")).not.toBeVisible();
+    await summary.click();
+    await expect(page).toHaveURL(base);
     await expect(page.locator('[data-launch="paused"]')).toBeVisible();
     await expect(page.locator("[data-launch-task]")).toHaveCount(5);
     await expectNoHorizontalScroll(page, 360);
@@ -900,4 +912,6 @@ test("launch guide saves a preset and first product and resumes after reload wit
   await page.reload();
   await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
   await expect(page.locator('[data-launch-task="telegram"]')).toContainText("Next");
+  await expect(page.locator('[data-merchant-v2="home"] details[data-launch="resume"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="next-step-link"]')).toBeHidden();
 });

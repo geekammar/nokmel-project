@@ -1,3 +1,5 @@
+import Link from "next/link";
+import styles from "./launch-guide.module.css";
 import { database } from "@/db/client";
 import type { Principal } from "@/modules/identity";
 import { getBuyerCatalog } from "@/modules/catalog";
@@ -64,8 +66,8 @@ export async function LaunchGuide({ locale, storeId, principal, model, step }: P
   const methods = policy.payments.availableMethods;
   const tasks = [
     { id: "activity", done: identityComplete(settings), title: t("النشاط وبيانات المتجر", "Activity and store details") },
-    { id: "product", done: catalog.items.length > 0, title: t("منتج ظاهر للعميل", "Product visible to buyers") },
-    { id: "telegram", done: linked, title: t("ربط بوت المتجر", "Connect the store bot") },
+    { id: "product", done: catalog.items.length > 0, title: catalog.items.length ? t("منتجات المتجر", "Store products") : t("أضف أول منتج وانشره", "Publish your first product") },
+    { id: "telegram", done: linked, title: linked ? t("بوت المتجر", "Store bot") : t("اربط بوت المتجر", "Connect the store bot") },
     { id: "shipping", done: policy.delivery.zoneSelection !== "unavailable",
       title: policy.fulfillment.method === "pickup" ? t("الاستلام من المتجر", "Pickup") : t("التوصيل ومناطقه", "Delivery and areas") },
     { id: "payments", done: methods.length > 0,
@@ -73,35 +75,46 @@ export async function LaunchGuide({ locale, storeId, principal, model, step }: P
   ];
   const next = tasks.find(task => !task.done);
   const paused = model.kind === "active" && model.orderIntakePaused;
-  const progress = `${tasks.filter(task => task.done).length}/${tasks.length}`;
-  const title = t("دليل تجهيز المتجر", "Store launch guide");
-  if (!step) {
-    return (
-      <div data-launch="resume">
-        <MerchantLinkButton variant="secondary" href={guide}>
-          {title} · <bdi>{progress}</bdi>{next ? " · " + next.title : ""}
-        </MerchantLinkButton>
-      </div>
-    );
-  }
+  const count = tasks.filter(task => task.done).length;
+  const expanded = step === "guide" || Boolean(next && model.kind === "active" &&
+    !paused && !model.needsAttention && model.ordersState === "none");
+  const title = t("تجهيز متجرك", "Store setup");
   return (
-    <section className="panel" data-launch="guide" style={{ display: "grid", gap: 12, overflowWrap: "anywhere" }}>
-      <h1>{title} · <bdi>{progress}</bdi></h1>
-      <p>{model.storeName}</p>
-      {paused && <p data-launch="paused">{t("استقبال الطلبات متوقف. إكمال الخطوات لا يغيّر قرار الإيقاف.", "Orders are paused. Setup will not resume intake.")}</p>}
-      {settings.automaticDeliveryDefault && <p>{t("راجع محتوى التسليم والدفع لكل منتج رقمي. هذه القائمة لا تتحقق من الشراء الرقمي.", "Check delivery content and payment for each digital product. This list does not verify digital checkout.")}</p>}
-      {tasks.map(task => (
-        <MerchantLinkButton key={task.id} data-launch-task={task.id} data-complete={String(task.done)}
-          href={task.id === "product" && task.done ? base + "/products" : base + "?setup=" + task.id}
-          variant={task === next ? "primary" : "secondary"}>
-          {task.done ? t("✓ تم", "✓ Done") : task === next ? t("التالي", "Next") : t("راجع", "Review")} · {task.title}
-        </MerchantLinkButton>
-      ))}
-      <p>{t("مساعد التاجر اختياري. عاين المتجر وتحقق من السعر والمخزون وتكلفة التوصيل قبل مشاركة الرابط.", "The assistant is optional. Preview prices, stock and delivery fees before sharing.")}</p>
-      <MerchantLinkButton href={base + "/preview"} variant="secondary">{t("معاينة كعميل", "Preview as a buyer")}</MerchantLinkButton>
-      <MerchantLinkButton href={base}>
-        {model.kind === "draft" && model.allRequiredDone ? t("مراجعة التفعيل في الرئيسية", "Review activation on Home") : t("العودة للرئيسية", "Back home")}
-      </MerchantLinkButton>
-    </section>
+    <details className={styles.guide} data-launch="resume" open={expanded}>
+      <summary className={styles.header}>
+        <strong>{title}</strong>
+        <span className={styles.count}>{t(`${count} من ${tasks.length}`, `${count} of ${tasks.length}`)}</span>
+        <span aria-hidden="true" className={styles.toggle} />
+        <span className={styles.track} aria-hidden="true">
+          <span style={{ inlineSize: (100 * count / tasks.length) + "%" }} />
+        </span>
+        <span className={styles.hint}>
+          {next ? t("التالي · ", "Next · ") + next.title : t("اكتملت خطوات التجهيز", "Setup steps complete")}
+        </span>
+      </summary>
+      <div className={styles.body}>
+        {paused && <p data-launch="paused">{t("إكمال الخطوات لا يغيّر إيقاف الطلبات.", "Completing setup will not resume orders.")}</p>}
+        <ol className={styles.list}>
+          {tasks.map((task, index) => (
+            <li key={task.id}>
+              <Link className={styles.row} data-launch-task={task.id}
+                data-complete={String(task.done)} aria-current={task === next ? "step" : undefined}
+                href={task.id === "product" && task.done ? base + "/products" : base + "?setup=" + task.id}>
+                <span className={styles.marker} aria-hidden="true">{task.done ? "✓" : index + 1}</span>
+                <span>
+                  {task === next && <small>{t("الخطوة التالية", "Next step")}</small>}
+                  {task.title}
+                </span>
+                {task.done ? <small>{t("تم", "Done")}</small> : <span className={styles.arrow} aria-hidden="true" />}
+              </Link>
+            </li>
+          ))}
+        </ol>
+        {settings.automaticDeliveryDefault && <p>{t("راجع محتوى التسليم والدفع لكل منتج رقمي.", "Check delivery content and payment for each digital product.")}</p>}
+        {model.kind === "draft" && !model.allRequiredDone && (
+          <Link className={styles.preview} href={base + "/preview"}>{t("معاينة المتجر كعميل", "Preview as a buyer")}</Link>
+        )}
+      </div>
+    </details>
   );
 }

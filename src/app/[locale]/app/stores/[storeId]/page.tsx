@@ -49,7 +49,7 @@ export default async function StoreHomePage({
   }
 
   const launch = { locale, storeId, principal, model } as const;
-  if (model.canWrite && model.kind !== "suspended" && typeof setup === "string" && setup) {
+  if (model.canWrite && model.kind !== "suspended" && typeof setup === "string" && setup && setup !== "guide") {
     return <LaunchGuide {...launch} step={setup} />;
   }
 
@@ -65,20 +65,16 @@ export default async function StoreHomePage({
   const assistantState = model.kind === "draft" ? model.assistantState : "unconfigured";
   const copy = buildMerchantHomeCopy(locale, assistantState);
 
-  const guideFirst = model.kind === "active" && !model.needsAttention && !model.orderIntakePaused && model.ordersState === "none";
   return (
-    <>
-      {guideFirst && <LaunchGuide {...launch} />}
-      <MerchantHomeView
-        model={model}
-        copy={copy}
-        locale={locale}
-        storeId={storeId}
-        selfLaunch={selfLaunch}
-        csrf={csrf}
-        errors={identityCopy[locale].errors}
-      />
-      {!guideFirst && <LaunchGuide {...launch} />}
-    </>
+    <MerchantHomeView
+      launchGuide={<LaunchGuide {...launch} step={setup === "guide" ? "guide" : undefined} />}
+      model={model}
+      copy={copy}
+      locale={locale}
+      storeId={storeId}
+      selfLaunch={selfLaunch}
+      csrf={csrf}
+      errors={identityCopy[locale].errors}
+    />
   );
 }
