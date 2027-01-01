@@ -98,8 +98,7 @@ type Result = { updated: true } | { challenge: Challenge };
  * M81 — Single-path conversation pairing & explicit consent controls.
  * - Offline blocks all pairing mutations via useMerchantOnline().
  * - Uses synchronous busyRef guard to prevent double-click races.
- * - When mounted inside TelegramWorkspaceV2, calls onPairingUpdated() instead of
- *   router.refresh() so uncommitted drafts and operation keys stay preserved.
+ * - The workspace refreshes both the overview and server-provided route status.
  */
 export function ConversationPairingV2({
   csrf,
