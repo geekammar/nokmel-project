@@ -1,5 +1,6 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { ConnectionState } from "./connection-state";
 import { ManagedBotPanel } from "./managed-bot-panel";
 import { StoreLinkPanel } from "./store-link-panel";
@@ -318,14 +319,14 @@ export function TelegramChannelPanel({
                       : "Open the bot using the link below and tap Start in Telegram. Return here to confirm the account once it appears."}
                   </p>
                   {attempt.deepLink ? (
-                    <a
+                    <TelegramLink
                       className="button"
                       href={attempt.deepLink}
                       target="_blank"
                       rel="noreferrer"
                     >
                       {copy.openTelegram}
-                    </a>
+                    </TelegramLink>
                   ) : null}
                   <button
                     type="button"

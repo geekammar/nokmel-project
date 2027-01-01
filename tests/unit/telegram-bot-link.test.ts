@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openNewManagedBotAttempt, openTelegramBot, telegramBotDestination, telegramBotHref } from "../../src/ui/telegram-bot-link";
+import { androidCreationHref, openNewManagedBotAttempt, openTelegramBot, telegramBotDestination, telegramBotHref } from "../../src/ui/telegram-bot-link";
 
 const fallback = "https://merchant.example/settings/telegram#notifications-title";
 const link = "https://t.me/fixturemerchant_bot?start=abc_123";
@@ -47,5 +47,19 @@ describe("managed bot handoff", () => {
     expect(openNewManagedBotAttempt(manager)).toBe(false);
     expect(telegramBotHref(manager)).toBe(manager);
     expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+describe("Android store and direct creation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("targets Telegram for a plain buyer URL and preserves encoded creation names", () => {
+    vi.stubGlobal("window", { location: { href: fallback } });
+    vi.stubGlobal("navigator", { userAgent: "Android 16" });
+    expect(telegramBotHref("https://t.me/fixturestore_bot")).toContain(
+      "intent://resolve?domain=fixturestore_bot#Intent;scheme=tg;package=org.telegram.messenger;");
+    const direct = androidCreationHref("https://t.me/newbot/fixturestore_bot/afnan_bot?name=Rose+%26+%D8%B9%D9%88%D8%AF");
+    expect(direct).toContain("intent://newbot?manager=fixturestore_bot&username=afnan_bot&name=Rose+%26+%D8%B9%D9%88%D8%AF#Intent;scheme=tg;package=org.telegram.messenger;");
+    expect(androidCreationHref("https://t.me/newbot/fixturestore_bot/afnan_bot?start=abc")).toBeNull();
+    expect(androidCreationHref("https://t.me.invalid/newbot/fixturestore_bot/afnan_bot")).toBeNull();
   });
 });

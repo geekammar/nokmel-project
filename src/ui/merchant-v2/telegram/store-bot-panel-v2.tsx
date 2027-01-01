@@ -1,5 +1,6 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChannelCopy } from "@/i18n/channel";
 import type { Locale } from "@/i18n/locale";
@@ -562,7 +563,7 @@ export function StoreBotPanelV2({
                 />
               </div>
               <div className={styles.actionRow}>
-                <a
+                <TelegramLink
                   className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                   href={status.connection.buyerLink}
                   target="_blank"
@@ -570,7 +571,7 @@ export function StoreBotPanelV2({
                 >
                   <MerchantIcon name="externalLink" size={16} />
                   <span>{v2Copy.openStoreBotLink}</span>
-                </a>
+                </TelegramLink>
                 <button
                   className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                   type="button"
@@ -661,7 +662,7 @@ export function StoreBotPanelV2({
                   </MerchantNotice>
                   <div className={styles.actionRow}>
                     {attempt.deepLink ? (
-                      <a
+                      <TelegramLink
                         className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                         href={attempt.deepLink}
                         target="_blank"
@@ -669,7 +670,7 @@ export function StoreBotPanelV2({
                       >
                         <MerchantIcon name="externalLink" size={16} />
                         <span>{copy.openTelegram}</span>
-                      </a>
+                      </TelegramLink>
                     ) : null}
                     <button
                       type="button"

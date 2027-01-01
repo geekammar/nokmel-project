@@ -1,5 +1,6 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Locale } from "@/i18n/locale";
@@ -7,7 +8,6 @@ import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
 import { clearUncertainOperation, isUncertainTransportError, postJson } from "@/ui/api";
 import type { EndpointStatus, RouteReadinessDto } from "@/ui/conversation-types";
 import { useMerchantOnline } from "@/ui/merchant-online";
-import { openTelegramBot } from "@/ui/telegram-bot-link";
 import { MerchantBottomSheet, MerchantButton, MerchantIcon, MerchantNotice, MerchantStatusBadge } from "../index";
 import styles from "./telegram.module.css";
 
@@ -361,17 +361,14 @@ function PairingRouteV2({
           >
             <p className={`form-note ${styles.mutedText}`}>{copy.pairHint}</p>
             <div className={styles.actionRow}>
-              <a
+              <TelegramLink
                 className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
                 href={challenge.url}
                 rel="noreferrer"
-                onClick={(event) => {
-                  if (openTelegramBot(challenge.url)) event.preventDefault();
-                }}
               >
                 <MerchantIcon name="externalLink" size={16} />
                 <span>{copy.open}</span>
-              </a>
+              </TelegramLink>
             </div>
             <div className={`field ${styles.field}`}>
               <label className={styles.fieldLabel} htmlFor={`conversation-code-${route}`}>

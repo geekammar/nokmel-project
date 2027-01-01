@@ -1,5 +1,6 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
@@ -982,18 +983,14 @@ export function NotificationBotPanelV2({
                         </button>
                       )
                     ) : attempt.deepLink ? (
-                      <a
+                      <TelegramLink
                         className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                         href={attempt.deepLink}
                         rel="noreferrer"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          if (attempt.deepLink) openTelegramBot(attempt.deepLink);
-                        }}
                       >
                         <MerchantIcon name="externalLink" size={16} />
                         <span>{copy.openTelegram}</span>
-                      </a>
+                      </TelegramLink>
                     ) : null}
                   </div>
                 </>
@@ -1048,17 +1045,14 @@ export function NotificationBotPanelV2({
                 {!actionsBlocked &&
                 bot?.botUsername &&
                 /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot.botUsername) ? (
-                  <a
+                  <TelegramLink
                     className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                     href={`https://t.me/${bot.botUsername}`}
                     rel="noreferrer"
-                    onClick={(event) => {
-                      if (openTelegramBot(event.currentTarget.href)) event.preventDefault();
-                    }}
                   >
                     <MerchantIcon name="externalLink" size={16} />
                     <span>{v2Copy.openAssistantInTelegram}</span>
-                  </a>
+                  </TelegramLink>
                 ) : null}
                 {bot?.botUsername ? (
                   <button

@@ -300,7 +300,7 @@ export function ManagedBotPanel({ storeId, purpose, csrf, locale, errors }: {
               <a className="button button-secondary" href={managerHref} rel="noreferrer">{copy.open}</a>
             </details>
           ) : managerHref ? (
-            <a className="button" href={managerHref} target={purpose === "storefront" ? "_blank" : undefined} rel="noreferrer">
+            <a className="button" href={managerHref} target={!managerHref.startsWith("intent:") && purpose === "storefront" ? "_blank" : undefined} rel="noreferrer">
               {copy.open}
             </a>
           ) : <p className="form-error" role="alert">{copy.checkFailed}</p>}

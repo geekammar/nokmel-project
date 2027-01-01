@@ -599,6 +599,22 @@ test("a crafted next parameter never opens an external destination", async ({ br
   }
 });
 
+test("Android opens the active store in Telegram from settings and the channel panel", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 16)" });
+  });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page, "owner-c@example.test", "en");
+  await openStore(page, "Store C", "en");
+  await page.getByRole("link", { name: "My store", exact: true }).click();
+  const official = /^intent:\/\/resolve\?domain=nks_active_c_bot#Intent;scheme=tg;package=org\.telegram\.messenger;/;
+  await expect(page.locator('[data-merchant-v2="settings-open-store"]')).toHaveAttribute("href", official);
+  await page.getByRole("link", { name: /^Your Telegram store/ }).click();
+  await expect(page.locator('a[href^="intent://resolve?domain=nks_active_c_bot"]')).toHaveAttribute("href", official);
+  await expect(page.locator('a[href^="https://t.me/nks_active_c_bot"]')).toHaveCount(0);
+  await expect(page.locator("#storefront-buyer-link")).toHaveValue("https://t.me/nks_active_c_bot");
+});
+
 test("an active store with a verified bot shares a query-free buyer link with copy success and manual fallback", async ({ browser }) => {
   test.setTimeout(120_000);
   for (const locale of ["ar", "en"] as const) {
